@@ -116,6 +116,8 @@ export const PLANNER_RATE_LIMIT = 12;
 
 /** The last aggregate, and the state it was computed against */
 let rateCache = { fingerprint: null, rates: null };
+/** How often that was thrown away, so a sweep that was running at the time does not put its answer back */
+let rateCacheClears = 0;
 
 /**
  * Get base XP for an alchemy action type and item level
@@ -271,7 +273,20 @@ export function shopBeatsMarket(market, shop) {
  *   left out for any other reason (an error, an unlocked requirement) is not added.
  * @returns {Array<Object>} One entry per eligible item
  */
-export function rankAlchemyType(type, { shopPrices = false, unpricedInto = null } = {}) {
+export function rankAlchemyType(type, options = {}) {
+    const steps = rankAlchemyTypeSteps(type, options);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
+}
+
+/**
+ * {@link rankAlchemyType}, one item at a time, so a caller can hand the page a frame between items.
+ * @param {string} type - 'coinify' | 'decompose' | 'transmute'
+ * @param {Object} [options] - As {@link rankAlchemyType}
+ * @returns {Generator<undefined, Array<Object>>} Yields after each item; returns the entries
+ */
+function* rankAlchemyTypeSteps(type, { shopPrices = false, unpricedInto = null } = {}) {
     const gameData = dataManager.getInitClientData();
     if (!gameData?.itemDetailMap) return [];
 
@@ -282,7 +297,7 @@ export function rankAlchemyType(type, { shopPrices = false, unpricedInto = null 
     if (!method) return [];
 
     const results = [];
-    collectRankings(type, method, gameData, level, shopPrices, results, unpricedInto);
+    yield* collectRankings(type, method, gameData, level, shopPrices, results, unpricedInto);
     return results;
 }
 
@@ -295,8 +310,9 @@ export function rankAlchemyType(type, { shopPrices = false, unpricedInto = null 
  * @param {boolean} shopPrices
  * @param {Array<Object>} results - Appended to
  * @param {Set<string>|null} [unpricedInto] - Receives the eligible items left out for want of a price
+ * @returns {Generator<undefined, void>} Yields after each eligible item
  */
-function collectRankings(type, method, gameData, level, shopPrices, results, unpricedInto = null) {
+function* collectRankings(type, method, gameData, level, shopPrices, results, unpricedInto = null) {
     // The gear and drinks every item in this sweep is costed with. The calculator resolves them itself
     // for each call it is not handed one (a walk of the bag per slotted tea), and nothing here can change
     // them between items, so they are resolved once for the whole sweep.
@@ -311,6 +327,8 @@ function collectRankings(type, method, gameData, level, shopPrices, results, unp
     const inputBuyOverride = shopPrices ? shopUnitPrice : null;
     for (const [itemHrid, itemDetails] of Object.entries(gameData.itemDetailMap)) {
         if (!isEligible(type, itemDetails)) continue;
+        // Before the item, not after: every way out of the loop body below passes here again
+        yield;
 
         let profitData;
         try {
@@ -425,6 +443,9 @@ function stateFingerprint(priceStamp) {
     // Slotted talismans and the belt scale the rates, and ride on getEquipment()'s Map rather than its entries
     const talismanVersion = dataManager.getBuffStateVersion?.() ?? 0;
 
+    // A sweep that gave the page a frame can end after a character switch
+    const character = dataManager.getCurrentCharacterId?.() ?? '';
+
     const community = (dataManager.characterData?.communityBuffs || [])
         .map((buff) => `${buff?.hrid || ''}:${buff?.level || 0}`)
         .sort()
@@ -434,7 +455,7 @@ function stateFingerprint(priceStamp) {
     // `priceVersion`, and both move a rate
     const priceVersion = marketAPI.priceVersion || 0;
 
-    return `${level}|${priceStamp}:${priceVersion}|${drinks}|${gear}|${stock}|${pricingMode}|${getCapeBaseValueMode()}|${house}|${community}|${talismanVersion}`;
+    return `${character}|${level}|${priceStamp}:${priceVersion}|${drinks}|${gear}|${stock}|${pricingMode}|${getCapeBaseValueMode()}|${house}|${community}|${talismanVersion}`;
 }
 
 /**
@@ -449,6 +470,7 @@ function stateFingerprint(priceStamp) {
  * @returns {void}
  */
 export function clearAlchemyRateCache() {
+    rateCacheClears += 1;
     rateCache = { fingerprint: null, rates: null };
 }
 
@@ -477,9 +499,43 @@ for (const key of [...PATIENT_TICK_SETTING_KEYS, IRONCOW_VALUATION_SETTING, CAPE
  * @param {number} [options.limit=PLANNER_RATE_LIMIT] - How many rates to keep
  * @returns {Array<Object>} `{actionHrid, label, goldPerHour, sustainable, kind, ...}`, best first
  */
-export function alchemyGoldRates({ priceStamp = 0, limit = PLANNER_RATE_LIMIT } = {}) {
+export function alchemyGoldRates(options = {}) {
+    const steps = alchemyGoldRateSteps(options);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
+}
+
+/**
+ * {@link alchemyGoldRates}, handing control back between items. The three passes cost about 1,000 profit
+ * calculations each, which in one go is a long stall of the page.
+ *
+ * @param {Object} [options] - As {@link alchemyGoldRates}
+ * @param {() => Promise<void>} breathe - Awaited between items; it decides when the page is due a frame, and may
+ *   throw to abandon the sweep (nothing is remembered then)
+ * @returns {Promise<Array<Object>>} The same rates
+ */
+export async function alchemyGoldRatesSliced(options = {}, breathe) {
+    const steps = alchemyGoldRateSteps(options);
+    let step = steps.next();
+    while (!step.done) {
+        const pause = breathe();
+        // Most calls have nothing to wait for; awaiting them all would cost a microtask per item
+        if (pause) await pause;
+        step = steps.next();
+    }
+    return step.value;
+}
+
+/**
+ * The body of {@link alchemyGoldRates}, one item at a time.
+ * @param {Object} [options] - As {@link alchemyGoldRates}
+ * @returns {Generator<undefined, Array<Object>>} Yields between items; returns the rates
+ */
+function* alchemyGoldRateSteps({ priceStamp = 0, limit = PLANNER_RATE_LIMIT } = {}) {
     const fingerprint = stateFingerprint(priceStamp);
     if (rateCache.fingerprint === fingerprint && rateCache.rates) return rateCache.rates;
+    const clears = rateCacheClears;
 
     const stock = stockByItem(dataManager.getInventory());
 
@@ -487,7 +543,7 @@ export function alchemyGoldRates({ priceStamp = 0, limit = PLANNER_RATE_LIMIT } 
     for (const type of ALCHEMY_TYPES) {
         let ranked;
         try {
-            ranked = rankAlchemyType(type);
+            ranked = yield* rankAlchemyTypeSteps(type);
         } catch (error) {
             console.error(`[AlchemyRankings] Ranking ${type} failed:`, error);
             continue;
@@ -564,7 +620,10 @@ export function alchemyGoldRates({ priceStamp = 0, limit = PLANNER_RATE_LIMIT } 
 
     rates.sort((a, b) => b.goldPerHour - a.goldPerHour);
     const kept = rates.slice(0, limit);
-    rateCache = { fingerprint, rates: kept };
+    // Kept only when nothing it depends on moved while the sweep gave the page its frames
+    if (clears === rateCacheClears && stateFingerprint(priceStamp) === fingerprint) {
+        rateCache = { fingerprint, rates: kept };
+    }
     return kept;
 }
 
@@ -573,6 +632,7 @@ export default {
     OWN_STOCK_NOTE,
     rankAlchemyType,
     alchemyGoldRates,
+    alchemyGoldRatesSliced,
     clearAlchemyRateCache,
     isEligible,
     getAlchemyBaseXP,

@@ -61,7 +61,7 @@ vi.mock('../../api/marketplace.js', () => ({
 }));
 vi.mock('../actions/gathering-profit.js', () => ({ calculateGatheringProfit: async () => game.gathering }));
 vi.mock('../actions/production-profit.js', () => ({ calculateProductionProfit: async () => null }));
-vi.mock('../alchemy/alchemy-rankings.js', () => ({ alchemyGoldRates: () => [] }));
+vi.mock('../alchemy/alchemy-rankings.js', () => ({ alchemyGoldRatesSliced: async () => [] }));
 vi.mock('../market/mooket/market-history-api.js', () => ({
     default: {
         fetchHistory: async (...args) => {

@@ -43,7 +43,7 @@ import dataManager from '../../core/data-manager.js';
 import marketAPI from '../../api/marketplace.js';
 import { calculateGatheringProfit } from '../actions/gathering-profit.js';
 import { calculateProductionProfit } from '../actions/production-profit.js';
-import { alchemyGoldRates } from '../alchemy/alchemy-rankings.js';
+import { alchemyGoldRatesSliced } from '../alchemy/alchemy-rankings.js';
 import { loadCombatRates } from './combat-rates.js';
 import { applyLiquidityLimits, volumeCooldownMs } from './market-liquidity.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
@@ -68,6 +68,7 @@ import { canStartAction } from '../../utils/efficiency.js';
 import { resolveActionContext } from '../../utils/action-context.js';
 import { getDrinkConcentration, parseActionLevelBonus, parseTeaSkillLevelBonus } from '../../utils/tea-parser.js';
 import { resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
+import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 
 const COIN_HRID = '/items/coin';
 const INVENTORY_LOCATION = '/item_locations/inventory';
@@ -75,8 +76,37 @@ const ENHANCING_SKILL = '/skills/enhancing';
 
 /** The enhancement run length the enhancing XP rate is quoted for */
 const ENHANCING_XP_TARGET_LEVEL = 5;
+/** How long pricing may run before the page gets a frame */
+const PRICING_SLICE_MS = 12;
 /** How many held items the enhancing XP rate ranks, highest item level first */
 const ENHANCING_XP_CANDIDATES = 25;
+
+/**
+ * A pause for the page inside a long pricing loop: called between items, it hands back nothing until the slice is
+ * used up, then a promise to wait for.
+ *
+ * What the loop reads is the character's, so a switch during a pause abandons the pricing: carrying on would fold
+ * the arriving character's levels and gear into the departing one's figures.
+ *
+ * @returns {() => Promise<void>|null} Call between items; await what it returns, if anything
+ */
+function pricingBreather() {
+    const owner = dataManager.getCurrentCharacterId?.() ?? null;
+    let sliceStart = performance.now();
+    const pause = async () => {
+        await yieldToBrowser();
+        if ((dataManager.getCurrentCharacterId?.() ?? null) !== owner) throw new CharacterChangedError();
+        sliceStart = performance.now();
+    };
+    return () => (performance.now() - sliceStart > PRICING_SLICE_MS ? pause() : null);
+}
+
+/** Thrown out of a pricing whose character left while it ran */
+class CharacterChangedError extends Error {
+    constructor() {
+        super('The character changed while the goals were being priced');
+    }
+}
 
 /**
  * Coins in hand.
@@ -310,6 +340,21 @@ function startBonuses(action, itemDetailMap) {
         ? parseActionLevelBonus(activeDrinks, itemDetailMap, drinkConcentration)
         : 0;
     return { teaSkillLevelBonus, actionLevelBonus };
+}
+
+/**
+ * {@link startBonuses}, worked out once per action type: it depends on nothing else about the action, and finding a
+ * saved loadout's gear walks the bag. For one synchronous loop only, since nothing refreshes it.
+ *
+ * @param {Object} itemDetailMap - Item details, for reading the drinks
+ * @returns {(action: Object) => {teaSkillLevelBonus: number, actionLevelBonus: number}}
+ */
+function startBonusesByType(itemDetailMap) {
+    const byType = new Map();
+    return (action) => {
+        if (!byType.has(action.type)) byType.set(action.type, startBonuses(action, itemDetailMap));
+        return byType.get(action.type);
+    };
 }
 
 /**
@@ -576,6 +621,7 @@ function availableActions(types) {
     const skills = dataManager.getSkills() || [];
     const levels = new Map(skills.map((skill) => [skill.skillHrid, skill.level]));
     const itemDetailMap = gameData.itemDetailMap || {};
+    const bonusesOf = startBonusesByType(itemDetailMap);
 
     const found = [];
     for (const [hrid, action] of Object.entries(gameData.actionDetailMap)) {
@@ -583,7 +629,7 @@ function availableActions(types) {
         const requirement = action.levelRequirement;
         if (requirement?.skillHrid) {
             const skillLevel = levels.get(requirement.skillHrid) ?? 1;
-            const bonuses = startBonuses(action, itemDetailMap);
+            const bonuses = bonusesOf(action);
             if (!canStartAction({ requiredLevel: requirement.level || 1, skillLevel, ...bonuses })) {
                 continue;
             }
@@ -633,6 +679,7 @@ function availableActions(types) {
  * @param {Function} [onProgress] - Told how far the volume lookups have got, see `applyLiquidityLimits`
  */
 async function measureGoldRates(onProgress) {
+    const breathe = pricingBreather();
     // Two volume sweeps run in turn (the rates, then the training margins): one count across both, so the
     // second does not start over at zero and read as though the first never finished
     const progress = continuousProgress(onProgress);
@@ -656,6 +703,8 @@ async function measureGoldRates(onProgress) {
     let unsellable = 0;
 
     for (const { hrid, action } of availableActions(GATHERING_TYPES)) {
+        const pause = breathe();
+        if (pause) await pause;
         try {
             const profit = await calculateGatheringProfit(hrid, { keepSellTax: true });
             trainingMargin.set(hrid, trainingMarginOf(profit));
@@ -685,6 +734,8 @@ async function measureGoldRates(onProgress) {
     }
 
     for (const { hrid, action } of availableActions(PRODUCTION_TYPES)) {
+        const pause = breathe();
+        if (pause) await pause;
         try {
             const profit = await calculateProductionProfit(hrid, { keepSellTax: true });
             trainingMargin.set(hrid, trainingMarginOf(profit));
@@ -738,8 +789,9 @@ async function measureGoldRates(onProgress) {
     }
 
     try {
-        rates.push(...alchemyGoldRates({ priceStamp: marketAPI.lastFetchTimestamp || 0 }));
+        rates.push(...(await alchemyGoldRatesSliced({ priceStamp: marketAPI.lastFetchTimestamp || 0 }, breathe)));
     } catch (error) {
+        if (error instanceof CharacterChangedError) throw error;
         console.error('[GoalPlanner] Ranking alchemy failed:', error);
         notes.push('Alchemy could not be ranked — see the console.');
     }
@@ -828,7 +880,7 @@ function measureXpRates(
     const gameData = dataManager.getInitClientData();
     if (!gameData?.actionDetailMap) return [];
 
-    const itemDetailMap = gameData.itemDetailMap || {};
+    const bonusesOf = startBonusesByType(gameData.itemDetailMap || {});
 
     const rates = [];
     for (const [hrid, action] of Object.entries(gameData.actionDetailMap)) {
@@ -844,7 +896,7 @@ function measureXpRates(
                 label: action.name || humanise(hrid),
                 requiredLevel: action.levelRequirement?.level || 1,
                 // Kept apart so the planner applies the same start rule as the gold ranking
-                ...startBonuses(action, itemDetailMap),
+                ...bonusesOf(action),
                 xpPerHour: experience.expPerHour,
                 xpPerAction: experience.modifiedXP,
                 actionTime: experience.actionTime,
@@ -916,8 +968,11 @@ async function measureRouteRates(skillHrid, onProgress) {
     const upfront = new Map();
     const saleCap = new Map();
     const sales = [];
+    const breathe = pricingBreather();
     for (const [hrid, action] of Object.entries(gameData.actionDetailMap)) {
         if (action.experienceGain?.skillHrid !== skillHrid) continue;
+        const pause = breathe();
+        if (pause) await pause;
         try {
             if (GATHERING_TYPES.includes(action.type)) {
                 const profit = await calculateGatheringProfit(hrid, { keepSellTax: true });

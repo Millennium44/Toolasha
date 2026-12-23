@@ -72,7 +72,7 @@ vi.mock('../actions/production-profit.js', () => ({
     calculateProductionProfit: async (hrid) => rates.production[hrid] || null,
 }));
 vi.mock('../alchemy/alchemy-rankings.js', () => ({
-    alchemyGoldRates: (options) => {
+    alchemyGoldRatesSliced: async (options) => {
         rates.alchemyCalls.push(options);
         return rates.alchemy;
     },
