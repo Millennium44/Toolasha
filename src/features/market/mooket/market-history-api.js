@@ -355,6 +355,8 @@ class MarketHistoryAPI {
         this.volumeFailures = 0;
         this.volumeCooldownStreak = 0;
         this.volumeCooldownUntil = 0;
+        /** `Date.now()` of the most recent volume failure, so a stale one cannot pair with a fresh one */
+        this.lastVolumeFailureAt = 0;
     }
 
     /** @returns {boolean} Whether history may be fetched at all */
@@ -618,19 +620,37 @@ class MarketHistoryAPI {
             this.remember(key, payload);
             return payload;
         } catch (error) {
-            this.volumeFailures += 1;
-            if (this.volumeFailures >= FAILURE_THRESHOLD) {
-                this.volumeCooldownStreak += 1;
-                this.volumeFailures = 0;
-                this.volumeCooldownUntil =
-                    Date.now() + Math.min(COOLDOWN_BASE_MS * 2 ** (this.volumeCooldownStreak - 1), COOLDOWN_MAX_MS);
-            }
-            console.error('[MooketHistory] Fetching mooket II volume failed:', error);
+            this.noteVolumeFailure(error);
             return null;
         } finally {
             clearTimeout(timeout);
             endTurn(false);
         }
+    }
+
+    /**
+     * Count a failed volume side-lookup toward its own cool-down, by the rules {@link noteFailure} applies
+     * to the read source: later failures of a burst that already tripped it are echoes, and only failures
+     * inside one {@link FAILURE_WINDOW_MS} add up.
+     *
+     * @param {Error} error - What the failed request threw
+     * @returns {void}
+     */
+    noteVolumeFailure(error) {
+        const now = Date.now();
+        if (now < this.volumeCooldownUntil) return;
+
+        if (this.lastVolumeFailureAt && now - this.lastVolumeFailureAt > FAILURE_WINDOW_MS) this.volumeFailures = 0;
+        this.lastVolumeFailureAt = now;
+
+        this.volumeFailures += 1;
+        console.error('[MooketHistory] Fetching mooket II volume failed:', error);
+        if (this.volumeFailures < FAILURE_THRESHOLD) return;
+
+        this.volumeCooldownStreak += 1;
+        this.volumeFailures = 0;
+        this.volumeCooldownUntil =
+            now + Math.min(COOLDOWN_BASE_MS * 2 ** (this.volumeCooldownStreak - 1), COOLDOWN_MAX_MS);
     }
 
     /**
