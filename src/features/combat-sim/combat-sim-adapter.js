@@ -589,6 +589,14 @@ export async function buildPlayerDTOFromLoadout(entry, additionalProfiles = [], 
 
     const dto = buildPartyMemberDTO(profile?.profile ? profile : { profile: {} }, clientData, null);
     applySharedLoadoutToDTO(dto, entry.loadout, clientData);
+    // With no profile at all `levelsFrom` already says that every level is unknown
+    if (profile?.profile) {
+        const levels = {};
+        for (const skill of profile.profile.characterSkills || []) {
+            levels[`${skill?.skillHrid?.split('/').pop()}Level`] = skill?.level;
+        }
+        Object.assign(dto, unknownCombatLevels(levels));
+    }
     return {
         dto,
         levelsFrom: profile?.profile ? 'profile' : null,
@@ -649,7 +657,7 @@ const COMBAT_LEVEL_KEYS = [
 ];
 
 /**
- * The combat levels a pasted build does not state, which the DTO fills with 1 because the simulation needs a number.
+ * The combat levels a pasted build or a captured profile does not state, which the DTO fills with 1 because the simulation needs a number.
  * @param {Object} p - The raw player
  * @returns {{unknownLevels: string[]}|{}} The keys left unknown, nothing when every level is known
  */

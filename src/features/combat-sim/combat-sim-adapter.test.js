@@ -482,6 +482,28 @@ describe('a party member with a shared party loadout', () => {
         expect(built.dto.equipment['/equipment_types/main_hand'].enhancementLevel).toBe(10);
     });
 
+    test('a cached profile that lacks some combat levels names them, a complete one names none', async () => {
+        const entry = { characterId: 'ally', name: 'Ally', hasLoadout: true, loadout: sharedLoadout('ally') };
+        const skills = ['stamina', 'intelligence', 'attack', 'melee', 'defense', 'ranged', 'magic'];
+        const profileWith = (rows) => {
+            const cached = allyProfile();
+            return { ...cached, profile: { ...cached.profile, characterSkills: rows } };
+        };
+        const row = (name, level = 90) => ({ skillHrid: `/skills/${name}`, level });
+
+        mocks.profileList = [
+            profileWith([...skills.filter((s) => s !== 'attack' && s !== 'magic').map((s) => row(s)), row('magic', 0)]),
+        ];
+        const partial = await buildPlayerDTOFromLoadout(entry);
+        expect(partial.levelsFrom).toBe('profile');
+        expect(partial.dto.attackLevel).toBe(1);
+        expect(partial.dto.unknownLevels).toEqual(['attackLevel', 'magicLevel']);
+
+        mocks.profileList = [profileWith(skills.map((s) => row(s)))];
+        const full = await buildPlayerDTOFromLoadout(entry);
+        expect(full.dto.unknownLevels).toBeUndefined();
+    });
+
     test('opening one loadout with no cached profile says the levels are unknown', async () => {
         mocks.profileList = [];
         const entry = { characterId: 'ally', name: 'Ally', hasLoadout: true, loadout: sharedLoadout('ally') };

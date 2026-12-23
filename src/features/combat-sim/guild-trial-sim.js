@@ -40,6 +40,8 @@ import { TrialAssignPlanner } from './guild-trial-assign-ui.js';
 import { maxGuildBuildingLevel } from '../../utils/game-maximums.js';
 
 const BUTTON_CLASS = 'toolasha-guild-trial-sim-button';
+/** Marks a roster row built from a captured trial loadout and that player's cached profile */
+const CAPTURED_BUILD_SOURCE = 'Captured trial loadout + cached profile levels';
 const EXTRA_BUFFS = [
     ['damage', 'Damage %', true],
     ['attack_speed', 'Attack speed %', true],
@@ -556,7 +558,7 @@ export class GuildTrialSim {
                     id,
                     name: entry.name,
                     dto: built.dto,
-                    source: 'Captured trial loadout + cached profile levels',
+                    source: CAPTURED_BUILD_SOURCE,
                     capturedAt: entry.capturedAt,
                     viewKind: 'combat',
                     profileCapturedAt: built.profileCapturedAt,
@@ -1119,7 +1121,7 @@ export class GuildTrialSim {
             if (unknown.length)
                 roster.appendChild(
                     panelNote(
-                        `${member.name}’s build does not say their ${unknown.map((key) => key.replace(/Level$/, '')).join(', ')} level${unknown.length > 1 ? 's' : ''}, so ${unknown.length > 1 ? 'those are' : 'it is'} simulated as level 1. Import a build with levels for a usable result.`
+                        `${member.name}’s build does not say their ${unknown.map((key) => key.replace(/Level$/, '')).join(', ')} level${unknown.length > 1 ? 's' : ''}, so ${unknown.length > 1 ? 'those are' : 'it is'} simulated as level 1. ${member.source === CAPTURED_BUILD_SOURCE ? 'View their profile, then add the captured builds again' : 'Import a build with levels'} for a usable result.`
                     )
                 );
             const viewStatus = this.loadoutViewStatusOf(member);

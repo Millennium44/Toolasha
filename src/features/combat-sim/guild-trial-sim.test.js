@@ -405,6 +405,21 @@ describe('trial simulator controls and ownership', () => {
         expect(feature.combatMembers.map((m) => m.name)).toEqual(['Known']);
         expect(feature.notice).toContain('1 skipped');
     });
+    test('a captured build whose profile lacks levels says so on the roster, and how to get them', async () => {
+        harness.entries = [
+            { context: 'guild_trial', kind: 'combat', hasLoadout: true, characterId: '2', name: 'Ann' },
+            { context: 'guild_trial', kind: 'combat', hasLoadout: true, characterId: '3', name: 'Bea' },
+        ];
+        harness.loadoutBuilder
+            .mockResolvedValueOnce({ dto: { ...build(), unknownLevels: ['attackLevel'] }, levelsFrom: 'profile' })
+            .mockResolvedValueOnce({ dto: build(), levelsFrom: 'profile' });
+        await feature.addCapturedBuilds();
+        const body = document.createElement('div');
+        feature.draw(body);
+        expect(body.textContent).toContain('Ann’s build does not say their attack level');
+        expect(body.textContent).toContain('View their profile, then add the captured builds again');
+        expect(body.textContent).not.toContain('Bea’s build does not say');
+    });
     test('a late profile read cannot leak into another character', async () => {
         harness.entries = [
             { context: 'guild_trial', kind: 'combat', hasLoadout: true, characterId: '2', name: 'Other' },
