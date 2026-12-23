@@ -1058,12 +1058,24 @@ function drawPlan(body, state, abilityDetailMap) {
     });
     details.appendChild(box);
 
+    if (guildTrialPlan.conflict) {
+        const note = panelNote(
+            'Not saved: a different plan was saved in another tab or device. Yours is still in the box; ' +
+                `Save plan again to replace it. The other plan:\n${guildTrialPlan.conflict.text || '(empty)'}`
+        );
+        note.style.whiteSpace = 'pre-wrap';
+        details.appendChild(note);
+    }
+
     const row = document.createElement('div');
     Object.assign(row.style, { display: 'flex', gap: '6px', marginTop: '4px' });
     row.appendChild(
         controlButton('Save plan', 'Store this plan for the guild and compare the captures against it.', async () => {
+            const typed = box.value;
             planUi.draft = null;
-            await guildTrialPlan.setText(box.value, abilityDetailMap);
+            await guildTrialPlan.setText(typed, abilityDetailMap);
+            // Refused over a plan saved elsewhere: what was typed stays in the box
+            if (guildTrialPlan.conflict) planUi.draft ??= typed;
             guildTrialAbilitiesPanel.render();
         })
     );

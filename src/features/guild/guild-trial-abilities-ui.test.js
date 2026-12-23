@@ -35,6 +35,11 @@ vi.mock('../../core/storage.js', () => ({
         getJSON: async () => null,
         setJSON: async () => {},
         tryGet: async () => ({ found: false, value: null }),
+        update: async (key, mutate) => {
+            const next = mutate(pulledDisk.keys[key], key in pulledDisk.keys);
+            if (next !== undefined) pulledDisk.keys[key] = next;
+            return { written: next !== undefined, value: pulledDisk.keys[key] };
+        },
     },
 }));
 
@@ -815,6 +820,23 @@ describe('trial abilities panel', () => {
         // Dana is on nobody's plan, so her row says nothing about one
         expect(players.slice(players.indexOf('Dana'))).not.toContain('on plan');
         expect(text()).not.toContain(FAILED);
+    });
+
+    test('a plan saved elsewhere is shown, and the typed one stays in the box', async () => {
+        await feature.initialize('Cats');
+        guildTrialAbilities.setRoster(['Alice']);
+        openTrialAbilitiesPanel();
+        pulledDisk.keys.guildTrialAbilityPlan_Cats = { text: 'Bob: Aqua Aura', savedAt: Date.now() };
+
+        const box = guildTrialAbilitiesPanel.panel.querySelector('textarea');
+        box.value = 'Alice: Fierce Aura';
+        box.dispatchEvent(new Event('input'));
+        button('Save plan').click();
+        await vi.waitFor(() => expect(text()).toContain('Not saved'));
+
+        expect(card('Plan').textContent).toContain('Bob: Aqua Aura');
+        expect(guildTrialAbilitiesPanel.panel.querySelector('textarea').value).toBe('Alice: Fierce Aura');
+        delete pulledDisk.keys.guildTrialAbilityPlan_Cats;
     });
 
     test('the Controls card draws first, above the summary', async () => {
