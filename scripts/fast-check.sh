@@ -10,6 +10,19 @@ set -u
 
 base="${1:-origin/main}"
 mb="$(git merge-base "$base" HEAD)" || { echo "[fast-check] no merge base with $base" >&2; exit 2; }
+# The Unreleased section reached 90 entries before 3.103.0. A warning only; entries under a
+# `<!-- shipped in` marker have been released and are not counted.
+if [ -f CHANGELOG.md ]; then
+    unreleased="$(awk '/^## Unreleased/ { on = 1; next }
+        on && (/^<!-- shipped in/ || /^## /) { exit }
+        on && /^### / { n++ }
+        END { print n + 0 }' CHANGELOG.md)"
+    if [ "$unreleased" -gt 40 ]; then
+        echo "[fast-check] warning: CHANGELOG.md has $unreleased unreleased entries (over 40);" \
+            "fold new fixes into an existing entry" >&2
+    fi
+fi
+
 bin="node_modules/.bin"
 [ -x "$bin/prettier" ] || { echo "[fast-check] no node_modules here ($(pwd))" >&2; exit 2; }
 

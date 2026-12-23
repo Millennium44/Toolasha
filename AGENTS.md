@@ -47,6 +47,10 @@ heredoc to the _last_ command in a pipeline, so `git commit -F - | tail -3 <<'EO
 to `tail` and leaves `git` reading a pipe that never closes. It hangs silently and forever — the
 commit never lands and nothing is printed. This has cost hours.
 
+`bash scripts/commit-msg.sh <message file> [--no-verify]` does it in one step: wraps long body lines at 90,
+runs commitlint with its output shown, commits only if that passes, and prints the new hash (works in a
+worktree with no `node_modules`).
+
 ## Workflow Rules (every agent)
 
 These govern how work reaches `main`. `CLAUDE.md` restates several of them for Claude, and Claude's
@@ -80,6 +84,8 @@ push to `main` or merge.
   story of how it was found belong in the commit body.
 - Only changes a player would notice get an entry. Tooling, tests and contributor process go in the
   commit message instead.
+- A fix joins an existing unreleased entry on the same subject when one fits, within the 600-character limit
+  (`fast-check.sh` warns past 40 unreleased entries).
 - `scripts/changelog-format.test.js` enforces the format (a title on every entry, no duplicate titles within a release, a
   body of at most 600 characters) from the `## Unreleased` heading down to the `3.73.0` marker, so the
   suite and CI catch it. The What's New panel counts `###` titles as entries.
@@ -397,6 +403,10 @@ Before the maintainer tests live, build from `main` plus every open PR:
 worktree, `../Toolasha-devload` (never `../Toolasha-integ`, so it cannot collide with gates or a landing), and
 copies the build into `dist/`. One ref alone loads that branch. Never run two git or gates jobs
 in one checkout at once.
+
+To live-check the build in the release's shape, `bash scripts/release-test-build.sh load [<ref>]` serves the split
+build of `<ref>` (with `--companion-dir <repo> --released`, a companion script's last release too), and
+`bash scripts/release-test-build.sh restore` puts the kept dev builds back.
 
 **The main checkout stays on `main`.** Several chats share it and assume `main`, so a PR branch checked out
 there collects other chats' commits (2026-11-13: five landed on another chat's PR branch and took a
