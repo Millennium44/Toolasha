@@ -29,6 +29,7 @@ import dataManager from '../../../core/data-manager.js';
 import marketAPI from '../../../api/marketplace.js';
 import domObserver from '../../../core/dom-observer.js';
 import { createCleanupRegistry } from '../../../utils/cleanup-registry.js';
+import { isTestServer } from '../../../utils/game-server.js';
 import marketHistoryAPI from './market-history-api.js';
 import { freshestSighting, describeCooldown } from './market-history-data.js';
 
@@ -228,6 +229,13 @@ class MyListingsPriceRefresh {
         const items = this.gatherListedItems();
         if (!items.length) {
             this.setStatus('No listings found.');
+            return;
+        }
+
+        // The pool holds the live server's prices. The test server has its own economy, so its own price
+        // table takes none of them (with test server figures set to live prices, the table is live too)
+        if (isTestServer() && !marketAPI.liveSourced) {
+            this.setStatus('Mooket has live server prices only, so test server prices were left alone.');
             return;
         }
 

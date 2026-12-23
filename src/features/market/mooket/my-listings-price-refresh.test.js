@@ -12,6 +12,12 @@ const api = vi.hoisted(() => ({
     liveSourced: false,
     fetchHistory: vi.fn(),
     heldAt: null,
+    testServer: false,
+}));
+
+vi.mock('../../../utils/game-server.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    isTestServer: () => api.testServer,
 }));
 
 vi.mock('../../../core/config.js', () => ({ default: { getSetting: () => api.enabled, onSettingChange: () => {} } }));
@@ -53,6 +59,7 @@ beforeEach(() => {
     api.sourceKey = 'mooket2';
     api.liveSourced = false;
     api.heldAt = null;
+    api.testServer = false;
     api.dataAge = 60 * 60 * 1000;
     api.rows = [];
     api.cooldownMs = 0;
@@ -156,6 +163,20 @@ describe('a sighting that is not a newer price for this table', () => {
 
     it('a held price dated in the future does not block a newer-than-snapshot sighting', async () => {
         api.heldAt = Date.now() + 60 * 60 * 1000;
+        await myListingsPriceRefresh.runRefresh();
+        expect(api.updatePrice).toHaveBeenCalledTimes(1);
+    });
+
+    it('on the test server the live pool never lands in the test server price table', async () => {
+        api.testServer = true;
+        await myListingsPriceRefresh.runRefresh();
+        expect(api.fetchHistory).not.toHaveBeenCalled();
+        expect(api.updatePrice).not.toHaveBeenCalled();
+        expect(myListingsPriceRefresh.status.textContent).toContain('live server prices only');
+        expect(myListingsPriceRefresh.busy).toBe(false);
+
+        // Test server figures set to live prices: the table is live, so the pool belongs in it
+        api.liveSourced = true;
         await myListingsPriceRefresh.runRefresh();
         expect(api.updatePrice).toHaveBeenCalledTimes(1);
     });
