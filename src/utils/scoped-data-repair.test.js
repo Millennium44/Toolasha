@@ -93,6 +93,66 @@ describe('moveScopedData', () => {
         expect(claimed.failed).toEqual(['marketListings:marketListingTimestamps']);
     });
 
+    describe('sessions and their tombstones stay together when one of them fails', () => {
+        const SESSIONS = 'enhancementTracker_sessions';
+        const GRAVES = 'enhancementTracker_sessionTombstones';
+        const settings = () => mockStorage.storeFor('settings');
+        const heal = () => {
+            mockStorage.refused.clear();
+            mockStorage.unreadable.clear();
+        };
+
+        it.each([
+            ['refused', `${GRAVES}_marketChar`],
+            ['unreadable', `${GRAVES}_testChar`],
+            ['refused', `${SESSIONS}_marketChar`],
+        ])('move: %s %s, then a rerun moves both', async (how, key) => {
+            settings().set(`${SESSIONS}_testChar`, { s1: {} });
+            settings().set(`${GRAVES}_testChar`, { s0: 5 });
+            mockStorage[how].add(key);
+
+            const first = await moveScopedData('testChar', 'marketChar');
+            expect(first.moved).toEqual([]);
+            expect(first.failed).toContain(`settings:${SESSIONS}_testChar`);
+            if (key.startsWith(GRAVES)) expect(first.failed).toContain(`settings:${GRAVES}_testChar`);
+            expect(settings().get(`${SESSIONS}_testChar`)).toEqual({ s1: {} });
+            expect(settings().get(`${GRAVES}_testChar`)).toEqual({ s0: 5 });
+
+            heal();
+            expect((await moveScopedData('testChar', 'marketChar')).failed).toEqual([]);
+            expect(settings().get(`${SESSIONS}_marketChar`)).toEqual({ s1: {} });
+            expect(settings().get(`${GRAVES}_marketChar`)).toEqual({ s0: 5 });
+            expect(settings().has(`${GRAVES}_testChar`)).toBe(false);
+        });
+
+        it.each([
+            ['refused', `${GRAVES}_marketChar`],
+            ['unreadable', GRAVES],
+            ['refused', `${SESSIONS}_marketChar`],
+        ])('claim: %s %s changes nothing, then a rerun claims both', async (how, key) => {
+            settings().set(SESSIONS, { s1: {} });
+            settings().set(GRAVES, { s0: 5 });
+            settings().set(`${SESSIONS}_marketChar`, { s8: {} });
+            settings().set(`${GRAVES}_marketChar`, { s1: 9 });
+            mockStorage[how].add(key);
+
+            const first = await claimLegacyData('marketChar');
+            expect(first.claimed).toEqual([]);
+            expect(first.failed).toContain(`settings:${SESSIONS}`);
+            if (key.startsWith(GRAVES)) expect(first.failed).toContain(`settings:${GRAVES}`);
+            expect(settings().get(SESSIONS)).toEqual({ s1: {} });
+            expect(settings().get(GRAVES)).toEqual({ s0: 5 });
+            expect(settings().get(`${SESSIONS}_marketChar`)).toEqual({ s8: {} });
+            expect(settings().get(`${GRAVES}_marketChar`)).toEqual({ s1: 9 });
+
+            heal();
+            expect((await claimLegacyData('marketChar')).failed).toEqual([]);
+            expect(settings().get(`${SESSIONS}_marketChar`)).toEqual({ s1: {} });
+            expect(settings().get(`${GRAVES}_marketChar`)).toEqual({ s0: 5 });
+            expect(settings().has(GRAVES)).toBe(false);
+        });
+    });
+
     it('never clobbers data the destination already owns', async () => {
         mockStorage.storeFor('settings').set('watchlist_testChar', ['stolen']);
         mockStorage.storeFor('settings').set('watchlist_marketChar', ['mine']);

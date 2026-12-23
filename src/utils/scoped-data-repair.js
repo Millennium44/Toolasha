@@ -112,6 +112,18 @@ async function relocate(fromKey, toKey, value, storeName) {
 }
 
 /**
+ * Tombstones less the ones that name a session in a map.
+ * @param {*} graves - Tombstones by id, or null
+ * @param {*} sessions - Sessions by id
+ * @returns {*} `graves` itself when none is dropped
+ */
+function gravesWithout(graves, sessions) {
+    if (!graves || typeof graves !== 'object' || !sessions || typeof sessions !== 'object') return graves;
+    const kept = Object.fromEntries(Object.entries(graves).filter(([id]) => !Object.hasOwn(sessions, id)));
+    return Object.keys(kept).length === Object.keys(graves).length ? graves : kept;
+}
+
+/**
  * Force-complete adoption: hand every bare legacy value to one character,
  * OVERWRITING that character's scoped copy.
  *
@@ -158,29 +170,40 @@ export async function claimLegacyData(toId, options = {}) {
                 }
             }
 
-            if (!dryRun && !(await relocate(base, `${base}_${toId}`, value, storeName))) {
-                failed.push(`${storeName}:${base}`);
+            // The companion goes first and the bare keys go last, so whatever fails, a rerun finds the pair whole
+            const companion = COMPANION_BASES[storeName]?.[base];
+            const companionTo = `${companion}_${toId}`;
+            const bareCompanion = companion ? await readKey(companion, storeName) : { ok: true, value: null };
+            const graves = companion ? await readKey(companionTo, storeName) : { ok: true, value: null };
+            if (!bareCompanion.ok || !graves.ok) {
+                failed.push(`${storeName}:${base}`, `${storeName}:${companion}`);
                 continue;
             }
-            claimed.push(`${storeName}:${base}`);
+            // No bare tombstones came with the backup: the destination's own stay in place and would keep
+            // hiding a restored session it had deleted. Drop only the ids the restored map holds.
+            const newGraves = bareCompanion.value ?? gravesWithout(graves.value, value);
 
-            const companion = COMPANION_BASES[storeName]?.[base];
-            const bareCompanion = companion ? await storage.get(companion, storeName, null) : null;
-            if (bareCompanion !== null) {
-                const landed = dryRun || (await relocate(companion, `${companion}_${toId}`, bareCompanion, storeName));
-                (landed ? claimed : failed).push(`${storeName}:${companion}`);
-            } else if (companion && !dryRun) {
-                // No bare tombstones came with the backup, so the destination's own stay in place and would
-                // keep hiding a restored session it had deleted. Drop only the ids the restored map holds.
-                const graves = await storage.get(`${companion}_${toId}`, storeName, null);
-                if (graves && typeof graves === 'object' && value && typeof value === 'object') {
-                    const kept = { ...graves };
-                    for (const id of Object.keys(value)) delete kept[id];
-                    if (Object.keys(kept).length !== Object.keys(graves).length) {
-                        await storage.set(`${companion}_${toId}`, kept, storeName, true);
-                    }
+            if (!dryRun) {
+                if (
+                    newGraves !== graves.value &&
+                    (await storage.set(companionTo, newGraves, storeName, true)) === false
+                ) {
+                    failed.push(`${storeName}:${base}`, `${storeName}:${companion}`);
+                    continue;
                 }
+                if (!(await relocate(base, `${base}_${toId}`, value, storeName))) {
+                    // The destination keeps its old sessions, so it keeps the deletions that go with them
+                    if (newGraves !== graves.value) {
+                        if (graves.value === null) await storage.delete(companionTo, storeName);
+                        else await storage.set(companionTo, graves.value, storeName, true);
+                    }
+                    failed.push(`${storeName}:${base}`);
+                    continue;
+                }
+                if (bareCompanion.value !== null) await storage.delete(companion, storeName);
             }
+            claimed.push(`${storeName}:${base}`);
+            if (bareCompanion.value !== null) claimed.push(`${storeName}:${companion}`);
         }
     }
 
@@ -243,24 +266,29 @@ export async function moveScopedData(fromId, toId, options = {}) {
                 skipped.push(`${storeName}:${fromKey}`);
                 continue;
             }
+            // Companion first and sources last, as in `claimLegacyData`. Tombstones at a destination whose
+            // sessions then fail to arrive cover nothing it has, and the rerun writes them again
+            const companion = COMPANION_BASES[storeName]?.[base];
+            const companionFrom = `${companion}_${fromId}`;
+            const companionTo = `${companion}_${toId}`;
+            const graves = companion ? await readKey(companionFrom, storeName) : { ok: true, value: null };
+            if (
+                !graves.ok ||
+                (!dryRun &&
+                    graves.value !== null &&
+                    (await storage.set(companionTo, graves.value, storeName, true)) === false)
+            ) {
+                failed.push(`${storeName}:${fromKey}`, `${storeName}:${companionFrom}`);
+                continue;
+            }
             if (!dryRun && !(await relocate(fromKey, toKey, value, storeName))) {
                 failed.push(`${storeName}:${fromKey}`);
                 continue;
             }
             moved.push(`${storeName}:${fromKey} → ${toKey}`);
-
-            const companion = COMPANION_BASES[storeName]?.[base];
-            if (companion) {
-                const companionFrom = `${companion}_${fromId}`;
-                const companionTo = `${companion}_${toId}`;
-                const companionValue = await storage.get(companionFrom, storeName, null);
-                if (companionValue !== null) {
-                    if (dryRun || (await relocate(companionFrom, companionTo, companionValue, storeName))) {
-                        moved.push(`${storeName}:${companionFrom} → ${companionTo}`);
-                    } else {
-                        failed.push(`${storeName}:${companionFrom}`);
-                    }
-                }
+            if (graves.value !== null) {
+                if (!dryRun) await storage.delete(companionFrom, storeName);
+                moved.push(`${storeName}:${companionFrom} → ${companionTo}`);
             }
         }
     }
