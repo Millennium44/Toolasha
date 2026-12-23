@@ -461,6 +461,24 @@ describe('the search against exhaustive search', () => {
         const loose = await run({ rates, gold: 30_000, target: 20 }, { frontierCap: 100_000 });
         expect(loose.bounded).toBe(false);
     });
+
+    test('a cheapest search that dropped trade-offs says so', async () => {
+        // Held tea makes the cheapest search keep a frontier too, and trimming it can lose the cheapest route
+        const teaBill = [{ itemHrid: '/items/wisdom_tea', perHour: 12, unitPrice: 3_000 }];
+        const rates = Array.from({ length: 6 }, (_, index) =>
+            rate(`R${index}`, {
+                flatRate: true,
+                xpPerHour: 1_000 + index * 400,
+                goldPerHour: -(36_000 + index * index * 900),
+                teaBill,
+            })
+        );
+        const spec = { rates, gold: 1e9, target: 20, heldOf: () => 40 };
+        const tight = await run(spec, { frontierCap: 2 });
+        expect(tight.notes.join(' ')).toContain('a slightly cheaper route may exist');
+        const loose = await run(spec, { frontierCap: 100_000 });
+        expect(loose.notes).toEqual([]);
+    });
 });
 
 describe('the frontier sweep', () => {

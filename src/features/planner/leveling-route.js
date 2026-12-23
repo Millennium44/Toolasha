@@ -898,6 +898,13 @@ export async function runRouteSearch(input, options = {}) {
         );
     }
 
+    if (searches.find((search) => search.objective === 'cheapest').bounded) {
+        notes.push(
+            `The cheapest search kept the ${frontierCap} best trade-offs per level and dropped the rest, ` +
+                'so a slightly cheaper route may exist.'
+        );
+    }
+
     return {
         status: 'route',
         message: '',
