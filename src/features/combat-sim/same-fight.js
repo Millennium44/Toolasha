@@ -144,13 +144,14 @@ export function createFightShare({ simulate, over, keyOf = fightKey }) {
          * @param {Object} params - `runSimulation` params
          * @param {Object} [options]
          * @param {boolean} [options.preempt=false] - As `runSimulation` takes it
-         * @param {boolean} [options.keep=true] - Whether anyone may ask for this fight again; false drops the result
-         *   (a hundred kilobytes and up) once it is handed over
+         * @param {Function} [options.keep] - Given the fight's key, whether anyone may ask for it again (default:
+         *   yes); if not, the result (a hundred kilobytes and up) is dropped once it is handed over
          * @returns {Promise<Object>} SimResult
          */
-        async run(params, { preempt = false, keep = true } = {}) {
+        async run(params, { preempt = false, keep = () => true } = {}) {
             const start = () => simulate(params, null, { preempt, workers: 1 });
-            const id = idOf(keyOf(params), params.hours);
+            const key = keyOf(params);
+            const id = idOf(key, params.hours);
             if (id === null) return start();
             while (runs.has(id)) {
                 try {
@@ -173,7 +174,7 @@ export function createFightShare({ simulate, over, keyOf = fightKey }) {
             })();
             runs.set(id, running);
             const result = await running;
-            if (!keep) runs.delete(id);
+            if (!keep(key)) runs.delete(id);
             return structuredClone(result);
         },
     };

@@ -9,6 +9,7 @@ import config from '../../core/config.js';
 import { compareAdvisorAcquisition } from './upgrade-route-comparison.js';
 import { acquisitionBookPrice } from '../../utils/acquisition-route.js';
 import { patientTickPrice } from '../../utils/patient-tick.js';
+import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import { calculateArtisanBonus } from '../../utils/material-calculator.js';
 import {
     actionStartEligibility,
@@ -6103,6 +6104,9 @@ export function testRulesCostDetailNames(costDetail, gameData) {
     return [...found].map((hrid) => gameData?.itemDetailMap?.[hrid]?.name || hrid.split('/').pop().replace(/_/g, ' '));
 }
 
+/** How long a search works out which options are the same fight before it lets the page run */
+const KEY_SLICE_MS = 30;
+
 /**
  * Run the full upgrade analysis: baseline sim + one sim per candidate.
  * @param {Object} params - { playerDTOs, playerIndex, selfHrid, zoneHrid, difficultyTier, hours, communityBuffs,
@@ -6544,14 +6548,12 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         seed: simSeed,
         taskDamageMode: TASK_DAMAGE_OFF,
     });
-    const fightKeys = new Map();
-    // The fights more than one candidate comes out as; only their results are worth holding on to
+    // The fights more than one candidate comes out as; only their results are worth holding on to, and only their
+    // keys (tens of kilobytes each) are kept
     const sharedKeys = new Set();
+    const sharedKeyOf = new Map();
     /** A candidate's fight, as `fightKey` writes it (null: never shared), for grouping and the time plan */
-    const candidateKey = (candidate) => {
-        if (!fightKeys.has(candidate)) fightKeys.set(candidate, fightKey(candidateFight(candidate)));
-        return fightKeys.get(candidate);
-    };
+    const candidateKey = (candidate) => sharedKeyOf.get(candidate) ?? fightKey(candidateFight(candidate));
 
     /**
      * One candidate's sim at `simHours`, paired with a baseline of the same length and seed. Stop rejects the
@@ -6564,10 +6566,10 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         try {
             // One worker each: the queue is what keeps the cores busy here.
             // Preempting would have each candidate cancel the one before it.
-            // The key is taken from these very params, not from the list `candidateKey` keeps for planning
+            // The key is taken from these very params, not from the ones kept for planning
             return await fights.run(
                 { ...candidateFight(candidate), hours: simHours },
-                { keep: sharedKeys.has(candidateKey(candidate)) }
+                { keep: (key) => sharedKeys.has(key) }
             );
         } catch (error) {
             if (stoppedHere()) return null;
@@ -6884,25 +6886,42 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     // fight another lane is running, and the rest of a group is done as soon as its first is. A combat level's row
     // takes sims of its own, so it stays alone
     const fightGroups = [];
-    const groupByKey = new Map();
-    candidatesWithCost.forEach((candidate, index) => {
-        const key = candidate.type === 'combat_level' ? null : candidateKey(candidate);
-        const group = key === null ? undefined : groupByKey.get(key);
-        if (group) {
-            group.push(index);
-            sharedKeys.add(key);
-            return;
+    const baselineGroups = new Set();
+    {
+        // One key text per distinct fight, let go with this block
+        const groupByKey = new Map();
+        // A key takes a millisecond or more for a full party: hundreds in one go would freeze the page
+        let sliceStart = now();
+        for (const [index, candidate] of candidatesWithCost.entries()) {
+            if (now() - sliceStart > KEY_SLICE_MS) {
+                await yieldToBrowser();
+                // The candidates left out were never going to be simulated: every row is null once stopped
+                if (stoppedHere()) break;
+                sliceStart = now();
+            }
+            const key = candidate.type === 'combat_level' ? null : candidateKey(candidate);
+            const known = key === null ? undefined : groupByKey.get(key);
+            if (known) {
+                known.group.push(index);
+                sharedKeys.add(known.key);
+                // The first one's text for all of them, so equal keys are held once
+                sharedKeyOf.set(candidatesWithCost[known.group[0]], known.key).set(candidate, known.key);
+                continue;
+            }
+            const group = [index];
+            fightGroups.push(group);
+            if (key === null) continue;
+            groupByKey.set(key, { key, group });
+            // Only the baselines have run by now
+            if (fights.holds(key, hours)) baselineGroups.add(group);
         }
-        const started = [index];
-        fightGroups.push(started);
-        if (key !== null) groupByKey.set(key, started);
-    });
+    }
     // Of the rows an earlier session measured, the sims it took from another of its rows, counted as `reusedSims` is
     let savedReusedSims = 0;
     for (const group of fightGroups) {
-        // Only the baselines have run by now. A group that is the baseline's fight takes its result, all of it;
-        // any other, all but the first, in this session and in an earlier one alike
-        const asBaseline = fights.holds(candidateKey(candidatesWithCost[group[0]]), hours);
+        // A group that is the baseline's fight takes its result, all of it; any other, all but the first, in this
+        // session and in an earlier one alike
+        const asBaseline = baselineGroups.has(group);
         const reusers = (indexes) => (asBaseline ? indexes : indexes.slice(1));
         // Followers leave the time plan now, so the estimate does not count sims that will not run
         for (const index of reusers(group.filter((i) => !savedRows.has(i)))) {

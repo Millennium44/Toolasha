@@ -221,6 +221,47 @@ describe('progress and time left', () => {
     });
 });
 
+describe('working out which options are the same fight', () => {
+    /** Every look at the clock takes 20 ms, and how often a task of the page's got to run before the first option */
+    const slow = async (options) => {
+        let ticks = 0;
+        let running = true;
+        const tick = () => {
+            if (!running) return;
+            ticks++;
+            setTimeout(tick, 0);
+        };
+        let ticksBefore = null;
+        const real = runSimulation.getMockImplementation();
+        runSimulation.mockImplementation(async (params) => {
+            if (runSimulation.mock.calls.length === 1) {
+                const result = await real(params);
+                setTimeout(tick, 0);
+                return result;
+            }
+            ticksBefore ??= ticks;
+            return real(params);
+        });
+        let at = 0;
+        const result = await search(setup(), { now: () => (at += 20), ...options(() => ticks) });
+        running = false;
+        return { result, ticksBefore };
+    };
+
+    test('lets the page run in between, and shares the same fights', async () => {
+        const { result, ticksBefore } = await slow(() => ({}));
+        expect(ticksBefore).toBeGreaterThan(1);
+        expect(result.results).toHaveLength(8);
+        expect(runSimulation).toHaveBeenCalledTimes(5);
+    });
+
+    test('Stop pressed in between simulates nothing more', async () => {
+        const { result } = await slow((ticks) => ({ abortSignal: () => ticks() > 0 }));
+        expect(result.results).toEqual([]);
+        expect(runSimulation).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe('failure, Stop and resume', () => {
     const failOnce = (match) => {
         const real = runSimulation.getMockImplementation();

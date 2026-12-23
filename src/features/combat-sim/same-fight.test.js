@@ -317,7 +317,7 @@ describe('sharing a run', () => {
 
     test('a result nobody else will ask for is let go', async () => {
         const fights = share(async () => ({ ok: 1 }));
-        expect(await fights.run(fight(), { keep: false })).toEqual({ ok: 1 });
+        expect(await fights.run(fight(), { keep: () => false })).toEqual({ ok: 1 });
         expect(fights.holds(fightKey(fight()), 1)).toBe(false);
     });
 });
