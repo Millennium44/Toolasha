@@ -363,6 +363,8 @@ describe('counters, damage taken and the time split through a refresh', () => {
         const before = figures();
         expect(before).toMatchObject({ lost: 500, takenSeconds: 3, dead: 1, splitPartial: false });
         expect(before.counters.auto.parry.damage).toBe(500);
+        // Split under the enemy it was dealt to as well
+        expect(damage.damageBreakdown().players[0].enemies[0].counters.auto.parry.damage).toBe(500);
         await vi.advanceTimersByTimeAsync(LIVE_SESSION_PERSIST_MS);
         await reload();
         emit('new_battle', battle());

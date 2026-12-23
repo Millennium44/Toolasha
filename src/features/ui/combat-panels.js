@@ -889,9 +889,13 @@ function splitCounters(abilities, counters) {
  */
 function abilityCells(ability) {
     const attempts = ability.hits + ability.misses;
-    const reflected = attempts === 0 && ability.damage > 0 && (ability.reflects > 0 || isReflectRow(ability));
+    // Thorns counters are counted by the splat too: damage that answered a blow, with no swing of one's own
+    const thorns = ability.action === 'counter:thorns';
+    const reflected =
+        thorns || (attempts === 0 && ability.damage > 0 && (ability.reflects > 0 || isReflectRow(ability)));
+    const splats = thorns ? ability.hits : ability.reflects;
     let count = wholeCount(attempts);
-    if (reflected) count = ability.reflects > 0 ? `↩ ${wholeCount(ability.reflects)}` : '—';
+    if (reflected) count = splats > 0 ? `↩ ${wholeCount(splats)}` : '—';
     return [
         { text: `• ${COUNTER_LABELS[ability.action] || actionLabel(ability.action)}` },
         { text: abilityRateText(ability), color: ROW_COLORS.good },
