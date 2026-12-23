@@ -464,6 +464,16 @@ describe('what the panels add over their tiles', () => {
         expect(text).toContain('20 kills × 2.4K HP = 48.0K');
     });
 
+    test('health the monsters spent on their own abilities is not in the health bars figure', () => {
+        const [rat, wolf] = state.breakdown.enemies;
+        state.breakdown = { ...state.breakdown, enemies: [{ ...rat, selfPaid: 6000 }, wolf] };
+        dpsPanel.show();
+        const text = dpsPanel.panel.textContent;
+
+        expect(text).toContain('286.7'); // 86,000 / 300
+        expect(text).toContain('20 kills × 2.4K HP − 6.0K spent on its own abilities = 42.0K');
+    });
+
     test('with nothing dead it says so rather than dividing by nothing', () => {
         state.breakdown = { ...state.breakdown, enemies: [{ name: 'Rat', damage: 10, hits: 1, kills: 0, maxHP: 0 }] };
         dpsPanel.show();

@@ -78,6 +78,13 @@ describe('health a monster spends on its own Insanity', () => {
         expect(tracker.damageBreakdown().team.damage).toBe(19_400 - 3383);
     });
 
+    test('is told apart on the enemy rows, so the health bars add up to the damage', () => {
+        replay(insanityMagic);
+        const { enemies, team } = tracker.damageBreakdown();
+        expect(enemies.reduce((sum, enemy) => sum + enemy.selfPaid, 0)).toBe(3383);
+        expect(enemies.reduce((sum, enemy) => sum + enemy.kills * enemy.maxHP - enemy.selfPaid, 0)).toBe(team.damage);
+    });
+
     test('leaves a real bleed in the same battle alone', () => {
         const { damage, byAction } = replay(insanityBleed);
         expect(byAction[DOT_ACTION]).toBe(357);

@@ -762,6 +762,16 @@ function dotNote(row) {
 }
 
 /**
+ * The health the killed ones of a monster lost to somebody else: their full bars, less what
+ * they spent on their own abilities (Insanity).
+ * @param {Object} enemy - From `damageBreakdown`
+ * @returns {number}
+ */
+function healthDestroyed(enemy) {
+    return Math.max(0, enemy.kills * enemy.maxHP - (enemy.selfPaid || 0));
+}
+
+/**
  * DPs' second reading of the same run: what the corpses say.
  *
  * The table measures attributed hits, and attribution has holes — a bleed, a
@@ -801,7 +811,7 @@ function enemyHealthCard(breakdown) {
         return holder;
     }
 
-    const health = killed.reduce((sum, enemy) => sum + enemy.kills * enemy.maxHP, 0);
+    const health = killed.reduce((sum, enemy) => sum + healthDestroyed(enemy), 0);
     const kills = killed.reduce((sum, enemy) => sum + enemy.kills, 0);
     const battleTime = breakdown.seconds;
     const totalTime = Math.max(breakdown.logging, battleTime);
@@ -832,7 +842,7 @@ function enemyHealthCard(breakdown) {
     );
     heading.append(title, figures);
     holder.appendChild(heading);
-    holder.appendChild(note('Based on enemy max HP only.'));
+    holder.appendChild(note('Based on enemy max HP, less what enemies spent on their own abilities.'));
 
     // One strip rather than four rows: they are the inputs to the figures
     // above, and a column of labels reads as if they were findings themselves
@@ -942,8 +952,9 @@ function enemyTile(enemy) {
 
     const sum = document.createElement('div');
     sum.textContent =
-        `${formatWithSeparator(enemy.kills)} kills × ${formatKMB(enemy.maxHP)} HP = ` +
-        `${formatKMB(enemy.kills * enemy.maxHP)}`;
+        `${formatWithSeparator(enemy.kills)} kills × ${formatKMB(enemy.maxHP)} HP ` +
+        (enemy.selfPaid > 0 ? `− ${formatKMB(enemy.selfPaid)} spent on its own abilities ` : '') +
+        `= ${formatKMB(healthDestroyed(enemy))}`;
     Object.assign(sum.style, { color: COLORS.textDim, fontSize: '10.5px' });
 
     tile.append(name, sum);

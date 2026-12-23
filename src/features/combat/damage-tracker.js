@@ -652,6 +652,8 @@ export function damageBreakdown() {
             // the monster has never been seen alive this session, because a
             // guess here would be a claim about how hard the fight was.
             maxHP: monsterHealth[name] ?? null,
+            // Health the killed ones spent on their own abilities (Insanity), which nobody destroyed
+            selfPaid: entry.selfPaid || 0,
             accuracy: swings > 0 ? entry.hits / swings : null,
             critRate: entry.hits > 0 ? entry.crits / entry.hits : null,
             dps: measurable ? entry.damage / seconds : null,
@@ -1219,6 +1221,19 @@ export default {
                 foldEnemies(enemyTally, events, nameOf);
                 foldTeam(team, events);
                 noteHitTape(events, now);
+
+                // Part of a dead monster's health bar was its own doing. Counted when it dies,
+                // since the bars are counted by the kill
+                const spent = (battle.selfPaid ||= {});
+                for (const [index, amount] of Object.entries(state.lastSelfPaid.monsters)) {
+                    spent[index] = (spent[index] || 0) + amount;
+                }
+                for (const event of events) {
+                    const name = event.isKill ? nameOf(event.monsterIndex) : null;
+                    if (!name || !spent[event.monsterIndex]) continue;
+                    enemyTally[name].selfPaid = (enemyTally[name].selfPaid || 0) + spent[event.monsterIndex];
+                    delete spent[event.monsterIndex];
+                }
 
                 // Credited only to a tick's sole owner, so a kill on a shared or
                 // ownerless tick stays a kill of the monster and nobody's
