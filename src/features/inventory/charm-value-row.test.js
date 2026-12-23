@@ -157,6 +157,20 @@ describe('the panel renders', () => {
         expect(text()).toContain('Charm Upgrades (8.00%)');
     });
 
+    test('two costly charms of different value do not read alike, and neither reads 0.00', () => {
+        game.prices = {
+            '/items/grandmaster_melee_charm:0': { ask: 1_700_000_000 },
+            '/items/grandmaster_melee_charm:5': { ask: 3_200_000_000 },
+        };
+        charmPanel.show();
+        // 8% for 1.7B and 12.8% for 3.2B; the trainee charm keeps its two decimals
+        expect(text()).toContain('0.0047');
+        expect(text()).toContain('0.0040');
+        expect(text()).toContain('4.00');
+        expect(text()).not.toContain('0.00%');
+        expect(text()).not.toMatch(/0\.00(?!\d)/);
+    });
+
     test('a charm worth less than yours is a downgrade, not missing', () => {
         charmPanel.show();
         // Seeing that a charm two tiers down is a fraction of the price is how

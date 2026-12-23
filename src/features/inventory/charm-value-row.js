@@ -232,6 +232,16 @@ function section(body, { id, title, defaultOpen = true }) {
     return content;
 }
 
+/**
+ * Exp/M as the column shows it. Two decimals, except under 0.1: the costly charms being compared sit there,
+ * and two decimals show several of them alike, or as 0.00.
+ * @param {number} value - Bonus per million coins
+ * @returns {string}
+ */
+function perMillionText(value) {
+    return value < 0.1 ? value.toPrecision(2) : value.toFixed(2);
+}
+
 /** One row of the charm table's grid */
 function tableRow() {
     const line = document.createElement('div');
@@ -341,7 +351,7 @@ function charmLine(charm, worn) {
         cell(`${charm.experience.toFixed(2)}%`, ROW_COLORS.good),
         cell(charm.price > 0 ? formatKMB(charm.price) : 'no data', charm.price > 0 ? ROW_COLORS.gold : ROW_COLORS.dim),
         cell(
-            charm.experiencePerMillion === null ? '—' : charm.experiencePerMillion.toFixed(2),
+            charm.experiencePerMillion === null ? '—' : perMillionText(charm.experiencePerMillion),
             charm.experiencePerMillion === null ? ROW_COLORS.dim : ROW_COLORS.accent
         )
     );
