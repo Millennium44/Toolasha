@@ -11,15 +11,21 @@ class NetworkAlert {
         this.container = null;
         this.unregisterHandlers = [];
         this.isVisible = false;
+        /** What is wrong right now, or null once a fetch has succeeded; outlives the header element */
+        this.message = null;
     }
 
     /**
      * Initialize network alert display
      */
     initialize() {
-        if (!config.getSetting('networkAlert')) {
-            return;
-        }
+        // Called once per page, before settings load, so the setting is judged at every draw instead of here
+        this.unregisterHandlers.push(
+            config.onSettingChange('networkAlert', (enabled) => {
+                if (!enabled) this._conceal();
+                else if (this.message) this.show(this.message);
+            })
+        );
 
         // 1. Watch for header to appear (handles SPA navigation)
         const unregister = domObserver.onClass('NetworkAlert', 'Header_totalLevel', (elem) => {
@@ -74,6 +80,9 @@ class NetworkAlert {
         } else {
             totalLevelElem.insertAdjacentElement('afterend', this.container);
         }
+
+        // The game redrew its header (or drew it after the fetch failed): the trouble is not over
+        if (this.message && config.getSetting('networkAlert')) this._reveal();
     }
 
     /**
@@ -81,6 +90,7 @@ class NetworkAlert {
      * @param {string} message - Alert message to display
      */
     show(message = '⚠️ Market data unavailable') {
+        this.message = message;
         if (!config.getSetting('networkAlert')) {
             return;
         }
@@ -97,17 +107,27 @@ class NetworkAlert {
             }
         }
 
-        if (this.container) {
-            this.container.textContent = message;
-            this.container.style.display = 'block';
-            this.isVisible = true;
-        }
+        this._reveal();
+    }
+
+    /** Put the current message on screen, if there is somewhere to put it */
+    _reveal() {
+        if (!this.container) return;
+        this.container.textContent = this.message;
+        this.container.style.display = 'block';
+        this.isVisible = true;
     }
 
     /**
-     * Hide the network alert
+     * Hide the network alert: market data loaded
      */
     hide() {
+        this.message = null;
+        this._conceal();
+    }
+
+    /** Take the message off screen without forgetting it */
+    _conceal() {
         if (this.container && document.body.contains(this.container)) {
             this.container.style.display = 'none';
             this.isVisible = false;
