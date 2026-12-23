@@ -19,6 +19,22 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - Saving a trial plan no longer writes over one saved in another tab that you have not seen. That plan is shown first, and your text stays in the box.
 - A chat line from January 1 is no longer dated a year early when your clock is a little slow.
 
+### Finished tasks stay in the task totals
+
+Tasks waiting for Claim Reward now count in the task statistics and the tokens tile.
+
+### Rush floor advice survives a level-up
+
+The labyrinth's rush floor advice judges only fights from your current build, and says how many more it needs instead of going quiet.
+
+### House costs show when they lean on vendor prices
+
+A "≥" marks a house cost that uses a vendor price because a material has no market price. Hover it to see which materials.
+
+### Risk of Ruin finishes long runs
+
+Runs of thousands of actions finish in seconds instead of timing out, with the same results.
+
 ### DPS tracker matches real fights
 
 - Damage from Spike Shell and Retribution is credited to the ability, also after a recast in mid-fight. It went to auto attack or bleed.
