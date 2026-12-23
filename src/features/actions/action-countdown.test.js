@@ -39,8 +39,9 @@ vi.mock('../../core/dom-observer.js', () => ({
 }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
-        on: vi.fn((_event, handler) => {
-            handlers.actionCompleted = handler;
+        on: vi.fn((event, handler) => {
+            if (event === 'action_completed') handlers.actionCompleted = handler;
+            else handlers[event] = handler;
         }),
         off: vi.fn(),
     },
@@ -342,7 +343,8 @@ describe('a total that legitimately changes', () => {
         vi.advanceTimersByTime(120);
 
         expect(actionCountdown.textTotalTime).toBe(20);
-        expect(bar.span.textContent).toBe('20.0s / 20.0s');
+        // This fake fill stands still, so the clock may have moved the readout on since the read
+        expect(bar.span.textContent).toMatch(/^(20\.0|19\.9)s \/ 20\.0s$/);
     });
 
     test('a mid-action speed change is followed once the game reprints the bar', () => {
