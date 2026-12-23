@@ -639,4 +639,19 @@ describe('stopping clear losers early', () => {
         });
         expect(off.resim.budgetMs).toBeCloseTo(400_000, 3);
     });
+
+    test('a resumed run counts the quick runs of saved rows that then ran in full', async () => {
+        const saved = { rows: [] };
+        const checkpoint = {
+            onStart: (info) => Object.assign(saved, info, { rows: [...info.rows] }),
+            onBaseline: (value) => (saved.baselineDigest = value),
+            onRow: (index, row) => saved.rows.push([index, structuredClone(row)]),
+        };
+        await run(setup(), { checkpoint });
+        // Every row saved, after a first pass of 414 h simulated in 414 s: the same budget as the run itself
+        const result = await run(setup({ resimCloseCalls: true }), {
+            checkpoint: { resume: { ...saved, firstPassMs: 414_000 } },
+        });
+        expect(result.resim.budgetMs).toBeCloseTo(480_000, 3);
+    });
 });

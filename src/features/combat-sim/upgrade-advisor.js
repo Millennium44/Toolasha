@@ -6367,8 +6367,9 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     // against them: a running cost the baseline could not price for certain leaves every row unjudged. This run's own
     // full baseline is always finished here, resumed runs and All players included. Dropped from the
     // plan before time left is next reported
-    const quickRuns =
-        anyMayStop && !(Number(baselineResult.deaths?.[playerHrid]) > 0) && !hasUncertainCost(baselineMetrics);
+    const baselineAllowsQuick =
+        !(Number(baselineResult.deaths?.[playerHrid]) > 0) && !hasUncertainCost(baselineMetrics);
+    const quickRuns = anyMayStop && baselineAllowsQuick;
     if (anyMayStop && !quickRuns) {
         work.cancel('short:baseline', shortUnits);
         candidatesWithCost.forEach((candidate, index) => {
@@ -6834,11 +6835,16 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     // Close calls: rows the first pass could not tell from the leader are simulated again for longer
     let resim = null;
     if (resimCloseCalls && !abortSignal?.() && results.length > 1) {
-        // In full-length sims: a short run is a share of one, and a stopped candidate never ran its full one. A
-        // saved stopped row's short run is inside the earlier session's time
+        // In full-length sims: a short run is a share of one, and a stopped candidate never ran its full one. The
+        // short runs of saved rows, stopped or not, are inside the earlier session's time: every one that may stop
+        // had one, under the same baseline. So did the short baseline, when this session ran none
         const stoppedCount = results.filter((row) => row.stoppedEarly).length;
-        const savedStopped = [...savedRows.values()].filter((row) => row.stoppedEarly).length;
-        const firstPassSims = candidatesWithCost.length + 1 + (shortSims + savedStopped) * shortUnits - stoppedCount;
+        const savedShort =
+            shortHours && baselineAllowsQuick
+                ? [...savedRows.keys()].filter((index) => canStopEarly(candidatesWithCost[index])).length
+                : 0;
+        const savedShortSims = savedShort ? savedShort + (shortBase ? 0 : 1) : 0;
+        const firstPassSims = candidatesWithCost.length + 1 + (shortSims + savedShortSims) * shortUnits - stoppedCount;
         resim = await resimCloseCallRows(results, {
             firstPassMs: priorFirstPassMs + Math.max(0, now() - firstPassStartedAt),
             firstPassSims,
