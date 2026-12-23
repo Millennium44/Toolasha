@@ -23,9 +23,9 @@
  *
  * Everything else is ignored, including the game's own errors and the Chrome
  * extension "message channel closed" noise that every page on the internet
- * sees. Consecutive identical messages collapse into one entry with a count,
- * so a feature failing on every mutation does not flush the rest of the log
- * out of the buffer.
+ * sees. A message identical to a recent one collapses into its entry with a
+ * count, so a feature failing on every mutation (or two of them taking turns)
+ * does not flush the rest of the log out of the buffer.
  *
  * Never throws and never recurses: a logging hook that can itself fail is a
  * second bug on top of the first, so every path here is wrapped and the
@@ -34,6 +34,9 @@
 
 /** How many entries the buffer keeps before the oldest falls off */
 export const ERROR_LOG_CAP = 200;
+
+/** How many of the newest entries a repeat is looked for in */
+const REPEAT_WINDOW = 20;
 
 const MAX_MESSAGE_LENGTH = 500;
 const MAX_STACK_LINES = 12;
@@ -139,7 +142,7 @@ function notify() {
 }
 
 /**
- * Record one failure, collapsing it into the newest entry when it repeats.
+ * Record one failure, collapsing it into a recent entry when it repeats. The entry moves to the newest end.
  * @param {'console'|'error'|'rejection'} kind - Where it came from
  * @param {string|null} module - The `[Module]` prefix, if any
  * @param {string} message - What happened
@@ -147,11 +150,20 @@ function notify() {
  */
 function record(kind, module, message, stack) {
     const text = String(message || '(no message)').slice(0, MAX_MESSAGE_LENGTH);
-    const newest = entries[entries.length - 1];
-    if (newest && newest.kind === kind && newest.module === module && newest.message === text) {
-        newest.count += 1;
-        newest.ts = Date.now();
-        if (!newest.stack && stack) newest.stack = stack;
+    let at = entries.length - 1;
+    const oldest = Math.max(0, entries.length - REPEAT_WINDOW);
+    while (
+        at >= oldest &&
+        !(entries[at].kind === kind && entries[at].module === module && entries[at].message === text)
+    ) {
+        at -= 1;
+    }
+    if (at >= oldest) {
+        const [repeated] = entries.splice(at, 1);
+        repeated.count += 1;
+        repeated.ts = Date.now();
+        if (!repeated.stack && stack) repeated.stack = stack;
+        entries.push(repeated);
     } else {
         entries.push({ ts: Date.now(), kind, module, message: text, stack: stack || '', count: 1 });
         while (entries.length > ERROR_LOG_CAP) entries.shift();
