@@ -102,6 +102,13 @@ describe('reading a chat stamp as a date', () => {
         expect(stamp({ first: 1, second: 1, hour: 0, minute: 2 }, newYear)).toEqual(new Date(2028, 0, 1, 0, 2, 0, 0));
     });
 
+    test('a slow clock still on 31 December reads a 1 January stamp as the coming year', () => {
+        const slow = new Date(2028, 11, 31, 23, 59, 30);
+        expect(stamp({ first: 1, second: 1, hour: 0, minute: 0, sec: 5 }, slow)).toEqual(
+            new Date(2029, 0, 1, 0, 0, 5, 0)
+        );
+    });
+
     test('a stamp a little ahead of a slow clock stays in this year', () => {
         const slow = new Date(2028, 5, 10, 12, 0, 0);
         expect(stamp({ first: 10, second: 6, hour: 12, minute: 5 }, slow)).toEqual(new Date(2028, 5, 10, 12, 5, 0, 0));
