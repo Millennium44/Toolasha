@@ -6,6 +6,55 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Boss countdown counts the boss fight properly
+
+The boss countdown timed boss fights like normal ones, so it ran short near the boss. Boss fights and a dungeon's final wave are now timed apart, a "+" shows until one has been timed, and a party change starts the pace over.
+
+### Labyrinth records and skilling advice
+
+- Clearing a room after a mid-room reload records your best level, and a room lost and then shrouded no longer counts as a win.
+- Skilling Rec badges and the skip autofill follow tool, buff and level changes, and the Rec hover includes your buffs and gear.
+- Rooms simmed at exactly 100% or 0% no longer get a contradictory "sim too high" note.
+
+### Lab searches are steadier and faster
+
+- The Upgrade tab's Levels column compares every option on one shared seed, so an upgrade that does nothing reads +0.
+- With a 100% target, Find Max drops a level at its first loss, and no search runs past its fight limit.
+- Forced armor rows only offer gear you can equip, and weapon-and-robes rows use the ★ robes you hold.
+
+### Guild trial tools
+
+- A finished trial is no longer saved as "cut short" when you switch character, and a deleted one stays deleted after a reload.
+- Tiers read right when the sign-up count is unknown, and for parties of 51 to 60.
+- The recommended assignment never scores below your current sign-ups.
+- Plans with Chinese punctuation or ability names are read correctly, a heading that names no trial is pointed out, and members with unknown abilities are counted as unknown.
+- A 70-player scoreboard redraws many times faster.
+
+### Skill tiles
+
+- A hidden tile can no longer remove the 🏆 from every tile, and tiles hidden for a loss are not marked best.
+- Switching Craft On/Off reprices the tiles at once.
+- Production tiles in hidden tabs are drawn when you open the tab.
+
+### Market charts and listings
+
+- Opening an item shows "loading price history…" instead of the last item's chart.
+- A few failed volume lookups no longer hide volume for minutes, and errors from the old source no longer pause a new one.
+- "Updated N of M" counts only prices the table took, and collectable listings move to the top in every language.
+
+### Crafting and achievement costs
+
+- A refined item whose base has no price is marked unpriced in alchemy costs instead of looking cheap.
+- The Medium Pouch achievement points at the right recipe, and the Philosopher's Stone one no longer tells you to transmute a stone.
+
+### Smaller fixes
+
+- Tooltips that ran off the window on ordinary monitors are moved back in.
+- Dungeon run times are read from chat in more regional formats, such as Australia, Canada and India.
+- The ability tooltip no longer counts an active cast speed scroll twice.
+- The chat calculator keeps every digit of long results and never answers "-0".
+- Goals appear at once when added or removed, and Confirm Discard on a task works in Chinese.
+
 ### Mayhem, Pierce and Parry follow the new patch (test server)
 
 - The Combat Simulator gives Mayhem weapons 5% more damage and Pierce weapons 10% armor penetration on auto attacks against the last enemy, even when it is the only one.
