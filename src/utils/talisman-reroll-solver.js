@@ -1557,6 +1557,54 @@ function makeSolution(parts) {
 }
 
 /**
+ * A solution as plain data, to cross from a worker: the lookup functions go, and the state lookup becomes its keys.
+ * Its big arrays belong to `transfer`, so handing them over copies nothing (and empties them on this side).
+ * @param {Object} solution
+ * @returns {{packed: Object, transfer: ArrayBuffer[]}}
+ */
+export function packSolution(solution) {
+    const buffers = new Set();
+    const pack = (layer) => {
+        const plain = {};
+        for (const [name, value] of Object.entries(layer)) {
+            if (typeof value === 'function' || name === 'stateIndex' || name === 'upper') continue;
+            plain[name] = value;
+            if (ArrayBuffer.isView(value)) buffers.add(value.buffer);
+        }
+        // States are numbered in the order their keys rise, so the keys alone are the lookup
+        plain.stateKeyList = Float64Array.from(layer.stateIndex.keys());
+        buffers.add(plain.stateKeyList.buffer);
+        if (layer.upper) plain.upper = pack(layer.upper);
+        return plain;
+    };
+    const packed = pack(solution);
+    return { packed, transfer: [...buffers] };
+}
+
+/**
+ * The solution {@link packSolution} packed, with its lookups back.
+ * @param {Object} packed
+ * @returns {Object}
+ */
+export function unpackSolution(packed) {
+    const { stateKeyList: keys, upper, ...parts } = packed;
+    const stateIndex = {
+        get(key) {
+            let low = 0;
+            let high = keys.length - 1;
+            while (low <= high) {
+                const middle = (low + high) >> 1;
+                if (keys[middle] === key) return middle;
+                if (keys[middle] < key) low = middle + 1;
+                else high = middle - 1;
+            }
+            return undefined;
+        },
+    };
+    return makeSolution({ ...parts, stateIndex, ...(upper ? { upper: unpackSolution(upper) } : {}) });
+}
+
+/**
  * Compress a real list of modifiers into the solver's state.
  * @param {Object} solution
  * @param {Array<{hrid: string, grade: number}>} modifiers

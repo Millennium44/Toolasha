@@ -164,7 +164,8 @@ export function createOrbCostWorker({
 
     /**
      * One request, settled with the worker's reply.
-     * @param {Object} message - `{op, typeHrid, n, targets, talisman}`
+     * @param {Object} message - `{op: 'fresh'|'owned', typeHrid, n, targets, talisman}`, or `{op: 'solve', problem}` for
+     *   a whole solution (`unpackSolution` reads its result; it needs no tables)
      * @param {Function} [isStopped] - Read every `pollMs` while the request is open; true cancels it
      * @returns {Promise<Object>}
      */

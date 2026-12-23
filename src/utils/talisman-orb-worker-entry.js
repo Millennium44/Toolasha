@@ -19,7 +19,7 @@
  */
 
 import { solveShape, renamed, costFromSolution } from './talisman-orb-costs.js';
-import { buildProblem, solveSteps } from './talisman-reroll-solver.js';
+import { buildProblem, packSolution, solveSteps } from './talisman-reroll-solver.js';
 
 /** How long a solve runs before the worker reads its messages (a cancel) */
 const SLICE_MS = 50;
@@ -42,7 +42,7 @@ function macrotaskYield() {
 
 /**
  * The worker's message handler, apart from the worker global so a test can drive it.
- * @param {Function} post - Sends one reply
+ * @param {Function} post - Sends one reply, with the buffers to hand over (`solve` only)
  * @param {Object} [options]
  * @param {Function} [options.now]
  * @param {Function} [options.yieldNow]
@@ -55,9 +55,40 @@ export function createOrbWorkerHandler(post, { now = () => Date.now(), yieldNow 
     const cancelled = new Set();
     let queue = Promise.resolve();
 
+    /**
+     * Run one solve to its end, reading messages between slices.
+     * @param {number} id
+     * @param {Object} problem
+     * @returns {Promise<Object|null>} The solution; null when the request was cancelled
+     */
+    const run = async (id, problem) => {
+        const runner = solveSteps(problem);
+        let step = runner.next();
+        let sliceStart = now();
+        while (!step.done) {
+            if (now() - sliceStart > SLICE_MS) {
+                await yieldNow();
+                if (cancelled.delete(id)) return null;
+                // A heartbeat: the page reads silence as a worker the browser killed without an error
+                post({ id, progress: true });
+                sliceStart = now();
+            }
+            step = runner.next();
+        }
+        return step.value;
+    };
+
     const serve = async (message) => {
         const { id, op, typeHrid, n, targets, talisman } = message;
         if (cancelled.delete(id)) return post({ id, cancelled: true });
+        if (op === 'solve') {
+            // The whole solution, for the reroll advisor: handed over, never kept here
+            const solution = await run(id, message.problem);
+            if (!solution) return post({ id, cancelled: true });
+            cancelled.delete(id);
+            const { packed, transfer } = packSolution(solution);
+            return post({ id, result: packed }, transfer);
+        }
         if (!tables) return post({ id, error: 'The orb worker has no talisman tables.' });
         const { key, sorted } = solveShape(n, targets, tables.modifierDetailMap);
         const fullKey = `${typeHrid}|${key}`;
@@ -73,20 +104,9 @@ export function createOrbWorkerHandler(post, { now = () => Date.now(), yieldNow 
             if (built.status !== 'ok') {
                 cache.set(fullKey, null);
             } else {
-                const runner = solveSteps(built.problem);
-                let step = runner.next();
-                let sliceStart = now();
-                while (!step.done) {
-                    if (now() - sliceStart > SLICE_MS) {
-                        await yieldNow();
-                        if (cancelled.delete(id)) return post({ id, cancelled: true });
-                        // A heartbeat: the page reads silence as a worker the browser killed without an error
-                        post({ id, progress: true });
-                        sliceStart = now();
-                    }
-                    step = runner.next();
-                }
-                cache.set(fullKey, step.value);
+                const solution = await run(id, built.problem);
+                if (!solution) return post({ id, cancelled: true });
+                cache.set(fullKey, solution);
             }
         }
         cancelled.delete(id);
@@ -120,6 +140,6 @@ export function createOrbWorkerHandler(post, { now = () => Date.now(), yieldNow 
 
 // In a worker (no window): answer the page
 if (typeof window === 'undefined' && typeof self !== 'undefined' && typeof self.postMessage === 'function') {
-    const handle = createOrbWorkerHandler((reply) => self.postMessage(reply));
+    const handle = createOrbWorkerHandler((reply, transfer = []) => self.postMessage(reply, transfer));
     self.onmessage = (event) => handle(event.data);
 }

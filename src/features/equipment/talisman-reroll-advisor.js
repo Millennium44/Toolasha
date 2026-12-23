@@ -56,7 +56,9 @@ import {
     solveSteps,
     REROLL_MODES,
     targetStates,
+    unpackSolution,
 } from '../../utils/talisman-reroll-solver.js';
+import { createOrbCostWorker } from '../../utils/talisman-orb-worker.js';
 import { luckSummary, seedFrom, simulateLuck } from '../../utils/talisman-reroll-luck.js';
 
 const MODAL_CLASS = 'TalismanModal_talismanModal';
@@ -68,6 +70,8 @@ const MAX_WANTED = MAX_WANTED_LINES;
 /** Line rows on show before any are filled; from there on one empty row follows the last filled one */
 const MIN_ROWS = 6;
 const CACHE_LIMIT = 3;
+/** An unused solve worker is let go after this long */
+const WORKER_IDLE_MS = 60 * 1000;
 /** Played-out strategies kept (one per talisman state: each press moves to a new one) */
 const LUCK_CACHE_LIMIT = 8;
 
@@ -467,6 +471,8 @@ class TalismanRerollAdvisor {
         this.modalObserver = null;
         this.watchedModal = null;
         this.renderTimer = null;
+        /** The solve worker: undefined until first needed, null where none can run or it failed */
+        this.solveWorker = undefined;
         this.sliceTimer = null;
         this.targets = new Map();
         this.needs = new Map();
@@ -1270,15 +1276,52 @@ class TalismanRerollAdvisor {
         }
     }
 
-    /** Solve in slices so the window stays responsive; a newer request replaces an older one */
+    /**
+     * Solve in a worker, or in slices on the page where none can run; a newer request replaces an older one.
+     */
     startSolve(key, shape, problem) {
         if (this.running?.key === key) return;
         // A new solve is for a new target or new prices: a luck simulation under way played the old one
         this.cancelLuck();
         if (this.sliceTimer) clearTimeout(this.sliceTimer);
-        const runner = solveSteps(problem);
-        const job = { key, runner };
+        this.sliceTimer = null;
+        const job = { key };
         this.running = job;
+        if (this.solveWorker === undefined) this.solveWorker = createOrbCostWorker({ idleMs: WORKER_IDLE_MS });
+        if (this.solveWorker) this.solveInWorker(job, shape, problem);
+        else this.solveInPage(job, shape, problem);
+    }
+
+    /** One solve in the worker; a worker that fails is given up and the page solves instead */
+    async solveInWorker(job, shape, problem) {
+        const dropped = () => this.running !== job || !this.initialized;
+        const worker = this.solveWorker;
+        let reply;
+        let solution = null;
+        try {
+            reply = await worker.request({ op: 'solve', problem }, dropped);
+            if (reply.result && !dropped()) solution = unpackSolution(reply.result);
+        } catch (error) {
+            reply = { error: String(error?.message || error) };
+        }
+        if (reply.error) {
+            console.warn('[TalismanRerollAdvisor] Solving in the page, the worker failed:', reply.error);
+            worker.dispose();
+            if (this.solveWorker === worker) this.solveWorker = null;
+        }
+        if (dropped()) return;
+        if (!solution) {
+            this.solveInPage(job, shape, problem);
+            return;
+        }
+        this.running = null;
+        this.remember(job.key, shape, solution);
+        this.schedule();
+    }
+
+    /** One solve on the page's thread, in slices so the window stays responsive */
+    solveInPage(job, shape, problem) {
+        const runner = solveSteps(problem);
         const slice = () => {
             this.sliceTimer = null;
             if (this.running !== job || !this.initialized) return;
@@ -1288,7 +1331,7 @@ class TalismanRerollAdvisor {
                 while (!step.done && Date.now() - started < SLICE_MS) step = runner.next();
                 if (step.done) {
                     this.running = null;
-                    this.remember(key, shape, step.value);
+                    this.remember(job.key, shape, step.value);
                     this.schedule();
                     return;
                 }
@@ -1413,6 +1456,8 @@ class TalismanRerollAdvisor {
             }
             this.unwatch();
             this.clear();
+            this.solveWorker?.dispose();
+            this.solveWorker = undefined;
         } catch (error) {
             console.error('[TalismanRerollAdvisor] Disable failed part-way:', error);
         } finally {

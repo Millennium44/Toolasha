@@ -314,7 +314,7 @@ An order book or View All Enhancement Levels table already on screen kept its ol
 
 - Pick up to ten lines instead of six, as many as a Focus Orb takes. More rows appear as you fill them, and Suggest can offer up to ten too.
 - Lines at the same grade are planned together, so six or more at G6 now get an answer instead of "Not reachable".
-- Planning is two to three times faster, and four different lines are now worked out exactly, Mutation Orbs included. Some costs shown for large targets change slightly because of it.
+- Planning runs in the background and is much faster, and four different lines are now worked out exactly, Mutation Orbs included. Some costs shown for large targets change slightly because of it.
 
 ### Reroll advisor: suggested lines and a luck range
 

@@ -11,7 +11,7 @@ vi.mock('./talisman-reroll-solver.js', async (importOriginal) => {
     return { ...original, solveSteps: vi.fn(original.solveSteps) };
 });
 
-const { solveSteps } = await import('./talisman-reroll-solver.js');
+const { advise, buildProblem, solve, solveSteps, unpackSolution } = await import('./talisman-reroll-solver.js');
 const { OrbCostSolver } = await import('./talisman-orb-costs.js');
 const { createOrbWorkerHandler } = await import('./talisman-orb-worker-entry.js');
 const { createOrbCostWorker } = await import('./talisman-orb-worker.js');
@@ -205,6 +205,72 @@ describe('orb costs solved in the worker', () => {
         remote.onReset();
         await s.freshCost(COMBAT, [{ hrid: H('armor'), minGrade: 3 }]);
         expect(s.solves).toBe(2);
+    });
+});
+
+describe('a whole solution solved in the worker', () => {
+    const problemOf = (targets, need, lineCount, addLine = null) => {
+        const built = buildProblem({
+            talismanTypeHrid: COMBAT,
+            lineCount,
+            targets,
+            need,
+            info: TALISMAN_INFO,
+            modifierDetailMap: REROLL_MODIFIERS,
+            weights,
+            addLine,
+        });
+        expect(built.status).toBe('ok');
+        return built.problem;
+    };
+    /** What the page receives: the reply cloned with its buffers handed over, as postMessage does */
+    const crossing = async (message, during) => {
+        const replies = [];
+        const handle = createOrbWorkerHandler((reply, transfer) => {
+            replies.push(structuredClone(reply, { transfer: transfer || [] }));
+        });
+        handle(structuredClone(message));
+        during?.(handle);
+        await vi.waitFor(() => expect(replies.some((r) => !r.progress)).toBe(true));
+        return replies.find((r) => !r.progress);
+    };
+
+    test('advises exactly as one solved in the page, adds and their upper layers included', async () => {
+        const targets = [
+            { hrid: H('critical_damage'), minGrade: 3 },
+            { hrid: H('armor'), minGrade: 3 },
+            { hrid: H('tenacity'), minGrade: 2, required: true },
+        ];
+        const cores = { '/items/basic_talisman_core': 50, '/items/advanced_talisman_core': 200 };
+        for (const addLine of [null, { coreWeights: cores }, { coreWeights: {} }]) {
+            const problem = problemOf(targets, 2, 2, addLine);
+            const here = solve(problem);
+            const { result } = await crossing({ type: 'cost', id: 1, op: 'solve', problem });
+            const there = unpackSolution(result);
+            expect(there.stateCount).toBe(here.stateCount);
+            for (const lines of [
+                [line('armor', 2), line('smite', 1)],
+                [line('tenacity', 2), line('hp_regen', 5)],
+                [line('critical_damage', 3), line('armor', 6)],
+            ]) {
+                for (const lockedModifierHrid of ['', lines[0].hrid]) {
+                    const row = talismanRow(1, lines, { lockedModifierHrid });
+                    expect(advise(there, row, targets, 2)).toEqual(advise(here, row, targets, 2));
+                }
+            }
+            for (let layer = here, other = there; layer; layer = layer.upper, other = other.upper) {
+                for (const [key, index] of layer.stateIndex) expect(other.stateIndex.get(key)).toBe(index);
+                expect(other.stateIndex.get(-1)).toBeUndefined();
+            }
+        }
+    });
+
+    test('cancelled while it waits its turn: says so and solves nothing', async () => {
+        const problem = problemOf([{ hrid: H('armor'), minGrade: 3 }], 1, 2);
+        const reply = await crossing({ type: 'cost', id: 4, op: 'solve', problem }, (handle) =>
+            handle({ type: 'cancel', id: 4 })
+        );
+        expect(reply).toEqual({ id: 4, cancelled: true });
     });
 });
 
