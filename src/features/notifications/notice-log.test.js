@@ -38,6 +38,7 @@ vi.mock('../../core/storage.js', () => ({
         },
         parseJSON: (raw) => (typeof raw === 'string' ? JSON.parse(raw) : raw),
         setJSON: async (key, value) => {
+            if (store.refuseWrites) return false;
             // Cloned on the way in, as IndexedDB would: a store handing back the
             // same object the log is still mutating would hide every bug here
             store.data.set(key, JSON.parse(JSON.stringify(value)));
@@ -84,6 +85,7 @@ beforeEach(() => {
     store.data.clear();
     store.character = 'char-1';
     store.read = null;
+    store.refuseWrites = false;
     _resetNoticeLog();
 });
 
@@ -141,6 +143,23 @@ describe('the bound', () => {
 });
 
 describe('persistence', () => {
+    test('a notice whose write was refused survives a character switch and is saved later', async () => {
+        await loadNoticeLog();
+        store.refuseWrites = true;
+        appendNotice(notice({ at: 5, subject: 'Cheese' }));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        store.dmHandlers.character_switching?.();
+        store.character = 'char-2';
+        store.refuseWrites = false;
+
+        store.character = 'char-1';
+        appendNotice(notice({ at: 6, subject: 'Milk' }));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        const saved = store.data.get(noticeLogKey('char-1'));
+        expect(saved.entries.map((entry) => entry.subject)).toEqual(['Cheese', 'Milk']);
+    });
+
     test('what was appended is what is read back', async () => {
         appendNotice(notice({ at: 5, subject: 'Cheese' }));
         appendNotice(notice({ at: 6, subject: 'Milk' }));

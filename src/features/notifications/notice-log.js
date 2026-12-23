@@ -293,7 +293,7 @@ async function persist(shared, { clearing = false } = {}) {
     if (shared.loadedFor !== shared.characterId) return;
 
     try {
-        await storage.setJSON(
+        const written = await storage.setJSON(
             noticeLogKey(shared.characterId),
             {
                 entries: shared.entries,
@@ -323,7 +323,9 @@ async function persist(shared, { clearing = false } = {}) {
                     ),
             }
         );
-        shared.dirty = false;
+        // A refused write answers false without throwing: the record stays dirty, so a character switch keeps it
+        // in memory and the next save carries it
+        if (written !== false) shared.dirty = false;
     } catch (error) {
         console.error('[NoticeLog] Could not save the notice log:', error);
     }
