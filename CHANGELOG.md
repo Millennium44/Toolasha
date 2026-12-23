@@ -20,6 +20,29 @@ An inventory item worth more both crafted and through alchemy now gets both dots
 
 An × in its header hides it, and the "∑ Tracker" button on the Enhancing page brings it back.
 
+### Buff board names the right drink
+
+- Super and Ultra drinks no longer show under the basic drink's name.
+- In a fight, Stamina, Intelligence and Critical Coffee are listed.
+- Dragon Scale Coffee reads +400 instead of +40,000%.
+
+### Net worth changes explain excluded items
+
+An item you exclude from net worth now reads as excluded, not "Gone: held before, none now".
+
+### Enrage countdown follows the server's clock
+
+The countdown on a monster's portrait was wrong if your device's clock was off by more than a minute.
+
+### Zone buttons work in every game language
+
+With the game in another language, buttons that open a combat zone did nothing for zones with a single monster, or while you were already fighting.
+
+### Lighter Sim Accuracy and steadier DPS
+
+- Sim Accuracy no longer re-reads the whole recording after every fight, a small stutter on long recordings.
+- The party's DPS waits for the first five seconds like each player's does, instead of flashing a wild number.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights
