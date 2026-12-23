@@ -108,6 +108,7 @@ class MaxProduceable {
         this.DEBOUNCE_DELAY = 300; // 300ms debounce for event handlers
         this.timerRegistry = createTimerRegistry();
         this.resizeObserver = null;
+        this.tabRevealObserver = null; // Watches the hidden skill tabs that hold tiles waiting to be drawn
     }
 
     /**
@@ -502,6 +503,7 @@ class MaxProduceable {
 
             if (maxCrafts === null) {
                 data.displayElement.style.display = 'none';
+                data.maxCrafts = null;
                 data.lastHtml = null; // Force the next render to rewrite and re-show the element
                 this.syncStatsLayout(actionPanel, data.displayElement);
                 return;
@@ -614,6 +616,21 @@ class MaxProduceable {
             return;
         }
 
+        this.renderStats(actionPanel, data);
+    }
+
+    /**
+     * Draw a production tile's stat lines from its stored figures and size them to fit. A tile in a hidden
+     * tab is drawn when the tab is shown.
+     * @param {HTMLElement} actionPanel - Action panel container
+     * @param {Object} data - Stored action data
+     */
+    renderStats(actionPanel, data) {
+        if (this.deferWhileHidden(actionPanel, data)) return;
+        data.stale = false;
+
+        const { maxCrafts, profitPerHour, expPerHour, hasMissingPrices, outputPriceEstimated, excludeSellTax } = data;
+
         // Color coding for "Can produce"
         let canProduceColor;
         if (maxCrafts === 0) {
@@ -631,7 +648,7 @@ class MaxProduceable {
         const showProfit = config.getSetting('actionPanel_showProfitPerHour_production');
         const showExp = config.getSetting('actionPanel_showExpPerHour_production');
 
-        const scrollMark = tileScrollMarker(simulated);
+        const scrollMark = tileScrollMarker(data.simulatedScrolls);
         let html = '';
 
         if (showMaxProduceable) {
@@ -643,12 +660,12 @@ class MaxProduceable {
             if (hasMissingPrices) {
                 html += `<div class="mwi-action-stat-line" style="white-space: nowrap;">`;
                 html += `<span data-stat="profit" style="color: ${config.SCRIPT_COLOR_ALERT};">Profit/hr: -- ⚠</span></div>`;
-            } else if (resolvedProfitPerHour !== null) {
-                const profitColor = resolvedProfitPerHour >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS;
-                const profitSign = resolvedProfitPerHour >= 0 ? '' : '-';
+            } else if (profitPerHour !== null) {
+                const profitColor = profitPerHour >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS;
+                const profitSign = profitPerHour >= 0 ? '' : '-';
                 const estimatedNote = outputPriceEstimated ? ' ⚠' : '';
                 html += `<div class="mwi-action-stat-line" style="white-space: nowrap;">`;
-                html += `<span data-stat="profit"${sellTaxTitleAttr(excludeSellTax)} style="color: ${profitColor};">Profit/hr: ${profitSign}${formatKMB(Math.abs(resolvedProfitPerHour))}${estimatedNote}${sellTaxMarker(excludeSellTax)}${scrollMark}</span></div>`;
+                html += `<span data-stat="profit"${sellTaxTitleAttr(excludeSellTax)} style="color: ${profitColor};">Profit/hr: ${profitSign}${formatKMB(Math.abs(profitPerHour))}${estimatedNote}${sellTaxMarker(excludeSellTax)}${scrollMark}</span></div>`;
             }
         }
 
@@ -661,7 +678,7 @@ class MaxProduceable {
             showProfit &&
             showExp &&
             !hasMissingPrices &&
-            resolvedProfitPerHour !== null &&
+            profitPerHour !== null &&
             expPerHour !== null &&
             expPerHour > 0
         ) {
@@ -683,6 +700,48 @@ class MaxProduceable {
         data.displayElement.style.display = 'block';
         data.displayElement.style.visibility = 'hidden';
         this.fitLineFontSizes(actionPanel, data.displayElement);
+    }
+
+    /**
+     * Put off drawing a tile that sits in a hidden tab: its figures are kept, and the tab is watched so the
+     * tile is drawn when it is shown. Asked of the class on the tab, so no layout is read.
+     * @param {HTMLElement} actionPanel - Action panel container
+     * @param {Object} data - Stored action data
+     * @returns {boolean} True when the tile is hidden and must not be drawn now
+     */
+    deferWhileHidden(actionPanel, data) {
+        const hiddenTab = actionPanel.closest('[class*="TabPanel_hidden"]');
+        if (!hiddenTab) return false;
+        data.stale = true;
+        if (!this.tabRevealObserver) {
+            this.tabRevealObserver = new MutationObserver((mutations) => this.drawRevealedTiles(mutations));
+        }
+        this.tabRevealObserver.observe(hiddenTab, { attributes: true, attributeFilter: ['class'] });
+        return true;
+    }
+
+    /**
+     * Draw the tiles of a tab that has just been shown. Runs from the MutationObserver, so before the next
+     * paint: the tab never appears with the figures or the best marks it was hidden with.
+     * @param {MutationRecord[]} mutations - Class changes on watched tabs
+     */
+    drawRevealedTiles(mutations) {
+        const shown = mutations
+            .map((mutation) => mutation.target)
+            .filter((tab) => !tab.matches('[class*="TabPanel_hidden"]'));
+        if (!shown.length) return;
+
+        let drew = false;
+        for (const [actionPanel, data] of this.actionElements.entries()) {
+            // `maxCrafts` is absent until the tile's first figures are in (that update draws it), and null
+            // when there is no count to show
+            if (!data.stale || !data.displayElement || data.maxCrafts == null) continue;
+            if (!shown.some((tab) => tab.contains(actionPanel))) continue;
+            this.renderStats(actionPanel, data);
+            drew = true;
+        }
+        // Now, not with the next update: the blended Eff. XP line and the marks come from this pass
+        if (drew) this.addBestActionIndicators();
     }
 
     /**
@@ -853,6 +912,9 @@ class MaxProduceable {
             const isBestProfit = bestProfitPanels.includes(actionPanel);
             const isBestExp = bestExpPanels.includes(actionPanel);
             const isBestOverall = bestOverallPanels.includes(actionPanel);
+
+            // A tile in a hidden tab still counts towards the best above; it is drawn when the tab is shown
+            if (this.deferWhileHidden(actionPanel, data)) continue;
 
             const profitSpan = data.displayElement.querySelector('[data-stat="profit"]');
             if (profitSpan) {
@@ -1045,6 +1107,8 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
     syncAllStatsLayouts() {
         for (const [actionPanel, data] of this.actionElements.entries()) {
             if (!document.body.contains(actionPanel) || !data.displayElement) continue;
+            // No height to read in a hidden tab; the draw on reveal syncs it
+            if (actionPanel.closest('[class*="TabPanel_hidden"]')) continue;
             this.scheduleStatsLayoutSync(actionPanel, data.displayElement);
         }
     }
@@ -1099,6 +1163,8 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
             this.resizeObserver.disconnect();
             this.resizeObserver = null;
         }
+        this.tabRevealObserver?.disconnect();
+        this.tabRevealObserver = null;
 
         // CRITICAL: Remove injected DOM elements BEFORE clearing Maps
         // This prevents detached SVG elements from accumulating

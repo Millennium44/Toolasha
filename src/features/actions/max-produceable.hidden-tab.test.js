@@ -1,7 +1,8 @@
 /** @vitest-environment happy-dom */
 
 /**
- * The best marks on production tiles when some of the tiles are hidden.
+ * The best marks on production tiles when some of the tiles are hidden, and tiles in hidden skill tabs, which
+ * are not drawn until their tab is shown.
  */
 
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -90,6 +91,11 @@ function mount(sizes, { hide = true } = {}) {
     });
 }
 
+/** Show one tab and hide the rest, then let the class observer run */
+const show = async (tabs, index) => {
+    tabs.forEach((tab, i) => tab.classList.toggle(HIDDEN, i !== index));
+    await Promise.resolve();
+};
 const tiles = () => [...maxProduceable.actionElements.values()];
 const tileHtml = () => tiles().map((d) => d.displayElement.innerHTML);
 
@@ -135,5 +141,92 @@ describe('best marks with hidden tiles', () => {
         await maxProduceable.updateAllCounts();
 
         expect(tiles()[1].displayElement.textContent).toContain('🏆');
+    });
+});
+
+describe('tiles in hidden skill tabs', () => {
+    test('draws only the visible tiles, and marks none of them for a best that sits in a hidden tab', async () => {
+        mount([5, 29]);
+        await maxProduceable.updateAllCounts();
+
+        expect(tileHtml().filter(Boolean)).toHaveLength(5);
+        // The best profit (a33) is hidden and the best exp (a0) is visible
+        expect(document.body.textContent).not.toContain('💰');
+        expect(tileHtml()[0]).toContain('🧠');
+        // 5 renders + 5 refits after the marks; with every tile drawn it was 68
+        expect(fits.mock.calls.length).toBe(10);
+        expect(tiles()[33].profitPerHour).toBe(1033);
+    });
+
+    test('a tab shown is drawn before the next task, exactly as if it had never been hidden', async () => {
+        mount([5, 29], { hide: false });
+        await maxProduceable.updateAllCounts();
+        const control = tileHtml();
+
+        const tabs = mount([5, 29]);
+        await maxProduceable.updateAllCounts();
+        await show(tabs, 1);
+
+        expect(tileHtml().slice(5)).toEqual(control.slice(5));
+        expect(tileHtml()[33]).toContain('💰');
+    });
+
+    test('counts and a best that move while a tab is hidden are right when the tab comes back', async () => {
+        const tabs = mount([5, 29]);
+        await maxProduceable.updateAllCounts();
+        await show(tabs, 1);
+
+        state.profit[hrid(2)] = 90000;
+        state.count[hrid(2)] = 777;
+        await maxProduceable.updateAllCounts();
+        expect(tileHtml()[2]).not.toContain('777');
+
+        await show(tabs, 0);
+        expect(tileHtml()[2]).toContain('Can produce: 777');
+        expect(tileHtml()[2]).toContain('💰');
+    });
+
+    test('a tile whose first figures are not in yet is left for that update to draw', async () => {
+        const tabs = mount([1, 1]);
+        const [, pending] = [...maxProduceable.actionElements.keys()];
+        maxProduceable.deferWhileHidden(pending, maxProduceable.actionElements.get(pending));
+        await show(tabs, 1);
+        expect(tileHtml()[1]).toBe('');
+    });
+
+    test('a hidden tile whose count became unavailable stays blank when the tab is shown', async () => {
+        const tabs = mount([1, 1]);
+        await maxProduceable.updateAllCounts();
+        state.count[hrid(1)] = null;
+        await maxProduceable.updateAllCounts();
+        await show(tabs, 1);
+        expect(tiles()[1].displayElement.style.display).toBe('none');
+    });
+
+    test('a hidden tile that lost its profit stays hidden when the tab is shown', async () => {
+        state.hideNegative = true;
+        const tabs = mount([1, 1]);
+        await maxProduceable.updateAllCounts();
+        state.profit[hrid(1)] = -5;
+        await maxProduceable.updateAllCounts();
+        await show(tabs, 1);
+        const panel = [...maxProduceable.actionElements.keys()][1];
+        expect(panel.style.display).toBe('none');
+    });
+
+    test('no layout sync is queued for a hidden tile', async () => {
+        const sync = vi.spyOn(maxProduceable, 'scheduleStatsLayoutSync').mockImplementation(() => {});
+        mount([2, 3]);
+        await maxProduceable.updateAllCounts();
+        expect(sync).toHaveBeenCalledTimes(2);
+    });
+
+    test('stopping drops the watch on the hidden tabs', async () => {
+        const tabs = mount([1, 1]);
+        await maxProduceable.updateAllCounts();
+        const draw = vi.spyOn(maxProduceable, 'drawRevealedTiles');
+        maxProduceable.disable();
+        await show(tabs, 1);
+        expect(draw).not.toHaveBeenCalled();
     });
 });
