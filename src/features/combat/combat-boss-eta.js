@@ -187,7 +187,15 @@ class CombatBossEta {
         // Tier is a separate field on the action, not part of the hrid — two
         // tiers of the same zone share battlesPerBoss but not battle pacing,
         // so both are part of the identity the rolling average is keyed on.
-        const zoneKey = combatAction ? `${combatAction.actionHrid}:${combatAction.difficultyTier ?? ''}` : null;
+        // A member joining or leaving changes the pace as much as a new tier does
+        const party = Object.values(data?.players || {})
+            .filter((player) => player && !player.leftCombat)
+            .map((player) => player.character?.id ?? player.name)
+            .sort()
+            .join(',');
+        const zoneKey = combatAction
+            ? `${combatAction.actionHrid}:${combatAction.difficultyTier ?? ''}:${party}`
+            : null;
         if (zoneKey !== this.zoneKey) {
             this.zoneKey = zoneKey;
             this.samples = [];

@@ -223,6 +223,25 @@ describe('combat boss eta', () => {
         expect(combatBossEta.getEtaText()).toBe('1 to boss · ~20s+ left');
     });
 
+    test('a party change forgets the pace of the old party', () => {
+        inBossZone();
+        const me = { character: { id: 1 } };
+        const mate = { character: { id: 2 } };
+        game.wsHandlers.new_battle({ battleId: 321, players: [me] });
+        vi.advanceTimersByTime(20_000);
+        game.wsHandlers.new_battle({ battleId: 322, players: [me] });
+        expect(combatBossEta.getEtaText()).toContain('~');
+
+        vi.advanceTimersByTime(20_000);
+        game.wsHandlers.new_battle({ battleId: 323, players: [me, mate] });
+        expect(combatBossEta.getEtaText()).toBe('7 to boss');
+
+        // The same two in another order are the same party
+        vi.advanceTimersByTime(10_000);
+        game.wsHandlers.new_battle({ battleId: 324, players: [mate, me] });
+        expect(combatBossEta.getEtaText()).toContain('~');
+    });
+
     test('the phone stylesheet is installed with the chip and removed with it', () => {
         game.actions = [{ actionHrid: BOSS_ZONE, isDone: false, ordinal: 0, difficultyTier: 0 }];
         game.actionDetails[BOSS_ZONE] = bossZoneDetail;
