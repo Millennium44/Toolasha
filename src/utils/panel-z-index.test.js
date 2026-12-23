@@ -398,6 +398,15 @@ describe('isPanelFrontmost', () => {
         expect(isPanelFrontmost(only)).toBe(true);
     });
 
+    test('a panel that is closed but kept hidden does not count as in front', () => {
+        const open = keep();
+        const hidden = keep();
+        bringPanelToFront(hidden);
+        hidden.style.display = 'none';
+
+        expect(isPanelFrontmost(open)).toBe(true);
+    });
+
     test('a panel that was never registered is not in front of anything', () => {
         const loose = makePanel();
 

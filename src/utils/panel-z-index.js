@@ -162,6 +162,8 @@ export function isPanelFrontmost(el) {
     const mine = parseInt(el.style.zIndex) || base;
     for (const p of panels) {
         if (p === el || selfManaged.has(p)) continue;
+        // Several panels (Combat Sim, Lab Sim, the enhancing tracker) close by hiding and stay registered
+        if (p.style.display === 'none') continue;
         if ((parseInt(p.style.zIndex) || base) > mine) return false;
     }
     return true;
