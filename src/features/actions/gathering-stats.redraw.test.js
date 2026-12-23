@@ -61,6 +61,7 @@ describe('redrawing a gathering tile that already shows its lines', () => {
         document.body.append(panel);
         stats.actionElements.set(panel, { actionHrid: '/actions/foraging/egg', displayElement: display });
         await stats.updateAllStats();
+        stats.addBestActionIndicators();
         display.style.visibility = '';
     });
     afterEach(async () => {

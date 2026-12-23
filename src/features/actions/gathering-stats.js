@@ -398,15 +398,21 @@ class GatheringStats {
         await Promise.all(updatePromises);
 
         // Re-render the stat text on each panel (skipRender only updated data, not DOM)
+        let replacedLines = false;
         for (const [actionPanel, data] of this.actionElements.entries()) {
             if (document.body.contains(actionPanel) && data.displayElement) {
-                this.renderIndicators(actionPanel, data);
+                if (this.renderIndicators(actionPanel, data)) replacedLines = true;
             }
         }
 
-        // Now, in the same task: a rewritten tile is never painted without its marks and blended Eff. XP
-        clearTimeout(this.indicatorUpdateDebounceTimer);
-        this.addBestActionIndicators();
+        // Lines that were showing get their marks and blended Eff. XP back in the same task, never a paint
+        // without them; first draws are batched as before
+        if (replacedLines) {
+            clearTimeout(this.indicatorUpdateDebounceTimer);
+            this.addBestActionIndicators();
+        } else {
+            this.scheduleIndicatorUpdate();
+        }
 
         // Trigger sort via shared manager
         actionPanelSort.triggerSort();
@@ -584,6 +590,7 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
      * Render stat lines into the display element and size them to fit.
      * @param {HTMLElement} actionPanel - Action panel container
      * @param {Object} data - Stored action data
+     * @returns {boolean|undefined} True when lines already showing were replaced
      */
     renderIndicators(actionPanel, data) {
         const { profitPerHour, expPerHour, hasMissingPrices, excludeSellTax } = data;
@@ -635,6 +642,7 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
         // Only a first draw hides until sized: lines already showing are never blanked by a redraw
         if (!showing) data.displayElement.style.visibility = 'hidden';
         this.fitLineFontSizes(actionPanel, data.displayElement);
+        return showing;
     }
 
     /**

@@ -212,7 +212,7 @@ describe('gathering tile with simulated scrolls', () => {
 
         game.settings[TILE_SCROLLS_SETTING] = false;
         await stats.updateAllStats();
-        expect(text(display, 'profit')).toBe('Profit/hr: 1.0K 💰');
+        expect(text(display, 'profit')).toBe('Profit/hr: 1.0K');
         expect(display.title).toBe('');
         expect(display.style.borderTopStyle).toBe('solid');
     });
