@@ -393,8 +393,8 @@ class GoalPlannerPanel {
         this.removed = new Set();
         /** Why the last removal is not on disk, shown until a later one saves */
         this.removeNotice = null;
-        /** The newest list write; the next waits for it, so two quick presses never read over each other */
-        this.writes = null;
+        /** Character → the newest list write; the next waits for it, so two quick presses never read over each other */
+        this.writes = new Map();
         /** Presses so far, so a load they overtook does not put its older list back */
         this.edits = 0;
         this.generation = 0;
@@ -499,7 +499,7 @@ class GoalPlannerPanel {
         this.adding.clear();
         this.removed.clear();
         this.removeNotice = null;
-        this.writes = null;
+        // `writes` stays: an edit already pressed is finished, and the next read or edit waits for it
         this.goals = [];
         this.context = null;
         this.plans = [];
@@ -518,6 +518,9 @@ class GoalPlannerPanel {
     async load() {
         const current = this._currentOperation();
         const edits = this.edits;
+        // An edit from before the panel was last turned off may still be on its way to storage
+        await this.writes.get(dataManager.getCurrentCharacterId() || null);
+        if (!current()) return;
         const goals = await loadGoals();
         if (!current()) return;
         const snapshot = await loadSnapshot();
@@ -759,18 +762,22 @@ class GoalPlannerPanel {
 
     /**
      * Run a list write after the ones pressed before it. With none running it starts in the calling tick.
+     *
+     * The edit was shown the moment it was pressed, so turning the planner off does not cancel it.
      * @param {() => Promise<*>} task - The store call
-     * @returns {Promise<*>} Its answer, or null when the character or the feature changed while it waited
+     * @returns {Promise<*>} Its answer, or null when the character changed while it waited
      */
     async _inOrder(task) {
-        const current = this._currentOperation();
-        const previous = this.writes;
+        const owner = dataManager.getCurrentCharacterId() || null;
+        const previous = this.writes.get(owner);
         let done;
-        this.writes = new Promise((resolve) => (done = resolve));
+        const own = new Promise((resolve) => (done = resolve));
+        this.writes.set(owner, own);
         try {
             if (previous) await previous;
-            return current() ? await task() : null;
+            return (dataManager.getCurrentCharacterId() || null) === owner ? await task() : null;
         } finally {
+            if (this.writes.get(owner) === own) this.writes.delete(owner);
             done();
         }
     }

@@ -1877,6 +1877,40 @@ describe('the list follows the press, not the write', () => {
         expect(goalPlannerPanel.goals).toHaveLength(6);
     });
 
+    test('a removal waiting behind an add still happens when the planner is turned off', async () => {
+        addGold('900000000');
+        remove('900.0M');
+        goalPlannerPanel.disable();
+        await send();
+
+        const amounts = store.data.goalPlannerGoals_char1.filter((goal) => goal.type === 'gold').map((g) => g.amount);
+        expect(amounts).toEqual([500_000_000]);
+        // Turned off: nothing it finishes may fill the panel again
+        expect(goalPlannerPanel.goals).toEqual([]);
+    });
+
+    test('a planner turned back on mid-save lists what the save leaves', async () => {
+        addGold('900000000');
+        remove('900.0M');
+        goalPlannerPanel.disable();
+        const loading = goalPlannerPanel.load();
+        await send();
+        await loading;
+
+        expect(titles().sort()).toEqual(['g-cape', 'g-enh', 'g-gold', 'g-obs']);
+    });
+
+    test('an edit waiting when the character changes is not made on the arriving list', async () => {
+        addGold('900000000');
+        addGold('800000000');
+        goalPlannerPanel.disable();
+        character.id = 'char2';
+        await send();
+
+        expect(store.data.goalPlannerGoals_char2).toBeUndefined();
+        character.id = 'char1';
+    });
+
     test('a removal that cannot be saved says so and stays off the list', async () => {
         store.failWrites = true;
         remove('Observatory 8');
