@@ -66,6 +66,32 @@ The boss countdown timed boss fights like normal ones, so it ran short near the 
 
 With Shared seed on, options that come out as the same fight (two items with the same stats, or the leveling run behind several steps of one combat skill) are simulated once and share the result. Whole searches ran 12 to 28% fewer simulated hours in tests, with identical results.
 
+### Lighter combat and skill pages
+
+- Portrait DPS meters redraw only when the numbers change, and the DPS graph draws long sessions about four times faster.
+- The action countdown, hidden gathering tabs, the Risk of Ruin panel, monster icons and the guild trial sampler do less work in the background.
+
+### DPS graph no longer opens with a spike
+
+A run that started while the game tab was in the background put up to a minute of damage into the graph's first two seconds, in the live graph and the saved one.
+
+### Escape and Ctrl+K
+
+- One press of Escape closes the popup in front and no longer also the panel behind it.
+- Both keys work again after you tick a checkbox in a panel.
+
+### Welcome-back summary and warnings
+
+- Hours you played after switching back to a character are no longer listed as time away, and a new trial week is no longer reported as "No longer signed up".
+- The market data warning survives a redraw of the header and goes away when you turn it off.
+- The Iron Bell tile no longer shows the last character's bells per week after a switch.
+- The copied task CSV has separate Done and Goal columns, so a spreadsheet no longer turns progress into a date.
+- Two errors taking turns no longer push everything else out of the error log.
+
+### Max HP and MP match the game in the simulators
+
+The simulators rounded max HP and MP down where the game rounds to the nearest point.
+
 ### Upgrade searches stop clear losers early
 
 A Combat Sim Upgrade search gives each option a quick run first and skips the full run when it clearly loses DPS, EXP and profit. Skipped options are marked "ruled out early" and show that run's figures. It applies to runs of 48 hours or more with the shared seed on, and is on by default ("Stop clear losers early").
