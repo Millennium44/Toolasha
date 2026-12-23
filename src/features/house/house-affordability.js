@@ -21,7 +21,12 @@ import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import marketAPI from '../../api/marketplace.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
-import { calculateHouseBuildCost, materialUnitPrice } from '../../utils/house-cost-calculator.js';
+import {
+    calculateHouseBuildCost,
+    materialUnitPrice,
+    vendorPricedNames,
+    vendorPriceNote,
+} from '../../utils/house-cost-calculator.js';
 import { heldInInventory } from '../../utils/inventory-reservations.js';
 import { unclaimedBoughtCount } from '../../utils/material-calculator.js';
 import { registerRow } from '../../utils/overlay-rows.js';
@@ -340,6 +345,18 @@ export function unpricedNextLevelMaterials(houseRoomHrid, currentLevel) {
 }
 
 /**
+ * The materials of a room's next level that are counted at vendor price, which makes its cost a floor.
+ * @param {string} houseRoomHrid - Room
+ * @param {number} currentLevel - Level it is at now
+ * @returns {string[]} Item names
+ */
+function vendorPricedNextLevel(houseRoomHrid, currentLevel) {
+    return vendorPricedNames(
+        dataManager.getInitClientData()?.houseRoomDetailMap?.[houseRoomHrid]?.upgradeCostsMap?.[currentLevel + 1]
+    );
+}
+
+/**
  * Which upgrades your coins cover right now.
  *
  * Counted per room rather than as a shopping basket: buying the cheapest
@@ -348,7 +365,8 @@ export function unpricedNextLevelMaterials(houseRoomHrid, currentLevel) {
  *
  * @param {Object} houseRooms - `characterHouseRoomMap`
  * @param {number} coins - Coins in hand
- * @returns {{affordable: number, total: number, cheapest: {name: string, cost: number}|null}}
+ * @returns {{affordable: number, total: number, cheapest: {name: string, cost: number, vendorPriced?: string[]}|null,
+ *   vendorAffordable: number}} `vendorAffordable` of the affordable rooms are judged on a cost that is a floor
  */
 export function affordableUpgrades(houseRooms, coins) {
     const gameData = dataManager.getInitClientData();
@@ -357,6 +375,7 @@ export function affordableUpgrades(houseRooms, coins) {
     let affordable = 0;
     let total = 0;
     let cheapest = null;
+    let vendorAffordable = 0;
     const ignored = untrackedRooms();
 
     // Walk the game's full room list, not the character's. `characterHouseRoomMap`
@@ -379,14 +398,18 @@ export function affordableUpgrades(houseRooms, coins) {
         // A room with only some of its materials priced has a figure that is a part of the bill: it stays in the
         // count, but is not claimed as affordable on a part, and cannot win "cheapest" (short by that material)
         const unpriced = unpricedNextLevelMaterials(houseRoomHrid, level);
-        if (cost <= coins && !unpriced) affordable++;
+        const vendorPriced = vendorPricedNextLevel(houseRoomHrid, level);
+        if (cost <= coins && !unpriced) {
+            affordable++;
+            if (vendorPriced.length) vendorAffordable++;
+        }
         if (!unpriced && (!cheapest || cost < cheapest.cost)) {
             const name = roomDetails[houseRoomHrid]?.name || houseRoomHrid.replace('/house_rooms/', '');
-            cheapest = { name, cost };
+            cheapest = { name, cost, ...(vendorPriced.length && { vendorPriced }) };
         }
     }
 
-    return { affordable, total, cheapest };
+    return { affordable, total, cheapest, vendorAffordable };
 }
 
 /**
@@ -397,7 +420,7 @@ export function affordableUpgrades(houseRooms, coins) {
  *
  * @param {Object} houseRooms - `characterHouseRoomMap`
  * @param {number} coins - Coins in hand
- * @returns {Array<Object>} `{ hrid, name, level, cost, affordable, maxed, unpriced, materials }`
+ * @returns {Array<Object>} `{ hrid, name, level, cost, affordable, maxed, unpriced, vendorPriced, materials }`
  */
 export function roomUpgrades(houseRooms, coins) {
     const gameData = dataManager.getInitClientData();
@@ -417,6 +440,8 @@ export function roomUpgrades(houseRooms, coins) {
             maxed,
             // Materials with no price, so `cost` is only part of the bill and never "affordable"
             unpriced,
+            // Materials counted at vendor price, so `cost` is a floor
+            vendorPriced: maxed ? [] : vendorPricedNextLevel(hrid, level),
             affordable: !maxed && !unpriced && cost > 0 && cost <= coins,
             materials: roomDetails[hrid]?.upgradeCostsMap?.[level + 1] || [],
         };
@@ -661,11 +686,17 @@ class HousesPanel {
         const cheapestPriced = cheapestPricedRoom(counted);
 
         // A room exists but none is fully priced: the count stands, the cheapest clause is left off
+        const floored = counted.filter((room) => room.affordable && room.vendorPriced.length);
+        const flooredCount = floored.length ? ` (${floored.length} on vendor prices)` : '';
+        const floor = cheapestPriced?.vendorPriced.length ? '≥ ' : '';
         this.titleEl.textContent = cheapestPriced
-            ? `Houses — ${buyable} affordable · cheapest ${cheapestPriced.name} ${formatLargeNumber(Math.round(cheapestPriced.cost))}`
+            ? `Houses — ${buyable} affordable${flooredCount} · cheapest ${cheapestPriced.name} ${floor}${formatLargeNumber(Math.round(cheapestPriced.cost))}`
             : cheapest
-              ? `Houses — ${buyable} affordable`
+              ? `Houses — ${buyable} affordable${flooredCount}`
               : 'Houses';
+        const named = new Set(floored.flatMap((room) => room.vendorPriced));
+        for (const name of floor ? cheapestPriced.vendorPriced : []) named.add(name);
+        this.titleEl.title = named.size ? vendorPriceNote([...named]) : '';
 
         this.gridEl.replaceChildren();
         for (const room of rooms) this.gridEl.appendChild(this._tile(room));
@@ -694,8 +725,10 @@ class HousesPanel {
         });
         tile.title = room.maxed
             ? `${room.name} is at the maximum level`
-            : `${room.name} → level ${room.level + 1}: ${formatLargeNumber(Math.round(room.cost))}` +
-              (room.unpriced ? ` (+${room.unpriced} unpriced, so only part of the cost)` : '');
+            : `${room.name} → level ${room.level + 1}: ${room.vendorPriced.length ? '≥ ' : ''}` +
+              formatLargeNumber(Math.round(room.cost)) +
+              (room.unpriced ? ` (+${room.unpriced} unpriced, so only part of the cost)` : '') +
+              (room.vendorPriced.length ? `\n${vendorPriceNote(room.vendorPriced)}` : '');
 
         const top = document.createElement('div');
         Object.assign(top.style, { display: 'flex', alignItems: 'center', gap: '5px' });
@@ -734,6 +767,7 @@ class HousesPanel {
 
         const level = document.createElement('div');
         level.textContent = room.maxed ? `Lv ${room.level} · max` : `Lv ${room.level} → ${room.level + 1}`;
+        if (room.vendorPriced.length) level.textContent += ' · ≥ cost';
         level.style.color = COLORS.textDim;
         level.style.fontSize = '11px';
 
@@ -784,7 +818,8 @@ class HousesPanel {
         const unpricedNote = (count) => (count ? ` (+${count} unpriced)` : '');
 
         const cost = document.createElement('div');
-        cost.textContent = `Upgrade cost ${formatLargeNumber(Math.round(room.cost))}`;
+        cost.textContent = `Upgrade cost ${room.vendorPriced.length ? '≥ ' : ''}${formatLargeNumber(Math.round(room.cost))}`;
+        if (room.vendorPriced.length) cost.title = vendorPriceNote(room.vendorPriced);
         cost.style.color = room.affordable ? COLORS.accent : '#f87171';
         cost.style.marginBottom = '2px';
         this.detailEl.appendChild(cost);
@@ -827,6 +862,8 @@ class HousesPanel {
         // free, and missing coins are not a material to buy
         let unpricedMissing = 0;
         let coinsMissing = 0;
+        // Missing materials priced at the vendor, which makes the missing-materials figure a floor
+        const vendorMissing = [];
         // Set when a material is only enough counting units a buy order has not handed over yet
         let claimNeeded = false;
 
@@ -882,13 +919,18 @@ class HousesPanel {
             // The headline upgrade cost's own chain (the Buy side, then ask, bid, vendor price), so the
             // shortfall can never read cheaper or dearer than the cost it is a part of
             const price = missing && material.itemHrid !== '/items/coin' ? materialUnitPrice(material.itemHrid) : 0;
+            const atVendor = price > 0 && vendorPricedNames([material]).length > 0;
+            if (atVendor) vendorMissing.push(name.textContent);
             if (price > 0) shortfall += price * missing;
             else if (missing && material.itemHrid === '/items/coin') coinsMissing += missing;
             else if (missing) unpricedMissing++;
 
             line.title = missing
                 ? `Short ${formatLargeNumber(missing)} ${name.textContent}` +
-                  (price > 0 ? `, about ${formatLargeNumber(Math.round(price * missing))} to buy.` : '.') +
+                  (price > 0
+                      ? `, ${atVendor ? 'at least' : 'about'} ${formatLargeNumber(Math.round(price * missing))} to buy.`
+                      : '.') +
+                  (atVendor ? `\n${vendorPriceNote([name.textContent])}` : '') +
                   (material.itemHrid === '/items/coin' ? '' : '\nClick to open its marketplace listing.')
                 : toClaim
                   ? `Enough ${name.textContent}, ${formatLargeNumber(toClaim)} to claim from your buy orders.`
@@ -904,7 +946,7 @@ class HousesPanel {
         const shortParts = [];
         if (shortfall) {
             shortParts.push(
-                `Missing materials cost about ${formatLargeNumber(Math.round(shortfall))}` +
+                `Missing materials cost ${vendorMissing.length ? '≥' : 'about'} ${formatLargeNumber(Math.round(shortfall))}` +
                     (unpricedMissing ? ` (+${unpricedMissing} unpriced)` : '')
             );
         } else if (unpricedMissing) {
@@ -915,6 +957,7 @@ class HousesPanel {
             ? 'Every material is ready once you claim your buy orders'
             : 'Every material is already in hand';
         remaining.textContent = shortParts.length ? shortParts.join(' · ') : covered;
+        if (vendorMissing.length) remaining.title = vendorPriceNote(vendorMissing);
         Object.assign(remaining.style, {
             marginTop: '6px',
             paddingTop: '4px',
@@ -1020,7 +1063,7 @@ registerRow({
         const rooms = dataManager.getCombinedData()?.characterHouseRoomMap;
         if (!rooms) return blank(container);
 
-        const { affordable, total, cheapest } = affordableUpgrades(rooms, coinBalance());
+        const { affordable, total, cheapest, vendorAffordable } = affordableUpgrades(rooms, coinBalance());
         if (!total) return blank(container);
 
         rows(container, [
@@ -1030,12 +1073,20 @@ registerRow({
                     // Nothing affordable is information, not an error — it just
                     // means the next one is still being saved for
                     color: affordable > 0 ? ROW_COLORS.good : ROW_COLORS.dim,
+                    title: vendorAffordable
+                        ? `${vendorAffordable} of these rely on a vendor price for a material with no market price`
+                        : undefined,
                 },
             ],
             cheapest
                 ? [
                       { text: cheapest.name, color: ROW_COLORS.gold, ellipsis: true },
-                      { text: formatLargeNumber(Math.round(cheapest.cost)), color: ROW_COLORS.dim, push: true },
+                      {
+                          text: `${cheapest.vendorPriced ? '≥ ' : ''}${formatLargeNumber(Math.round(cheapest.cost))}`,
+                          title: cheapest.vendorPriced ? vendorPriceNote(cheapest.vendorPriced) : undefined,
+                          color: ROW_COLORS.dim,
+                          push: true,
+                      },
                   ]
                 : null,
         ]);

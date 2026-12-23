@@ -68,28 +68,65 @@ export async function initialize() {
  *
  * @param {string} itemHrid - Item HRID
  * @param {'buy'|'ask'} [pricing='buy'] - 'buy' follows the Buy dropdown; 'ask' is the instant ask
- * @returns {number} Price in coins
+ * @returns {{price: number, vendorPriced: boolean}} `vendorPriced` when no market price stood in and the
+ *   vendor's did, which makes any cost built on it a floor
  */
-export function materialUnitPrice(itemHrid, pricing = 'buy') {
+function resolveMaterialPrice(itemHrid, pricing) {
+    const market = (price) => ({ price, vendorPriced: false });
     if (pricing !== 'ask') {
         const configured = getItemPrice(itemHrid, { context: 'profit', side: 'buy' });
         if (configured !== null && configured !== 0) {
-            return configured;
+            return market(configured);
         }
     }
 
     const ask = getItemPrice(itemHrid, { mode: 'ask', side: 'buy' });
     if (ask !== null && ask !== 0) {
-        return ask;
+        return market(ask);
     }
 
     const bid = getItemPrice(itemHrid, { mode: 'bid', side: 'buy' });
     if (bid !== null && bid !== 0) {
-        return bid;
+        return market(bid);
     }
 
     const itemData = dataManager.getInitClientData()?.itemDetailMap?.[itemHrid];
-    return itemData?.sellPrice || 0;
+    const price = itemData?.sellPrice || 0;
+    return { price, vendorPriced: price > 0 };
+}
+
+/**
+ * What one unit of a build material costs; see {@link resolveMaterialPrice} for the order of sources.
+ * @param {string} itemHrid - Item HRID
+ * @param {'buy'|'ask'} [pricing='buy'] - 'buy' follows the Buy dropdown; 'ask' is the instant ask
+ * @returns {number} Price in coins
+ */
+export function materialUnitPrice(itemHrid, pricing = 'buy') {
+    return resolveMaterialPrice(itemHrid, pricing).price;
+}
+
+/**
+ * The materials of a list that have no market price and are counted at their vendor price (Buy side).
+ * One with neither price is not listed: it is unpriced, which callers report separately.
+ * @param {Array<{itemHrid: string, count: number}>} materials - e.g. one level of `upgradeCostsMap`
+ * @returns {string[]} Item names, each once
+ */
+export function vendorPricedNames(materials) {
+    const names = new Set();
+    for (const material of materials || []) {
+        if (!material?.count || material.itemHrid === '/items/coin') continue;
+        if (resolveMaterialPrice(material.itemHrid, 'buy').vendorPriced) names.add(getItemName(material.itemHrid));
+    }
+    return [...names];
+}
+
+/**
+ * The hover that goes with a `≥` cost.
+ * @param {string[]} names - From {@link vendorPricedNames}
+ * @returns {string}
+ */
+export function vendorPriceNote(names) {
+    return `No market price for ${names.join(', ')}: counted at vendor price, so the real cost is likely higher.`;
 }
 
 /**
@@ -221,12 +258,13 @@ export async function calculateLevelCost(houseRoomHrid, targetLevel) {
         if (item.itemHrid === '/items/coin') {
             totalCoins = item.count;
         } else {
-            const marketPrice = materialUnitPrice(item.itemHrid);
+            const { price: marketPrice, vendorPriced } = resolveMaterialPrice(item.itemHrid, 'buy');
             materials.push({
                 itemHrid: item.itemHrid,
                 count: item.count,
                 marketPrice: marketPrice,
                 totalValue: marketPrice * item.count,
+                ...(vendorPriced && { vendorPriced }),
             });
         }
     }

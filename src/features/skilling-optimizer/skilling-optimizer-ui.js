@@ -25,6 +25,7 @@ import {
 } from './skilling-optimizer-engine.js';
 import { scoreEquipmentSetup } from '../../utils/tea-optimizer.js';
 import { rankHouseRoomUpgrades, compareHouseRoiRows } from '../../utils/house-roi.js';
+import { vendorPriceNote } from '../../utils/house-cost-calculator.js';
 import { formatKMB, timeReadable } from '../../utils/formatters.js';
 import { buildEnhancementLevelMap } from '../../utils/loadout-scraper.js';
 import loadoutSnapshotLocal from '../combat/loadout-snapshot.js';
@@ -103,6 +104,11 @@ const HOUSE_SORT_MODES = SORT_MODES.filter((mode) => ['value', 'payback', 'cost'
 // room level buys is only collected while you keep running that skill.
 const HOUSE_PAYBACK_NOTE =
     'Payback assumes you keep running that skill. Rooms are ranked for the skills in your action queue only.';
+
+// Said under the board when a row carries `≥`
+const HOUSE_VENDOR_NOTE =
+    '≥: a material has no market price and is counted at vendor price. Sorting uses these figures, so such a ' +
+    'level may rank better than it should.';
 
 const TAB_CLASS = 'toolasha-skilling-opt-tab';
 const PANEL_CLASS = 'toolasha-skilling-opt-panel';
@@ -1830,6 +1836,9 @@ class SkillingSimulatorUI {
             section.appendChild(this._makeFaintNote(`${skipped.roomName} - not ranked: ${skipped.reason}`));
         }
 
+        if (board.rows.some((row) => row.vendorPriced?.length)) {
+            section.appendChild(this._makeFaintNote(HOUSE_VENDOR_NOTE));
+        }
         section.appendChild(this._makeFaintNote(HOUSE_PAYBACK_NOTE));
     }
 
@@ -1912,7 +1921,8 @@ class SkillingSimulatorUI {
                 row.xpDelta,
                 row.goldDelta || 0,
                 spriteUrl,
-                row.hasMissingPrices ? UNPRICED_WARNING_TITLE : null
+                row.hasMissingPrices ? UNPRICED_WARNING_TITLE : null,
+                row.vendorPriced?.length ? vendorPriceNote(row.vendorPriced) : null
             )
         );
         return el;
@@ -2369,7 +2379,14 @@ class SkillingSimulatorUI {
      * @returns {HTMLElement} The cost line; a net-zero cost says "free" rather than nothing,
      *   because the sort ranks that case first
      */
-    _makeCostPaybackEl(cost, xpDelta, goldDelta, spriteUrl, goldWarning = null) {
+    _makeCostPaybackEl(cost, xpDelta, goldDelta, spriteUrl, goldWarning = null, vendorNote = null) {
+        // A cost leaning on a vendor price is a floor: so is Payback, and XP per gold is a ceiling
+        const floor = vendorNote ? '≥ ' : '';
+        const mark = (element) => {
+            if (!vendorNote) return;
+            element.title = element.title ? `${element.title}\n${vendorNote}` : vendorNote;
+            element.style.cursor = 'help';
+        };
         const parts = [];
 
         if (cost === null) {
@@ -2392,23 +2409,26 @@ class SkillingSimulatorUI {
         } else {
             const costSpan = document.createElement('span');
             costSpan.style.cssText = 'display: inline-flex; align-items: center; gap: 2px;';
-            costSpan.appendChild(document.createTextNode(`Cost: ${formatKMB(cost)}`));
+            costSpan.appendChild(document.createTextNode(`Cost: ${floor}${formatKMB(cost)}`));
+            mark(costSpan);
             costSpan.appendChild(this._makeCoinNode(spriteUrl));
             parts.push(costSpan);
 
             if (xpDelta > 0) {
                 const span = document.createElement('span');
-                span.textContent = `${formatKMB((xpDelta / cost) * 1_000_000)} XP/hr per 1M gold`;
+                span.textContent = `${vendorNote ? '≤ ' : ''}${formatKMB((xpDelta / cost) * 1_000_000)} XP/hr per 1M gold`;
+                mark(span);
                 parts.push(span);
             }
 
             if (goldDelta > 0) {
                 const span = document.createElement('span');
-                span.textContent = `${goldWarning ? '⚠ ' : ''}Payback: ${timeReadable((cost / goldDelta) * 3600)}`;
+                span.textContent = `${goldWarning ? '⚠ ' : ''}Payback: ${floor}${timeReadable((cost / goldDelta) * 3600)}`;
                 if (goldWarning) {
                     span.title = goldWarning;
                     span.style.cursor = 'help';
                 }
+                mark(span);
                 parts.push(span);
             }
         }

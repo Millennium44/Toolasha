@@ -2309,3 +2309,31 @@ describe('a goal saved under a belt’s old hrid', () => {
         expect(goal.itemHrid).toBe('/items/large_talisman_belt');
     });
 });
+
+describe('a house material counted at vendor price', () => {
+    test('the materials step is marked and the material named', () => {
+        const plan = planGoal(
+            { id: 'h', type: 'house', roomHrid: '/house_rooms/workshop', targetLevel: 2 },
+            context({
+                houseLevel: () => 1,
+                houseCost: () => ({
+                    coins: 0,
+                    totalValue: 50,
+                    materials: [
+                        {
+                            itemHrid: '/items/goo',
+                            name: 'Goo',
+                            count: 10,
+                            marketPrice: 5,
+                            totalValue: 50,
+                            vendorPriced: true,
+                        },
+                    ],
+                }),
+            })
+        );
+
+        expect(plan.steps.find((entry) => entry.id === 'materials').description).toContain('≥ ');
+        expect(plan.warnings.some((warning) => warning.includes('No market price for Goo'))).toBe(true);
+    });
+});

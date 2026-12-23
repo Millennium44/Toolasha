@@ -158,3 +158,29 @@ describe('the House Rooms board', () => {
         expect(options).toEqual(['value', 'payback', 'cost']);
     });
 });
+
+describe('a room level counted at a vendor price', () => {
+    function draw(over) {
+        board.result = { rows: [row(over)], excluded: [], skills: ['cooking'], offBoardRooms: 0 };
+        const container = document.createElement('div');
+        ui._renderHouseRooms(container, { skill: 'Cooking' }, null, null);
+        return container;
+    }
+
+    test('cost and Payback are floors, XP per gold a ceiling, and the hover names the material', () => {
+        const container = draw({ vendorPriced: ['Goo'] });
+
+        expect(container.textContent).toContain('Cost: ≥ 1');
+        expect(container.textContent).toContain('≤ 20');
+        expect(container.textContent).toContain('Payback: ≥ ');
+        expect(container.textContent).toContain('≥: a material has no market price');
+        const titles = [...container.querySelectorAll('[title]')].map((element) => element.title);
+        expect(titles.filter((title) => title.includes('No market price for Goo'))).toHaveLength(3);
+    });
+
+    test('a level at market prices carries no mark', () => {
+        const text = draw({ vendorPriced: [] }).textContent;
+        expect(text).not.toContain('≥');
+        expect(text).not.toContain('≤');
+    });
+});

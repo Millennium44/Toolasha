@@ -1736,6 +1736,13 @@ function planHouseGoal(goal, context) {
 
         const missingValue = shortfall.reduce((sum, material) => sum + material.missingValue, 0);
         const unknownMaterials = shortfall.filter((material) => !material.costKnown);
+        const vendorMaterials = shortfall.filter((material) => material.vendorPriced);
+        if (vendorMaterials.length) {
+            warnings.push(
+                `No market price for ${vendorMaterials.map((material) => material.name || material.itemHrid).join(', ')}: ` +
+                    `counted at vendor price, so the coin figures for ${name} are likely too low.`
+            );
+        }
         if (unknownMaterials.length) {
             warnings.push(
                 `${unknownMaterials.length} required material${unknownMaterials.length === 1 ? '' : 's'} for ${name} ` +
@@ -1758,7 +1765,8 @@ function planHouseGoal(goal, context) {
                 kind: 'acquire',
                 description: shortfall.length
                     ? `Buy ${shortfall.length} material${shortfall.length === 1 ? '' : 's'} for ${name} ` +
-                      `${level} → ${target} — ${unknownMaterials.length ? `${coins(missingValue)}+ (price unknown)` : coins(missingValue)}`
+                      `${level} → ${target} — ${vendorMaterials.length ? '≥ ' : ''}` +
+                      (unknownMaterials.length ? `${coins(missingValue)}+ (price unknown)` : coins(missingValue))
                     : `Materials for ${name} ${level} → ${target} are already held`,
                 goldDelta: -missingValue,
                 costKnown: unknownMaterials.length === 0,

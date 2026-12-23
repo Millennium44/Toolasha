@@ -32,6 +32,18 @@ import {
 import { GAME_COLORS } from '../../utils/game-look.js';
 import { maxHouseRoomLevel } from '../../utils/game-maximums.js';
 
+/**
+ * The hover for a cost that leans on a vendor price.
+ * @param {Array<Object>} materials - From the cost calculator
+ * @returns {string} Empty when none of them does
+ */
+function vendorNoteFor(materials) {
+    const names = materials
+        .filter((material) => material.vendorPriced)
+        .map((material) => houseCostCalculator.getItemName(material.itemHrid));
+    return names.length ? houseCostCalculator.vendorPriceNote(names) : '';
+}
+
 const PANEL_LAYOUT_STYLE_ID = 'toolasha-house-panel-layout';
 
 /**
@@ -729,13 +741,16 @@ class HouseCostDisplay {
             white-space: nowrap;
         `;
 
+        const floor = materialData.vendorPriced ? '≥ ' : '';
         pricingCell.innerHTML = `
-            <span style="color: ${config.COLOR_TEXT_SECONDARY};">@ ${coinFormatter(materialData.marketPrice)}</span>
-            <span style="color: ${config.COLOR_ACCENT}; font-weight: bold;">= ${coinFormatter(materialData.totalValue)}</span>
+            <span style="color: ${config.COLOR_TEXT_SECONDARY};">@ ${floor}${coinFormatter(materialData.marketPrice)}</span>
+            <span style="color: ${config.COLOR_ACCENT}; font-weight: bold;">= ${floor}${coinFormatter(materialData.totalValue)}</span>
             <span style="color: ${hasEnough ? '#4ade80' : '#f87171'}; margin-left: auto; text-align: right;">${coinFormatter(amountNeeded)}</span>
         `;
 
-        const note = claimNote(materialData.itemHrid, materialData.count);
+        const note = [claimNote(materialData.itemHrid, materialData.count), vendorNoteFor([materialData])]
+            .filter(Boolean)
+            .join('\n');
         if (note) pricingCell.title = note;
 
         // Insert immediately after the item badge
@@ -759,7 +774,9 @@ class HouseCostDisplay {
             color: ${config.COLOR_ACCENT};
             text-align: center;
         `;
-        totalDiv.textContent = `Total Market Value: ${coinFormatter(costData.totalValue)}`;
+        const vendorNote = vendorNoteFor(costData.materials);
+        totalDiv.textContent = `Total Market Value: ${vendorNote ? '≥ ' : ''}${coinFormatter(costData.totalValue)}`;
+        if (vendorNote) totalDiv.title = vendorNote;
         costsSection.appendChild(totalDiv);
     }
 
@@ -979,8 +996,11 @@ class HouseCostDisplay {
         `;
         // A material with no price was added as nothing, so the total is only part of the bill and says so
         const unpriced = costData.materials.filter((material) => !(material.marketPrice > 0)).length;
+        const vendorNote = vendorNoteFor(costData.materials);
         totalDiv.textContent =
-            `Total Market Value: ${coinFormatter(costData.totalValue)}` + (unpriced ? ` (+${unpriced} unpriced)` : '');
+            `Total Market Value: ${vendorNote ? '≥ ' : ''}${coinFormatter(costData.totalValue)}` +
+            (unpriced ? ` (+${unpriced} unpriced)` : '');
+        if (vendorNote) totalDiv.title = vendorNote;
         footer.appendChild(totalDiv);
 
         // Add Missing Mats Marketplace button if any materials are missing
@@ -1059,7 +1079,8 @@ class HouseCostDisplay {
             `;
             pricingSpan.textContent =
                 material.marketPrice > 0
-                    ? `@ ${coinFormatter(material.marketPrice)} = ${coinFormatter(material.totalValue)}`
+                    ? `@ ${material.vendorPriced ? '≥ ' : ''}${coinFormatter(material.marketPrice)} = ` +
+                      `${material.vendorPriced ? '≥ ' : ''}${coinFormatter(material.totalValue)}`
                     : 'no price';
             row.appendChild(pricingSpan);
         } else {
@@ -1078,7 +1099,9 @@ class HouseCostDisplay {
         `;
         missingSpan.textContent = `Missing: ${coinFormatter(amountNeeded)}`;
         row.appendChild(missingSpan);
-        const note = claimNote(material.itemHrid, material.count);
+        const note = [claimNote(material.itemHrid, material.count), vendorNoteFor([material])]
+            .filter(Boolean)
+            .join('\n');
         if (note) row.title = note;
 
         container.appendChild(row);

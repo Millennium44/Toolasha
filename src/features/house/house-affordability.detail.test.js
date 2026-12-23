@@ -139,7 +139,9 @@ describe('the Houses panel says what is still missing', () => {
         game.items = { '/items/mystery_goo': { sellPrice: 5 } };
         const text = detailText([{ itemHrid: '/items/coin', count: 9000 }]);
         // 300 lumber at the bid 3 + 7 goo at the vendor's 5
-        expect(text).toContain('Missing materials cost about 935');
+        // The goo is at vendor price, so the figure is a floor
+        expect(text).toContain('Missing materials cost ≥ 935');
+        expect(text).toContain('Upgrade cost ≥ ');
         // The shortfall line has no unpriced part (the ask/bid figures above it may: no ask is quoted here)
         expect(text).not.toContain('935 (+');
     });

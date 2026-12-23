@@ -49,6 +49,8 @@ vi.mock('../../utils/house-cost-calculator.js', () => ({
     calculateHouseBuildCost: (hrid, level) => (hrid === '/house_rooms/dojo' ? 100 : 1000) * level,
     // A material the market and the vendor both leave without a price comes back as 0
     materialUnitPrice: (hrid) => (game.noPrice.has(hrid) ? 0 : 1),
+    vendorPricedNames: (materials) => (materials || []).map((m) => m.itemHrid).filter((h) => game.vendor?.has(h)),
+    vendorPriceNote: (names) => `vendor: ${names.join(', ')}`,
 }));
 vi.mock('../../utils/overlay-rows.js', () => ({
     registerRow: (definition) => {
@@ -606,5 +608,33 @@ describe('the Houses tile follows the pricing settings', () => {
         } finally {
             render.mockRestore();
         }
+    });
+});
+
+describe('a room level counted at a vendor price', () => {
+    const rooms = { '/house_rooms/dojo': { level: 3 }, '/house_rooms/gym': { level: 2 } };
+
+    beforeEach(() => {
+        roomDetails['/house_rooms/dojo'].upgradeCostsMap = { 4: [{ itemHrid: '/items/goo', count: 2 }] };
+        game.vendor = new Set(['/items/goo']);
+    });
+
+    afterEach(() => {
+        delete roomDetails['/house_rooms/dojo'].upgradeCostsMap;
+        delete game.vendor;
+    });
+
+    test('the count and the cheapest keep the figure and say what they lean on', () => {
+        const result = affordableUpgrades(rooms, 5000);
+        expect(result).toMatchObject({ affordable: 2, vendorAffordable: 1 });
+        expect(result.cheapest).toEqual({ name: 'Dojo', cost: 100, vendorPriced: ['/items/goo'] });
+    });
+
+    test('the room list marks that room alone', () => {
+        const list = roomUpgrades(rooms, 5000);
+        expect(list.map((room) => [room.name, room.vendorPriced])).toEqual([
+            ['Dojo', ['/items/goo']],
+            ['Gym', []],
+        ]);
     });
 });

@@ -43,6 +43,7 @@ vi.mock('../core/data-manager.js', () => ({
 
 vi.mock('./house-cost-calculator.js', () => ({
     calculateHouseBuildCost: (hrid, level) => costs.cumulative(hrid, level),
+    vendorPricedNames: (materials) => (materials || []).map((material) => material.name),
 }));
 
 vi.mock('./action-context.js', () => {
@@ -333,5 +334,18 @@ describe('compareHouseRoiRows', () => {
         const a = row({ roomName: 'Brewery', paybackHours: null });
         const b = row({ roomName: 'Armory', paybackHours: null });
         expect(compareHouseRoiRows(a, b, 'payback')).toBeGreaterThan(0);
+    });
+});
+
+describe('a level with a material at vendor price', () => {
+    test('the row carries the names of the next level only', () => {
+        character.roomDetailMap['/house_rooms/kitchen'].upgradeCostsMap = {
+            3: [{ name: 'Old' }],
+            4: [{ name: 'Goo' }],
+        };
+        queue('/actions/cooking/donut', '/action_types/cooking');
+
+        const [kitchen] = rankHouseRoomUpgrades().rows;
+        expect(kitchen.vendorPriced).toEqual(['Goo']);
     });
 });

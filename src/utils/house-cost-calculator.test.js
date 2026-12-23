@@ -42,6 +42,8 @@ const {
     getInventoryCount,
     getItemName,
     getRoomName,
+    vendorPricedNames,
+    vendorPriceNote,
 } = await import('./house-cost-calculator.js');
 
 const houseRoomDetailMap = {
@@ -302,5 +304,44 @@ describe('level cost breakdowns', () => {
     test('getRoomName falls back for an unknown room', () => {
         expect(getRoomName('/house_rooms/brewery')).toBe('Brewery');
         expect(getRoomName('/house_rooms/nope')).toBe('Unknown Room');
+    });
+});
+
+describe('materials counted at vendor price', () => {
+    beforeEach(() => {
+        state.gameData = {
+            houseRoomDetailMap,
+            itemDetailMap: {
+                '/items/plank': { name: 'Plank', sellPrice: 1 },
+                '/items/goo': { name: 'Goo', sellPrice: 5 },
+                '/items/void': { name: 'Void', sellPrice: 0 },
+            },
+        };
+        state.prices = { '/items/plank': { bid: 8 } };
+        state.buyBasis = undefined;
+    });
+
+    test('names only the one with a vendor price and no market price, once', () => {
+        const materials = ['coin', 'plank', 'goo', 'void', 'goo'].map((id) => ({ itemHrid: `/items/${id}`, count: 1 }));
+        // The bid is a market price; the void has neither price and stays unpriced
+        expect(vendorPricedNames(materials)).toEqual(['Goo']);
+        expect(vendorPriceNote(['Goo'])).toContain('No market price for Goo');
+    });
+
+    test('the level breakdown flags the material and still charges the vendor price', async () => {
+        state.gameData.houseRoomDetailMap = {
+            '/house_rooms/shed': {
+                upgradeCostsMap: {
+                    1: [
+                        { itemHrid: '/items/goo', count: 10 },
+                        { itemHrid: '/items/plank', count: 1 },
+                    ],
+                },
+            },
+        };
+        const { materials, totalValue } = await calculateLevelCost('/house_rooms/shed', 1);
+        expect(totalValue).toBe(58);
+        expect(materials[0].vendorPriced).toBe(true);
+        expect(materials[1].vendorPriced).toBeUndefined();
     });
 });

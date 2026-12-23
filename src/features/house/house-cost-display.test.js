@@ -23,6 +23,7 @@ const inventoryState = vi.hoisted(() => ({
 }));
 
 vi.mock('../../utils/house-cost-calculator.js', () => ({
+    vendorPriceNote: (names) => `vendor: ${names.join(', ')}`,
     calculateCumulativeCost: async () => {
         const deferred = inventoryState.deferredCosts.shift();
         if (deferred) return deferred.promise;
@@ -991,5 +992,21 @@ describe('materials a buy order has bought but not claimed', () => {
             totalValue: 10_000,
         });
         expect(badge.nextElementSibling.title).toBe(note);
+    });
+});
+
+describe('a material counted at vendor price', () => {
+    test('its row and the cumulative total are marked, with the name on hover', async () => {
+        const material = { itemHrid: '/items/material_0', count: 100, marketPrice: 5, totalValue: 500 };
+        inventoryState.deferredCosts.push({
+            promise: Promise.resolve({ coins: 0, totalValue: 500, materials: [{ ...material, vendorPriced: true }] }),
+        });
+        const container = document.createElement('div');
+
+        await houseCostDisplay.updateCompactCumulativeDisplay(container, '/house_rooms/mystical_study', 5, 6);
+
+        expect(container.textContent).toContain('@ ≥ 5 = ≥ 500');
+        expect(container.textContent).toContain('Total Market Value: ≥ 500');
+        expect([...container.querySelectorAll('[title]')].some((el) => el.title.startsWith('vendor: '))).toBe(true);
     });
 });

@@ -35,7 +35,7 @@
 
 import dataManager from '../core/data-manager.js';
 import { MODELLED_ROOM_BUFF_TYPES, roomActionBuffTypes } from './house-efficiency.js';
-import { calculateHouseBuildCost } from './house-cost-calculator.js';
+import { calculateHouseBuildCost, vendorPricedNames } from './house-cost-calculator.js';
 import { calculateSkillPerformance, SKILL_TO_ACTION_TYPE } from './tea-optimizer.js';
 import { resolveActionContext } from './action-context.js';
 import { FALLBACK_MAX_HOUSE_ROOM_LEVEL, maxHouseRoomLevel } from './game-maximums.js';
@@ -268,6 +268,7 @@ export function rankHouseRoomUpgrades() {
                     before: base.performance,
                     after,
                     buffTypes: modelled,
+                    vendorPriced: vendorPricedNames(detail?.upgradeCostsMap?.[currentLevel + 1]),
                 })
             );
         }
@@ -291,7 +292,7 @@ export function rankHouseRoomUpgrades() {
  * @param {Object} input - Room, skill, level and the two performance readings
  * @returns {Object} Row
  */
-function buildRow({ roomHrid, roomName, skill, currentLevel, before, after, buffTypes }) {
+function buildRow({ roomHrid, roomName, skill, currentLevel, before, after, buffTypes, vendorPriced }) {
     const goldModelled = !GOLD_UNMODELLED_SKILLS.has(skill);
     const cost = nextLevelPrice(roomHrid, currentLevel);
 
@@ -308,6 +309,8 @@ function buildRow({ roomHrid, roomName, skill, currentLevel, before, after, buff
         currentLevel,
         nextLevel: currentLevel + 1,
         cost,
+        // Materials of this level counted at vendor price: `cost` and Payback are floors, XP per gold a ceiling
+        vendorPriced,
         xpBaseline: before.xpPerHour || 0,
         goldBaseline: before.goldPerHour || 0,
         xpDelta,
