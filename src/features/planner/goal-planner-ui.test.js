@@ -1884,6 +1884,16 @@ describe('the list follows the press, not the write', () => {
 
         expect(text()).toContain('removed but that could not be saved');
         expect(text()).not.toContain('Observatory 8');
+
+        // The notice goes only once a later save has carried the failed removal with it
+        store.failWrites = false;
+        // Sent as made from here: this double does not fold a later write of a key over the one waiting
+        store.held = null;
+        remove('Enhancing 110');
+        await send();
+        expect(text()).not.toContain('could not be saved');
+        const stored = store.data.goalPlannerGoals_char1.filter((goal) => goal.type);
+        expect(stored.map((goal) => goal.id).sort()).toEqual(['g-cape', 'g-gold']);
     });
 
     test('an addition that cannot be saved says so under the reopened form', async () => {

@@ -489,7 +489,7 @@ class MaxProduceable {
      * @param {HTMLElement} actionPanel - The action panel element
      * @param {Map} inventoryIndex - Inventory index map (optional)
      */
-    async updateCount(actionPanel, inventoryIndex = null) {
+    async updateCount(actionPanel, inventoryIndex = null, { holdRedraw = false } = {}) {
         const data = this.actionElements.get(actionPanel);
 
         if (!data) {
@@ -616,6 +616,11 @@ class MaxProduceable {
             return;
         }
 
+        // A bulk pass rewrites the tiles already showing lines together, with their marks and blended Eff. XP
+        if (holdRedraw && data.displayElement.firstElementChild) {
+            data.held = true;
+            return;
+        }
         this.renderStats(actionPanel, data);
     }
 
@@ -774,7 +779,7 @@ class MaxProduceable {
         let sliceStart = performance.now();
         for (const actionPanel of [...this.actionElements.keys()]) {
             if (document.body.contains(actionPanel)) {
-                await this.updateCount(actionPanel, inventoryIndex);
+                await this.updateCount(actionPanel, inventoryIndex, { holdRedraw: true });
                 if (performance.now() - sliceStart > 10) {
                     await yieldToBrowser();
                     sliceStart = performance.now();
@@ -797,6 +802,13 @@ class MaxProduceable {
                 this.actionElements.delete(actionPanel);
                 actionPanelSort.unregisterPanel(actionPanel);
             }
+        }
+
+        // Written and marked in one task, so no tile is painted with its own XP on the Eff. line meanwhile
+        for (const [actionPanel, data] of this.actionElements.entries()) {
+            if (!data.held) continue;
+            data.held = false;
+            if (data.maxCrafts != null && document.body.contains(actionPanel)) this.renderStats(actionPanel, data);
         }
 
         // Find best actions and add indicators

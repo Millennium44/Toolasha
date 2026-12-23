@@ -246,3 +246,27 @@ describe('redrawing a tile that already shows its lines', () => {
         expect(displayElement.style.visibility).toBe('');
     });
 });
+
+describe('a bulk update of tiles already showing lines', () => {
+    test('a losing tile never shows its own XP on the Eff. line while the pass is still running', async () => {
+        state.profit[hrid(0)] = -500;
+        mount([3]);
+        await maxProduceable.updateAllCounts();
+        const loser = tiles()[0].displayElement;
+        const line = () => loser.querySelector('[data-stat="overall"]').textContent;
+        const before = line();
+
+        state.profit[hrid(0)] = -50_000;
+        const seen = [];
+        const original = maxProduceable.updateCount.bind(maxProduceable);
+        vi.spyOn(maxProduceable, 'updateCount').mockImplementation(async (...args) => {
+            await original(...args);
+            seen.push(line());
+        });
+        await maxProduceable.updateAllCounts();
+
+        expect(seen).toEqual([before, before, before]);
+        expect(line()).not.toBe(before);
+        expect(line()).not.toContain('Eff. XP/hr: 500');
+    });
+});
