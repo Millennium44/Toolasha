@@ -114,31 +114,19 @@ describe('isClearLoser', () => {
         expect(judged(change)).toBe(false);
     });
 
-    describe('deaths, when the full baseline has some to reduce', () => {
-        const deadly = (change = () => {}) =>
+    test('never judged when the full baseline has deaths, however much more the candidate dies', () => {
+        expect(
             judged((input) => {
-                input.fullBaseline.deaths[ME] = 40;
-                input.base.result.deaths[ME] = 4;
+                input.fullBaseline.deaths[ME] = 1;
+                input.base.result.deaths[ME] = 1;
                 input.row.deltas.deaths = 200;
-                input.row.noise.deaths = 50;
-                change(input);
-            });
+                input.row.noise.deaths = 1;
+            })
+        ).toBe(false);
+    });
 
-        test('clearly more deaths stops', () => {
-            expect(deadly()).toBe(true);
-        });
-        test('kept when fewer deaths is within three errors', () => {
-            expect(deadly(({ row }) => (row.deltas.deaths = 100))).toBe(false);
-        });
-        test('kept when the short baseline saw none', () => {
-            expect(deadly(({ base }) => (base.result.deaths[ME] = 0))).toBe(false);
-        });
-        test('kept when the error is missing', () => {
-            expect(deadly(({ row }) => delete row.noise.deaths)).toBe(false);
-        });
-        test('kept when the delta is unread', () => {
-            expect(deadly(({ row }) => delete row.deltas.deaths)).toBe(false);
-        });
+    test('kept with no full baseline', () => {
+        expect(judged((input) => delete input.fullBaseline)).toBe(false);
     });
 });
 
@@ -171,7 +159,11 @@ describe('stoppedEarlySummaryText', () => {
     test('counts the stopped rows, empty when none', () => {
         const stopped = { stoppedEarly: { hours: 6.25 } };
         expect(stoppedEarlySummaryText([{}, {}])).toBe('');
-        expect(stoppedEarlySummaryText([stopped, {}])).toMatch(/^1 option stopped after a 6\.25 h short run/);
-        expect(stoppedEarlySummaryText([stopped, stopped])).toMatch(/^2 options stopped/);
+        expect(stoppedEarlySummaryText([stopped, {}])).toBe(
+            "1 option was ruled out after a 6.25 h quick run; its figures are that run's."
+        );
+        expect(stoppedEarlySummaryText([stopped, stopped])).toMatch(
+            /^2 options were ruled out after a 6\.25 h quick run; their figures/
+        );
     });
 });

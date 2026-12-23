@@ -6360,10 +6360,23 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
 
     if (abortSignal?.()) return { baseline: null, results: [] };
 
-    reportProgress({ current, total, description: 'Baseline complete' });
-
     // Calculate baseline metrics
     const baselineMetrics = computeMetrics(baselineResult, gameData, playerHrid, hours, { priceCache, saleTaxRate });
+    // Quick runs only for a build that does not die (see early-stop.js), and none when nothing could be ruled out
+    // against them: a running cost the baseline could not price for certain leaves every row unjudged. This run's own
+    // full baseline is always finished here, resumed runs, All players and Compare zones included. Dropped from the
+    // plan before time left is next reported
+    const quickRuns =
+        anyMayStop && !(Number(baselineResult.deaths?.[playerHrid]) > 0) && !hasUncertainCost(baselineMetrics);
+    if (anyMayStop && !quickRuns) {
+        work.cancel('short:baseline', shortUnits);
+        candidatesWithCost.forEach((candidate, index) => {
+            if (mayStop(candidate, index)) work.cancel(`short:${candidateWorkKind(candidate)}`, shortUnits);
+        });
+    }
+
+    reportProgress({ current, total, description: 'Baseline complete' });
+
     if (checkpoint) {
         const measured = baselineDigest(baselineMetrics);
         // The saved rows are deltas from the saved baseline: one that no longer comes out the same (game data, the
@@ -6374,13 +6387,12 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         checkpoint.onBaseline?.(measured);
     }
 
-    // The short baseline the short runs are paired with. None when nothing could be stopped against it: a running
-    // cost the baseline could not price for certain leaves every row unjudged
+    // The quick baseline the quick runs are paired with
     let shortBase = null;
     // Short sims run this session, the baseline's included
     let shortSims = 0;
-    if (anyMayStop && !hasUncertainCost(baselineMetrics) && !abortSignal?.()) {
-        reportProgress({ current, total, description: `Running the ${shortHours}h short baseline...` });
+    if (quickRuns && !abortSignal?.()) {
+        reportProgress({ current, total, description: `Running the ${shortHours}h quick baseline...` });
         const job = work.start('short:baseline', shortUnits);
         try {
             const result = await runSimulation(
@@ -6406,11 +6418,6 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         } finally {
             work.finish(job, !abortSignal?.());
         }
-    } else if (anyMayStop) {
-        work.cancel('short:baseline', shortUnits);
-        candidatesWithCost.forEach((candidate, index) => {
-            if (mayStop(candidate, index)) work.cancel(`short:${candidateWorkKind(candidate)}`, shortUnits);
-        });
     }
 
     // Run sim for each candidate: one worker each, several candidates at a time.

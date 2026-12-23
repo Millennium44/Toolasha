@@ -261,7 +261,7 @@ function buildGameData() {
     };
 }
 
-const { runUpgradeAnalysis, estimateUpgradeSims } = await import('./upgrade-advisor.js');
+const { runUpgradeAnalysis, estimateUpgradeSims, confirmUpgradeBudgetPlan } = await import('./upgrade-advisor.js');
 const { runSimulation, plannedWorkerCount } = await import('./combat-sim-runner.js');
 const { buildGameDataPayload, calculateSimRevenue } = await import('./combat-sim-adapter.js');
 const { resolveItemPrice } = await import('../../utils/profit-helpers.js');
@@ -307,7 +307,7 @@ function simOf(hours, profile) {
     return {
         simulatedTime: hours * NS,
         encounters: sum((c) => c.encounters),
-        deaths: {},
+        deaths: profile.deaths ? { [ME]: profile.deaths } : {},
         totalDamageDealt: { [ME]: sum((c) => c.damage[ME]) },
         experienceGained: { [ME]: { melee: sum((c) => c.xp[ME]) } },
         lootStates: { gold: sum((c) => c.lootStates.gold) },
@@ -474,6 +474,38 @@ describe('stopping clear losers early', () => {
         expect(byLevel(await run(setup(), { stopClearLosers: false }))[7].stoppedEarly).toBeUndefined();
         settings.combatSim_stopClearLosers = false;
         expect(byLevel(await run(setup(), { stopClearLosers: true }))[7].stoppedEarly).toEqual({ hours: 6 });
+    });
+
+    test('a build that dies runs exactly as with the setting off: sims, rows and time left', async () => {
+        const measure = async (enabled) => {
+            settings.combatSim_stopClearLosers = enabled;
+            let clock = 0;
+            runSimulation.mockReset();
+            runSimulation.mockImplementation(async ({ playerDTOs, hours }) => {
+                clock += hours * 1000;
+                const level = levelOf(playerDTOs);
+                return simOf(hours, { ...PROFILES[level], deaths: level === 5 ? 1 : 0 });
+            });
+            const progress = [];
+            const result = await run(setup(), { now: () => clock }, (p) => progress.push({ ...p }));
+            return { sims: runs(), rows: result.results, progress };
+        };
+        const off = await measure(false);
+        const on = await measure(true);
+        expect(on.sims).toHaveLength(5);
+        expect(on.sims).toEqual(off.sims);
+        expect(on.rows).toEqual(off.rows);
+        expect(on.progress).toEqual(off.progress);
+    });
+
+    test('a ruled-out row the player pins is confirmed at the full hours', async () => {
+        const result = await run();
+        const row = byLevel(result)[7];
+        expect(row.stoppedEarly).toBeDefined();
+        runSimulation.mockClear();
+        const confirmed = await confirmUpgradeBudgetPlan([row], result.context);
+        expect(confirmed.ok).toBe(true);
+        expect(runs()).toEqual([[96, 7]]);
     });
 
     test('the setting is read once: turning it off mid-run changes nothing', async () => {

@@ -1915,17 +1915,17 @@ export function cheaperSwapChipHtml(result) {
 }
 
 /**
- * The "stopped early" chip of a row that ran only its short run; empty for every other row.
+ * The "ruled out early" chip of a row that ran only its quick run; empty for every other row.
  * @param {Object} result - A result row
  * @returns {string} HTML
  */
 export function stoppedEarlyChipHtml(result) {
     if (!result?.stoppedEarly) return '';
     const title =
-        `Not simulated for the full hours. A ${formatShortHours(result.stoppedEarly.hours)}h short run showed it ` +
-        'clearly losing DPS, EXP and profit, with no more encounters and no fewer deaths, so it stopped there. These are ' +
-        'the short run\'s figures. Turn off "Stop clear losers early" in Sim settings to run every option in full.';
-    return `<span data-stopped-early title="${escapeAttribute(title)}" style="${ROW_NOTE_STYLE} background:${GAME_COLORS.raisedMore}; color:#8ab4f8;">stopped early</span>`;
+        `Not simulated for the full hours. A ${formatShortHours(result.stoppedEarly.hours)}h quick run showed it ` +
+        'clearly losing DPS, EXP and profit, with no more encounters, so it was ruled out early. These are ' +
+        'that run\'s figures. Turn off "Stop clear losers early" in Sim settings to run every option in full.';
+    return `<span data-stopped-early title="${escapeAttribute(title)}" style="${ROW_NOTE_STYLE} background:${GAME_COLORS.raisedMore}; color:#8ab4f8;">ruled out early</span>`;
 }
 
 /**
@@ -14733,7 +14733,9 @@ class CombatSimUI {
             precision: params?.precision,
             paired: config.getSettingValue('combatSim_sharedSeed', true) !== false,
         });
-        return shortHours ? ', not counting the short first runs that can stop clear losers' : '';
+        return shortHours
+            ? ', not counting the quick first runs that rule out clear losers (only for a build that does not die)'
+            : '';
     }
 
     /**
@@ -22721,7 +22723,7 @@ class CombatSimUI {
                     { key: 'costEstimated', label: 'Running cost priced from the game market value (estimate)' },
                     { key: 'tradeNote', label: 'Cheaper swap' },
                     { key: 'folded', label: 'Folded on screen' },
-                    { key: 'stoppedEarlyHours', label: 'Stopped early after (hours)' },
+                    { key: 'stoppedEarlyHours', label: 'Ruled out early after a quick run of (hours)' },
                     { key: 'rules', label: 'Rules' },
                 ],
                 // Infinity is not a number a spreadsheet can hold; blank says the

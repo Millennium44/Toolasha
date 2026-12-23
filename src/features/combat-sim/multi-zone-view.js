@@ -180,7 +180,7 @@ export function zonesCombinedHtml(run, combined, objective) {
                     if (!z.present) return `<td style="${cell} color:${dim};">—</td>`;
                     const color = z.regression ? '#f44336' : z.significant && z.gain > 0 ? '#7fbf7f' : dim;
                     const short = z.stoppedEarly
-                        ? `. Stopped early in this zone: a ${formatShortHours(z.stoppedEarly.hours)}h short run, not the full hours`
+                        ? `. Ruled out early in this zone after a ${formatShortHours(z.stoppedEarly.hours)}h quick run, not the full hours`
                         : '';
                     const title =
                         (z.significant ? 'Clears the noise in this zone' : 'Within the noise in this zone') + short;
@@ -247,7 +247,7 @@ export function zonesCombinedHtml(run, combined, objective) {
         `<div style="font-size:10px; color:${dim}; margin-top:4px;">Each zone is measured against its own baseline. ` +
         `The zones' noise is added up rather than treated as independent, so a weighted gain is only called real ` +
         `when it clears the larger error. ▼ marks a loss that clears the noise in that zone; * an unpriced running ` +
-        `cost; ~ a running cost priced from the game's market value; † stopped early (a short run). A Verify that does not confirm a row in a zone below takes it out of the ranking; Verify, baskets ` +
+        `cost; ~ a running cost priced from the game's market value; † ruled out early (a quick run). A Verify that does not confirm a row in a zone below takes it out of the ranking; Verify, baskets ` +
         `and Apply act on one zone at a time.</div>`;
     return html;
 }

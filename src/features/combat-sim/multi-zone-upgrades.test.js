@@ -64,7 +64,7 @@ describe('combineZoneUpgrades', () => {
         expect(out.rows[0].zones.map((z) => z.stoppedEarly)).toEqual([{ hours: 6 }, null]);
         const html = zonesCombinedHtml({ entries: scenarios }, out, 'profit');
         expect(html.match(/data-zone-stopped-early/g)).toHaveLength(1);
-        expect(html).toContain('Stopped early in this zone: a 6h short run');
+        expect(html).toContain('Ruled out early in this zone after a 6h quick run');
     });
 
     it('carries a partial or guessed price from any zone, a floor over a guess (#1299 review)', () => {

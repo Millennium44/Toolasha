@@ -68,8 +68,8 @@ export function hasUncertainCost(metrics) {
  *
  * DPS, EXP and profit must each be a loss even at {@link EARLY_STOP_SIGMAS} errors in the candidate's favor, so a
  * candidate that has changed nothing on one of them is not stopped. Encounters must be no gain. Every error used has
- * to be measured from the runs' time chunks, not the assumed fallback. Deaths: a full-length baseline with none
- * leaves nothing to reduce; otherwise the candidate's best case has to be no fewer deaths.
+ * to be measured from the runs' time chunks, not the assumed fallback. Deaths: nothing is judged unless the
+ * full-length baseline has none, and a candidate with fewer than the quick baseline is kept.
  *
  * @param {Object} input
  * @param {Object} input.row - The candidate's row, measured against the short baseline
@@ -105,20 +105,14 @@ export function isClearLoser({ row, base, fullBaseline, playerHrid }) {
     const gold = row.metrics.profitPerHour - base.metrics.profitPerHour;
     if (!(gold + EARLY_STOP_SIGMAS * (row.noise.profit / 100) * scale < 0)) return false;
 
-    if (!fullBaseline) return false;
-    // Fewer deaths than the short baseline is a gain the row would show, whatever the full baseline saw
-    if (row.deltas?.deaths < 0) return false;
-    if (!(Number(fullBaseline.deaths?.[playerHrid]) > 0)) return true;
-    // Deaths to reduce, but none in the short baseline: it cannot say
-    if (!(Number(base.result?.deaths?.[playerHrid]) > 0)) return false;
-    const deaths = row.deltas?.deaths;
-    const error = row.noise?.deaths;
-    if (!Number.isFinite(deaths) || !Number.isFinite(error)) return false;
-    return deaths - EARLY_STOP_SIGMAS * error >= 0;
+    // Only a build that does not die is judged: with deaths to reduce, a quick run is not trusted to rule one out
+    if (!fullBaseline || Number(fullBaseline.deaths?.[playerHrid]) > 0) return false;
+    // Fewer deaths than the quick baseline is a gain the row would show, whatever the full baseline saw
+    return !(row.deltas?.deaths < 0);
 }
 
 /**
- * The results header's line for the rows that stopped early, empty when none did.
+ * The results header's line for the rows ruled out early, empty when none were.
  * @param {Array<Object>} rows - Result rows
  * @returns {string}
  */
@@ -126,10 +120,9 @@ export function stoppedEarlySummaryText(rows) {
     const stopped = (rows || []).filter((row) => row?.stoppedEarly);
     if (!stopped.length) return '';
     const hours = formatShortHours(stopped[0].stoppedEarly.hours);
-    return (
-        `${stopped.length} option${stopped.length === 1 ? '' : 's'} stopped after a ${hours} h short run: ` +
-        `${stopped.length === 1 ? 'it' : 'they'} clearly lost. ${stopped.length === 1 ? 'Its' : 'Their'} figures are the short run's.`
-    );
+    return stopped.length === 1
+        ? `1 option was ruled out after a ${hours} h quick run; its figures are that run's.`
+        : `${stopped.length} options were ruled out after a ${hours} h quick run; their figures are that run's.`;
 }
 
 /**
