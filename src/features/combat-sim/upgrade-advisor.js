@@ -6332,7 +6332,23 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     const stoppedHere = () => Boolean(abortSignal?.());
     // Options that come out as exactly the same fight are simulated once (see same-fight.js): every sim below except
     // the food search's, which splits its runs over several workers
-    const fights = createFightShare({ simulate: runSimulation, stopped: stoppedHere, keyOf: fightKey });
+    let searchFailed = false;
+    const fights = createFightShare({
+        simulate: runSimulation,
+        over: () => searchFailed || stoppedHere(),
+        keyOf: fightKey,
+    });
+    /** A lane's work, which fails the whole search when it throws */
+    const orFailSearch =
+        (run) =>
+        async (...args) => {
+            try {
+                return await run(...args);
+            } catch (error) {
+                searchFailed = true;
+                throw error;
+            }
+        };
     let baselineResult;
     // The first pass (baseline included) is what the close-call re-sims are budgeted against
     const firstPassStartedAt = now();
@@ -6912,9 +6928,13 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     const rowByIndex = new Array(candidatesWithCost.length);
     await mapConcurrent(
         fightGroups,
-        async (group) => {
-            for (const index of group) rowByIndex[index] = await evaluateCandidate(candidatesWithCost[index], index);
-        },
+        orFailSearch(async (group) => {
+            for (const index of group) {
+                // Another lane failed the search: start nothing more of this group either
+                if (searchFailed) return;
+                rowByIndex[index] = await evaluateCandidate(candidatesWithCost[index], index);
+            }
+        }),
         lanes
     );
     const results = rowByIndex.filter(Boolean);
@@ -6997,7 +7017,7 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                 };
                 const measured = await mapConcurrent(
                     rows,
-                    async (row) => {
+                    orFailSearch(async (row) => {
                         if (abortSignal?.()) return null;
                         const kind = candidateWorkKind(row.candidate);
                         const held = fights.holds(candidateKey(row.candidate), simHours);
@@ -7032,7 +7052,7 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                             },
                         });
                         return measuredRow;
-                    },
+                    }),
                     lanes
                 );
                 // A round Stop cut short changes nothing: every row keeps its previous figures

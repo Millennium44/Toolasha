@@ -244,7 +244,7 @@ describe('what the engine reads from the parts the key resolves', () => {
 });
 
 describe('sharing a run', () => {
-    const share = (simulate, stopped = () => false) => createFightShare({ simulate, stopped });
+    const share = (simulate, over = () => false) => createFightShare({ simulate, over });
 
     test('runs asked for together are one run, and each gets its own copy', async () => {
         const simulate = vi.fn(async () => ({ deaths: { me: 1 } }));
@@ -294,6 +294,25 @@ describe('sharing a run', () => {
         expect(ended.map((entry) => entry.reason.message)).toEqual(['Cancelled', 'Cancelled']);
         expect(simulate).toHaveBeenCalledTimes(1);
         expect(fights.holds(fightKey(fight()), 1)).toBe(false);
+    });
+
+    test('a failure that ends the search a moment later starts nothing for the ones waiting', async () => {
+        let over = false;
+        const simulate = vi.fn().mockRejectedValue(new Error('Cancelled'));
+        const fights = share(simulate, () => over);
+        // The owner's failure passes through several awaits before the search counts as failed
+        const owner = (async () => {
+            try {
+                await (async () => await fights.run(fight()))();
+            } catch (error) {
+                for (let i = 0; i < 20; i++) await null;
+                over = true;
+                throw error;
+            }
+        })();
+        const ended = await Promise.allSettled([owner, fights.run(fight()), fights.run(fight())]);
+        expect(ended.map((entry) => entry.reason.message)).toEqual(['Cancelled', 'Cancelled', 'Cancelled']);
+        expect(simulate).toHaveBeenCalledTimes(1);
     });
 
     test('a result nobody else will ask for is let go', async () => {

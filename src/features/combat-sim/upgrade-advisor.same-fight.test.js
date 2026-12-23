@@ -243,6 +243,50 @@ describe('failure, Stop and resume', () => {
         expect(runSimulation).toHaveBeenCalledTimes(5);
     });
 
+    test('a cancel from elsewhere starts nothing for the steps waiting on one leveling sim', async () => {
+        settings.combatSim_maxConcurrentSims = 4;
+        const real = runSimulation.getMockImplementation();
+        let cancel;
+        const cancelled = new Promise((_resolve, reject) => (cancel = () => reject(new Error('Cancelled'))));
+        cancelled.catch(() => {});
+        let boosted = 0;
+        runSimulation.mockImplementation(async (params) => {
+            const attack = params.playerDTOs[0].attackLevel;
+            if (attack > 160) {
+                boosted++;
+                return real(params);
+            }
+            // The baseline runs; the leveling sim, in another charm, is the one cut short
+            if (!params.playerDTOs[0].equipment['/equipment_types/charm']) return real(params);
+            return cancelled;
+        });
+        const charmed = structuredClone(gameData);
+        charmed.itemDetailMap['/items/attack_charm'] = {
+            name: 'Attack charm',
+            equipmentDetail: {
+                type: '/equipment_types/charm',
+                combatStats: { focusTraining: '/skills/attack' },
+                combatEnhancementBonuses: {},
+            },
+        };
+        const params = setup({
+            upgradeModes: ['combat_level'],
+            combatLevelType: 'increment',
+            combatLevelBoost: 1,
+            combatLevelSteps: 3,
+            extraCandidates: [],
+        });
+        const run = runUpgradeAnalysis(params, null, { gameData: charmed, now: () => clock });
+        const ended = run.catch((error) => error);
+        await vi.waitFor(() => expect(boosted).toBe(3));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const before = runSimulation.mock.calls.length;
+        cancel();
+        expect((await ended).message).toBe('Cancelled');
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(runSimulation).toHaveBeenCalledTimes(before);
+    });
+
     test('Stop during a shared fight leaves out every option waiting on it', async () => {
         let stopped = false;
         const real = runSimulation.getMockImplementation();

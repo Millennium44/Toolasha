@@ -16,6 +16,7 @@
  * @module same-fight
  */
 
+import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import { getGameData, setGameData } from './engine/game-data.js';
 import Player from './engine/player.js';
 import { TASK_DAMAGE_OFF, normalizeTaskDamageMode } from './engine/task-damage-mode.js';
@@ -116,15 +117,15 @@ export function fightKey(params) {
  *
  * Holds what it is told to keep for the life of the object, so make one per search. Everybody gets a copy of their
  * own: a row that changed its result would otherwise change another's. A run that failed is not kept, and whoever was
- * waiting on it runs the fight again (unless the search was stopped).
+ * waiting on it runs the fight again, unless the search is over: stopped, or failed by that very run.
  *
  * @param {Object} deps
  * @param {Function} deps.simulate - `runSimulation`
- * @param {Function} deps.stopped - Whether this search has been stopped
+ * @param {Function} deps.over - Whether this search has been stopped or has failed
  * @param {Function} [deps.keyOf] - The key of a call's params
  * @returns {{holds: Function, run: Function}}
  */
-export function createFightShare({ simulate, stopped, keyOf = fightKey }) {
+export function createFightShare({ simulate, over, keyOf = fightKey }) {
     const runs = new Map();
     // Runs are only comparable split over the same number of workers: here always one
     const idOf = (key, hours) => (key === null ? null : `${hours}|${key}`);
@@ -155,7 +156,10 @@ export function createFightShare({ simulate, stopped, keyOf = fightKey }) {
                 try {
                     return structuredClone(await runs.get(id));
                 } catch (error) {
-                    if (stopped()) throw error;
+                    // Told in the same breath as the one whose run it was: whether that failure ends the search is
+                    // only known once it has climbed out of that option's row
+                    await yieldToBrowser();
+                    if (over()) throw error;
                 }
             }
             const running = (async () => {
