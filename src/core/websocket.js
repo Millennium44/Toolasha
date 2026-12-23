@@ -1133,7 +1133,11 @@ class WebSocketHook {
 
                 // Validate we got a character ID
                 if (!parsed.characterID) {
-                    console.error('[Toolasha] Failed to extract characterID from profile:', parsed);
+                    // Field names only: the error log is pasted into reports, and this is another player's profile
+                    console.error(
+                        '[Toolasha] profile_shared named no character; fields:',
+                        Object.keys(profile).join(', ')
+                    );
                     return;
                 }
 

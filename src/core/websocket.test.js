@@ -690,6 +690,20 @@ describe('saveCombatSimData side effects', () => {
         expect(noteSharedClassEvidence).toHaveBeenCalledWith('Hero', evidenceFromSharedProfile.mock.results[0].value);
     });
 
+    test('a profile with no character id is logged by its field names, never its contents', () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            webSocketHook.processMessage(
+                msg('profile_shared', { profile: { sharableCharacter: { name: 'Someone Else' }, combatLevel: 99 } })
+            );
+            const logged = JSON.stringify(error.mock.calls);
+            expect(logged).toContain('sharableCharacter, combatLevel');
+            expect(logged).not.toContain('Someone Else');
+        } finally {
+            error.mockRestore();
+        }
+    });
+
     test('a profile_shared message with no profile at all is ignored without throwing', async () => {
         const profileMessage = msg('profile_shared', {});
         expect(() => webSocketHook.processMessage(profileMessage)).not.toThrow();
