@@ -16,7 +16,7 @@ import config from '../../core/config.js';
 import storage from '../../core/storage.js';
 import { maxRecordsPerCharacter } from '../../utils/chunked-history.js';
 import { registerFloatingPanel, unregisterFloatingPanel, bringPanelToFront } from '../../utils/panel-z-index.js';
-import { formatReport, reportData } from '../../utils/performance-report.js';
+import { formatReport, reportData, redactName } from '../../utils/performance-report.js';
 import { showToast } from '../../utils/toast.js';
 import { performanceMonitor, toolashaRoot, scriptBuildLabel } from '../../utils/bundle-bridge.js';
 
@@ -148,7 +148,9 @@ function storageLines() {
     }
 
     if (diag.quotaExceeded) {
-        const target = diag.lastQuotaTarget ? `${diag.lastQuotaTarget.storeName}:${diag.lastQuotaTarget.key}` : '?';
+        const target = diag.lastQuotaTarget
+            ? `${diag.lastQuotaTarget.storeName}:${redactName(diag.lastQuotaTarget.key)}`
+            : '?';
         lines.push(`QUOTA EXCEEDED — ${diag.quotaFailures} failed write(s), most recently ${target}.`);
         lines.push('History recording has stood down. Delete some stored history, or free space, and reload.');
     } else if (diag.quotaFailures) {
@@ -258,7 +260,7 @@ function timingLines(diag) {
                     ? `LOST ${event.lostMs} ms of wall time while it waited` +
                       (event.heartbeatOverdueMs ? ` (${event.heartbeatOverdueMs} ms of it still unfolding)` : '')
                     : 'no lost wall time — the page was running';
-            lines.push(`- ${new Date(event.at).toISOString()} ${event.kind} ${event.op}(${event.target})`);
+            lines.push(`- ${new Date(event.at).toISOString()} ${event.kind} ${event.op}(${redactName(event.target)})`);
             lines.push(`  store ${event.storeName}, waited ${event.waitedMs} ms, ${event.outstanding} op(s) in flight`);
             lines.push(`  page ${event.visibilityState || 'unknown'}, ${sinceChange}; ${lostPart}`);
             if (!event.started) lines.push('  (the operation never got a transaction — the connection was reopening)');
@@ -289,7 +291,9 @@ function timingLines(diag) {
     if (outstanding.length) {
         lines.push(`outstanding right now (${outstanding.length}):`);
         for (const entry of outstanding.slice(0, 8)) {
-            lines.push(`- ${entry.kind} ${entry.op}(${entry.target}) on ${entry.storeName}, ${entry.ageMs} ms old`);
+            lines.push(
+                `- ${entry.kind} ${entry.op}(${redactName(entry.target)}) on ${entry.storeName}, ${entry.ageMs} ms old`
+            );
         }
     } else {
         lines.push('outstanding right now: none');
@@ -300,7 +304,9 @@ function timingLines(diag) {
         // Transactions per key, not `set()` calls: debouncing is supposed to
         // collapse the latter into the former, and a key near the top of this
         // list is one where it did not.
-        lines.push(`busiest keys by transactions: ${writeRates.map((row) => `${row.key}=${row.count}`).join(', ')}`);
+        lines.push(
+            `busiest keys by transactions: ${writeRates.map((row) => `${redactName(row.key)}=${row.count}`).join(', ')}`
+        );
     }
 
     return lines;
@@ -711,7 +717,7 @@ function quotaFailure(detail) {
         key: 'storage',
         name: 'Storage (IndexedDB)',
         reason:
-            `Out of space writing ${detail?.storeName || 'storage'}:${detail?.key || '?'} — ` +
+            `Out of space writing ${detail?.storeName || 'storage'}:${redactName(detail?.key) || '?'} — ` +
             'history recording has stopped to avoid losing data silently.',
     };
 }

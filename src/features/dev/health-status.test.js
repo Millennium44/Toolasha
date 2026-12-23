@@ -478,3 +478,22 @@ describe('surfacing', () => {
         expect(document.getElementById('toolasha-health-status').textContent).toContain('1 feature did not start');
     });
 });
+
+describe('character ids in storage keys', () => {
+    test('the pasted report masks them wherever a key is printed', () => {
+        const key = 'dungeonRuns_1312964';
+        Object.assign(storageMock.diag, {
+            quotaExceeded: true,
+            quotaFailures: 1,
+            lastQuotaTarget: { storeName: 'settings', key },
+            recentTimeouts: [{ at: 0, kind: 'write', op: 'put', target: key, storeName: 'settings', lostMs: 0 }],
+            outstanding: [{ kind: 'read', op: 'get', target: key, storeName: 'settings', ageMs: 5 }],
+            writeRates: [{ key: `settings:${key}`, count: 3 }],
+        });
+
+        const report = buildDiagnosticReport([]);
+
+        expect(report).toContain('settings:dungeonRuns_#=3');
+        expect(report).not.toContain('1312964');
+    });
+});
