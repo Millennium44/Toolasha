@@ -48,6 +48,21 @@ describe('buildCombatChatMessage — the default fields', () => {
         expect(message).not.toContain('\n');
     });
 
+    test('figures that leave something unpriced out carry the popup’s mark', () => {
+        const noDropPrice = stats({ unpricedDrops: { ask: 2, bid: 0 } });
+        expect(buildCombatChatMessage(noDropPrice, DEFAULT_COMBAT_CHAT_FIELDS)).toContain(
+            '5000* income | 60000* income/d | 3000 consumables/d | 57000* profit/d'
+        );
+        // The side being reported decides
+        expect(buildCombatChatMessage(noDropPrice, DEFAULT_COMBAT_CHAT_FIELDS, { priceKey: 'bid' })).not.toContain('*');
+
+        const noFoodPrice = stats({ consumableBreakdown: [{ pricePerItem: 5 }, { pricePerItem: null }] });
+        expect(buildCombatChatMessage(noFoodPrice, DEFAULT_COMBAT_CHAT_FIELDS)).toContain(
+            '5000 income | 60000 income/d | 3000* consumables/d | 57000* profit/d'
+        );
+        expect(buildCombatChatMessage(noDropPrice, [], { template: 'made {income}' })).toBe('made 5000*');
+    });
+
     test('drop luck is on by default and joins the line when there is a result', () => {
         const message = buildCombatChatMessage(stats(), DEFAULT_COMBAT_CHAT_FIELDS, { luckPercentile: 0.73 });
         expect(message.endsWith('0 deaths | 73rd pct luck')).toBe(true);

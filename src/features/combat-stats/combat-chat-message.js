@@ -62,6 +62,35 @@ function overExpectedNote(ctx) {
 }
 
 /**
+ * Whether the run's income leaves out a drop with no price on the side reported.
+ * @param {Object} stats
+ * @param {Object} ctx - Needs `priceKey`
+ * @returns {boolean}
+ */
+function dropsUnpriced(stats, ctx) {
+    return stats.unpricedDrops?.[ctx.priceKey] > 0;
+}
+
+/**
+ * Whether the run's consumable bill leaves out an item with no price.
+ * @param {Object} stats
+ * @returns {boolean}
+ */
+function consumablesUnpriced(stats) {
+    return (stats.consumableBreakdown || []).some((item) => item.pricePerItem === null);
+}
+
+/**
+ * A figure with the "*" the popup's copied text puts on one that leaves something unpriced out.
+ * @param {string|null} text
+ * @param {boolean} partial
+ * @returns {string|null}
+ */
+function marked(text, partial) {
+    return text !== null && partial ? `${text}*` : text;
+}
+
+/**
  * Every field the chat message can carry, in the order they are joined.
  *
  * `value` answers the bare figure (what a template variable is replaced with)
@@ -101,7 +130,7 @@ export const COMBAT_CHAT_FIELDS = [
         variable: '{income}',
         label: 'Income',
         defaultOn: true,
-        value: (stats, ctx) => num(ctx, stats.income?.[ctx.priceKey]),
+        value: (stats, ctx) => marked(num(ctx, stats.income?.[ctx.priceKey]), dropsUnpriced(stats, ctx)),
         part: (v) => `${v} income`,
     },
     {
@@ -109,7 +138,7 @@ export const COMBAT_CHAT_FIELDS = [
         variable: '{dailyIncome}',
         label: 'Income/day',
         defaultOn: true,
-        value: (stats, ctx) => num(ctx, stats.dailyIncome?.[ctx.priceKey]),
+        value: (stats, ctx) => marked(num(ctx, stats.dailyIncome?.[ctx.priceKey]), dropsUnpriced(stats, ctx)),
         part: (v) => `${v} income/d`,
     },
     {
@@ -117,7 +146,7 @@ export const COMBAT_CHAT_FIELDS = [
         variable: '{dailyConsumableCosts}',
         label: 'Consumables/day',
         defaultOn: true,
-        value: (stats, ctx) => num(ctx, stats.dailyConsumableCosts),
+        value: (stats, ctx) => marked(num(ctx, stats.dailyConsumableCosts), consumablesUnpriced(stats)),
         part: (v) => `${v} consumables/d`,
     },
     {
@@ -134,7 +163,11 @@ export const COMBAT_CHAT_FIELDS = [
         variable: '{dailyProfit}',
         label: 'Profit/day',
         defaultOn: true,
-        value: (stats, ctx) => num(ctx, stats.dailyProfit?.[ctx.priceKey]),
+        value: (stats, ctx) =>
+            marked(
+                num(ctx, stats.dailyProfit?.[ctx.priceKey]),
+                dropsUnpriced(stats, ctx) || consumablesUnpriced(stats)
+            ),
         part: (v) => `${v} profit/d`,
     },
     {
