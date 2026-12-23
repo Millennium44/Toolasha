@@ -3312,7 +3312,8 @@ class LabyrinthClearRate {
     async _onBuffInputsChanged() {
         // A build change also drops the combat sims cached under the old build: house rooms
         // reach the sim but not the cache key, so a pass would otherwise re-badge the old sim
-        this._invalidateIfInputsChanged();
+        // The badges of the recommendations it dropped go with them; nothing else redraws them here
+        if (this._invalidateIfInputsChanged()) this.injectRecommendationBadges();
         if (config.getSetting('labyrinthAutoCalcTiles') && this.roomData && !this.autoTileTimer) {
             this.scheduleAutoTileCalc();
         }

@@ -491,6 +491,15 @@ describe('a skilling recommendation follows the inputs it was searched under', (
         expect(panel.getCurrentRecommendation(MILKING).threshold).toBe(fresh.threshold);
     });
 
+    test('a build change that drops the recommendations takes their badges down too', async () => {
+        await panel.runRecommendations();
+        expect(shown()).toMatch(/^Rec: /);
+        panel._snapshotContentFingerprint.mockReturnValue('gear-b');
+        await panel._onBuffInputsChanged();
+        expect(panel.recommendations.size).toBe(0);
+        expect(shown()).toBeUndefined();
+    });
+
     test('a refresh that lands after the map was cleared puts nothing back', async () => {
         await panel.runRecommendations('seconds');
         speed = 1.5;
