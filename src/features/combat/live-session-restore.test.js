@@ -394,6 +394,30 @@ describe('counters, damage taken and the time split through a refresh', () => {
         expect(damage.damageBreakdown().players[0].damage).toBe(500);
     });
 
+    test('the session time runs from the first battle message, after a load and after a Reset', () => {
+        vi.advanceTimersByTime(2 * 3_600_000);
+        parryAndDie();
+        expect(damage.damageBreakdown().time.session).toBe(3);
+
+        damage.resetDamageTracker();
+        vi.advanceTimersByTime(3_600_000);
+        parryAndDie();
+        expect(damage.damageBreakdown().time.session).toBe(3);
+    });
+
+    test('a clock stepping back leaves the parts no longer than the session', () => {
+        fightAndSave();
+        // The kill, then a half-minute respawn
+        hit({ atk: 4, hp: 0, dmg: 3 });
+        vi.advanceTimersByTime(30_000);
+        hit({ atk: 4, hp: 0, dmg: 3 });
+        vi.setSystemTime(Date.now() - 3_600_000);
+        hit({ atk: 4, hp: 0, dmg: 3 });
+        const { seconds: fought, time } = damage.damageBreakdown();
+
+        expect(time.session).toBeGreaterThanOrEqual(fought + time.wait);
+    });
+
     test('Reset clears damage taken and the time split', () => {
         parryAndDie();
         damage.resetDamageTracker();

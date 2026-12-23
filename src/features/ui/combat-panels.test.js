@@ -433,7 +433,7 @@ describe('what the panels add over their tiles', () => {
         };
         dpsPanel.show();
         const text = dpsPanel.panel.textContent;
-        expect(text).toContain('Session time 6m 40s');
+        expect(text).toContain('Time since first battle 6m 40s');
         expect(text).toContain('Youfighting 4m 40s · waiting to respawn 50s · dead 30s · not measured 40s');
         expect(text).toContain('Allyfighting 5m 00s · waiting to respawn 1m 00s · not measured 40s');
     });

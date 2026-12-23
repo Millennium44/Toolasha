@@ -15,12 +15,14 @@ import { MAX_FIGHT_GAP_MS } from './fight-clock.js';
 
 /**
  * A split that has seen nothing yet.
- * @returns {{lastAt: number, wait: number, down: Object, players: Object}}
+ * @returns {{lastAt: number, span: number, wait: number, down: Object, players: Object}}
  */
 export function newTimeSplit() {
     return {
         /** When the last message arrived, ms */
         lastAt: 0,
+        /** From the first message to the last, ms; summed so a clock stepping back adds nothing */
+        span: 0,
         /** Respawn waits, ms */
         wait: 0,
         /** Player slot → true while dead */
@@ -46,6 +48,7 @@ export function noteInterval(split, { now, fought, over, players, roster = false
     const allDown = known.length > 0 && known.every((slot) => split.down[slot]);
     const gap = split.lastAt > 0 ? now - split.lastAt : 0;
     split.lastAt = now;
+    if (gap > 0) split.span += gap;
 
     let part = null;
     if (fought > 0) part = 'inFight';

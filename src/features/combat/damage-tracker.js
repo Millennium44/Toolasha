@@ -704,7 +704,8 @@ export function damageBreakdown() {
         // Where the session's time went, up to the last combat message
         time: timeSplit.lastAt
             ? {
-                  session: Math.max(seconds, (timeSplit.lastAt - startedAt) / 1000),
+                  // From the first battle message, never less than the parts it holds
+                  session: Math.max(seconds + timeSplit.wait / 1000, timeSplit.span / 1000),
                   wait: timeSplit.wait / 1000,
                   players: Object.entries(names)
                       .filter(([, name]) => name)
@@ -875,7 +876,7 @@ function serializeDamageSession() {
         kills,
         unownedKills,
         team,
-        timeSplit: { wait: timeSplit.wait, players: timeSplit.players },
+        timeSplit: { span: timeSplit.span, wait: timeSplit.wait, players: timeSplit.players },
         castLogs,
         sheets,
         monsterHealth,
@@ -925,10 +926,13 @@ function adoptPendingRestore(now = Date.now()) {
     unownedKills += Number(saved.unownedKills) || 0;
     mergeCounts(team, saved.team);
     if (saved.timeSplit) {
+        timeSplit.span += Number(saved.timeSplit.span) || 0;
         timeSplit.wait += Number(saved.timeSplit.wait) || 0;
         mergeCounts(timeSplit.players, saved.timeSplit.players);
     } else {
         team.splitPartial = 1;
+        // All an older save can say of its time is how much of it was fighting
+        timeSplit.span += (Number(saved.seconds) || 0) * 1000;
     }
 
     const heal = saved.heal || {};

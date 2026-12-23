@@ -969,10 +969,10 @@ function timeParts(breakdown) {
  * @returns {HTMLElement}
  */
 function timeCard(parts) {
-    const element = card({ appendChild: () => {} }, `Session time ${parts.session}`);
+    const element = card({ appendChild: () => {} }, `Time since first battle ${parts.session}`);
     for (const [who, text] of parts.lines) element.appendChild(line(who, text));
     element.title =
-        'Up to the last combat message. Fighting runs from each battle start to its last kill. Waiting is ' +
+        'From the first battle after a load or Reset to the last combat message. Fighting runs from each battle start to its last kill. Waiting is ' +
         'after that, or while the whole party is down. Not measured is time no message can speak for: a ' +
         'break of a minute or more, a lost connection, a reload.';
     return element;
