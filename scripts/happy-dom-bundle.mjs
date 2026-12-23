@@ -10,15 +10,20 @@
  * package as installed, only slower.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import nodeModule, { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 
 // Raise when the build options below change, or a cached copy built the old way is kept
 const RECIPE = 1;
 
-/** @returns {Promise<string|null>} Path of the packed copy, or null to use the package as installed */
-export async function happyDomBundle() {
+/**
+ * @param {Function|null} [registerHooks] - What happy-dom-redirect.mjs needs to send workers to the copy: Node 22.15
+ *   and later have it, and the repo supports 22.12
+ * @returns {Promise<string|null>} Path of the packed copy, or null to use the package as installed
+ */
+export async function happyDomBundle(registerHooks = nodeModule.registerHooks ?? null) {
     try {
+        if (typeof registerHooks !== 'function') throw new Error(`Node ${process.version} has no module.registerHooks`);
         const require = createRequire(import.meta.url);
         const manifest = require.resolve('happy-dom/package.json');
         const packageDir = dirname(manifest);
