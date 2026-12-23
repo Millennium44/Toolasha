@@ -48,6 +48,7 @@
 
 import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
+import webSocketHook from '../../core/websocket.js';
 import { isTrialArea } from './combat-unit-buff-bars.js';
 import { damageBreakdown, battleBreakdown, manaSamples } from './damage-tracker.js';
 import { takenBreakdown, battleTakenBreakdown } from './damage-taken-tracker.js';
@@ -82,6 +83,9 @@ const MARK = 'data-toolasha-portrait-dps';
 
 /** Slow enough not to fight the game's own redraw, fast enough to feel live */
 const REFRESH_MS = 1000;
+
+/** The messages the tallies are built from: between two of them a frame has nothing new to draw */
+const FEED_TYPES = ['battle_updated', 'new_battle', 'battle_unit_fetched', 'labyrinth_updated'];
 
 /**
  * The name shown on a portrait.
@@ -370,6 +374,21 @@ class PortraitDps {
         this.timers = createTimerRegistry();
         this._lastSignature = null;
         this._lastMeterCount = 0;
+        /** Whether a battle message has arrived since the tallies were last read */
+        this._stale = true;
+        /** Whether the players' meters go under the tile; read once per draw */
+        this._below = false;
+        this._onFeed = () => {
+            this._stale = true;
+        };
+        /**
+         * Selector → the areas the last search of the page found, reused while all of them are still on it.
+         * Dropped whenever the observer reports an area arriving.
+         * @type {Map<string, Array<HTMLElement>>}
+         */
+        this._areas = new Map();
+        /** Meter → what it was last given, so a draw writes only what differs */
+        this._drawn = new WeakMap();
     }
 
     initialize() {
@@ -386,7 +405,16 @@ class PortraitDps {
         // times a second) does not ask for a redraw here. The panel comes and
         // goes with the fight, so the shared DOM observer re-acquires it each
         // time the players area is rendered.
-        this.unregisterClass = domObserver.onClass('PortraitDps', 'BattlePanel_playersArea', () => this._attach());
+        this.unregisterClass = domObserver.onClass(
+            'PortraitDps',
+            ['BattlePanel_playersArea', 'BattlePanel_monstersArea'],
+            () => {
+                this._areas.clear();
+                this._attach();
+            }
+        );
+        this._stale = true;
+        for (const type of FEED_TYPES) webSocketHook.on(type, this._onFeed);
 
         this.timers.registerInterval(
             setInterval(() => {
@@ -415,6 +443,8 @@ class PortraitDps {
         this.unregisterClass = null;
         this.unregisterReady?.();
         this.unregisterReady = null;
+        for (const type of FEED_TYPES) webSocketHook.off(type, this._onFeed);
+        this._areas.clear();
         this.timers.clearAll();
         if (this._drawScheduled) {
             cancelAnimationFrame(this._drawScheduled);
@@ -445,17 +475,29 @@ class PortraitDps {
         if (this._drawScheduled) return;
         this._drawScheduled = requestAnimationFrame(() => {
             this._drawScheduled = null;
-            this._drawIfChanged();
+            this._drawFrame();
         });
     }
 
     /**
-     * The observer's draw: skipped when nothing it would write has changed and
-     * every meter from the last draw is still in place. The panel mutates at
-     * frame rate in a fight (health bars, effects), and most of those frames
-     * would have re-derived the same lines only to find them already there.
+     * The observer's draw. The panel mutates at frame rate in a fight (splats,
+     * effects) and the tallies move only when a battle message arrives, so a
+     * frame with no message since the last read and every meter in place skips
+     * even the breakdowns, which cost more than everything else a frame does.
+     * What moves a tally without a message (the panel's Reset) is the one-second
+     * tick's to pick up.
+     */
+    _drawFrame() {
+        if (!this._stale && this._metersIntact()) return;
+        this._drawIfChanged();
+    }
+
+    /**
+     * Read the tallies, and draw unless nothing the meters show has changed and
+     * every meter from the last draw is still in place.
      */
     _drawIfChanged() {
+        this._stale = false;
         const run = damageBreakdown();
         const fight = battleBreakdown();
         const signature = drawSignature(run, fight);
@@ -496,6 +538,7 @@ class PortraitDps {
         try {
             const settings = this._settings();
             this._lastMeterCount = 0;
+            this._below = config.getSettingValue('portraitDpsPosition', 'above') === 'below';
             this._drawPlayers(run, fight, settings);
             this._drawEnemies(fight, settings);
             this._lastSignature = drawSignature(run, fight);
@@ -604,8 +647,17 @@ class PortraitDps {
      *   trial's is on screen
      */
     _ownArea(selector) {
+        // A substring-class selector no index answers walks the whole page, so
+        // the last search is reused while every area it found is still there. An
+        // empty one never is: an area mounting unreported would not be found
+        let areas = this._areas.get(selector);
+        if (!areas?.length || !areas.every((area) => area.isConnected)) {
+            areas = [...document.querySelectorAll(selector)];
+            this._areas.set(selector, areas);
+        }
+
         let own = null;
-        for (const area of document.querySelectorAll(selector)) {
+        for (const area of areas) {
             if (isTrialArea(area)) {
                 for (const meter of area.querySelectorAll(`[${MARK}]`)) meter.remove();
             } else if (!own) own = area;
@@ -631,7 +683,7 @@ class PortraitDps {
      * @param {boolean} [atBottom] - Force it under the tile, as monsters want
      */
     _meter(unit, content, atBottom = false) {
-        const below = atBottom || config.getSettingValue('portraitDpsPosition', 'above') === 'below';
+        const below = atBottom || this._below;
         const lines = content.lines || [content.text];
 
         this._lastMeterCount += 1;
@@ -668,21 +720,52 @@ class PortraitDps {
             else unit.insertBefore(meter, unit.firstChild);
         }
 
-        // A line is a string, or `{text, color}` when it carries its own color
-        const text = lines
-            .map((line) => (typeof line === 'string' ? line : `${line.text}|${line.color || ''}`))
-            .join('\n');
-        if (meter.dataset.text !== text) {
-            meter.dataset.text = text;
-            meter.replaceChildren();
-            for (const line of lines) {
-                const row = document.createElement('div');
-                row.textContent = typeof line === 'string' ? line : line.text;
-                if (typeof line !== 'string' && line.color) row.style.color = line.color;
-                meter.appendChild(row);
-            }
+        this._write(meter, lines, content.title);
+    }
+
+    /**
+     * Put the lines and the title on a meter, touching only what differs from
+     * what it already says. A line whose words changed has its text node
+     * rewritten in place: replacing nodes would also wake this feature's own
+     * observer, one more frame for every draw.
+     *
+     * @param {HTMLElement} meter - The meter
+     * @param {Array<string|{text: string, color: string}>} lines - Its lines; a
+     *   line is a string, or `{text, color}` when it carries its own color
+     * @param {string} title - Its tooltip
+     */
+    _write(meter, lines, title) {
+        let drawn = this._drawn.get(meter);
+        if (drawn?.lines.length !== lines.length) {
+            drawn = { lines: lines.map(() => ({ text: null, color: '' })), title: null };
+            this._drawn.set(meter, drawn);
+            meter.replaceChildren(
+                ...lines.map(() => {
+                    const row = document.createElement('div');
+                    row.appendChild(document.createTextNode(''));
+                    return row;
+                })
+            );
         }
-        meter.title = content.title;
+
+        lines.forEach((line, index) => {
+            const text = typeof line === 'string' ? line : line.text;
+            const color = (typeof line !== 'string' && line.color) || '';
+            const was = drawn.lines[index];
+            if (was.text !== text) {
+                was.text = text;
+                meter.children[index].firstChild.nodeValue = text;
+            }
+            if (was.color !== color) {
+                was.color = color;
+                meter.children[index].style.color = color;
+            }
+        });
+
+        if (drawn.title !== title) {
+            drawn.title = title;
+            meter.title = title;
+        }
     }
 }
 
