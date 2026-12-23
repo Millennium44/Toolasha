@@ -554,6 +554,8 @@ export function foldLoadout(record, loadout) {
  *   merge would reintroduce from the other direction: the fresher device's
  *   popup-scraped sighting erasing the other device's socket-read kit.
  *
+ * A monster's or item's sheet under a member's name loses to the member's whatever their ages.
+ *
  * @param {Object|null} a - One side's entry
  * @param {Object|null} b - The other side's entry
  * @returns {Object|null} The entry to keep
@@ -561,6 +563,9 @@ export function foldLoadout(record, loadout) {
 export function mergeLoadoutEntries(a, b) {
     if (!a) return b || null;
     if (!b) return a;
+    // A member may share a name, and so a key, with a monster or an item. The purge drops the stray sheet, so the
+    // newer one of the two must not have replaced the member's first
+    if (isImpostor(a) !== isImpostor(b)) return isImpostor(a) ? b : a;
 
     const fresher = (Number(b.at) || 0) >= (Number(a.at) || 0) ? b : a;
     const older = fresher === b ? a : b;
@@ -671,6 +676,19 @@ export function loadoutList(record) {
 }
 
 /**
+ * Whether a stored snapshot is a monster's or an item's sheet filed as a member's.
+ *
+ * Items ride along with monsters: a "Chance Cape ★" scraped off an item modal is no more a member than a
+ * Trial Chameleon is.
+ *
+ * @param {Object} entry - A stored snapshot
+ * @returns {boolean} True when it is no member's
+ */
+function isImpostor(entry) {
+    return isMonsterUnit(entry) || (!hasCharacterId(entry) && isItemName(entry?.name));
+}
+
+/**
  * Drop anything already stored that should never have been.
  *
  * Self-healing rather than a migration: the boss sheets are on disk in every
@@ -686,9 +704,6 @@ export function purgeMonsterLoadouts(record) {
     const players = record?.players && typeof record.players === 'object' ? record.players : null;
     if (!players) return { record, purged: [] };
 
-    // Items ride the same purge: a "Chance Cape ★" scraped off an item modal
-    // is no more a member than a Trial Chameleon is
-    const isImpostor = (entry) => isMonsterUnit(entry) || (!hasCharacterId(entry) && isItemName(entry?.name));
     const purged = [];
     for (const [key, entry] of Object.entries(players)) {
         if (isImpostor(entry)) purged.push(entry?.name || key);

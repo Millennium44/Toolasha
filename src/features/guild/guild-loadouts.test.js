@@ -813,6 +813,38 @@ describe('merging two devices loadout records', () => {
     });
 });
 
+describe('a stray sheet stored under a member’s name', () => {
+    const member = (name, at) => ({ name, characterId: 4711, at, rows: [1] });
+    const stray = (name, at) => ({ name, characterId: null, at, rows: [2] });
+
+    test.each(['Badger', 'Salamander', 'Chance Cape'])('a newer one never replaces the member: %s', (name) => {
+        game.clientData = {
+            combatMonsterDetailMap: { '/monsters/salamander': { name: 'Salamander' } },
+            itemDetailMap: { '/items/chance_cape': { name: 'Chance Cape' } },
+        };
+        const key = name.toLowerCase();
+        const real = { players: { [key]: member(name, 5) } };
+        const old = { players: { [key]: stray(name, 9) } };
+        for (const merged of [mergeLoadoutRecords(real, old), mergeLoadoutRecords(old, real)]) {
+            expect(purgeMonsterLoadouts(merged).record.players[key]).toEqual(member(name, 5));
+        }
+    });
+
+    test('a save over one already on disk keeps the member', async () => {
+        await saveLoadouts('char-1', { players: { badger: stray('Badger', 9) } }, 'Guild');
+        await saveLoadouts('char-1', { players: { badger: member('Badger', 5) } }, 'Guild');
+        expect((await loadLoadouts('char-1', 'Guild')).players.badger).toEqual(member('Badger', 5));
+    });
+
+    test('a newer popup sheet of an ordinary member still wins, though it carries no id', () => {
+        const merged = mergeLoadoutRecords(
+            { players: { tib: member('Tib', 5) } },
+            { players: { tib: stray('Tib', 9) } }
+        );
+        expect(merged.players.tib.at).toBe(9);
+    });
+});
+
 describe('isItemName', () => {
     test('an item name with its display dressing is recognised', () => {
         game.clientData = { itemDetailMap: { '/items/chance_cape': { name: 'Chance Cape' } } };
