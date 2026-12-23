@@ -289,8 +289,6 @@ Guild XP rates show a dash until there are two readings, and time to next level 
 - The ability book calculator goes away as soon as you turn it off.
 - Output totals include essences in non-English games.
 
-<!-- shipped in 3.102.0 -->
-
 ### More small fixes in the original panels
 
 - Risk of Ruin reads a trial count typed as 100,000 or 100k.
@@ -298,12 +296,15 @@ Guild XP rates show a dash until there are two readings, and time to next level 
 - Costly charms show their Exp/M instead of 0.00, and a trade that filled within a minute shows "< 1m".
 - Class guesses from shared profiles survive the next session.
 - Open panels keep their order after many clicks, and the Build Score link closes its panel on the first press.
+- Kill estimates for very large targets keep their safety margin.
 - A calculation no longer waits two minutes after a background worker fails.
 
 ### Party luck total and drink timer
 
 - The Drop Luck tile's party TOTAL shows the party's own percentile instead of repeating yours.
-- The "Queue outlasts" drink warning times queued enhancing correctly. It used to count a row at about half its real length.
+- The "Queue outlasts" drink warning times queued enhancing correctly. A row near your level used to count for about half its real time.
+
+<!-- shipped in 3.102.0 -->
 
 ### Talismans in the Combat Sim's Upgrade tab
 
