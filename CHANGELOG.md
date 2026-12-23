@@ -80,6 +80,14 @@ A run that started while the game tab was in the background put up to a minute o
 - One press of Escape closes the popup in front and no longer also the panel behind it.
 - Both keys work again after you tick a checkbox in a panel.
 
+### Drop luck with a very valuable rare
+
+When one rare drop is worth far more than the rest of a run, the drop luck percentile no longer bunches around the middle.
+
+### Food use with a Gluttonous Pouch
+
+Food use counts the pouch's faster eating, so food eaten on every cooldown no longer looks like it lasts too long, and the shopping amount covers it.
+
 ### Welcome-back summary and warnings
 
 - Hours you played after switching back to a character are no longer listed as time away, and a new trial week is no longer reported as "No longer signed up".
