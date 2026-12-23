@@ -6709,7 +6709,14 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
 
     const evaluateCandidateRow = async (candidate, planned) => {
         const kind = candidateWorkKind(candidate);
-        if (shortBase && canStopEarly(candidate)) {
+        const quick = Boolean(shortBase) && canStopEarly(candidate);
+        if (quick && fights.holds(candidateKey(candidate), hours)) {
+            // Its full figures are there already: a quick run could only rule out what they show. Counted as a quick
+            // run that took no time
+            if (planned) work.cancel(`short:${kind}`, shortUnits);
+            shortSims++;
+            reusedSims += shortUnits;
+        } else if (quick) {
             const shortJob = startSim(candidate, `short:${kind}`, shortUnits, shortHours, planned);
             let shortResult;
             try {

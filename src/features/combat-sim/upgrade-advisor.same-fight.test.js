@@ -175,6 +175,44 @@ describe('options that are the same fight', () => {
         expect(separate.length - shared.length).toBeGreaterThanOrEqual(on.results.length);
     });
 
+    test('an option whose full result is there already is not ruled out by a quick run', async () => {
+        pace = (hours) => (hours < 48 ? 2 : 8);
+        settings.combatSim_maxConcurrentSims = 1;
+        const charm = '/equipment_types/charm';
+        const data = structuredClone(gameData);
+        // A charm that costs damage: a clear loser, and the one the attack steps are leveled in
+        data.itemDetailMap['/items/attack_charm'] = {
+            name: 'Attack charm',
+            isTradable: true,
+            equipmentDetail: {
+                type: charm,
+                combatStats: { focusTraining: '/skills/attack', smashDamage: -0.4 },
+                combatEnhancementBonuses: {},
+            },
+        };
+        const charmRow = { ...levelUp(charm, '/items/attack_charm', 0), currentHrid: null, description: 'Charm' };
+        const params = (upgradeModes) =>
+            setup({
+                playerDTOs: [fighter()],
+                hours: 48,
+                upgradeModes,
+                combatLevelType: 'increment',
+                combatLevelBoost: 1,
+                extraCandidates: [charmRow],
+            });
+        const charmRuns = () =>
+            runSimulation.mock.calls.filter(([{ playerDTOs }]) => playerDTOs[0].equipment[charm]).map(([p]) => p.hours);
+
+        const alone = await search(params(['house']), { gameData: data });
+        expect(byName(alone).Charm.stoppedEarly).toEqual({ hours: 6 });
+        expect(charmRuns()).toEqual([6]);
+
+        runSimulation.mockClear();
+        const leveled = await search(params(['combat_level']), { gameData: data });
+        expect(byName(leveled).Charm.stoppedEarly).toBeUndefined();
+        expect(charmRuns()).toEqual([48]);
+    }, 20_000);
+
     test('an upgrade for the second party member is that member’s own', async () => {
         const { on, off, shared } = await both(setup({ playerIndex: 1 }));
         expect(shared).toHaveLength(5);
