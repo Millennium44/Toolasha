@@ -1,11 +1,6 @@
 import { describe, test, expect } from 'vitest';
 
-import {
-    rushFloorVerdict,
-    attemptFingerprints,
-    MIN_TRUSTED_RUNS,
-    CLOSE_MEDIAN,
-} from './labyrinth-rush-floor-verdict.js';
+import { rushFloorVerdict, MIN_TRUSTED_RUNS, CLOSE_MEDIAN } from './labyrinth-rush-floor-verdict.js';
 import { MIN_LAB_FIGHTS } from './labyrinth-replay-check.js';
 
 /**
@@ -49,21 +44,6 @@ function run(torches) {
 function verdict(input, options) {
     return rushFloorVerdict({ currentFingerprint: 'gear-a', snapshotsReady: true, ...input }, options);
 }
-
-describe('attemptFingerprints', () => {
-    test('collects the distinct gear the fights were fought in', () => {
-        expect(attemptFingerprints([loss(0.1), loss(0.1, { fingerprint: 'gear-b' }), loss(0.1)]).sort()).toEqual([
-            'gear-a',
-            'gear-b',
-        ]);
-    });
-
-    test('an unfingerprinted fight is unknown, not a second cohort', () => {
-        expect(attemptFingerprints([loss(0.1), loss(0.1, { fingerprint: null })])).toEqual(['gear-a']);
-        expect(attemptFingerprints([])).toEqual([]);
-        expect(attemptFingerprints(null)).toEqual([]);
-    });
-});
 
 describe('rushFloorVerdict — the verdicts', () => {
     test('close losses and spare torches: supported', () => {
@@ -144,21 +124,33 @@ describe('rushFloorVerdict — the refusals', () => {
         expect(result.reason).toBe('too-few-losses');
     });
 
-    test('refuses across a gear-fingerprint boundary before it looks at anything else', () => {
+    // This used to refuse outright whenever the pool held two builds, which one combat level-up
+    // was enough to cause: the line went quiet until the old fights had left the pool.
+    test('a mixed pool is judged on the current build alone', () => {
+        const attempts = [...losses(20, 0.05, { fingerprint: 'gear-b' }), ...losses(14, 0.08)];
+        const result = verdict({ attempts, runs: [run(300), run(290), run(310)], torchCap: 510 });
+
+        expect(result.verdict).toBe('supported');
+        expect(result.text).toContain('8.0% median (n=14)');
+        // The recorder's history is read, never trimmed
+        expect(attempts).toHaveLength(34);
+    });
+
+    test('too few losses on the current build says how many are needed and what was set aside', () => {
         const result = verdict({
-            // Plenty of losses and plenty of headroom — and it still refuses
-            attempts: [...losses(20, 0.05), ...losses(20, 0.05, { fingerprint: 'gear-b' })],
+            attempts: [...losses(20, 0.05, { fingerprint: 'gear-b' }), ...losses(1, 0.05)],
             runs: [run(300), run(290), run(310)],
             torchCap: 510,
         });
 
-        expect(result.verdict).toBe('refused');
-        expect(result.reason).toBe('gear-changed');
-        expect(result.text).toContain('old gear');
-        expect(result.text).not.toContain('median');
+        expect(result.reason).toBe('too-few-losses');
+        expect(result.text).toBe(
+            `only 1 measured loss on your current build, of the ${MIN_LAB_FIGHTS} a median needs ` +
+                '(20 fights from other builds are kept but not counted)'
+        );
     });
 
-    test('refuses when every fight was fought in gear that is no longer worn', () => {
+    test('no fights on the current build says so rather than going quiet', () => {
         const result = verdict({
             attempts: losses(20, 0.05),
             runs: [run(300), run(290), run(310)],
@@ -166,8 +158,11 @@ describe('rushFloorVerdict — the refusals', () => {
             currentFingerprint: 'gear-b',
         });
 
-        expect(result.reason).toBe('gear-changed');
-        expect(result.text).toContain('no longer wearing');
+        expect(result.reason).toBe('no-build-fights');
+        expect(result.text).toBe(
+            `no fights recorded on your current build yet — ${MIN_LAB_FIGHTS} measured losses are needed ` +
+                'before the rush floor can be judged (20 fights from other builds are kept but not counted)'
+        );
     });
 
     test('an unknown current fingerprint refuses current-build advice', () => {
@@ -178,7 +173,7 @@ describe('rushFloorVerdict — the refusals', () => {
             currentFingerprint: null,
         });
         expect(result.verdict).toBe('refused');
-        expect(result.reason).toBe('gear-unknown');
+        expect(result.reason).toBe('build-unknown');
     });
 
     test('snapshots that have not landed refuse current-build advice', () => {
@@ -190,7 +185,7 @@ describe('rushFloorVerdict — the refusals', () => {
             snapshotsReady: false,
         });
         expect(result.verdict).toBe('refused');
-        expect(result.reason).toBe('gear-unknown');
+        expect(result.reason).toBe('build-unknown');
     });
 
     test('an unready snapshot store cannot endorse a single old gear cohort', () => {
@@ -203,8 +198,8 @@ describe('rushFloorVerdict — the refusals', () => {
         });
 
         expect(result.verdict).toBe('refused');
-        expect(result.reason).toBe('gear-unknown');
-        expect(result.text).toContain('current gear could not be checked');
+        expect(result.reason).toBe('build-unknown');
+        expect(result.text).toContain('current build could not be checked');
     });
 
     test(`refuses under ${MIN_TRUSTED_RUNS} trusted runs of supply data`, () => {
@@ -240,7 +235,7 @@ describe('rushFloorVerdict — the refusals', () => {
     test('nothing recorded at all refuses on the losses, which is the first thing missing', () => {
         const result = verdict({});
         expect(result.verdict).toBe('refused');
-        expect(result.reason).toBe('too-few-losses');
+        expect(result.reason).toBe('no-build-fights');
     });
 
     test('the minimums are injectable', () => {

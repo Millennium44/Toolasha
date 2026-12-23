@@ -14,10 +14,11 @@
  *   the torch capacity says what there was to spend. Rushing fewer floors means
  *   entering more rooms, which means burning more torches, so headroom is the
  *   budget the change has to fit inside.
- * - **Whether either figure is still about this character.** The gear
- *   fingerprint (`gearChangedSince` in `labyrinth-sim-cache.js`) decides that.
- *   A near-miss median measured in last month's gear describes last month's
- *   character.
+ * - **Whether the near-miss figure is still about this character.** Each recorded
+ *   fight carries the build fingerprint (`labyrinth-fingerprint.js`: loadouts,
+ *   worn gear, combat levels, abilities, house rooms). A median measured on last
+ *   month's build describes last month's character, so only fights stamped with
+ *   the current fingerprint are judged. Older fights stay in the recorder.
  *
  * The Consumables panel already draws the first two as separate readings a few
  * lines apart, and leaves the reader to combine them. This is the combination,
@@ -37,13 +38,12 @@
  * - **Below the near-miss minimum.** A median of two remainders is a number,
  *   not a reading. `nearMissRemainder` already declines to produce text below
  *   `MIN_LAB_FIGHTS`, and this declines to produce a verdict.
- * - **Across a gear-fingerprint boundary.** This is the refusal that is easiest
- *   to talk yourself out of, because there is *more* data on the other side of
- *   the boundary and it looks like the same kind of data. It is not: fights
- *   fought in different gear were fought by different characters, and pooling
- *   them produces a median that describes nobody. The reason is named in the
- *   text rather than left as silence, because a reader who has just changed
- *   gear should understand that the line went quiet on purpose.
+ * - **With no current build to compare against.** Until loadout snapshots land
+ *   there is no fingerprint, so no fight can be called current. The line says so.
+ *   Fights from other builds are never a refusal of their own: a single combat
+ *   level-up would silence the line until the whole pool had turned over. They
+ *   are left out, and when what remains is too few (or nothing) the line says how
+ *   many losses on the current build are needed.
  * - **Under {@link MIN_TRUSTED_RUNS} trusted runs of supply data.** A run first
  *   seen mid-way reports a floor rather than a measurement — `observedUse` sets
  *   this out at length — so the runs that count are few, and three is the point
@@ -55,7 +55,6 @@
 
 import { nearMissRemainder, MIN_LAB_FIGHTS } from './labyrinth-replay-check.js';
 import { burnSummary } from './labyrinth-run-ledger-math.js';
-import { gearChangedSince } from './labyrinth-sim-cache.js';
 
 /**
  * Trusted runs a supply reading needs before an average means anything.
@@ -88,33 +87,13 @@ function remainderPercent(fraction) {
 }
 
 /**
- * The distinct gear fingerprints a set of attempts was fought under.
- *
- * Attempts recorded before fingerprinting existed carry none. Those are
- * *unknown*, not *different* — the same abstention `gearChangedSince` makes —
- * so they are not counted as a second cohort and cannot on their own trigger
- * the boundary refusal.
- *
- * @param {Array<Object>} attempts - From the fight recorder
- * @returns {string[]} Distinct fingerprints, unfingerprinted attempts ignored
- */
-export function attemptFingerprints(attempts) {
-    const seen = new Set();
-    for (const attempt of attempts || []) {
-        const fingerprint = attempt?.fingerprint;
-        if (fingerprint) seen.add(String(fingerprint));
-    }
-    return [...seen];
-}
-
-/**
  * The one line the rush-floor decision gets.
  *
  * @param {Object} input - Everything the verdict reads
  * @param {Array<Object>} input.attempts - Recorded fights, for the near-miss median
  * @param {Array<Object>} input.runs - Ledger runs, for the supply burn
  * @param {number} input.torchCap - The character's torch capacity
- * @param {string|null} [input.currentFingerprint] - The gear worn now, when known
+ * @param {string|null} [input.currentFingerprint] - The build in use now, when known
  * @param {boolean} [input.snapshotsReady] - Whether loadout snapshots have landed;
  *   false means there is no current fingerprint worth comparing against
  * @param {Object} [options] - Rules, all injectable for tests
@@ -130,53 +109,43 @@ export function rushFloorVerdict(
     { minLosses = MIN_LAB_FIGHTS, minRuns = MIN_TRUSTED_RUNS, closeMedian = CLOSE_MEDIAN } = {}
 ) {
     const sourceAttempts = Array.isArray(attempts) ? attempts : [];
-    let nearMiss = nearMissRemainder(sourceAttempts, minLosses);
+    const buildKnown = Boolean(snapshotsReady && currentFingerprint);
+    // Only fights stamped with the current fingerprint can describe today's near misses
+    const current = buildKnown
+        ? sourceAttempts.filter((attempt) => String(attempt?.fingerprint || '') === String(currentFingerprint))
+        : [];
+    const otherBuilds = sourceAttempts.length - current.length;
+    const nearMiss = nearMissRemainder(current, minLosses);
     const burn = burnSummary(runs, 'torch');
     const cap = Number(torchCap) || 0;
     const headroom = burn && cap > 0 ? cap - burn.average : null;
 
     const refuse = (reason, text) => ({ verdict: 'refused', reason, text, nearMiss, burn, headroom });
 
-    // Gear first. It is the only refusal that says the *other* readings are
-    // untrue rather than merely thin, so reporting a sample size beside it
-    // would be quoting a number this line has just said not to trust.
-    const fingerprints = attemptFingerprints(attempts);
-    if (fingerprints.length > 1) {
+    if (sourceAttempts.length && !buildKnown) {
         return refuse(
-            'gear-changed',
-            `these fights span ${fingerprints.length} different sets of gear — the losses from the old gear say ` +
-                'nothing about the new gear, so there is no rush-floor verdict to give until the pool is one build again'
-        );
-    }
-    if (sourceAttempts.length && (!snapshotsReady || !currentFingerprint)) {
-        return refuse(
-            'gear-unknown',
-            'the current gear could not be checked against these fights — wait for loadout snapshots to load ' +
+            'build-unknown',
+            'the current build could not be checked against these fights — wait for loadout snapshots to load ' +
                 'before judging the rush floor'
-        );
-    }
-    if (fingerprints.length === 1 && snapshotsReady && gearChangedSince(fingerprints[0], currentFingerprint, true)) {
-        return refuse(
-            'gear-changed',
-            'every recorded fight was fought in gear you are no longer wearing — data from the old gear says ' +
-                'nothing about the new gear, so the rush floor cannot be judged from it'
-        );
-    }
-
-    if (sourceAttempts.length) {
-        // The recorder retains history across gear changes. Only fights stamped
-        // with the current fingerprint can describe today's near misses.
-        nearMiss = nearMissRemainder(
-            sourceAttempts.filter((attempt) => String(attempt?.fingerprint || '') === String(currentFingerprint)),
-            minLosses
         );
     }
 
     if (nearMiss.median === null) {
+        const setAside = otherBuilds
+            ? ` (${otherBuilds} fight${otherBuilds === 1 ? '' : 's'} from other builds ${otherBuilds === 1 ? 'is' : 'are'} ` +
+              'kept but not counted)'
+            : '';
+        if (!current.length) {
+            return refuse(
+                'no-build-fights',
+                `no fights recorded on your current build yet — ${minLosses} measured losses are needed ` +
+                    `before the rush floor can be judged${setAside}`
+            );
+        }
         return refuse(
             'too-few-losses',
-            `only ${nearMiss.n} measured loss${nearMiss.n === 1 ? '' : 'es'} of the ${minLosses} a median needs — ` +
-                'how close the losses are is not yet a reading'
+            `only ${nearMiss.n} measured loss${nearMiss.n === 1 ? '' : 'es'} on your current build, of the ` +
+                `${minLosses} a median needs${setAside}`
         );
     }
 
@@ -228,4 +197,4 @@ export function rushFloorVerdict(
     };
 }
 
-export default { MIN_TRUSTED_RUNS, CLOSE_MEDIAN, attemptFingerprints, rushFloorVerdict };
+export default { MIN_TRUSTED_RUNS, CLOSE_MEDIAN, rushFloorVerdict };

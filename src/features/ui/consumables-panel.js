@@ -4343,9 +4343,10 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
                       : ROW_COLORS.gold;
             line.textContent = `Rush floor: ${result.text}`;
             line.title =
-                'Three readings folded into one: the median share of the monster left standing when a fight is ' +
-                'lost, the torches a trusted run actually spends against your capacity, and whether every ' +
-                'recorded fight was fought in one set of gear.\n' +
+                'Two readings folded into one: the median share of the monster left standing when a fight is ' +
+                'lost, and the torches a trusted run actually spends against your capacity.\n' +
+                'Only fights on your current build (loadouts, worn gear, combat levels, abilities, house rooms) ' +
+                'are judged. Older fights are kept.\n' +
                 'It says whether the two measurements point the same way. Moving the rush floor is still yours.';
             return line;
         } catch (error) {

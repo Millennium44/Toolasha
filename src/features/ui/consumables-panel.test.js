@@ -2279,7 +2279,7 @@ describe('the labyrinth burn trend', () => {
             ]);
 
             expect(text).toContain('Rush floor:');
-            expect(text).toContain('gear you are no longer wearing');
+            expect(text).toContain('no fights recorded on your current build yet');
             expect(text).toContain('Burn per run:');
         } finally {
             if (previousBridge === undefined) delete window.Toolasha;
@@ -2306,6 +2306,10 @@ describe('the labyrinth burn trend', () => {
                 monsterHpEnd: 8,
                 fingerprint: 'gear-a',
             }));
+            // All but six are from before a level-up
+            consumablesPanel._labFightAttempts.forEach((attempt, i) => {
+                attempt.fingerprint = i < 6 ? 'gear-a' : 'gear-old';
+            });
             consumablesPanel._labFightAttemptsOwner = 'char1';
 
             const text = await draw([
@@ -2354,7 +2358,7 @@ describe('the labyrinth burn trend', () => {
                 ledgerRun({ key: 'c', torch: 20 }),
             ]);
 
-            expect(text).toContain('current gear could not be checked');
+            expect(text).toContain('current build could not be checked');
             expect(text).not.toContain('lowering the rush floor is supported');
             expect(text).toContain('Burn per run:');
         } finally {
