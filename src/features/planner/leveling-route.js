@@ -585,6 +585,7 @@ function poolFrontier(search, sorted, beats) {
 function trim(search, frontier, cap = search.cap) {
     if (frontier.length <= cap) return frontier;
     search.bounded = true;
+    search.keptPerLevel = cap;
     const kept = [];
     for (let i = 0; i < cap; i += 1) {
         kept.push(frontier[Math.round((i * (frontier.length - 1)) / (cap - 1))]);
@@ -893,14 +894,15 @@ export async function runRouteSearch(input, options = {}) {
     const notes = [];
     if (budgetSearch.bounded) {
         notes.push(
-            `The within-budget search kept the ${frontierCap} best trade-offs per level and dropped the rest, ` +
+            `The within-budget search kept the ${budgetSearch.keptPerLevel} best trade-offs per level and dropped the rest, ` +
                 'so it may not be the fastest affordable route.'
         );
     }
 
-    if (searches.find((search) => search.objective === 'cheapest').bounded) {
+    const cheapestSearch = searches.find((search) => search.objective === 'cheapest');
+    if (cheapestSearch.bounded) {
         notes.push(
-            `The cheapest search kept the ${frontierCap} best trade-offs per level and dropped the rest, ` +
+            `The cheapest search kept the ${cheapestSearch.keptPerLevel} best trade-offs per level and dropped the rest, ` +
                 'so a slightly cheaper route may exist.'
         );
     }

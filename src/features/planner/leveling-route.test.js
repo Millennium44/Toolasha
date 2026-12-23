@@ -479,6 +479,21 @@ describe('the search against exhaustive search', () => {
         const loose = await run(spec, { frontierCap: 100_000 });
         expect(loose.notes).toEqual([]);
     });
+
+    test('the notes name the cap that trimmed, not the larger one a tea-by-tea search never reaches', async () => {
+        // Rates that drink differently are compared tea by tea, at 48 labels a level
+        const rates = Array.from({ length: 6 }, (_, index) =>
+            rate(`R${index}`, {
+                flatRate: true,
+                xpPerHour: 1_000 + index * 400,
+                goldPerHour: -(36_000 + index * index * 900),
+                teaBill: index % 2 ? [] : [{ itemHrid: '/items/wisdom_tea', perHour: 12, unitPrice: 3_000 }],
+            })
+        );
+        const result = await run({ rates, gold: 1e9, target: 40, heldOf: () => 400 });
+        expect(result.notes).toHaveLength(2);
+        for (const note of result.notes) expect(note).toContain('kept the 48 best');
+    });
 });
 
 describe('the frontier sweep', () => {
