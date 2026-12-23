@@ -261,7 +261,8 @@ function buildGameData() {
     };
 }
 
-const { runUpgradeAnalysis, estimateUpgradeSims, confirmUpgradeBudgetPlan } = await import('./upgrade-advisor.js');
+const { runUpgradeAnalysis, estimateUpgradeSims, confirmUpgradeBudgetPlan, assignRankScores, DEFAULT_SCORE_KEYS } =
+    await import('./upgrade-advisor.js');
 const { runSimulation, plannedWorkerCount } = await import('./combat-sim-runner.js');
 const { buildGameDataPayload, calculateSimRevenue } = await import('./combat-sim-adapter.js');
 const { resolveItemPrice } = await import('../../utils/profit-helpers.js');
@@ -653,5 +654,17 @@ describe('stopping clear losers early', () => {
             checkpoint: { resume: { ...saved, firstPassMs: 414_000 } },
         });
         expect(result.resim.budgetMs).toBeCloseTo(480_000, 3);
+    });
+
+    test("a stopped row's quick-run return takes no placing from another row, and scores as without ROI", () => {
+        // Both lose profit: the ruled-out one's quick run read the smaller loss
+        const losses = () => [
+            { candidate: {}, goldPer: {}, economics: { roiAnnualPct: -5 }, stoppedEarly: { hours: 6 } },
+            { candidate: {}, goldPer: { dps: 10 }, economics: { roiAnnualPct: -20 } },
+        ];
+        const [stopped, other] = assignRankScores(losses(), { keys: [...DEFAULT_SCORE_KEYS, 'roi'] });
+        expect(stopped.score).toBe(0);
+        expect(stopped.rankPoints.roi).toBeUndefined();
+        expect(other.rankPoints.roi).toMatchObject({ place: 1 });
     });
 });

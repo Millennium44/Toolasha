@@ -8254,7 +8254,8 @@ export const SCORE_METRICS = [
         key: 'roi',
         label: 'ROI (1yr)',
         lowerIsBetter: false,
-        value: (r) => axisFigure(r, 'roi', r.economics?.roiAnnualPct),
+        // A row ruled out early has a quick run's return, which must not take a placing from a full row's
+        value: (r) => axisFigure(r, 'roi', r.stoppedEarly ? null : r.economics?.roiAnnualPct),
     },
 ];
 
