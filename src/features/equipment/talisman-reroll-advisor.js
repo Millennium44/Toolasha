@@ -200,7 +200,7 @@ export function describeAdvice(result, names) {
             gradeAboveCap: `${mod(build.hrid)}: grades only go up to G6.`,
             needsMoreLines:
                 names.maxLines && build.need > names.maxLines
-                    ? `The target needs ${build.need} lines; a talisman holds at most ${names.maxLines}.`
+                    ? `The target needs ${build.need} lines; a talisman holds at most ${names.maxLines}. Lower "Need any" to ${names.maxLines} or less.`
                     : `The talisman has ${names.lineCount} line(s), and the game data lists no core to add more.`,
         };
         return { move: `Not reachable. ${reasons[build.reason] || ''}`.trim(), detail: [] };

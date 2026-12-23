@@ -277,7 +277,7 @@ describe('describeAdvice', () => {
                 { build: { status: 'impossible', reason: 'needsMoreLines', need: 5 } },
                 { ...names, maxLines: 4 }
             ).move
-        ).toBe('Not reachable. The target needs 5 lines; a talisman holds at most 4.');
+        ).toBe('Not reachable. The target needs 5 lines; a talisman holds at most 4. Lower "Need any" to 4 or less.');
     });
 
     test('a clamped large target says so', () => {
