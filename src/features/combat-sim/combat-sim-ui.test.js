@@ -23668,6 +23668,10 @@ describe('the panel reads what it remembers in one batch', () => {
             'combatSimUpgradeInputs',
             'combatSimBudgetBaskets_char1',
             'combatSimBudgetBaskets',
+            'combatSimUpgradeModes_char1',
+            'combatSimUpgradeModes',
+            'combatSimTriggerChoices_char1',
+            'combatSimTriggerChoices',
         ]);
         const startupKeys = new Set(asked);
         expect(single.mock.calls.map((call) => call[0]).filter((key) => startupKeys.has(key))).toEqual([]);

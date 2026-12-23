@@ -2379,8 +2379,9 @@ class LabSimUI {
         // behind every other feature's at startup
         const startupReads = createStartupReader({
             plain: [RESULTS_VIEW_KEY],
-            scoped: [TOKEN_BUFF_LEVELS_KEY, TRIGGER_CHOICES_KEY, CHECKED_SWAPS_KEY, LEGACY_UPGRADE_MODE_KEY],
+            scoped: [TOKEN_BUFF_LEVELS_KEY, CHECKED_SWAPS_KEY, LEGACY_UPGRADE_MODE_KEY],
             checked: [
+                TRIGGER_CHOICES_KEY,
                 UPGRADE_DIMENSIONS_KEY,
                 UPGRADE_SCOPE_KEY,
                 UPGRADE_LEVEL_SOURCE_KEY,
@@ -2391,6 +2392,8 @@ class LabSimUI {
                 UPGRADE_INPUTS_KEY,
             ],
         });
+        // What the player changes while a record's first read is out (see the restore of each)
+        this._triggerBase = null;
         void this._restoreUpgradeSelection(startupReads);
         void this._restoreTokenBuffLevels(startupReads);
         void this._loadViewChoices(startupReads);
@@ -4962,6 +4965,8 @@ class LabSimUI {
      * @private
      */
     async _saveTriggerChoices() {
+        // Until the record is read the other choices are defaults; the restore saves what the player changed
+        if (this._triggerBase) return;
         try {
             await writeScoped(TRIGGER_CHOICES_KEY, { ...this._triggerChoices }, 'settings');
         } catch (error) {
@@ -4975,16 +4980,41 @@ class LabSimUI {
      */
     async _restoreTriggerChoices(reads = DIRECT_READS) {
         const ownerId = dataManager.getCurrentCharacterId();
+        const base = (this._triggerBase ||= { ...this._triggerChoices, skipped: [...this._triggerChoices.skipped] });
         let saved = null;
         try {
-            saved = await reads.scoped(TRIGGER_CHOICES_KEY, 'settings', null);
+            const read = await reads.checked(TRIGGER_CHOICES_KEY, 'settings');
+            // Could not be read, which is not the same as not there: saves stay off
+            if (!read.ok) return;
+            saved = read.value;
         } catch (error) {
             console.error('[LabSimUI] Failed to restore trigger tuning choices:', error);
             return;
         }
         if (!this.panel || !this._stillSameCharacter(ownerId)) return;
-        this._triggerChoices = sanitizeLabTriggerChoices(saved);
+        // What the player changed while the read was out goes on top of the stored record
+        const now = this._triggerChoices;
+        const merged = sanitizeLabTriggerChoices(saved);
+        let changed = false;
+        for (const field of ['open', 'precision', 'conditions']) {
+            if (now[field] === base[field]) continue;
+            merged[field] = now[field];
+            changed = true;
+        }
+        const skipped = new Set(merged.skipped);
+        for (const key of now.skipped.filter((k) => !base.skipped.includes(k))) {
+            skipped.add(key);
+            changed = true;
+        }
+        for (const key of base.skipped.filter((k) => !now.skipped.includes(k))) {
+            skipped.delete(key);
+            changed = true;
+        }
+        merged.skipped = [...skipped];
+        this._triggerChoices = merged;
+        if (this._triggerBase === base) this._triggerBase = null;
         this._applyTriggerSectionState();
+        if (changed) void this._saveTriggerChoices();
     }
 
     /**

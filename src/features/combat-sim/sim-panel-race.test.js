@@ -19,24 +19,25 @@ const store = vi.hoisted(() => {
         get: async (key, _store, fallback) => {
             const value = snapshot(key);
             await wait();
-            return value === null ? fallback : value;
+            return value === null || state.unreadable ? fallback : value;
         },
         tryGet: async (key) => {
             const value = snapshot(key);
             await wait();
-            return found(value);
+            return state.unreadable ? null : found(value);
         },
         getJSON: async (key, store, fallback) => state.api.get(key, store, fallback),
         setJSON: async (key, value) => state.api.set(key, value),
         getMany: async (keys) => {
             const values = new Map(keys.map((key) => [key, snapshot(key)]));
             await wait();
+            if (state.unreadable) return new Map(keys.map((key) => [key, null]));
             return values;
         },
         tryGetMany: async (keys) => {
             const values = new Map(keys.map((key) => [key, found(snapshot(key))]));
             await wait();
-            return values;
+            return state.unreadable ? null : values;
         },
         set: async (key, value) => {
             state.values[key] = structuredClone(value);
@@ -125,10 +126,22 @@ const { default: combatSimUI } = await import('./combat-sim-ui.js');
 const { default: labSim } = await import('./lab-sim.js');
 const { default: combatSim } = await import('./combat-sim.js');
 const geometry = await import('../../utils/panel-geometry.js');
+const { characterKey } = await import('../../utils/character-key.js');
 
 const flush = async () => {
     for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
 };
+let release = () => {};
+const holdReads = () => {
+    store.gate = new Promise((resolve) => {
+        release = () => {
+            store.gate = null;
+            resolve();
+        };
+    });
+};
+const own = (base) => characterKey(base);
+const press = (ui, selector) => ui.panel.querySelector(selector).click();
 const pick = (ui, selector, value) => {
     const el = ui.panel.querySelector(selector);
     el.value = value;
@@ -138,14 +151,15 @@ const pick = (ui, selector, value) => {
 beforeEach(() => {
     store.values = {};
     store.gate = null;
+    store.unreadable = false;
     geometry._resetCaches?.();
     // As on a fresh page: nothing seen in storage yet
     combatSimUI._storedValues?.clear();
     labSimUI._storedValues?.clear();
-    labSimUI._viewChoices = { wide: null, narrow: null };
 });
 
 afterEach(async () => {
+    release();
     await flush();
     labSim.disable();
     combatSim.disable();
@@ -188,5 +202,100 @@ describe('a sim panel built by the first thing that asks for it', () => {
         combatSim._toggle();
         await flush();
         expect(show).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('a Combat Sim change made before the saved record is read', () => {
+    const build = () => {
+        holdReads();
+        combatSimUI.buildPanel();
+    };
+    const finish = async () => {
+        release();
+        await flush();
+    };
+    const mode = (key) => combatSimUI.panel.querySelector(`[data-upgrade-mode="${key}"]`);
+    const checkedModes = () =>
+        [...combatSimUI.panel.querySelectorAll('[data-upgrade-mode]:checked')].map((b) => b.dataset.upgradeMode);
+
+    test('to one candidate set keeps the rest of the stored sets', async () => {
+        store.values[own('combatSimUpgradeModes')] = ['house'];
+        build();
+        mode('community_buff').click();
+        await finish();
+        expect([...store.values[own('combatSimUpgradeModes')]].sort()).toEqual(['community_buff', 'house']);
+        expect(checkedModes().sort()).toEqual(['community_buff', 'house']);
+    });
+
+    test('to one trigger choice keeps the other stored choices', async () => {
+        const stored = { scope: 'party', precision: 'precise', minGain: 1, objective: 'xp', conditions: true };
+        store.values[own('combatSimTriggerChoices')] = stored;
+        build();
+        pick(combatSimUI, '#mwi-csim-trigger-precision', 'quick');
+        await finish();
+        expect(store.values[own('combatSimTriggerChoices')]).toMatchObject({ ...stored, precision: 'quick' });
+        expect(combatSimUI.panel.querySelector('#mwi-csim-trigger-precision').value).toBe('quick');
+        expect(combatSimUI.panel.querySelector('#mwi-csim-trigger-scope').value).toBe('party');
+    });
+
+    test('with nothing stored is saved once the reads say so', async () => {
+        build();
+        mode('community_buff').click();
+        pick(combatSimUI, '#mwi-csim-trigger-precision', 'quick');
+        await finish();
+        expect(store.values[own('combatSimUpgradeModes')]).toContain('community_buff');
+        expect(store.values[own('combatSimTriggerChoices')].precision).toBe('quick');
+    });
+
+    test('is not saved over a record that could not be read', async () => {
+        store.values[own('combatSimUpgradeModes')] = ['house'];
+        store.values[own('combatSimTriggerChoices')] = { scope: 'party' };
+        store.unreadable = true;
+        build();
+        mode('community_buff').click();
+        pick(combatSimUI, '#mwi-csim-trigger-precision', 'quick');
+        await finish();
+        expect(store.values[own('combatSimUpgradeModes')]).toEqual(['house']);
+        expect(store.values[own('combatSimTriggerChoices')]).toEqual({ scope: 'party' });
+    });
+
+    test.each([
+        ['combatSimSwapAuraOnly', '#mwi-csim-swap-aura-only'],
+        ['combatSimShrineCapToGuild', '#mwi-csim-shrine-cap-guild'],
+        ['combatSimHouseNonCombatBundle', '#mwi-csim-house-noncombat-bundle'],
+        ['combatSimResimCloseCalls', '#mwi-csim-upgrade-resim'],
+    ])('to the %s box stays on screen', async (key, selector) => {
+        const probe = () => combatSimUI.panel.querySelector(selector);
+        build();
+        const clicked = !probe().checked;
+        store.values[own(key)] = !clicked;
+        combatSimUI.destroy();
+        build();
+        probe().click();
+        const want = probe().checked;
+        await finish();
+        expect(probe().checked).toBe(want);
+        expect(store.values[own(key)]).toBe(want);
+    });
+});
+
+describe('a Lab Sim change made before the saved record is read', () => {
+    const build = () => {
+        holdReads();
+        labSimUI.buildPanel();
+    };
+    const finish = async () => {
+        release();
+        await flush();
+    };
+
+    test('to the Tune triggers section keeps the other stored choices', async () => {
+        const stored = { open: false, precision: 'precise', conditions: true, skipped: ['a'] };
+        store.values[own('labSimTriggerChoices')] = stored;
+        build();
+        press(labSimUI, '#mwi-labsim-trigger-header');
+        await finish();
+        expect(store.values[own('labSimTriggerChoices')]).toMatchObject({ ...stored, open: true });
+        expect(labSimUI._triggerChoices).toMatchObject({ ...stored, open: true });
     });
 });

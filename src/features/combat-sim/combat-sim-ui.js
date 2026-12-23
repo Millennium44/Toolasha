@@ -5613,6 +5613,7 @@ class CombatSimUI {
                 this._onUpgradeInputChanged(inputGroup);
             }
             if (Object.values(TRIGGER_CHOICE_IDS).includes(event.target?.id)) {
+                this._triggerFields?.add(event.target.id);
                 this._saveTriggerChoices();
                 this._refreshCachedTriggerResult();
             } else if (event.target?.id === 'mwi-csim-upgrade-player') {
@@ -5624,6 +5625,9 @@ class CombatSimUI {
         // The remembered trigger result can only be matched once the chip and its choices are restored
         this._upgradeInputsRestored = false;
         this._upgradeInputsTouched = new Set();
+        // What the player changes while a record's first read is out (see the restore of each)
+        this._modesTouched = null;
+        this._triggerFields = null;
         this._upgradePlayerPick = null;
         this._keepAbilityOnTick = false;
         this._keepCombatOnTick = false;
@@ -5645,8 +5649,6 @@ class CombatSimUI {
                 ALL_ZONES_DUNGEONS_KEY,
             ],
             scoped: [
-                UPGRADE_MODES_KEY,
-                TRIGGER_CHOICES_KEY,
                 SWAP_AURA_ONLY_KEY,
                 RESIM_CLOSE_CALLS_KEY,
                 HOUSE_NON_COMBAT_BUNDLE_KEY,
@@ -5654,7 +5656,7 @@ class CombatSimUI {
                 BUDGET_CONSTRAINTS_KEY,
             ],
             // Checked: a basket record that could not be read is never taken for an absent one and written over
-            checked: [UPGRADE_INPUTS_KEY, BUDGET_BASKETS_KEY],
+            checked: [UPGRADE_INPUTS_KEY, BUDGET_BASKETS_KEY, UPGRADE_MODES_KEY, TRIGGER_CHOICES_KEY],
         });
         (async () => {
             await Promise.all([this._restoreUpgradeModes(startupReads), this._restoreTriggerChoices(startupReads)]);
@@ -13610,6 +13612,7 @@ class CombatSimUI {
      */
     _wireModeBox(box) {
         box.addEventListener('change', () => {
+            this._modesTouched?.add(box.getAttribute('data-upgrade-mode'));
             this._onUpgradeModesChanged();
             this._saveUpgradeModes();
         });
@@ -13883,6 +13886,8 @@ class CombatSimUI {
      * @private
      */
     async _saveUpgradeModes() {
+        // Until the record is read the other boxes show defaults; the restore saves what the player ticked
+        if (this._modesTouched) return;
         try {
             await writeScoped(UPGRADE_MODES_KEY, this._getUpgradeModes());
         } catch (error) {
@@ -13896,8 +13901,11 @@ class CombatSimUI {
      * @private
      */
     async _restoreUpgradeModes(reads = DIRECT_READS) {
+        const touched = (this._modesTouched ||= new Set());
         try {
-            const saved = await reads.scoped(UPGRADE_MODES_KEY, 'settings', null);
+            const { ok, value: saved } = await reads.checked(UPGRADE_MODES_KEY, 'settings');
+            // Could not be read, which is not the same as not there: saves stay off
+            if (!ok) throw new Error('unreadable');
             const present = new Set(
                 [...(this.panel?.querySelectorAll('[data-upgrade-mode]') || [])].map((box) =>
                     box.getAttribute('data-upgrade-mode')
@@ -13908,15 +13916,21 @@ class CombatSimUI {
             if (Array.isArray(saved) && saved.some((key) => present.has(key))) {
                 const wanted = new Set(saved);
                 this.panel?.querySelectorAll('[data-upgrade-mode]').forEach((box) => {
-                    box.checked = wanted.has(box.getAttribute('data-upgrade-mode'));
+                    const key = box.getAttribute('data-upgrade-mode');
+                    if (!touched.has(key)) box.checked = wanted.has(key);
                 });
             } else if (Array.isArray(saved)) {
                 // A saved set naming nothing offered here gets the defaults put back explicitly: on a live
                 // pull the boxes still show the pre-pull picks, which the next change would save
                 const defaults = new Set(UPGRADE_MODES.filter((mode) => mode.defaultOn).map((mode) => mode.key));
                 this.panel?.querySelectorAll('[data-upgrade-mode]').forEach((box) => {
-                    box.checked = defaults.has(box.getAttribute('data-upgrade-mode'));
+                    const key = box.getAttribute('data-upgrade-mode');
+                    if (!touched.has(key)) box.checked = defaults.has(key);
                 });
+            }
+            if (this._modesTouched === touched) {
+                this._modesTouched = null;
+                if (touched.size > 0) void this._saveUpgradeModes();
             }
         } catch (error) {
             console.error('[CombatSimUI] Failed to restore upgrade modes:', error);
@@ -13935,6 +13949,8 @@ class CombatSimUI {
      * @private
      */
     async _saveTriggerChoices() {
+        // Until the record is read the other selects show defaults; the restore saves what the player picked
+        if (this._triggerFields) return;
         try {
             const read = (id) => this.panel?.querySelector(`#${id}`)?.value;
             const scope = read(TRIGGER_CHOICE_IDS.scope);
@@ -13993,8 +14009,11 @@ class CombatSimUI {
      * @private
      */
     async _restoreTriggerChoices(reads = DIRECT_READS) {
+        const touched = (this._triggerFields ||= new Set());
         try {
-            const saved = await reads.scoped(TRIGGER_CHOICES_KEY, 'settings', null);
+            const { ok, value: saved } = await reads.checked(TRIGGER_CHOICES_KEY, 'settings');
+            // Could not be read, which is not the same as not there: saves stay off
+            if (!ok) throw new Error('unreadable');
             if (!this.panel) return;
             // No record, or one from before the section existed (no `open`): it starts closed. A header
             // click made before this first read finished is the player's latest word and stays; after that a
@@ -14004,11 +14023,16 @@ class CombatSimUI {
             this._triggerTouched = false;
             this._triggerRestored = true;
             this._applyTriggerSectionState();
-            if (!saved || typeof saved !== 'object') return;
+            const first = this._triggerFields === touched;
+            if (first) this._triggerFields = null;
             const apply = (id, value, valid) => {
                 const select = this.panel?.querySelector(`#${id}`);
-                if (select && valid(value)) select.value = String(value);
+                if (select && !touched.has(id) && valid(value)) select.value = String(value);
             };
+            if (!saved || typeof saved !== 'object') {
+                if (first && touched.size > 0) void this._saveTriggerChoices();
+                return;
+            }
             apply(TRIGGER_CHOICE_IDS.scope, saved.scope, (v) => v === 'me' || v === 'party');
             apply(TRIGGER_CHOICE_IDS.include, saved.include, (v) => TUNABLE_SCOPES.includes(v));
             apply(TRIGGER_CHOICE_IDS.precision, saved.precision, (v) =>
@@ -14018,10 +14042,18 @@ class CombatSimUI {
             apply(TRIGGER_CHOICE_IDS.objective, saved.objective, (v) => OBJECTIVES.some((o) => o.key === v));
             // The slow condition search is off unless the player ticked it
             const conditionsBox = this.panel?.querySelector(`#${TRIGGER_CHOICE_IDS.conditions}`);
-            if (conditionsBox) conditionsBox.checked = saved.conditions === true;
+            if (conditionsBox && !touched.has(TRIGGER_CHOICE_IDS.conditions)) {
+                conditionsBox.checked = saved.conditions === true;
+            }
+            if (first && touched.size > 0) void this._saveTriggerChoices();
         } catch (error) {
             console.error('[CombatSimUI] Failed to restore trigger choices:', error);
         }
+    }
+
+    /** Count a player's tick of a remembered checkbox, so a read already out does not undo it @private */
+    _noteBoxEdit(key) {
+        (this._boxEdits ||= {})[key] = (this._boxEdits[key] || 0) + 1;
     }
 
     /**
@@ -14029,6 +14061,7 @@ class CombatSimUI {
      * @private
      */
     async _saveSwapAuraOnly() {
+        this._noteBoxEdit(SWAP_AURA_ONLY_KEY);
         try {
             const box = this.panel?.querySelector('#mwi-csim-swap-aura-only');
             await writeScoped(SWAP_AURA_ONLY_KEY, Boolean(box?.checked));
@@ -14042,10 +14075,12 @@ class CombatSimUI {
      * @private
      */
     async _restoreSwapAuraOnly(reads = DIRECT_READS) {
+        const editsBefore = this._boxEdits?.[SWAP_AURA_ONLY_KEY] || 0;
         try {
             const saved = await reads.scoped(SWAP_AURA_ONLY_KEY, 'settings', false);
             const box = this.panel?.querySelector('#mwi-csim-swap-aura-only');
-            if (box) box.checked = Boolean(saved);
+            // A tick made while the read was out is saved and on screen; the read holds the older value
+            if (box && (this._boxEdits?.[SWAP_AURA_ONLY_KEY] || 0) === editsBefore) box.checked = Boolean(saved);
         } catch (error) {
             console.error('[CombatSimUI] Failed to restore the signature-swap option:', error);
         }
@@ -14056,6 +14091,7 @@ class CombatSimUI {
      * @private
      */
     async _saveShrineCapToGuild() {
+        this._noteBoxEdit(SHRINE_CAP_GUILD_KEY);
         try {
             const box = this.panel?.querySelector('#mwi-csim-shrine-cap-guild');
             await writeScoped(SHRINE_CAP_GUILD_KEY, Boolean(box?.checked));
@@ -14069,6 +14105,7 @@ class CombatSimUI {
      * @private
      */
     async _saveHouseNonCombatBundle() {
+        this._noteBoxEdit(HOUSE_NON_COMBAT_BUNDLE_KEY);
         try {
             const box = this.panel?.querySelector('#mwi-csim-house-noncombat-bundle');
             await writeScoped(HOUSE_NON_COMBAT_BUNDLE_KEY, Boolean(box?.checked));
@@ -14082,6 +14119,7 @@ class CombatSimUI {
      * @private
      */
     async _saveResimCloseCalls() {
+        this._noteBoxEdit(RESIM_CLOSE_CALLS_KEY);
         try {
             const box = this.panel?.querySelector('#mwi-csim-upgrade-resim');
             await writeScoped(RESIM_CLOSE_CALLS_KEY, Boolean(box?.checked));
@@ -14095,10 +14133,12 @@ class CombatSimUI {
      * @private
      */
     async _restoreResimCloseCalls(reads = DIRECT_READS) {
+        const editsBefore = this._boxEdits?.[RESIM_CLOSE_CALLS_KEY] || 0;
         try {
             const saved = await reads.scoped(RESIM_CLOSE_CALLS_KEY, 'settings', true);
             const box = this.panel?.querySelector('#mwi-csim-upgrade-resim');
-            if (box) box.checked = Boolean(saved);
+            // A tick made while the read was out is saved and on screen; the read holds the older value
+            if (box && (this._boxEdits?.[RESIM_CLOSE_CALLS_KEY] || 0) === editsBefore) box.checked = Boolean(saved);
         } catch (error) {
             console.error('[CombatSimUI] Failed to restore the close-call re-sim option:', error);
         }
@@ -14296,10 +14336,13 @@ class CombatSimUI {
      * @private
      */
     async _restoreHouseNonCombatBundle(reads = DIRECT_READS) {
+        const editsBefore = this._boxEdits?.[HOUSE_NON_COMBAT_BUNDLE_KEY] || 0;
         try {
             const saved = await reads.scoped(HOUSE_NON_COMBAT_BUNDLE_KEY, 'settings', false);
             const box = this.panel?.querySelector('#mwi-csim-house-noncombat-bundle');
-            if (box) box.checked = Boolean(saved);
+            // A tick made while the read was out is saved and on screen; the read holds the older value
+            if (box && (this._boxEdits?.[HOUSE_NON_COMBAT_BUNDLE_KEY] || 0) === editsBefore)
+                box.checked = Boolean(saved);
         } catch (error) {
             console.error('[CombatSimUI] Failed to restore the non-combat rooms option:', error);
         }
@@ -14311,10 +14354,12 @@ class CombatSimUI {
      * @private
      */
     async _restoreShrineCapToGuild(reads = DIRECT_READS) {
+        const editsBefore = this._boxEdits?.[SHRINE_CAP_GUILD_KEY] || 0;
         try {
             const saved = await reads.scoped(SHRINE_CAP_GUILD_KEY, 'settings', true);
             const box = this.panel?.querySelector('#mwi-csim-shrine-cap-guild');
-            if (box) box.checked = Boolean(saved);
+            // A tick made while the read was out is saved and on screen; the read holds the older value
+            if (box && (this._boxEdits?.[SHRINE_CAP_GUILD_KEY] || 0) === editsBefore) box.checked = Boolean(saved);
         } catch (error) {
             console.error('[CombatSimUI] Failed to restore the shrine cap option:', error);
         }
