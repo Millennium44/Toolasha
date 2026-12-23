@@ -157,6 +157,16 @@ describe('a cast that lands while the battle runs', () => {
         expect(reflectingFor(state, NOW, DETAILS)('0')).toBeNull();
     });
 
+    test('ends when its wearer dies, whichever source said it was up', () => {
+        const state = newReflectState();
+        land(state, NOW - 2000);
+        noteReflectBuffs(state, { 1: { combatBuffMap: spikeBuff(1000) } }, DETAILS);
+        const dead = { cHP: 0, atkCounter: 5 };
+        noteReflectCasts(state, { 0: dead, 1: dead }, NOW - 1000);
+        const reflecting = reflectingFor(state, NOW, DETAILS);
+        expect([reflecting('0'), reflecting('1')]).toEqual([null, null]);
+    });
+
     test('another ability landing starts nothing', () => {
         const state = newReflectState();
         noteReflectCasts(state, { 0: { atkCounter: 4, abilityHrid: SPIKE } }, NOW - 900);

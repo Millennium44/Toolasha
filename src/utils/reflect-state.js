@@ -19,7 +19,8 @@
  *   2 by none. It then lasts what the ability data says.
  *
  * A map says what was on the unit when it was stated, so it overrules every cast
- * seen before it, and a cast that landed after it is the newer word.
+ * seen before it, and a cast that landed after it is the newer word. Both end when the
+ * wearer dies.
  *
  * Where a slot's attack counter is not streamed, being seen preparing a reflect
  * stands in for the landing. {@link REFLECT_WINDOW_MS} is how long one is taken to
@@ -109,6 +110,14 @@ export function noteReflectCasts(state, units, now) {
         // An entry naming neither an ability nor an auto-attack says nothing about what is prepared
         if (hrid) state.preparing[index] = hrid;
         else if (unit?.isAutoAtk || unit?.isPreparingAutoAttack) state.preparing[index] = null;
+
+        // Death takes every buff with it, and whatever was being cast
+        const health = unit?.cHP ?? unit?.currentHitpoints;
+        if (health !== undefined && health !== null && Number(health) <= 0) {
+            delete state.casts[index];
+            delete state.buffMaps[index];
+            state.preparing[index] = null;
+        }
     }
 }
 
