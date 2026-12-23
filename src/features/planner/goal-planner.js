@@ -721,8 +721,10 @@ export function createResourceLedger(startingGold = 0) {
 
             // Reserved only what was priced (`wanted` above), so a goal with an
             // unpriced spend leaves the rest of its real cost unclaimed. Every
-            // goal planned after it inherits that gap.
-            if (plan.totals?.costKnown === false && !unknownCostGoals.includes(plan.title)) {
+            // goal planned after it inherits that gap. A vendor price is a floor, so
+            // it leaves the same gap.
+            const partlyPriced = plan.totals?.costKnown === false || plan.totals?.costFloor;
+            if (partlyPriced && !unknownCostGoals.includes(plan.title)) {
                 unknownCostGoals.push(plan.title);
             }
         },

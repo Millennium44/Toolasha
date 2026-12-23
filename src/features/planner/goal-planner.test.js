@@ -884,6 +884,30 @@ describe('an unpriced goal casts a bound on the goals below it', () => {
         expect(plans[1].totals.fundingBoundBecause).toEqual([]);
     });
 
+    test('a house goal counted partly at vendor price marks the next goal as a bound', () => {
+        const goo = { itemHrid: '/items/goo', name: 'Goo', count: 10, marketPrice: 5, totalValue: 50 };
+        const plansWith = (vendorPriced) =>
+            planGoals(
+                [
+                    { id: 'h', type: 'house', roomHrid: '/house_rooms/workshop', targetLevel: 2 },
+                    { id: 'b', type: 'gold', amount: 50 },
+                ],
+                context({
+                    gold: 100,
+                    houseLevel: () => 1,
+                    houseCost: () => ({ coins: 0, totalValue: 50, materials: [{ ...goo, vendorPriced }] }),
+                    goldRates: () => [milking],
+                })
+            );
+
+        const [house, next] = plansWith(true);
+        expect(house.totals.costFloor).toBe(true);
+        expect(next.totals.fundingBound).toBe(true);
+        expect(next.totals.fundingBoundBecause).toEqual([house.title]);
+
+        expect(plansWith(false)[1].totals.fundingBound).toBe(false);
+    });
+
     test('an unpriced goal never reaches back onto a goal planned before it', () => {
         const plans = planGoals(
             [
