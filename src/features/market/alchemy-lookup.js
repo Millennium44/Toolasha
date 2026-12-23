@@ -33,6 +33,7 @@ import {
 import { alchemyRunBasis, alchemyRunValue, bestSelfUseCandidate, outputPricing } from '../../utils/self-use-alchemy.js';
 import {
     GOLD_RATE_SETTING,
+    bonusDropsOf,
     bookPrice,
     costSource,
     itemAlchemyActions,
@@ -542,8 +543,11 @@ function defaultGoldRate() {
 export async function warmRetransmute(itemHrid, prepared, goldPerHour, isCurrent, timing = {}) {
     const yieldFn = timing.yieldFn ?? (() => new Promise((resolve) => setTimeout(resolve, 0)));
     const outputsOf = (hrid) => {
-        const alchemy = dataManager.getItemDetails(hrid)?.alchemyDetail;
+        const details = dataManager.getItemDetails(hrid);
+        const alchemy = details?.alchemyDetail;
         return [
+            // Alchemy Essence can be transmuted too, and every action rolls it
+            ...bonusDropsOf(details).map((drop) => drop.itemHrid),
             ...(alchemy?.transmuteDropTable ?? []).map((drop) => drop?.itemHrid),
             ...(alchemy?.decomposeItems ?? []).map((output) => output?.itemHrid),
         ].filter(Boolean);

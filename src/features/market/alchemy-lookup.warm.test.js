@@ -26,7 +26,7 @@ vi.mock('./alchemy-instead-of-buying.js', async (importOriginal) => ({
     itemCandidates: () => [],
     itemAlchemyActions: () => [],
 }));
-const busy = vi.hoisted(() => ({ ms: 5, log: [] }));
+const busy = vi.hoisted(() => ({ ms: 5, log: [], warmed: [] }));
 vi.mock('../../utils/retransmute-value.js', async (importOriginal) => ({
     ...(await importOriginal()),
     // Each group alone stays under a slice, as a real one with few books does
@@ -36,6 +36,7 @@ vi.mock('../../utils/retransmute-value.js', async (importOriginal) => ({
             // work
         }
         busy.log.push(hrids[0]);
+        busy.warmed.push(hrids);
         return true;
     },
 }));
@@ -63,4 +64,20 @@ test('groups that each fit a slice still yield between them, and the sums start 
     expect(events.length).toBeGreaterThanOrEqual(SOURCES.length / 2);
     expect(events.at(-1)).toBe(SOURCES.length);
     for (let i = 1; i < events.length; i++) expect(events[i] - events[i - 1]).toBeLessThanOrEqual(2);
+});
+
+test('the Alchemy Essence every action rolls is warmed too, so a kept or sold one still offers Retransmute', async () => {
+    busy.warmed = [];
+    await warmRetransmute(
+        ITEM,
+        { sources: [{ sourceHrid: SOURCES[0], actionType: 'decompose' }] },
+        10_000,
+        () => true,
+        {
+            yieldFn: async () => {},
+        }
+    );
+    expect(busy.warmed).toHaveLength(1);
+    expect(busy.warmed[0]).toContain(`${SOURCES[0]}_out`);
+    expect(busy.warmed[0]).toContain('/items/alchemy_essence');
 });
