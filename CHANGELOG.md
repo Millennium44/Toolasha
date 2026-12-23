@@ -14,7 +14,8 @@ A Combat Sim Upgrade search gives each option a quick run first and skips the fu
 
 - Damage from Spike Shell and Retribution is credited to the ability, also after a recast in mid-fight. It went to auto attack or bleed.
 - Health a monster pays for its own ability, such as a werewolf's Insanity, no longer counts as your damage. It was up to 11% of a fight's total.
-- An Echo hit counts for the ability that echoed, not as a bleed, and a parry made for a teammate goes to the player who parried.
+- An Echo hit counts for the ability that echoed, not as a bleed.
+- In a party, bleeds, parry counters and reflected hits go to the player who dealt them. A teammate who happened to be healed in the same moment could get the credit.
 
 ### DPS divides by the time you fought
 
