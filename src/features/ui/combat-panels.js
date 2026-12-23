@@ -926,6 +926,59 @@ function exchangeFigure(dealt, taken) {
 }
 
 /**
+ * The time card's lines: `[who, text]`, one for the party when nobody has died and one a player otherwise.
+ * Each line's parts are whole seconds that add up to the session time, and a part with none is left out.
+ *
+ * @param {Object} breakdown - From `damageBreakdown`
+ * @returns {{session: string, lines: Array<Array<string>>}|null} Null before anything is measured
+ */
+function timeParts(breakdown) {
+    const time = breakdown.time;
+    if (!time || !(time.session >= 1)) return null;
+    const session = Math.round(time.session);
+    const split = (who, inFight, inWait) => {
+        const exact = [
+            ['fighting', breakdown.seconds - inFight],
+            ['waiting to respawn', time.wait - inWait],
+            ['dead', inFight + inWait],
+            ['not measured', time.session - breakdown.seconds - time.wait],
+        ].map(([label, value]) => [label, Math.max(0, value)]);
+        // Rounded so the parts still add up: the seconds left over go to the largest remainders
+        const whole = exact.map(([, value]) => Math.floor(value));
+        const spare = session - whole.reduce((sum, value) => sum + value, 0);
+        const order = exact.map(([, value], index) => [value - whole[index], index]).sort((a, b) => b[0] - a[0]);
+        order.slice(0, Math.max(0, spare)).forEach(([, index]) => {
+            whole[index] += 1;
+        });
+        const text = exact
+            .map(([label], index) => (whole[index] > 0 ? `${label} ${timeReadable(whole[index])}` : ''))
+            .filter(Boolean)
+            .join(' · ');
+        return [who, text];
+    };
+
+    const died = time.players.some((player) => player.deadInFight + player.deadInWait >= 0.5);
+    const lines = died
+        ? time.players.map((player) => split(player.name, player.deadInFight, player.deadInWait))
+        : [split('Everyone', 0, 0)];
+    return { session: timeReadable(session), lines };
+}
+
+/**
+ * @param {{session: string, lines: Array<Array<string>>}} parts - From `timeParts`
+ * @returns {HTMLElement}
+ */
+function timeCard(parts) {
+    const element = card({ appendChild: () => {} }, `Session time ${parts.session}`);
+    for (const [who, text] of parts.lines) element.appendChild(line(who, text));
+    element.title =
+        'Up to the last combat message. Fighting runs from each battle start to its last kill. Waiting is ' +
+        'after that, or while the whole party is down. Not measured is time no message can speak for: a ' +
+        'break of a minute or more, a lost connection, a reload.';
+    return element;
+}
+
+/**
  * A count with its share of the attempts, as MCS writes them: `193 (78.8%)`.
  *
  * The bare count says nothing without the attempts it came from, and the bare
@@ -1478,6 +1531,21 @@ export const dpsPanel = new CombatPanel({
 
         // The exchange, which the table cannot show: a party doing well on
         // paper is still losing if it is taking more than it deals
+        if (breakdown.splitPartial) {
+            body.appendChild(
+                keptBlock(used, 'partial', '', () =>
+                    note(
+                        'This run was restored from a save without counters or deaths: the counter rows, ' +
+                            'reflect counts and dead time cover only what has happened since the reload.'
+                    )
+                )
+            );
+        }
+        const parts = timeParts(breakdown);
+        if (parts) {
+            body.appendChild(keptBlock(used, 'time', JSON.stringify(parts), () => timeCard(parts)));
+        }
+
         // Both rates from the tracker the header reads, so Reset and a restored run move them together
         const takenRate = breakdown.takenSeconds >= MIN_RATE_SECONDS ? breakdown.taken / breakdown.takenSeconds : null;
         const taken = takenRate === null ? '—' : formatWithSeparator(Math.round(takenRate));

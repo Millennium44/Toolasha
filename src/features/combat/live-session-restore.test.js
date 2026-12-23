@@ -332,6 +332,74 @@ describe('the damage tracker through a refresh', () => {
     });
 });
 
+describe('counters, damage taken and the time split through a refresh', () => {
+    /** A parrier's fight: one counter, 100 health lost, then dead for a second */
+    function parryAndDie() {
+        const opening = battle();
+        opening.players[0].combatDetails = { combatStats: { parry: 0.1 } };
+        emit('new_battle', opening);
+        const tick = (player, monster) =>
+            emit('battle_updated', {
+                battleId: 1,
+                pMap: { 0: { cMP: 100, isAutoAtk: true, ...player } },
+                mMap: { 0: { mHP: 100_000, cMP: 100, ...monster } },
+            });
+        tick({ atkCounter: 1, cHP: 500, dmgCounter: 0 }, { cHP: 100_000, atkCounter: 1, dmgCounter: 0 });
+        vi.advanceTimersByTime(1000);
+        tick({ atkCounter: 1, cHP: 500, dmgCounter: 0 }, { cHP: 99_500, atkCounter: 2, dmgCounter: 1 });
+        vi.advanceTimersByTime(1000);
+        tick({ atkCounter: 1, cHP: 0, dmgCounter: 1 }, { cHP: 99_500, atkCounter: 3, dmgCounter: 1 });
+        vi.advanceTimersByTime(1000);
+        tick({ atkCounter: 1, cHP: 0, dmgCounter: 1 }, { cHP: 99_500, atkCounter: 3, dmgCounter: 1 });
+    }
+
+    const figures = () => {
+        const { players, taken: lost, takenSeconds, time, splitPartial } = damage.damageBreakdown();
+        return { counters: players[0].counters, lost, takenSeconds, dead: time?.players[0].deadInFight, splitPartial };
+    };
+
+    test('all of them come back with the run', async () => {
+        parryAndDie();
+        const before = figures();
+        expect(before).toMatchObject({ lost: 500, takenSeconds: 3, dead: 1, splitPartial: false });
+        expect(before.counters.auto.parry.damage).toBe(500);
+        await vi.advanceTimersByTimeAsync(LIVE_SESSION_PERSIST_MS);
+        await reload();
+        emit('new_battle', battle());
+        hit({ atk: 1, hp: 100_000, dmg: 0 });
+
+        expect(figures()).toEqual(before);
+    });
+
+    test('a save from before them is marked partial once it is carried on', async () => {
+        parryAndDie();
+        await vi.advanceTimersByTimeAsync(LIVE_SESSION_PERSIST_MS);
+        stop();
+        for (const value of game.disk.values()) {
+            const saved = value?.tally ? value : value?.data;
+            if (!saved?.timeSplit) continue;
+            delete saved.timeSplit;
+            delete saved.team.taken;
+            delete saved.team.takenSeconds;
+            delete saved.tally[0].counters;
+        }
+        start();
+        await settle();
+        emit('new_battle', battle());
+        hit({ atk: 1, hp: 100_000, dmg: 0 });
+
+        expect(figures()).toMatchObject({ lost: 0, takenSeconds: 0, splitPartial: true });
+        expect(damage.damageBreakdown().players[0].damage).toBe(500);
+    });
+
+    test('Reset clears damage taken and the time split', () => {
+        parryAndDie();
+        damage.resetDamageTracker();
+
+        expect(damage.damageBreakdown()).toMatchObject({ taken: 0, takenSeconds: 0, time: null, splitPartial: false });
+    });
+});
+
 describe('the damage-taken tracker through a refresh', () => {
     test('what hit the party comes back, and the wave counts on', async () => {
         emit('new_battle', battle());

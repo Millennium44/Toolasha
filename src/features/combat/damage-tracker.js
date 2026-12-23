@@ -68,7 +68,8 @@ import {
     reflectingFor,
     reflectSummary,
 } from '../../utils/reflect-state.js';
-import { advanceFightClock, newFightClock, noteFightStart } from '../../utils/fight-clock.js';
+import { advanceFightClock, monstersDown, newFightClock, noteFightStart } from '../../utils/fight-clock.js';
+import { newTimeSplit, noteInterval } from '../../utils/time-split.js';
 import {
     createLiveSessionPersister,
     isRestorable,
@@ -234,6 +235,8 @@ let startedAt = 0;
 /** What part of the time between ticks was fighting — see `utils/fight-clock.js` */
 let clock = newFightClock();
 let seconds = 0;
+/** Where the rest of the session's time went — see `utils/time-split.js` */
+let timeSplit = newTimeSplit();
 let battleId = null;
 
 /**
@@ -365,6 +368,7 @@ function beginRun() {
     manaSeries = {};
     seconds = 0;
     clock = newFightClock();
+    timeSplit = newTimeSplit();
     startedAt = Date.now();
     sessionOrigin = startedAt;
     restoredFrom = null;
@@ -697,9 +701,25 @@ export function damageBreakdown() {
         logging,
         unownedKills,
         team: teamRow,
+        // Where the session's time went, up to the last combat message
+        time: timeSplit.lastAt
+            ? {
+                  session: Math.max(seconds, (timeSplit.lastAt - startedAt) / 1000),
+                  wait: timeSplit.wait / 1000,
+                  players: Object.entries(names)
+                      .filter(([, name]) => name)
+                      .map(([index, name]) => ({
+                          name,
+                          deadInFight: (timeSplit.players[index]?.inFight || 0) / 1000,
+                          deadInWait: (timeSplit.players[index]?.inWait || 0) / 1000,
+                      })),
+              }
+            : null,
         // Party health lost, over the fighting it was measured in
         taken: team.taken || 0,
         takenSeconds: team.takenSeconds || 0,
+        // Set for a run restored from a save that did not record counters or deaths
+        splitPartial: Boolean(team.splitPartial),
         // A player who only healed has no damage row, so healing is its own list
         healing: {
             total: healState.total,
@@ -855,6 +875,7 @@ function serializeDamageSession() {
         kills,
         unownedKills,
         team,
+        timeSplit: { wait: timeSplit.wait, players: timeSplit.players },
         castLogs,
         sheets,
         monsterHealth,
@@ -903,6 +924,12 @@ function adoptPendingRestore(now = Date.now()) {
     mergeCounts(kills, saved.kills);
     unownedKills += Number(saved.unownedKills) || 0;
     mergeCounts(team, saved.team);
+    if (saved.timeSplit) {
+        timeSplit.wait += Number(saved.timeSplit.wait) || 0;
+        mergeCounts(timeSplit.players, saved.timeSplit.players);
+    } else {
+        team.splitPartial = 1;
+    }
 
     const heal = saved.heal || {};
     mergeCounts(healState.players, heal.players);
@@ -1030,6 +1057,13 @@ export default {
                 battlesSinceInit += 1;
                 if (battlesSinceInit === 1 && pendingRestore) adoptPendingRestore();
 
+                noteInterval(timeSplit, {
+                    now: Date.now(),
+                    fought: 0,
+                    over: monstersDown(clock),
+                    players,
+                    roster: true,
+                });
                 noteFightStart(clock, data, Date.now());
                 seedBattle(state, data);
                 noteCasts(players);
@@ -1261,7 +1295,10 @@ export default {
                 noteReflectCasts(reflect, data?.pMap, now);
 
                 // From the battle's start to its last kill; the respawn between is no fight
-                const fought = advanceFightClock(clock, data, now).ms / 1000;
+                const over = monstersDown(clock);
+                const counted = advanceFightClock(clock, data, now).ms;
+                noteInterval(timeSplit, { now, fought: counted, over, players: data?.pMap });
+                const fought = counted / 1000;
                 seconds += fought;
                 // Health the party lost, less what a player spent on their own ability
                 for (const [index, player] of Object.entries(data?.pMap || {})) {

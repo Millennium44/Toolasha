@@ -70,6 +70,15 @@ function noteHealth(health, units) {
 }
 
 /**
+ * Whether every monster of the battle the clock is on is dead.
+ * @param {Object} clock - From {@link newFightClock}
+ * @returns {boolean}
+ */
+export function monstersDown(clock) {
+    return allDown(clock.health);
+}
+
+/**
  * Note that a battle began.
  * @param {Object} clock - From {@link newFightClock}, mutated
  * @param {Object} data - `new_battle` payload

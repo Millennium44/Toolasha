@@ -419,6 +419,25 @@ describe('what the panels add over their tiles', () => {
         collapseDpsRows();
     });
 
+    test('session time is split per player once somebody has died, and adds up', () => {
+        state.breakdown = {
+            ...state.breakdown,
+            time: {
+                session: 400,
+                wait: 60,
+                players: [
+                    { name: 'You', deadInFight: 20, deadInWait: 10 },
+                    { name: 'Ally', deadInFight: 0, deadInWait: 0 },
+                ],
+            },
+        };
+        dpsPanel.show();
+        const text = dpsPanel.panel.textContent;
+        expect(text).toContain('Session time 6m 40s');
+        expect(text).toContain('Youfighting 4m 40s · waiting to respawn 50s · dead 30s · not measured 40s');
+        expect(text).toContain('Allyfighting 5m 00s · waiting to respawn 1m 00s · not measured 40s');
+    });
+
     test('DPs lays it out as a table, with the columns it uses', () => {
         dpsPanel.show();
         const text = dpsPanel.panel.textContent;
