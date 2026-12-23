@@ -15,8 +15,9 @@
  * Bob - Aqua Aura, /abilities/fierce_aura
  * ```
  *
- * A player, a separator (`:`, `-`, `–`, `—`), then the abilities. Blank lines
- * and `#` comments are ignored. `Name 200` or `Name@200` after an ability is a
+ * A player, a separator (`:`, `-`, `–`, `—`), then the abilities, separated by
+ * commas. The full-width `：`, `，` and `、` a Chinese keyboard types work the same.
+ * Blank lines and `#` comments are ignored. `Name 200` or `Name@200` after an ability is a
  * minimum level.
  *
  * A heading line — `== Trial Badger ==`, or `== /guild_combat/badger ==` — starts a
@@ -113,6 +114,21 @@ export function normalizeToken(text) {
     return String(text || '')
         .toLowerCase()
         .replace(/[^a-z0-9]/g, '');
+}
+
+/**
+ * What tells two typed tokens apart when they are reported rather than matched.
+ *
+ * {@link normalizeToken} keeps only ASCII, because that is what the game's ability
+ * names are made of; it reduces every ability typed in Chinese to nothing, so
+ * comparing reports by it would fold them all into the first one.
+ * @param {string} text - As typed
+ * @returns {string} Lowercased letters and digits of any script
+ */
+function tokenKey(text) {
+    return String(text || '')
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]/gu, '');
 }
 
 /**
@@ -234,12 +250,12 @@ export function parsePlan(text, abilityDetailMap = {}, parsedAt = Date.now()) {
         // Colon needs no surrounding space ("Alice:"), but a bare hyphen or dash
         // does — otherwise a name that itself contains one ("Az-0r") is cut at
         // the first hyphen instead of at the intended separator.
-        const split = trimmed.match(/^([^:]+):(.*)$/) || trimmed.match(/^(.+?)\s[-–—]\s(.*)$/);
+        const split = trimmed.match(/^([^:：]+)[:：](.*)$/) || trimmed.match(/^(.+?)\s[-–—]\s(.*)$/);
         const player = (split ? split[1] : trimmed).trim();
         if (!player) continue;
 
         const line = { player, raw: trimmed, trial: section, abilities: [], unknown: [], ambiguous: [] };
-        for (const piece of String(split ? split[2] : '').split(',')) {
+        for (const piece of String(split ? split[2] : '').split(/[,，、]/)) {
             const token = piece.trim();
             if (!token) continue;
             const { text: abilityText, minLevel } = splitMinLevel(token, index);
@@ -250,14 +266,14 @@ export function parsePlan(text, abilityDetailMap = {}, parsedAt = Date.now()) {
                 // both wrote "s" and "S" named the same ambiguous prefix, and a
                 // status line counting it twice would overstate how much of the
                 // plan is broken
-                if (!ambiguousTokens.some((entry) => normalizeToken(entry.token) === normalizeToken(token))) {
+                if (!ambiguousTokens.some((entry) => tokenKey(entry.token) === tokenKey(token))) {
                     ambiguousTokens.push({ token, matches: resolved.matches });
                 }
                 continue;
             }
             if (resolved.error) {
                 line.unknown.push(token);
-                if (!unknownTokens.some((seen) => normalizeToken(seen) === normalizeToken(token))) {
+                if (!unknownTokens.some((seen) => tokenKey(seen) === tokenKey(token))) {
                     unknownTokens.push(token);
                 }
                 continue;
@@ -389,11 +405,10 @@ function tokenDiagnostics(plan, lines, trialKey, rows = []) {
     const ambiguousTokens = [];
     for (const line of effective.values()) {
         for (const token of line.unknown || []) {
-            if (!unknownTokens.some((seen) => normalizeToken(seen) === normalizeToken(token)))
-                unknownTokens.push(token);
+            if (!unknownTokens.some((seen) => tokenKey(seen) === tokenKey(token))) unknownTokens.push(token);
         }
         for (const entry of line.ambiguous || []) {
-            if (!ambiguousTokens.some((seen) => normalizeToken(seen.token) === normalizeToken(entry.token))) {
+            if (!ambiguousTokens.some((seen) => tokenKey(seen.token) === tokenKey(entry.token))) {
                 ambiguousTokens.push({ token: entry.token, matches: entry.matches });
             }
         }
@@ -536,7 +551,7 @@ function assignmentOf(line) {
         abilities.set(ability.hrid, { label: ability.name, minLevel: ability.minLevel ?? null });
     }
     for (const token of line?.unknown || []) {
-        const key = `?${normalizeToken(token)}`;
+        const key = `?${tokenKey(token)}`;
         if (!abilities.has(key)) abilities.set(key, { label: token, minLevel: null });
     }
     return abilities;

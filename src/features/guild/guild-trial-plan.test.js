@@ -115,6 +115,26 @@ describe('parsing a plan', () => {
         expect(plan.unknownTokens).toEqual(['Flurry']);
     });
 
+    test('abilities typed in Chinese are each reported, in the parse, the comparison and the save diff', () => {
+        const plan = parse('Alice: 狂怒, 精准 200, 横扫 200');
+        expect(plan.unknownTokens).toEqual(['狂怒', '精准 200', '横扫 200']);
+        const compare = comparePlan(plan, [row('Alice', [])], ABILITIES, 'badger');
+        expect(compare.summary.unknownTokens).toEqual(['狂怒', '精准 200', '横扫 200']);
+        const diff = planDiff(parse('Alice: 狂怒'), parse('Alice: 精准'));
+        expect(diff.changed).toEqual([{ player: 'Alice', added: ['精准'], removed: ['狂怒'], levels: [] }]);
+    });
+
+    test('takes the full-width colon and commas a Chinese keyboard types', () => {
+        const plan = parse('Alice：Fierce Aura 200，Sweep、vampirism');
+        expect(plan.lines).toHaveLength(1);
+        expect(plan.lines[0].player).toBe('Alice');
+        expect(plan.lines[0].abilities.map((ability) => [ability.name, ability.minLevel])).toEqual([
+            ['Fierce Aura', 200],
+            ['Sweep', null],
+            ['Vampirism', null],
+        ]);
+    });
+
     test('two players naming the same ambiguous prefix in different case count once, not twice', () => {
         const plan = parse('Alice: s\nBob: S');
         expect(plan.ambiguousTokens).toEqual([{ token: 's', matches: ['Smack', 'Sweep'] }]);
