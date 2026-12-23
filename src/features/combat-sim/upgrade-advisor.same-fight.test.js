@@ -1,0 +1,304 @@
+/**
+ * An Upgrade search whose options come out as the same fight: what it simulates, and that every figure is the one a
+ * search that simulates each option gives. The runner is the real engine, without a worker.
+ */
+
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+import {
+    EARRINGS,
+    MAIN_HAND,
+    RING,
+    TRINKET,
+    ZONE_HRID,
+    fighter,
+    fightGameData,
+    runEngine,
+} from './same-fight.fixture.js';
+
+const sharing = vi.hoisted(() => ({ on: true }));
+vi.mock('./same-fight.js', async (importOriginal) => {
+    const real = await importOriginal();
+    // Off: no fight has a key, which is what a search did before fights were shared
+    return { ...real, fightKey: (params) => (sharing.on ? real.fightKey(params) : null) };
+});
+vi.mock('./combat-sim-runner.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    runSimulation: vi.fn(),
+}));
+
+const { runUpgradeAnalysis, estimateUpgradeSims } = await import('./upgrade-advisor.js');
+const { runSimulation } = await import('./combat-sim-runner.js');
+const { default: config } = await import('../../core/config.js');
+const { default: marketAPI } = await import('../../api/marketplace.js');
+
+const gameData = fightGameData();
+let settings = {};
+let clock = 0;
+/** Hours asked for per hour fought, by the hours asked for: a 48-hour search in the time of a short one */
+let pace = () => 1;
+
+beforeEach(() => {
+    sharing.on = true;
+    settings = { combatSim_maxConcurrentSims: 3, combatSim_resimMaxMinutes: 100_000 };
+    clock = 0;
+    pace = () => 1;
+    const value = config.getSettingValue.bind(config);
+    const get = config.getSetting.bind(config);
+    const spies = [
+        vi
+            .spyOn(config, 'getSettingValue')
+            .mockImplementation((key, ...rest) => (key in settings ? settings[key] : value(key, ...rest))),
+        vi
+            .spyOn(config, 'getSetting')
+            .mockImplementation((key, ...rest) => (key in settings ? settings[key] : get(key, ...rest))),
+        // The search's seed: the same for the run with sharing and the one without
+        vi.spyOn(Math, 'random').mockReturnValue(0.4321),
+        vi.spyOn(marketAPI, 'getPrice').mockReturnValue({ ask: 2_000_000, bid: 1_500_000 }),
+    ];
+    runSimulation.mockReset();
+    runSimulation.mockImplementation(async (params) => {
+        await null;
+        clock += params.hours * 1000;
+        return runEngine({ ...params, hours: params.hours / pace(params.hours) });
+    });
+    return () => spies.forEach((spy) => spy.mockRestore());
+});
+
+const levelUp = (slot, hrid, upgradeLevel) => ({
+    type: 'enhancement',
+    slot,
+    currentHrid: hrid,
+    currentLevel: 2,
+    upgradeHrid: hrid,
+    upgradeLevel,
+    description: `${slot} +${upgradeLevel}`,
+});
+/** Kitchen, Garden and Cellar (the same fight; 1M, 5M and 1M), Gym (another), a level for each jewel, and the badge */
+const setup = (extra = {}) => ({
+    playerDTOs: [fighter(), fighter('player2')],
+    playerIndex: 0,
+    zoneHrid: ZONE_HRID,
+    difficultyTier: 0,
+    hours: 1,
+    communityBuffs: { comExp: 0, comDrop: 0 },
+    upgradeModes: ['house'],
+    extraCandidates: [
+        levelUp(RING, '/items/ring', 6),
+        levelUp(EARRINGS, '/items/earrings', 6),
+        levelUp(TRINKET, '/items/badge', 10),
+        levelUp(MAIN_HAND, '/items/mace', 6),
+    ],
+    ...extra,
+});
+const search = (params = setup(), options = {}, onProgress = null) =>
+    runUpgradeAnalysis(params, onProgress, { gameData, now: () => clock, ...options });
+const byName = (result) => Object.fromEntries(result.results.map((row) => [row.candidate.description, row]));
+const hoursRun = () => runSimulation.mock.calls.map(([params]) => params.hours);
+
+/** The same search with sharing and without, and the hours of every sim each ran */
+async function both(params, options) {
+    const on = await search(structuredClone(params), options);
+    const shared = hoursRun();
+    sharing.on = false;
+    runSimulation.mockClear();
+    clock = 0;
+    const off = await search(structuredClone(params), options);
+    return { on, off, shared, separate: hoursRun() };
+}
+
+describe('options that are the same fight', () => {
+    test('are simulated once and read as if each had been', async () => {
+        const { on, off, shared, separate } = await both(setup());
+        // Baseline + 8 options; the garden, the cellar, the earrings and the badge (the baseline's own fight) take a result
+        expect(separate).toHaveLength(9);
+        expect(shared).toHaveLength(5);
+        expect(on).toEqual(off);
+        expect(on.results.map((row) => row.candidate.description)).toEqual(
+            off.results.map((row) => row.candidate.description)
+        );
+    });
+
+    test('keep their own cost, and what is worked out from it', async () => {
+        const rows = byName(await search());
+        const [kitchen, garden] = [rows['Kitchen Lv1 → Lv2'], rows['Garden Lv1 → Lv2']];
+        expect([kitchen.cost, garden.cost]).toEqual([1_000_000, 5_000_000]);
+        expect(garden.deltas).toEqual(kitchen.deltas);
+        expect(kitchen.deltas.xp).toBeGreaterThan(0);
+        expect(garden.goldPer.xp).toBeCloseTo(kitchen.goldPer.xp * 5);
+        expect(garden.metrics).not.toBe(kitchen.metrics);
+        // The gym differs from them in one buff, and has its own figures
+        expect(rows['Gym Lv1 → Lv2'].deltas).not.toEqual(kitchen.deltas);
+    });
+
+    test('with quick runs first and re-sims after, every figure is the same', async () => {
+        // Quick runs long enough to be judged (ten time chunks), the rest shorter
+        pace = (hours) => (hours < 48 ? 2 : 8);
+        // No time cap: both rounds
+        settings.combatSim_resimMaxMinutes = 0;
+        const params = setup({ playerDTOs: [fighter()], hours: 48, resimCloseCalls: true });
+        params.extraCandidates.push(
+            { ...levelUp(RING, '/items/dull_ring', 2), description: 'Dull ring' },
+            { ...levelUp(EARRINGS, '/items/dull_earrings', 2), description: 'Dull earrings' }
+        );
+        const { on, off, shared, separate } = await both(params);
+        expect(on.resim.rounds).toBe(2);
+        // The kitchen and the cellar are never told apart, so both rounds measure both, in one sim
+        const again = on.results.filter((row) => row.resim).map((row) => row.candidate.description);
+        expect(again).toEqual(expect.arrayContaining(['Kitchen Lv1 → Lv2', 'Cellar Lv1 → Lv2']));
+        for (const hours of [96, 192]) {
+            expect(shared.filter((ran) => ran === hours).length).toBeLessThan(
+                separate.filter((ran) => ran === hours).length
+            );
+        }
+        expect(on).toEqual(off);
+        // Both dull jewels are ruled out by one quick run, and nothing of theirs is run in full
+        expect(byName(on)['Dull ring'].stoppedEarly).toEqual({ hours: 6 });
+        expect(byName(on)['Dull earrings'].stoppedEarly).toEqual({ hours: 6 });
+        // Baseline and ten options: six fights with the baseline's, one of them ruled out
+        const count = (list, hours) => list.filter((ran) => ran === hours).length;
+        expect([count(separate, 6), count(separate, 48)]).toEqual([11, 9]);
+        expect([count(shared, 6), count(shared, 48)]).toEqual([6, 5]);
+    }, 20_000);
+
+    test('combat levels: the leveling sim is shared between the steps of a skill', async () => {
+        const params = setup({
+            upgradeModes: ['combat_level'],
+            combatLevelType: 'increment',
+            combatLevelBoost: 1,
+            combatLevelSteps: 3,
+            extraCandidates: [],
+        });
+        const { on, off, shared, separate } = await both(params);
+        expect(on.results.length).toBeGreaterThan(3);
+        expect(on).toEqual(off);
+        // No charm is worn and none is offered, so every leveling sim is the baseline's fight
+        expect(separate.length - shared.length).toBeGreaterThanOrEqual(on.results.length);
+    });
+
+    test('an upgrade for the second party member is that member’s own', async () => {
+        const { on, off, shared } = await both(setup({ playerIndex: 1 }));
+        expect(shared).toHaveLength(5);
+        expect(on).toEqual(off);
+    });
+
+    test('with the shared seed off every option is its own sample', async () => {
+        settings.combatSim_sharedSeed = false;
+        await search();
+        expect(runSimulation).toHaveBeenCalledTimes(9);
+        expect(runSimulation.mock.calls.every(([params]) => params.seed === null)).toBe(true);
+    });
+
+    test('a precision run shares among its options, not with its baseline', async () => {
+        const { on, off, shared } = await both(setup({ precision: { target: 1 } }));
+        expect(shared).toHaveLength(6);
+        expect(on).toEqual(off);
+    });
+});
+
+describe('progress and time left', () => {
+    test('one step per option as before, and nothing planned that will not run', async () => {
+        const progress = [];
+        const params = setup();
+        const planned = estimateUpgradeSims(structuredClone(params), { gameData });
+        settings.combatSim_maxConcurrentSims = 1;
+        await search(params, {}, (entry) => progress.push(entry));
+        expect(progress.at(-1)).toMatchObject({ current: planned, total: planned, remainingMs: 0 });
+        // Every sim takes 1 s of this clock. After the baseline, four are left to run, not eight
+        const queued = progress.find((entry) => entry.description === 'Simulating 8 upgrades');
+        expect(queued.remainingMs).toBe(4000);
+        // A result taken over from another option teaches nothing: a sim is still 1 s
+        const left = progress.filter((entry) => entry.current > 1).map((entry) => entry.remainingMs);
+        expect(left).toEqual([...left].sort((a, b) => b - a));
+        expect(left.every((ms) => ms % 1000 === 0)).toBe(true);
+    });
+
+    test('the re-sims are allowed the time the pass would have taken with every option simulated', async () => {
+        settings.combatSim_maxConcurrentSims = 1;
+        pace = () => 24;
+        const result = await search(setup({ hours: 40, resimCloseCalls: true }));
+        // Baseline and 8 options at 40 s each, 5 of the 9 run
+        expect(result.resim.budgetMs).toBeCloseTo(9 * 40_000, 3);
+    });
+});
+
+describe('failure, Stop and resume', () => {
+    const failOnce = (match) => {
+        const real = runSimulation.getMockImplementation();
+        let failed = false;
+        runSimulation.mockImplementation(async (params) => {
+            if (!failed && match(params)) {
+                failed = true;
+                throw new Error('worker died');
+            }
+            return real(params);
+        });
+    };
+
+    test('a failed run fails the search as it did, and is not handed to the option after it', async () => {
+        failOnce((params) => params.playerDTOs[0].houseRooms['/house_rooms/kitchen'] === 2);
+        await expect(search()).rejects.toThrow('worker died');
+        // Nothing is kept between searches: the next one simulates everything again and finishes
+        runSimulation.mockClear();
+        expect((await search()).results).toHaveLength(8);
+        expect(runSimulation).toHaveBeenCalledTimes(5);
+    });
+
+    test('Stop during a shared fight leaves out every option waiting on it', async () => {
+        let stopped = false;
+        const real = runSimulation.getMockImplementation();
+        runSimulation.mockImplementation(async (params) => {
+            if (params.playerDTOs[0].houseRooms['/house_rooms/kitchen'] === 2) {
+                stopped = true;
+                throw new Error('Cancelled');
+            }
+            return real(params);
+        });
+        settings.combatSim_maxConcurrentSims = 1;
+        const result = await search(setup(), { abortSignal: () => stopped });
+        expect(result.results).toEqual([]);
+        expect(runSimulation).toHaveBeenCalledTimes(2);
+    });
+
+    test('a run resumed from a checkpoint gives the same rows, and simulates only what is not saved', async () => {
+        settings.combatSim_maxConcurrentSims = 1;
+        const saved = { rows: [] };
+        const checkpoint = {
+            onStart: (info) => Object.assign(saved, info, { rows: [...info.rows] }),
+            onBaseline: (value) => (saved.baselineDigest = value),
+            onRow: (index, row) => saved.rows.push([index, structuredClone(row)]),
+        };
+        const whole = await search(setup(), { checkpoint });
+        // Rows are saved by their place in the list, whichever order they were measured in
+        for (const [index, row] of saved.rows) {
+            expect(row.candidate.description).toBe(saved.candidates[index].description);
+        }
+        const kitchen = saved.rows.filter(([, row]) => row.candidate.description === 'Kitchen Lv1 → Lv2');
+        runSimulation.mockClear();
+        const resumed = await search(setup(), { checkpoint: { resume: { ...saved, rows: kitchen } } });
+        expect(resumed.results).toEqual(whole.results);
+        // The kitchen's row is saved and its sim is not, so the garden runs: baseline, garden, gym, ring, mace
+        expect(hoursRun()).toHaveLength(5);
+
+        // Every row saved: the re-sims get the budget the whole run gave them
+        runSimulation.mockClear();
+        pace = () => 24;
+        const params = setup({ hours: 40, resimCloseCalls: true });
+        const long = { rows: [] };
+        const first = await search(structuredClone(params), {
+            checkpoint: {
+                onStart: (info) => Object.assign(long, info, { rows: [...info.rows] }),
+                onBaseline: (value) => (long.baselineDigest = value),
+                onRow: (index, row, firstPassMs) => {
+                    long.rows.push([index, structuredClone(row)]);
+                    long.firstPassMs = firstPassMs;
+                },
+            },
+        });
+        const again = await search(params, {
+            // The saved session's own baseline aside, which the resumed run does again
+            checkpoint: { resume: { ...long, firstPassMs: long.firstPassMs - 40_000 } },
+        });
+        expect(again.resim.budgetMs).toBeCloseTo(first.resim.budgetMs, 3);
+        expect(again.results).toEqual(first.results);
+    });
+});
