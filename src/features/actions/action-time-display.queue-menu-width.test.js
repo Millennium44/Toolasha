@@ -271,4 +271,27 @@ describe('compact rows on a phone', () => {
         expect(css).toMatch(/\.mwi-queue-value-label \{\s*display: none;/);
         expect(css).toMatch(/Button_warning__"\]::after \{[^}]*inset: -6px;/);
     });
+
+    test('puts Cash on the profit line, keeps the count by an ellipsized name and unclips the delete button', () => {
+        document.head.querySelectorAll('style').forEach((el) => el.remove());
+        actionTimeDisplay.initializeQueueObserver();
+        const css = styleText();
+
+        expect(css).toMatch(/\.mwi-queue-action-profit br \{\s*display: none;/);
+        expect(css).toMatch(/> \[class\*="QueuedActions_text__"\] \{[^}]*text-overflow: ellipsis;/);
+        expect(css).toMatch(/Button_warning__"\] \{[^}]*overflow: visible !important;/);
+    });
+
+    test('each compact row name carries its full text as a title, taken off with compact rows', () => {
+        settings.actionQueue = true;
+        const menu = editMenu();
+        const name = menu.querySelector('[class*="QueuedActions_text__"]');
+        actionTimeDisplay.syncQueueMenuClasses(menu);
+        expect(name.title).toBe('#1Chop Redwood Tree');
+
+        settings.actionQueue_compactRows = false;
+        actionTimeDisplay.syncQueueMenuClasses(menu);
+        expect(name.hasAttribute('title')).toBe(false);
+        delete settings.actionQueue_compactRows;
+    });
 });

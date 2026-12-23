@@ -272,6 +272,13 @@ const QUEUE_EDIT_MENU_CSS = `
     width: auto;
     margin-top: 0 !important;
 }
+/* Coinify's Cash (and Cowbells) follow Profit on the same line in compact rows */
+.${COMPACT_MENU} .mwi-queue-action-profit br {
+    display: none;
+}
+.${COMPACT_MENU} .mwi-queue-action-profit br + span {
+    margin-left: 8px;
+}
 /* Kept apart from the rules above: a browser without :has() drops only these. 540px is the width at which a time,
    clock, material count, profit and XP share one line; the game caps the box around the menu at 480px. */
 @supports selector(:has(*)) {
@@ -305,11 +312,29 @@ const QUEUE_EDIT_MENU_CSS = `
    catalysts stay whole (the time may still wrap, or a dated clock would be cut off), catalysts sit on line one beside
    "Use:", and the Profit/Value word goes (the sign and color stay). */
 @media (pointer: coarse) and (max-width: 600px) {
+    /* 16px wider than the desktop formula gives a 412px phone: line two needs it */
+    .${COMPACT_MENU} {
+        width: min(540px, calc(100vw - 48px));
+    }
     .${COMPACT_MENU} [class*="QueuedActions_actionText"] {
-        column-gap: 6px;
+        column-gap: 5px;
+        font-size: 12px;
+    }
+    /* The name gives way, ellipsized (full text in its title), so the count stays beside it on line one */
+    .${COMPACT_MENU} [class*="QueuedActions_actionText"] > [class*="QueuedActions_text__"] {
+        display: block;
+        flex: 1000 1 0%;
+        min-width: 4em;
+        max-width: max-content;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .${COMPACT_MENU} [class*="QueuedActions_actionText"] > div:not([class*="mwi-"]):not([class*="QueuedActions_text__"]) {
+        white-space: nowrap;
     }
     .${COMPACT_MENU} [class*="QueuedActions_actionText"] > [class*="mwi-queue-"] {
-        font-size: 11px !important;
+        font-size: 10.5px !important;
     }
     .${COMPACT_MENU} [class*="QueuedActions_actionText"] > .mwi-queue-action-profit,
     .${COMPACT_MENU} [class*="QueuedActions_actionText"] > .mwi-queue-action-xp,
@@ -328,6 +353,8 @@ const QUEUE_EDIT_MENU_CSS = `
 @media (pointer: coarse) {
     .${QUEUE_EDIT_MENU_MARKER_CLASS} [class*="QueuedActions_action__"] [class*="Button_warning__"] {
         position: relative;
+        /* The game's button clips its overflow, which would cut the hit area below off */
+        overflow: visible !important;
     }
     .${QUEUE_EDIT_MENU_MARKER_CLASS} [class*="QueuedActions_action__"] [class*="Button_warning__"]::after {
         content: '';
@@ -1137,6 +1164,26 @@ class ActionTimeDisplay {
         const compact = queueEnabled && Boolean(config.getSettingValue('actionQueue_compactRows', true));
         queueMenu.classList.toggle(QUEUE_EDIT_MENU_MARKER_CLASS, queueEnabled);
         queueMenu.classList.toggle(QUEUE_EDIT_MENU_COMPACT_CLASS, compact);
+        this.syncQueueNameTitles(queueMenu, compact);
+    }
+
+    /**
+     * A phone's compact rows may ellipsize a long name, so each name carries its full text as its title.
+     * Only titles written here are rewritten or removed.
+     * @param {Element} queueMenu - The QueuedActions edit menu element
+     * @param {boolean} compact - Whether the rows are compact
+     */
+    syncQueueNameTitles(queueMenu, compact) {
+        for (const name of queueMenu.querySelectorAll('[class*="QueuedActions_text__"]')) {
+            if (name.title && !name.dataset.mwiNameTitle) continue;
+            if (compact) {
+                name.title = name.textContent.trim();
+                name.dataset.mwiNameTitle = 'true';
+            } else if (name.dataset.mwiNameTitle) {
+                name.removeAttribute('title');
+                delete name.dataset.mwiNameTitle;
+            }
+        }
     }
 
     /**
@@ -5547,6 +5594,8 @@ class ActionTimeDisplay {
 
             const inventoryLookup = this.buildInventoryLookup(dataManager.getInventory());
             this._lastQueueMenu = queueMenu;
+            // A redraw after a reorder leaves new names under old titles
+            this.syncQueueNameTitles(queueMenu, queueMenu.classList.contains(QUEUE_EDIT_MENU_COMPACT_CLASS));
 
             // Clear all existing time, profit and experience displays to prevent duplicates.
             // The experience line is appended per pass like the profit line, so it has to be
