@@ -105,7 +105,8 @@ function map(name) {
  *
  * Everything else the game states as a boost is a fraction — 0.144 is 14.4% —
  * but `/buff_types/*_level` is levels and `/buff_types/food_slots` is slots, as
- * `tea-optimizer.js` has always treated them. Printing those as percentages
+ * `tea-optimizer.js` has always treated them. A `*_resistance` is points (Dragon Scale
+ * Coffee states 400). Printing those as percentages
  * would turn "+5 action levels" into "+500%".
  *
  * @param {string} typeHrid - e.g. `/buff_types/action_level`
@@ -113,7 +114,7 @@ function map(name) {
  */
 export function isCountBuff(typeHrid) {
     const hrid = String(typeHrid || '');
-    return hrid.endsWith('_level') || hrid === '/buff_types/food_slots';
+    return hrid.endsWith('_level') || hrid.endsWith('_resistance') || hrid === '/buff_types/food_slots';
 }
 
 /**

@@ -420,6 +420,14 @@ describe('combat', () => {
         expect(text()).not.toContain(FAILED);
     });
 
+    test('a resistance is points, not a percentage', () => {
+        // Dragon Scale Coffee as the game data states it
+        const scale = buff('/buff_uniques/dragon_scale_coffee', '/buff_types/dragonbreath_resistance', {
+            flatBoost: 400,
+        });
+        expect(formatBuffSize(scale)).toBe('+400');
+    });
+
     test('a consumable map that does carry combat is used as it stands', () => {
         game.characterData.consumableActionTypeBuffsMap[COMBAT] = [
             buff('/buff_uniques/channeling_coffee', '/buff_types/cast_speed', { flatBoost: 0.12 }),
