@@ -92,8 +92,9 @@ function getCoinBalance() {
 }
 
 /**
- * The most trials one run simulates. Sized so enhancing, transmute and a 100-chest run at the maximum
- * take seconds per worker, far inside the pool's 120 s task limit.
+ * The most trials one run simulates. Sized so enhancing and a run of 100 chests or transmutes at the maximum
+ * take seconds per worker, inside the pool's 120 s task limit. It does not bound very long targets: a chest
+ * run of a couple of thousand actions can still reach the limit.
  */
 const MAX_TRIALS = 100000;
 
