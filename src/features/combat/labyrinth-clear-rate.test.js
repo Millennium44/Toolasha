@@ -6171,6 +6171,35 @@ describe('formulas across the widened ±1000 threshold range', () => {
         expect(tip).toContain('Success = 0.8 × (1 + 10.0% + 20.0% gear) = 100.0% (limited to 5%–100%)');
     });
 
+    test.each([
+        ['above the character', 21, 0.7, true],
+        ['far below, held to 100%', -80, 0.8, false],
+    ])('the skilling tooltip prints the terms its success chance was built with: %s', (_, threshold, base, onTest) => {
+        server.test = onTest;
+        onTestFinished(() => {
+            server.test = true;
+            metrics.mockRestore();
+        });
+        dataManagerMock.getSkills.mockImplementation(() => [{ skillHrid: '/skills/milking', level: 100 }]);
+        const metrics = vi.spyOn(labyrinthClearRate, 'getSkillingMetrics').mockImplementation(() => ({
+            ...zeroMetrics(),
+            skillLevelBonus: 3,
+            successBonus: 0.05,
+        }));
+        const room = Math.floor(labyrinthClearRate.getEffectiveLevel('/skills/milking') + threshold - 1);
+        const gap = 103 - room;
+        const level = gap * (gap >= 0 ? 0.005 : 0.01);
+        const raw = base * (1 + level + 0.05);
+
+        const tip = labyrinthClearRate._recommendationTooltip('/skills/milking', { threshold }, 0, 'note', 'time');
+
+        expect(tip).toContain('Effective level 103 = base 100 + 3 buffs');
+        expect(tip).toContain(
+            `Success = ${base} × (1 ${level >= 0 ? '+' : '−'} ${Math.abs(level * 100).toFixed(1)}% + 5.0% gear) = ` +
+                `${(Math.min(1, raw) * 100).toFixed(1)}%${raw > 1 ? ' (limited to 5%–100%)' : ''}\n`
+        );
+    });
+
     test('computeEnhancingClear reports the terms its success chance is made of', () => {
         const r = labyrinthClearRate.computeEnhancingClear(50);
         expect(Number.isFinite(r.levelBonus)).toBe(true);

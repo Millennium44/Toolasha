@@ -1707,6 +1707,11 @@ class LabyrinthClearRate {
         result.effectiveLevel = effectiveLevel;
         result.baseLevel = baseLevel;
         result.successChance = successChance;
+        // The terms successChance is built from, for the hover text that spells them out
+        result.skillLevelBonus = metrics.skillLevelBonus;
+        result.levelBonus = levelBonus;
+        result.successBonus = metrics.successBonus;
+        result.successBase = skillingChallengeBaseRate();
         result.doubleChance = doubleChance;
         result.attempts = attempts;
         result.actionSeconds = actionSeconds;

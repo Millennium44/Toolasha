@@ -897,9 +897,11 @@ export const recommendationMethods = {
                 const lb = Number(result.levelBonus) || 0;
                 const sb = Number(result.successBonus) || 0;
                 const base = Number(result.successBase) || 0.8;
+                const limited = Math.abs(base * (1 + lb + sb) - (result.successChance || 0)) > 1e-9;
                 lines.push(
                     `Success = ${base} × (1 ${lb >= 0 ? '+' : '−'} ${Math.abs(lb * 100).toFixed(1)}%` +
-                        `${sb ? ` + ${(sb * 100).toFixed(1)}% gear` : ''}) = ${((result.successChance || 0) * 100).toFixed(1)}%`
+                        `${sb ? ` + ${(sb * 100).toFixed(1)}% gear` : ''}) = ${((result.successChance || 0) * 100).toFixed(1)}%` +
+                        `${limited ? ' (limited to 5%–100%)' : ''}`
                 );
                 lines.push(`Clear ${((result.clearChance || 0) * 100).toFixed(1)}% at that room`);
             }
