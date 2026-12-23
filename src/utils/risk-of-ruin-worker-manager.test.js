@@ -6,8 +6,86 @@ import {
     runBatch,
     buildChunkTasks,
     mergeRuinChunks,
+    WORKER_SCRIPT,
 } from './risk-of-ruin-worker-manager.js';
-import { createSeededRng } from './risk-of-ruin-engine.js';
+import { createSeededRng, drawFromDistribution } from './risk-of-ruin-engine.js';
+
+describe('indexed outcome draw', () => {
+    // The walk the index replaced: from the first outcome, every draw
+    const walked = (model) => {
+        const rng = createSeededRng(model.rngSeed);
+        const out = { ruinCount: 0, trials: model.trials, totalRuinSteps: 0, undecidedCount: 0, ruinStepCounts: [] };
+        for (let trial = 0; trial < model.trials; trial++) {
+            let balance = model.startingBalance;
+            let step = 0;
+            let ruined = false;
+            while (step < model.maxSteps && step < model.targetActionCount) {
+                balance += drawFromDistribution(model.outcomeDistribution, rng).net;
+                step += 1;
+                if (balance <= 0) {
+                    ruined = true;
+                    break;
+                }
+            }
+            if (ruined) {
+                out.ruinCount += 1;
+                out.totalRuinSteps += step;
+                out.ruinStepCounts[step] = (out.ruinStepCounts[step] || 0) + 1;
+            } else if (step < model.targetActionCount) {
+                out.undecidedCount += 1;
+            }
+        }
+        return out;
+    };
+    const workerRunBatch = new Function('self', `${WORKER_SCRIPT}; return runBatch;`)({});
+
+    const uneven = (count, seed, scale) => {
+        const rng = createSeededRng(seed);
+        const weights = Array.from({ length: count }, () => (rng() < 0.2 ? 0 : rng()));
+        const total = weights.reduce((sum, w) => sum + w, 0) || 1;
+        return weights.map((w, i) => ({ prob: (w / total) * scale, net: Math.round((rng() - 0.52) * 1000) + i }));
+    };
+
+    test.each([
+        ['one outcome', [{ prob: 1, net: -30 }]],
+        ['5,000 equal samples', Array.from({ length: 5000 }, (_, i) => ({ prob: 1 / 5000, net: (i % 41) - 22 }))],
+        ['uneven with zero-probability entries', uneven(37, 5, 1)],
+        ['probabilities summing short of 1', uneven(9, 11, 0.6)],
+        ['probabilities summing past 1', uneven(9, 13, 1.4)],
+        [
+            'zero-probability first and last',
+            [
+                { prob: 0, net: 500 },
+                { prob: 1, net: -7 },
+                { prob: 0, net: 900 },
+            ],
+        ],
+    ])('gives the walk result for %s, in both copies', (_name, outcomeDistribution) => {
+        const seen = { ruined: 0, survived: 0, undecided: 0 };
+        for (let rngSeed = 1; rngSeed <= 20; rngSeed++) {
+            for (const startingBalance of [60, 2000, 1e9]) {
+                const model = {
+                    type: 'fixedOutcome',
+                    startingBalance,
+                    trials: 20,
+                    maxSteps: 300,
+                    targetActionCount: rngSeed % 2 ? 200 : 400,
+                    rngSeed,
+                    outcomeDistribution,
+                };
+                const expected = walked(model);
+                expect(runBatch(model)).toEqual(expected);
+                expect(workerRunBatch(model)).toEqual(expected);
+                seen.ruined += expected.ruinCount;
+                seen.undecided += expected.undecidedCount;
+                seen.survived += expected.trials - expected.ruinCount - expected.undecidedCount;
+            }
+        }
+        expect(seen.undecided).toBeGreaterThan(0);
+        expect(seen.survived).toBeGreaterThan(0);
+        expect(seen.ruined).toBeGreaterThan(0);
+    });
+});
 
 describe('runFixedOutcomeTrials', () => {
     test('matches the exact two-barrier gambler-ruin probability (cross-checks the main engine)', () => {
