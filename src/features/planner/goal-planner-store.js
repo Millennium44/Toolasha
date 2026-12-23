@@ -412,21 +412,28 @@ export async function tryAddGoal(raw) {
  * @returns {Promise<Array<Object>>} The new goal list
  */
 export async function removeGoal(goalId) {
+    return (await tryRemoveGoal(goalId)).goals;
+}
+
+/**
+ * {@link removeGoal}, saying whether the removal is on disk.
+ * @param {string} goalId - The goal's id
+ * @returns {Promise<{goals: Array<Object>, saved: boolean}>} `saved` is false only when the write failed
+ */
+export async function tryRemoveGoal(goalId) {
     // Same window as addGoal: the read is one character's, the write would be
     // whoever is current when it lands
     const owner = currentOwner();
     const goals = await loadGoals();
-    if (currentOwner() !== owner) return goals;
+    if (currentOwner() !== owner) return { goals, saved: true };
 
     // A tombstone, so a sync fold with a copy that still has the goal does not put it back
     const removed = goals.find((goal) => goal.id === goalId);
     const removals = removed ? [{ id: goalId, removedAt: stampAfter([removed.createdAt]) }] : [];
-    return (
-        await writeGoalsChecked(
-            goals.filter((goal) => goal.id !== goalId),
-            removals
-        )
-    ).goals;
+    return writeGoalsChecked(
+        goals.filter((goal) => goal.id !== goalId),
+        removals
+    );
 }
 
 /**
@@ -535,6 +542,7 @@ export default {
     addGoal,
     tryAddGoal,
     removeGoal,
+    tryRemoveGoal,
     loadSnapshot,
     saveSnapshot,
     loadCombatGear,

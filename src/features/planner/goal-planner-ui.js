@@ -64,6 +64,7 @@ import {
     GOAL_TYPES,
     reservationLines,
     RESERVATION_OWNER_PREFIX,
+    normalizeGoal,
 } from './goal-planner.js';
 import { shortDuration } from '../../utils/overlay-format.js';
 import { buildPlannerContext, withHouseCosts, coinsHeld } from './goal-planner-context.js';
@@ -72,7 +73,7 @@ import {
     loadGoals,
     tryAddGoal,
     MAX_GOALS,
-    removeGoal,
+    tryRemoveGoal,
     loadSnapshot,
     saveSnapshot,
     saveCombatGear,
@@ -384,6 +385,18 @@ class GoalPlannerPanel {
         /** Why the last press of Add did nothing (the list is full), shown under the form it was pressed in */
         this.addNotice = null;
         this.loaded = null;
+        /**
+         * Presses the store has not answered yet (`adding`), and goals removed this session (`removed`): every
+         * list read from the store is shown with these applied, so the list follows the press, not the write
+         */
+        this.adding = new Map();
+        this.removed = new Set();
+        /** Why the last removal is not on disk, shown until a later one saves */
+        this.removeNotice = null;
+        /** The newest list write; the next waits for it, so two quick presses never read over each other */
+        this.writes = null;
+        /** Presses so far, so a load they overtook does not put its older list back */
+        this.edits = 0;
         this.generation = 0;
         /**
          * Leveling routes by goal id: what the Optimize route button last asked for and what came back.
@@ -483,6 +496,10 @@ class GoalPlannerPanel {
         this.loaded = null;
         this.formType = null;
         this.addNotice = null;
+        this.adding.clear();
+        this.removed.clear();
+        this.removeNotice = null;
+        this.writes = null;
         this.goals = [];
         this.context = null;
         this.plans = [];
@@ -500,11 +517,13 @@ class GoalPlannerPanel {
      */
     async load() {
         const current = this._currentOperation();
+        const edits = this.edits;
         const goals = await loadGoals();
         if (!current()) return;
         const snapshot = await loadSnapshot();
         if (!current()) return;
-        this.goals = goals;
+        // A press answered during the read has already put a newer list here
+        if (edits === this.edits || this.adding.size) this.goals = this._withPresses(goals);
         this.plans = snapshot?.plans || [];
         // When the market was read, not when the plans were last saved: adding a goal replans
         // against the old prices and saves again. Snapshots from before `pricedAt` was stored
@@ -650,7 +669,9 @@ class GoalPlannerPanel {
             // Only a pricing that just ran says whether the pool still owes volumes: a replan on the old prices
             // (a goal added) carries the old moment forward and must not arm a pricing nobody asked for
             if (pricedNow) this._scheduleVolumeRetry();
-            await saveSnapshot(this.plans, owner, this.pricedAt);
+            // Drawn and released without waiting for the write, which sits out storage's debounce
+            this._render();
+            saveSnapshot(this.plans, owner, this.pricedAt);
             await this._recordReservations(gone);
         } catch (error) {
             if (gone()) return;
@@ -724,16 +745,61 @@ class GoalPlannerPanel {
     }
 
     /**
-     * Add a goal and immediately plan it, against the prices already loaded.
+     * A list as read from the store, with the presses it may not know about yet.
+     * @param {Array<Object>} goals - Goals as the store gave them
+     * @returns {Array<Object>} The goals to show
+     */
+    _withPresses(goals) {
+        const list = goals.filter((goal) => !this.removed.has(goal.id));
+        for (const goal of this.adding.values()) {
+            if (!list.some((entry) => entry.id === goal.id)) list.push(goal);
+        }
+        return list;
+    }
+
+    /**
+     * Run a list write after the ones pressed before it. With none running it starts in the calling tick.
+     * @param {() => Promise<*>} task - The store call
+     * @returns {Promise<*>} Its answer, or null when the character or the feature changed while it waited
+     */
+    async _inOrder(task) {
+        const current = this._currentOperation();
+        const previous = this.writes;
+        let done;
+        this.writes = new Promise((resolve) => (done = resolve));
+        try {
+            if (previous) await previous;
+            return current() ? await task() : null;
+        } finally {
+            done();
+        }
+    }
+
+    /**
+     * Add a goal: on the list at once, then saved and planned against the prices already loaded.
      * @param {Object} raw - A goal from the creation form
      * @returns {Promise<void>}
      */
     async addGoal(raw) {
         const current = this._currentOperation();
-        const previous = this.goals;
-        const { goals, outcome } = await tryAddGoal(raw);
-        if (!current()) return;
-        this.goals = goals;
+        const goal = normalizeGoal(raw);
+        const key = (entry) => JSON.stringify({ ...entry, id: null, createdAt: null });
+        // Shown ahead of the store only where the store is expected to take it
+        const early = goal && this.goals.length < MAX_GOALS && !this.goals.some((entry) => key(entry) === key(goal));
+        this.edits += 1;
+        if (early) {
+            this.adding.set(goal.id, goal);
+            this.goals = [...this.goals, goal];
+            this.addNotice = null;
+            // The form stays as typed until the store answers, so a refusal loses nothing
+            this._render();
+        }
+        const previous = this.goals.filter((entry) => entry.id !== goal?.id);
+        const answer = await this._inOrder(() => tryAddGoal(goal || raw));
+        if (!answer || !current()) return;
+        const { goals, outcome } = answer;
+        this.adding.delete(goal?.id);
+        this.goals = this._withPresses(goals);
         if (outcome === 'full') {
             // Say so under the form that was pressed, and leave the form open (closing it would read as the
             // goal having been taken)
@@ -746,7 +812,7 @@ class GoalPlannerPanel {
             this._render();
             // Nothing was added, but the read may have brought in another tab's or a pull's goals. Plans share
             // coins and materials in goal order, so those change what the cards should say.
-            if (JSON.stringify(previous) !== JSON.stringify(goals)) await this.replan();
+            if (early || JSON.stringify(previous) !== JSON.stringify(goals)) await this.replan();
             return;
         }
         if (outcome === 'unsaved') {
@@ -761,6 +827,8 @@ class GoalPlannerPanel {
         }
         this.addNotice = null;
         this.formType = null;
+        // A save writes the whole list, so it carries an earlier removal that failed
+        if (outcome === 'added') this.removeNotice = null;
         this._render();
         await this.replan();
     }
@@ -768,7 +836,7 @@ class GoalPlannerPanel {
     /**
      * Drop a goal, and give what it had claimed back to the goals below it.
      *
-     * Filtering the dead plan out is not enough now that the plans share a
+     * The card goes at once. Filtering the dead plan out is not enough now that the plans share a
      * ledger: a goal that was planning around a stack the removed goal had taken
      * is still planning around it until the allocation is run again.
      *
@@ -784,25 +852,36 @@ class GoalPlannerPanel {
         // plans to another's snapshot.
         const owner = dataManager.getCurrentCharacterId() || null;
         const current = this._currentOperation();
-        const goals = await removeGoal(goalId);
-        if (!current()) return;
-        this.goals = goals;
-        // A place has opened up, so "the list is full" no longer holds
-        this.addNotice = null;
+        this.edits += 1;
+        this.removed.add(goalId);
+        this.adding.delete(goalId);
+        this.goals = this.goals.filter((goal) => goal.id !== goalId);
         this.plans = this.plans.filter((plan) => plan.goalId !== goalId);
         // Dropping the state is what stops a running search: it checks it is still the goal's own
         this.routes.delete(goalId);
+        // A place has opened up, so "the list is full" no longer holds
+        this.addNotice = null;
+        this._render();
 
-        if (!this.context) {
+        const answer = await this._inOrder(() => tryRemoveGoal(goalId));
+        if (!answer || !current()) return;
+        this.goals = this._withPresses(answer.goals);
+        this.removeNotice = answer.saved
+            ? null
+            : 'The goal was removed but that could not be saved, so it may come back if you close or reload ' +
+              'the game. Changing the goal list again tries to save it once more.';
+
+        if (!this.context && !this.busy) {
             // Nothing has been priced this session, so there is nothing to
             // reallocate against; saying so beats a silent full market fetch
-            await saveSnapshot(this.plans, owner, this.pricedAt);
-            if (!current()) return;
             this._render();
             this._status('Removed — press Refresh to price the rest.');
+            saveSnapshot(this.plans, owner, this.pricedAt);
             return;
         }
 
+        this._render();
+        // While a first pricing runs this only queues the pass that follows it
         await this.replan();
     }
 
@@ -927,10 +1006,10 @@ class GoalPlannerPanel {
 
     _render() {
         if (!this.bodyEl) return;
-        // While the full-list notice stands, the player still has their goal in the form, and any redraw
+        // While an add is unanswered or its refusal stands, the player still has their goal in the form, and any redraw
         // (the replan after it, a queued one) would rebuild those inputs empty
         const fields = () => [...this.bodyEl.querySelectorAll('[data-goal-add] input, [data-goal-add] select')];
-        const typed = this.addNotice ? fields().map((field) => field.value) : null;
+        const typed = this.addNotice || this.adding.size ? fields().map((field) => field.value) : null;
         this._draw();
         if (typed) {
             const after = fields();
@@ -955,6 +1034,9 @@ class GoalPlannerPanel {
         );
 
         this.bodyEl.appendChild(this._addSection());
+        if (this.removeNotice) {
+            this.bodyEl.appendChild(span(this.removeNotice, { display: 'block', color: COLORS.bad }));
+        }
 
         // A rate that is missing or old is worth a line: a plan that ranks
         // gathering first because nobody has ever run an all-zones sim looks
@@ -1266,7 +1348,9 @@ class GoalPlannerPanel {
         card.appendChild(heading);
 
         if (!plan) {
-            card.appendChild(span('Not priced yet — press Refresh.', { display: 'block', color: COLORS.textDim }));
+            const waiting = this.busy || this.adding.has(goal.id);
+            const why = waiting ? 'Planning…' : 'Not priced yet — press Refresh.';
+            card.appendChild(span(why, { display: 'block', color: COLORS.textDim }));
             return card;
         }
 
