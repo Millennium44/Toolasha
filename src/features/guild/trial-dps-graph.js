@@ -22,6 +22,7 @@
 
 import config from '../../core/config.js';
 import { guildTrialRecorder } from './guild-trial-recorder.js';
+import { isUnnamedRowName, UNNAMED_ROW_NAME } from './guild-trial-units.js';
 import { BOARD_COLORS, boardNoteHTML, escapeText } from '../../utils/damage-board.js';
 import { dpsGraphSVG, graphButtonsHTML, PARTY_COLOR } from '../../utils/dps-graph-svg.js';
 import { playerColor, resolveRosterColors } from '../../utils/player-colors.js';
@@ -113,10 +114,14 @@ export function trialRates(snapshots, breakdown = null) {
     const byName = (reading) => {
         const map = new Map();
         for (const row of reading.players) {
-            if (row?.name) map.set(row.name, (map.get(row.name) || 0) + (Number(row.damage) || 0));
+            if (!row?.name) continue;
+            // The unnamed row's label counts its players, so one more of them would otherwise be a new line
+            const name = isUnnamedRowName(row.name) ? UNNAMED_ROW_NAME : row.name;
+            map.set(name, (map.get(name) || 0) + (Number(row.damage) || 0));
         }
         return map;
     };
+    const sum = (map) => [...map.values()].reduce((total, damage) => total + damage, 0);
 
     let previous = readings.length ? byName(readings[0]) : null;
     for (let i = 1; i < readings.length; i++) {
@@ -129,10 +134,11 @@ export function trialRates(snapshots, breakdown = null) {
 
         const index = out.xs.length;
         out.xs.push(readings[i].seconds);
-        let party = 0;
+        // From the whole reading, not the lines below: a name's first reading draws no rate of its own, and
+        // damage moving from the unnamed row onto a name is nobody's new damage
+        const party = Math.max(0, sum(current) - sum(previous));
         for (const [name, damage] of current) {
             const delta = Math.max(0, damage - (previous.get(name) ?? damage));
-            party += delta;
             if (!out.players[name]) out.players[name] = new Array(index).fill(0);
             out.players[name].push(delta / elapsed);
             out.totals[name] = damage;

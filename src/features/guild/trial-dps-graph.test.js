@@ -56,7 +56,22 @@ describe('trialRates', () => {
             snap(30, { Abe: 3000, Cy: 9300 }),
         ]);
         expect(rates.players.Cy).toEqual([0, 20]);
-        expect(rates.party[0]).toBe(100);
+        // What the party dealt in the interval includes theirs, whoever it is drawn under
+        expect(rates.party).toEqual([700, 120]);
+    });
+
+    test('the unnamed row growing by a player, or its damage gaining a name, does not dent or spike the party', () => {
+        const rates = trialRates([
+            snap(0, { Abe: 0, 'Unnamed — before names were known (2 players)': 3000 }),
+            snap(15, { Abe: 1500, 'Unnamed — before names were known (3 players)': 4500 }),
+            // One of the three is named: their 2,000 moves onto a row of their own
+            snap(30, { Abe: 3000, 'Unnamed — before names were known (2 players)': 3500, Bo: 2500 }),
+            // …and another onto a row that already exists
+            snap(45, { Abe: 6000, 'Unnamed — before names were known (1 player)': 2000, Bo: 4000 }),
+        ]);
+        expect(rates.party).toEqual([200, 200, 200]);
+        expect(rates.players['Unnamed — before names were known'][0]).toBe(100);
+        expect(Object.keys(rates.players).filter((name) => name.startsWith('Unnamed'))).toHaveLength(1);
     });
 
     test('a reading behind the last is a new trial, and the live breakdown is the newest reading', () => {
