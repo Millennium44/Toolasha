@@ -894,6 +894,19 @@ function seedPlayerCounters(attribution, players) {
 }
 
 export function replayFights(ticks) {
+    const replay = createReplay();
+    for (const tick of ticks || []) replay.feed(tick);
+    return replay.fights;
+}
+
+/**
+ * The same replay, one tick at a time, so a recording that has only grown is not replayed from the start.
+ * Everything carried between ticks lives in here; `replayFights` is this fed a whole recording.
+ *
+ * @returns {{feed: function(Object): void, fights: Array<Object>}} `fights` grows as battles close, and a
+ *   fight in it is never changed afterwards
+ */
+function createReplay() {
     const attribution = newAttributionState();
     const reflect = newReflectState();
     const abilityDetailMap = dataManager.getInitClientData?.()?.abilityDetailMap;
@@ -911,7 +924,7 @@ export function replayFights(ticks) {
     // these and the same totals on the battle that closes it.
     let openedWith = {};
 
-    for (const tick of ticks || []) {
+    const feed = (tick) => {
         if (tick?.type === 'new_battle') {
             const [first] = Object.values(tick.payload?.monsters || {});
             const spawnedAt = Date.parse(first?.spawnTime);
@@ -1002,10 +1015,10 @@ export function replayFights(ticks) {
                 // counterless HP movement in either direction
                 healedUp: 0,
             };
-            continue;
+            return;
         }
 
-        if (!current) continue;
+        if (!current) return;
 
         // The heal/spawn pre-pass, before attributeTick moves the baselines
         for (const [index, monster] of Object.entries(tick.payload?.mMap || {})) {
@@ -1063,9 +1076,9 @@ export function replayFights(ticks) {
         // After attributing, never before — see `noteActions`
         noteActions(attribution, tick.payload?.pMap);
         noteReflectCasts(reflect, tick.payload?.pMap, now);
-    }
+    };
 
-    return fights;
+    return { feed, fights };
 }
 
 /**
@@ -1128,8 +1141,7 @@ function countsSwingsOnly(entry) {
     );
 }
 
-export function observeRecording(recording, context = {}) {
-    const fights = replayFights(recording?.ticks);
+export function observeRecording(recording, context = {}, fights = replayFights(recording?.ticks)) {
     if (!fights.length) return null;
 
     const playerIndex = busiestPlayer(fights);
@@ -1197,7 +1209,8 @@ export function observeRecording(recording, context = {}) {
             misses: fight.players[playerIndex]?.misses || 0,
             deaths: fight.taken[playerIndex]?.deaths || 0,
             kills: fight.kills,
-            monsters: fight.monsters,
+            // Copied: a resumed replay hands the same fight to every later observation
+            monsters: [...(fight.monsters || [])],
             // The endpoint reconciliation, null on fights replayed before it
             // existed — a reader tells "absent" from zero
             endpointDealt: fight.endpointDealt ?? null,
@@ -2331,6 +2344,8 @@ class ReplayCheck {
         // The per-monster incoming-damage decomposition of that sim against
         // the recording, computed once per check — see decomposeIncoming
         this.uptime = null;
+        // The replay of the segment being recorded, resumed at each fight boundary — see `_fightsFor`
+        this._replay = null;
     }
 
     /**
@@ -2347,7 +2362,10 @@ class ReplayCheck {
 
         this.detach = onRecordingComplete((file) => this.ingest(file));
         this.detachCheckpoint = onRecordingCheckpoint((file) => this.checkpoint(file));
-        this.detachStopped = onRecordingStopped(() => this.clearCheckpoint());
+        this.detachStopped = onRecordingStopped(() => {
+            this._replay = null;
+            this.clearCheckpoint();
+        });
         this.load();
     }
 
@@ -2390,11 +2408,48 @@ class ReplayCheck {
         // An explicit null means the recorder could not identify the zone.
         // Only legacy files without this field fall back to today's action.
         const zone = Object.hasOwn(file, 'combatZone') ? file.combatZone : getCurrentCombatZone();
-        return observeRecording(file, {
-            zoneHrid: zone?.zoneHrid ?? null,
-            difficultyTier: zone?.difficultyTier ?? 0,
-            loadout: file.loadout ?? null,
-        });
+        return observeRecording(
+            file,
+            {
+                zoneHrid: zone?.zoneHrid ?? null,
+                difficultyTier: zone?.difficultyTier ?? 0,
+                loadout: file.loadout ?? null,
+            },
+            this._fightsFor(file.ticks)
+        );
+    }
+
+    /**
+     * The completed fights of a recording, replaying only the ticks not replayed last time.
+     *
+     * A fight boundary derives the segment up to three times (the noise target, the checkpoint, a rotation), and
+     * each boundary's recording is the last one with more ticks on the end. The held replay is resumed only when
+     * every tick it has read is the same object in the same place, and the two things it reads from outside the
+     * ticks, the ability data and the server clock offset, are unchanged. Anything else starts over.
+     *
+     * @param {Array<Object>} ticks - A recording's ticks, in order
+     * @returns {Array<Object>} As {@link replayFights}; read it, do not change it
+     */
+    _fightsFor(ticks) {
+        const abilityDetailMap = dataManager.getInitClientData?.()?.abilityDetailMap;
+        const clockOffset = localTimeOf(0);
+        let held = this._replay;
+        const resumes =
+            held &&
+            held.abilityDetailMap === abilityDetailMap &&
+            held.clockOffset === clockOffset &&
+            held.read.length <= ticks.length &&
+            held.read.every((tick, index) => tick === ticks[index]);
+        if (!resumes) held = { abilityDetailMap, clockOffset, read: [], replay: createReplay() };
+
+        // Dropped while feeding: a tick that throws part way would leave the replay half counted
+        this._replay = null;
+        for (let index = held.read.length; index < ticks.length; index++) {
+            held.replay.feed(ticks[index]);
+            held.read.push(ticks[index]);
+        }
+        this._replay = held;
+        return held.replay.fights;
     }
 
     /**
@@ -2929,6 +2984,7 @@ class ReplayCheck {
         this.comparison = null;
         this.lastSimResult = null;
         this.uptime = null;
+        this._replay = null;
         this.error = null;
         this.loaded = false;
         resetRecordTargetCache();
