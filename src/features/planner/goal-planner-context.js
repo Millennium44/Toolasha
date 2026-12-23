@@ -51,6 +51,7 @@ import {
     boundRates,
     needsVolumeLookup,
     volumeCooldownMs,
+    volumeSource,
 } from './market-liquidity.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { computeBestCraftingPlan } from '../crafting-plan/crafting-plan-calculator.js';
@@ -860,10 +861,16 @@ function createVolumeBounds(measured) {
     // The market reads top down, so the best-paying unbounded rate is always the next to ask about
     const unsettled = () => entries.filter((entry) => !entry.settled).sort((a, b) => quoted(b.raw) - quoted(a.raw));
     const trainingSaleCap = new Map();
+    const quotedMargins = new Map(measured.trainingMargin);
     /** Actions whose training margin is still what the output is worth */
-    const unsettledSales = new Map(
-        measured.ironCow ? [] : measured.trainingSales.map((sale) => [sale.actionHrid, sale])
-    );
+    const unsettledSales = new Map();
+    const unsettleSales = () => {
+        if (measured.ironCow) return;
+        for (const sale of measured.trainingSales) unsettledSales.set(sale.actionHrid, sale);
+    };
+    unsettleSales();
+    /** Which pool the bounds so far were made from */
+    let source = volumeSource();
 
     let checked = measured.ironCow;
     /** Every rate was asked about and nothing was known: a volume the training turns up later does not unsay it */
@@ -908,6 +915,26 @@ function createVolumeBounds(measured) {
                     .sort((a, b) => quoted(b) - quoted(a));
             }
             return ranked;
+        },
+
+        /**
+         * Undo every bound when the history source, or whether it is on, is not what they were made under: some
+         * rates held to one pool's volumes beside others held to another's, or to none, is not a ranking.
+         * @returns {Array<string>|null} Actions whose training margin is back to its quote; null when nothing moved
+         */
+        followSource() {
+            const now = volumeSource();
+            if (now === source || measured.ironCow) return null;
+            source = now;
+            for (const entry of entries) Object.assign(entry, { bounded: null, marked: null, settled: false });
+            unsettleSales();
+            for (const [actionHrid, margin] of quotedMargins) measured.trainingMargin.set(actionHrid, margin);
+            trainingSaleCap.clear();
+            checked = false;
+            ranOut = false;
+            batchSize = VOLUME_BATCH;
+            ranked = null;
+            return measured.trainingSales.map((sale) => sale.actionHrid);
         },
 
         /** Start listening for what a round of planning reads */
@@ -1557,30 +1584,37 @@ export async function buildPlannerContext({ measureRates = true } = {}) {
                 if (!ranked.some((rate) => moved.has(rate.actionHrid))) continue;
                 xpCache.set(
                     skillHrid,
-                    ranked.map((rate) =>
-                        moved.has(rate.actionHrid)
-                            ? {
-                                  ...rate,
-                                  goldPerHour: measured.trainingMargin.get(rate.actionHrid) ?? null,
-                                  ...saleCapFields(volumes.trainingSaleCap.get(rate.actionHrid)),
-                              }
-                            : rate
-                    )
+                    ranked.map((rate) => {
+                        if (!moved.has(rate.actionHrid)) return rate;
+                        // What the last bound said goes with it
+                        const {
+                            saleProceedsPerHour: _proceeds,
+                            saleCapPerHour: _cap,
+                            saleUnmeasured: _unmeasured,
+                            ...unbounded
+                        } = rate;
+                        return {
+                            ...unbounded,
+                            goldPerHour: measured.trainingMargin.get(rate.actionHrid) ?? null,
+                            ...saleCapFields(volumes.trainingSaleCap.get(rate.actionHrid)),
+                        };
+                    })
                 );
             }
         },
 
         // Every action of the skill, locked ones included, for the leveling route optimizer. Asked only
         // when the player presses Optimize route; memoised with the rest of this pricing, so Refresh
-        // (a new context) is what re-measures it
+        // (a new context) is what re-measures it, or a change of the pool that says how fast things sell
         routeRates: (skillHrid, { onProgress } = {}) => {
+            const key = `${skillHrid}|${volumeSource()}`;
             // Everyone waiting on this skill's one measurement hears about it, not only whoever
             // started it: a second press joins the sweep already running and must not sit on a
             // line that never moves. Each listener is its caller's own.
-            let sweep = routeSweeps.get(skillHrid);
-            if (!routeCache.has(skillHrid)) {
+            let sweep = routeSweeps.get(key);
+            if (!routeCache.has(key)) {
                 sweep = { listeners: new Set(), last: undefined };
-                routeSweeps.set(skillHrid, sweep);
+                routeSweeps.set(key, sweep);
                 const tell = (progress) => {
                     sweep.last = progress;
                     for (const listener of [...sweep.listeners]) {
@@ -1596,19 +1630,19 @@ export async function buildPlannerContext({ measureRates = true } = {}) {
                         return await measureRouteRates(skillHrid, tell);
                     } catch (error) {
                         // A failed measurement is not remembered: the next press tries again
-                        routeCache.delete(skillHrid);
+                        routeCache.delete(key);
                         throw error;
                     } finally {
-                        routeSweeps.delete(skillHrid);
+                        routeSweeps.delete(key);
                     }
                 })();
-                routeCache.set(skillHrid, pending);
+                routeCache.set(key, pending);
             }
             if (typeof onProgress === 'function' && sweep) {
                 sweep.listeners.add(onProgress);
                 if (sweep.last) onProgress(sweep.last);
             }
-            return routeCache.get(skillHrid);
+            return routeCache.get(key);
         },
 
         acquire: (itemHrid) => {
@@ -1635,7 +1669,8 @@ export async function buildPlannerContext({ measureRates = true } = {}) {
  *
  * See {@link createVolumeBounds} for why this asks the market about a fraction of the ranking and still says what
  * bounding all of it would. The bounds stay on the context, so planning again on the same prices asks only about what
- * a new goal reads for the first time.
+ * a new goal reads for the first time. When the history source has changed since, every bound is made again under the
+ * new one.
  *
  * @param {() => Array<Object>} goalsNow - The goals, read again each round: one can go while the market is asked
  * @param {Object} context - From {@link buildPlannerContext}, house costs filled in; its `rateNotes` and
@@ -1665,6 +1700,11 @@ export async function planWithVolumes(goalsNow, context, { onProgress, gone = ()
             if (gone()) return null;
         }
         for (;;) {
+            const unbounded = volumes.followSource();
+            if (unbounded) {
+                context._repriceTraining(unbounded);
+                context.volumeRetryAt = null;
+            }
             volumes.beginRound();
             const plans = planGoals(goalsNow(), context);
             const step = await volumes.next(progress.sweep);

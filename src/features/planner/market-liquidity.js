@@ -653,11 +653,20 @@ function markUnmeasuredUnsafe(rate) {
 }
 
 /**
+ * Which pool volumes come from now, and whether it may be asked. A bound made under one answer says nothing under
+ * another.
+ * @returns {string} Compared for equality only
+ */
+export function volumeSource() {
+    return `${sourceIdOf(marketHistoryAPI().currentSource())}:${marketHistoryAPI().enabled}`;
+}
+
+/**
  * Whether the history source now selected has measured any item at all this session.
  * @returns {boolean} False when nothing was checked, which the panel has to be able to say
  */
 export function anyVolumeMeasured() {
-    const sourcePrefix = `${sourceIdOf(marketHistoryAPI().currentSource())}:${marketHistoryAPI().enabled}:`;
+    const sourcePrefix = `${volumeSource()}:`;
     return [...cache.entries()].some(([key, entry]) => key.startsWith(sourcePrefix) && entry.known);
 }
 
@@ -750,6 +759,7 @@ export default {
     boundRates,
     needsVolumeLookup,
     anyVolumeMeasured,
+    volumeSource,
     applyLiquidityLimits,
     resetLiquidityCache,
     volumeCooldownMs,

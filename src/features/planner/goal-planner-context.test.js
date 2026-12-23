@@ -120,6 +120,7 @@ vi.mock('./market-liquidity.js', () => ({
     },
     needsVolumeLookup: () => true,
     anyVolumeMeasured: () => liquidity.measured,
+    volumeSource: () => 'mooket2:true',
 }));
 const mockBounded = (rates) => ({
     rates: rates.map((rate) => {

@@ -9,7 +9,7 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
 const game = vi.hoisted(() => ({ character: 'char1', actionDetailMap: {}, onProfit: null, stock: [] }));
-const history = vi.hoisted(() => ({ asked: [], perDay: {}, onAsk: null }));
+const history = vi.hoisted(() => ({ asked: [], perDay: {}, onAsk: null, source: 'mooket2', enabled: true }));
 
 vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => {
     const original = await importOriginal();
@@ -65,6 +65,7 @@ vi.mock('../alchemy/alchemy-rankings.js', () => ({ alchemyGoldRatesSliced: async
 vi.mock('../market/mooket/market-history-api.js', () => ({
     default: {
         fetchHistory: async (itemHrid) => {
+            if (!history.enabled) return null;
             history.asked.push(itemHrid);
             await history.onAsk?.(itemHrid);
             const perDay = itemHrid in history.perDay ? history.perDay[itemHrid] : history.perDay.default;
@@ -78,9 +79,11 @@ vi.mock('../market/mooket/market-history-api.js', () => ({
                 v: perDay,
             }));
         },
-        currentSource: () => ({ key: 'mooket2', hasVolume: true }),
+        currentSource: () => ({ key: history.source, hasVolume: true }),
         cooldownRemainingMs: () => 0,
-        enabled: true,
+        get enabled() {
+            return history.enabled;
+        },
     },
 }));
 vi.mock('../../utils/market-data.js', () => ({
@@ -166,6 +169,8 @@ beforeEach(() => {
     }
     history.asked = [];
     history.onAsk = null;
+    history.source = 'mooket2';
+    history.enabled = true;
     history.perDay = { default: 1_000_000 };
     resetLiquidityCache();
 });
@@ -288,6 +293,69 @@ describe('the volumes a plan asks for', () => {
         expect(planned).toBeNull();
         // One batch was already on its way; nothing followed it
         expect(history.asked.length).toBeLessThanOrEqual(6);
+    });
+});
+
+describe('the history source changing after a pricing', () => {
+    const ADDED = { ...GOLD, id: 'big', amount: 1e12 };
+    const goals = [GOLD, MILKING, ADDED];
+
+    /** Price two goals, let `change` happen, add the third; and the same three priced afresh after the change */
+    async function addedAfter(change) {
+        history.perDay = { default: 240 };
+        const context = await buildPlannerContext();
+        await planWithVolumes(() => [GOLD, MILKING], context);
+        change();
+        const added = { ...context };
+        const { plans } = await planWithVolumes(() => goals, added);
+        const fresh = await buildPlannerContext();
+        const reference = await planWithVolumes(() => goals, fresh);
+        return { added, plans, fresh, reference };
+    }
+
+    test('turned off: no rate keeps a bound beside others that have none', async () => {
+        const { added, plans, fresh, reference } = await addedAfter(() => (history.enabled = false));
+
+        expect(added.goldRates()).toEqual(fresh.goldRates());
+        expect(added.xpRates('/skills/milking')).toEqual(fresh.xpRates('/skills/milking'));
+        expect(withoutClock(plans)).toEqual(withoutClock(reference.plans));
+        expect(added.rateNotes.join(' ')).toContain('Market volume is not being checked');
+    });
+
+    test('another pool: every rate read is held to that pool', async () => {
+        const { added, plans, reference } = await addedAfter(() => {
+            history.source = 'other';
+            history.perDay = { default: 2400 };
+        });
+
+        expect(withoutClock(plans)).toEqual(withoutClock(reference.plans));
+        expect(added.xpRates('/skills/milking')[0].saleCapPerHour).toBeGreaterThan(0);
+    });
+
+    test('while the lookups run: the plans are made under the one that ends them', async () => {
+        history.perDay = { default: 240 };
+        history.onAsk = () => {
+            // Past the first batch, whose rates are bounded by then
+            if (history.asked.length < 10) return;
+            history.source = 'other';
+            history.perDay = { default: 2400 };
+        };
+        const { plans } = await planWithVolumes(() => goals, await buildPlannerContext());
+
+        history.onAsk = null;
+        const reference = await planWithVolumes(() => goals, await buildPlannerContext());
+        expect(withoutClock(plans)).toEqual(withoutClock(reference.plans));
+    });
+
+    test('a route is measured again under it', async () => {
+        history.perDay = { default: 240 };
+        const context = await buildPlannerContext();
+        const [bounded] = await context.routeRates('/skills/milking');
+        expect(bounded.saleCapPerHour).toBeGreaterThan(0);
+
+        history.enabled = false;
+        const [open] = await context.routeRates('/skills/milking');
+        expect(open.saleCapPerHour).toBeUndefined();
     });
 });
 
