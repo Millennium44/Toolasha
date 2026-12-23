@@ -50,6 +50,7 @@ import * as labyrinthFormulas from '../features/combat/labyrinth-formulas.js';
 import * as allZonesRunner from '../features/combat-sim/all-zones-runner.js';
 import * as upgradeFold from '../features/combat-sim/upgrade-fold.js';
 import * as earlyStop from '../features/combat-sim/early-stop.js';
+import * as yieldToBrowser from '../utils/yield-to-browser.js';
 import * as triggerTuning from '../features/combat-sim/trigger-tuning.js';
 import * as upgradeCheckpoint from '../features/combat-sim/upgrade-checkpoint.js';
 import * as simTalismanEdit from '../features/combat-sim/sim-talisman-edit.js';
@@ -106,6 +107,7 @@ toolashaRoot.Sim = {
     allZonesRunner,
     upgradeFold,
     earlyStop,
+    yieldToBrowser,
     triggerTuning,
     upgradeCheckpoint,
     simTalismanEdit,

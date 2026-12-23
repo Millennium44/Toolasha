@@ -434,6 +434,7 @@ const simEngineGlobals = new Map([
 export const simUiCrossingGlobals = new Map(
     [
         ['src/utils/patch-gate.js', 'patchGate'],
+        ['src/utils/yield-to-browser.js', 'yieldToBrowser'],
         ['src/utils/mirror-route.js', 'mirrorRoute'],
         ['src/utils/ability-level-step.js', 'abilityLevelStep'],
         ['src/utils/achievement-combat-buffs.js', 'achievementCombatBuffs'],
