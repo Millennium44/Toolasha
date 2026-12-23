@@ -607,23 +607,17 @@ class SettingsUI {
             // Create new tab button
             const tabButton = this.createTabButton();
 
-            // Create tab panel
-            const tabPanel = this.createTabPanel();
+            // The panel stays empty until its tab is first pressed: most visits to the game's Settings are for
+            // the game's own tabs, and several hundred rows were built for each of them
+            const tabPanel = this.createTabPanelShell();
 
             // Setup tab switching
             this.setupTabSwitching(tabButton, tabPanel, existingTabs, tabPanelsContainer);
+            tabButton.addEventListener('click', () => this.fillTabPanel(tabPanel));
 
             // Append to DOM
             tabsContainer.appendChild(tabButton);
             tabPanelsContainer.appendChild(tabPanel);
-
-            // Apply disabled state now that elements are in the document
-            this.applyDisabledByState();
-
-            // Populate auto-detected values if auto-detect is already on
-            if (config.getSettingValue('enhanceSim_autoDetect', false)) {
-                this.populateEnhanceSimFromDetection();
-            }
 
             // Store reference
             this.settingsPanel = tabPanel;
@@ -658,16 +652,55 @@ class SettingsUI {
     }
 
     /**
+     * Draw the settings into an injected tab panel, the first time it is shown. A panel already drawn is left
+     * alone, so what the player typed, searched or folded survives switching tabs.
+     * @param {HTMLElement} tabPanel - The panel, already in the document
+     */
+    fillTabPanel(tabPanel) {
+        if (tabPanel.querySelector('#toolasha-settings-content')) return;
+        try {
+            this.buildTabPanelContent(tabPanel);
+
+            // Apply disabled state now that elements are in the document
+            this.applyDisabledByState();
+
+            // Populate auto-detected values if auto-detect is already on
+            if (config.getSettingValue('enhanceSim_autoDetect', false)) {
+                this.populateEnhanceSimFromDetection();
+            }
+        } catch (error) {
+            console.error('[Toolasha Settings] Error while drawing the settings:', error);
+        }
+    }
+
+    /**
      * Create tab panel with all settings
      * @returns {HTMLElement} Tab panel element
      */
     createTabPanel() {
+        const panel = this.createTabPanelShell();
+        this.buildTabPanelContent(panel);
+        return panel;
+    }
+
+    /**
+     * The tab panel with nothing drawn in it yet
+     * @returns {HTMLElement} Tab panel element
+     */
+    createTabPanelShell() {
         const panel = document.createElement('div');
         panel.id = 'toolasha-settings';
         panel.className = 'TabPanel_tabPanel__tXMJF TabPanel_hidden__26UM3';
         panel.setAttribute('role', 'tabpanel');
         panel.style.display = 'none';
+        return panel;
+    }
 
+    /**
+     * Draw the settings card into a tab panel
+     * @param {HTMLElement} panel - Tab panel element
+     */
+    buildTabPanelContent(panel) {
         // Create settings card
         const card = document.createElement('div');
         card.className = 'toolasha-settings-card';
@@ -723,8 +756,6 @@ class SettingsUI {
                 }
             }
         });
-
-        return panel;
     }
 
     /**
@@ -892,8 +923,13 @@ class SettingsUI {
         // A pricing row stores nothing, so the mode's list of keys cannot name
         // it; it is locked exactly when the keys it writes are
         if (IRON_COW_SETTINGS.has(PRICING_MODE_SETTING)) lockedIds.push(...this.pricingSideRowIds());
+        // Every row read once: a query per setting searched the whole page hundreds of times over
+        const rows = new Map();
+        for (const row of document.querySelectorAll('.toolasha-setting[data-setting-id]')) {
+            if (!rows.has(row.dataset.settingId)) rows.set(row.dataset.settingId, row);
+        }
         for (const id of lockedIds) {
-            const el = document.querySelector(`.toolasha-setting[data-setting-id="${id}"]`);
+            const el = rows.get(id);
             if (!el) continue;
             if (ironCowActive) {
                 el.style.opacity = '0.35';
@@ -913,7 +949,7 @@ class SettingsUI {
                 const disabled = settingDef.disabledBy
                     ? this._parentSettingIsOn(settingDef.disabledBy)
                     : !this._requiredSettingIsOn(settingDef.requires);
-                const settingEl = document.querySelector(`.toolasha-setting[data-setting-id="${settingId}"]`);
+                const settingEl = rows.get(settingId);
                 if (!settingEl) continue;
 
                 // A locked row is already painted by the mode, which outranks a

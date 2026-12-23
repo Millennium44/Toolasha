@@ -108,6 +108,8 @@ async function openPanel() {
         '<div class="SettingsPanel_tabsComponentContainer_x"><div class="MuiTabs-flexContainer"></div>' +
         '<div class="TabsComponent_tabPanelsContainer_x"></div></div>';
     await settingsUI.injectSettingsTab();
+    // The rows are drawn when the tab is first pressed
+    document.getElementById('toolasha-settings-tab').click();
     return document.getElementById('toolasha-settings');
 }
 

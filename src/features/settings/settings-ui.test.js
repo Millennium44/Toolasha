@@ -1700,6 +1700,21 @@ describe('injecting the tab into a panel React may take away', () => {
         return { host, tabs, panels };
     }
 
+    test('the settings are drawn when the tab is first pressed, and only once', async () => {
+        const { tabs, panels } = gameSettingsPanel();
+
+        await settingsUI.injectSettingsTab();
+
+        expect(panels.querySelector('#toolasha-settings-content')).toBeNull();
+        const tab = tabs.querySelector('#toolasha-settings-tab');
+        tab.click();
+        const card = panels.querySelector('#toolasha-settings-content');
+        expect(card.querySelector('.toolasha-search-input')).not.toBeNull();
+        tab.click();
+        expect(panels.querySelectorAll('#toolasha-settings-content')).toHaveLength(1);
+        expect(panels.querySelector('#toolasha-settings-content')).toBe(card);
+    });
+
     test('the tab lands in the live panel', async () => {
         const { tabs, panels } = gameSettingsPanel();
 
