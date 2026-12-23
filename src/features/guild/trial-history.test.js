@@ -52,7 +52,7 @@ vi.mock('./guild-trial-recorder.js', () => ({
 
 const { buildTrialEntry, flushTrialHistory, sampleTrialHistory, thinTrialBreakdown, _resetTrialHistory } =
     await import('./trial-history.js');
-const { getHistoryEntry, loadHistoryIndex, renameEntry, setFavourite, _resetMeterHistory } =
+const { deleteEntry, getHistoryEntry, loadHistoryIndex, renameEntry, setFavourite, _resetMeterHistory } =
     await import('../combat/meter-history.js');
 
 const T0 = 1_700_000_000_000;
@@ -183,6 +183,31 @@ describe('archived once', () => {
             name: 'Hedgehog night',
         });
         expect(bodyWrites()).toBe(writesBefore + 1);
+    });
+
+    test('a trial the player deleted does not come back when the page is reloaded', async () => {
+        await Promise.all(sampleTrialHistory(T0 + 630_000, { breakdown: ended({ reported }) }));
+        const [summary] = await loadHistoryIndex('trial', 'A');
+        expect(await deleteEntry('trial', summary.id, 'A')).toBe(true);
+
+        // The damage module keeps an ended trial on the board for the rest of the week, across reloads
+        _resetTrialHistory();
+        _resetMeterHistory();
+        await Promise.all(sampleTrialHistory(T0 + 900_000, { breakdown: ended({ reported }) }));
+        expect(await loadHistoryIndex('trial', 'A')).toEqual([]);
+        expect([...opts.stored.keys()].filter((key) => key.startsWith('meterHistory_A_trial_'))).toEqual([]);
+    });
+
+    test('one deleted while it was still being fought is saved when it ends', async () => {
+        const at = Date.now();
+        const running = (seconds) => trial({ seconds, tierStarts: { 1: at - 600_000 } });
+        sampleTrialHistory(at, { breakdown: running(600) });
+        await flushTrialHistory();
+        const [summary] = await loadHistoryIndex('trial', 'A');
+        await deleteEntry('trial', summary.id, 'A');
+        const over = { ...running(900), endedAt: Date.now() + 300_000, endedByGame: true, reported };
+        await Promise.all(sampleTrialHistory(at + 330_000, { breakdown: over }));
+        expect(await loadHistoryIndex('trial', 'A')).toHaveLength(1);
     });
 
     test('a trial too slight to keep is not saved', async () => {
