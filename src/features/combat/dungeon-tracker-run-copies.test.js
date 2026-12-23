@@ -334,6 +334,16 @@ describe('what is never taken for the same run', () => {
         expect(isSameRunRecordedTwice(chat(), run())).toBe(true);
     });
 
+    test('the names of a team are not read for runs whose times already differ: a save compares every stored run', () => {
+        const stored = run();
+        const readTeam = vi.fn(() => 'Alice,Bob');
+        Object.defineProperty(stored, 'teamKey', { get: readTeam });
+
+        expect(isSameRunRecordedTwice(stored, chat({ timestamp: '2026-08-04T11:00:00.000Z' }))).toBe(false);
+        expect(readTeam).not.toHaveBeenCalled();
+        expect(isSameRunRecordedTwice(stored, chat())).toBe(true);
+    });
+
     test('the same team written in another order is the same team', () => {
         expect(isSameRunRecordedTwice(run(), chat({ teamKey: 'Bob,Alice' }))).toBe(true);
     });

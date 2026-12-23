@@ -346,9 +346,15 @@ function contradicts(a, b) {
  * @returns {boolean} True when `other` adds no run
  */
 export function isSameRunRecordedTwice(stored, other) {
-    const team = comparableTeam(stored?.teamKey);
-    if (team === null || team !== comparableTeam(other?.teamKey)) return false;
+    // Cheapest first: the times settle nearly every pair, and comparing teams splits and sorts their names
     if (!isServerTimed(stored) || !isServerTimed(other)) return false;
+    const [lengthA, lengthB] = [Number(stored.duration), Number(other.duration)];
+    if (!(lengthA > 0) || !(lengthB > 0)) return false;
+    const [startA, startB] = [runTime(stored), runTime(other)];
+    if (startA === null || startB === null) return false;
+    const allowance = Math.min(lengthA, lengthB) / 4;
+    if (!(Math.abs(startA - startB) < Math.min(SAME_RUN_START_MS, allowance))) return false;
+    if (!(Math.abs(startA + lengthA - (startB + lengthB)) < Math.min(SAME_RUN_END_MS, allowance))) return false;
 
     if (contradicts(stored.tier, other.tier)) return false;
     if (contradicts(stored.dungeonHrid || null, other.dungeonHrid || null)) return false;
@@ -360,14 +366,8 @@ export function isSameRunRecordedTwice(stored, other) {
     const outcome = (run) => (isClearRun(run) ? 'clear' : run.result);
     if (outcome(stored) !== outcome(other)) return false;
 
-    const [startA, startB] = [runTime(stored), runTime(other)];
-    const [lengthA, lengthB] = [Number(stored.duration), Number(other.duration)];
-    if (startA === null || startB === null || !(lengthA > 0) || !(lengthB > 0)) return false;
-    const allowance = Math.min(lengthA, lengthB) / 4;
-    return (
-        Math.abs(startA - startB) < Math.min(SAME_RUN_START_MS, allowance) &&
-        Math.abs(startA + lengthA - (startB + lengthB)) < Math.min(SAME_RUN_END_MS, allowance)
-    );
+    const team = comparableTeam(stored.teamKey);
+    return team !== null && team === comparableTeam(other.teamKey);
 }
 
 /**
@@ -1692,10 +1692,15 @@ class DungeonTrackerStorage {
         // are looked at.
         const hasLength = runLengthMs(run) !== null;
         const existing = (this._byTeam.get(teamKey) || []).find((r) => {
+            const existingTimestamp = new Date(r.timestamp).getTime();
+
+            // No rule below reaches further, and nearly every stored run stops here. The same second is
+            // always within it
+            const timeDiff = Math.abs(existingTimestamp - newTimestamp);
+            if (!(timeDiff < SAME_RUN_START_MS)) return false;
+
             // A stored record of no length (saved from a doubled chat line) is not this run
             if (hasLength && runLengthMs(r) === null) return false;
-
-            const existingTimestamp = new Date(r.timestamp).getTime();
 
             // Exact: one team cannot begin two runs in the same second, so a
             // record already sitting on this second is this run seen by the
@@ -1704,14 +1709,13 @@ class DungeonTrackerStorage {
             // from stamps of different precision and need not agree on it.
             if (Math.floor(existingTimestamp / 1000) * 1000 === startSecond) return true;
 
-            const timeDiff = Math.abs(existingTimestamp - newTimestamp);
             const durationDiff = Math.abs(r.duration - run.duration);
 
             // Consider duplicate if:
             // - Within 10 seconds of each other (handles timestamp precision differences)
             // - Same team
             // - Duration within 2 seconds (handles minor timing differences)
-            if (timeDiff < 10000 && durationDiff < 2000) return true;
+            if (durationDiff < 2000) return true;
 
             // A live run whose opening key count was missed is timed from wave 1, a few seconds late, so it is
             // shorter by those same seconds and the duration test above never passes it: both ends decide
