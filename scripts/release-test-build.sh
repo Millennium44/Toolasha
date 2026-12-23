@@ -70,8 +70,16 @@ report_loaded() {
 }
 
 lock='' tmp_wt='' tmp_repo='' rollback=0 prior_record='' before_made=0
+# The companion's build also writes the main checkout's dist/, whatever --dist says
+mirror='' mirror_copy=''
+restore_mirror() {
+    [ -n "$mirror" ] || return 0
+    if [ -f "$mirror_copy" ]; then mv -f "$mirror_copy" "$mirror"; else rm -f "$mirror"; fi
+    mirror=''
+}
 cleanup() {
     local code=$?
+    restore_mirror
     if [ "$rollback" = 1 ]; then
         # The companion build overwrites the served copy, so a load that stops part way puts it back
         cp "$keep/companion.before" "$dist/$companion_name"
@@ -215,7 +223,14 @@ if [ "$released" = 1 ]; then
     tmp_repo="$repo"
     tmp_wt="$repo/.claude/worktrees/release-test-$$"
     git -C "$repo" worktree add -q --detach "$tmp_wt" "$release_sha"
+    if ! [ "$dist" -ef "$root/dist" ]; then
+        mirror_copy="$keep/companion.mirror"
+        rm -f "$mirror_copy"
+        [ ! -f "$root/dist/$companion_name" ] || cp "$root/dist/$companion_name" "$mirror_copy"
+        mirror="$root/dist/$companion_name"
+    fi
     (cd "$tmp_wt" && npm run -s build)
+    restore_mirror
     outputs=("$tmp_wt"/dist/*.user.js)
     [ "${#outputs[@]}" = 1 ] && [ -f "${outputs[0]}" ] || die "expected one *.user.js in the companion's build"
     # The loader switches builds only when @version changes
