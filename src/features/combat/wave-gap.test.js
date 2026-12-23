@@ -116,6 +116,18 @@ describe('createWaveGapWatch', () => {
         expect(observations[0].gapMs).toBe(3037);
     });
 
+    it('does not file a transition with no combat zone (labyrinth rooms) as open zone', () => {
+        const watch = createWaveGapWatch();
+        const room = { zoneKey: null, isDungeon: false };
+        watch.newBattle(wave(), 0, room);
+        watch.battleUpdated(deaths(['0', '1']), 1000, {});
+        watch.newBattle(wave(), 4037, room);
+
+        const { observations, discards } = watch.drain();
+        expect(observations).toEqual([]);
+        expect(discards).toEqual(['zoneChanged']);
+    });
+
     it('throws away a transition across a zone change or a background tab', () => {
         const watch = createWaveGapWatch();
         watch.newBattle(wave(), 0, OPEN);

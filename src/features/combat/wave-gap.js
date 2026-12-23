@@ -67,7 +67,7 @@ export const CATEGORY_LABELS = [
 export const DISCARDS = {
     wipe: 'Wave never cleared (wipe or walked away)',
     noRoster: 'Joined the wave already in progress',
-    zoneChanged: 'Zone or mode changed across the transition',
+    zoneChanged: 'Zone unknown (e.g. labyrinth), or zone or mode changed',
     waveUnknown: 'Dungeon wave number missing',
     streamHole: 'Tick stream stalled somewhere in the wave',
     hidden: 'Tab was in the background',
@@ -525,7 +525,7 @@ export function createWaveGapWatch() {
         if (!prev.sawRoster) return discards.push('noRoster');
         if (prev.hidden || context.hidden) return discards.push('hidden');
         if (prev.deadAt === null) return discards.push('wipe');
-        if (prev.zoneKey !== context.zoneKey || prev.isDungeon !== context.isDungeon) {
+        if (!prev.zoneKey || prev.zoneKey !== context.zoneKey || prev.isDungeon !== context.isDungeon) {
             return discards.push('zoneChanged');
         }
         if (prev.maxResidual > STALL_MS) return discards.push('streamHole');
