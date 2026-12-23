@@ -5882,6 +5882,7 @@ class CombatSimUI {
         // Here rather than at module scope, where the other panels ask: this one
         // is built by its feature module and only if the setting is on, so
         // asking any earlier would be asking about a panel that does not exist
+        this._shown = false;
         this.restore();
     }
 
@@ -13046,6 +13047,7 @@ class CombatSimUI {
     show({ remember = true } = {}) {
         if (!this.panel) return;
         if (remember) saveOpenState(GEOMETRY_KEY, true);
+        this._shown = true;
 
         this.panel.style.display = 'flex';
         this._stopIconRefresh ||= watchSimIconRefresh(this.panel);
@@ -13123,7 +13125,10 @@ class CombatSimUI {
      * is not open yet when the panel is built.
      */
     restore() {
-        reopenIfLeftOpen(GEOMETRY_KEY, () => this.show({ remember: false }));
+        reopenIfLeftOpen(GEOMETRY_KEY, () => {
+            // Already opened by whoever built it: showing again would undo what that open set up
+            if (!this._shown) this.show({ remember: false });
+        });
     }
 
     /**
