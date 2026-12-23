@@ -114,9 +114,10 @@ export function hasMistakenRepair(session) {
  * A session as it was before a build that did not check the version stamped it.
  *
  * An `unreliable` stamp changed no count, so removing it is exact. A `repaired` one lowered the self-returns from
- * `from` to `to`; attempts recorded since were added to the lowered count, so adding the difference back is exact
- * too. That holds only while the record still reads as the repair left it: a hand edit, or a count merged from
- * several parts, is left whole, stamp and all, because its count can no longer be told apart.
+ * `from` to `to`, so putting `from` back is exact while the count still reads `to`. Any other count is left whole,
+ * stamp and all: it may hold attempts recorded since, or a correction made by hand in a backup file (which carries no
+ * edit stamp when it was imported as a new session), and adding the difference to a corrected count would spoil it.
+ * So is a hand edit made since, and a count merged from several parts.
  * @param {Object} session - A stored transmute session
  * @returns {Object} The same object when there is nothing to undo, otherwise a corrected copy
  */
@@ -142,12 +143,11 @@ export function withoutMistakenRepair(session) {
         result?.isSelfReturn === true &&
         result.countBasis === 'derived' &&
         result.recordedCount === from &&
-        Number.isFinite(result.count) &&
-        result.count >= to;
+        result.count === to;
     if (!asRepaired) return session;
 
     const { recordedCount: _recordedCount, countBasis: _countBasis, ...observed } = result;
-    return { ...rest, results: { ...results, [itemHrid]: { ...observed, count: result.count + (from - to) } } };
+    return { ...rest, results: { ...results, [itemHrid]: { ...observed, count: from } } };
 }
 
 /**

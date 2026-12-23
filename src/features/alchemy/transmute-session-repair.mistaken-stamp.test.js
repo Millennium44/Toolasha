@@ -70,19 +70,21 @@ describe('two copies of one session', () => {
         expect(mergeSessionCopies(odd, recorded())).toEqual(recorded());
     });
 
-    test('a stamped copy that recorded more attempts is kept, with the stamp undone', () => {
+    test('a lowered copy that recorded more attempts is kept as it is, still marked', () => {
         const further = lowered(recorded());
         further.totalAttempts = 14;
         further.totalSuccesses = 9;
         further.results[MIRROR].count += 3;
         for (const merged of [mergeSessionCopies(recorded(), further), mergeSessionCopies(further, recorded())]) {
-            expect(merged.totalAttempts).toBe(14);
-            expect(merged.repair).toBeUndefined();
-            expect(merged.results).toEqual({
-                ...recorded().results,
-                [MIRROR]: { ...recorded().results[MIRROR], count: 8 },
-            });
+            expect(merged).toBe(further);
+            expect(merged.repair.outcome).toBe('repaired');
         }
+    });
+
+    test('a flagged copy that recorded more attempts is kept, with the mark taken off', () => {
+        const further = recorded({ totalAttempts: 14 });
+        expect(mergeSessionCopies(recorded(), flagged(further))).toEqual(further);
+        expect(mergeSessionCopies(flagged(further), recorded())).toEqual(further);
     });
 
     test('an unversioned session still prefers the stamped copy, untouched', () => {
@@ -115,6 +117,19 @@ describe('importing a backup an older build wrote', () => {
 
     test('one storage does not hold is added as it was recorded', () => {
         expect(planAlchemyImportMerge([], [lowered(recorded())]).merged).toEqual([recorded()]);
+    });
+
+    test('a count corrected by hand in the file is never added to, on import or on any later read', async () => {
+        // 5 lowered to 2 by the older build, put back by hand, the stamp left in the file
+        for (const count of [5, 8]) {
+            const corrected = lowered(recorded());
+            corrected.results[MIRROR].count = count;
+            const { merged } = planAlchemyImportMerge([], [corrected]);
+            expect(merged).toEqual([corrected]);
+            resetRepairState();
+            expect(await ensureSessionsRepaired('char', merged, async () => true)).toEqual([corrected]);
+            expect(await ensureSessionsRepaired('char', merged, async () => true)).toEqual([corrected]);
+        }
     });
 
     test('a correction made in the file still replaces the stored copy', () => {
@@ -157,6 +172,7 @@ describe('a stamped copy with no other to compare', () => {
     test.each([
         ['a hand edit since', (session) => (session.editedAt = 9500)],
         ['a count summed from several parts', (session) => (session.results[MIRROR].recordedCount = 9)],
+        ['a count above the repaired one', (session) => (session.results[MIRROR].count = 4)],
         ['a count below the repaired one', (session) => (session.results[MIRROR].count = 1)],
         ['the output gone', (session) => delete session.results[MIRROR]],
         ['a lowered part under an unreliable stamp', (session) => (session.repair.outcome = 'unreliable')],
