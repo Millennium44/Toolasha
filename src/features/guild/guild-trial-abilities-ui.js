@@ -782,7 +782,7 @@ function drawAuraCoverage(body, state, abilityDetailMap) {
  * Battle Info sheet redraws the panel outright, and that must not eat what is
  * half-written.
  */
-const planUi = { open: false, draft: null };
+const planUi = { open: false, draft: null, base: '' };
 
 /** Forget the section's draft and disclosure — for tests and a fresh panel */
 export function resetPlanUi() {
@@ -821,6 +821,28 @@ let planUiGuildName;
 function guardPlanUiGuild(guildName) {
     if (planUiGuildName !== undefined && planUiGuildName !== guildName) resetPlanUi();
     planUiGuildName = guildName;
+}
+
+/**
+ * Why the typed plan is not stored, or null when there is nothing to say.
+ * @returns {HTMLElement|null} The note
+ */
+function planSaveNote() {
+    let message = null;
+    if (guildTrialPlan.conflict) {
+        message =
+            'Not saved: a different plan was saved in another tab or device. Yours is still in the box; ' +
+            `Save plan again to replace it. The other plan:\n${guildTrialPlan.conflict.text || '(empty)'}`;
+    } else if (guildTrialPlan.failed) {
+        message =
+            'Not saved yet: the browser storage refused the write. Your text is still in the box and will be ' +
+            'tried again; Save plan retries now.';
+    }
+    if (!message) return null;
+    const note = panelNote(message);
+    note.style.whiteSpace = 'pre-wrap';
+    note.style.color = ROW_COLORS.gold;
+    return note;
 }
 
 /**
@@ -1047,39 +1069,36 @@ function drawPlan(body, state, abilityDetailMap) {
     const box = document.createElement('textarea');
     box.rows = 6;
     box.spellcheck = false;
-    box.value = planUi.draft ?? guildTrialPlan.text();
+    box.value = planUi.draft ?? guildTrialPlan.unsaved() ?? guildTrialPlan.text();
+    // The stored plan an edit of this box is made over: what Save must not find changed
+    const shownOver = guildTrialPlan.seenText();
     box.placeholder = 'Alice: Fierce Aura 200, Vampirism\n# lines starting with # are ignored';
     box.style.cssText =
         'width: 100%; box-sizing: border-box; background: rgba(0,0,0,0.35); color: #e8ecf5; ' +
         'border: 1px solid rgba(255,255,255,0.18); border-radius: 5px; padding: 5px; font-size: 12px; ' +
         'font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; resize: vertical;';
     box.addEventListener('input', () => {
+        if (planUi.draft === null) planUi.base = shownOver;
         planUi.draft = box.value;
     });
     details.appendChild(box);
-
-    if (guildTrialPlan.conflict) {
-        const note = panelNote(
-            'Not saved: a different plan was saved in another tab or device. Yours is still in the box; ' +
-                `Save plan again to replace it. The other plan:\n${guildTrialPlan.conflict.text || '(empty)'}`
-        );
-        note.style.whiteSpace = 'pre-wrap';
-        details.appendChild(note);
-    }
 
     const row = document.createElement('div');
     Object.assign(row.style, { display: 'flex', gap: '6px', marginTop: '4px' });
     row.appendChild(
         controlButton('Save plan', 'Store this plan for the guild and compare the captures against it.', async () => {
             const typed = box.value;
+            const base = planUi.draft === null ? shownOver : planUi.base;
             planUi.draft = null;
-            await guildTrialPlan.setText(typed, abilityDetailMap);
-            // Refused over a plan saved elsewhere: what was typed stays in the box
-            if (guildTrialPlan.conflict) planUi.draft ??= typed;
+            // A retried write lands later; redraw so the note goes with it
+            guildTrialPlan.onSettled = () => guildTrialAbilitiesPanel.render();
+            await guildTrialPlan.setText(typed, abilityDetailMap, base);
             guildTrialAbilitiesPanel.render();
         })
     );
     details.appendChild(row);
+    const unsaved = planSaveNote();
+    if (unsaved) card.appendChild(unsaved);
     card.appendChild(details);
 
     if (state.planCompare?.notInTrial?.length) {

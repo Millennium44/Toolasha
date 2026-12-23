@@ -42,8 +42,7 @@
  * a connection.
  */
 
-import storage from '../../core/storage.js';
-import { createCuratedRecord, mergeMaps } from '../../utils/persisted-record.js';
+import { createPersistedRecord } from '../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { COMBAT_ENCOUNTERS } from './guild-trials-math.js';
 
@@ -683,16 +682,130 @@ export function planDiffSummary(diff, namedPlayers = 2) {
     return parts.join(', ');
 }
 
+/**
+ * One guild's plan in this tab: its record, and a save that has not reached storage yet.
+ *
+ * Kept per storage key for as long as the page lives, so a guild change or a re-init in the middle of a save
+ * loses neither the typed text nor the word about what became of it.
+ *
+ * The record is atomic: each save folds inside one `storage.update` transaction, and a write that does not
+ * commit is retried with back-off, and by `flushPersistedRecords()` and the page close.
+ */
+class PlanSlot {
+    /**
+     * @param {string} key - Storage key
+     * @param {() => void} onSettled - Called when a write has committed
+     */
+    constructor(key, onSettled) {
+        /** The stored plan's text as this tab last read or wrote it */
+        this.seen = '';
+        /** The text this tab last committed */
+        this.written = null;
+        /** `{text, base, map}` of a save still to be written, or null */
+        this.pending = null;
+        /** Typed text that is not stored: still being written, failing, or refused */
+        this.typed = null;
+        /** The stored plan the last save was refused over, or null */
+        this.conflict = null;
+        /** Whether the last write did not commit and is waiting to be tried again */
+        this.failed = false;
+        this.record = createPersistedRecord({
+            base: key,
+            store: PLAN_STORE,
+            scoped: false,
+            empty: () => ({}),
+            merge: (stored, memory) => this._fold(stored, memory),
+            atomic: true,
+            immediate: true,
+            label: 'GuildTrialPlan',
+            onCommitted: (value) => {
+                // A refusal writes the other plan back as it was; `_fold` has already noted it
+                if (!this.conflict) {
+                    this.seen = value?.text ?? '';
+                    this.written = this.seen;
+                    if (this.pending?.text === value?.text) this.pending = null;
+                    if (this.typed === value?.text) this.typed = null;
+                    this.failed = false;
+                }
+                onSettled();
+            },
+        });
+    }
+
+    /**
+     * The pending save over a stored plan. A stored plan that is neither the one the edit started from nor one
+     * this tab wrote was saved elsewhere unseen: it stays, and the typed text is left for a second save.
+     * @param {Object} stored - The stored record, or an empty one
+     * @param {Object} memory - The record held
+     * @returns {Object} The record to keep
+     */
+    _fold(stored, memory) {
+        const pending = this.pending;
+        if (!pending) return stored ?? memory;
+        const there = stored?.text;
+        if (there === pending.text) return stored;
+        if (there !== undefined && there !== pending.base && there !== this.written) {
+            this.conflict = stored;
+            this.seen = there;
+            this.pending = null;
+            this.failed = false;
+            return stored;
+        }
+        return this.stamp(stored);
+    }
+
+    /**
+     * The record the pending save writes over `stored`.
+     * @param {Object} [stored] - What it replaces
+     * @returns {{text: string, savedAt: number, diff: Object}} The record, in the shape every build reads
+     */
+    stamp(stored) {
+        const { text, map } = this.pending;
+        // Against the plan as it stood: once the text is written, what this save changed cannot be asked
+        const previous = stored?.text ? parsePlan(stored.text, map) : null;
+        // Past the stored stamp when a fast-clock device wrote it: this edit was made after seeing that
+        // one, and a smaller stamp would let the next pull put the old plan back
+        const savedAt = Math.max(Date.now(), (Number(stored?.savedAt) || 0) + 1);
+        return { text, savedAt, diff: planDiff(previous, parsePlan(text, map)) };
+    }
+}
+
 class GuildTrialPlan {
     constructor() {
         this.guildName = null;
-        this.record = null;
+        /** @type {Map<string, PlanSlot>} */
+        this.slots = new Map();
+        /** @type {PlanSlot|null} The current guild's */
+        this.slot = null;
         /** `{text, map, parsed}` — a parse is only redone when one of them moves */
         this.cache = null;
-        /** The stored plan this tab has last read or written; a different one on disk was saved elsewhere */
-        this.seen = null;
-        /** The stored plan the last save was refused over, or null */
-        this.conflict = null;
+        /** Called when a write has committed, a retried one included, so a panel can redraw */
+        this.onSettled = null;
+    }
+
+    /** @returns {Object|null} The current guild's record */
+    get record() {
+        return this.slot?.record ?? null;
+    }
+
+    /** @returns {Object|null} The stored plan the last save was refused over */
+    get conflict() {
+        return this.slot?.conflict ?? null;
+    }
+
+    /** @returns {boolean} Whether the last save has not reached storage and is waiting to be tried again */
+    get failed() {
+        return Boolean(this.slot?.failed);
+    }
+
+    /** @returns {string|null} Typed text that is not stored yet, or null */
+    unsaved() {
+        return this.slot?.typed ?? null;
+    }
+
+    /** @returns {string} The stored plan an edit starting now is made over */
+    seenText() {
+        return this.slot?.seen ?? '';
     }
 
     /**
@@ -701,8 +814,7 @@ class GuildTrialPlan {
      * @returns {Promise<void>}
      */
     async initialize(guildName = null) {
-        this.guildName = guildName || null;
-        this._makeRecord();
+        this._adopt(guildName);
         await this._load();
     }
 
@@ -713,28 +825,49 @@ class GuildTrialPlan {
     /**
      * The guild changed, or became known — re-read under the new key.
      *
-     * A plan is the *guild's*, so nothing carries over: the record is rebuilt
-     * on the new key and loaded, and until it lands the plan reads empty
-     * rather than as the previous guild's.
+     * A plan is the *guild's*, so nothing carries over: each key has its own
+     * record, and until it is read the plan reads empty rather than as the
+     * previous guild's.
      *
      * @param {string|null} name - The guild's name, or null to forget
      * @returns {Promise<void>|undefined} Resolves once the re-read has settled
      */
     setGuildName(name) {
-        const next = name || null;
-        if (next === this.guildName && this.record) return undefined;
-        this.guildName = next;
-        this.cache = null;
-        this.conflict = null;
-        this._makeRecord();
+        if ((name || null) === this.guildName && this.slot) return undefined;
+        this._adopt(name);
         return this._load();
+    }
+
+    /**
+     * Point at a guild's slot, making it the first time.
+     * @param {string|null} name - The guild's name
+     */
+    _adopt(name) {
+        this.guildName = name || null;
+        this.cache = null;
+        const key = planStorageKey(this.guildName);
+        if (!this.slots.has(key)) {
+            this.slots.set(
+                key,
+                new PlanSlot(key, () => {
+                    this.cache = null;
+                    this.onSettled?.();
+                })
+            );
+        }
+        this.slot = this.slots.get(key);
     }
 
     /** Read the record and note which stored plan that showed this tab */
     async _load() {
-        const record = this.record;
-        await record.load();
-        if (record === this.record) this.seen = record.get() ?? null;
+        const slot = this.slot;
+        const read = await slot.record.load();
+        if (!read || slot.pending) return;
+        slot.seen = slot.record.get()?.text ?? '';
+        // Stored by now, by whoever: nothing is left unsaved
+        if (slot.typed === slot.seen) slot.typed = slot.conflict = null;
+        // The note shows the plan that a second save would replace, not an earlier one
+        if (slot.conflict) slot.conflict = slot.record.get();
     }
 
     /** @returns {string} The plan as written */
@@ -751,60 +884,30 @@ class GuildTrialPlan {
      * Save a plan. User-authored text, so clearing the box clears the plan.
      *
      * The stored copy is read and written in one transaction. A plan there that
-     * this tab has never shown (another tab's save, a sync pull) is not written
-     * over: it is taken into this tab, {@link GuildTrialPlan#conflict} holds it,
-     * and the caller keeps the typed text for a second save that replaces it.
+     * the edit was not made over (another tab's save, a sync pull) is not
+     * written over: {@link GuildTrialPlan#conflict} holds it. A write that does
+     * not commit stays pending and is retried. Either way {@link GuildTrialPlan#unsaved}
+     * keeps the typed text.
      * @param {string} text - The plan as written
      * @param {Object} [abilityDetailMap] - Game data
-     * @returns {Promise<boolean>} Whether the write landed
+     * @param {string} [base] - The stored text the edit started from
+     * @returns {Promise<boolean>} Whether the text is stored
      */
-    async setText(text, abilityDetailMap = this.cache?.map || {}) {
-        if (!this.record) this._makeRecord();
-        const record = this.record;
+    async setText(text, abilityDetailMap = this.cache?.map || {}, base = this.seenText()) {
+        if (!this.slot) this._adopt(this.guildName);
+        const slot = this.slot;
         const typed = String(text ?? '');
-        const seen = this.seen;
-        const held = record.get();
-        this.conflict = null;
-        let refused = null;
-        let saved = null;
-        const stamped = (stored) => {
-            // Against the plan as it stood: once the text is written, what this save changed cannot be asked
-            const previous = stored?.text ? parsePlan(stored.text, abilityDetailMap) : null;
-            const diff = planDiff(previous, parsePlan(typed, abilityDetailMap));
-            // Past the stored stamp when a fast-clock device wrote it: this edit was made after seeing that
-            // one, and a smaller stamp would let the next pull put the old plan back
-            const savedAt = Math.max(Date.now(), (Number(stored?.savedAt) || 0) + 1);
-            return { text: typed, savedAt, diff };
-        };
-
-        const result = await storage.update(
-            planStorageKey(this.guildName),
-            (current) => {
-                const unseen = current && (current.savedAt !== seen?.savedAt || current.text !== seen?.text);
-                if (unseen && current.text !== typed) {
-                    refused = current;
-                    return undefined;
-                }
-                saved = stamped(current);
-                return saved;
-            },
-            PLAN_STORE
-        );
-
-        // The guild changed under the write: this tab's record is another guild's now
-        if (record !== this.record) return Boolean(result?.written);
+        const pending = { text: typed, base, map: abilityDetailMap };
+        slot.pending = pending;
+        slot.typed = typed;
+        slot.conflict = null;
+        slot.failed = false;
         this.cache = null;
-        if (refused) {
-            record.set(refused);
-            this.seen = refused;
-            this.conflict = refused;
-            return false;
-        }
-        // A write that did not land still shows on this page
-        const landed = Boolean(result?.written);
-        record.set(landed ? saved : stamped(held));
-        if (landed) this.seen = saved;
-        return landed;
+        slot.record.set(slot.stamp(slot.record.get()));
+        const written = await slot.record.save();
+        if (!written && slot.pending === pending) slot.failed = true;
+        this.cache = null;
+        return written && !slot.conflict;
     }
 
     /** @returns {Object|null} What the last save changed, from {@link planDiff} */
@@ -835,18 +938,6 @@ class GuildTrialPlan {
      */
     compare(participants, abilityDetailMap = {}, trialKey = null) {
         return comparePlan(this.parsed(abilityDetailMap), participants, abilityDetailMap, trialKey);
-    }
-
-    /** Build the record on the current key */
-    _makeRecord() {
-        this.record = createCuratedRecord({
-            base: planStorageKey(this.guildName),
-            store: PLAN_STORE,
-            scoped: false,
-            empty: () => ({}),
-            merge: mergeMaps(),
-            label: 'GuildTrialPlan',
-        });
     }
 }
 
