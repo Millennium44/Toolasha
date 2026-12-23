@@ -256,7 +256,7 @@ Guild XP rates show a dash until there are two readings, and time to next level 
 ### Leaderboard ranks and sorting
 
 - You are no longer counted twice in the rate medals, which pushed slower players down a place.
-- Sorting moves the first row too when you are not on the board, and a column sorts highest first again after the board updates.
+- Sorting moves the first row too when you are not on the board, and a column sorts highest first again after the board updates, on the guild board too.
 - Reopening a board fills the rate columns for players new to it.
 
 ### Build score, hidden gear and exports
@@ -291,7 +291,7 @@ Guild XP rates show a dash until there are two readings, and time to next level 
 
 ### More small fixes in the original panels
 
-- Risk of Ruin reads a trial count typed as 100,000 or 100k.
+- Risk of Ruin reads a trial count typed as 100,000 or 100k, and runs at most 100,000 trials.
 - The dungeon tracker remembers that you closed the Run Chart.
 - Costly charms show their Exp/M instead of 0.00, and a trade that filled within a minute shows "< 1m".
 - Class guesses from shared profiles survive the next session.
@@ -301,7 +301,7 @@ Guild XP rates show a dash until there are two readings, and time to next level 
 
 ### Party luck total and drink timer
 
-- The Drop Luck tile's party TOTAL shows the party's own percentile instead of repeating yours.
+- The Drop Luck tile's party TOTAL and the Party Luck panel show the party's own percentile instead of repeating yours.
 - The "Queue outlasts" drink warning times queued enhancing correctly. A row near your level used to count for about half its real time.
 
 <!-- shipped in 3.102.0 -->
