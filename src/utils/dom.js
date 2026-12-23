@@ -235,6 +235,9 @@ export function removeStyles(id) {
     }
 }
 
+/** Input types with nothing to type into */
+const NON_TEXT_INPUT_TYPES = new Set(['button', 'checkbox', 'file', 'image', 'radio', 'range', 'reset', 'submit']);
+
 /**
  * Whether a keystroke is being aimed at something that takes text.
  *
@@ -252,7 +255,9 @@ export function isTypingTarget(target) {
     if (!element) return false;
 
     const tag = (element.tagName || '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
+    // A checkbox keeps focus after a click and takes no text: Escape and hotkeys must still work from it
+    if (tag === 'input') return !NON_TEXT_INPUT_TYPES.has((element.type || '').toLowerCase());
+    if (tag === 'textarea' || tag === 'select') return true;
     if (typeof element.closest === 'function' && element.closest('[contenteditable=""], [contenteditable="true"]')) {
         return true;
     }
