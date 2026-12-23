@@ -112,6 +112,17 @@ async function relocate(fromKey, toKey, value, storeName) {
 }
 
 /**
+ * Return a key to what it held before a write that has to be undone.
+ * @param {string} key - Key written
+ * @param {*} before - What it held, or null for nothing
+ * @param {string} storeName - Store
+ */
+async function putBack(key, before, storeName) {
+    if (before === null) await storage.delete(key, storeName);
+    else await storage.set(key, before, storeName, true);
+}
+
+/**
  * Tombstones less the ones that name a session in a map.
  * @param {*} graves - Tombstones by id, or null
  * @param {*} sessions - Sessions by id
@@ -193,10 +204,7 @@ export async function claimLegacyData(toId, options = {}) {
                 }
                 if (!(await relocate(base, `${base}_${toId}`, value, storeName))) {
                     // The destination keeps its old sessions, so it keeps the deletions that go with them
-                    if (newGraves !== graves.value) {
-                        if (graves.value === null) await storage.delete(companionTo, storeName);
-                        else await storage.set(companionTo, graves.value, storeName, true);
-                    }
+                    if (newGraves !== graves.value) await putBack(companionTo, graves.value, storeName);
                     failed.push(`${storeName}:${base}`);
                     continue;
                 }
@@ -266,14 +274,15 @@ export async function moveScopedData(fromId, toId, options = {}) {
                 skipped.push(`${storeName}:${fromKey}`);
                 continue;
             }
-            // Companion first and sources last, as in `claimLegacyData`. Tombstones at a destination whose
-            // sessions then fail to arrive cover nothing it has, and the rerun writes them again
+            // Companion first and sources last, as in `claimLegacyData`
             const companion = COMPANION_BASES[storeName]?.[base];
             const companionFrom = `${companion}_${fromId}`;
             const companionTo = `${companion}_${toId}`;
             const graves = companion ? await readKey(companionFrom, storeName) : { ok: true, value: null };
+            const heldGraves = companion ? await readKey(companionTo, storeName) : { ok: true, value: null };
             if (
                 !graves.ok ||
+                !heldGraves.ok ||
                 (!dryRun &&
                     graves.value !== null &&
                     (await storage.set(companionTo, graves.value, storeName, true)) === false)
@@ -282,6 +291,7 @@ export async function moveScopedData(fromId, toId, options = {}) {
                 continue;
             }
             if (!dryRun && !(await relocate(fromKey, toKey, value, storeName))) {
+                if (graves.value !== null) await putBack(companionTo, heldGraves.value, storeName);
                 failed.push(`${storeName}:${fromKey}`);
                 continue;
             }

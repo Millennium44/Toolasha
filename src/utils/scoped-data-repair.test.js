@@ -109,6 +109,7 @@ describe('moveScopedData', () => {
         ])('move: %s %s, then a rerun moves both', async (how, key) => {
             settings().set(`${SESSIONS}_testChar`, { s1: {} });
             settings().set(`${GRAVES}_testChar`, { s0: 5 });
+            settings().set(`${GRAVES}_marketChar`, { s6: 2 });
             mockStorage[how].add(key);
 
             const first = await moveScopedData('testChar', 'marketChar');
@@ -117,6 +118,7 @@ describe('moveScopedData', () => {
             if (key.startsWith(GRAVES)) expect(first.failed).toContain(`settings:${GRAVES}_testChar`);
             expect(settings().get(`${SESSIONS}_testChar`)).toEqual({ s1: {} });
             expect(settings().get(`${GRAVES}_testChar`)).toEqual({ s0: 5 });
+            expect(settings().get(`${GRAVES}_marketChar`)).toEqual({ s6: 2 });
 
             heal();
             expect((await moveScopedData('testChar', 'marketChar')).failed).toEqual([]);
