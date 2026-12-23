@@ -496,3 +496,23 @@ describe('secrets in captured errors', () => {
         for (const secret of [token, 'me:pw', 'access_token', 'hunter2']) expect(report).not.toContain(secret);
     });
 });
+
+describe('a feature that failed its health check', () => {
+    test('is not reported as all clear', async () => {
+        const failed = { key: 'networth', name: 'Net Worth', reason: 'Health check returned false' };
+        const spy = vi.spyOn(featureRegistry, 'checkFeatureHealth').mockReturnValue([failed]);
+        try {
+            const checks = cleanChecks();
+            const section = draw({ checks });
+            section.open();
+
+            const results = await section.runChecks();
+
+            expect(allClear(results)).toBe(false);
+            expect(section.text()).toContain('Problems found');
+            expect(section.text()).toContain('Net Worth [networth]: Health check returned false');
+        } finally {
+            spy.mockRestore();
+        }
+    });
+});

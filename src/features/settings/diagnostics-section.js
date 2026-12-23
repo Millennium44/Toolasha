@@ -168,20 +168,19 @@ function defaultChecks() {
     const debug = () => toolashaRoot()?.debug || {};
     const canary = () => (typeof debug().canary === 'function' ? debug().canary() : []);
     const schema = () => (typeof debug().schema === 'function' ? debug().schema() : []);
+    const features = () =>
+        typeof featureRegistry.checkFeatureHealth === 'function' ? featureRegistry.checkFeatureHealth() : [];
     return {
         canary,
         schema,
+        features,
         selectorAudit: () =>
             typeof debug().selectorAudit === 'function'
                 ? debug().selectorAudit()
                 : { classes: 0, checked: 0, broken: [], unchecked: [] },
         health: async () => {
             const byKey = new Map();
-            const lists = [
-                typeof featureRegistry.checkFeatureHealth === 'function' ? featureRegistry.checkFeatureHealth() : [],
-                canary(),
-                schema(),
-            ];
+            const lists = [features(), canary(), schema()];
             for (const list of lists) {
                 for (const failure of list || []) {
                     if (failure?.key && !byKey.has(failure.key)) byKey.set(failure.key, failure);
@@ -229,7 +228,7 @@ async function defaultWriteClipboard(text) {
  * @returns {Promise<Object>} Their results, with `errors` for any that threw
  */
 export async function runAllChecks(checks) {
-    const results = { health: '', canary: [], schema: [], selectorAudit: null, errors: [] };
+    const results = { health: '', features: [], canary: [], schema: [], selectorAudit: null, errors: [] };
     const attempt = async (name, run) => {
         try {
             return await run();
@@ -238,6 +237,7 @@ export async function runAllChecks(checks) {
             return null;
         }
     };
+    results.features = (await attempt('features', checks.features)) || [];
     results.canary = (await attempt('canary', checks.canary)) || [];
     results.schema = (await attempt('schema', checks.schema)) || [];
     results.selectorAudit = await attempt('selectorAudit', checks.selectorAudit);
@@ -252,6 +252,7 @@ export async function runAllChecks(checks) {
  */
 export function allClear(results) {
     return (
+        (results.features?.length || 0) === 0 &&
         results.canary.length === 0 &&
         results.schema.length === 0 &&
         (results.selectorAudit?.broken?.length || 0) === 0 &&
@@ -290,6 +291,10 @@ export function checkResultLines(results) {
     if (!results) return ['Checks: not run'];
     const lines = [];
     lines.push(`Checks: ${allClear(results) ? 'all clear' : 'problems found'}`);
+    if (results.features?.length) {
+        lines.push(`Features that did not start (${results.features.length}):`);
+        for (const failure of results.features) lines.push(`- ${failureLine(failure)}`);
+    }
     lines.push(`Selector canary (${results.canary.length}):`);
     for (const failure of results.canary) lines.push(`- ${failureLine(failure)}`);
     lines.push(`Schema canary (${results.schema.length}):`);
@@ -748,6 +753,8 @@ export function createDiagnosticsSection(options = {}) {
         verdict.className = 'toolasha-diagnostics-verdict';
         resultsEl.appendChild(verdict);
 
+        const featureBlock = failureBlock('Features that did not start', results.features);
+        if (featureBlock) resultsEl.appendChild(featureBlock);
         const canaryBlock = failureBlock('Selector canary', results.canary);
         if (canaryBlock) resultsEl.appendChild(canaryBlock);
         const schemaBlock = failureBlock('Schema canary', results.schema);
