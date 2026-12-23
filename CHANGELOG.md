@@ -43,6 +43,16 @@ With the game in another language, buttons that open a combat zone did nothing f
 - Sim Accuracy no longer re-reads the whole recording after every fight, a small stutter on long recordings.
 - The party's DPS waits for the first five seconds like each player's does, instead of flashing a wild number.
 
+### Labyrinth plans skip beacons that show nothing new
+
+With a set number of beacons, the plan could include one whose rooms the others already reveal. It now leaves that beacon out, so the plan may use fewer than you set.
+
+### Safer reports and clearer health checks
+
+- Copied diagnostics and health reports leave out tokens, link logins, character IDs and other players' profiles.
+- "Run checks" no longer says all clear while a feature has failed, and the health panel no longer says healthy when storage is full.
+- Task reward rates recover if your task history could not be read at first.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights
