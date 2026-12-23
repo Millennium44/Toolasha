@@ -9,6 +9,9 @@ const RANK_BADGE_ATTR = 'data-toolasha-rank-badge';
 
 const SORT_ICON_CLASS = 'mwi-col-sort-icon';
 
+/** The viewer's own row, which the game draws above a leaderboard's page */
+const PERSONAL_ROW_SEL = '[class*="LeaderboardPanel_personal"]';
+
 /**
  * Read the member name out of a table row's name cell. The cell can carry more than the
  * name (Toolasha's own leaderboard rank chip sits right after the name element), so the
@@ -69,7 +72,8 @@ export function sortIcon(direction) {
  * @param {Object} options
  * @param {string} options.sortId - Unique sort identifier
  * @param {Function} options.valueGetter - (trEl) => number|string
- * @param {boolean} [options.skipFirst=false] - Skip first body row (sticky row)
+ * @param {boolean} [options.skipFirst=false] - Keep a leaderboard's pinned own row on top. The game draws that row
+ *   only when it has one for the viewer, so the first row is left out only while it is that row.
  */
 export function makeColumnSortable(thEl, options) {
     const tableEl = thEl.closest('table');
@@ -95,7 +99,7 @@ export function makeColumnSortable(thEl, options) {
         const direction = tableEl.dataset.sortDirection;
 
         let rows = Array.from(tbodyEl.children);
-        if (options.skipFirst) {
+        if (options.skipFirst && rows[0]?.matches(PERSONAL_ROW_SEL)) {
             rows = rows.slice(1);
         }
 
@@ -141,7 +145,7 @@ export function makeColumnSortable(thEl, options) {
  * @param {number} [options.insertAfter] - Column index to insert after
  * @param {boolean} [options.makeSortable] - Whether to make column sortable
  * @param {string} [options.sortId] - Sort identifier
- * @param {boolean} [options.skipFirst] - Skip first row for sorting
+ * @param {boolean} [options.skipFirst] - Keep a leaderboard's pinned own row on top when sorting
  * @param {Array} [options.sortData] - Custom sort values (numbers) per row
  */
 export function addColumn(tableEl, cssPrefix, options) {
