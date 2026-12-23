@@ -11,6 +11,7 @@ import {
     foldTeam,
     REFLECT_ACTION,
     UNATTRIBUTED_ACTION,
+    seedMonsterAttacks,
 } from './damage-attribution.js';
 
 const monster = (cHP, dmgCounter = 0, critCounter = 0) => ({ cHP, dmgCounter, critCounter });
@@ -1531,5 +1532,98 @@ describe('a monster respawning into a slot', () => {
 
         expect(events).toHaveLength(1);
         expect(events[0].amount).toBe(60);
+    });
+});
+
+describe('health spent on an ability by its own caster', () => {
+    const INSANITY = '/abilities/insanity';
+    const abilityDetailMap = {
+        '/abilities/insanity': {
+            abilityEffects: [{ targetType: 'self', effectType: '/ability_effect_types/spend_hp', spendHpRatio: 0.3 }],
+        },
+    };
+    /** A battle opened against one monster of 1,000 health casting Insanity */
+    const opened = (monsterCasts = INSANITY) => {
+        const state = newAttributionState();
+        noteActions(state, { 0: { isPreparingAutoAttack: true, attackAttemptCounter: 1, damageSplatCounter: 0 } });
+        state.playersHP = { 0: 500 };
+        state.playersAtk = { 0: 1 };
+        state.playersDmg = { 0: 0 };
+        state.monstersHP = { 0: 1000 };
+        state.dmgCounter = { 0: 0 };
+        state.critCounter = { 0: 0 };
+        seedMonsterAttacks(state, 0, { attackAttemptCounter: 1, preparingAbilityHrid: monsterCasts });
+        return state;
+    };
+    const run = (state, mob, player) =>
+        attributeTick({ mMap: { 0: mob }, pMap: player ? { 0: player } : {} }, state, { abilityDetailMap });
+    const paid = { cHP: 700, atkCounter: 2, dmgCounter: 1, critCounter: 0, isAutoAtk: true };
+
+    test('is no event at all', () => {
+        const state = opened();
+        expect(run(state, paid)).toEqual([]);
+        expect(state.lastSelfPaid.monsters).toEqual({ 0: 300 });
+    });
+
+    test('a hit landing on the same tick keeps its own part', () => {
+        const events = run(opened(), { ...paid, cHP: 600, dmgCounter: 2 }, { cHP: 500, atkCounter: 2, dmgCounter: 0 });
+        expect(events).toHaveLength(1);
+        expect(events[0]).toMatchObject({ playerIndex: '0', amount: 100, isMiss: false });
+        expect(events[0].isDot).toBeFalsy();
+    });
+
+    test('a bleed landing on the same tick keeps its own part', () => {
+        const events = run(opened(), { ...paid, cHP: 650 }, { cHP: 500, atkCounter: 1, dmgCounter: 0 });
+        expect(events).toHaveLength(1);
+        expect(events[0]).toMatchObject({ amount: 50, isDot: true });
+    });
+
+    test('is taken off once per cast, of the health there was', () => {
+        const state = opened();
+        run(state, { ...paid, isAutoAtk: false, abilityHrid: INSANITY });
+        expect(run(state, { ...paid, cHP: 490, atkCounter: 3, dmgCounter: 2 })).toEqual([]);
+        // The next attack is an ordinary one: its health loss is a hit again
+        const [event] = run(
+            state,
+            { ...paid, cHP: 400, atkCounter: 4, dmgCounter: 3 },
+            { cHP: 500, atkCounter: 2, dmgCounter: 0 }
+        );
+        expect(event.amount).toBe(90);
+    });
+
+    test('another ability costs nothing, and so does Insanity while it is only being prepared', () => {
+        const hit = { ...paid, cHP: 700 };
+        const player = { cHP: 500, atkCounter: 2, dmgCounter: 0 };
+        expect(run(opened('/abilities/smack'), hit, player)[0].amount).toBe(300);
+        expect(run(opened(), { ...hit, atkCounter: 1 }, player)[0].amount).toBe(300);
+    });
+
+    test('a cast left over from the battle before charges nothing to the monster now in its slot', () => {
+        const state = opened();
+        state.monstersHP = {};
+        state.dmgCounter = {};
+        run(state, { ...paid, cHP: 900 });
+        const [event] = run(
+            state,
+            { ...paid, cHP: 800, atkCounter: 3, dmgCounter: 2 },
+            { cHP: 500, atkCounter: 2, dmgCounter: 0 }
+        );
+        expect(event.amount).toBe(100);
+    });
+
+    // Inferred from the monsters' casts: no recording has a player casting one
+    test('a player paying for their own cast was not struck, so no reflect answers', () => {
+        const state = opened(null);
+        state.selfPaid.players.casting = { 0: INSANITY };
+        const events = attributeTick(
+            {
+                mMap: { 0: { cHP: 950, atkCounter: 2, dmgCounter: 1, critCounter: 0 } },
+                pMap: { 0: { cHP: 350, atkCounter: 2, dmgCounter: 1 } },
+            },
+            state,
+            { abilityDetailMap, reflecting: () => '/abilities/spike_shell' }
+        );
+        expect(state.lastSelfPaid.players).toEqual({ 0: 150 });
+        expect(events.some((event) => event.isReflect)).toBe(false);
     });
 });

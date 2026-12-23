@@ -17,6 +17,8 @@ const hooks = vi.hoisted(() => ({ battle: null, newBattle: null, areaCallback: n
 // unsubscribe bookkeeping, so a test can prove a listener from a torn-down
 // `initialize()` either does or does not still fire.
 const settingListeners = vi.hoisted(() => ({}));
+const game = vi.hoisted(() => ({ data: {} }));
+vi.mock('../../core/data-manager.js', () => ({ default: { getInitClientData: () => game.data } }));
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: vi.fn(() => true),
@@ -415,5 +417,28 @@ describe('the tick handler leaves the drawing to the next frame', () => {
         combatText.cleanup();
         expect(frames.queue).toEqual([]);
         combatText.initialize();
+    });
+});
+
+describe('health a monster spends on its own ability', () => {
+    test('is not logged as a hit', () => {
+        game.data = {
+            abilityDetailMap: {
+                '/abilities/insanity': {
+                    abilityEffects: [
+                        { targetType: 'self', effectType: '/ability_effect_types/spend_hp', spendHpRatio: 0.3 },
+                    ],
+                },
+            },
+        };
+        const unit = { cHP: 1000, atkCounter: 1, dmgCounter: 0, critCounter: 0, abilityHrid: '/abilities/insanity' };
+        battle({ battleId: 'b1', mMap: { 0: unit }, pMap: {} });
+        battle({
+            battleId: 'b1',
+            mMap: { 0: { ...unit, cHP: 700, atkCounter: 2, dmgCounter: 1 } },
+            pMap: { 0: { cHP: 500, atkCounter: 1 } },
+        });
+        game.data = {};
+        expect(combatLog()).toEqual([]);
     });
 });

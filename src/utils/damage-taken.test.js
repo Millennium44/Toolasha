@@ -437,3 +437,33 @@ describe('naming a wave', () => {
         expect(waveKey([{}], () => null)).toBe('Unknown');
     });
 });
+
+describe('health a player spends on their own ability', () => {
+    // Inferred from monsters casting Insanity: no recording has a player casting one
+    const abilityDetailMap = {
+        '/abilities/insanity': {
+            abilityEffects: [{ targetType: 'self', effectType: '/ability_effect_types/spend_hp', spendHpRatio: 0.3 }],
+        },
+    };
+    const opened = () => {
+        const state = newTakenState();
+        seedTakenState(state, {
+            players: {
+                0: { currentHitpoints: 1000, attackAttemptCounter: 4, preparingAbilityHrid: '/abilities/insanity' },
+            },
+            monsters: { 0: { currentHitpoints: 500 } },
+        });
+        attributeIncoming({ pMap: { 0: { cHP: 1000, atkCounter: 4, dmgCounter: 0 } } }, state, abilityDetailMap);
+        return state;
+    };
+
+    test('is not a hit taken', () => {
+        const cast = { pMap: { 0: { cHP: 700, atkCounter: 5, dmgCounter: 1, isAutoAtk: true } } };
+        expect(attributeIncoming(cast, opened(), abilityDetailMap)).toEqual([]);
+    });
+
+    test('a hit on the same tick keeps its own part', () => {
+        const cast = { pMap: { 0: { cHP: 620, atkCounter: 5, dmgCounter: 2, isAutoAtk: true } } };
+        expect(attributeIncoming(cast, opened(), abilityDetailMap)).toMatchObject([{ damage: 80, isMiss: false }]);
+    });
+});

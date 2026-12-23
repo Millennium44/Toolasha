@@ -7,6 +7,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import insanityBleed from '../../utils/__fixtures__/combat-insanity-bleed.json';
+import insanityMagic from '../../utils/__fixtures__/combat-insanity-magic.json';
 import spikeShell from '../../utils/__fixtures__/combat-spike-shell-recast.json';
 import retribution from '../../utils/__fixtures__/combat-retribution-recast.json';
 import { DOT_ACTION } from '../../utils/damage-attribution.js';
@@ -64,5 +66,21 @@ describe('a reflect whose cast no buff map has stated yet', () => {
         expect(byAction[ability]).toBe(reflected);
         expect(byAction[DOT_ACTION]).toBeUndefined();
         expect(damage).toBe(total);
+    });
+});
+
+describe('health a monster spends on its own Insanity', () => {
+    // Raw health lost was 19,400 in both; Insanity took 473 and 2,910 of the first, 1,427 of the second
+    test('is nobody’s damage', () => {
+        const { damage, byAction } = replay(insanityMagic);
+        expect(byAction[DOT_ACTION]).toBeUndefined();
+        expect(damage).toBe(19_400 - 3383);
+        expect(tracker.damageBreakdown().team.damage).toBe(19_400 - 3383);
+    });
+
+    test('leaves a real bleed in the same battle alone', () => {
+        const { damage, byAction } = replay(insanityBleed);
+        expect(byAction[DOT_ACTION]).toBe(357);
+        expect(damage).toBe(19_400 - 1427);
     });
 });

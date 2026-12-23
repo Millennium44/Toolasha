@@ -530,7 +530,7 @@ export default {
                 // drawing the names; they are matched back on health.
                 if (!announced) recoverNames(data?.mMap);
 
-                const events = attributeIncoming(data, state);
+                const events = attributeIncoming(data, state, dataManager.getInitClientData?.()?.abilityDetailMap);
                 // A stall inside one fight (a throttled tab, a stalled socket): the damage that
                 // arrived in this frame happened over a stretch that cannot be timed. It is real
                 // damage, so the totals, tallies and wave stats keep it, with its deaths, revives

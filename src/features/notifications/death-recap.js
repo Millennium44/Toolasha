@@ -381,11 +381,12 @@ function onBattleUpdated(data, context) {
             return;
         }
         const player = data?.pMap?.[ownIndex];
+        const abilityDetailMap = dataManager.getInitClientData?.()?.abilityDetailMap;
         if (!player) {
             // `pMap` and `mMap` are deltas: a tick of an ally's swing leaves our seat out but still moves the
             // monsters' counters. Returning before the diff left their baseline behind that swing, so the next
             // tick that did hit us read the ally's attacker as a candidate too and named nobody
-            attributeIncoming(data, takenState);
+            attributeIncoming(data, takenState, abilityDetailMap);
             return;
         }
 
@@ -394,7 +395,7 @@ function onBattleUpdated(data, context) {
         fightInLabyrinth = fightInLabyrinth === true || isLabyrinthFightActive();
 
         const now = Date.now();
-        const events = attributeIncoming(carryOmitted(data, ownIndex), takenState).filter(
+        const events = attributeIncoming(carryOmitted(data, ownIndex), takenState, abilityDetailMap).filter(
             (e) => e.playerIndex === ownIndex
         );
 

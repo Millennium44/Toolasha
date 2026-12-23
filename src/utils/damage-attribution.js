@@ -134,6 +134,13 @@
  * slot's `mHP` is therefore a new instance: re-baseline the slot and count
  * nothing across the transition.
  *
+ * ## Health a unit spends on its own ability is nobody's damage
+ *
+ * Insanity costs its caster 30% of their current health, and the game shows the
+ * cost as a splat: health falls and `dmgCounter` rises by one, with nobody in the
+ * tick. Read as damage it was a bleed of the player's, 9,203 of the 81,235 damage
+ * of one recorded run. See {@link selfPaidHealth}.
+ *
  * The model is DPs' and the Floating Combat Text tool's, from MWI Combat Suite
  * by Frotty (MIT) — see `third-party/mwi-combat-suite/` and
  * `docs/THIRD-PARTY-LICENSES.md`. The un-countered-damage event class, the
@@ -164,7 +171,75 @@ export function newAttributionState() {
         // attacked is told apart from a damage-over-time tick
         monstersAtk: {},
         actions: {},
+        // What each side is casting, for the health an ability takes from its own caster
+        selfPaid: { monsters: newSelfPaidState(), players: newSelfPaidState() },
+        // What the last tick's casters spent, for a reader that counts health itself: slot → health
+        lastSelfPaid: { monsters: {}, players: {} },
     };
+}
+
+/**
+ * A fresh record of what one side is casting, for {@link selfPaidHealth}.
+ * @returns {{attacks: Object, casting: Object}} Slot → last attack counter, and → ability being prepared
+ */
+export function newSelfPaidState() {
+    return { attacks: {}, casting: {} };
+}
+
+/**
+ * The health an ability takes from whoever casts it.
+ *
+ * A share of the health they have, cut to a whole number: exact on all 13 Insanity
+ * casts recorded (188 → 132, 9,700 → 6,790).
+ *
+ * @param {string|null} ability - The ability cast
+ * @param {number} health - The caster's health before the cast
+ * @param {Object} [abilityDetailMap] - Game data
+ * @returns {number}
+ */
+function healthCost(ability, health, abilityDetailMap) {
+    const effects = ability ? abilityDetailMap?.[ability]?.abilityEffects : null;
+    if (!Array.isArray(effects)) return 0;
+    let left = health;
+    for (const effect of effects) {
+        const ratio = Number(effect?.spendHpRatio);
+        if (ratio > 0) left -= Math.floor(left * ratio);
+    }
+    return health - left;
+}
+
+/**
+ * What each unit in a message spent of its own health, and what it casts next.
+ *
+ * A cast lands when the caster's attack counter rises, and is the ability they were
+ * preparing going into the message. When a hit lands on the caster in the same tick
+ * the order is unknown and the cost is reckoned on the health before both.
+ *
+ * Call it once per message, `new_battle` included, before the health is moved on.
+ *
+ * @param {Object} state - From {@link newSelfPaidState}, mutated
+ * @param {Object} units - A tick's `mMap` or `pMap`, or `new_battle`'s units
+ * @param {Function} healthBefore - Slot → health before this message, undefined when unknown
+ * @param {Object} [abilityDetailMap] - Game data; without it nothing is known to cost health
+ * @returns {Object} Slot → health spent, only for slots that spent any
+ */
+export function selfPaidHealth(state, units, healthBefore, abilityDetailMap) {
+    const paid = {};
+    for (const [index, unit] of Object.entries(units || {})) {
+        const attacks = Number(unit?.atkCounter ?? unit?.attackAttemptCounter);
+        const landed = attacks > state.attacks[index];
+        if (landed) {
+            const cost = healthCost(state.casting[index], Number(healthBefore(index)), abilityDetailMap);
+            if (cost > 0) paid[index] = cost;
+        }
+        if (Number.isFinite(attacks)) state.attacks[index] = attacks;
+
+        const ability = unit?.abilityHrid || unit?.preparingAbilityHrid;
+        if (ability) state.casting[index] = ability;
+        // An entry naming neither says nothing, except that the cast that just landed is over
+        else if (landed || unit?.isAutoAtk || unit?.isPreparingAutoAttack) state.casting[index] = null;
+    }
+    return paid;
 }
 
 /**
@@ -186,6 +261,15 @@ export function seedMonsterAttacks(state, index, monster) {
     const baselines = (state.monstersAtk ||= {});
     if (Number.isFinite(attacks)) baselines[index] = attacks;
     else delete baselines[index];
+
+    // Nothing is spent by a statement; this only notes what the monster opens with
+    const { attacks: seen, casting } = (state.selfPaid ||= {
+        monsters: newSelfPaidState(),
+        players: newSelfPaidState(),
+    }).monsters;
+    delete seen[index];
+    delete casting[index];
+    selfPaidHealth({ attacks: seen, casting }, { [index]: monster }, () => undefined);
 }
 
 /**
@@ -243,6 +327,10 @@ export function noteActions(state, players) {
         if (stats && typeof stats === 'object') (state.counterStats ||= {})[index] = counterStatsOf(stats);
         const splats = Number(player?.damageSplatCounter);
         if (Number.isFinite(splats)) (state.playersDmg ||= {})[index] = splats;
+        // Only `new_battle` spells it out; the ticks are read by `attributeTick` itself
+        if (player?.attackAttemptCounter !== undefined && state.selfPaid) {
+            selfPaidHealth(state.selfPaid.players, { [index]: player }, () => undefined);
+        }
     }
 }
 
@@ -323,6 +411,8 @@ const PENDING_EPSILON = 1e-6;
  *   keyed by player index. When exactly one present player has one up and lost health this tick,
  *   they own a tick nothing above resolved, whatever the crowd size — thorns fire only when
  *   their wearer is struck, a causal link a crowd does not dilute. Omitted, nothing changes
+ * @param {Object} [options.paid] - Player index → health their own cast took this tick, which is
+ *   neither a hit nor being struck. `attributeTick` works it out
  * @param {boolean} [options.answered] - A monster attacked this tick and its damage counter rose:
  *   its attack was answered. `attributeTick` works it out; see the parry rung
  * @returns {{actors: string[], shared: boolean, hurt: Set<string>, swung: Set<string>,
@@ -338,6 +428,7 @@ function resolveActors(
         collisionThreshold = COLLISION_SPLIT_THRESHOLD,
         lastSwingFallback = soloFallback,
         reflecting,
+        paid = {},
         answered = false,
     } = {}
 ) {
@@ -383,7 +474,7 @@ function resolveActors(
 
         const hp = Number(player?.cHP ?? player?.currentHitpoints);
         if (Number.isFinite(hp)) {
-            if (health[index] !== undefined && hp < health[index]) hurt.add(index);
+            if (health[index] !== undefined && hp < health[index] - (paid[index] || 0)) hurt.add(index);
             health[index] = hp;
         }
 
@@ -391,7 +482,8 @@ function resolveActors(
         // miss, rings it; one they parried does not
         const splats = Number(player?.dmgCounter);
         if (Number.isFinite(splats)) {
-            if (struckBefore[index] !== undefined && splats > struckBefore[index]) struck.add(index);
+            const own = paid[index] ? 1 : 0;
+            if (struckBefore[index] !== undefined && splats - own > struckBefore[index]) struck.add(index);
             struckBefore[index] = splats;
         }
     }
@@ -752,13 +844,22 @@ function isCast(action) {
 export function attributeTick(tick, state, options) {
     const { mMap, pMap } = tick || {};
     // Read before the loop below moves the baselines on
+    const casting = (state.selfPaid ||= { monsters: newSelfPaidState(), players: newSelfPaidState() });
+    const paidBy = {
+        monsters: selfPaidHealth(casting.monsters, mMap, (index) => state.monstersHP[index], options?.abilityDetailMap),
+        players: selfPaidHealth(casting.players, pMap, (index) => state.playersHP?.[index], options?.abilityDetailMap),
+    };
+    state.lastSelfPaid = paidBy;
+    // A monster paying for its own ability attacked nobody
     const answered = Object.entries(mMap || {}).some(
         ([index, monster]) =>
+            !paidBy.monsters[index] &&
             Number(monster?.atkCounter) > state.monstersAtk?.[index] &&
             Number(monster?.dmgCounter) > state.dmgCounter[index]
     );
     const { actors, shared, hurt, struck, swung, swings, countersKnown, present } = resolveActors(pMap, state, {
         ...options,
+        paid: paidBy.players,
         answered,
     });
     const abilityDetailMap = options?.abilityDetailMap;
@@ -939,8 +1040,10 @@ export function attributeTick(tick, state, options) {
         const killEvent = beforeHealth > 0 && health <= 0 ? { monsterIndex: index, isKill: true, killerIndex } : null;
         if (killEvent) events.push(killEvent);
 
-        const change = beforeHealth - health;
-        const rises = beforeDamage !== undefined ? Math.max(0, damageCount - beforeDamage) : 0;
+        // What the monster spent on its own ability comes out of both, with the one splat it rings
+        const spent = paidBy.monsters[index] || 0;
+        const change = beforeHealth - health - spent;
+        const rises = beforeDamage !== undefined ? Math.max(0, damageCount - beforeDamage - (spent ? 1 : 0)) : 0;
 
         // Health falling with no counter rise at all — a payload without the
         // counter. Real damage, and no swing behind it
@@ -974,7 +1077,7 @@ export function attributeTick(tick, state, options) {
         const isTick =
             countersKnown &&
             attackKnown &&
-            (attacks === beforeAttacks || !couldCounter(state, struck, hurt, pMap, reflecting));
+            (attacks === beforeAttacks || spent > 0 || !couldCounter(state, struck, hurt, pMap, reflecting));
         // Echo repeats a cast as a second splat on the same tick, with one rise of the
         // caster's counter for both (40 of 614 casts in the capture combat-echo.json is cut from),
         // so a rise left over beside a cast by somebody with Echo is that cast's
