@@ -443,29 +443,31 @@ describe('health a monster spends on its own ability', () => {
     });
 });
 
-describe('an area ability cast after a fight opened on another ability', () => {
-    test('keeps its critical hits and its misses on every monster', () => {
-        const single = { abilityEffects: [{ targetType: 'enemy' }] };
-        const area = { abilityEffects: [{ targetType: 'allEnemies' }] };
-        game.data = { abilityDetailMap: { '/abilities/poke': single, '/abilities/sweep': area } };
-        const monster = (cHP, dmgCounter, critCounter) => ({ cHP, mHP: 1000, dmgCounter, critCounter });
-        const player = (abilityHrid, atkCounter) => ({
-            0: { cHP: 500, cMP: 100, abilityHrid, atkCounter },
-            1: { cHP: 500, cMP: 100, abilityHrid: '/abilities/poke', atkCounter: 1 },
-        });
-        // Two in the party: a lone player is credited with everything whatever they are casting
-        hooks.newBattle({
-            players: { 0: { preparingAbilityHrid: '/abilities/poke' }, 1: { preparingAbilityHrid: '/abilities/poke' } },
+describe('an area ability cast after a fight opened on another action', () => {
+    // A solo run on the test server, cut down: the fight opens on an auto-attack, and Crippling Slash, prepared
+    // later, strikes all three monsters. Monster 1's splat is the crit
+    const monster = (cHP, atkCounter, dmgCounter, critCounter) => ({ cHP, atkCounter, dmgCounter, critCounter });
+
+    test.each([
+        ['every one of them hit', 5974, { amount: 876, isMiss: false }],
+        // Not in the recording: the third monster's health left where it was, which is how a miss arrives
+        ['one of them missed', 6850, { amount: 0, isMiss: true }],
+    ])('keeps its critical hit and its other targets, with %s', (_case, thirdHealth, third) => {
+        game.data = {
+            abilityDetailMap: {
+                '/abilities/crippling_slash': { abilityEffects: [{ targetType: 'allEnemies', pierceChance: 0 }] },
+            },
+        };
+        hooks.newBattle({ players: [{ preparingAbilityHrid: '', isPreparingAutoAttack: true }] });
+        battle({
+            battleId: 2,
+            pMap: { 0: { cHP: 2873, cMP: 2348, atkCounter: 21, abilityHrid: '/abilities/crippling_slash' } },
+            mMap: { 0: monster(1630, 2, 4, 0), 1: monster(6850, 2, 0, 0), 2: monster(6850, 2, 0, 0) },
         });
         battle({
-            battleId: 'b1',
-            mMap: { 0: monster(1000, 0, 0), 1: monster(1000, 0, 0), 2: monster(1000, 0, 0) },
-            pMap: player('/abilities/sweep', 1),
-        });
-        battle({
-            battleId: 'b1',
-            mMap: { 0: monster(900, 1, 1), 1: monster(850, 1, 1), 2: monster(1000, 1, 0) },
-            pMap: player('/abilities/sweep', 2),
+            battleId: 2,
+            pMap: { 0: { cHP: 2873, cMP: 2293, atkCounter: 22, isAutoAtk: true } },
+            mMap: { 0: monster(0, 2, 5, 0), 1: monster(4027, 2, 1, 1), 2: monster(thirdHealth, 2, 1, 0) },
         });
         game.data = {};
 
@@ -474,9 +476,9 @@ describe('an area ability cast after a fight opened on another ability', () => {
             .map(({ id, amount, isCrit, isMiss }) => ({ id: Number(id), amount, isCrit, isMiss }))
             .sort((a, b) => a.id - b.id);
         expect(hits).toEqual([
-            { id: 0, amount: 100, isCrit: true, isMiss: false },
-            { id: 1, amount: 150, isCrit: true, isMiss: false },
-            { id: 2, amount: 0, isCrit: false, isMiss: true },
+            { id: 0, amount: 1630, isCrit: false, isMiss: false },
+            { id: 1, amount: 2823, isCrit: true, isMiss: false },
+            { id: 2, isCrit: false, ...third },
         ]);
     });
 });
