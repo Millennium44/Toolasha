@@ -95,10 +95,13 @@ class CollectableListingsSort {
     }
 
     /**
+     * The game draws a button in the row's claims cell only while there is something to collect. Its text
+     * follows the game's language, so the cell is asked first.
      * @param {HTMLElement} row
      * @returns {boolean}
      */
     _isRowCollectable(row) {
+        if (row.querySelector('[class*="MarketplacePanel_claimsContainer"] button')) return true;
         return Array.from(row.querySelectorAll('button')).some((btn) => btn.textContent.trim() === 'Collect');
     }
 
