@@ -306,6 +306,27 @@ describe('CombatUnit.updateCombatDetails max HP/MP buffs', () => {
         expect(unit.combatDetails.maxHitpoints).toBe(2397);
     });
 
+    test('half a point of max HP or MP rounds up, as at the start of a recorded labyrinth fight', () => {
+        // The fight's opening message: 150 in every level, 322.5 HP and MP from gear, 1923/1923 on both bars
+        const opening = { level: 150, gear: 322.5, maxHitpoints: 1923, maxManapoints: 1923 };
+        const unit = new CombatUnit();
+        unit.staminaLevel = opening.level;
+        unit.intelligenceLevel = opening.level;
+        unit.combatDetails.combatStats.maxHitpoints = opening.gear;
+        unit.combatDetails.combatStats.maxManapoints = opening.gear;
+        unit.updateCombatDetails();
+        expect(unit.combatDetails.maxHitpoints).toBe(opening.maxHitpoints);
+        expect(unit.combatDetails.maxManapoints).toBe(opening.maxManapoints);
+    });
+
+    test('less than half a point of max HP still rounds down', () => {
+        const unit = new CombatUnit();
+        unit.staminaLevel = 150;
+        unit.combatDetails.combatStats.maxHitpoints = 322.4;
+        unit.updateCombatDetails();
+        expect(unit.combatDetails.maxHitpoints).toBe(1922);
+    });
+
     test('repeated updateCombatDetails does not re-accumulate the buff', () => {
         const unit = new CombatUnit();
         unit.staminaLevel = 165;
