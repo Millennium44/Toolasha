@@ -73,6 +73,7 @@ The explanations above the list are now behind a small ⓘ, so the items fit in 
 
 - Toolasha looks up the browser's built-in functions once instead of on every use, which shortens the freeze while the game loads.
 - With custom inventory tabs open, a loot drop redraws only the items and totals that changed.
+- Chat history is much quicker to read at load and to save while you play.
 
 ### Settings files no longer carry your GitHub token
 

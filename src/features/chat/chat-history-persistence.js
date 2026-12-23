@@ -1002,13 +1002,14 @@ function factsMatch(wire, markup) {
  * means the two cannot be told apart.
  * @param {Array<string>} list
  * @param {string} line - Markup or a data line
+ * @param {LineIndex|null} [index] - Narrows which lines are looked at; the answer is the same without one
  * @returns {number} Index into `list`, or -1
  */
-function counterpartIndex(list, line) {
+function counterpartIndex(list, line, index = null) {
     const wire = isWireLine(line);
     const id = extractStoredMessageId(line);
     if (id) {
-        for (let i = 0; i < list.length; i += 1) {
+        for (const i of index ? index.withId(id) : list.keys()) {
             if (isWireLine(list[i]) === wire) continue;
             if (extractStoredMessageId(list[i]) === id) return i;
         }
@@ -1019,7 +1020,7 @@ function counterpartIndex(list, line) {
     const lineFacts = wire ? null : markupFacts(line);
     if (wire ? !wireFacts : !lineFacts) return -1;
     let found = -1;
-    for (let i = 0; i < list.length; i += 1) {
+    for (const i of index ? index.saying(wire ? wireFacts.body : lineFacts.body, !wire) : list.keys()) {
         const other = list[i];
         if (isWireLine(other) === wire) continue;
         const matched = wire
@@ -1030,6 +1031,89 @@ function counterpartIndex(list, line) {
         found = i;
     }
     return found;
+}
+
+/**
+ * Where in one list a message's other copies can be, so merging many lines into it does not read every line once
+ * per line: a load folds each stored tab line by line, and so does every write.
+ *
+ * It only narrows the search. An entry says a line at that place once matched; {@link mergeMessageInto} and
+ * {@link counterpartIndex} still test the line there now, so a line replaced since is never mistaken. A line that
+ * changes is noted again, and lines removed from the middle rebuild the index.
+ */
+class LineIndex {
+    /** @param {Array<string>} list - The list every lookup is about; the merge using this index is its only writer */
+    constructor(list) {
+        this.list = list;
+        this.rebuild();
+    }
+
+    rebuild() {
+        /** @type {Map<string, Set<number>>} */
+        this.identities = new Map();
+        /** @type {Map<string, Set<number>>} */
+        this.ids = new Map();
+        // What lines say is only read once a line has to be matched by it: that parses markup
+        this.wires = { waiting: [], bodies: new Map() };
+        this.markups = { waiting: [], bodies: new Map() };
+        for (let i = 0; i < this.list.length; i += 1) this.note(i);
+    }
+
+    /**
+     * Take in the line now at a place.
+     * @param {number} i
+     */
+    note(i) {
+        const line = this.list[i];
+        const add = (map, key) => {
+            if (!key) return;
+            const places = map.get(key);
+            if (places) places.add(i);
+            else map.set(key, new Set([i]));
+        };
+        const id = extractStoredMessageId(line);
+        add(this.identities, messageIdentity(line));
+        add(this.ids, id);
+        if (isWireLine(line)) this.wires.waiting.push(i);
+        else if (!id) this.markups.waiting.push(i);
+    }
+
+    /**
+     * Places a line with this identity may be, last first.
+     * @param {string} identity
+     * @returns {Array<number>}
+     */
+    withIdentity(identity) {
+        return [...(this.identities.get(identity) || [])].sort((a, b) => b - a);
+    }
+
+    /**
+     * Places a line with this message id may be, first first.
+     * @param {string} id
+     * @returns {Array<number>}
+     */
+    withId(id) {
+        return [...(this.ids.get(id) || [])].sort((a, b) => a - b);
+    }
+
+    /**
+     * Places a line of one form with this body may be. {@link factsMatch} never pairs two lines whose bodies differ.
+     * @param {string} body
+     * @param {boolean} wire - Data lines, or rendered lines with no id
+     * @returns {Iterable<number>}
+     */
+    saying(body, wire) {
+        const side = wire ? this.wires : this.markups;
+        for (const i of side.waiting) {
+            const facts = wire ? wireLineFacts(this.list[i]) : markupFacts(this.list[i]);
+            if (!facts) continue;
+            const places = side.bodies.get(facts.body);
+            if (places) places.add(i);
+            else side.bodies.set(facts.body, new Set([i]));
+        }
+        side.waiting = [];
+        return side.bodies.get(body) || [];
+    }
 }
 
 /**
@@ -1356,13 +1440,27 @@ function capTab(list, limit) {
  *
  * @param {Array<string>} list - Mutated
  * @param {string} html - As produced by {@link serializeMessage}
+ * @param {LineIndex|null} [index] - The list's index, for merging many lines; see {@link mergeMessages}
  * @returns {'same'|'updated'|'appended'} What happened to the list
  */
-function mergeMessage(list, html) {
-    const outcome = mergeMessageInto(list, html);
+export function mergeMessage(list, html, index = null) {
+    const outcome = mergeMessageInto(list, html, index);
     // An append or a replacement can break the order {@link orderedLists} vouches for; only a deletion cannot.
     if (outcome !== 'same') orderedLists.delete(list);
     return outcome;
+}
+
+/**
+ * Put several messages into a tab's list, in turn: what {@link mergeMessage} does for each, without reading the
+ * whole list for every one of them.
+ * @param {Array<string>} list - Mutated
+ * @param {Array<string>} lines
+ * @returns {Array<string>} `list`
+ */
+export function mergeMessages(list, lines) {
+    const index = lines.length > 1 ? new LineIndex(list) : null;
+    for (const html of lines) mergeMessage(list, html, index);
+    return list;
 }
 
 /**
@@ -1407,10 +1505,18 @@ function orderAfterAppend(list, priorLength, wasOrdered) {
     return ordered;
 }
 
-function mergeMessageInto(list, html) {
+/**
+ * @param {number} length
+ * @yields {number} Every place in a list of this length, last first
+ */
+function* lastToFirst(length) {
+    for (let i = length - 1; i >= 0; i -= 1) yield i;
+}
+
+function mergeMessageInto(list, html, index) {
     const identity = messageIdentity(html);
     if (identity) {
-        for (let i = list.length - 1; i >= 0; i -= 1) {
+        for (const i of index ? index.withIdentity(identity) : lastToFirst(list.length)) {
             if (messageIdentity(list[i]) !== identity) continue;
             if (list[i] === html) return 'same';
             if (isWireLine(html)) {
@@ -1418,44 +1524,56 @@ function mergeMessageInto(list, html) {
                 const filled = withWireLookFrom(list[i], html);
                 if (filled === list[i]) return 'same';
                 list[i] = filled;
+                index?.note(i);
                 return 'updated';
             }
             if (extractStoredMessageId(list[i]) && !extractStoredMessageId(html)) return 'same';
             list[i] = html;
-            dropWireTwins(list, i);
+            index?.note(i);
+            dropWireTwins(list, i, index);
             return 'updated';
         }
     }
     // The other form of the same message: a rendered line takes a data line's place, keeping its id;
     // a data line already shown as markup is not added, and gives the markup its id.
-    const at = counterpartIndex(list, html);
+    const at = counterpartIndex(list, html, index);
     if (at >= 0) {
         const held = list[at];
         if (isWireLine(html)) {
             const named = withMessageId(held, extractStoredMessageId(html));
             if (named === held) return 'same';
             list[at] = named;
+            index?.note(at);
             return 'updated';
         }
         list[at] = withMessageId(html, extractStoredMessageId(held));
-        dropWireTwins(list, at);
+        index?.note(at);
+        dropWireTwins(list, at, index);
         return 'updated';
     }
     list.push(html);
+    index?.note(list.length - 1);
     return 'appended';
 }
 
 /**
- * Take out any data line for the message the markup at `index` now shows.
+ * Take out any data line for the message the markup at `at` now shows.
  * @param {Array<string>} list - Mutated
- * @param {number} index - A rendered line
+ * @param {number} at - A rendered line
+ * @param {LineIndex|null} index
  */
-function dropWireTwins(list, index) {
-    const id = extractStoredMessageId(list[index]);
-    if (!id || isWireLine(list[index])) return;
+function dropWireTwins(list, at, index) {
+    const id = extractStoredMessageId(list[at]);
+    if (!id || isWireLine(list[at])) return;
+    const twin = (i) => i !== at && isWireLine(list[i]) && extractStoredMessageId(list[i]) === id;
+    if (index && !index.withId(id).some(twin)) return;
+    let dropped = false;
     for (let i = list.length - 1; i >= 0; i -= 1) {
-        if (i !== index && isWireLine(list[i]) && extractStoredMessageId(list[i]) === id) list.splice(i, 1);
+        if (!twin(i)) continue;
+        list.splice(i, 1);
+        dropped = true;
     }
+    if (dropped) index?.rebuild();
 }
 
 /**
@@ -1594,9 +1712,7 @@ function settleForms(list) {
     if (!folded.some((html) => !isWireLine(html) && !extractStoredMessageId(html))) return folded;
     // In list order, so whichever form comes first keeps the place: a later rendered line takes its data
     // line's place, a later data line folds into the markup before it.
-    const unique = [];
-    for (const html of folded) mergeMessage(unique, html);
-    return unique;
+    return mergeMessages([], folded);
 }
 
 /**
@@ -2229,10 +2345,8 @@ function tabsFromRecord(record, perTab, live, maxTotal = MAX_TOTAL_CHARS) {
     // rendering twice and stop holding the cap against older history.
     for (const [key, list] of Object.entries(tabs)) {
         if (!Array.isArray(list)) continue;
-        const unique = [];
-        for (const html of joinForms(list, wire[key])) {
-            if (typeof html === 'string') mergeMessage(unique, html);
-        }
+        const lines = joinForms(list, wire[key]).filter((html) => typeof html === 'string');
+        const unique = mergeMessages([], lines);
         // Those copies, and merges before this build ordered by stamp, also left lines out of send order; read
         // back in order here, a record heals on its next write.
         tabs[key] = orderByStamp(unique);
@@ -2687,7 +2801,7 @@ class ChatHistoryPersistence {
             if (!list.length) continue;
             if (!this.tabs) this.tabs = {};
             if (!this.tabs[tabKey]) this.tabs[tabKey] = [];
-            for (const line of list) mergeMessage(this.tabs[tabKey], line);
+            mergeMessages(this.tabs[tabKey], list);
             this.tabs[tabKey] = orderByStamp(this.tabs[tabKey]);
             this.dirtyTabs.add(tabKey);
             released = true;
@@ -2754,7 +2868,7 @@ class ChatHistoryPersistence {
             if (!list.length) continue;
             if (!this.tabs) this.tabs = {};
             if (!this.tabs[tabKey]) this.tabs[tabKey] = [];
-            for (const html of list) mergeMessage(this.tabs[tabKey], html);
+            mergeMessages(this.tabs[tabKey], list);
             this.dirtyTabs.add(tabKey);
             released = true;
         }
@@ -3054,7 +3168,7 @@ class ChatHistoryPersistence {
                     // recorded live during the read may already be on disk from
                     // the last session, which also recorded it live.
                     if (!this.tabs[key]) this.tabs[key] = [];
-                    for (const html of list) mergeMessage(this.tabs[key], html);
+                    mergeMessages(this.tabs[key], list);
                     // A backlog recorded from the socket during the read holds lines older than ones on disk
                     // (a tab nobody was looking at); appended, they would sit after newer history.
                     this.tabs[key] = orderByStamp(this.tabs[key]);
@@ -3248,8 +3362,9 @@ class ChatHistoryPersistence {
         let appendedOnly = true;
         const priorLength = list.length;
         const wasOrdered = orderedLists.get(list) === new Date().getFullYear();
+        const index = lines.length > 1 ? new LineIndex(list) : null;
         for (const line of lines) {
-            const outcome = mergeMessage(list, line);
+            const outcome = mergeMessage(list, line, index);
             if (outcome !== 'same') taken += 1;
             if (outcome === 'updated') appendedOnly = false;
         }
@@ -3956,7 +4071,7 @@ class ChatHistoryPersistence {
         const tabs = tabsFromRecord(read.record, perTab, live);
         for (const [tabKey, list] of pending) {
             if (!tabs[tabKey]) tabs[tabKey] = [];
-            for (const html of list) mergeMessage(tabs[tabKey], html);
+            mergeMessages(tabs[tabKey], list);
             if (!tabs[tabKey].length) delete tabs[tabKey];
         }
         applyCaps(tabs, perTab, live);
