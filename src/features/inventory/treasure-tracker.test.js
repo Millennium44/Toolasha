@@ -1298,6 +1298,24 @@ describe('the ledger survives a read that cannot be made', async () => {
             expect(treasureTracker.tally[CHEST].opened).toBe(29);
         });
 
+        test('a replacing import confirmed while the add is reading is what the add counts onto', async () => {
+            hold(4);
+            store({ [CHEST]: { opened: 9, loot: {} } });
+            let release;
+            storageMock.delays.set(KEY, new Promise((resolve) => (release = resolve)));
+            await fromFile(ten);
+            choice.answer('append');
+            await fromFile({ [CHEST]: { opened: 2, loot: {} } });
+            choice.answer('replace');
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            storageMock.delays.clear();
+            release();
+            await settle();
+            await settle();
+            expect(treasureTracker.tally[CHEST].opened).toBe(12);
+            expect(stored()[CHEST].opened).toBe(12);
+        });
+
         test('a ledger that cannot be read refuses the import and says so', async () => {
             hold(4);
             store({ [CHEST]: { opened: 9, loot: {} } });
