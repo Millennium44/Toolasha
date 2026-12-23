@@ -1,7 +1,7 @@
 {
     "format": "toolasha-combat-recording",
     "version": 1,
-    "note": "Trimmed from the 2026-12-05 Echo capture (test server, solo, Echo 0.168 and Overkill 0.42). The capture kept no ability names: a cast is known by isAuto being unset and is written /abilities/unrecorded.",
+    "note": "150 ticks rebuilt from the compact 2026-12-05 Echo capture (test server, solo). Health, mana and the tick counters are measured. Filled in: the monsters' opening attack counters (1), Echo and Overkill on the player's stats (from the capture's own notes), and /abilities/unrecorded for every cast, since no ability name was kept.",
     "ticks": [
         {
             "at": 0,

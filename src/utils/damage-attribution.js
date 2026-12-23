@@ -471,9 +471,10 @@ function resolveActors(
         if (reflectors.length === 1) return one(reflectors[0]);
     }
 
-    // A party member's parry covers the others, and its tick carries both the
-    // attack's target and the parrier, neither swinging nor struck. The one of
-    // them who can parry made the counter-attack (`new_battle` states who can).
+    // A party member's parry covers the others. On four ticks of the five-player
+    // run an answered attack came with two players present, neither swinging nor
+    // struck; one is the parrier, the other taken to be who was attacked. The one
+    // of them who can parry made the counter-attack (`new_battle` states who can).
     if (answered && !swung.length && !struck.size && !hurt.size && indices.length <= collisionThreshold) {
         const parriers = indices.filter((index) => state.counterStats?.[index]?.parry);
         if (parriers.length === 1) return one(parriers[0]);
