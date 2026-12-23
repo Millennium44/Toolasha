@@ -47,6 +47,41 @@ export const MAX_WIPE_EVENTS = 20;
 /** Experience splits per result, kept off the result itself because that is posted back to the page */
 const experienceShares = new WeakMap();
 
+/**
+ * How a player's experience splits over the skills, from its weapon and charm: 30% to the weapon's own skill, 70% to
+ * the charm's when the fighting style trains it, otherwise evenly over what the style trains.
+ * @param {Object} stats - The player's combatStats
+ * @returns {Array<{type: string, bonusKey: string, rate: number}>} Skills with a share, in skill order
+ */
+export function combatExperienceShares({ primaryTraining, focusTraining, combatStyleHrid }) {
+    const experienceGainedRate = {
+        stamina: 0,
+        intelligence: 0,
+        attack: 0,
+        melee: 0,
+        defense: 0,
+        ranged: 0,
+        magic: 0,
+    };
+
+    experienceGainedRate[primaryTraining.split('/')[2]] = 0.3;
+
+    const skillExpMap = getGameData().combatStyleDetailMap[combatStyleHrid].skillExpMap;
+    const skillExpMapLength = Object.keys(skillExpMap).length;
+
+    if (focusTraining && skillExpMap[focusTraining]) {
+        experienceGainedRate[focusTraining.split('/')[2]] += 0.7;
+    } else {
+        Object.keys(skillExpMap).forEach((skillHrid) => {
+            experienceGainedRate[skillHrid.split('/')[2]] += 0.7 / skillExpMapLength;
+        });
+    }
+
+    return Object.entries(experienceGainedRate)
+        .filter(([, rate]) => !(rate <= 0))
+        .map(([type, rate]) => ({ type, bonusKey: type + 'Experience', rate }));
+}
+
 class SimResult {
     constructor(zone, numberOfPlayers) {
         this.deaths = {};
@@ -350,43 +385,17 @@ class SimResult {
     }
 
     /**
-     * How a player's experience splits over the skills, from its weapon and charm. The gear does not change during a
-     * run, so each split is worked out once.
+     * This run's experience split for a build. The gear does not change during a run, so each split is worked out once.
      * @param {Object} stats - The player's combatStats
      * @returns {Array<{type: string, bonusKey: string, rate: number}>} Skills with a share, in skill order
      * @private
      */
-    _experienceShares({ primaryTraining, focusTraining, combatStyleHrid }) {
-        const key = `${primaryTraining}|${focusTraining}|${combatStyleHrid}`;
+    _experienceShares(stats) {
+        const key = `${stats.primaryTraining}|${stats.focusTraining}|${stats.combatStyleHrid}`;
         const known = experienceShares.get(this)?.get(key);
         if (known) return known;
 
-        const experienceGainedRate = {
-            stamina: 0,
-            intelligence: 0,
-            attack: 0,
-            melee: 0,
-            defense: 0,
-            ranged: 0,
-            magic: 0,
-        };
-
-        experienceGainedRate[primaryTraining.split('/')[2]] = 0.3;
-
-        const skillExpMap = getGameData().combatStyleDetailMap[combatStyleHrid].skillExpMap;
-        const skillExpMapLength = Object.keys(skillExpMap).length;
-
-        if (focusTraining && skillExpMap[focusTraining]) {
-            experienceGainedRate[focusTraining.split('/')[2]] += 0.7;
-        } else {
-            Object.keys(skillExpMap).forEach((skillHrid) => {
-                experienceGainedRate[skillHrid.split('/')[2]] += 0.7 / skillExpMapLength;
-            });
-        }
-
-        const shares = Object.entries(experienceGainedRate)
-            .filter(([, rate]) => !(rate <= 0))
-            .map(([type, rate]) => ({ type, bonusKey: type + 'Experience', rate }));
+        const shares = combatExperienceShares(stats);
         if (!experienceShares.has(this)) experienceShares.set(this, new Map());
         experienceShares.get(this).set(key, shares);
         return shares;

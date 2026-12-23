@@ -4190,7 +4190,14 @@ class LabSimUI {
                 if (levelInput && maxResult.cleared) levelInput.value = maxResult.maxLevel;
                 this._refreshLevelSourceReadout();
 
-                this._displayFindMaxResults(maxResult, monsterHrid, simStartTime, crates, communityBuffs?.comExp);
+                this._displayFindMaxResults(
+                    maxResult,
+                    monsterHrid,
+                    simStartTime,
+                    crates,
+                    communityBuffs?.comExp,
+                    selfDTO
+                );
             } else {
                 const simResult = await runLabyrinthSimulation(
                     {
@@ -4414,7 +4421,14 @@ class LabSimUI {
      * since skip is a level offset.
      * @private
      */
-    _displayFindMaxResults(maxResult, monsterHrid, simStartTime, crates = null, communityLevel = null) {
+    _displayFindMaxResults(
+        maxResult,
+        monsterHrid,
+        simStartTime,
+        crates = null,
+        communityLevel = null,
+        playerDTO = null
+    ) {
         const container = this.panel?.querySelector('#mwi-labsim-results');
         if (!container) return;
 
@@ -4444,9 +4458,10 @@ class LabSimUI {
                 maxResult.maxLevel,
                 maxResult.avgFightSeconds,
                 maxResult.winRate,
-                // The crates and community level the search simmed with, not the live ones
+                // The crates, community level and build the search simmed with, not the live ones
                 crates,
-                communityLevel
+                communityLevel,
+                playerDTO
             );
             // Skip is a level offset, so it only exists once there is a level
             // to offset from. It is signed: the game accepts -999..999, and a

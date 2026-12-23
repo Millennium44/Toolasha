@@ -26,6 +26,7 @@ import {
     compareIncoming,
 } from './labyrinth-uptime-harness.js';
 import { wilsonInterval, decidedAgainst } from '../combat-sim/engine/wilson.js';
+import { buildRoomExperience, roomXpMultiplier } from '../combat-sim/room-experience.js';
 import loadoutSnapshot from './loadout-snapshot.js';
 import { COMBAT_SKILLS } from '../../utils/combat-level.js';
 import { abilitiesPart } from './labyrinth-fingerprint.js';
@@ -58,6 +59,12 @@ import {
  * monster comes from the labyrinth block, not from the zone's spawn table.
  */
 const TRIAL_PROBE_ZONE = '/actions/combat/fly';
+
+/**
+ * How long a loadout's own experience bonuses are reused, in ms. Every tile of a map redraw asks for them, and each
+ * reading builds the whole player; a gear, guild or Moo Pass change shows within this long.
+ */
+const BUILD_EXPERIENCE_MS = 5000;
 
 /**
  * What a tile says when the build it was simmed under is not the build now.
@@ -1084,12 +1091,60 @@ export const simCacheMethods = {
      * @param {string[]|null} [crateHrids] - The crates the sim ran with; null reads the equipped ones
      * @param {number|null} [communityLevel] - The Experience community buff level the sim ran with;
      *   null reads the live level
+     * @param {Object|null} [playerDTO] - The build the sim ran with; without it the build's own bonuses are left out
      * @returns {number} Experience per hour, 0 when the room never clears
      */
-    estimateCombatXpPerHour(roomLevel, avgFightSeconds, clearChance, crateHrids = null, communityLevel = null) {
+    estimateCombatXpPerHour(
+        roomLevel,
+        avgFightSeconds,
+        clearChance,
+        crateHrids = null,
+        communityLevel = null,
+        playerDTO = null
+    ) {
         if (!(roomLevel > 0) || !(clearChance > 0) || !(avgFightSeconds > 0)) return 0;
-        const xpPerRoom = roomLevel * 50 * (1 + this.getCombatExperienceBonus(crateHrids, communityLevel));
+        const xpPerRoom = roomLevel * 50 * this.combatRoomXpMultiplier(playerDTO, crateHrids, communityLevel);
         return roomXpPerHour(xpPerRoom, avgFightSeconds / clearChance, clearChance);
+    },
+
+    /**
+     * What a combat room's `level x 50` award is multiplied by for one build: the run's bonuses (labyrinth upgrade,
+     * crates, community buff) and the build's own wisdom together, times the build's skill experience.
+     * @param {Object|null} playerDTO - The build that fights; null leaves its own bonuses out
+     * @param {string[]|null} [crateHrids] - As `getCombatExperienceBonus` takes them
+     * @param {number|null} [communityLevel] - As `getCombatExperienceBonus` takes it
+     * @returns {number} Multiplier, 1 when nothing applies
+     */
+    combatRoomXpMultiplier(playerDTO, crateHrids = null, communityLevel = null) {
+        const build = buildRoomExperience(playerDTO, playerDTO ? buildGameDataPayload() : null);
+        return roomXpMultiplier(this.getCombatExperienceBonus(crateHrids, communityLevel), build);
+    },
+
+    /**
+     * The experience bonuses of the loadout a monster's rooms are fought in, as they stand now.
+     * @param {string} monsterHrid - Monster in the room
+     * @returns {{wisdom: number, skillMultiplier: number}|null} Null while that loadout's build cannot be read
+     * @private
+     */
+    _liveBuildExperience(monsterHrid) {
+        const loadoutId = this.getLabyrinthLoadoutId?.(monsterHrid);
+        const key = `${dataManager.getCurrentCharacterId?.() ?? ''}|${loadoutId}`;
+        const now = Date.now();
+        if (!this._buildExperience) this._buildExperience = new Map();
+        const known = this._buildExperience.get(key);
+        if (known && now >= known.at && now - known.at < BUILD_EXPERIENCE_MS) return known.build;
+        try {
+            const dto = this.buildLabyrinthPlayerDTO?.(loadoutId);
+            const gameData = dto ? buildGameDataPayload() : null;
+            if (!gameData) return null;
+            const build = buildRoomExperience(dto, gameData);
+            this._buildExperience.set(key, { at: now, build });
+            return build;
+        } catch (error) {
+            // Called while tiles draw: half-loaded character data (mid-switch) must not stop the redraw
+            console.error('[LabyrinthClearRate] Reading the build for a room failed:', error);
+            return null;
+        }
     },
 
     /**
@@ -1119,19 +1174,22 @@ export const simCacheMethods = {
      * bonus in force now.
      *
      * The win rate and fight time are the sim's and belong to the key; the
-     * experience a clear pays is not: it is `roomLevel x 50 x (1 + bonus)`,
-     * and the bonus (the labyrinth experience upgrade, the Experience community
-     * buff) is in neither the key nor the build fingerprint. Without this a
+     * experience a clear pays is not: it is `roomLevel x 50` times
+     * `combatRoomXpMultiplier`, and part of that (the labyrinth experience
+     * upgrade, the Experience community buff, the guild's buffs, the Moo Pass)
+     * is in neither the key nor the build fingerprint. Without this a
      * result cached before a purchase or a community buff change kept quoting
      * the old EXP / Room and EXP / Hour until an unrelated wipe. Re-simming a
      * room for a ratio would cost minutes, so the two fields are recomputed on
-     * read. The same object comes back when nothing moved.
+     * read. A build that cannot be read yet counts as the one the sim ran with.
+     * The same object comes back when nothing moved.
      * @param {Object|null|undefined} result - From combatCache
      * @returns {Object|null|undefined} The result, or a copy with fresh XP
      */
     _withLiveExperience(result) {
         if (!result || !(result.roomLevel > 0) || !Number.isFinite(result.xpPerRoom)) return result;
-        const xpPerRoom = result.roomLevel * 50 * (1 + this.getCombatExperienceBonus());
+        const build = this._liveBuildExperience(result.monsterHrid) ?? result.buildExperience;
+        const xpPerRoom = result.roomLevel * 50 * roomXpMultiplier(this.getCombatExperienceBonus(), build);
         const xpPerHour = roomXpPerHour(xpPerRoom, result.expectedSeconds, result.winRate);
         if (xpPerRoom === result.xpPerRoom && xpPerHour === result.xpPerHour) return result;
         return { ...result, xpPerRoom, xpPerHour };
@@ -1562,7 +1620,8 @@ export const simCacheMethods = {
             // version totalled the experience the simulated fights earned,
             // which credited losing attempts for damage they dealt and paid out
             // for rooms that were never cleared.
-            const xpPerClear = roomLevel * 50 * (1 + this.getCombatExperienceBonus());
+            const buildExperience = buildRoomExperience(dto, gameData);
+            const xpPerClear = roomLevel * 50 * roomXpMultiplier(this.getCombatExperienceBonus(), buildExperience);
             const expectedSeconds = winRate > 0 ? avgTime / winRate : Infinity;
 
             const result = {
@@ -1585,6 +1644,7 @@ export const simCacheMethods = {
                 // clear earns nothing however long you fight it, which is
                 // exactly what an unreachable room is worth.
                 xpPerRoom: xpPerClear,
+                buildExperience,
                 xpPerHour: roomXpPerHour(xpPerClear, expectedSeconds, winRate),
             };
 

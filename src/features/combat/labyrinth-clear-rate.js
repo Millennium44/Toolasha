@@ -1328,10 +1328,12 @@ class LabyrinthClearRate {
     }
 
     /**
-     * How much more experience a labyrinth room pays than its base award.
+     * The run's share of how much more experience a labyrinth fight pays than its base award.
      *
      * The labyrinth experience upgrade, any wisdom the run's crates carry, and
-     * the Experience community buff.
+     * the Experience community buff. What the build itself adds (gear, house,
+     * guild, achievements, Moo Pass, a charm's skill experience) comes on top in
+     * `combatRoomXpMultiplier`, which is what a room's award is worked out from.
      *
      * That last one was missing, and only from here: a skilling room's award is
      * `roomLevel × 50 × (1 + experienceBonus) × (1 + actionExperienceBonus)` with the bonuses built by

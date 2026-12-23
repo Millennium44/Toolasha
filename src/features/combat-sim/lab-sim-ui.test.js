@@ -1698,7 +1698,7 @@ describe('the Configure fight is analysed at a level that was chosen', () => {
         expect(ui.panel.querySelector('#mwi-labsim-results').textContent).toContain('Recommended skip: -19');
     });
 
-    test('Find Max quotes XP/hr for the crates it simmed with', () => {
+    test('Find Max quotes XP/hr for the crates and build it simmed with', () => {
         game.xpCalls.length = 0;
         ui._displayFindMaxResults(
             {
@@ -1714,10 +1714,12 @@ describe('the Configure fight is analysed at a level that was chosen', () => {
             '/monsters/mimic',
             Date.now(),
             ['/items/wisdom_crate'],
-            7
+            7,
+            { hrid: 'searched' }
         );
         expect(game.xpCalls.at(-1)[3]).toEqual(['/items/wisdom_crate']);
         expect(game.xpCalls.at(-1)[4]).toBe(7);
+        expect(game.xpCalls.at(-1)[5]).toEqual({ hrid: 'searched' });
     });
 
     test('and the Configure box is still exactly what Configure value means', async () => {
