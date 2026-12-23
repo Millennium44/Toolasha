@@ -9,7 +9,7 @@ import config from '../../core/config.js';
 import { clockOffsetMs, serverNow } from '../../core/server-clock.js';
 import { RECOVERY_FALLBACK_MAX_MS } from './dungeon-pace.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
-import { isClearRun, RUN_RESULT_CANCEL, RUN_RESULT_FAIL } from '../../utils/dungeon-run-result.js';
+import { isClearRun, runLengthMs, RUN_RESULT_CANCEL, RUN_RESULT_FAIL } from '../../utils/dungeon-run-result.js';
 
 /** The object store the run history lives in */
 export const RUNS_STORE = 'unifiedRuns';
@@ -1582,10 +1582,10 @@ class DungeonTrackerStorage {
         }
 
         // Use 'duration' field (chat-based) or 'totalTime' field (websocket-based)
-        const durations = runs.map((r) => r.duration || r.totalTime || 0);
+        const durations = runs.map(runLengthMs).filter((ms) => ms !== null);
         const totalTime = durations.reduce((sum, d) => sum + d, 0);
-        const avgTime = totalTime / runs.length;
-        const { min: fastestTime, max: slowestTime } = minMaxOf(durations);
+        const avgTime = durations.length > 0 ? totalTime / durations.length : 0;
+        const { min: fastestTime, max: slowestTime } = minMaxOf(durations.length > 0 ? durations : [0]);
 
         const avgWaveTime = runs.reduce((sum, run) => sum + (run.avgWaveTime || 0), 0) / runs.length;
 
@@ -1690,7 +1690,11 @@ class DungeonTrackerStorage {
 
         // Check for duplicates. Only this team's runs can match, so only they
         // are looked at.
+        const hasLength = runLengthMs(run) !== null;
         const existing = (this._byTeam.get(teamKey) || []).find((r) => {
+            // A stored record of no length (saved from a doubled chat line) is not this run
+            if (hasLength && runLengthMs(r) === null) return false;
+
             const existingTimestamp = new Date(r.timestamp).getTime();
 
             // Exact: one team cannot begin two runs in the same second, so a
@@ -2566,9 +2570,9 @@ class DungeonTrackerStorage {
         // Calculate stats for each team
         const results = [];
         for (const [teamKey, runs] of teamGroups) {
-            const durations = runs.map((r) => r.duration);
-            const avgTime = durations.reduce((a, b) => a + b, 0) / durations.length;
-            const { min: bestTime, max: worstTime } = minMaxOf(durations);
+            const durations = runs.map(runLengthMs).filter((ms) => ms !== null);
+            const avgTime = durations.length > 0 ? durations.reduce((a, b) => a + b, 0) / durations.length : 0;
+            const { min: bestTime, max: worstTime } = minMaxOf(durations.length > 0 ? durations : [0]);
 
             results.push({
                 teamKey,

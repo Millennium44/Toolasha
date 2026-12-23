@@ -1315,6 +1315,29 @@ describe('failed and canceled attempts in the history', () => {
         });
     });
 
+    test('a stored run of no length is counted, but is no fastest or average time', () => {
+        const history = new DungeonTrackerUIHistory(freshState('team'), (ms) => `${ms}ms`);
+        const times = (runs) => {
+            const { totalRuns, avgTime, fastestTime, slowestTime, timePerClear } = history.calculateStatsForRuns(runs);
+            return { totalRuns, avgTime, fastestTime, slowestTime, timePerClear };
+        };
+
+        expect(times([clear(300_000, 1), clear(0, 2), clear(500_000, 3)])).toEqual({
+            totalRuns: 3,
+            avgTime: 400_000,
+            fastestTime: 300_000,
+            slowestTime: 500_000,
+            timePerClear: 400_000,
+        });
+        expect(times([clear(0, 1)])).toEqual({
+            totalRuns: 1,
+            avgTime: 0,
+            fastestTime: 0,
+            slowestTime: 0,
+            timePerClear: 0,
+        });
+    });
+
     test('a list of clears alone reads exactly as it always did', () => {
         const history = new DungeonTrackerUIHistory(freshState('team'), (ms) => `${ms}ms`);
         const runList = render(history, history.groupByTeam([clear(300_000, 1), clear(500_000, 2)]));

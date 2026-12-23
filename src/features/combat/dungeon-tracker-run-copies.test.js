@@ -261,6 +261,44 @@ describe('Backfill over a chat log that shows a line twice', () => {
     });
 });
 
+describe('a run of no length an older version saved', () => {
+    const phantom = {
+        teamKey: 'Alice,Bob',
+        team: ['Alice', 'Bob'],
+        dungeonName: 'Chimerical Den',
+        dungeonHrid: null,
+        tier: null,
+        timestamp: new Date(Math.floor(Date.parse(STARTS[0]) / 1000) * 1000).toISOString(),
+        duration: 0,
+        validated: true,
+        source: 'chat',
+        recordedBy: 'me',
+    };
+
+    test('does not block the real run that started that second, and is left where it is', async () => {
+        game.saved = { unifiedRuns: { allRuns: [phantom] } };
+        chatLog(sessionLog());
+        expect((await tracker.backfillFromChatHistory()).runsAdded).toBe(2);
+        expect((await store.getAllRuns()).map((run) => run.duration).sort((a, b) => a - b)).toEqual([
+            0, 751_000, 755_000,
+        ]);
+        // Backfill again adds nothing
+        expect((await tracker.backfillFromChatHistory()).runsAdded).toBe(0);
+    });
+
+    test('sets no fastest or average time', async () => {
+        game.saved = { unifiedRuns: { allRuns: [phantom, { ...phantom, timestamp: STARTS[1], duration: 600_000 }] } };
+        expect(await store.getAllTeamStats()).toEqual([
+            { teamKey: 'Alice,Bob', runCount: 2, avgTime: 600_000, bestTime: 600_000, worstTime: 600_000 },
+        ]);
+        expect(await store.getStatsByName('Chimerical Den')).toMatchObject({
+            totalRuns: 2,
+            avgTime: 600_000,
+            fastestTime: 600_000,
+        });
+    });
+});
+
 describe('Backfill across New Year', () => {
     test('a run that ends after midnight on January 1 keeps its length and its year', async () => {
         vi.setSystemTime(new Date(2027, 0, 1, 9, 0, 0));

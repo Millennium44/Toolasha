@@ -380,6 +380,18 @@ describe('the average window reaches the panel too', () => {
         expect(text('#mwi-dt-header-runs')).toBe('8');
     });
 
+    test('a stored run of no length is counted, but is no fastest, last or average time', async () => {
+        world.runs = [...history, storedRun(0, 9)];
+        world.settings.dungeonTrackerAverageWindow = 3;
+        await ui.update(paced(6_000), true);
+
+        expect(text('#mwi-dt-fastest-time')).toBe('04:10');
+        expect(text('#mwi-dt-header-last')).toBe('04:10');
+        // It takes no place in the window either: still the three 250 s runs
+        expect(text('#mwi-dt-header-avg')).toBe('04:10');
+        expect(text('#mwi-dt-header-runs')).toBe('9');
+    });
+
     test('a reset marker excludes the runs before it from Avg Run', async () => {
         world.runs = history;
         world.baselines = { [STATS_KEY]: 5 * DAY };

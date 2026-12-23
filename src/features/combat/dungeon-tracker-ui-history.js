@@ -23,7 +23,13 @@ import { trendsFor, directionMarker, NOT_ENOUGH_RUNS, TREND_WINDOW } from './dun
 import { toCsv, csvFilename, downloadCsv, downloadFile } from '../../utils/csv-export.js';
 import { formatDateTime } from '../../utils/formatters.js';
 import { openPlayerProfile, VALID_PLAYER_NAME_RE } from '../../utils/profile-command.js';
-import { isCanceledRun, isClearRun, isFailedRun, summarizeAttempts } from '../../utils/dungeon-run-result.js';
+import {
+    isCanceledRun,
+    isClearRun,
+    isFailedRun,
+    runLengthMs,
+    summarizeAttempts,
+} from '../../utils/dungeon-run-result.js';
 import { recordingAttempts } from './dungeon-run-attempt-setting.js';
 
 /**
@@ -297,7 +303,9 @@ class DungeonTrackerUIHistory {
             };
         }
 
-        const durations = runs.map((r) => r.duration || r.totalTime || 0);
+        // A record of no length is still listed and counted, but is no time to average or call the fastest
+        const timed = runs.map(runLengthMs).filter((ms) => ms !== null);
+        const durations = timed.length > 0 ? timed : [0];
         const total = durations.reduce((sum, d) => sum + d, 0);
         // minMaxOf, not Math.min(...durations)/Math.max(...durations): a
         // spread of ~125k+ arguments overflows the engine's call-stack
@@ -309,7 +317,7 @@ class DungeonTrackerUIHistory {
 
         return {
             totalRuns: runs.length,
-            avgTime: Math.floor(total / runs.length),
+            avgTime: Math.floor(total / durations.length),
             fastestTime,
             slowestTime,
             ...attemptStats,
