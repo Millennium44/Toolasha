@@ -522,18 +522,14 @@ class MarketHistoryAPI {
                 // The setting or the source changed while the volume was in flight: this answer belongs to
                 // a variant that is no longer the one asked for, so it is not filed under that variant's key.
                 if (this.enabled && this.isCurrent(source)) this.remember(key, merged);
-                this.consecutiveFailures = 0;
-                this.cooldownStreak = 0;
+                this.noteSuccess(source.key);
                 return merged;
             }
             this.remember(key, rows);
-            // A working request is the only evidence the pool is healthy again;
-            // both counters exist to be cleared by exactly this.
-            this.consecutiveFailures = 0;
-            this.cooldownStreak = 0;
+            this.noteSuccess(source.key);
             return rows;
         } catch (error) {
-            this.noteFailure(error);
+            this.noteFailure(error, source.key);
             return null;
         } finally {
             clearTimeout(timeout);
@@ -756,6 +752,19 @@ class MarketHistoryAPI {
     }
 
     /**
+     * Clear the failure counters: a working request is the only evidence the pool is healthy again.
+     * An answer from a pool the counters no longer describe says nothing about the one they do.
+     *
+     * @param {string} sourceKey - The pool that answered
+     * @returns {void}
+     */
+    noteSuccess(sourceKey) {
+        if (sourceKey !== this.backoffSourceKey) return;
+        this.consecutiveFailures = 0;
+        this.cooldownStreak = 0;
+    }
+
+    /**
      * Count a failed request toward the shared cool-down, and engage it once
      * {@link FAILURE_THRESHOLD} is reached.
      *
@@ -767,10 +776,15 @@ class MarketHistoryAPI {
      * than restarting the doubling or logging again, which is what would turn
      * one bad run into a wall of "backing off" lines instead of one.
      *
+     * A request sent before the source was switched can fail after it; that is the old pool's failure and is
+     * not counted against the new one.
+     *
      * @param {Error} error - What the failed request threw
+     * @param {string} sourceKey - The pool it was sent to
      * @returns {void}
      */
-    noteFailure(error) {
+    noteFailure(error, sourceKey) {
+        if (sourceKey !== this.backoffSourceKey) return;
         const now = Date.now();
         if (now < this.cooldownUntil) return;
 
