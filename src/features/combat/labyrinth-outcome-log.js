@@ -575,6 +575,23 @@ function roomMean(bucket, prefix, trials) {
     return { rate, rooms, low: Math.max(0, rate - margin), high: Math.min(1, rate + margin) };
 }
 
+/** The fewest fights a stored room sim can have run (`DECISION_MIN_TRIALS`), assumed when its count is not known */
+const MIN_ROOM_SIM_FIGHTS = 40;
+
+/**
+ * The rate a simulated 100% or 0% still allows for. A sim that won all N of its fights has not shown a sure win:
+ * a loss rate up to about 3/N would have given the same result 19 times in 20 (the rule of three).
+ * @param {number} p - The simulated rate, 0..1
+ * @param {number} observed - The real rate, 0..1
+ * @param {number} [simTrials] - Fights simulated; the fewest a room sim runs when not known
+ * @returns {number} The allowed rate nearest the real one; a rate between 0 and 1 as given
+ */
+function nearestSimulatedRate(p, observed, simTrials) {
+    if (p > 0 && p < 1) return p;
+    const slack = Math.min(0.5, 3 / (simTrials > 0 ? simTrials : MIN_ROOM_SIM_FIGHTS));
+    return p >= 1 ? Math.max(1 - slack, observed) : Math.min(slack, observed);
+}
+
 /**
  * Compare a measured rate against a predicted one.
  *
@@ -587,16 +604,19 @@ function roomMean(bucket, prefix, trials) {
  * @param {number} attempts - Fights had
  * @param {number} predicted - The simulated clear rate, 0..1
  * @param {Function} interval - wilsonInterval, injected to keep this pure
+ * @param {Object} [sim] - For a rate that came from simulated fights; left out for a formula's or the server's
+ * @param {number} [sim.trials] - How many fights, when known
  * @returns {Object} { observed, low, high, verdict, likelihood }
  */
-export function compareToPrediction(clears, attempts, predicted, interval) {
+export function compareToPrediction(clears, attempts, predicted, interval, sim) {
     const n = Math.max(0, Math.floor(attempts));
     const wins = Math.min(Math.max(0, Math.floor(clears)), n);
     if (n === 0) return { observed: null, verdict: 'no data' };
 
     const observed = wins / n;
     const { low, high } = interval(wins, n);
-    const p = Math.min(1, Math.max(0, Number(predicted) || 0));
+    const stated = Math.min(1, Math.max(0, Number(predicted) || 0));
+    const p = sim ? nearestSimulatedRate(stated, observed, sim.trials) : stated;
 
     let verdict = 'consistent';
     if (Number.isFinite(predicted)) {
@@ -604,8 +624,9 @@ export function compareToPrediction(clears, attempts, predicted, interval) {
         else if (p > high) verdict = 'sim too high';
     }
 
-    // Handed on as given: `p` reads a missing prediction as 0, which would then be a claim to contradict
-    return { observed, low, high, verdict, likelihood: binomialTailLikelihood(wins, n, predicted ?? NaN) };
+    // `p` reads a missing prediction as 0, which would then be a claim to contradict
+    const claim = Number.isFinite(predicted) ? p : NaN;
+    return { observed, low, high, verdict, likelihood: binomialTailLikelihood(wins, n, claim) };
 }
 
 /**
@@ -618,8 +639,9 @@ export function compareToPrediction(clears, attempts, predicted, interval) {
  * is making any more.
  *
  * @param {Object} totals - The record
- * @param {Object} [options] - { predictedFor, interval, orderOf }
+ * @param {Object} [options] - { predictedFor, trialsFor, interval, orderOf }
  * @param {Function} [options.predictedFor] - (monsterHrid, roomLevel) => rate or null
+ * @param {Function} [options.trialsFor] - (monsterHrid, roomLevel, kind) => fights behind that rate, or null
  * @param {Function} options.interval - wilsonInterval, injected to keep this pure
  * @param {Function} [options.orderOf] - (subjectHrid) => sort key, so the list can
  *   follow the game's own order rather than the size of the sample
@@ -661,7 +683,7 @@ function repairedCohort(bucket) {
     };
 }
 
-export function accuracyRows(totals, { predictedFor, interval, orderOf } = {}) {
+export function accuracyRows(totals, { predictedFor, trialsFor, interval, orderOf } = {}) {
     const rows = [];
     for (const bucket of Object.values(totals || {})) {
         const subjectHrid = bucketSubject(bucket);
@@ -671,18 +693,26 @@ export function accuracyRows(totals, { predictedFor, interval, orderOf } = {}) {
         const live = predictedFor ? rateOrNaN(predictedFor(subjectHrid, bucket.roomLevel, bucket.kind)) : NaN;
         const predicted = Number.isFinite(live) ? live : rateOrNaN(bucket.predicted);
         const known = Number.isFinite(predicted);
-        const verdict = compareToPrediction(bucket.clears, bucket.attempts, predicted, interval);
+        const kind = bucket.kind || (subjectHrid.startsWith('/skills/') ? 'skilling' : 'combat');
+        // A skilling room's rate is worked out, not sampled. The record keeps no count beside a stored rate
+        const simTrials =
+            kind === 'combat' && Number.isFinite(live)
+                ? trialsFor?.(subjectHrid, bucket.roomLevel, kind) || null
+                : null;
+        const sim = kind === 'combat' ? { trials: simTrials } : undefined;
+        const verdict = compareToPrediction(bucket.clears, bucket.attempts, predicted, interval, sim);
         const measured = roomMeasurements(bucket);
 
         rows.push({
             subjectHrid,
-            kind: bucket.kind || (subjectHrid.startsWith('/skills/') ? 'skilling' : 'combat'),
+            kind,
             monster: subjectHrid.split('/').pop(),
             level: bucket.roomLevel,
             attempts: bucket.attempts,
             clears: bucket.clears,
             predicted: known ? predicted : null,
             fromCache: Number.isFinite(live),
+            simTrials,
             observed: verdict.observed,
             low: verdict.low,
             high: verdict.high,
@@ -1176,6 +1206,7 @@ export function accuracyBySubject(rows, interval, orderOf) {
                 judged: 0,
                 judgedClears: 0,
                 expected: 0,
+                simTrials: Infinity,
                 lowestLevel: row.level,
                 highestLevel: row.level,
             });
@@ -1192,6 +1223,8 @@ export function accuracyBySubject(rows, interval, orderOf) {
             group.judged += row.attempts;
             group.judgedClears += row.clears;
             group.expected += row.predicted * row.attempts;
+            // The thinnest sim in the pool; 0 for one whose count is not known
+            group.simTrials = Math.min(group.simTrials, row.simTrials || 0);
         }
     }
 
@@ -1199,7 +1232,13 @@ export function accuracyBySubject(rows, interval, orderOf) {
         const predicted = group.judged > 0 ? group.expected / group.judged : null;
         const check =
             group.judged > 0
-                ? compareToPrediction(group.judgedClears, group.judged, predicted, interval)
+                ? compareToPrediction(
+                      group.judgedClears,
+                      group.judged,
+                      predicted,
+                      interval,
+                      group.kind === 'combat' ? { trials: group.simTrials } : undefined
+                  )
                 : { observed: null, verdict: 'not simmed' };
 
         return {

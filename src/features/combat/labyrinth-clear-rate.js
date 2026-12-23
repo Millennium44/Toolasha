@@ -8495,7 +8495,9 @@ class LabyrinthClearRate {
         // catch the sim being confidently wrong
         const observed = this.observedOutcome(result.monsterHrid, result.roomLevel);
         if (observed?.attempts > 0) {
-            const check = compareToPrediction(observed.clears, observed.attempts, result.clearChance, wilsonInterval);
+            const check = compareToPrediction(observed.clears, observed.attempts, result.clearChance, wilsonInterval, {
+                trials: result.trials,
+            });
             const note = check.verdict === 'consistent' ? '' : ` — ${check.verdict}`;
             addRow(
                 'Actually Cleared',

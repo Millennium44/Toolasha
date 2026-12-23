@@ -657,10 +657,67 @@ describe('binomialTailLikelihood', () => {
         const totals = { a: { subjectHrid: '/monsters/imp', kind: 'combat', roomLevel: 90, attempts: 10, clears: 7 } };
         const [row] = accuracyRows(totals, { predictedFor: () => 1, interval: wilsonInterval });
         expect(row.verdict).toBe('sim too high');
-        expect(row.likelihood).toBe(0);
+        expect(row.likelihood).toBeLessThan(0.05);
         // No prediction is no claim to be surprised by
         expect(compareToPrediction(7, 10, null, wilsonInterval).likelihood).toBe(1);
         expect(compareToPrediction(7, 10, undefined, wilsonInterval).likelihood).toBe(1);
+    });
+});
+
+describe('a sim that won or lost every fight it ran is still a sample', () => {
+    const room = (attempts, clears, predicted, extra = {}) => ({
+        a: { subjectHrid: '/monsters/imp', kind: 'combat', roomLevel: 90, attempts, clears, predicted, ...extra },
+    });
+    const only = (totals, options) => accuracyRows(totals, { interval: wilsonInterval, ...options })[0];
+
+    test('one loss in 40 does not contradict it, one win in 40 does not contradict a 0%', () => {
+        for (const row of [only(room(40, 39, 1)), only(room(40, 1, 0))]) {
+            expect(row.verdict).toBe('consistent');
+            expect(row.likelihood).toBeGreaterThan(0.05);
+        }
+    });
+
+    test('a record that bears it out never reads as surprising, however long', () => {
+        for (const row of [only(room(200, 200, 1)), only(room(200, 0, 0))]) {
+            expect(row.verdict).toBe('consistent');
+            expect(row.likelihood).toBe(1);
+        }
+    });
+
+    test('a record far from it still does', () => {
+        const row = only(room(40, 25, 1));
+        expect(row.verdict).toBe('sim too high');
+        expect(row.likelihood).toBeLessThan(0.001);
+    });
+
+    test('the simulated fight count is used when the forecast has one', () => {
+        const live = { predictedFor: () => 1, trialsFor: () => 20_000 };
+        expect(only(room(40, 39, 1), live).likelihood).toBeCloseTo(1 - (1 - 3 / 20_000) ** 40, 6);
+        // A stored rate is not the forecast's, so the forecast's count says nothing about it
+        expect(only(room(40, 39, 1), { ...live, predictedFor: () => null }).simTrials).toBeNull();
+    });
+
+    test('a pool takes its thinnest sim, and an unknown count the fewest a sim runs', () => {
+        const row = (level, simTrials) => ({
+            subjectHrid: '/monsters/imp',
+            kind: 'combat',
+            monster: 'imp',
+            level,
+            attempts: 20,
+            clears: level === 90 ? 19 : 20,
+            predicted: 1,
+            simTrials,
+        });
+        const odds = (rows) => accuracyBySubject(rows, wilsonInterval)[0].likelihood;
+        expect(odds([row(90, 20_000), row(91, 1_000)])).toBeCloseTo(1 - (1 - 3 / 1_000) ** 40, 6);
+        // 3 in 40 allows for the 1 in 40 seen
+        expect(odds([row(90, 20_000), row(91, null)])).toBeGreaterThan(0.5);
+    });
+
+    test('a skilling room worked out at 100% is no sample, so a loss does contradict it', () => {
+        const row = only(room(40, 39, 1, { subjectHrid: '/skills/crafting', kind: 'skilling' }));
+        expect(row.verdict).toBe('sim too high');
+        expect(row.likelihood).toBe(0);
     });
 });
 
