@@ -21,7 +21,7 @@ import {
 import { calculateTaskCompletionSeconds } from './task-profit-display.js';
 import taskCompletionTracker from './task-completion-tracker.js';
 import taskRerollTracker from './task-reroll-tracker.js';
-import { countActiveTasks, forecastTaskSlots } from './task-slot-forecast.js';
+import { countActiveTasks, forecastTaskSlots, isUnclaimedTask } from './task-slot-forecast.js';
 import { buildTaskStatisticsCsv } from './task-statistics-export.js';
 import { computeAllZoneProgress } from './task-zone-progress.js';
 import { createMedianHint, formatPercentSuffix, paddedZoneFights } from './task-zone-estimate-percentile.js';
@@ -375,18 +375,20 @@ class TaskStatistics {
     }
 
     /**
-     * Calculate aggregated rewards summary across all active tasks
+     * Calculate aggregated rewards summary across every task still to be claimed.
+     * A finished task counts: its reward is unpaid until Claim Reward is pressed. It has no actions left,
+     * so its action profit and time are a known 0 and are never priced.
      * @returns {Object} Rewards summary
      */
     async calculateRewardsSummary() {
-        const activeTasks = this.getActiveTasks();
+        const unclaimedTasks = (dataManager.characterQuests || []).filter(isUnclaimedTask);
 
         let totalCoins = 0;
         let totalTokens = 0;
         const taskDetails = [];
 
         // Parse rewards from itemRewardsJSON
-        for (const quest of activeTasks) {
+        for (const quest of unclaimedTasks) {
             let coinReward = 0;
             let tokenReward = 0;
 
@@ -427,7 +429,10 @@ class TaskStatistics {
             let actionProfit = null;
             let completionSeconds = null;
 
-            if (!isCombat && actionHrid) {
+            if (!isCombat && quest.status === '/quest_status/completed') {
+                actionProfit = 0;
+                completionSeconds = 0;
+            } else if (!isCombat && actionHrid) {
                 try {
                     // Get action details to build proper task description
                     const actionDetails = dataManager.getInitClientData()?.actionDetailMap?.[actionHrid];
@@ -486,7 +491,7 @@ class TaskStatistics {
         const rewardValue = calculateTaskRewardValue(totalCoins, totalTokens);
 
         // What the board on screen has already cost in rerolls
-        const rerollSpend = this.calculateRerollSpend(activeTasks);
+        const rerollSpend = this.calculateRerollSpend(unclaimedTasks);
 
         // Sum action profits. A non-combat task whose action could not be priced
         // is left out rather than counted as zero, and the count of them travels
@@ -535,14 +540,14 @@ class TaskStatistics {
      * what turns "these tasks are worth X" into "these tasks are worth X, and
      * you have already paid Y to be looking at them".
      *
-     * @param {Array<Object>} activeTasks - Active quests
+     * @param {Array<Object>} tasks - Quests on the board
      * @returns {{gold: number, cowbells: number, cowbellValue: number, totalValue: number}}
      */
-    calculateRerollSpend(activeTasks) {
+    calculateRerollSpend(tasks) {
         let gold = 0;
         let cowbells = 0;
 
-        for (const quest of activeTasks) {
+        for (const quest of tasks) {
             const tracked = taskRerollTracker.taskRerollData?.get(quest.id);
             const coinCount = tracked?.coinRerollCount ?? quest.coinRerollCount ?? 0;
             const cowbellCount = tracked?.cowbellRerollCount ?? quest.cowbellRerollCount ?? 0;

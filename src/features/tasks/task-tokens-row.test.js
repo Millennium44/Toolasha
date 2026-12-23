@@ -182,7 +182,18 @@ describe('the task tokens tile', () => {
         expect(draw().textContent).toContain('50.00K');
     });
 
-    test('only random tasks in progress are on the board', () => {
+    test('a finished task still pays until it is claimed', () => {
+        game.quests = [
+            task(5),
+            task(7, { status: '/quest_status/completed' }),
+            task(9, { status: '/quest_status/discarded' }),
+        ];
+
+        expect(boardTokens()).toEqual({ tasks: 2, tokens: 12 });
+        expect(draw().title).toContain('12 task tokens across 2 tasks on the board');
+    });
+
+    test('only unclaimed random tasks are on the board', () => {
         game.quests = [
             task(5),
             task(9, { status: '/quest_status/claimed' }),

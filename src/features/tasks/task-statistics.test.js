@@ -217,6 +217,34 @@ describe('task slot occupancy', () => {
     });
 });
 
+describe('a finished task waiting to be claimed', () => {
+    const done = (fields) => task({ status: '/quest_status/completed', currentCount: 100, ...fields });
+
+    test('its reward counts, and it owes no action profit or time', async () => {
+        game.quests = [
+            task({ id: 1, coins: 1000, tokens: 2, actionHrid: '/actions/foraging/egg' }),
+            done({ id: 2, coins: 5000, tokens: 4, actionHrid: '/actions/cooking/stew', coinRerollCount: 1 }),
+            done({ id: 3, coins: 300, tokens: 3 }),
+            task({ id: 4, coins: 9999, tokens: 9, status: '/quest_status/claimed' }),
+        ];
+        game.actionProfits['Foraging - Egg'] = { totalValue: 700, hasMissingPrices: false };
+        // Nothing can price the finished one's action, which must not make the total a floor
+        game.actionProfits['Cooking - Stew'] = { totalProfit: null, hasMissingPrices: true };
+        const spend = vi.spyOn(taskStatistics, 'calculateRerollSpend');
+
+        const rewards = await taskStatistics.calculateRewardsSummary();
+
+        expect(rewards.totalCoins).toBe(6300);
+        expect(rewards.totalTokens).toBe(9);
+        expect(rewards.taskDetails.map((detail) => detail.actionProfit)).toEqual([700, 0, null]);
+        expect(rewards.taskDetails.map((detail) => detail.completionSeconds)).toEqual([3600, 0, null]);
+        expect(rewards.totalActionProfit).toBe(700);
+        expect(rewards.unpricedActionTasks).toBe(0);
+        expect(spend.mock.calls[0][0].map((quest) => quest.id)).toEqual([1, 2, 3]);
+        spend.mockRestore();
+    });
+});
+
 describe("Purple's Gift across a week of claims", () => {
     test('the gift is prorated per rewarded token, independent of claim grouping', async () => {
         // 10 tasks claimed, paying 40 tokens and 500,000 coins between them

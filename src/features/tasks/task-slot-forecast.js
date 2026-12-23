@@ -41,6 +41,20 @@ import { localTimeOf } from '../../core/server-clock.js';
 const HOUR_MS = 3_600_000;
 
 /**
+ * Whether a quest is a random task whose reward is still to come: one being worked on, or one that is
+ * finished and waiting for its Claim Reward button. A claimed or discarded task pays nothing more.
+ *
+ * @param {Object|null|undefined} quest - One of `dataManager.characterQuests`
+ * @returns {boolean} True when claiming it is still ahead
+ */
+export function isUnclaimedTask(quest) {
+    return (
+        quest?.category === '/quest_category/random_task' &&
+        (quest.status === '/quest_status/in_progress' || quest.status === '/quest_status/completed')
+    );
+}
+
+/**
  * How many of the character's random tasks are occupying board slots.
  *
  * Counted rather than taken from a field because there is no field: the board's

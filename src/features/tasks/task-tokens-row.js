@@ -33,15 +33,16 @@ import { formatLargeNumber, formatWithSeparator } from '../../utils/formatters.j
 import { calculateTaskTokenValue, formatTokenFigure, valueTaskRewards } from './task-profit-calculator.js';
 import taskCompletionTracker from './task-completion-tracker.js';
 import taskStatistics from './task-statistics.js';
+import { isUnclaimedTask } from './task-slot-forecast.js';
 import { registerCommand } from '../../utils/command-registry.js';
 
 /** The board's own token, for the icon */
 const TASK_TOKEN_HRID = '/items/task_token';
 
 /**
- * The tasks in progress and what they will pay in tokens.
+ * The tasks still to be claimed, finished ones included, and what they will pay in tokens.
  *
- * Read straight off `characterQuests` with the same two filters the statistics
+ * Read straight off `characterQuests` with the same filter the statistics
  * panel uses, rather than through the panel — the panel is a feature that may
  * be switched off, and a tile that goes blank because an unrelated setting is
  * off is a tile nobody can explain.
@@ -54,8 +55,7 @@ export function boardTokens() {
     let tokens = 0;
 
     for (const quest of quests) {
-        if (quest?.category !== '/quest_category/random_task') continue;
-        if (quest?.status !== '/quest_status/in_progress') continue;
+        if (!isUnclaimedTask(quest)) continue;
         tasks += 1;
 
         // The rewards are JSON on the wire; a task whose rewards will not parse
@@ -268,7 +268,7 @@ registerRow({
         rows(container, lines);
 
         container.title =
-            `${formatWithSeparator(tokens)} task tokens across ${tasks} task${tasks === 1 ? '' : 's'} in progress.\n` +
+            `${formatWithSeparator(tokens)} task tokens across ${tasks} task${tasks === 1 ? '' : 's'} on the board.\n` +
             (Number.isFinite(perToken)
                 ? `A token is worth about ${Math.round(perToken).toLocaleString()} coins, ` +
                   'from the best line in the Task Shop. Each task token rewarded grants a Task Point, ' +
