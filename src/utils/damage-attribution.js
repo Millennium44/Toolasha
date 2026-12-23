@@ -597,8 +597,8 @@ function swingLabel(action, abilityDetailMap) {
  *   bleed tick in them shared a tick with a monster attack that landed.
  * - **Retaliation and thorns** answer an attack that did land: their wearer was
  *   struck or hurt this tick.
- * - **A reflect buff** the caller knows is up (`reflecting`), on a player hurt
- *   this tick.
+ * - **A reflect buff** the caller knows is up (`reflecting`), on a player struck
+ *   or hurt this tick.
  *
  * Anyone else's bleed ticking in the same update as the monster's attack is a
  * bleed. What stays ambiguous: in a party, a parry-capable player who was not
@@ -628,7 +628,7 @@ function couldCounter(state, struck, hurt, pMap, reflecting) {
         const landed = struck.has(index) || hurt.has(index);
         if (parry && !struck.has(index)) return true;
         if (strikesBack && landed) return true;
-        return Boolean(reflecting && hurt.has(index) && reflectOf(reflecting, index, pMap?.[index]));
+        return Boolean(reflecting && landed && reflectOf(reflecting, index, pMap?.[index]));
     });
 }
 
@@ -1004,10 +1004,13 @@ export function attributeTick(tick, state, options) {
         for (const owner of tickOwners) {
             const actor = owner.index;
             // A reflect moves the hit counter too, so it is told apart from a
-            // swing by the caller's buff state: a reflect up, hurt this tick, and
-            // no swing of their own. Damage, not a swing — no hit, crit or miss
+            // swing by the caller's buff state: a reflect up, struck this tick, and
+            // no swing of their own. Damage, not a swing — no hit, crit or miss.
+            // Struck, not only hurt: Retribution answers an attack that missed its
+            // wearer too, so their health need not move (38 of the 89 lone-tank
+            // reflects on the five-player run, combat-five.json)
             const reflect =
-                reflecting && countedChange > 0 && hurt.has(actor) && !swung.has(actor)
+                reflecting && countedChange > 0 && (hurt.has(actor) || struck.has(actor)) && !swung.has(actor)
                     ? reflectOf(reflecting, actor, pMap?.[actor])
                     : null;
             if (reflect) {

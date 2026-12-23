@@ -102,6 +102,48 @@ describe('the team total against the table', () => {
     });
 });
 
+/**
+ * The five-player run with each player's stats on its `new_battle`s, as the live message
+ * carries them and the trimmed recording does not. Player Three is the one who parries:
+ * they are in five lone ticks answering an attack without being struck, and nobody else is.
+ */
+const fiveWithStats = {
+    ...five,
+    ticks: five.ticks.map((tick) =>
+        tick.type === 'new_battle'
+            ? {
+                  ...tick,
+                  payload: {
+                      ...tick.payload,
+                      players: tick.payload.players.map((player, index) => ({
+                          ...player,
+                          combatDetails: { combatStats: index === 2 ? { parry: 0.08 } : {} },
+                      })),
+                  },
+              }
+            : tick
+    ),
+};
+
+/** @returns {Object} One player's abilities, action → `{damage, hits}` */
+const abilitiesOf = (breakdown, index) =>
+    Object.fromEntries(breakdown.players.find((row) => row.index === index).abilities.map((row) => [row.action, row]));
+
+describe('a tank’s Retribution', () => {
+    // It answers an attack that missed the tank as well, and on those ticks the
+    // tank's health does not move: 38 of the run’s 89 reflects, 3,992 damage
+    test.each([
+        ['no stats stated', five],
+        ['stats stated', fiveWithStats],
+    ])('is never filed as an auto attack or a bleed, %s', (_name, recording) => {
+        const rows = abilitiesOf(replay(recording), '0');
+
+        expect(Math.round(rows['/abilities/retribution'].damage)).toBeGreaterThan(9000);
+        expect(rows.auto.hits).toBeLessThan(31);
+        expect(rows.dot).toBeUndefined();
+    });
+});
+
 describe('healing done', () => {
     /** Every health rise a recording shows, revives excepted, counted straight off `pMap` */
     function rises(recording) {
