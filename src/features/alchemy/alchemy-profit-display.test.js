@@ -106,7 +106,8 @@ vi.mock('../market/alchemy-profit-calculator.js', () => ({
         calculateDecomposeProfit: (...args) => calculator.decompose(...args),
         calculateTransmuteProfit: (...args) => calculator.transmute(...args),
         calculateUnrefineProfit: (...args) => calculator.unrefine(...args),
-        _inputBuyPrice: (...args) => calculator.inputPrice(...args),
+        unpricedLiveItem: (itemHrid, enhancementLevel) =>
+            calculator.inputPrice(itemHrid, enhancementLevel) === null ? { itemHrid, enhancementLevel } : null,
     },
 }));
 

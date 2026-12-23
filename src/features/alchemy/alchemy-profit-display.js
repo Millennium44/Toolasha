@@ -74,6 +74,33 @@ function catalystForChoice(choice, actionType) {
     return null;
 }
 
+/**
+ * Add one named part of a percentage breakdown, when it adds anything.
+ * @param {HTMLElement} content - The breakdown's lines
+ * @param {string} label - What the part comes from
+ * @param {number|undefined} percent - The part, in percent
+ * @returns {void}
+ */
+function appendBonusLine(content, label, percent) {
+    if (!(percent > 0)) return;
+    const line = document.createElement('div');
+    line.style.marginLeft = '8px';
+    line.textContent = `• ${label}: +${percent.toFixed(2)}%`;
+    content.appendChild(line);
+}
+
+/**
+ * The share of the action speed the calculator's breakdown does not name: a scroll's and the guild shrine's, which
+ * it folds into the action time alone.
+ * @param {{equipment?: number, tea?: number}} speedBreakdown - Named parts, as decimals
+ * @param {number} actionSpeed - The whole speed bonus, as a decimal
+ * @returns {number} The rest, as a decimal; 0 when rounding is all that is left
+ */
+function otherSpeed(speedBreakdown, actionSpeed) {
+    const rest = actionSpeed - (speedBreakdown.equipment || 0) - (speedBreakdown.tea || 0);
+    return rest > 0.0005 ? rest : 0;
+}
+
 class AlchemyProfitDisplay {
     constructor() {
         this.isActive = false;
@@ -676,10 +703,16 @@ class AlchemyProfitDisplay {
                     infoContainer.appendChild(unavailable);
                     this.displayElement = unavailable;
                 } else {
-                    const unpricedName =
-                        !isUnrefine && config.getSetting('actionPanel_showProfitDetail')
-                            ? this._unpricedInputName(requirement)
-                            : null;
+                    const unpricedTab = isUnrefine
+                        ? 'unrefine'
+                        : isCoinify
+                          ? 'coinify'
+                          : isTransmute
+                            ? 'transmute'
+                            : 'decompose';
+                    const unpricedName = config.getSetting('actionPanel_showProfitDetail')
+                        ? this._unpricedItemName(requirement, unpricedTab)
+                        : null;
                     this.removeDisplay();
                     if (unpricedName) {
                         // A missing price is never silent: say why there is no figure
@@ -885,8 +918,11 @@ class AlchemyProfitDisplay {
         const costs = Math.round(
             profitData.materialCostPerHour + profitData.catalystCostPerHour + profitData.totalTeaCostPerHour
         );
+        // A drink nobody prices is charged at 0, so the costs are short and the profit is a ceiling
+        const unpricedDrinks = profitData.consumableCosts.filter((drink) => drink.missingPrice);
         const baseSummary =
             `${formatLargeNumber(profit)}/hr, ${formatLargeNumber(profitPerDay)}/day` +
+            (unpricedDrinks.length > 0 ? ' ⚠ a tea has no price' : '') +
             (whatIfShown ? ' ⚠ what-if' : '') +
             // The headline carries its own caveat, as the other skill pages' does: the warning is inside
             (profitData.excludeSellTax ? ' (no sell tax)' : '');
@@ -1013,7 +1049,10 @@ class AlchemyProfitDisplay {
                 const itemDetails = dataManager.getItemDetails(drop.itemHrid);
                 const itemName = itemDetails?.name || drop.itemHrid;
                 const decimals = drop.dropsPerHour < 1 ? 2 : 1;
-                const baseDropRatePct = formatPercentage(drop.dropRate, drop.dropRate < 0.01 ? 3 : 2);
+                // The calculator's dropRate already carries rare find, so the table's own rate is worked back out
+                const rareFindTotal = profitData.rareFindBreakdown?.total || 0;
+                const baseDropRate = drop.effectiveDropRate / (1 + rareFindTotal / 100);
+                const baseDropRatePct = formatPercentage(baseDropRate, baseDropRate < 0.01 ? 3 : 2);
                 const effectiveDropRatePct = formatPercentage(
                     drop.effectiveDropRate,
                     drop.effectiveDropRate < 0.01 ? 3 : 2
@@ -1023,8 +1062,8 @@ class AlchemyProfitDisplay {
                 line.style.marginLeft = '8px';
 
                 // Show both base and effective drop rate (not affected by success rate)
-                if (profitData.rareFindBreakdown && profitData.rareFindBreakdown.total > 0) {
-                    const rareFindBonus = `${profitData.rareFindBreakdown.total.toFixed(2)}%`;
+                if (rareFindTotal > 0) {
+                    const rareFindBonus = `+${rareFindTotal.toFixed(2)}%`;
                     line.textContent = `• ${itemName}: ${drop.dropsPerHour.toFixed(decimals)}/hr (${baseDropRatePct} base × ${rareFindBonus} rare find = ${effectiveDropRatePct}, not affected by success rate) @ ${formatWithSeparator(Math.round(netUnitPrice(drop)))} → ${formatLargeNumber(Math.round(drop.revenuePerHour))}/hr`;
                 } else {
                     line.textContent = `• ${itemName}: ${drop.dropsPerHour.toFixed(decimals)}/hr (${baseDropRatePct}, not affected by success rate) @ ${formatWithSeparator(Math.round(netUnitPrice(drop)))} → ${formatLargeNumber(Math.round(drop.revenuePerHour))}/hr`;
@@ -1049,6 +1088,15 @@ class AlchemyProfitDisplay {
         // Costs Section
         const costsDiv = document.createElement('div');
         costsDiv.innerHTML = `<div style="font-weight: 500; color: var(--text-color-primary, #fff); margin-top: 12px; margin-bottom: 4px;">Costs: ${formatLargeNumber(costs)}/hr</div>`;
+        if (unpricedDrinks.length > 0) {
+            const names = unpricedDrinks
+                .map((drink) => dataManager.getItemDetails(drink.itemHrid)?.name || drink.itemHrid)
+                .join(', ');
+            const note = document.createElement('div');
+            note.style.cssText = 'margin-left: 8px; opacity: 0.7;';
+            note.textContent = `• No market price for ${names} — costs are understated and profit is overstated.`;
+            costsDiv.appendChild(note);
+        }
 
         // Material Costs subsection (consumed on ALL attempts)
         if (profitData.requirementCosts && profitData.requirementCosts.length > 0) {
@@ -1140,7 +1188,9 @@ class AlchemyProfitDisplay {
 
                 const line = document.createElement('div');
                 line.style.marginLeft = '8px';
-                line.textContent = `• ${itemName}: ${formattedDrinkAmount}/hr @ ${formatWithSeparator(Math.round(drink.price))} → ${formatLargeNumber(Math.round(drink.costPerHour))}/hr`;
+                line.textContent = drink.missingPrice
+                    ? `• ${itemName}: ${formattedDrinkAmount}/hr, no market price, not counted`
+                    : `• ${itemName}: ${formattedDrinkAmount}/hr @ ${formatWithSeparator(Math.round(drink.price))} → ${formatLargeNumber(Math.round(drink.costPerHour))}/hr`;
                 drinkCostsContent.appendChild(line);
             }
 
@@ -1185,6 +1235,20 @@ class AlchemyProfitDisplay {
                 teaLine.style.marginLeft = '8px';
                 teaLine.textContent = `• Tea Bonus: +${formatPercentage(successBreakdown.tea, 1)} (multiplicative)`;
                 successContent.appendChild(teaLine);
+            }
+
+            if (successBreakdown.catalyst > 0) {
+                const catalystLine = document.createElement('div');
+                catalystLine.style.marginLeft = '8px';
+                catalystLine.textContent = `• Catalyst Bonus: +${formatPercentage(successBreakdown.catalyst, 1)} (multiplicative)`;
+                successContent.appendChild(catalystLine);
+            }
+
+            if (successBreakdown.levelPenalty < 0) {
+                const penaltyLine = document.createElement('div');
+                penaltyLine.style.marginLeft = '8px';
+                penaltyLine.textContent = `• Below Item Level: -${formatPercentage(-successBreakdown.levelPenalty, 1)} (multiplicative)`;
+                successContent.appendChild(penaltyLine);
             }
 
             const successSection = this.createTrackedCollapsible(
@@ -1253,6 +1317,9 @@ class AlchemyProfitDisplay {
                 effContent.appendChild(line);
             }
 
+            appendBonusLine(effContent, 'Scroll', effBreakdown.personalEfficiency);
+            appendBonusLine(effContent, 'Guild Shrine', effBreakdown.guildEfficiency);
+
             const effSection = this.createTrackedCollapsible(
                 '',
                 `Efficiency: +${formatPercentage(profitData.efficiency, 1)}`,
@@ -1286,6 +1353,8 @@ class AlchemyProfitDisplay {
                     line.textContent = `• Tea Bonus: +${formatPercentage(speedBreakdown.tea, 1)}`;
                     speedContent.appendChild(line);
                 }
+
+                appendBonusLine(speedContent, 'Scroll and Guild Shrine', otherSpeed(speedBreakdown, actionSpeed) * 100);
 
                 const speedSection = this.createTrackedCollapsible(
                     '',
@@ -1327,6 +1396,9 @@ class AlchemyProfitDisplay {
                     rareContent.appendChild(line);
                 }
 
+                appendBonusLine(rareContent, 'Scroll', rareBreakdown.personal);
+                appendBonusLine(rareContent, 'Guild Shrine', rareBreakdown.guild);
+
                 const rareSection = this.createTrackedCollapsible(
                     '',
                     `Rare Find: +${rareBreakdown.total.toFixed(2)}%`,
@@ -1352,6 +1424,8 @@ class AlchemyProfitDisplay {
                     line.textContent = `• Equipment Bonus: +${essenceBreakdown.equipment.toFixed(2)}%`;
                     essenceContent.appendChild(line);
                 }
+
+                appendBonusLine(essenceContent, 'Guild Shrine', essenceBreakdown.guild);
 
                 const essenceSection = this.createTrackedCollapsible(
                     '',
@@ -1741,8 +1815,8 @@ class AlchemyProfitDisplay {
             lines.push(`${calculateActionsPerHour(actionTime).toFixed(0)}/hr`);
 
             // Speed breakdown (if any bonuses exist)
-            if (profitData.actionSpeedBreakdown && profitData.actionSpeedBreakdown.total > 0) {
-                const speedBonus = profitData.actionSpeedBreakdown.total;
+            const speedBonus = baseTime / actionTime - 1;
+            if (profitData.actionSpeedBreakdown && speedBonus > 0.0005) {
                 lines.push(`Speed: +${formatPercentage(speedBonus, 1)}`);
 
                 // Show detailed equipment breakdown if available
@@ -1766,6 +1840,8 @@ class AlchemyProfitDisplay {
                     // Fallback to total if details not available
                     lines.push(`  - Tea: +${formatPercentage(speedBreakdown.tea, 1)}`);
                 }
+                const rest = otherSpeed(speedBreakdown, speedBonus);
+                if (rest > 0) lines.push(`  - Scroll and Guild Shrine: +${formatPercentage(rest, 1)}`);
             }
 
             // Efficiency breakdown
@@ -1792,6 +1868,12 @@ class AlchemyProfitDisplay {
             }
             if (effBreakdown.communityEfficiency > 0) {
                 lines.push(`  - Community: +${effBreakdown.communityEfficiency.toFixed(2)}%`);
+            }
+            if (effBreakdown.personalEfficiency > 0) {
+                lines.push(`  - Scroll: +${effBreakdown.personalEfficiency.toFixed(2)}%`);
+            }
+            if (effBreakdown.guildEfficiency > 0) {
+                lines.push(`  - Guild Shrine: +${effBreakdown.guildEfficiency.toFixed(2)}%`);
             }
 
             // Total time (dynamic)
@@ -1836,15 +1918,6 @@ class AlchemyProfitDisplay {
             // Initial update
             updateTotalTime();
 
-            // Watch for input changes — remove the previous rebuild's listeners first,
-            // since the input element is reused across rebuilds via this.cachedInputField
-            this.removeSpeedTimeInputListeners();
-            const updateOnInput = () => updateTotalTime();
-            const updateOnChange = () => updateTotalTime();
-            inputField.addEventListener('input', updateOnInput);
-            inputField.addEventListener('change', updateOnChange);
-            this.speedTimeInputListeners = { field: inputField, onInput: updateOnInput, onChange: updateOnChange };
-
             // Create summary for collapsed view (dynamic based on input)
             const getSummary = () => {
                 const inputValue = inputField.value;
@@ -1861,9 +1934,22 @@ class AlchemyProfitDisplay {
                 return `${effectiveActionsPerHour}/hr | Total time: 0s`;
             };
 
-            const summary = getSummary();
+            const section = this.createTrackedCollapsible('⏱', 'Action Speed & Time', getSummary(), content, false);
+            const summaryDiv = section.querySelector('.mwi-section-header + div');
 
-            return this.createTrackedCollapsible('⏱', 'Action Speed & Time', summary, content, false);
+            // Watch for input changes — remove the previous rebuild's listeners first,
+            // since the input element is reused across rebuilds via this.cachedInputField
+            this.removeSpeedTimeInputListeners();
+            const updateOnInput = () => {
+                updateTotalTime();
+                if (summaryDiv) summaryDiv.textContent = getSummary();
+            };
+            const updateOnChange = updateOnInput;
+            inputField.addEventListener('input', updateOnInput);
+            inputField.addEventListener('change', updateOnChange);
+            this.speedTimeInputListeners = { field: inputField, onInput: updateOnInput, onChange: updateOnChange };
+
+            return section;
         } catch (error) {
             console.error('[AlchemyProfitDisplay] Error creating action speed/time section:', error);
             return null;
@@ -2133,17 +2219,23 @@ class AlchemyProfitDisplay {
     }
 
     /**
-     * The name of the selected input when it has no market price, else null. Null as well while
-     * the market data or the item table has not loaded, so nothing flashes during startup.
-     * @param {{itemHrid: string, enhancementLevel?: number}|undefined} requirement - Selected input
-     * @returns {string|null}
+     * The item whose missing price leaves the panel without a figure: the input, the slotted catalyst, or
+     * either side of an Unrefine.
+     * @param {{itemHrid: string, enhancementLevel?: number}|undefined} requirement - The panel's input
+     * @param {'coinify'|'decompose'|'transmute'|'unrefine'} actionType - The tab
+     * @returns {string|null} Its name, or null when a price is not the reason (or prices are not loaded)
      */
-    _unpricedInputName(requirement) {
+    _unpricedItemName(requirement, actionType) {
         if (!requirement?.itemHrid || !marketAPI.isLoaded()) return null;
-        const itemDetails = dataManager.getItemDetails(requirement.itemHrid);
-        if (!itemDetails) return null;
-        const price = alchemyProfitCalculator._inputBuyPrice(requirement.itemHrid, requirement.enhancementLevel || 0);
-        return price === null ? itemDetails.name || requirement.itemHrid : null;
+        if (!dataManager.getItemDetails(requirement.itemHrid)) return null;
+        const unpriced = alchemyProfitCalculator.unpricedLiveItem(
+            requirement.itemHrid,
+            requirement.enhancementLevel || 0,
+            actionType
+        );
+        if (!unpriced) return null;
+        const name = dataManager.getItemDetails(unpriced.itemHrid)?.name || unpriced.itemHrid;
+        return unpriced.enhancementLevel > 0 ? `${name} +${unpriced.enhancementLevel}` : name;
     }
 
     /**

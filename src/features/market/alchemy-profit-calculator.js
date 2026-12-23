@@ -1047,6 +1047,49 @@ class AlchemyProfitCalculator {
         return best;
     }
 
+    /**
+     * The item in the live panel's catalyst slot.
+     * @returns {string|null} Item HRID, or null for an empty slot
+     */
+    _liveCatalystHrid() {
+        const catalystUse = document.querySelector(
+            '[class*="SkillActionDetail_catalystItemInputContainer"] [class*="Item_itemContainer"] svg use'
+        );
+        // Item icons carry the sprite id on `xlink:href`; only some carry a
+        // plain `href`. `alchemy-profit.js` reads this same node with both, and
+        // reading one alone left the live catalyst unseen — worth 15% or 25% of
+        // the success rate — on whichever the game happens to emit.
+        const catalystHref = catalystUse?.getAttribute('href') || catalystUse?.getAttribute('xlink:href') || null;
+        const iconName = catalystHref?.match(/#(.+)$/)?.[1] || null;
+        return iconName ? `/items/${iconName}` : null;
+    }
+
+    /**
+     * Why the live panel has no figure: the first item it needs a price of and has none.
+     * @param {string} itemHrid - The item in the panel
+     * @param {number} enhancementLevel - Its enhancement level
+     * @param {'coinify'|'decompose'|'transmute'|'unrefine'} actionType - The tab
+     * @returns {{itemHrid: string, enhancementLevel: number}|null} Null when a price is not the reason
+     */
+    unpricedLiveItem(itemHrid, enhancementLevel, actionType) {
+        if (actionType === 'unrefine') {
+            const baseHrid = dataManager.getItemDetails(itemHrid)?.alchemyDetail?.unrefineDetail?.baseItemHrid;
+            if (!baseHrid) return null;
+            if (this._resolveUnrefineSide(itemHrid, enhancementLevel, 'buy').price === null) {
+                return { itemHrid, enhancementLevel };
+            }
+            return this._resolveUnrefineSide(baseHrid, enhancementLevel, 'sell').price === null
+                ? { itemHrid: baseHrid, enhancementLevel }
+                : null;
+        }
+        if (this._inputBuyPrice(itemHrid, enhancementLevel) === null) return { itemHrid, enhancementLevel };
+        const catalystHrid = this._liveCatalystHrid();
+        return Object.values(CATALYST_HRIDS).includes(catalystHrid) &&
+            getItemPrice(catalystHrid, { context: 'profit', side: 'buy' }) === null
+            ? { itemHrid: catalystHrid, enhancementLevel: 0 }
+            : null;
+    }
+
     _liveSetupCombo({
         baseSuccessRate,
         actionsPerHour,
@@ -1061,17 +1104,7 @@ class AlchemyProfitCalculator {
     }) {
         const liveTeaBonus = teaBonusOverride !== null ? teaBonusOverride : getAlchemySuccessBonus();
 
-        // Read the live catalyst from the DOM slot
-        const catalystUse = document.querySelector(
-            '[class*="SkillActionDetail_catalystItemInputContainer"] [class*="Item_itemContainer"] svg use'
-        );
-        // Item icons carry the sprite id on `xlink:href`; only some carry a
-        // plain `href`. `alchemy-profit.js` reads this same node with both, and
-        // reading one alone left the live catalyst unseen — worth 15% or 25% of
-        // the success rate — on whichever the game happens to emit.
-        const catalystHref = catalystUse?.getAttribute('href') || catalystUse?.getAttribute('xlink:href') || null;
-        const iconName = catalystHref?.match(/#(.+)$/)?.[1] || null;
-        const liveCatalystHrid = iconName ? `/items/${iconName}` : null;
+        const liveCatalystHrid = this._liveCatalystHrid();
 
         let catalystBonus = 0;
         let catalystHrid = null;
@@ -1457,6 +1490,8 @@ class AlchemyProfitCalculator {
                 price: cost.pricePerDrink,
                 drinksPerHour: cost.drinksPerHour,
                 costPerHour: cost.totalCost,
+                // Counted at 0 above for want of a price, not free
+                missingPrice: cost.missingPrice === true,
             }));
 
             // Return comprehensive data matching what action panel needs
@@ -1901,6 +1936,8 @@ class AlchemyProfitCalculator {
                 price: cost.pricePerDrink,
                 drinksPerHour: cost.drinksPerHour,
                 costPerHour: cost.totalCost,
+                // Counted at 0 above for want of a price, not free
+                missingPrice: cost.missingPrice === true,
             }));
 
             // Return comprehensive data matching what action panel needs
@@ -2354,6 +2391,8 @@ class AlchemyProfitCalculator {
                 price: cost.pricePerDrink,
                 drinksPerHour: cost.drinksPerHour,
                 costPerHour: cost.totalCost,
+                // Counted at 0 above for want of a price, not free
+                missingPrice: cost.missingPrice === true,
             }));
 
             // Return comprehensive data matching what action panel needs
@@ -2675,6 +2714,8 @@ class AlchemyProfitCalculator {
                 price: cost.pricePerDrink,
                 drinksPerHour: cost.drinksPerHour,
                 costPerHour: cost.totalCost,
+                // Counted at 0 above for want of a price, not free
+                missingPrice: cost.missingPrice === true,
             }));
             const successRateBreakdown = this.calculateSuccessRateBreakdown(1, 0, teaBonusOverride || 0, 0);
 
