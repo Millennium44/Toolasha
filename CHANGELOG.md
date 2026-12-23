@@ -53,6 +53,13 @@ With a set number of beacons, the plan could include one whose rooms the others 
 - "Run checks" no longer says all clear while a feature has failed, and the health panel no longer says healthy when storage is full.
 - Task reward rates recover if your task history could not be read at first.
 
+### Purdora's Boxes and seals valued at what they convert into
+
+- Purdora's Boxes count labyrinth tokens, seal scrolls, skilling capes and Explorer's Compass at what they sell or decompose for.
+- A seal you hold is worth the tokens it decomposes into, not the 30 tokens it costs to buy.
+- Tokens and seals still need "Include labyrinth tokens" on. The change is marked on your net worth chart and left out of growth.
+- Net worth readings wait for chest prices to load, so a login no longer records chests as worth nothing.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights
