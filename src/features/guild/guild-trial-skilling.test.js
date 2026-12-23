@@ -161,6 +161,25 @@ describe('the live skilling tracker', () => {
         expect(series[1].at).toBe(now + SKILLING_SAMPLE_MS + 1);
     });
 
+    test("the series does not carry an earlier cycle's trial into this one", () => {
+        game.wsHandlers[SKILLING_MESSAGE](GUILD_SKILLING_TICKS[0]);
+        const nextWeek = now + 7 * 24 * 60 * 60 * 1000;
+        vi.setSystemTime(nextWeek);
+        game.wsHandlers[SKILLING_MESSAGE](GUILD_SKILLING_TICKS[0]);
+
+        expect(guildTrialSkilling.snapshot().series.crafting.map((p) => p.at)).toEqual([nextWeek]);
+    });
+
+    test('a trial running over the rollover keeps the points from before it', () => {
+        const rollover = Date.parse('2026-08-07T00:00:00Z');
+        vi.setSystemTime(rollover - SKILLING_SAMPLE_MS);
+        game.wsHandlers[SKILLING_MESSAGE](GUILD_SKILLING_TICKS[0]);
+        vi.setSystemTime(rollover + 1000);
+        game.wsHandlers[SKILLING_MESSAGE](GUILD_SKILLING_TICKS[0]);
+
+        expect(guildTrialSkilling.snapshot().series.crafting).toHaveLength(2);
+    });
+
     test('a tier change is kept even inside the sample window', () => {
         game.wsHandlers[SKILLING_MESSAGE](GUILD_SKILLING_TICKS[0]); // tier 10
         vi.setSystemTime(now + 1000);

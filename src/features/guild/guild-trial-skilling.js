@@ -51,7 +51,7 @@
  */
 
 import webSocketHook from '../../core/websocket.js';
-import { trialFromHrid } from './guild-trials-math.js';
+import { TRIAL_ACTIVE_MS, trialFromHrid } from './guild-trials-math.js';
 import { scheduledCycle } from './guild-trial-ledger.js';
 import { isTestServer } from '../../utils/game-server.js';
 
@@ -245,6 +245,9 @@ class GuildTrialSkilling {
     _pushSeries(update) {
         const key = update.trial.key;
         const series = (this.series[key] = this.series[key] || []);
+        // The same skill drawn again later is another trial: its points do not follow the old ones. Judged by the
+        // gap, which no one trial can contain, not the calendar, since a running trial can cross the rollover
+        if (series.length && update.at - series[series.length - 1].at > TRIAL_ACTIVE_MS) series.length = 0;
         const last = series[series.length - 1];
         const tierChanged = last && last.tier !== update.tier;
         const elapsed = !last || update.at - last.at >= SKILLING_SAMPLE_MS;
