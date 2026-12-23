@@ -9,6 +9,7 @@ vi.mock('../../core/storage.js', () => ({ default: {} }));
 
 const { REPAIR_ID, ensureSessionsRepaired, repairTransmuteSessions, resetRepairState, withoutMistakenRepair } =
     await import('./transmute-session-repair.js');
+const { planAlchemyImportMerge } = await import('./alchemy-session-import.js');
 const { mergeSessionCopies } = await import('./alchemy-session-store.js');
 
 const MIRROR = '/items/mirror_of_protection';
@@ -90,6 +91,41 @@ describe('two copies of one session', () => {
             expect(mergeSessionCopies(unversioned(), stamped)).toBe(stamped);
             expect(mergeSessionCopies(stamped, unversioned())).toBe(stamped);
         }
+    });
+});
+
+describe('importing a backup an older build wrote', () => {
+    const costs = { input: { cost: 500, units: 5, mode: 'ask' } };
+
+    test.each([
+        ['flagged', flagged],
+        ['lowered', lowered],
+    ])('a %s copy leaves the clean stored one alone, costs and all', (_name, stamp) => {
+        const stored = [recorded({ costs })];
+        const plan = planAlchemyImportMerge(stored, [stamp(recorded({ costs }))], 20_000);
+        expect(plan.merged[0]).toBe(stored[0]);
+        expect(plan.merged[0]).toEqual(recorded({ costs }));
+    });
+
+    test('a session corrected by hand before the older build lowered it is also left alone', () => {
+        const stored = [recorded({ editedAt: 8000 })];
+        const plan = planAlchemyImportMerge(stored, [lowered(recorded({ editedAt: 8000 }))], 20_000);
+        expect(plan.merged[0]).toBe(stored[0]);
+    });
+
+    test('one storage does not hold is added as it was recorded', () => {
+        expect(planAlchemyImportMerge([], [lowered(recorded())]).merged).toEqual([recorded()]);
+    });
+
+    test('a correction made in the file still replaces the stored copy', () => {
+        const corrected = { ...recorded(), totalSuccesses: 7 };
+        const plan = planAlchemyImportMerge([recorded()], [flagged(corrected)], 20_000);
+        expect(plan.merged).toEqual([{ ...corrected, editedAt: 20_000 }]);
+    });
+
+    test('an unversioned stamped session is imported as the file has it', () => {
+        const file = lowered(unversioned());
+        expect(planAlchemyImportMerge([], [file]).merged).toEqual([file]);
     });
 });
 

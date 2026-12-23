@@ -90,6 +90,7 @@
 
 import { stableStringify } from '../../utils/stable-stringify.js';
 import { validateCosts, rescaleCosts } from './alchemy-cost-record.js';
+import { withoutMistakenRepair } from './transmute-session-repair.js';
 
 /** Marks a file as one of these backups, distinct from the CSV export. */
 export const ALCHEMY_BACKUP_FORMAT = 'toolasha-alchemy-history';
@@ -390,6 +391,9 @@ function rescaled(session) {
  * wipe by omission: a file made before costs were saved says nothing about them, so the stored session's
  * `costs` are kept. A file that does carry `costs` wins like any other field, scaled to its own counts.
  *
+ * A file an older build wrote can hold a correct session that build stamped, or lowered, by mistake. That is undone
+ * first: compared as it stands it would replace the correct copy, and the edit stamp would make it permanent.
+ *
  * @param {Array<Object>} stored - The character's stored sessions, unmerged
  * @param {Array<Object>} imported - The backup's sessions array
  * @param {number} [now] - The edit time to stamp replacements with (defaults to the clock)
@@ -401,7 +405,8 @@ export function planAlchemyImportMerge(stored, imported, now = Date.now()) {
     const importedList = Array.isArray(imported) ? imported : [];
 
     const importedById = new Map();
-    for (const session of importedList) {
+    for (const listed of importedList) {
+        const session = withoutMistakenRepair(listed);
         if (session && typeof session.id === 'string') importedById.set(session.id, session);
     }
 

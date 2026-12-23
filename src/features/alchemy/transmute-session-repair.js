@@ -134,7 +134,8 @@ export function withoutMistakenRepair(session) {
     const result = results[itemHrid];
     const asRepaired =
         repair.outcome === 'repaired' &&
-        !session.editedAt &&
+        !(Number(session.editedAt) > repair.at) &&
+        Number.isFinite(repair.at) &&
         Number.isFinite(from) &&
         Number.isFinite(to) &&
         from > to &&
