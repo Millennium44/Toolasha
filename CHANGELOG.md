@@ -6,6 +6,17 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Goal planner prices in seconds
+
+- Pricing asks for market volume only where a goal's plan depends on it. One goal takes seconds where it took over two minutes, and the plans come out the same.
+- The page stays responsive while it works, and goal cards show item names before prices load.
+
+### Icons, trial plans and New Year chat
+
+- Icons come back by themselves after the game's icon list fails to load once.
+- A guild trial plan you edit after syncing from a device with a fast clock no longer goes back to the old plan.
+- A chat line from January 1 is no longer dated a year early when your clock is a little slow.
+
 ### Boss countdown counts the boss fight properly
 
 The boss countdown timed boss fights like normal ones, so it ran short near the boss. Boss fights and a dungeon's final wave are now timed apart, a "+" shows until one has been timed, and a party change starts the pace over.
