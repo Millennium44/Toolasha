@@ -1690,21 +1690,16 @@ class CombatSimulator {
         let usedAbility = false;
         let skipNextAbility = false;
 
-        let castOrder = source.abilities.filter((ability) => ability != null);
-        if (source.isPlayer) {
-            // Dev rule (2026-12-06): a player's abilities with no cooldown (Fireball, Water Strike, Entangle) sit at
-            // the end of the cast priority, whatever slot they are in; the order is otherwise kept
-            castOrder = [
-                ...castOrder.filter((ability) => ability.cooldownDuration !== 0),
-                ...castOrder.filter((ability) => ability.cooldownDuration === 0),
-            ];
-        }
-        castOrder.forEach((ability) => {
-            if (
-                !usedAbility &&
-                !skipNextAbility &&
-                ability.shouldTrigger(this.simulationTime, source, target, friendlies, enemies)
-            ) {
+        // Dev rule (2026-12-06): a player's abilities with no cooldown (Fireball, Water Strike, Entangle) sit at
+        // the end of the cast priority, whatever slot they are in; the order is otherwise kept. So a player's slots
+        // are walked twice, those with a cooldown first.
+        const abilities = source.abilities;
+        const passes = source.isPlayer ? 2 : 1;
+        for (let slot = 0; slot < abilities.length * passes && !usedAbility && !skipNextAbility; slot++) {
+            const ability = abilities[slot % abilities.length];
+            if (ability == null) continue;
+            if (source.isPlayer && (ability.cooldownDuration === 0) !== slot >= abilities.length) continue;
+            if (ability.shouldTrigger(this.simulationTime, source, target, friendlies, enemies)) {
                 if (!this.canUseAbility(source, ability, true)) {
                     skipNextAbility = true;
                 }
@@ -1724,7 +1719,7 @@ class CombatSimulator {
                     usedAbility = true;
                 }
             }
-        });
+        }
 
         if (usedAbility) {
             source.isOutOfMana = false;
@@ -2116,6 +2111,9 @@ class CombatSimulator {
         if (unit.combatDetails.currentHitpoints <= 0) {
             throw new Error('Checking triggers for a dead unit');
         }
+
+        // Monsters carry nothing to eat or drink, and this is asked of every unit after every event
+        if (!unit.food.some(Boolean) && !unit.drinks.some(Boolean)) return false;
 
         let triggeredSomething = false;
         const target = CombatUtilities.getTarget(enemies);

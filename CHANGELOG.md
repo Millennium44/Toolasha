@@ -79,6 +79,10 @@ The explanations above the list are now behind a small ⓘ, so the items fit in 
 
 A Combat Sim Upgrade search gives each option a quick run first and skips the full run when it clearly loses DPS, EXP and profit. Skipped options are marked "ruled out early" and show that run's figures. It applies to runs of 48 hours or more with the shared seed on, and is on by default ("Stop clear losers early").
 
+### Faster combat and Labyrinth simulations
+
+Simulations finish about 1.5 to 2 times faster with exactly the same results. This covers the Combat Sim, the Lab Sim and combat guild trials, and everything built on them, such as upgrade searches.
+
 ### Settings files no longer carry your GitHub token
 
 - Export Settings leaves out the GitHub token and sync passphrase, so the file is safe to share. Importing a file leaves your sync setup and machine performance settings as they are.
