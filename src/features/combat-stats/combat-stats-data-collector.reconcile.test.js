@@ -841,3 +841,42 @@ describe('a snapshot that lags behind a counted event', () => {
         expect(self().inventoryAmount[GUMMY]).toBe(499);
     });
 });
+
+describe('food eaten on every cooldown', () => {
+    /** An hour of a food used the moment it is ready, then the figures the next battle shows */
+    const eatForAnHour = async (combatStats, cooldownSeconds, mate = false) => {
+        const uses = 3600 / cooldownSeconds;
+        const eater = (count) => ({ ...player('other', 'Mate', [slot(GUMMY, count)]), combatDetails: { combatStats } });
+        const message = (battleId, count) => {
+            const made = battle({ battleId, self: [slot(GUMMY, count)], others: mate ? [eater(count)] : [] });
+            if (!mate) made.players[0].combatDetails = { combatStats };
+            return made;
+        };
+        await collector.onNewBattle(message(1, 10000));
+        for (let use = 1; use <= uses; use++) {
+            vi.advanceTimersByTime(cooldownSeconds * SECOND);
+            await collector.onConsumableUsed(used(GUMMY, 10000 - use));
+            if (use % 2 === 0) await collector.onNewBattle(message(1 + use / 2, 10000 - use));
+        }
+        return collector.latestCombatData.players[mate ? 1 : 0].consumables[0];
+    };
+
+    test.each([false, true])(
+        'a Gluttonous Pouch at +20 runs it out a sixth sooner (party member: %s)',
+        async (mate) => {
+            const shown = await eatForAnHour({ foodHaste: 0.2 }, 50, mate);
+
+            // 72 an hour, less a little for the tenth of the figure that leans on the ten-minute default
+            expect(shown.consumptionRate * 3600).toBeGreaterThan(71.5);
+            expect(shown.consumptionRate * 3600).toBeLessThanOrEqual(72 + 1e-9);
+            // About 138 hours for the 9,928 left; it used to read 165
+            expect(Math.abs(shown.timeToZeroSeconds / 3600 - 9928 / 72)).toBeLessThan(1);
+        }
+    );
+
+    test('without the pouch it still never reads faster than one a minute', async () => {
+        const shown = await eatForAnHour({}, 60);
+
+        expect(shown.consumptionRate * 3600).toBeCloseTo(60, 6);
+    });
+});
