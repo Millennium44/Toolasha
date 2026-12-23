@@ -111,3 +111,41 @@ describe('rate ranks', () => {
         expect(places[1]).toContain('\u{1F949}');
     });
 });
+
+describe('a new reading for a board already on screen', () => {
+    test('the columns follow the rows the game draws after the message', () => {
+        drawBoard([
+            [1, 'A'],
+            [2, 'B'],
+        ]);
+        // The message reaches Toolasha while the game is still reading it, before the game redraws
+        game.previousRank = { B: { rank: 2, at: Date.now() - 1000 } };
+        game.onMessage({ leaderboardCategory: 'foraging' });
+        // The game then updates its rows in place: B passes A, and C is new on the page
+        const tbody = document.querySelector('tbody');
+        const entrant = document.createElement('tr');
+        entrant.innerHTML = '<td>3</td><td>C</td><td>100</td><td>1,000</td>';
+        tbody.appendChild(entrant);
+        for (const tr of tbody.children) {
+            const rank = { B: 1, A: 2, C: 3 }[tr.children[1].textContent];
+            tr.children[0].textContent = String(rank);
+        }
+        vi.runAllTimers();
+
+        const row = (name) => [...tbody.children].find((tr) => tr.children[1].textContent === name);
+        expect(cells(row('C')).length).toBe(cells(row('A')).length);
+        expect(cells(row('C'))[0].textContent).toContain('200');
+        expect(row('B').children[0].textContent).toBe('1▲1');
+    });
+
+    test('nothing is drawn when the feature is switched off before the redraw', () => {
+        drawBoard([
+            [1, 'A'],
+            [2, 'B'],
+        ]);
+        game.onMessage({ leaderboardCategory: 'foraging' });
+        display.cleanup();
+        vi.runAllTimers();
+        expect(document.querySelectorAll('.mwi-leaderboard-xp')).toHaveLength(0);
+    });
+});

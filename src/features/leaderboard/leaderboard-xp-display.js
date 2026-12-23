@@ -325,6 +325,7 @@ class LeaderboardXPDisplay {
     constructor() {
         this.initialized = false;
         this.unregisterObservers = [];
+        this._refreshTimer = null;
     }
 
     initialize() {
@@ -342,7 +343,11 @@ class LeaderboardXPDisplay {
         this.unregisterObservers.push(unregLeaderboard);
 
         this._boundRefreshLeaderboard = (data) => {
-            this._refreshLeaderboardIfVisible(data?.leaderboardCategory);
+            // Listeners run while the game is still reading the message, so the board on screen has the last
+            // reading's rows. Redrawn after the game has: it updates the rows in place and would leave
+            // players new to the page without cells and wipe the movement marks
+            clearTimeout(this._refreshTimer);
+            this._refreshTimer = setTimeout(() => this._refreshLeaderboardIfVisible(data?.leaderboardCategory), 0);
         };
         webSocketHook.on('leaderboard_updated', this._boundRefreshLeaderboard);
         // A sync pull brought readings in: rebuild the open board's rate columns from them
@@ -351,7 +356,10 @@ class LeaderboardXPDisplay {
                 this._refreshLeaderboardIfVisible(leaderboardXPTracker.getLastLeaderboardCategory())
             )
         );
-        this.unregisterObservers.push(() => webSocketHook.off('leaderboard_updated', this._boundRefreshLeaderboard));
+        this.unregisterObservers.push(() => {
+            webSocketHook.off('leaderboard_updated', this._boundRefreshLeaderboard);
+            clearTimeout(this._refreshTimer);
+        });
 
         this.initialized = true;
     }
