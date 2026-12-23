@@ -109,6 +109,35 @@ function drawSessionStats(body, party) {
 }
 
 /**
+ * The figures behind the verdict. In a party it is the party's, since `result`'s own are the viewer's
+ * alone; a party that could not be placed has none, rather than borrowing the viewer's.
+ *
+ * @param {Object} result - From `combatDropLuck.resultFor`
+ * @param {Object} party - From `partyLuck`
+ * @returns {{inParty: boolean, percentile: string, words: string, tone: string|null, difference: number|null,
+ *   yours: string}}
+ */
+function verdictFigures(result, party) {
+    const inParty = party.players.length > 1;
+    const source = inParty ? result.party || {} : result;
+    const placed = Number.isFinite(source.percentile);
+    const verdict = placed ? describeLuck(source.percentile) : { text: '—', tone: null };
+    return {
+        inParty,
+        percentile: placed ? formatOrdinal(source.percentile) : '—',
+        words: verdict.text,
+        tone: verdict.tone,
+        difference: placed ? (source.income || 0) - (source.expected || 0) : null,
+        yours: inParty && Number.isFinite(result.percentile) ? ` (you ${formatOrdinal(result.percentile)})` : '',
+    };
+}
+
+/** A signed coin difference, or a dash where there is none */
+function signedCoins(difference) {
+    return difference === null ? '—' : `${difference >= 0 ? '+' : ''}${formatKMB(difference)}`;
+}
+
+/**
  * The verdict the Drop Luck tile carries, in words.
  *
  * It used to have a panel of its own. Two panels split one question — a
@@ -116,39 +145,37 @@ function drawSessionStats(body, party) {
  * answer was always in the half you did not open. It is a card here.
  *
  * @param {HTMLElement} body - Where it goes
+ * @param {Object} party - From `partyLuck`
  */
-function drawVerdict(body) {
+function drawVerdict(body, party) {
     // The zone being fought, not whatever was last measured: after a zone or tier switch `lastResult`
     // still names the old one until the new zone's first analysis lands
     const result = combatDropLuck.resultFor(combatDropLuck.context);
     if (!result) return;
 
-    // `describeLuck` returns `{text, tone}`; the object itself reaching a line
-    // is how this last went wrong
-    const verdict = describeLuck(result.percentile);
+    const { inParty, percentile, words, tone, difference, yours } = verdictFigures(result, party);
     const card = panelCard(body, 'Verdict');
-    const difference = (result.income || 0) - (result.expected || 0);
 
     card.append(
-        panelLine('Percentile', formatOrdinal(result.percentile), ROW_COLORS.accent),
-        panelLine(
-            'In words',
-            verdict.text,
-            { lucky: ROW_COLORS.good, unlucky: ROW_COLORS.bad, normal: ROW_COLORS.neutral }[verdict.tone]
-        ),
+        panelLine('Percentile', `${percentile}${yours}`, ROW_COLORS.accent),
+        panelLine('In words', words, { lucky: ROW_COLORS.good, unlucky: ROW_COLORS.bad }[tone] || ROW_COLORS.neutral),
         // The percentile alone cannot say whether the verdict is about a
         // fortune or a rounding error
         panelLine(
             'Difference',
-            `${difference >= 0 ? '+' : ''}${formatKMB(difference)}`,
-            difference >= 0 ? ROW_COLORS.good : ROW_COLORS.bad,
+            signedCoins(difference),
+            difference === null ? ROW_COLORS.dim : difference >= 0 ? ROW_COLORS.good : ROW_COLORS.bad,
             'How many coins the verdict is actually about.'
         )
     );
 
     if (result.hasBonuses) {
         card.appendChild(
-            panelNote('Drop-rate bonuses were included in the expectation, so this is luck against your own setup.')
+            panelNote(
+                `Drop-rate bonuses were included in the expectation, so this is luck against ${
+                    inParty ? "each member's" : 'your'
+                } own setup.`
+            )
         );
     }
 }
@@ -394,11 +421,12 @@ export function buildPartyLuckSummaryText(party, chest) {
     const lines = ['Party Luck'];
     const result = combatDropLuck.resultFor(combatDropLuck.context);
     if (result) {
-        const verdict = describeLuck(result.percentile);
-        const difference = (result.income || 0) - (result.expected || 0);
+        const { percentile, words, difference, yours } = verdictFigures(result, party);
         lines.push(
-            `Verdict: ${formatOrdinal(result.percentile)} percentile — ${verdict.text} ` +
-                `(${difference >= 0 ? '+' : ''}${formatKMB(difference)})`
+            difference === null
+                ? `Verdict: ${percentile}${yours}`
+                : `Verdict: ${percentile} percentile — ${words} (${signedCoins(difference)})` +
+                      (yours && `;${yours.replace(/[()]/g, '')}`)
         );
     }
     lines.push(`Battles: ${formatWithSeparator(party.battles)}, Party: ${party.players.length}`);
@@ -491,7 +519,7 @@ export const partyLuckPanel = createPanel({
         }
 
         body.appendChild(copyBar(buildPartyLuckSummaryText(party, chest)));
-        drawVerdict(body);
+        drawVerdict(body, party);
         drawSessionStats(body, party);
         drawRevenue(body, party);
         for (const player of party.players) drawPlayerTable(body, player);

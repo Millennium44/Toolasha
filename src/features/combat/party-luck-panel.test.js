@@ -88,6 +88,8 @@ beforeEach(() => {
         hasBonuses: true,
         actionHrid: '/actions/zone',
         difficultyTier: 2,
+        // The fixture is a party of two, so the party's line has its own figures
+        party: { percentile: 0.7, income: 9_000_000, expected: 7_000_000 },
     };
     game.monsters = {
         '/monsters/grunt': { dropTable: [{ itemHrid: '/items/a', dropRate: 0.1, minCount: 1, maxCount: 1 }] },
@@ -144,9 +146,9 @@ describe('the panel renders', () => {
         partyLuckPanel.show();
 
         expect(text()).toContain('Verdict');
-        expect(text()).toContain('15th percentile');
+        expect(text()).toContain('70th percentile');
         // A percentile alone cannot tell a fortune from a rounding error
-        expect(text()).toContain('+1.0M');
+        expect(text()).toContain('+2.0M');
         expect(text()).not.toContain(FAILED);
     });
 
@@ -219,6 +221,44 @@ describe('the panel renders', () => {
     });
 });
 
+describe('whose verdict it is', () => {
+    const copied = () => buildPartyLuckSummaryText(partyLuck(game.context), null);
+
+    test('in a party the card and the copy give the party, with your own beside it', () => {
+        partyLuckPanel.show();
+
+        expect(text()).toContain('70th (you 15th)');
+        expect(text()).toContain('+2.0M');
+        expect(text()).not.toContain('+1.0M');
+        expect(copied()).toContain('Verdict: 70th percentile');
+        expect(copied()).toContain('(+2.0M)');
+        expect(copied()).toContain('you 15th');
+    });
+
+    test('a party that cannot be placed reads as a dash, not as your own figure', () => {
+        game.luck.party = null;
+        partyLuckPanel.show();
+
+        expect(text()).toContain('— (you 15th)');
+        expect(text()).not.toContain('15th percentile');
+        expect(text()).not.toContain('+1.0M');
+        expect(text()).not.toContain('0th percentile');
+        expect(copied()).toContain('Verdict: — (you 15th)');
+        expect(copied()).not.toContain('+1.0M');
+    });
+
+    test('solo, the verdict is your own and says nothing about a party', () => {
+        game.players = [game.players[0]];
+        game.luck.party = null;
+        partyLuckPanel.show();
+
+        expect(text()).toContain('15th percentile');
+        expect(text()).toContain('+1.0M');
+        expect(text()).not.toContain('(you');
+        expect(copied()).toContain('Verdict: 15th percentile — 15th percentile (+1.0M)');
+    });
+});
+
 describe('the copy button', () => {
     const button = () => [...partyLuckPanel.panel.querySelectorAll('button')].find((el) => el.textContent === '⧉');
 
@@ -232,7 +272,7 @@ describe('the copy button', () => {
         partyLuckPanel.show();
         button().click();
 
-        expect(written[0]).toContain('15th percentile');
+        expect(written[0]).toContain('70th percentile');
         expect(written[0]).toContain('Geared');
         expect(written[0]).toContain('Bare');
         expect(written[0]).toContain('TOTAL');
@@ -250,7 +290,7 @@ describe('the copy button', () => {
         button().click();
 
         expect(text()).not.toContain('Verdict');
-        expect(written[0]).not.toContain('15th percentile');
+        expect(written[0]).not.toContain('70th');
         expect(written[0]).toContain('Geared');
     });
 
