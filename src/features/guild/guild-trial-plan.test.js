@@ -289,6 +289,16 @@ describe('the plan record', () => {
 });
 
 describe('merging two devices trial plans', () => {
+    test('an edit made after pulling a fast-clock plan is not undone by the next pull', async () => {
+        const ahead = { text: 'Alice: Sweep', savedAt: Date.now() + 60 * 60 * 1000 };
+        disk.keys['guildTrialAbilityPlan_Owls'] = ahead;
+        const plan = new GuildTrialPlan();
+        await plan.initialize('Owls');
+        await plan.setText('Alice: Fierce Aura');
+
+        expect(mergePlanRecords(disk.keys['guildTrialAbilityPlan_Owls'], ahead).text).toBe('Alice: Fierce Aura');
+    });
+
     test('the plan saved later wins, in either direction', () => {
         const mine = { text: 'Alice: Fierce Aura', savedAt: 5000 };
         const theirs = { text: 'Bob: Aqua Aura', savedAt: 1000 };

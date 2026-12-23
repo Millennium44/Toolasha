@@ -750,7 +750,10 @@ class GuildTrialPlan {
         const diff = planDiff(previous, next);
 
         this.cache = null;
-        this.record.set({ text: String(text ?? ''), savedAt: Date.now(), diff });
+        // Past the held stamp when a fast-clock device wrote it: this edit was made after seeing that one,
+        // and a smaller stamp would let the next pull put the old plan back
+        const savedAt = Math.max(Date.now(), (Number(this.record.get()?.savedAt) || 0) + 1);
+        this.record.set({ text: String(text ?? ''), savedAt, diff });
         return this.record.save();
     }
 
