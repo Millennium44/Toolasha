@@ -36,6 +36,7 @@ import {
 import bundledCombatStatsCollector from '../combat-stats/combat-stats-data-collector.js';
 import * as bundledEnhancementStorage from '../enhancement/enhancement-storage.js';
 import { createAlchemySessionStore, NO_CHARACTER } from '../alchemy/alchemy-session-store.js';
+import { withoutMistakenRepair } from '../alchemy/transmute-session-repair.js';
 import bundledLootLogHistory from '../actions/loot-log-history.js';
 import bundledTaskCompletionTracker from '../tasks/task-completion-tracker.js';
 import networthHistory from './networth-history.js';
@@ -237,7 +238,8 @@ async function collectAlchemySessions() {
         const rows = await attempt(`${kind} sessions`, () => store.load(charId), []);
         // A live-safe store stays subscribed to sync pulls until it is let go
         store.dispose?.();
-        for (const session of rows) if (session) sessions.push({ ...session, kind });
+        // The transmute tracker's own load undoes an older build's mistaken stamp; this reads the store past it
+        for (const session of rows) if (session) sessions.push({ ...withoutMistakenRepair(session), kind });
     }
 
     return sessions;

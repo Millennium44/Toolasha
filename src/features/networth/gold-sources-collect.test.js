@@ -18,6 +18,8 @@ const game = vi.hoisted(() => ({
     liveDays: [],
     /** Item details by hrid, for the basis pricer's openable branch */
     details: {},
+    /** Stored alchemy sessions by store key */
+    alchemy: {},
     /** Expected-value answers by hrid */
     ev: {},
     /** Untradable capes: hrid -> level -> {value, partial} from the shared cape convention */
@@ -51,7 +53,7 @@ vi.mock('../combat-stats/combat-stats-data-collector.js', () => ({
 }));
 vi.mock('../enhancement/enhancement-storage.js', () => ({ loadSessions: async () => ({}) }));
 vi.mock('../alchemy/alchemy-session-store.js', () => ({
-    createAlchemySessionStore: () => ({ load: async () => [] }),
+    createAlchemySessionStore: (key) => ({ load: async () => game.alchemy[key] || [] }),
     mergeSessionCopies: (a) => a,
     NO_CHARACTER: 'none',
 }));
@@ -112,6 +114,7 @@ const session = (start, names = ['Me']) => ({
 
 beforeEach(() => {
     game.details = {};
+    game.alchemy = {};
     game.ev = {};
     game.capes = {};
     game.capeCalls = [];
@@ -119,6 +122,35 @@ beforeEach(() => {
     game.live = null;
     game.lastRun = undefined;
     game.liveDays = [];
+});
+
+describe('alchemy sessions', () => {
+    test('a self-return count an older build lowered by mistake is read as it was recorded', async () => {
+        const selfReturn = { count: 5, totalValue: 0, priceEach: 0, isSelfReturn: true, unpriced: false };
+        const recorded = {
+            id: 'transmute_1',
+            trackerVersion: 6,
+            totalAttempts: 10,
+            results: { '/items/mirror_of_protection': selfReturn },
+        };
+        const lowered = {
+            ...recorded,
+            results: {
+                '/items/mirror_of_protection': { ...selfReturn, count: 2, recordedCount: 5, countBasis: 'derived' },
+            },
+            repair: {
+                id: 'transmute-self-return-batching',
+                at: 9,
+                outcome: 'repaired',
+                itemHrid: '/items/mirror_of_protection',
+                from: 5,
+                to: 2,
+            },
+        };
+        game.alchemy = { transmuteSessions: [lowered] };
+        const inputs = await collectGoldSourceInputs({ price: () => 0 });
+        expect(inputs.alchemySessions).toEqual([{ ...recorded, kind: 'transmute' }]);
+    });
 });
 
 describe('the live combat record', () => {
