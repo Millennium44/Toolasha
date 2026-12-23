@@ -20,6 +20,7 @@
 
 import { createChunkedHistory, timeChunkId } from '../../utils/chunked-history.js';
 import { pickCosts } from './alchemy-cost-record.js';
+import { hasMistakenRepair, withoutMistakenRepair } from './transmute-session-repair.js';
 
 const STORAGE_STORE = 'alchemyHistory';
 
@@ -86,7 +87,11 @@ export function createAlchemySessionStore(baseKey, label) {
  * newer version, and the newer is the one with more attempts — the counter
  * every other figure in the session grows with. A tie prefers the copy the
  * transmute repair has stamped (the repair rewrites counts without adding
- * attempts, and an unstamped copy would only be repaired again), then the one
+ * attempts, and an unstamped copy would only be repaired again), except on a
+ * session that carries a tracker version: the bug that repair is for was fixed
+ * before versions existed, so there the stamp is an older build's mistake, the
+ * copy without it wins, and a stamped copy kept anyway has it undone where that
+ * is exact (`withoutMistakenRepair`). Then the one
  * seen acting later, then the one whose resume point was dropped (its run is
  * over, which moves nothing else), then the first copy, which in a fold is
  * this device's.
@@ -110,8 +115,7 @@ export function mergeSessionCopies(a, b) {
         finite(a.editedAt) !== finite(b.editedAt)
             ? (kept.costs ?? (kept === a ? b : a).costs)
             : pickCosts(a.costs, b.costs);
-    if (costs && costs !== kept.costs) return { ...kept, costs };
-    return kept;
+    return withoutMistakenRepair(costs && costs !== kept.costs ? { ...kept, costs } : kept);
 }
 
 /**
@@ -135,7 +139,10 @@ function keepOneCopy(a, b) {
     const attemptsA = finite(a.totalAttempts);
     const attemptsB = finite(b.totalAttempts);
     if (attemptsA !== attemptsB) return attemptsB > attemptsA ? b : a;
-    if (!a.repair !== !b.repair) return b.repair ? b : a;
+    if (!a.repair !== !b.repair) {
+        const [stamped, clean] = b.repair ? [b, a] : [a, b];
+        return hasMistakenRepair(stamped) ? clean : stamped;
+    }
     const seenA = finite(a.lastActivityTime);
     const seenB = finite(b.lastActivityTime);
     if (seenA !== seenB) return seenB > seenA ? b : a;

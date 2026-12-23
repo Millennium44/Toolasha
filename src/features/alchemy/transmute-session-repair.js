@@ -57,7 +57,8 @@
  * something the wire reported. So the session carries a `repair` stamp naming
  * the original value, and the repaired result entry keeps `recordedCount`
  * alongside `countBasis: 'derived'`. The stamp is also what makes the repair
- * idempotent: a session that carries it is never examined again.
+ * idempotent: a session that carries it is never repaired again (a stamp on a
+ * versioned session is a mistake and is undone, see `withoutMistakenRepair`).
  *
  * ## Completion is recorded per session, in the write that makes the change
  *
@@ -94,6 +95,58 @@ export function resetRepairState() {
  */
 function alreadyStamped(session) {
     return session?.repair?.id === REPAIR_ID;
+}
+
+/**
+ * Whether this repair's stamp sits on a session it never applied to.
+ *
+ * The tracker began stamping its version after the batching bug was fixed, so a versioned session cannot hold
+ * it. A build that did not check the version stamps one anyway (a drop of 800 star fragments outnumbers its
+ * successes honestly), and a sync brings that copy here.
+ * @param {Object} session - A stored transmute session
+ * @returns {boolean} True when the stamp is to be ignored
+ */
+export function hasMistakenRepair(session) {
+    return alreadyStamped(session) && sessionTrackerVersion(session) !== null;
+}
+
+/**
+ * A session as it was before a build that did not check the version stamped it.
+ *
+ * An `unreliable` stamp changed no count, so removing it is exact. A `repaired` one lowered the self-returns from
+ * `from` to `to`; attempts recorded since were added to the lowered count, so adding the difference back is exact
+ * too. That holds only while the record still reads as the repair left it: a hand edit, or a count merged from
+ * several parts, is left whole, stamp and all, because its count can no longer be told apart.
+ * @param {Object} session - A stored transmute session
+ * @returns {Object} The same object when there is nothing to undo, otherwise a corrected copy
+ */
+export function withoutMistakenRepair(session) {
+    if (!hasMistakenRepair(session)) return session;
+    const { repair, ...rest } = session;
+    const results = session.results || {};
+
+    if (repair.outcome === 'unreliable') {
+        // A lowered count under this stamp came from another part of a merged record
+        return Object.values(results).some((result) => result?.countBasis === 'derived') ? session : rest;
+    }
+
+    const { itemHrid, from, to } = repair;
+    const result = results[itemHrid];
+    const asRepaired =
+        repair.outcome === 'repaired' &&
+        !session.editedAt &&
+        Number.isFinite(from) &&
+        Number.isFinite(to) &&
+        from > to &&
+        result?.isSelfReturn === true &&
+        result.countBasis === 'derived' &&
+        result.recordedCount === from &&
+        Number.isFinite(result.count) &&
+        result.count >= to;
+    if (!asRepaired) return session;
+
+    const { recordedCount: _recordedCount, countBasis: _countBasis, ...observed } = result;
+    return { ...rest, results: { ...results, [itemHrid]: { ...observed, count: result.count + (from - to) } } };
 }
 
 /**
@@ -219,14 +272,18 @@ function applyPlan(session, plan, at) {
  *
  * @param {Array<Object>} sessions - Stored transmute sessions
  * @param {number} [at] - Timestamp for the stamps, for tests
- * @returns {{sessions: Array<Object>, repaired: number, flagged: number, changed: boolean}} The outcome
+ * @returns {{sessions: Array<Object>, repaired: number, flagged: number, undone: number, changed: boolean}} The
+ *   outcome; `undone` counts mistaken stamps taken back off
  */
 export function repairTransmuteSessions(sessions, at = Date.now()) {
     const list = Array.isArray(sessions) ? sessions : [];
     let repaired = 0;
     let flagged = 0;
+    let undone = 0;
 
-    const next = list.map((session) => {
+    const next = list.map((stored) => {
+        const session = withoutMistakenRepair(stored);
+        if (session !== stored) undone += 1;
         const plan = planSessionRepair(session);
         if (plan.action === 'none') return session;
         if (plan.action === 'repair') repaired += 1;
@@ -234,8 +291,8 @@ export function repairTransmuteSessions(sessions, at = Date.now()) {
         return applyPlan(session, plan, at);
     });
 
-    const changed = repaired + flagged > 0;
-    return { sessions: changed ? next : list, repaired, flagged, changed };
+    const changed = repaired + flagged + undone > 0;
+    return { sessions: changed ? next : list, repaired, flagged, undone, changed };
 }
 
 /**
@@ -251,10 +308,12 @@ export function repairTransmuteSessions(sessions, at = Date.now()) {
  * @returns {Promise<Array<Object>>} The sessions to use
  */
 export async function ensureSessionsRepaired(scope, sessions, save) {
-    if (!scope || repairedScopes.has(scope)) return sessions;
+    if (!scope) return sessions;
+    // A sync pull can bring a mistaken stamp after the scope was done, so that part is read past every time
+    if (repairedScopes.has(scope)) return sessions.map(withoutMistakenRepair);
 
     try {
-        const { sessions: next, repaired, flagged, changed } = repairTransmuteSessions(sessions);
+        const { sessions: next, repaired, flagged, undone, changed } = repairTransmuteSessions(sessions);
         if (!changed) {
             repairedScopes.add(scope);
             return sessions;
@@ -271,7 +330,7 @@ export async function ensureSessionsRepaired(scope, sessions, save) {
         repairedScopes.add(scope);
         console.info(
             `[TransmuteSessionRepair] Repaired ${repaired} session(s) and flagged ${flagged} as unreliable ` +
-                'after the self-return batching bug'
+                `after the self-return batching bug; took a mistaken stamp off ${undone}`
         );
         return next;
     } catch (error) {
@@ -282,4 +341,12 @@ export async function ensureSessionsRepaired(scope, sessions, save) {
     }
 }
 
-export default { REPAIR_ID, repairTransmuteSessions, planSessionRepair, ensureSessionsRepaired, resetRepairState };
+export default {
+    REPAIR_ID,
+    repairTransmuteSessions,
+    planSessionRepair,
+    ensureSessionsRepaired,
+    resetRepairState,
+    hasMistakenRepair,
+    withoutMistakenRepair,
+};
