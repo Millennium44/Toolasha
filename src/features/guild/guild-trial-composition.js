@@ -125,12 +125,14 @@ export function parseRosterNames(text) {
  * Info captures, which are authoritative, and the stored loadouts, which are
  * whatever was last seen. Captures win where both exist. A name neither knows
  * is carried through with `known: false` rather than dropped — an unknown kit
- * is the single most important thing the coverage line has to count.
+ * is the single most important thing the coverage line has to count. So is one
+ * whose combat sheet was seen without its abilities; the sheet still informs the
+ * class.
  *
  * @param {Array<string>} names - The proposed roster
  * @param {Object} [sources] - Where kits come from
- * @param {Object} [sources.captures] - `name (lowercased) → {abilities, stats}`
- * @param {Object} [sources.loadouts] - `name (lowercased) → {abilities, stats}`
+ * @param {Object} [sources.captures] - `name (lowercased) → {abilities, abilitiesAuthoritative, stats}`
+ * @param {Object} [sources.loadouts] - `name (lowercased) → {abilities, abilitiesAuthoritative, stats}`
  * @param {Object} [sources.abilityDetailMap] - Game data, for the class inference
  * @returns {Array<{name: string, known: boolean, source: string|null,
  *   abilities: Array<Object>, stats: Object|null, classTag: Object|null}>} One entry per name
@@ -148,7 +150,9 @@ export function resolveRosterKits(names, { captures = {}, loadouts = {}, ability
         // An empty stats object is a sighting that read no sheet, not a sheet
         // full of zeros — it must not make a name count as known
         const stats = held?.stats && Object.keys(held.stats).length > 0 ? held.stats : null;
-        const known = abilities.length > 0 || Boolean(stats);
+        // A sheet alone (a unit popup) never listed the abilities, so it cannot say
+        // what is missing: only a kit that was read, an empty one included, is known
+        const known = abilities.length > 0 || held?.abilitiesAuthoritative === true;
 
         return {
             name: String(name || '').trim(),
@@ -156,7 +160,7 @@ export function resolveRosterKits(names, { captures = {}, loadouts = {}, ability
             source: capture ? 'capture' : loadout ? 'loadout' : null,
             abilities,
             stats,
-            classTag: known ? inferClass({ kit: abilities, stats }, abilityDetailMap) : null,
+            classTag: known || stats ? inferClass({ kit: abilities, stats }, abilityDetailMap) : null,
         };
     });
 }
@@ -235,9 +239,10 @@ function utilityCheck({ key, hrid, label, members, bench, complete }) {
  *
  * @param {Array<Object>} members - Resolved roster kits
  * @param {Object} abilityDetailMap - Game data
+ * @param {boolean} complete - Whether every roster kit is known
  * @returns {Object} A check
  */
-function duplicateAuraCheck(members, abilityDetailMap) {
+function duplicateAuraCheck(members, abilityDetailMap, complete) {
     const known = members.filter((member) => member.known);
     const playerDTOs = known.map((member, index) => ({
         hrid: `roster${index}`,
@@ -250,6 +255,11 @@ function duplicateAuraCheck(members, abilityDetailMap) {
     // kits that may carry the same aura
     const warnings = playerDTOs.length >= 2 ? duplicateAuraWarnings(playerDTOs, playerInfo, abilityDetailMap) : [];
 
+    if (!warnings.length && !complete) {
+        return check('duplicateAuras', 'unknown', 'No aura is known to be brought twice', {
+            detail: 'Some kits on this roster have never been captured, so two of them may still share an aura.',
+        });
+    }
     if (!warnings.length) return check('duplicateAuras', 'ok', 'No aura is brought twice');
     return check('duplicateAuras', 'gap', `${warnings.length} aura${warnings.length === 1 ? '' : 's'} brought twice`, {
         detail: warnings.join('\n'),
@@ -361,7 +371,7 @@ export function lintComposition({
             bench,
             complete,
         }),
-        duplicateAuraCheck(roster, abilityDetailMap),
+        duplicateAuraCheck(roster, abilityDetailMap, complete),
         tankCheck(roster, bench, tier, complete),
     ];
 
