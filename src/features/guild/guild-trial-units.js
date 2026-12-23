@@ -219,6 +219,14 @@ function readNumber(value) {
 }
 
 /**
+ * Vitals already read off a sheet, by its `rows` array.
+ *
+ * Every unnamed unit is matched against every captured sheet on every tick, about sixty a second. A
+ * sighting's rows are built once and never edited (a newer one brings its own array), so one reading lasts.
+ */
+const sheetVitals = new WeakMap();
+
+/**
  * The maximum health and mana a captured sheet states.
  *
  * From the sheet's *rows*, which are what the game displayed, and never from
@@ -230,9 +238,13 @@ function readNumber(value) {
  */
 export function loadoutVitals(loadout) {
     const rows = Array.isArray(loadout?.rows) ? loadout.rows : [];
-    const find = (label) => rows.find((row) => String(row?.label || '').toLowerCase() === label)?.value;
+    const held = sheetVitals.get(rows);
+    if (held) return { ...held };
 
-    return { mHP: readNumber(find('max hp')), mMP: readNumber(find('max mp')) };
+    const find = (label) => rows.find((row) => String(row?.label || '').toLowerCase() === label)?.value;
+    const vitals = { mHP: readNumber(find('max hp')), mMP: readNumber(find('max mp')) };
+    sheetVitals.set(rows, vitals);
+    return { ...vitals };
 }
 
 /**

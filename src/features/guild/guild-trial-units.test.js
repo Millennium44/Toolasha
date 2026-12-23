@@ -65,6 +65,29 @@ describe('loadoutVitals', () => {
         expect(loadoutVitals({ rows: [{ label: 'Armor', value: '339' }] })).toEqual({ mHP: null, mMP: null });
         expect(loadoutVitals(null)).toEqual({ mHP: null, mMP: null });
     });
+
+    test('a sheet is read once, and a newer sighting of the same member is read afresh', () => {
+        const held = sheet('ICMeow', 2612, 2180);
+        let reads = 0;
+        const countReads = (row, label) =>
+            Object.defineProperty(row, 'label', {
+                get: () => {
+                    reads += 1;
+                    return label;
+                },
+            });
+        held.rows.forEach((row) => countReads(row, row.label));
+        const first = loadoutVitals(held);
+        const afterFirst = reads;
+        expect(loadoutVitals(held)).toEqual(first);
+        expect(first).toEqual({ mHP: 2612, mMP: 2180 });
+        expect(reads).toBe(afterFirst);
+
+        // A caller editing its answer does not edit the next one
+        first.mHP = 1;
+        expect(loadoutVitals(held).mHP).toBe(2612);
+        expect(loadoutVitals({ ...sheet('ICMeow', 2700, 2200) })).toEqual({ mHP: 2700, mMP: 2200 });
+    });
 });
 
 describe('matchByVitals', () => {
