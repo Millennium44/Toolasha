@@ -75,8 +75,9 @@ export function describeShortfall({ tier, remaining, total, unit = 'HP' } = {}) 
 
     if (remaining === 0) return `T${tier} finished exactly as the hour ended.`;
 
-    const done = Math.max(0, Math.min(1, 1 - remaining / total));
-    return `Stopped ${Math.round(done * 100)}% into T${tier} — ${whole(remaining)} of ${whole(total)} ${unit} left.`;
+    // Something was left, so never the 100% a finished tier would read
+    const done = Math.max(0, Math.min(99, Math.round((1 - remaining / total) * 100)));
+    return `Stopped ${done}% into T${tier} — ${whole(remaining)} of ${whole(total)} ${unit} left.`;
 }
 
 /**

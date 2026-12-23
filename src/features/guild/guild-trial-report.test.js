@@ -127,6 +127,10 @@ describe('describeShortfall', () => {
         expect(line).toContain('112,000 of 669,500 HP left');
     });
 
+    test('a tier with a sliver left is not called 100% done', () => {
+        expect(describeShortfall({ tier: 6, remaining: 1000, total: 669_500 })).toContain('Stopped 99% into T6');
+    });
+
     test('a tier that finished on the buzzer says so', () => {
         expect(describeShortfall({ tier: 4, remaining: 0, total: 669_500 })).toContain('exactly as the hour ended');
     });
