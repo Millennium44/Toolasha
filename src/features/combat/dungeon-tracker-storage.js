@@ -284,6 +284,88 @@ function canonicalTombstoneIdentity(id, at) {
     return `${parts[0]}|${new Date(at).toISOString()}|${parts[2]}`;
 }
 
+/** How far apart two records of one run may say it started. A live run whose opening key count was missed is timed from wave 1. */
+export const SAME_RUN_START_MS = 10_000;
+
+/** How far apart they may say it ended. Both ends are the server's stamp for one message, one of them cut to the second. */
+export const SAME_RUN_END_MS = 2_000;
+
+/**
+ * A team as a comparable value, whatever order its names were written in.
+ * @param {*} teamKey - A run's `teamKey`
+ * @returns {string|null} The names sorted and joined, or null when the run names no team
+ */
+function comparableTeam(teamKey) {
+    if (typeof teamKey !== 'string' || teamKey.trim() === '') return null;
+    return teamKey.split(',').sort().join(',');
+}
+
+/**
+ * Whether a run ended on a server-stamped party message rather than on a device's own clock.
+ *
+ * A device clock can be off by a whole run, which would put one run's copy exactly over the next one, so a run
+ * timed by it (`validated: false`) is never matched by its times. Nor is a legacy record that does not say.
+ * @param {Object} run - A run
+ * @returns {boolean}
+ */
+function isServerTimed(run) {
+    return run?.validated == null ? run?.source === 'chat' : run.validated === true;
+}
+
+/**
+ * Whether two values both known are different.
+ * @param {*} a
+ * @param {*} b
+ * @returns {boolean}
+ */
+function contradicts(a, b) {
+    return a != null && b != null && a !== b;
+}
+
+/**
+ * Whether `other` is the run `stored` already records, timed by another route.
+ *
+ * {@link runIdentity} answers for two copies of one written record. This answers for two independent recordings
+ * (watched live, rebuilt from chat), whose times differ by up to a few seconds. A wrong yes hides a run that
+ * really happened and a wrong no only leaves a duplicate, so it says yes only when they cannot be two runs:
+ *
+ * - the same team, both timed by the server, and nothing known on both sides that differs (dungeon, tier, result);
+ * - BOTH ends agree. A team's runs never overlap, so two of them start at least one run length apart. The start
+ *   alone is not enough: a record that swallowed two runs shares its start with the first and its end with the
+ *   second. The allowance is also at most a quarter of the shorter run, so it cannot span one.
+ *
+ * A stored run with no dungeon name is not matched to one that has it: a name filled in here would not reach
+ * the other devices, whose merge keeps their own copy.
+ *
+ * @param {Object} stored - The run already held
+ * @param {Object} other - The run being added
+ * @returns {boolean} True when `other` adds no run
+ */
+export function isSameRunRecordedTwice(stored, other) {
+    const team = comparableTeam(stored?.teamKey);
+    if (team === null || team !== comparableTeam(other?.teamKey)) return false;
+    if (!isServerTimed(stored) || !isServerTimed(other)) return false;
+
+    if (contradicts(stored.tier, other.tier)) return false;
+    if (contradicts(stored.dungeonHrid || null, other.dungeonHrid || null)) return false;
+    // The hrid settles it where both have one; a name can be in another language
+    if (!(stored.dungeonHrid && other.dungeonHrid)) {
+        const otherName = other.dungeonName && other.dungeonName !== 'Unknown' ? other.dungeonName : null;
+        if (otherName !== null && stored.dungeonName !== otherName) return false;
+    }
+    const outcome = (run) => (isClearRun(run) ? 'clear' : run.result);
+    if (outcome(stored) !== outcome(other)) return false;
+
+    const [startA, startB] = [runTime(stored), runTime(other)];
+    const [lengthA, lengthB] = [Number(stored.duration), Number(other.duration)];
+    if (startA === null || startB === null || !(lengthA > 0) || !(lengthB > 0)) return false;
+    const allowance = Math.min(lengthA, lengthB) / 4;
+    return (
+        Math.abs(startA - startB) < Math.min(SAME_RUN_START_MS, allowance) &&
+        Math.abs(startA + lengthA - (startB + lengthB)) < Math.min(SAME_RUN_END_MS, allowance)
+    );
+}
+
 /**
  * One run's copy with what only its other copy knows: the tier, dungeon and wave
  * times a chat-backfilled copy lacks and a live-tracked one holds, the same fill
@@ -1721,15 +1803,19 @@ class DungeonTrackerStorage {
      * Merge a batch of already-validated runs (a JSON backup import) into the
      * stored history, by the same identity everything else here folds on.
      *
-     * Deliberately not {@link DungeonTrackerStorage#saveTeamRun}'s path: that
-     * method's duplicate check is a fuzzy window (within 10s and 2s of
-     * duration) meant to reconcile two *independent observations* of one run
-     * — the live tracker and a chat backfill timing the same completion to
-     * different precision. An imported run is neither: it is a copy of a
-     * record this store (or a peer's copy of it) already wrote, so the exact
-     * `runIdentity` triple {@link mergeRuns} and the sync fold already use is
-     * the right comparison — anything looser would quietly refuse a second,
-     * genuinely different run that happens to land in the same fuzzy window.
+     * Most imported runs are copies of a record this store (or a peer's copy
+     * of it) already wrote, and the exact `runIdentity` triple settles those.
+     * A file from a friend or a second device can also hold its own recording
+     * of a run this store has, timed by the other route and so a second or so
+     * apart; {@link isSameRunRecordedTwice} settles those, and refuses unless
+     * the two cannot be different runs. Either way the stored copy is kept,
+     * under its own identity and owner (what tombstones and other devices
+     * know it by), and takes only what it lacks: a tier, dungeon or wave times.
+     *
+     * Two exceptions add the run beside the stored copy: a run of the current
+     * character's whose stored copy is somebody else's, which would otherwise
+     * be missing from "This character", and two copies inside one file, which
+     * a backup gives back as it held them.
      *
      * A run whose identity is currently tombstoned is left out rather than
      * revived: an import restoring a run the user deliberately deleted would
@@ -1759,9 +1845,10 @@ class DungeonTrackerStorage {
      * @param {Array<Object>} runs - Runs already checked against the sanity
      *   rules (`dungeon-tracker-run-import.js`), unmerged, as the backup held
      *   them
-     * @returns {Promise<{added: number, alreadyPresent: number, ok: boolean}>}
+     * @returns {Promise<{added: number, alreadyPresent: number, ok: boolean, filled?: number}>}
      *   How many landed and how many were already accounted for (present,
-     *   deleted, or covered by a clear); `ok` is false when the history could
+     *   deleted, or covered by a clear); `filled` is how many of the present
+     *   ones gained a field from the file, absent when none did; `ok` is false when the history could
      *   not be read at all (nothing was written, neither count means
      *   anything) or when the write itself failed (the counts describe what
      *   was merged into memory, but it may not have reached storage yet)
@@ -1793,22 +1880,67 @@ class DungeonTrackerStorage {
         // as-is (which would only catch a tombstone lucky enough to have been
         // written in the canonical spelling to begin with).
         const clearedAt = this._clearedAt;
-        const known = new Set(this._runs.map(canonicalRunIdentity));
+        const known = new Set();
+        const storedById = new Map();
+        // The stored runs by team and by when they ended, so each imported run is compared with a few, not all
+        const storedByEnd = new Map();
+        const endSlot = (run) => Math.floor((runTime(run) + Number(run.duration)) / SAME_RUN_END_MS);
+        for (const run of this._runs) {
+            const id = canonicalRunIdentity(run);
+            known.add(id);
+            if (!storedById.has(id)) storedById.set(id, run);
+            const team = comparableTeam(run?.teamKey);
+            if (team === null || !Number.isFinite(endSlot(run))) continue;
+            const key = `${team}|${endSlot(run)}`;
+            if (storedByEnd.has(key)) storedByEnd.get(key).push(run);
+            else storedByEnd.set(key, [run]);
+        }
+        const asker = currentCharacter();
+        const isMine = (run) => runMatchesCharacter(run, asker.id, asker.name);
+        const storedCopyOf = (run) => {
+            const team = comparableTeam(run?.teamKey);
+            if (team === null) return null;
+            const slot = endSlot(run);
+            for (const near of [slot, slot - 1, slot + 1]) {
+                const copy = (storedByEnd.get(`${team}|${near}`) || []).find(
+                    (stored) => isSameRunRecordedTwice(stored, run) && (isMine(stored) || !isMine(run))
+                );
+                if (copy) return copy;
+            }
+            return null;
+        };
         const canonicalDeleted = new Set();
         for (const [tid, at] of this._deleted) canonicalDeleted.add(canonicalTombstoneIdentity(tid, at));
         const toAdd = [];
         let alreadyPresent = 0;
+        const filled = new Set();
+        const takeMissingFields = (stored, run) => {
+            const merged = fillMissingRunFields(stored, run);
+            if (merged === stored) return;
+            // In place, as `saveTeamRun` fills: the per-team index holds the same object
+            Object.assign(stored, merged);
+            filled.add(stored);
+        };
         for (const run of incoming) {
             const id = canonicalRunIdentity(run);
             const at = runTime(run);
             const coveredByClear = clearedAt > 0 && at !== null && at <= clearedAt;
             if (known.has(id) || canonicalDeleted.has(id) || coveredByClear) {
                 alreadyPresent++;
+                if (storedById.has(id)) takeMissingFields(storedById.get(id), run);
+                continue;
+            }
+            const copy = storedCopyOf(run);
+            if (copy) {
+                alreadyPresent++;
+                takeMissingFields(copy, run);
                 continue;
             }
             known.add(id);
             toAdd.push({ ...run });
         }
+
+        const gained = filled.size > 0 ? { filled: filled.size } : {};
 
         if (toAdd.length === 0) {
             // Nothing new merges in, but a *previous* write — this import's
@@ -1823,7 +1955,7 @@ class DungeonTrackerStorage {
             if (!persisted) {
                 console.warn('[DungeonTrackerStorage] Import: nothing new to merge, and the write did not land.');
             }
-            return { added: 0, alreadyPresent, ok: persisted };
+            return { added: 0, alreadyPresent, ok: persisted, ...gained };
         }
 
         // mergeRuns folds by identity and re-sorts newest-first, exactly what
@@ -1837,7 +1969,7 @@ class DungeonTrackerStorage {
                 '[DungeonTrackerStorage] Import merged into memory but the write did not land; it will be retried on the next save.'
             );
         }
-        return { added: toAdd.length, alreadyPresent, ok: persisted };
+        return { added: toAdd.length, alreadyPresent, ok: persisted, ...gained };
     }
 
     /**

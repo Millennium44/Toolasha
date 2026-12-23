@@ -707,6 +707,21 @@ describe('importBackupText', () => {
         expect(window.alert).toHaveBeenCalledWith(expect.stringContaining('Imported 2 run(s), 3 already present'));
     });
 
+    test('a file that only gave details to runs already here still redraws the panel, and says so', async () => {
+        dungeonTrackerStorage.importRuns.mockResolvedValue({ added: 0, alreadyPresent: 2, ok: true, filled: 1 });
+        const history = new DungeonTrackerUIHistory(freshState('team'), (ms) => `${ms}ms`);
+        const redraw = vi.fn();
+        history.onImport(redraw);
+
+        await history.importBackupText(JSON.stringify(backupEnvelope([storedRun(), storedRun()])));
+
+        expect(redraw).toHaveBeenCalledTimes(1);
+        expect(dungeonTrackerChatAnnotations.refreshRunCounts).toHaveBeenCalledTimes(1);
+        expect(window.alert).toHaveBeenCalledWith(
+            expect.stringContaining('1 of the runs already present gained details from the file.')
+        );
+    });
+
     test('a bad format is refused with no write', async () => {
         const history = new DungeonTrackerUIHistory(freshState('team'), (ms) => `${ms}ms`);
 

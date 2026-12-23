@@ -933,7 +933,7 @@ class DungeonTrackerUIHistory {
             return;
         }
 
-        const { added, alreadyPresent, ok } = await dungeonTrackerStorage.importRuns(valid);
+        const { added, alreadyPresent, ok, filled = 0 } = await dungeonTrackerStorage.importRuns(valid);
         // A character switch disposing this section can land inside either
         // await above — this one, or the chat refresh below. Past this
         // point, `this.state` and `this.onImportCallback` describe whoever
@@ -943,10 +943,11 @@ class DungeonTrackerUIHistory {
 
         // Runs land in memory before the write is even attempted (see
         // `importRuns`), so the panel and chat have something new to show
-        // whenever `added` is positive — whether or not that write landed.
+        // whenever `added` is positive, or a run already here gained a tier or
+        // wave times from the file — whether or not that write landed.
         // Leaving the redraw out on a failed write would hide a merge that
         // already happened and that `getAllRuns()` already reflects.
-        if (added > 0) {
+        if (added > 0 || filled > 0) {
             // Chat annotation run numbers and cumulative averages are seeded
             // from stored history at load time and never revisited on their
             // own — the same reason Backfill and "Delete all history" both
@@ -960,7 +961,7 @@ class DungeonTrackerUIHistory {
 
         if (!ok) {
             alert(
-                added > 0
+                added > 0 || filled > 0
                     ? 'Import merged the runs, but the write to storage did not land — they may not survive a ' +
                           'reload. Try importing again.'
                     : 'Import failed: the stored history could not be read. Nothing was written.'
@@ -970,6 +971,7 @@ class DungeonTrackerUIHistory {
 
         alert(
             `Imported ${added} run(s), ${alreadyPresent} already present, ${rejected.length} rejected.` +
+                (filled > 0 ? `\n\n${filled} of the runs already present gained details from the file.` : '') +
                 (rejected.length ? `\n\nRejected: ${rejected.map((entry) => entry.reason).join('; ')}` : '')
         );
     }
