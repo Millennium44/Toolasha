@@ -155,6 +155,38 @@ describe('release-test-build.sh', { timeout: 120000 }, () => {
         expect(readdirSync(`${acme}/.claude/worktrees`)).toEqual([]);
     });
 
+    describe('into another folder with --dist', () => {
+        const scratch = () => `${base}/scratch`;
+        const loadThere = () => run(`${load()} --dist "${scratch()}"`);
+        beforeEach(() => {
+            put(`${scratch()}/Toolasha-dev.user.js`, DEV);
+            put(`${scratch()}/acme-dev.user.js`, 'scratch copy');
+        });
+
+        it('leaves the served companion copy as it was, though its build writes there', () => {
+            const result = loadThere();
+            expect(result.status, result.stdout + result.stderr).toBe(0);
+            expect(readFileSync(`${scratch()}/acme-dev.user.js`, 'utf8')).toContain('released();');
+            expect(read('acme-dev.user.js')).toBe(ACME_DEV);
+            ok(`restore --dist "${scratch()}"`);
+            expect(readFileSync(`${scratch()}/acme-dev.user.js`, 'utf8')).toBe('scratch copy');
+            expect(existsSync(`${scratch()}/release-test-keep`)).toBe(false);
+        });
+
+        it('leaves it as it was when that build fails', () => {
+            put(`${acme}/fail-build`, '');
+            expect(loadThere().status).not.toBe(0);
+            expect(read('acme-dev.user.js')).toBe(ACME_DEV);
+            expect(readFileSync(`${scratch()}/acme-dev.user.js`, 'utf8')).toBe('scratch copy');
+        });
+
+        it('does not leave a served copy behind where there was none', () => {
+            rmSync(`${main}/dist/acme-dev.user.js`);
+            expect(loadThere().status).toBe(0);
+            expect(existsSync(`${main}/dist/acme-dev.user.js`)).toBe(false);
+        });
+    });
+
     it('finds a release commit that is not pushed yet', () => {
         must('git update-ref refs/remotes/origin/main HEAD', acme);
         put(`${acme}/source.txt`, userscript('2.1.0', 'newRelease();'));
