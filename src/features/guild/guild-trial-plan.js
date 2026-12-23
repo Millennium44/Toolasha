@@ -24,6 +24,8 @@
  * section for that trial (matched case-insensitively by boss name); the player
  * lines under it apply to that trial only. Lines before any heading, and every
  * line of a plan with no headings, apply to whichever trial is being checked.
+ * A heading that names no trial (`== Tanks ==`, or a misspelled boss) hides its
+ * lines from every trial, so the status line says so.
  *
  * ## Forgiving on purpose, silent never
  *
@@ -42,6 +44,7 @@
 
 import { createCuratedRecord, mergeMaps } from '../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
+import { COMBAT_ENCOUNTERS } from './guild-trials-math.js';
 
 /** Object store the plan lives in — the session's store, so both travel together */
 export const PLAN_STORE = 'guildHistory';
@@ -226,7 +229,7 @@ export function linesForTrial(plan, trialKey = null) {
  * @param {Object} [abilityDetailMap] - Game data
  * @param {number} [parsedAt] - Clock
  * @returns {{text: string, parsedAt: number, lines: Array<Object>, unknownTokens: string[],
- *   trials: string[], ambiguousTokens: Array<{token: string, matches: string[]}>}} The parsed plan
+ *   trials: string[], unknownHeadings: Array<{key: string, text: string}>, ambiguousTokens: Array<{token: string, matches: string[]}>}} The parsed plan
  */
 export function parsePlan(text, abilityDetailMap = {}, parsedAt = Date.now()) {
     const index = buildAbilityIndex(abilityDetailMap);
@@ -234,6 +237,7 @@ export function parsePlan(text, abilityDetailMap = {}, parsedAt = Date.now()) {
     const unknownTokens = [];
     const ambiguousTokens = [];
     const trials = [];
+    const unknownHeadings = [];
     let section = null;
 
     for (const raw of String(text || '').split('\n')) {
@@ -242,8 +246,13 @@ export function parsePlan(text, abilityDetailMap = {}, parsedAt = Date.now()) {
 
         const heading = trimmed.match(/^=+\s*(.*?)\s*=*$/);
         if (heading) {
-            section = trialKeyFromName(heading[1]);
-            if (section && !trials.includes(section)) trials.push(section);
+            // A heading in another script has no Latin key; its own text keeps
+            // its lines from being applied to every trial
+            section = trialKeyFromName(heading[1]) || tokenKey(heading[1]) || null;
+            if (section && !trials.includes(section)) {
+                trials.push(section);
+                if (!COMBAT_ENCOUNTERS.includes(section)) unknownHeadings.push({ key: section, text: heading[1] });
+            }
             continue;
         }
 
@@ -283,7 +292,7 @@ export function parsePlan(text, abilityDetailMap = {}, parsedAt = Date.now()) {
         lines.push(line);
     }
 
-    return { text: String(text || ''), parsedAt, lines, trials, unknownTokens, ambiguousTokens };
+    return { text: String(text || ''), parsedAt, lines, trials, unknownHeadings, unknownTokens, ambiguousTokens };
 }
 
 /**
@@ -478,6 +487,12 @@ export function comparePlan(plan, participants = [], abilityDetailMap = {}, tria
         noPlan,
         summary: {
             planLines: lines.length,
+            // Lines another section keeps out of this comparison, and the headings
+            // among them that no trial answers to. A new boss's own is not one
+            otherLines: (plan?.lines?.length || 0) - lines.length,
+            unknownHeadings: trialKey
+                ? (plan?.unknownHeadings || []).filter((entry) => entry.key !== trialKey).map((entry) => entry.text)
+                : [],
             plannedPlayers: verdicts.length,
             comparedPlayers: compared,
             onPlan,
@@ -495,9 +510,16 @@ export function comparePlan(plan, participants = [], abilityDetailMap = {}, tria
  */
 export function planStatusLine(compare) {
     const summary = compare?.summary;
-    if (!summary || !summary.planLines) return 'No plan saved.';
+    if (!summary || (!summary.planLines && !summary.otherLines)) return 'No plan saved.';
 
-    const parts = [`${summary.onPlan}/${summary.plannedPlayers} on plan`];
+    const parts = [];
+    if (summary.planLines) parts.push(`${summary.onPlan}/${summary.plannedPlayers} on plan`);
+    else parts.push('No plan lines for this trial');
+    if (summary.unknownHeadings?.length) {
+        const count = summary.unknownHeadings.length;
+        parts.push(`${count} heading${count === 1 ? '' : 's'} not a trial: ${summary.unknownHeadings.join(', ')}`);
+    }
+    if (!summary.planLines) return parts.join(' · ');
     if (summary.noPlanCount) parts.push(`${summary.noPlanCount} with no plan`);
     if (summary.notInTrialCount) parts.push(`${summary.notInTrialCount} not in trial`);
     if (summary.unknownTokens.length) {

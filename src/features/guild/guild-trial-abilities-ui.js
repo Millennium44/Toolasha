@@ -936,14 +936,16 @@ function offPlanExportButton(state) {
             };
             const exportText = offPlanExportText(state);
             if (!exportText) {
-                // Three different nothings, and only one of them is good news.
+                // Four different nothings, and only one of them is good news.
                 // A plan whose every line names somebody not in this trial
                 // compares nobody, and calling that "All on plan" is the one
                 // claim this button must never make
                 const summary = state?.planCompare?.summary;
                 flash(
                     !summary?.planLines
-                        ? 'No plan saved'
+                        ? summary?.otherLines
+                            ? 'No plan for this trial'
+                            : 'No plan saved'
                         : summary.plannedPlayers
                           ? 'All on plan ✓'
                           : 'Nobody planned is here'

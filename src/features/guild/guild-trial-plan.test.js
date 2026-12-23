@@ -445,6 +445,38 @@ describe('per-trial plan sections', () => {
         expect(swarm.summary.planLines).toBe(2);
     });
 
+    test('a heading that names no trial is reported, since its lines are compared with none', () => {
+        const plan = parse(['== Tanks ==', 'Alice: Sweep', '== Trial Bagder ==', 'Bob: Sweep'].join('\n'));
+        const rows = [row('Alice', [at('sweep', 1)]), row('Bob', [at('sweep', 1)])];
+        expect(planStatusLine(comparePlan(plan, rows, ABILITIES, 'badger'))).toBe(
+            'No plan lines for this trial · 2 headings not a trial: Tanks, Trial Bagder'
+        );
+        const mixed = parse(['Alice: Sweep', '== Tanks ==', 'Bob: Sweep'].join('\n'));
+        expect(planStatusLine(comparePlan(mixed, rows, ABILITIES, 'badger'))).toBe(
+            '1/1 on plan · 1 heading not a trial: Tanks · 1 with no plan'
+        );
+        // Every line is compared when no trial is named, so nothing is hidden
+        expect(planStatusLine(comparePlan(mixed, rows, ABILITIES))).toBe('2/2 on plan');
+    });
+
+    test('a plan written only for another trial does not read as no plan at all', () => {
+        const plan = parse(['== Swarm ==', 'Alice: Sweep'].join('\n'));
+        expect(planStatusLine(comparePlan(plan, [], ABILITIES, 'badger'))).toBe('No plan lines for this trial');
+    });
+
+    test('a heading in Chinese does not apply its lines to every trial', () => {
+        const plan = parse(['== 獾 ==', 'Alice: Sweep', '== 虫群 ==', 'Alice: Vampirism'].join('\n'));
+        const compare = comparePlan(plan, [row('Alice', [at('sweep', 1)])], ABILITIES, 'badger');
+        expect(compare.verdicts).toEqual([]);
+        expect(planStatusLine(compare)).toBe('No plan lines for this trial · 2 headings not a trial: 獾, 虫群');
+    });
+
+    test('a boss the script does not know yet still answers to its own heading', () => {
+        const plan = parse(['== Trial Kraken ==', 'Alice: Sweep'].join('\n'));
+        const compare = comparePlan(plan, [row('Alice', [at('sweep', 1)])], ABILITIES, 'kraken');
+        expect(planStatusLine(compare)).toBe('1/1 on plan');
+    });
+
     test('a plan with no headings applies to whichever trial is checked', () => {
         const plan = parse('Alice: Fierce Aura');
         const rows = [row('Alice', [at('fierce_aura', 1)])];
