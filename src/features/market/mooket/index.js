@@ -347,6 +347,7 @@ class MarketHistoryPanel {
         this.watchlistOwner = null;
         this.current = null; // { itemHrid, enhancementLevel }
         this.shown = null; // what the chart is currently drawing
+        this.chartItem = null; // the item whose rows are on the canvas, which `shown` is not until they arrive
     }
 
     async initialize() {
@@ -508,6 +509,7 @@ class MarketHistoryPanel {
             this.chart?.destroy();
             this.chart = null;
             this.shown = null;
+            this.chartItem = null;
             this.detachResize?.();
             this.detachResize = null;
             this.minimizeCtl?.destroy();
@@ -1370,13 +1372,28 @@ class MarketHistoryPanel {
         const level = Number(enhancementLevel) || 0;
         this.title.textContent = `${this.itemName(itemHrid)}${level > 0 ? ` +${level}` : ''}`;
 
+        // The title already names the new item: the last item's chart must not sit under it while the request
+        // waits its turn. A held answer comes back before the next paint, so nothing flashes.
+        const itemKey = priceKey(itemHrid, level);
+        if (this.chartItem !== itemKey) {
+            this.chartItem = null;
+            this.showHistoryStatus('loading price history…');
+        }
+
         const rows = await marketHistoryAPI.fetchHistory(itemHrid, level, this.prefs.days);
         // The item, the range or the source may have changed while the request was in flight. The source
         // is rechecked against the live setting too: a paced fetch can answer from a pool newer than the
         // one this call began under, and a newer showItem would not have replaced `shown` if nothing else
         // asked for a chart.
         if (this.shown !== key || sourceId(marketHistoryAPI.currentSource()) !== sourceId(source)) {
-            if (this.shown === key) this.shown = null;
+            if (this.shown === key) {
+                this.shown = null;
+                // Nothing newer is on its way for this item, so the next refresh check asks again
+                if (this.chartItem === null) {
+                    this.drawnAt = null;
+                    this.awaitingHistory = true;
+                }
+            }
             return;
         }
 
@@ -1385,6 +1402,7 @@ class MarketHistoryPanel {
             this.showHistoryStatus(
                 `the shared price-history server is busy; retrying in ${describeCooldown(cooldownMs)}`
             );
+            this.chartItem = null;
             // This item has no chart yet, so an older item's draw time says nothing about it
             this.drawnAt = null;
             this.awaitingHistory = true;
@@ -1397,7 +1415,8 @@ class MarketHistoryPanel {
         // Merged volume that did not come back is "no volume", not a chart of zero-volume hours
         const drawnSource = source.volumeFrom && !rowsHaveVolume(rows) ? { ...source, hasVolume: false } : source;
         this.drawChart(buildHistorySeries(rows, this.prefs.days), drawnSource);
-        this.drawAftermath(priceKey(itemHrid, level), rows);
+        this.chartItem = itemKey;
+        this.drawAftermath(itemKey, rows);
     }
 
     /**
