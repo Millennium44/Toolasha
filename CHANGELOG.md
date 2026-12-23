@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Orange and teal dots show together
+
+An inventory item worth more both crafted and through alchemy now gets both dots, the better-paying one on top. Hovering either still lists both.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights

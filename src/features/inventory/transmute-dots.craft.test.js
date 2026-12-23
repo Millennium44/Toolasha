@@ -235,6 +235,7 @@ const grid = (...tiles) => {
     return inv;
 };
 const dotOf = (el) => el.querySelector('.toolasha-transmute-dot');
+const colorsOf = (el) => [...el.querySelectorAll('.toolasha-transmute-dot')].map((dot) => dot.style.background);
 const colorOf = (el) => dotOf(el)?.style.background;
 const settle = () => vi.advanceTimersByTimeAsync(3000);
 const drop = (key) => {
@@ -422,16 +423,31 @@ describe('enhancing the held copy', () => {
 
 describe('both halves', () => {
     test.each([
-        ['alchemy wins', 100_000_000, TEAL, /^Transmuting[^\n]*\n[\s\S]*Craft into/],
-        ['crafting wins', 10, ORANGE, /^Craft into[\s\S]*\nTransmuting/],
-    ])('%s: one dot in the winner color, both listed best first', async (_name, gain, color, order) => {
+        ['alchemy wins', 100_000_000, [TEAL, ORANGE], /^Transmuting[^\n]*\n[\s\S]*Craft into/],
+        ['crafting wins', 10, [ORANGE, TEAL], /^Craft into[\s\S]*\nTransmuting/],
+    ])('%s: a dot for each, the winner on top, both listed best first', async (_name, gain, colors, order) => {
         world.settings.inventory_transmuteDots = true;
         world.alchemy[ORE] = gain;
         const ore = tile(ORE);
         await start(ore);
-        expect(ore.querySelectorAll('.toolasha-transmute-dot')).toHaveLength(1);
-        expect(colorOf(ore)).toBe(color);
-        expect(dotOf(ore).title).toMatch(order);
+        expect(colorsOf(ore)).toEqual(colors);
+        const both = [...ore.querySelectorAll('.toolasha-transmute-dot')];
+        expect(both.map((dot) => dot.style.top)).toEqual(['15px', '25px']);
+        for (const dot of both) expect(dot.title).toMatch(order);
+    });
+
+    test('a redraw keeps two dots, swaps them when the winner changes, and drops the one that stops winning', async () => {
+        world.settings.inventory_transmuteDots = true;
+        world.alchemy[ORE] = 10;
+        const ore = tile(ORE);
+        await start(ore);
+        expect(colorsOf(ore)).toEqual([ORANGE, TEAL]);
+        world.alchemy[ORE] = 100_000_000;
+        await priceUpdate();
+        expect(colorsOf(ore)).toEqual([TEAL, ORANGE]);
+        delete world.alchemy[ORE];
+        await priceUpdate();
+        expect(colorsOf(ore)).toEqual([ORANGE]);
     });
 
     test('neither wins: no dot', async () => {
@@ -457,11 +473,11 @@ describe('both halves', () => {
         const ore = tile(ORE);
         await start(ore);
         await set('inventory_craftDots', false);
-        expect(colorOf(ore)).toBe(TEAL);
+        expect(colorsOf(ore)).toEqual([TEAL]);
         await set('inventory_craftDots', true);
-        expect(colorOf(ore)).toBe(ORANGE);
+        expect(colorsOf(ore)).toEqual([ORANGE, TEAL]);
         await set('inventory_transmuteDots', false);
-        expect(colorOf(ore)).toBe(ORANGE);
+        expect(colorsOf(ore)).toEqual([ORANGE]);
         expect(dotOf(ore).title).not.toContain('Transmuting');
         await set('inventory_craftDots', false);
         expect(dotOf(ore)).toBeNull();

@@ -1,11 +1,11 @@
 /**
- * One dot on inventory items that are worth more than their sale, after your gold rate.
+ * Dots on inventory items that are worth more than their sale, after your gold rate.
  *
  * Teal: an alchemy action (transmute, coinify or decompose) beats selling. The figure is the tooltip's best
  * "Instead of selling" line, read through `alchemyBeatsSelling`. Orange: crafting the held item into a product
  * (at +0, +5 or +7), or enhancing the held copy to +5 or +7, and selling that beats selling the item, read
  * through the tooltip's craft routes (`settleCraftDotRoutes`). Each figure has one formula, never a second.
- * A tile gets one dot: the higher gain per hour picks its color and the hover lists both, best first.
+ * A tile gets a dot for each that applies, the higher gain per hour on top; either one's hover lists both, best first.
  *
  * A price move alone is followed at most once per `PRICE_GAP_MS`; anything else is followed at once.
  *
@@ -259,16 +259,15 @@ function bidWantedLine(route) {
 }
 
 /**
- * Draw, update or remove the dot on one tile.
+ * Draw, update or remove the dots on one tile.
  * @param {HTMLElement} itemElem
  * @param {{gainPerHour: number, gainPerUnit?: number, actionType: string}|null} win - The alchemy figure
  * @param {{route: Object, gainPerHour: number}|null} craft - The craft or enhance figure
  * @param {string} hrid - The tile's item, for the held copies line
  */
 function paint(itemElem, win, craft, hrid) {
-    const existing = itemElem.querySelector(`.${DOT_CLASS}`);
     if (!win && !craft) {
-        existing?.remove();
+        clearDots(itemElem);
         return;
     }
     // The hourly rate assumes a copy for every attempt; the held line says what the bag itself is worth doing
@@ -291,39 +290,48 @@ function paint(itemElem, win, craft, hrid) {
             lines: [craftHeadline(craft), craftHeldLine(craft, held), saleLine(craft)],
         });
     }
-    // Best first; the winner colors the dot
+    // Best first, and on top
     figures.sort((a, b) => b.gain - a.gain);
     const title = figures
         .flatMap((figure) => figure.lines)
         .filter(Boolean)
         .join('\n');
-    if (existing) {
-        existing.title = title;
-        existing.style.background = figures[0].color;
-        return;
-    }
+    const dots = [...itemElem.querySelectorAll(`.${DOT_CLASS}`)];
+    dots.splice(figures.length).forEach((dot) => dot.remove());
     if (getComputedStyle(itemElem).position === 'static') itemElem.style.position = 'relative';
+    figures.forEach((figure, i) => {
+        const dot = dots[i] ?? itemElem.appendChild(createDot(i));
+        dot.title = title;
+        dot.style.background = figure.color;
+    });
+}
+
+/** @param {ParentNode} root */
+function clearDots(root) {
+    root.querySelectorAll(`.${DOT_CLASS}`).forEach((dot) => dot.remove());
+}
+
+/** @param {number} place - 0 for the top dot, 1 for the one under it */
+function createDot(place) {
     const dot = document.createElement('div');
     dot.className = DOT_CLASS;
-    dot.title = title;
     Object.assign(dot.style, {
         position: 'absolute',
         // Below the stack price in that corner, above the count
-        top: '15px',
+        top: `${15 + place * 10}px`,
         right: '3px',
         width: '8px',
         height: '8px',
         borderRadius: '50%',
-        background: figures[0].color,
         boxSizing: 'border-box',
         // The price badges' layer: any higher and a row scrolled up under the sticky tab bar shows through it
         zIndex: '1',
     });
-    itemElem.appendChild(dot);
+    return dot;
 }
 
 /**
- * One tile: its dot follows the figures held for its item.
+ * One tile: its dots follow the figures held for its item.
  * @param {HTMLElement} itemElem
  * @param {'draw'|'sweep'|'repaint'} [mode='draw'] - `draw` never works a figure out; `sweep` works the alchemy
  *   figure out and queues a stale craft one; `repaint` draws a figure that has just arrived
@@ -334,7 +342,7 @@ function markTile(itemElem, mode = 'draw') {
     const craft = wantsCraft();
     const hrid = alchemy || craft ? hridOf(itemElem) : null;
     if (!hrid || isEnhanced(itemElem)) {
-        itemElem.querySelector(`.${DOT_CLASS}`)?.remove();
+        clearDots(itemElem);
         return true;
     }
     if (mode === 'draw') {
@@ -558,7 +566,7 @@ function invalidate() {
 }
 
 function removeAllDots() {
-    document.querySelectorAll(`.${DOT_CLASS}`).forEach((dot) => dot.remove());
+    clearDots(document);
 }
 
 export default {
