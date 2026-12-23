@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import Monster from './monster.js';
 import Player from './player.js';
 import { setGameData } from './game-data.js';
+import { GuildTrialMonster, createTrialPlayers } from './guild-combat-simulator.js';
 
 const SECOND = 1e9;
 const buff = (unique, type, ratioBoost, flatBoost = 0, duration = 10 * SECOND) => ({
@@ -16,6 +17,16 @@ const buff = (unique, type, ratioBoost, flatBoost = 0, duration = 10 * SECOND) =
     flatBoost,
     duration,
 });
+
+const BUFF_TYPES = [
+    ...['stamina', 'intelligence', 'attack', 'melee', 'defense', 'ranged', 'magic'].map((name) => `${name}_level`),
+    ...['physical', 'water', 'nature', 'fire', 'healing'].map((name) => `${name}_amplify`),
+    ...['armor', 'water_resistance', 'nature_resistance', 'fire_resistance'],
+    ...['max_hitpoints', 'max_manapoints', 'accuracy', 'damage', 'evasion', 'damage_taken', 'attack_speed'],
+    ...['hp_regen', 'mp_regen', 'life_steal', 'physical_thorns', 'elemental_thorns', 'wisdom', 'critical_rate'],
+    ...['critical_damage', 'cast_speed', 'combat_drop_rate', 'rare_find', 'combat_drop_quantity', 'threat'],
+    ...['retaliation', 'tenacity', 'ability_haste'],
+];
 
 const monsterData = (extra = {}) => ({
     experience: 10,
@@ -40,23 +51,32 @@ const monsterData = (extra = {}) => ({
     },
 });
 
-const player = () =>
-    Player.createFromDTO({
-        staminaLevel: 100,
-        intelligenceLevel: 100,
-        attackLevel: 100,
-        meleeLevel: 100,
-        defenseLevel: 100,
-        rangedLevel: 100,
-        magicLevel: 100,
-        hrid: 'player1',
-        equipment: {},
-        food: [],
-        drinks: [],
-        abilities: [],
-        houseRooms: {},
-        debuffOnLevelGap: 0,
-    });
+const BLADE = '/items/test_blade';
+const BODY = '/items/test_body';
+const gear = (type, combatStats, combatEnhancementBonuses = {}) => ({
+    equipmentDetail: { type, combatStats, combatEnhancementBonuses },
+});
+
+const playerDTO = () => ({
+    staminaLevel: 100,
+    intelligenceLevel: 100,
+    attackLevel: 100,
+    meleeLevel: 100,
+    defenseLevel: 100,
+    rangedLevel: 100,
+    magicLevel: 100,
+    hrid: 'player1',
+    equipment: {
+        '/equipment_types/main_hand': { hrid: BLADE, enhancementLevel: 5 },
+        '/equipment_types/body': { hrid: BODY, enhancementLevel: 0 },
+    },
+    food: [],
+    drinks: [],
+    abilities: [],
+    houseRooms: {},
+    debuffOnLevelGap: 0,
+});
+const player = () => Player.createFromDTO(playerDTO());
 
 /** The unit's stats must be what a forced rebuild gives */
 function expectCurrent(unit) {
@@ -70,7 +90,28 @@ beforeEach(() => {
         combatMonsterDetailMap: { '/monsters/a': monsterData(), '/monsters/b': monsterData({ parry: 0.2 }) },
         dragonPlanetRules: true,
         talismansEnabled: false,
-        itemDetailMap: {},
+        enhancementLevelTotalBonusMultiplierTable: [0, 1, 2, 3, 4, 5],
+        itemDetailMap: {
+            [BLADE]: gear(
+                '/equipment_types/main_hand',
+                {
+                    combatStyleHrids: ['/combat_styles/slash'],
+                    damageType: '/damage_types/physical',
+                    primaryTraining: '/skills/melee',
+                    attackInterval: 2.5e9,
+                    slashDamage: 0.4,
+                },
+                { slashDamage: 0.01 }
+            ),
+            [BODY]: gear('/equipment_types/body', {
+                armor: 40,
+                lifeSteal: 0.02,
+                tenacity: 5,
+                retaliation: 0.1,
+                abilityHaste: 4,
+                combatDropRate: 0.05,
+            }),
+        },
     });
 });
 
@@ -78,6 +119,8 @@ describe.each([
     ['player', () => player()],
     ['zone monster', () => new Monster('/monsters/a', 2)],
     ['labyrinth monster', () => new Monster('/monsters/a', 0, 180)],
+    ['trial boss', () => new GuildTrialMonster('/monsters/a', 5, 8)],
+    ['trial player', () => createTrialPlayers([{ dto: playerDTO() }])[0]],
 ])('%s', (_name, make) => {
     test('stats follow every buff change', () => {
         const unit = make();
@@ -103,6 +146,29 @@ describe.each([
         expectCurrent(unit);
         unit.updateFuryBuffs(0, 0.02, 0, 0);
         unit.clearBuffs();
+        expectCurrent(unit);
+    });
+
+    test.each(BUFF_TYPES)('%s: a buff that starts, changes only its flat part, and ends', (type) => {
+        const unit = make();
+        unit.reset(0);
+        const before = structuredClone(unit.combatDetails);
+        const rebuild = vi.spyOn(unit, 'updateCombatDetails');
+        unit.addBuff(buff('one', type, 0.1, 0.2), 0, unit);
+        unit.addBuff(buff('one', type, 0.1, 0.3), 0, unit);
+        expect(rebuild).toHaveBeenCalledTimes(2);
+        expectCurrent(unit);
+        unit.removeExpiredBuffs(11 * SECOND);
+        expect(structuredClone(unit.combatDetails)).toEqual(before);
+    });
+
+    test('a buff that changes only its type rebuilds', () => {
+        const unit = make();
+        unit.reset(0);
+        unit.addBuff(buff('one', 'armor', 0.1, 5), 0, unit);
+        const armor = unit.combatDetails.totalArmor;
+        unit.addBuff(buff('one', 'evasion', 0.1, 5), 0, unit);
+        expect(unit.combatDetails.totalArmor).toBeLessThan(armor);
         expectCurrent(unit);
     });
 
@@ -149,4 +215,19 @@ test('new game data gives new monster stats', () => {
     const unit = new Monster('/monsters/a', 0);
     unit.reset(0);
     expect(unit.combatDetails.combatStats.armor).toBe(99);
+});
+
+test('changed gear shows on the next rebuild', () => {
+    const unit = player();
+    unit.reset(0);
+    const { totalArmor } = unit.combatDetails;
+    const interval = unit.combatDetails.combatStats.attackInterval;
+    expect(unit.combatDetails.combatStats.slashDamage).toBeCloseTo(0.45);
+    unit.equipment['/equipment_types/body'] = null;
+    unit.equipment['/equipment_types/main_hand'] = null;
+    unit.updateCombatDetails();
+    expect(unit.combatDetails.totalArmor).toBeCloseTo(totalArmor - 40);
+    expect(unit.combatDetails.combatStats.attackInterval).toBeGreaterThan(interval);
+    expect(unit.combatDetails.combatStats.slashDamage).toBe(0);
+    expect(unit.combatDetails.combatStats.combatStyleHrid).toBe('/combat_styles/smash');
 });
