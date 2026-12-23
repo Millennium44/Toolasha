@@ -55,6 +55,10 @@ The boss countdown timed boss fights like normal ones, so it ran short near the 
 - The chat calculator keeps every digit of long results and never answers "-0".
 - Goals appear at once when added or removed, and Confirm Discard on a task works in Chinese.
 
+### Upgrade searches stop clear losers early
+
+A Combat Sim Upgrade search gives each option a quick run first and skips the full run when it clearly loses DPS, EXP and profit. Skipped options are marked "ruled out early" and show that run's figures. It applies to runs of 48 hours or more with the shared seed on, and is on by default ("Stop clear losers early").
+
 ### Mayhem, Pierce and Parry follow the new patch (test server)
 
 - The Combat Simulator gives Mayhem weapons 5% more damage and Pierce weapons 10% armor penetration on auto attacks against the last enemy, even when it is the only one.

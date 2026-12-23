@@ -168,7 +168,7 @@ export function createEtaTracker({
  * @param {Function} [options.now] - Clock, for tests
  * @param {number} [options.lanes=1] - Pieces run at once
  * @param {number} [options.priorWeight=1] - Units of the run's average a kind's own figure is blended with
- * @returns {{add: Function, start: Function, finish: Function, complete: Function, remainingMs: Function,
+ * @returns {{add: Function, cancel: Function, start: Function, finish: Function, complete: Function, remainingMs: Function,
  *   rateMs: Function}}
  */
 export function createWorkEstimator({ now = () => Date.now(), lanes = 1, priorWeight = 1 } = {}) {
@@ -211,6 +211,14 @@ export function createWorkEstimator({ now = () => Date.now(), lanes = 1, priorWe
         add(kind, units = 1, count = 1) {
             const total = Number(units) * Number(count);
             if (total > 0) pending.set(kind, (pending.get(kind) || 0) + total);
+        },
+        /**
+         * Planned work that will not be run: taken off the plan, teaching nothing.
+         * @param {string} kind
+         * @param {number} [units=1]
+         */
+        cancel(kind, units = 1) {
+            take(kind, units);
         },
         /**
          * A planned piece starts.

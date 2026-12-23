@@ -446,6 +446,7 @@ export const simUiCrossingGlobals = new Map(
         ['src/features/combat/labyrinth-formulas.js', 'labyrinthFormulas'],
         ['src/features/combat-sim/all-zones-runner.js', 'allZonesRunner'],
         ['src/features/combat-sim/upgrade-fold.js', 'upgradeFold'],
+        ['src/features/combat-sim/early-stop.js', 'earlyStop'],
         ['src/features/combat-sim/trigger-tuning.js', 'triggerTuning'],
         ['src/features/combat-sim/upgrade-checkpoint.js', 'upgradeCheckpoint'],
         ['src/features/combat-sim/sim-talisman-edit.js', 'simTalismanEdit'],

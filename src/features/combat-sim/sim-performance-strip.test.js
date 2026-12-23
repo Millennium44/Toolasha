@@ -128,6 +128,24 @@ describe('the Sim settings strip', () => {
         expect(store.writes.map((w) => w[1])).toEqual([0]);
     });
 
+    test('Stop clear losers: Combat only, on by default, writes on change, greyed while the shared seed is off', () => {
+        expect(
+            createPerformanceStrip({ includeResim: false, idPrefix: 'l' }).querySelector('#l-perf-losers')
+        ).toBeNull();
+        const strip = createPerformanceStrip({ idPrefix: 't' });
+        document.body.appendChild(strip);
+        const box = strip.querySelector('#t-perf-losers');
+        expect(box.checked).toBe(true);
+        expect(box.disabled).toBe(false);
+        box.checked = false;
+        box.dispatchEvent(new Event('change'));
+        expect(store.writes).toEqual([['combatSim_stopClearLosers', false]]);
+        const seed = strip.querySelector('#t-perf-seed');
+        seed.checked = false;
+        seed.dispatchEvent(new Event('change'));
+        expect(box.disabled).toBe(true);
+    });
+
     test('Ignore caps writes the checkbox and greys out Sims at once', () => {
         const strip = createPerformanceStrip({ idPrefix: 't' });
         document.body.appendChild(strip);
