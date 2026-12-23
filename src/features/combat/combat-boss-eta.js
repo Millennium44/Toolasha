@@ -11,9 +11,9 @@
  * `new_battle` websocket message, falling back to parsing the battle counter
  * span's own text (`combat-battle-counter.js`) when a message ever omits it.
  *
- * A rolling average of the last several inter-battle gaps (time between
- * consecutive `new_battle` messages) estimates how long a battle takes in the
- * current zone; see `utils/boss-eta.js` for the arithmetic and the outlier
+ * Rolling averages of the last several inter-battle gaps (time between
+ * consecutive `new_battle` messages), boss fights kept apart from the rest,
+ * estimate how long a battle takes in the current zone; see `utils/boss-eta.js` for the arithmetic and the outlier
  * cutoff. The average — and the battle-number tracking — resets on a zone (or
  * tier) change, on combat ending, and on a character switch, so one
  * character's pace never leaks into another's estimate.
@@ -34,6 +34,7 @@ import {
     averageBattleMs,
     formatBossEta,
     bossEtaTooltip,
+    DEFAULT_MAX_BOSS_GAP_MS,
 } from '../../utils/boss-eta.js';
 import { compareActionQueueOrder, runningCombatAction } from '../../utils/combat-actions.js';
 import { isLabyrinthFightActive } from './labyrinth-activity.js';
@@ -103,6 +104,7 @@ class CombatBossEta {
         // be indistinguishable from "no battle seen yet" there.
         this.lastBattleAt = null;
         this.samples = [];
+        this.bossSamples = [];
         // Id of the queue action the last new_battle belonged to; see _checkCombatEnded
         this.combatActionId = null;
     }
@@ -189,8 +191,11 @@ class CombatBossEta {
         if (zoneKey !== this.zoneKey) {
             this.zoneKey = zoneKey;
             this.samples = [];
+            this.bossSamples = [];
             this.lastBattleAt = null;
         }
+        // The gap this message closes is the previous battle's duration
+        const previousBattle = this.battleNumber;
 
         const battlesPerBoss = Number(fightInfo?.battlesPerBoss) || 0;
         const hasBossSpawns = Array.isArray(fightInfo?.bossSpawns) && fightInfo.bossSpawns.length > 0;
@@ -214,11 +219,28 @@ class CombatBossEta {
 
         const now = Date.now();
         if (this.lastBattleAt !== null) {
-            this.samples = addBattleGap(this.samples, now - this.lastBattleAt);
+            this._addGap(now - this.lastBattleAt, previousBattle);
         }
         this.lastBattleAt = now;
 
         this._injectOrUpdate();
+    }
+
+    /**
+     * File a finished battle's duration under boss or normal fights.
+     * @param {number} gapMs
+     * @param {number} previousBattle - Number of the battle the gap timed
+     */
+    _addGap(gapMs, previousBattle) {
+        if (this.hasBossCycle) {
+            // A jump or a restart means the gap is not one battle of a known kind
+            if (this.battleNumber !== previousBattle + 1) return;
+            if (battlesToBoss(previousBattle, this.battlesPerBoss)?.isBossNow) {
+                this.bossSamples = addBattleGap(this.bossSamples, gapMs, { maxGapMs: DEFAULT_MAX_BOSS_GAP_MS });
+                return;
+            }
+        }
+        this.samples = addBattleGap(this.samples, gapMs);
     }
 
     /**
@@ -239,7 +261,9 @@ class CombatBossEta {
         } else if (this.hasBossCycle && this.battleNumber > 0) {
             info = battlesToBoss(this.battleNumber, this.battlesPerBoss);
         }
-        return info ? formatBossEta(info, averageBattleMs(this.samples)) || null : null;
+        return info
+            ? formatBossEta(info, averageBattleMs(this.samples), averageBattleMs(this.bossSamples)) || null
+            : null;
     }
 
     /**
@@ -276,8 +300,9 @@ class CombatBossEta {
             }
             if (info) {
                 const avgMs = averageBattleMs(this.samples);
-                text = formatBossEta(info, avgMs);
-                title = bossEtaTooltip(info, avgMs, noun);
+                const bossMs = averageBattleMs(this.bossSamples);
+                text = formatBossEta(info, avgMs, bossMs);
+                title = bossEtaTooltip(info, avgMs, noun, bossMs);
             }
         }
 
