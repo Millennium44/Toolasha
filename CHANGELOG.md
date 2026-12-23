@@ -79,6 +79,10 @@ The explanations above the list are now behind a small ⓘ, so the items fit in 
 
 Simulations finish about 1.5 to 2 times faster with exactly the same results. This covers the Combat Sim, the Lab Sim and combat guild trials, and everything built on them, such as upgrade searches.
 
+### Labyrinth XP counts all your wisdom
+
+EXP per room and per hour on combat rooms left out house, guild, achievement, gear and Moo Pass wisdom and your charm, so they read about 14 to 22% low on one character. Room tiles, Find Max and the Upgrade tab now match what the game pays. Saved clear chances also rerun after a game patch instead of showing old results for up to a week.
+
 ### Settings files no longer carry your GitHub token
 
 - Export Settings leaves out the GitHub token and sync passphrase, so the file is safe to share. Importing a file leaves your sync setup and machine performance settings as they are.
@@ -91,6 +95,11 @@ On a busy page the game could ignore the walk's Buy press, and the walk moved on
 ### Shop Max fills the full amount
 
 With a quantity already typed, the shop's Max button filled too little, and pressing it twice could fill almost nothing. It now fills everything you can afford.
+
+### Chest counts stay reset and merged
+
+- Resetting chest history sticks even if another device's clock ran ahead.
+- Importing with Add no longer drops chests another tab had just counted.
 
 ### Every chest you open is counted
 
@@ -254,6 +263,11 @@ An alert waiting for the digest is dropped if you turn it off, or turn off the f
 
 Guild XP rates show a dash until there are two readings, and time to next level waits for 15 minutes of them. A rate measured over only a few minutes says so.
 
+### Guild trial graph and forecast
+
+- The party line in the trial DPS graph no longer dips when a player is first seen.
+- "If it started now" always starts from tier 1, and a stopped trial never reads "100% into" a tier.
+
 ### Task icons and sorting
 
 - Turning dungeon task icons on or off applies at once, and your saved task filters load without Task Sorter.
@@ -271,6 +285,13 @@ Guild XP rates show a dash until there are two readings, and time to next level 
 - A profile with hidden equipment says so on the Skiller Score, in the copied Build Score and when you export it to a simulator.
 - Opening another item from the Item Dictionary updates the transmute rates and the View Action button.
 - The Shykai import button says Import Failed when it cannot reach the import box.
+
+### Planner, forecast and account panel
+
+- The leveling route search is about twice as fast, and says when it had to leave some routes out.
+- Net worth volatility weighs recent changes most. It weighed the oldest most.
+- Task payouts say when the token value is unavailable, and combat stats shared to chat mark income with unpriced items with a *.
+- The Account panel shows a date for anything six or more days old, and drops another character's trial signup once that week is over.
 
 ### Small fixes in settings
 
