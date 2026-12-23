@@ -367,8 +367,15 @@ export function createStunWatch({ clientData = null } = {}) {
                 closeEpisode(state.stun, state);
             }
 
+            // A slot is a seat: after a party change what its last occupant cast says nothing about who sits there now
+            const party = (payload?.players || [])
+                .map((player) => player?.name || player?.character?.name || '?')
+                .join(',');
+            if (roster && party !== roster.party) seenPlayerAbilities.clear();
+
             const clientData = data();
             roster = {
+                party,
                 monsters: (payload?.monsters || []).map((monster) => ({
                     hrid: monster?.hrid || null,
                     profile: monsterStunProfile(monster?.hrid, clientData),

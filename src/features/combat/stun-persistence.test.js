@@ -452,6 +452,23 @@ describe('small helpers', () => {
     });
 });
 
+describe('a party that changed between waves', () => {
+    it('forgets what a departed member cast, so the one stunner left is not called ambiguous', () => {
+        const watch = createStunWatch({ clientData: CLIENT_DATA });
+        const monsters = [{ hrid: '/monsters/stalactite_golem' }];
+        watch.newBattle({ monsters, players: [{ name: 'A' }, { name: 'Left' }] }, 0);
+        watch.battleUpdated({ pMap: { 1: player({ abilityHrid: PLAYER_STUN }) }, mMap: {} }, 200);
+        watch.newBattle({ monsters, players: [{ name: 'A' }] }, 400);
+        watch.battleUpdated({ pMap: { 0: player({ abilityHrid: PLAYER_STUN }) }, mMap: { 0: monster() } }, 600);
+        watch.battleUpdated({ pMap: {}, mMap: { 0: monster({ isStunned: true }) } }, 800);
+        watch.battleUpdated({ pMap: { 0: player({ cHP: 0, isActive: false }) }, mMap: {} }, 1000);
+        watch.battleUpdated({ pMap: {}, mMap: { 0: monster() } }, 1200);
+
+        const [episode] = watch.drain();
+        expect(episode.candidateCount).toBe(1);
+    });
+});
+
 describe('a real recording', () => {
     const fixture = JSON.parse(
         readFileSync(fileURLToPath(new URL('../../utils/__fixtures__/combat-five.json', import.meta.url)), 'utf8')
