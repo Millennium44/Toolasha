@@ -653,8 +653,8 @@ class CombatUnit {
         }
         this.buffSources.set(instance.uniqueHrid, active);
         const end = currentTime + instance.duration;
-        // Not `end < next`: an end that is not a number counts as expired, so it must not raise the bound
-        if (!(end >= this._nextSourceEnd)) this._nextSourceEnd = end;
+        // An end that is not a number counts as expired: the lowest bound, which no later buff can raise
+        if (!(end >= this._nextSourceEnd)) this._nextSourceEnd = end > -Infinity ? end : -Infinity;
 
         const held = this.combatBuffs[instance.uniqueHrid];
         const strongest = this.strongestBuff(active);

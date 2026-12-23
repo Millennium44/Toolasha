@@ -235,6 +235,18 @@ describe.each([
     });
 });
 
+test('a buff with no usable duration is dropped at the next check, whatever is added after it', () => {
+    const unit = player();
+    unit.reset(0);
+    unit.addBuff({ ...buff('bad', 'armor', 0.1), duration: undefined }, 0, unit);
+    unit.addBuff(buff('good', 'armor', 0.2), 0, unit);
+    unit.addBuff(buff('later', 'armor', 0.2, 0, 20 * SECOND), 0, unit);
+    unit.removeExpiredBuffs(SECOND);
+    expect(Object.keys(unit.combatBuffs).sort()).toEqual(['/buff_uniques/good', '/buff_uniques/later']);
+    unit.removeExpiredBuffs(10 * SECOND);
+    expect(Object.keys(unit.combatBuffs)).toEqual(['/buff_uniques/later']);
+});
+
 test('one monster kind never carries another kind or level of stats', () => {
     const a = new Monster('/monsters/a', 0);
     const b = new Monster('/monsters/b', 0);

@@ -49,7 +49,7 @@ export class GuildTrialMonster extends Monster {
             'maxManapointsRatio',
             '/buff_types/max_manapoints'
         );
-        // The floor is applied again after the participants' speed: a tier 20 Wasp under Frenzy passes it at 85 or so
+        // The floor is applied again after the participants' speed: a tier 20 Wasp under Frenzy passes it at 88 of them
         this.combatDetails.combatStats.attackInterval = Math.max(
             this.combatDetails.combatStats.attackInterval / (1 + 0.02 * n),
             MIN_ATTACK_INTERVAL
