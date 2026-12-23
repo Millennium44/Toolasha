@@ -66,6 +66,7 @@ vi.mock('../../utils/action-context.js', () => {
 vi.mock('../../utils/action-calculator.js', () => ({
     calculateActionStats: vi.fn(() => ({ actionTime: 8.5176 })),
 }));
+vi.mock('../enhancement/enhancement-xp.js', () => ({ getEnhancingActionTime: vi.fn(() => 6.03015) }));
 vi.mock('../../utils/equipment-parser.js', () => ({
     parseEquipmentTalismanBuff: () => 0,
     parseEquipmentSpeedBonuses: vi.fn(() => 0.1),
@@ -158,6 +159,32 @@ describe('measuring the bar', () => {
         expect(speed.houseRoomLevels).toEqual({ '/house_rooms/forge': 8 });
         expect(speed.communityBuffs['/community_buff_types/efficiency']).toEqual({ level: 2, bonus: 0.14 });
         expect(speed.predictedSeconds).toBe(8.5176);
+    });
+
+    test('an enhancing prediction is timed against the item being enhanced', async () => {
+        const { default: dataManager } = await import('../../core/data-manager.js');
+        const { getEnhancingActionTime } = await import('../enhancement/enhancement-xp.js');
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const previous = [
+            dataManager.getCurrentActions.getMockImplementation(),
+            dataManager.getActionDetails.getMockImplementation(),
+        ];
+        dataManager.getCurrentActions.mockReturnValue([
+            {
+                actionHrid: '/actions/enhancing/enhance',
+                primaryItemHash: '1::/item_locations/inventory::/items/cheese_sword::3',
+            },
+        ]);
+        dataManager.getActionDetails.mockReturnValue({ name: 'Enhance', type: '/action_types/enhancing' });
+        const bar = mountBar(3);
+        await feature.initialize();
+        fire(bar, 'animationstart');
+        runAction(bar, { animatedMs: 3000, deadMs: 25000 });
+
+        expect(getEnhancingActionTime).toHaveBeenCalledWith('/items/cheese_sword');
+        expect(monitor.anomalies[0].speed.predictedSeconds).toBe(6.0301);
+        dataManager.getCurrentActions.mockImplementation(previous[0]);
+        dataManager.getActionDetails.mockImplementation(previous[1]);
     });
 
     test('a labyrinth action with a long full bar is not an anomaly and does not warn', async () => {

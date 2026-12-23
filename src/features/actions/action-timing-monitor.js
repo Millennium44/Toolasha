@@ -31,9 +31,11 @@ import { calculateHouseActionSpeed } from '../../utils/house-efficiency.js';
 import { getCommunityBuffBonus } from '../../utils/community-buffs.js';
 import { SCROLL_BUFF_VALUES } from '../../utils/scroll-buff-values.js';
 import { runningAction } from '../../utils/combat-actions.js';
+import { getEnhancingActionTime } from '../enhancement/enhancement-xp.js';
 
 const SETTING_KEY = 'actionTiming_monitor';
 const STORE_NAME = 'settings';
+const ENHANCING_ACTION_TYPE = '/action_types/enhancing';
 const LABYRINTH_ACTION_TYPE = '/action_types/labyrinth';
 /** A combat bar follows the fight, not a fixed timer, so its full-bar waits are not anomalies either */
 const COMBAT_ACTION_TYPE = '/action_types/combat';
@@ -336,6 +338,7 @@ class ActionTimingMonitor {
         return {
             actionHrid: current.actionHrid,
             entryId: current.id ?? null,
+            primaryItemHash: current.primaryItemHash ?? null,
             name: details?.name ?? null,
             type: details?.type ?? null,
             details,
@@ -419,7 +422,11 @@ class ActionTimingMonitor {
                 dataManager.isBuffBeingSimulated(actionTypeHrid, buffHrid)
             );
 
-            if (action.details) {
+            if (actionTypeHrid === ENHANCING_ACTION_TYPE) {
+                // The speed comes from the level advantage over the item, which calculateActionStats cannot see
+                const itemHrid = action.primaryItemHash?.split('::').find((part) => part.startsWith('/items/'));
+                if (itemHrid) snapshot.predictedSeconds = Number(getEnhancingActionTime(itemHrid).toFixed(4));
+            } else if (action.details) {
                 const stats = calculateActionStats(action.details, {
                     skills: dataManager.getSkills(),
                     equipment: context.equipment,
