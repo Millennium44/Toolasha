@@ -179,7 +179,8 @@ export function startRotationTracker() {
             // already known is lost by starting fresh.
             state.party = {};
             noteActions(state, players);
-            noteReflectBuffs(reflect, players);
+            noteReflectCasts(reflect, players, Date.now());
+            noteReflectBuffs(reflect, players, detailMap());
 
             // The reflect rung's "hurt this tick" baseline, per battle — see
             // `damage-tracker.js`
@@ -246,12 +247,15 @@ export function startRotationTracker() {
                     state.dmgCounter = {};
                     state.critCounter = {};
                     state.playersHP = {};
+                    state.bleeds = {};
+                    state.monsterStrikesBack = {};
                 }
                 battleSeeded = false;
             }
 
             const now = Date.now();
-            noteReflectBuffs(reflect, data?.pMap);
+            const map = detailMap();
+            noteReflectBuffs(reflect, data?.pMap, map);
 
             if (ownIndex === null) return;
             const player = data?.pMap?.[ownIndex];
@@ -260,10 +264,10 @@ export function startRotationTracker() {
             // overwrites it with what is being prepared for the next one — the
             // same ordering the damage tracker keeps, and for the same reason
             const action = state.actions?.[ownIndex] || 'idle';
-            const map = detailMap();
             const events = attributeTick(data, state, {
                 abilityDetailMap: map,
                 reflecting: reflectingFor(reflect, now, map),
+                now,
             }).filter((event) => event.playerIndex === ownIndex);
             noteActions(state, data?.pMap);
             noteReflectCasts(reflect, data?.pMap, now);

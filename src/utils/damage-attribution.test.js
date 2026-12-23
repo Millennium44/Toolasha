@@ -11,6 +11,7 @@ import {
     foldTeam,
     REFLECT_ACTION,
     UNATTRIBUTED_ACTION,
+    seedMonsterAttacks,
 } from './damage-attribution.js';
 
 const monster = (cHP, dmgCounter = 0, critCounter = 0) => ({ cHP, dmgCounter, critCounter });
@@ -1531,5 +1532,326 @@ describe('a monster respawning into a slot', () => {
 
         expect(events).toHaveLength(1);
         expect(events[0].amount).toBe(60);
+    });
+});
+
+describe('health spent on an ability by its own caster', () => {
+    const INSANITY = '/abilities/insanity';
+    const abilityDetailMap = {
+        '/abilities/insanity': {
+            abilityEffects: [{ targetType: 'self', effectType: '/ability_effect_types/spend_hp', spendHpRatio: 0.3 }],
+        },
+    };
+    /** A battle opened against one monster of 1,000 health casting Insanity */
+    const opened = (monsterCasts = INSANITY) => {
+        const state = newAttributionState();
+        noteActions(state, { 0: { isPreparingAutoAttack: true, attackAttemptCounter: 1, damageSplatCounter: 0 } });
+        state.playersHP = { 0: 500 };
+        state.playersAtk = { 0: 1 };
+        state.playersDmg = { 0: 0 };
+        state.monstersHP = { 0: 1000 };
+        state.dmgCounter = { 0: 0 };
+        state.critCounter = { 0: 0 };
+        seedMonsterAttacks(state, 0, { attackAttemptCounter: 1, preparingAbilityHrid: monsterCasts });
+        return state;
+    };
+    const run = (state, mob, player) =>
+        attributeTick({ mMap: { 0: mob }, pMap: player ? { 0: player } : {} }, state, { abilityDetailMap });
+    const paid = { cHP: 700, atkCounter: 2, dmgCounter: 1, critCounter: 0, isAutoAtk: true };
+
+    test('is no event at all', () => {
+        const state = opened();
+        expect(run(state, paid)).toEqual([]);
+        expect(state.lastSelfPaid.monsters).toEqual({ 0: 300 });
+    });
+
+    test('a hit landing on the same tick keeps its own part', () => {
+        const events = run(opened(), { ...paid, cHP: 600, dmgCounter: 2 }, { cHP: 500, atkCounter: 2, dmgCounter: 0 });
+        expect(events).toHaveLength(1);
+        expect(events[0]).toMatchObject({ playerIndex: '0', amount: 100, isMiss: false });
+        expect(events[0].isDot).toBeFalsy();
+    });
+
+    test('a bleed landing on the same tick keeps its own part', () => {
+        const events = run(opened(), { ...paid, cHP: 650 }, { cHP: 500, atkCounter: 1, dmgCounter: 0 });
+        expect(events).toHaveLength(1);
+        expect(events[0]).toMatchObject({ amount: 50, isDot: true });
+    });
+
+    test('is taken off once per cast, of the health there was', () => {
+        const state = opened();
+        run(state, { ...paid, isAutoAtk: false, abilityHrid: INSANITY });
+        expect(run(state, { ...paid, cHP: 490, atkCounter: 3, dmgCounter: 2 })).toEqual([]);
+        // The next attack is an ordinary one: its health loss is a hit again
+        const [event] = run(
+            state,
+            { ...paid, cHP: 400, atkCounter: 4, dmgCounter: 3 },
+            { cHP: 500, atkCounter: 2, dmgCounter: 0 }
+        );
+        expect(event.amount).toBe(90);
+    });
+
+    test('another ability costs nothing, and so does Insanity while it is only being prepared', () => {
+        const hit = { ...paid, cHP: 700 };
+        const player = { cHP: 500, atkCounter: 2, dmgCounter: 0 };
+        expect(run(opened('/abilities/smack'), hit, player)[0].amount).toBe(300);
+        expect(run(opened(), { ...hit, atkCounter: 1 }, player)[0].amount).toBe(300);
+    });
+
+    test('a cast left over from the battle before charges nothing to the monster now in its slot', () => {
+        const state = opened();
+        state.monstersHP = {};
+        state.dmgCounter = {};
+        run(state, { ...paid, cHP: 900 });
+        const [event] = run(
+            state,
+            { ...paid, cHP: 800, atkCounter: 3, dmgCounter: 2 },
+            { cHP: 500, atkCounter: 2, dmgCounter: 0 }
+        );
+        expect(event.amount).toBe(100);
+    });
+
+    test('an interrupted cast costs nothing, so the smaller hit after it stays a hit', () => {
+        const [event] = run(opened(), { ...paid, cHP: 880 }, { cHP: 500, atkCounter: 2, dmgCounter: 0 });
+        expect(event).toMatchObject({ playerIndex: '0', amount: 120, isMiss: false });
+    });
+
+    test('a regeneration tick or a heal can hide part of a cost that was paid', () => {
+        const state = opened();
+        state.selfPaid.monsters.mana = { 0: 50 };
+        expect(run(state, { ...paid, cHP: 720, cMP: 60 }).filter((event) => event.amount > 0)).toEqual([]);
+
+        const healed = opened();
+        seedMonsterAttacks(healed, 1, { attackAttemptCounter: 1, preparingAbilityHrid: '/abilities/heal' });
+        healed.monstersHP[1] = 800;
+        const events = attributeTick(
+            {
+                mMap: { 0: { ...paid, cHP: 720 }, 1: { cHP: 800, atkCounter: 2, dmgCounter: 0, critCounter: 0 } },
+                pMap: {},
+            },
+            healed,
+            {
+                abilityDetailMap: {
+                    ...abilityDetailMap,
+                    '/abilities/heal': { abilityEffects: [{ effectType: '/ability_effect_types/heal' }] },
+                },
+            }
+        );
+        expect(events.filter((event) => event.amount > 0)).toEqual([]);
+    });
+
+    test('a parried attack on the same tick as the cast is a parry, not a bleed', () => {
+        const state = opened();
+        noteActions(state, { 0: { isPreparingAutoAttack: true, combatDetails: { combatStats: { parry: 0.1 } } } });
+        const events = run(
+            state,
+            { ...paid, cHP: 600, atkCounter: 3, dmgCounter: 2 },
+            { cHP: 500, atkCounter: 1, dmgCounter: 0 }
+        );
+        expect(events).toHaveLength(1);
+        expect(events[0]).toMatchObject({ playerIndex: '0', amount: 100 });
+        expect(events[0].isDot).toBeFalsy();
+    });
+
+    // Inferred from the monsters' casts: no recording has a player casting one
+    test('a player paying for their own cast was not struck, so no reflect answers', () => {
+        const state = opened(null);
+        state.selfPaid.players.casting = { 0: INSANITY };
+        const events = attributeTick(
+            {
+                mMap: { 0: { cHP: 950, atkCounter: 2, dmgCounter: 1, critCounter: 0 } },
+                pMap: { 0: { cHP: 350, atkCounter: 2, dmgCounter: 1 } },
+            },
+            state,
+            { abilityDetailMap, reflecting: () => '/abilities/spike_shell' }
+        );
+        expect(state.lastSelfPaid.players).toEqual({ 0: 150 });
+        expect(events.some((event) => event.isReflect)).toBe(false);
+    });
+});
+
+describe('a second splat beside a cast by somebody with Echo', () => {
+    /** One swing by player 0, who has Echo, and two splats of 500 on the monster, with `count` players in the tick */
+    const cast = (count) => {
+        const state = newAttributionState();
+        const players = {};
+        const pMap = {};
+        for (let index = 0; index < count; index++) {
+            players[index] = {
+                preparingAbilityHrid: '/abilities/smack',
+                attackAttemptCounter: 1,
+                damageSplatCounter: 0,
+                combatDetails: { combatStats: index === 0 ? { echo: 0.1 } : {} },
+            };
+            pMap[index] = { cHP: 100, atkCounter: index === 0 ? 2 : 1, dmgCounter: 0 };
+            state.playersAtk[index] = 1;
+        }
+        noteActions(state, players);
+        state.monstersHP = { 0: 5000 };
+        state.dmgCounter = { 0: 0 };
+        state.critCounter = { 0: 0 };
+        seedMonsterAttacks(state, 0, { attackAttemptCounter: 1 });
+        const mMap = { 0: { cHP: 4000, atkCounter: 1, dmgCounter: 2, critCounter: 0 } };
+        const dealt = {};
+        for (const event of attributeTick({ mMap, pMap }, state)) {
+            dealt[event.playerIndex] = (dealt[event.playerIndex] || 0) + event.amount;
+        }
+        return dealt;
+    };
+
+    test('is theirs when nobody else is in the tick', () => {
+        expect(cast(1)).toEqual({ 0: 1000 });
+    });
+
+    test('is the other player’s bleed in a tick of two', () => {
+        expect(cast(2)).toEqual({ 0: 500, 1: 500 });
+    });
+
+    test('is a bleed split between everybody in a crowd', () => {
+        const dealt = cast(20);
+        expect(dealt[0]).toBeCloseTo(525);
+        expect(dealt[19]).toBeCloseTo(25);
+    });
+});
+
+describe('a reflect wearer in a tick with others', () => {
+    const RETRIBUTION = '/abilities/retribution';
+    /** Three players known, the last swing by player 9, who is not in the tick; the monster attacks and is answered */
+    const answer = (pMap, wearers) => {
+        const state = newAttributionState();
+        state.lastSwing = '9';
+        state.monstersHP = { 0: 5000 };
+        state.dmgCounter = { 0: 0 };
+        state.critCounter = { 0: 0 };
+        for (const index of Object.keys(pMap)) {
+            state.playersAtk[index] = 1;
+            state.playersHP[index] = 1000;
+            (state.playersDmg ||= {})[index] = 0;
+        }
+        seedMonsterAttacks(state, 0, { attackAttemptCounter: 1 });
+        const mMap = { 0: { cHP: 4800, atkCounter: 2, dmgCounter: 1, critCounter: 0 } };
+        return attributeTick({ mMap, pMap }, state, {
+            reflecting: (index) => (wearers.includes(index) ? RETRIBUTION : null),
+        }).map(({ playerIndex, amount, isReflect }) => ({ playerIndex, amount, isReflect }));
+    };
+    const player = (cHP, dmgCounter) => ({ cHP, atkCounter: 1, dmgCounter });
+
+    test('keeps the reflect when the attack missed their health', () => {
+        expect(answer({ 0: player(1000, 1), 1: player(1000, 0) }, ['0'])).toEqual([
+            { playerIndex: '0', amount: 200, isReflect: true },
+        ]);
+    });
+
+    test('two struck wearers share it', () => {
+        expect(answer({ 0: player(900, 1), 1: player(900, 1), 2: player(1000, 0) }, ['0', '1'])).toEqual([
+            { playerIndex: '0', amount: 100, isReflect: true },
+            { playerIndex: '1', amount: 100, isReflect: true },
+        ]);
+    });
+
+    test('a struck wearer comes before one who only bled', () => {
+        expect(answer({ 0: player(1000, 1), 1: player(900, 0) }, ['0', '1'])).toEqual([
+            { playerIndex: '0', amount: 200, isReflect: true },
+        ]);
+    });
+});
+
+describe('whose splat it is when a bystander is in the tick', () => {
+    const MAIM = '/abilities/maim';
+    const SMACK = '/abilities/smack';
+    const damages = { effectType: '/ability_effect_types/damage', targetType: 'enemy' };
+    const abilityDetailMap = {
+        [MAIM]: { abilityEffects: [{ ...damages, damageOverTimeRatio: 1, damageOverTimeDuration: 9e9 }] },
+        [SMACK]: { abilityEffects: [damages] },
+    };
+    const START = 1_000_000;
+
+    /**
+     * A party facing one monster.
+     * @param {Array<Object>} members - `{casting, stats, kit}`; no stats or kit is a build never stated
+     * @param {Object} [monsterStats] - The monster's combat stats
+     * @returns {Function} `(now, {swings, present, struck, attacks, splats, lost}) => {slot: damage}`
+     */
+    const fight = (members, monsterStats = {}) => {
+        const state = newAttributionState();
+        const players = members.map(({ casting, stats, kit }) => ({
+            preparingAbilityHrid: casting,
+            isPreparingAutoAttack: !casting,
+            attackAttemptCounter: 1,
+            damageSplatCounter: 0,
+            combatAbilities: kit?.map((abilityHrid) => ({ abilityHrid })),
+            combatDetails: { combatStats: stats },
+        }));
+        noteActions(state, { ...players });
+        const swung = members.map(() => 1);
+        const rung = members.map(() => 0);
+        swung.forEach((count, index) => (state.playersAtk[index] = count));
+        const monster = { cHP: 100_000, atkCounter: 1, dmgCounter: 0, critCounter: 0 };
+        state.monstersHP = { 0: monster.cHP };
+        state.dmgCounter = { 0: 0 };
+        state.critCounter = { 0: 0 };
+        seedMonsterAttacks(state, 0, { attackAttemptCounter: 1, combatDetails: { combatStats: monsterStats } });
+        return (now, { swings = [], present, struck = [], attacks = 0, splats, lost }) => {
+            swings.forEach((index) => (swung[index] += 1));
+            struck.forEach((index) => (rung[index] += 1));
+            monster.cHP -= lost;
+            monster.atkCounter += attacks;
+            monster.dmgCounter += splats;
+            const pMap = {};
+            for (const index of present) pMap[index] = { cHP: 100, atkCounter: swung[index], dmgCounter: rung[index] };
+            const dealt = {};
+            for (const event of attributeTick({ mMap: { 0: { ...monster } }, pMap }, state, {
+                abilityDetailMap,
+                now,
+            })) {
+                const key = `${event.playerIndex}:${event.action.split('/').pop()}`;
+                dealt[key] = (dealt[key] || 0) + event.amount;
+            }
+            return dealt;
+        };
+    };
+    const echoer = { casting: SMACK, stats: { echo: 0.1 }, kit: [SMACK] };
+    const maimer = { casting: MAIM, stats: {}, kit: [MAIM] };
+
+    test.each([[maimer], [{ casting: MAIM }]])(
+        'a bleed that is due beside an Echo caster stays the bleeder’s',
+        (other) => {
+            const tick = fight([echoer, other]);
+            tick(START, { swings: [1], present: [1], splats: 1, lost: 300 });
+            const both = { swings: [0], present: [0, 1], splats: 2, lost: 200 };
+            expect(tick(START + 3000, both)).toEqual({ '0:smack': 100, '1:dot': 100 });
+            // Not due for another two seconds, and over after the third tick
+            expect(tick(START + 4000, both)).toEqual({ '0:smack': 200 });
+            expect(tick(START + 12_000, both)).toEqual({ '0:smack': 200 });
+        }
+    );
+
+    test('a cast that missed starts no bleed', () => {
+        const tick = fight([echoer, maimer]);
+        tick(START, { swings: [1], present: [1], splats: 1, lost: 0 });
+        expect(tick(START + 3000, { swings: [0], present: [0, 1], splats: 2, lost: 200 })).toEqual({ '0:smack': 200 });
+    });
+
+    test('two bleeds due at once are shared by those who cast them', () => {
+        const tick = fight([maimer, maimer, echoer]);
+        tick(START, { swings: [0], present: [0], splats: 1, lost: 300 });
+        tick(START + 100, { swings: [1], present: [1], splats: 1, lost: 300 });
+        const dealt = tick(START + 3050, { present: [0, 1, 2], splats: 2, lost: 200 });
+        expect(dealt).toEqual({ '0:dot': 100, '1:dot': 100 });
+    });
+
+    test('several who can parry share a counter nothing separates, an unknown build among them', () => {
+        const swordsman = { stats: { parry: 0.08 }, kit: [] };
+        const answered = { present: [0, 1, 2], attacks: 1, splats: 1, lost: 90 };
+        expect(fight([swordsman, swordsman, maimer])(START, answered)).toEqual({ '0:auto': 45, '1:auto': 45 });
+        expect(fight([swordsman, {}, maimer])(START, answered)).toEqual({ '0:auto': 45, '1:auto': 45 });
+        expect(fight([{}, maimer, echoer])(START, answered)).toEqual({ '0:auto': 90 });
+    });
+
+    test('thorns that ring the parrier name them; without thorns the attack landed, and nobody is', () => {
+        const swordsman = { casting: SMACK, stats: { parry: 0.08 }, kit: [SMACK] };
+        const answered = { present: [0, 1], struck: [0], attacks: 1, splats: 1, lost: 90 };
+        expect(fight([swordsman, swordsman], { physicalThorns: 0.1 })(START, answered)).toEqual({ '0:auto': 90 });
+        expect(fight([swordsman, maimer])(START, answered)).toEqual({});
     });
 });

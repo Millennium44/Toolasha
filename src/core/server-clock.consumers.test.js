@@ -29,7 +29,7 @@ const { liveRunSeconds } = await import('../utils/combat-run-clock.js');
 const { getScrollBuffRemainingSeconds } = await import('../utils/scroll-buff.js');
 const { buildRow } = await import('../utils/stale-capital.js');
 const { queueAt } = await import('../utils/order-book.js');
-const { reflectFromBuffMap } = await import('../utils/reflect-state.js');
+const { reflectsFromBuffMap } = await import('../utils/reflect-state.js');
 const { forecastLabyrinthEntries } = await import('../features/notifications/labyrinth-entry-forecast.js');
 const { formatListingTimestamp } = await import('../features/market/listing-age-display.js');
 const { formatRelativeTime } = await import('../utils/formatters.js');
@@ -95,8 +95,8 @@ describe.each([
                 abilityEffects: [{ buffs: [{ uniqueHrid: '/buff_uniques/fierce_aura_reflect', duration: 20e9 }] }],
             },
         };
-        expect(reflectFromBuffMap(buff(-1000), Date.now(), map)).toBe('/abilities/spike_shell');
-        expect(reflectFromBuffMap(buff(-MINUTE), Date.now(), map)).toBeNull();
+        expect([...reflectsFromBuffMap(buff(-1000), Date.now(), map)]).toEqual(['/abilities/spike_shell']);
+        expect(reflectsFromBuffMap(buff(-MINUTE), Date.now(), map).size).toBe(0);
     });
 
     test('a labyrinth entry due in two hours is due in two hours', () => {

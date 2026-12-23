@@ -182,6 +182,7 @@ import { resetRecordTargetCache } from './combat-record-control.js';
 import { ROW_COLORS } from '../../utils/overlay-format.js';
 import recording from '../../utils/__fixtures__/combat-run.json';
 import bleedCapture from '../../utils/__fixtures__/labyrinth-pyre-hunter-bleed.json';
+import insanity from '../../utils/__fixtures__/combat-insanity-magic.json';
 
 /** Where the scoped keys land, given the character the data manager is pretending to be */
 const OBSERVATIONS_KEY = 'combatReplayCheck_observations_char1';
@@ -539,6 +540,16 @@ describe('the endpoint reconciliation', () => {
         expect(fight.healedUp).toBe(10);
         // start − end + healed: 100 − 70 + 10 = 40, which is the two hits
         expect(fight.endpointDealt).toBe(40);
+        expect(fight.unattributedDealt).toBe(0);
+    });
+
+    test('health a monster spent on its own ability is in neither side of it', () => {
+        game.abilityDetailMap = insanity.abilityDetailMap;
+        const [first] = insanity.ticks;
+        const [fight] = replayFights([...insanity.ticks, { ...first, at: insanity.ticks.at(-1).at + 1000 }]);
+        game.abilityDetailMap = {};
+        expect(fight.players['0'].damage).toBe(19_400 - 3383);
+        expect(fight.endpointDealt).toBe(19_400 - 3383);
         expect(fight.unattributedDealt).toBe(0);
     });
 

@@ -21,6 +21,8 @@ vi.mock('./damage-tracker.js', () => ({
     recentHits: () => [],
     damageBreakdown: () => tracker.breakdown,
 }));
+const game = vi.hoisted(() => ({ data: {} }));
+vi.mock('../../core/data-manager.js', () => ({ default: { getInitClientData: () => game.data } }));
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: () => true,
@@ -205,6 +207,33 @@ describe('seeding a battle from new_battle', () => {
     });
 });
 
+describe('health spent on an ability by its own caster', () => {
+    test('is neither dealt nor taken', () => {
+        game.data = {
+            abilityDetailMap: {
+                '/abilities/insanity': {
+                    abilityEffects: [
+                        { targetType: 'self', effectType: '/ability_effect_types/spend_hp', spendHpRatio: 0.3 },
+                    ],
+                },
+            },
+        };
+        const casting = {
+            currentHitpoints: 1000,
+            attackAttemptCounter: 1,
+            preparingAbilityHrid: '/abilities/insanity',
+        };
+        combatDPS._onNewBattle({ monsters: { 0: casting }, players: { 0: casting } });
+        const spent = { cHP: 650, atkCounter: 2, isAutoAtk: true };
+        combatDPS._onBattleUpdated({ battleId: 5, mMap: { 0: spent }, pMap: { 0: spent } });
+        game.data = {};
+
+        // 300 of the 350 was the caster's own
+        expect(combatDPS.damage).toBe(50);
+        expect(combatDPS.taken).toBe(50);
+    });
+});
+
 describe('party size for the fallback figure', () => {
     test('taken from new_battle’s roster rather than one sparse pMap tick', () => {
         // pMap is actor-grouped: a five-player party averages about one entry
@@ -267,6 +296,7 @@ describe('without attribution', () => {
         place.labyrinth = false;
         fight(100, 90, 20_000);
         expect(combatDPS.damage).toBe(10);
-        expect(combatDPS.seconds).toBeCloseTo(1);
+        // The battle was announced at 13 s and its last tick came at 21 s
+        expect(combatDPS.seconds).toBeCloseTo(8);
     });
 });

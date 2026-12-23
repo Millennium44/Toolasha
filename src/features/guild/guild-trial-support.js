@@ -342,8 +342,9 @@ export function foldSupportRow(target, row) {
  * @param {Object} [actions] - Player index → ability hrid, `auto` or `idle`
  * @param {Object} [detailMap] - `abilityDetailMap`, for tests
  * @param {number|null} [at] - When the tick arrived, for the time spent at empty
+ * @param {Object} [selfPaid] - Player index → health their own cast (Insanity) took, which no enemy dealt
  */
-export function foldSupportTick(state, pMap, actions = {}, detailMap, at = null) {
+export function foldSupportTick(state, pMap, actions = {}, detailMap, at = null, selfPaid = {}) {
     const entries = Object.entries(pMap || {});
     if (!entries.length) return;
 
@@ -359,7 +360,7 @@ export function foldSupportTick(state, pMap, actions = {}, detailMap, at = null)
             const max = Number(player?.mHP);
             const before = state.lastHP[index];
             if (before !== undefined) {
-                const change = health - before;
+                const change = health - before + (selfPaid[index] || 0);
                 if (change > 0 && before === 0) {
                     // A corpse coming back is not a heal. Zero to positive is a
                     // revive — the whole bar returns at once, and crediting it

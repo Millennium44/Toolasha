@@ -6,6 +6,17 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### DPS tracker matches real fights
+
+- Damage from Spike Shell and Retribution is credited to the ability, also after a recast in mid-fight. It went to auto attack or bleed.
+- Health a monster pays for its own ability, such as a werewolf's Insanity, no longer counts as your damage. It was up to 11% of a fight's total.
+- An Echo hit counts for the ability that echoed, not as a bleed.
+- In a party, bleeds, parry counters and reflected hits go to the player who dealt them. A teammate who happened to be healed in the same moment could get the credit.
+
+### DPS divides by the time you fought
+
+DPS runs from the start of each battle to the last kill, so waiting for the next battle no longer lowers it and the first swing's windup is counted. In eight recorded solo fights that moved DPS between 2% down and 6% up. Damage taken per second uses the same clock.
+
 ### Boss countdown counts the boss fight properly
 
 The boss countdown timed boss fights like normal ones, so it ran short near the boss. Boss fights and a dungeon's final wave are now timed apart, a "+" shows until one has been timed, and a party change starts the pace over.

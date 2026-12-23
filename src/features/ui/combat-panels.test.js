@@ -464,6 +464,16 @@ describe('what the panels add over their tiles', () => {
         expect(text).toContain('20 kills × 2.4K HP = 48.0K');
     });
 
+    test('health the monsters spent on their own abilities is not in the health bars figure', () => {
+        const [rat, wolf] = state.breakdown.enemies;
+        state.breakdown = { ...state.breakdown, enemies: [{ ...rat, selfPaid: 6000 }, wolf] };
+        dpsPanel.show();
+        const text = dpsPanel.panel.textContent;
+
+        expect(text).toContain('286.7'); // 86,000 / 300
+        expect(text).toContain('20 kills × 2.4K HP − 6.0K spent on its own abilities = 42.0K');
+    });
+
     test('with nothing dead it says so rather than dividing by nothing', () => {
         state.breakdown = { ...state.breakdown, enemies: [{ name: 'Rat', damage: 10, hits: 1, kills: 0, maxHP: 0 }] };
         dpsPanel.show();
@@ -1154,6 +1164,27 @@ describe('kills on the DPs table', () => {
     test('a breakdown from before kills existed draws a zero, not a crash', () => {
         dpsPanel.show();
         expect(dpsPlayerRow().lastElementChild.textContent).toBe('0');
+    });
+});
+
+describe('a counter-attack two players share', () => {
+    test('is shown in whole swings, and not as a hit for each of them', () => {
+        const [player] = state.breakdown.players;
+        const [ability] = player.abilities;
+        Object.assign(player, { hits: 0.5, crits: 0, misses: 0 });
+        player.abilities = [{ ...ability, hits: 0.5, crits: 0, misses: 0 }];
+        Object.assign(player.enemies[0], { hits: 0.5, crits: 0, misses: 0, abilities: player.abilities });
+        dpsPanel.show();
+        collapseDpsRows();
+        const cells = (row) => [...row.children].map((cell) => cell.textContent);
+        const rowOf = (label) =>
+            [...dpsPanel.panel.querySelectorAll('div')].find(
+                (el) => el.style.display === 'grid' && el.firstElementChild?.textContent.includes(label)
+            );
+        expect(cells(dpsPlayerRow()).slice(3, 5)).toEqual(['0', '0 (100.0%)']);
+        dpsPlayerRow().click();
+        expect(cells(rowOf('•')).slice(3, 5)).toEqual(['0', '0 (100.0%)']);
+        expect(cells(rowOf('Rat')).slice(3, 5)).toEqual(['0', '0 (100.0%)']);
     });
 });
 

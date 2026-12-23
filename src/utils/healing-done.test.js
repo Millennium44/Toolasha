@@ -137,6 +137,21 @@ describe('a healing ability cast', () => {
         expect(state.total).toBe(300);
     });
 
+    test('a heal on the tick its target paid for their own cast is credited whole', () => {
+        const state = party();
+        const cast = { 0: unit({ atkCounter: 1 }), 1: unit({ cHP: 900, atkCounter: 1 }) };
+        foldHealingTick(state, cast, { 0: HEAL }, DETAILS, { selfPaid: { 1: 300 } });
+
+        // 1,000 less the 300 paid, and 900 after it
+        expect(state.players[0]).toEqual({ healing: 200, byAbility: { [HEAL]: 200 } });
+    });
+
+    test('paying for a cast is no heal on its own', () => {
+        const state = party();
+        foldHealingTick(state, { 1: unit({ cHP: 700, atkCounter: 1 }) }, {}, DETAILS, { selfPaid: { 1: 300 } });
+        expect(accounted(state)).toBe(0);
+    });
+
     test('a heal beside a regeneration tick keeps its own part and no more', () => {
         const state = party();
         foldHealingTick(state, { 2: unit() }, {}, DETAILS);

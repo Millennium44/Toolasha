@@ -1,0 +1,2553 @@
+{
+    "format": "toolasha-combat-recording",
+    "version": 1,
+    "note": "Test server, three players in Golem Cave, 2026-12-23. Ticks are at their arrival time (ms since epoch), exact repeats dropped, units cut to the fields the meters read, names removed. abilityDetailMap is the game data for every ability in the fight. Player 2 parries for everybody; the Stalactite Golem has thorns, which ring the parrier.",
+    "abilityDetailMap": {
+        "/abilities/entangle": {
+            "hrid": "/abilities/entangle",
+            "abilityEffects": [
+                {
+                    "targetType": "enemy",
+                    "effectType": "/ability_effect_types/damage",
+                    "combatStyleHrid": "/combat_styles/magic",
+                    "damageType": "/damage_types/nature",
+                    "baseDamageFlat": 10,
+                    "baseDamageFlatLevelBonus": 0.05,
+                    "baseDamageRatio": 0.44,
+                    "baseDamageRatioLevelBonus": 0.0022,
+                    "bonusAccuracyRatio": 0,
+                    "bonusAccuracyRatioLevelBonus": 0,
+                    "damageOverTimeRatio": 0,
+                    "damageOverTimeDuration": 0,
+                    "armorDamageRatio": 0,
+                    "armorDamageRatioLevelBonus": 0,
+                    "overallResistanceDamageRatio": 0,
+                    "overallResistanceDamageRatioLevelBonus": 0,
+                    "hpDrainRatio": 0,
+                    "pierceChance": 0,
+                    "blindChance": 0,
+                    "blindDuration": 0,
+                    "silenceChance": 0,
+                    "silenceDuration": 0,
+                    "stunChance": 0.1,
+                    "stunDuration": 2000000000,
+                    "spendHpRatio": 0,
+                    "buffs": null
+                }
+            ]
+        },
+        "/abilities/guardian_aura": {
+            "hrid": "/abilities/guardian_aura",
+            "abilityEffects": [
+                {
+                    "targetType": "allAllies",
+                    "effectType": "/ability_effect_types/buff",
+                    "combatStyleHrid": "",
+                    "damageType": "",
+                    "baseDamageFlat": 0,
+                    "baseDamageFlatLevelBonus": 0,
+                    "baseDamageRatio": 0,
+                    "baseDamageRatioLevelBonus": 0,
+                    "bonusAccuracyRatio": 0,
+                    "bonusAccuracyRatioLevelBonus": 0,
+                    "damageOverTimeRatio": 0,
+                    "damageOverTimeDuration": 0,
+                    "armorDamageRatio": 0,
+                    "armorDamageRatioLevelBonus": 0,
+                    "overallResistanceDamageRatio": 0,
+                    "overallResistanceDamageRatioLevelBonus": 0,
+                    "hpDrainRatio": 0,
+                    "pierceChance": 0,
+                    "blindChance": 0,
+                    "blindDuration": 0,
+                    "silenceChance": 0,
+                    "silenceDuration": 0,
+                    "stunChance": 0,
+                    "stunDuration": 0,
+                    "spendHpRatio": 0,
+                    "buffs": [
+                        {
+                            "uniqueHrid": "/buff_uniques/guardian_aura_healing_amplify",
+                            "typeHrid": "/buff_types/healing_amplify",
+                            "ratioBoost": 0,
+                            "ratioBoostLevelBonus": 0,
+                            "flatBoost": 0.05,
+                            "flatBoostLevelBonus": 0.001,
+                            "multiplierForSkillHrid": "/skills/defense",
+                            "multiplierPerSkillLevel": 0.005,
+                            "startTime": "0001-01-01T00:00:00Z",
+                            "duration": 120000000000
+                        },
+                        {
+                            "uniqueHrid": "/buff_uniques/guardian_aura_evasion",
+                            "typeHrid": "/buff_types/evasion",
+                            "ratioBoost": 0.02,
+                            "ratioBoostLevelBonus": 0.0004,
+                            "flatBoost": 0,
+                            "flatBoostLevelBonus": 0,
+                            "multiplierForSkillHrid": "/skills/defense",
+                            "multiplierPerSkillLevel": 0.005,
+                            "startTime": "0001-01-01T00:00:00Z",
+                            "duration": 120000000000
+                        },
+                        {
+                            "uniqueHrid": "/buff_uniques/guardian_aura_armor",
+                            "typeHrid": "/buff_types/armor",
+                            "ratioBoost": 0,
+                            "ratioBoostLevelBonus": 0,
+                            "flatBoost": 5,
+                            "flatBoostLevelBonus": 0.1,
+                            "multiplierForSkillHrid": "/skills/defense",
+                            "multiplierPerSkillLevel": 0.005,
+                            "startTime": "0001-01-01T00:00:00Z",
+                            "duration": 120000000000
+                        },
+                        {
+                            "uniqueHrid": "/buff_uniques/guardian_aura_water_resistance",
+                            "typeHrid": "/buff_types/water_resistance",
+                            "ratioBoost": 0,
+                            "ratioBoostLevelBonus": 0,
+                            "flatBoost": 5,
+                            "flatBoostLevelBonus": 0.1,
+                            "multiplierForSkillHrid": "/skills/defense",
+                            "multiplierPerSkillLevel": 0.005,
+                            "startTime": "0001-01-01T00:00:00Z",
+                            "duration": 120000000000
+                        },
+                        {
+                            "uniqueHrid": "/buff_uniques/guardian_aura_nature_resistance",
+                            "typeHrid": "/buff_types/nature_resistance",
+                            "ratioBoost": 0,
+                            "ratioBoostLevelBonus": 0,
+                            "flatBoost": 5,
+                            "flatBoostLevelBonus": 0.1,
+                            "multiplierForSkillHrid": "/skills/defense",
+                            "multiplierPerSkillLevel": 0.005,
+                            "startTime": "0001-01-01T00:00:00Z",
+                            "duration": 120000000000
+                        },
+                        {
+                            "uniqueHrid": "/buff_uniques/guardian_aura_fire_resistance",
+                            "typeHrid": "/buff_types/fire_resistance",
+                            "ratioBoost": 0,
+                            "ratioBoostLevelBonus": 0,
+                            "flatBoost": 5,
+                            "flatBoostLevelBonus": 0.1,
+                            "multiplierForSkillHrid": "/skills/defense",
+                            "multiplierPerSkillLevel": 0.005,
+                            "startTime": "0001-01-01T00:00:00Z",
+                            "duration": 120000000000
+                        }
+                    ]
+                }
+            ]
+        },
+        "/abilities/mystic_aura": {
+            "hrid": "/abilities/mystic_aura",
+            "abilityEffects": [
+                {
+                    "targetType": "allAllies",
+                    "effectType": "/ability_effect_types/buff",
+                    "combatStyleHrid": "",
+                    "damageType": "",
+                    "baseDamageFlat": 0,
+                    "baseDamageFlatLevelBonus": 0,
+                    "baseDamageRatio": 0,
+                    "baseDamageRatioLevelBonus": 0,
+                    "bonusAccuracyRatio": 0,
+                    "bonusAccuracyRatioLevelBonus": 0,
+                    "damageOverTimeRatio": 0,
+                    "damageOverTimeDuration": 0,
+                    "armorDamageRatio": 0,
+                    "armorDamageRatioLevelBonus": 0,
+                    "overallResistanceDamageRatio": 0,
+                    "overallResistanceDamageRatioLevelBonus": 0,
+                    "hpDrainRatio": 0,
+                    "pierceChance": 0,
+                    "blindChance": 0,
+                    "blindDuration": 0,
+                    "silenceChance": 0,
+                    "silenceDuration": 0,
+                    "stunChance": 0,
+                    "stunDuration": 0,
+                    "spendHpRatio": 0,
+                    "buffs": [
+                        {
+                            "uniqueHrid": "/buff_uniques/mystic_aura_water_amplify",
+                            "typeHrid": "/buff_types/water_amplify",
+                            "ratioBoost": 0,
+                            "ratioBoostLevelBonus": 0,
+                            "flatBoost": 0.06,
+                            "flatBoostLevelBonus": 0.0012,
+                            "multiplierForSkillHrid": "/skills/magic",
+                            "multiplierPerSkillLevel": 0.005,
+                            "startTime": "0001-01-01T00:00:00Z",
+                            "duration": 120000000000
+                        },
+                        {
+                            "uniqueHrid": "/buff_uniques/mystic_aura_nature_amplify",
+                            "typeHrid": "/buff_types/nature_amplify",
+                            "ratioBoost": 0,
+                            "ratioBoostLevelBonus": 0,
+                            "flatBoost": 0.06,
+                            "flatBoostLevelBonus": 0.0012,
+                            "multiplierForSkillHrid": "/skills/magic",
+                            "multiplierPerSkillLevel": 0.005,
+                            "startTime": "0001-01-01T00:00:00Z",
+                            "duration": 120000000000
+                        },
+                        {
+                            "uniqueHrid": "/buff_uniques/mystic_aura_fire_amplify",
+                            "typeHrid": "/buff_types/fire_amplify",
+                            "ratioBoost": 0,
+                            "ratioBoostLevelBonus": 0,
+                            "flatBoost": 0.06,
+                            "flatBoostLevelBonus": 0.0012,
+                            "multiplierForSkillHrid": "/skills/magic",
+                            "multiplierPerSkillLevel": 0.005,
+                            "startTime": "0001-01-01T00:00:00Z",
+                            "duration": 120000000000
+                        }
+                    ]
+                }
+            ]
+        },
+        "/abilities/spike_shell": {
+            "hrid": "/abilities/spike_shell",
+            "abilityEffects": [
+                {
+                    "targetType": "self",
+                    "effectType": "/ability_effect_types/buff",
+                    "combatStyleHrid": "",
+                    "damageType": "",
+                    "baseDamageFlat": 0,
+                    "baseDamageFlatLevelBonus": 0,
+                    "baseDamageRatio": 0,
+                    "baseDamageRatioLevelBonus": 0,
+                    "bonusAccuracyRatio": 0,
+                    "bonusAccuracyRatioLevelBonus": 0,
+                    "damageOverTimeRatio": 0,
+                    "damageOverTimeDuration": 0,
+                    "armorDamageRatio": 0,
+                    "armorDamageRatioLevelBonus": 0,
+                    "overallResistanceDamageRatio": 0,
+                    "overallResistanceDamageRatioLevelBonus": 0,
+                    "hpDrainRatio": 0,
+                    "pierceChance": 0,
+                    "blindChance": 0,
+                    "blindDuration": 0,
+                    "silenceChance": 0,
+                    "silenceDuration": 0,
+                    "stunChance": 0,
+                    "stunDuration": 0,
+                    "spendHpRatio": 0,
+                    "buffs": [
+                        {
+                            "uniqueHrid": "/buff_uniques/spike_shell_physical_thorns",
+                            "typeHrid": "/buff_types/physical_thorns",
+                            "ratioBoost": 0,
+                            "ratioBoostLevelBonus": 0,
+                            "flatBoost": 0.06,
+                            "flatBoostLevelBonus": 0.0006,
+                            "startTime": "0001-01-01T00:00:00Z",
+                            "duration": 30000000000
+                        },
+                        {
+                            "uniqueHrid": "/buff_uniques/spike_shell_elemental_thorns",
+                            "typeHrid": "/buff_types/elemental_thorns",
+                            "ratioBoost": 0,
+                            "ratioBoostLevelBonus": 0,
+                            "flatBoost": 0.06,
+                            "flatBoostLevelBonus": 0.0006,
+                            "startTime": "0001-01-01T00:00:00Z",
+                            "duration": 30000000000
+                        }
+                    ]
+                }
+            ]
+        },
+        "/abilities/stunning_blow": {
+            "hrid": "/abilities/stunning_blow",
+            "abilityEffects": [
+                {
+                    "targetType": "enemy",
+                    "effectType": "/ability_effect_types/damage",
+                    "combatStyleHrid": "/combat_styles/smash",
+                    "damageType": "/damage_types/physical",
+                    "baseDamageFlat": 30,
+                    "baseDamageFlatLevelBonus": 0.3,
+                    "baseDamageRatio": 1.1,
+                    "baseDamageRatioLevelBonus": 0.011,
+                    "bonusAccuracyRatio": 0,
+                    "bonusAccuracyRatioLevelBonus": 0,
+                    "damageOverTimeRatio": 0,
+                    "damageOverTimeDuration": 0,
+                    "armorDamageRatio": 0,
+                    "armorDamageRatioLevelBonus": 0,
+                    "overallResistanceDamageRatio": 0,
+                    "overallResistanceDamageRatioLevelBonus": 0,
+                    "hpDrainRatio": 0,
+                    "pierceChance": 0,
+                    "blindChance": 0,
+                    "blindDuration": 0,
+                    "silenceChance": 0,
+                    "silenceDuration": 0,
+                    "stunChance": 0.7,
+                    "stunDuration": 3000000000,
+                    "spendHpRatio": 0,
+                    "buffs": null
+                }
+            ]
+        },
+        "/abilities/toughness": {
+            "hrid": "/abilities/toughness",
+            "abilityEffects": [
+                {
+                    "targetType": "self",
+                    "effectType": "/ability_effect_types/buff",
+                    "combatStyleHrid": "",
+                    "damageType": "",
+                    "baseDamageFlat": 0,
+                    "baseDamageFlatLevelBonus": 0,
+                    "baseDamageRatio": 0,
+                    "baseDamageRatioLevelBonus": 0,
+                    "bonusAccuracyRatio": 0,
+                    "bonusAccuracyRatioLevelBonus": 0,
+                    "damageOverTimeRatio": 0,
+                    "damageOverTimeDuration": 0,
+                    "armorDamageRatio": 0,
+                    "armorDamageRatioLevelBonus": 0,
+                    "overallResistanceDamageRatio": 0,
+                    "overallResistanceDamageRatioLevelBonus": 0,
+                    "hpDrainRatio": 0,
+                    "pierceChance": 0,
+                    "blindChance": 0,
+                    "blindDuration": 0,
+                    "silenceChance": 0,
+                    "silenceDuration": 0,
+                    "stunChance": 0,
+                    "stunDuration": 0,
+                    "spendHpRatio": 0,
+                    "buffs": [
+                        {
+                            "uniqueHrid": "/buff_uniques/toughness_armor",
+                            "typeHrid": "/buff_types/armor",
+                            "ratioBoost": 0.2,
+                            "ratioBoostLevelBonus": 0.002,
+                            "flatBoost": 20,
+                            "flatBoostLevelBonus": 0.2,
+                            "startTime": "0001-01-01T00:00:00Z",
+                            "duration": 20000000000
+                        },
+                        {
+                            "uniqueHrid": "/buff_uniques/toughness_water_resistance",
+                            "typeHrid": "/buff_types/water_resistance",
+                            "ratioBoost": 0.2,
+                            "ratioBoostLevelBonus": 0.002,
+                            "flatBoost": 20,
+                            "flatBoostLevelBonus": 0.2,
+                            "startTime": "0001-01-01T00:00:00Z",
+                            "duration": 20000000000
+                        },
+                        {
+                            "uniqueHrid": "/buff_uniques/toughness_nature_resistance",
+                            "typeHrid": "/buff_types/nature_resistance",
+                            "ratioBoost": 0.2,
+                            "ratioBoostLevelBonus": 0.002,
+                            "flatBoost": 20,
+                            "flatBoostLevelBonus": 0.2,
+                            "startTime": "0001-01-01T00:00:00Z",
+                            "duration": 20000000000
+                        },
+                        {
+                            "uniqueHrid": "/buff_uniques/toughness_fire_resistance",
+                            "typeHrid": "/buff_types/fire_resistance",
+                            "ratioBoost": 0.2,
+                            "ratioBoostLevelBonus": 0.002,
+                            "flatBoost": 20,
+                            "flatBoostLevelBonus": 0.2,
+                            "startTime": "0001-01-01T00:00:00Z",
+                            "duration": 20000000000
+                        }
+                    ]
+                }
+            ]
+        }
+    },
+    "ticks": [
+        {
+            "at": 1798045280700,
+            "type": "new_battle",
+            "payload": {
+                "battleId": 1,
+                "players": [
+                    {
+                        "hrid": "",
+                        "difficultyTier": 0,
+                        "spawnTime": "0001-01-01T00:00:00Z",
+                        "currentHitpoints": 2150,
+                        "maxHitpoints": 2150,
+                        "currentManapoints": 1600,
+                        "maxManapoints": 1600,
+                        "attackAttemptCounter": 1,
+                        "damageSplatCounter": 0,
+                        "criticalDamageSplatCounter": 0,
+                        "isPreparingAutoAttack": true,
+                        "preparingAbilityHrid": "",
+                        "name": "Player 1",
+                        "combatDetails": {
+                            "maxHitpoints": 2150,
+                            "combatStats": {
+                                "combatStyleHrids": ["/combat_styles/slash"],
+                                "damageType": "/damage_types/physical",
+                                "attackInterval": 3000000000,
+                                "autoAttackDamage": 0.18,
+                                "stabAccuracy": 0.63,
+                                "slashAccuracy": 1.5899999999999999,
+                                "smashAccuracy": 0.63,
+                                "magicAccuracy": -0.66,
+                                "stabDamage": 0.2,
+                                "slashDamage": 1.28,
+                                "smashDamage": 0.2,
+                                "defensiveDamage": 0.11,
+                                "armorPenetration": 0.1,
+                                "maxHitpoints": 550,
+                                "stabEvasion": 1.1,
+                                "slashEvasion": 1.1,
+                                "smashEvasion": 1.1,
+                                "rangedEvasion": 1.1,
+                                "magicEvasion": 0.55,
+                                "armor": 112,
+                                "waterResistance": 72,
+                                "natureResistance": 39,
+                                "fireResistance": 72,
+                                "tenacity": 104,
+                                "threat": 50,
+                                "hpRegenPer10": 0.01,
+                                "mpRegenPer10": 0.01,
+                                "combatDropQuantity": 0.29500000000000004,
+                                "primaryTraining": "/skills/melee",
+                                "combatExperience": 0.29500000000000004
+                            }
+                        },
+                        "combatAbilities": [],
+                        "combatBuffMap": {}
+                    },
+                    {
+                        "hrid": "",
+                        "difficultyTier": 0,
+                        "spawnTime": "0001-01-01T00:00:00Z",
+                        "currentHitpoints": 1923,
+                        "maxHitpoints": 1923,
+                        "currentManapoints": 1923,
+                        "maxManapoints": 1923,
+                        "attackAttemptCounter": 1,
+                        "damageSplatCounter": 0,
+                        "criticalDamageSplatCounter": 0,
+                        "isPreparingAutoAttack": false,
+                        "preparingAbilityHrid": "/abilities/mystic_aura",
+                        "name": "Player 2",
+                        "combatDetails": {
+                            "maxHitpoints": 1923,
+                            "combatStats": {
+                                "combatStyleHrids": ["/combat_styles/slash"],
+                                "damageType": "/damage_types/physical",
+                                "attackInterval": 2794597112,
+                                "castSpeed": 0.07350000000000001,
+                                "criticalRate": 0.098,
+                                "stabAccuracy": 0.098,
+                                "slashAccuracy": 1.4480000000000002,
+                                "smashAccuracy": 0.098,
+                                "rangedAccuracy": 0.098,
+                                "magicAccuracy": 0.098,
+                                "stabDamage": 0.098,
+                                "slashDamage": 1.6980000000000002,
+                                "smashDamage": 0.098,
+                                "rangedDamage": 0.098,
+                                "magicDamage": 0.098,
+                                "defensiveDamage": 0.098,
+                                "taskDamage": 0.36750000000000005,
+                                "maxHitpoints": 322.5,
+                                "maxManapoints": 322.5,
+                                "armor": 29.400000000000006,
+                                "waterResistance": 29.400000000000006,
+                                "natureResistance": 29.400000000000006,
+                                "fireResistance": 29.400000000000006,
+                                "hpRegenPer10": 0.0198,
+                                "mpRegenPer10": 0.0198,
+                                "drinkConcentration": 0.129,
+                                "combatDropQuantity": 0.29500000000000004,
+                                "combatRareFind": 0.42400000000000004,
+                                "primaryTraining": "/skills/melee",
+                                "combatExperience": 0.37650000000000006,
+                                "foodSlots": 2,
+                                "drinkSlots": 2,
+                                "talismanSlots": 2,
+                                "talismanPower": 0.15,
+                                "parry": 0.08
+                            }
+                        },
+                        "combatAbilities": [
+                            {
+                                "abilityHrid": "/abilities/mystic_aura",
+                                "level": 100
+                            },
+                            {
+                                "abilityHrid": "/abilities/entangle",
+                                "level": 100
+                            }
+                        ],
+                        "combatBuffMap": {}
+                    },
+                    {
+                        "hrid": "",
+                        "difficultyTier": 0,
+                        "spawnTime": "0001-01-01T00:00:00Z",
+                        "currentHitpoints": 1600,
+                        "maxHitpoints": 1600,
+                        "currentManapoints": 1600,
+                        "maxManapoints": 1600,
+                        "attackAttemptCounter": 1,
+                        "damageSplatCounter": 0,
+                        "criticalDamageSplatCounter": 0,
+                        "isPreparingAutoAttack": true,
+                        "preparingAbilityHrid": "",
+                        "name": "Player 3",
+                        "combatDetails": {
+                            "maxHitpoints": 1600,
+                            "combatStats": {
+                                "combatStyleHrids": ["/combat_styles/slash"],
+                                "damageType": "/damage_types/physical",
+                                "attackInterval": 3000000000,
+                                "slashAccuracy": 0.16,
+                                "magicAccuracy": -0.02,
+                                "slashDamage": 0.18,
+                                "armor": 3,
+                                "hpRegenPer10": 0.01,
+                                "mpRegenPer10": 0.01,
+                                "combatDropQuantity": 0.29500000000000004,
+                                "primaryTraining": "/skills/melee",
+                                "combatExperience": 0.29500000000000004
+                            }
+                        },
+                        "combatAbilities": [],
+                        "combatBuffMap": {}
+                    }
+                ],
+                "monsters": [
+                    {
+                        "hrid": "/monsters/stalactite_golem",
+                        "difficultyTier": 5,
+                        "spawnTime": "2026-12-23T17:01:20.624730635Z",
+                        "currentHitpoints": 8850,
+                        "maxHitpoints": 8850,
+                        "currentManapoints": 5725,
+                        "maxManapoints": 5725,
+                        "attackAttemptCounter": 1,
+                        "damageSplatCounter": 0,
+                        "criticalDamageSplatCounter": 0,
+                        "isPreparingAutoAttack": true,
+                        "preparingAbilityHrid": "",
+                        "name": "Stalactite Golem",
+                        "combatDetails": {
+                            "maxHitpoints": 8850,
+                            "combatStats": {
+                                "combatStyleHrids": ["/combat_styles/stab"],
+                                "damageType": "/damage_types/physical",
+                                "attackInterval": 3000000000,
+                                "physicalThorns": 0.1,
+                                "smashEvasion": -0.2,
+                                "rangedEvasion": 0.3,
+                                "magicEvasion": -0.2,
+                                "natureResistance": -40
+                            }
+                        },
+                        "combatAbilities": [
+                            {
+                                "abilityHrid": "/abilities/guardian_aura",
+                                "level": 1
+                            },
+                            {
+                                "abilityHrid": "/abilities/spike_shell",
+                                "level": 1
+                            },
+                            {
+                                "abilityHrid": "/abilities/toughness",
+                                "level": 20
+                            }
+                        ]
+                    },
+                    {
+                        "hrid": "/monsters/magnetic_golem",
+                        "difficultyTier": 5,
+                        "spawnTime": "2026-12-23T17:01:20.624736098Z",
+                        "currentHitpoints": 8150,
+                        "maxHitpoints": 8150,
+                        "currentManapoints": 5275,
+                        "maxManapoints": 5275,
+                        "attackAttemptCounter": 1,
+                        "damageSplatCounter": 0,
+                        "criticalDamageSplatCounter": 0,
+                        "isPreparingAutoAttack": true,
+                        "preparingAbilityHrid": "",
+                        "name": "Magnetic Golem",
+                        "combatDetails": {
+                            "maxHitpoints": 8150,
+                            "combatStats": {
+                                "combatStyleHrids": ["/combat_styles/smash"],
+                                "damageType": "/damage_types/physical",
+                                "attackInterval": 3400000000,
+                                "smashEvasion": -0.2,
+                                "rangedEvasion": 0.3,
+                                "magicEvasion": -0.2,
+                                "natureResistance": -40
+                            }
+                        },
+                        "combatAbilities": [
+                            {
+                                "abilityHrid": "/abilities/stunning_blow",
+                                "level": 1
+                            }
+                        ]
+                    },
+                    {
+                        "hrid": "/monsters/magnetic_golem",
+                        "difficultyTier": 5,
+                        "spawnTime": "2026-12-23T17:01:20.624818499Z",
+                        "currentHitpoints": 8150,
+                        "maxHitpoints": 8150,
+                        "currentManapoints": 5275,
+                        "maxManapoints": 5275,
+                        "attackAttemptCounter": 1,
+                        "damageSplatCounter": 0,
+                        "criticalDamageSplatCounter": 0,
+                        "isPreparingAutoAttack": true,
+                        "preparingAbilityHrid": "",
+                        "name": "Magnetic Golem",
+                        "combatDetails": {
+                            "maxHitpoints": 8150,
+                            "combatStats": {
+                                "combatStyleHrids": ["/combat_styles/smash"],
+                                "damageType": "/damage_types/physical",
+                                "attackInterval": 3400000000,
+                                "smashEvasion": -0.2,
+                                "rangedEvasion": 0.3,
+                                "magicEvasion": -0.2,
+                                "natureResistance": -40
+                            }
+                        },
+                        "combatAbilities": [
+                            {
+                                "abilityHrid": "/abilities/stunning_blow",
+                                "level": 1
+                            }
+                        ]
+                    }
+                ]
+            }
+        },
+        {
+            "at": 1798045280730,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1923,
+                        "mHP": 1923,
+                        "cMP": 1923,
+                        "atkCounter": 1,
+                        "abilityHrid": "/abilities/mystic_aura",
+                        "dmgCounter": 0,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798045280749,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1923,
+                        "mHP": 1923,
+                        "cMP": 2329,
+                        "atkCounter": 1,
+                        "abilityHrid": "/abilities/mystic_aura",
+                        "dmgCounter": 0,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798045280815,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 2150,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 1,
+                        "isAutoAtk": true,
+                        "dmgCounter": 0,
+                        "critCounter": 0
+                    },
+                    "1": {
+                        "cHP": 1923,
+                        "mHP": 1923,
+                        "cMP": 2229,
+                        "atkCounter": 2,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 0,
+                        "critCounter": 0
+                    },
+                    "2": {
+                        "cHP": 1600,
+                        "mHP": 1600,
+                        "cMP": 1600,
+                        "atkCounter": 1,
+                        "isAutoAtk": true,
+                        "dmgCounter": 0,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798045282847,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1923,
+                        "mHP": 1923,
+                        "cMP": 2229,
+                        "atkCounter": 2,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 1,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8850,
+                        "mHP": 8850,
+                        "cMP": 5725,
+                        "atkCounter": 2,
+                        "isAutoAtk": true,
+                        "dmgCounter": 0,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045283152,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1923,
+                        "mHP": 1923,
+                        "cMP": 2219,
+                        "atkCounter": 3,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 1,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8850,
+                        "mHP": 8850,
+                        "cMP": 5725,
+                        "atkCounter": 2,
+                        "isAutoAtk": true,
+                        "dmgCounter": 1,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045283269,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1835,
+                        "mHP": 1923,
+                        "cMP": 2219,
+                        "atkCounter": 3,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 2,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 8150,
+                        "mHP": 8150,
+                        "cMP": 5275,
+                        "atkCounter": 2,
+                        "isAutoAtk": true,
+                        "dmgCounter": 0,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045283274,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1923,
+                        "mHP": 1923,
+                        "cMP": 2219,
+                        "atkCounter": 3,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 2,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 7973,
+                        "mHP": 8150,
+                        "cMP": 5275,
+                        "atkCounter": 2,
+                        "isAutoAtk": true,
+                        "dmgCounter": 1,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045283427,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 2102,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 2,
+                        "isAutoAtk": true,
+                        "dmgCounter": 1,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8850,
+                        "mHP": 8850,
+                        "cMP": 5725,
+                        "atkCounter": 2,
+                        "isAutoAtk": true,
+                        "dmgCounter": 2,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045283431,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "2": {
+                        "cHP": 1541,
+                        "mHP": 1600,
+                        "cMP": 1600,
+                        "atkCounter": 2,
+                        "isAutoAtk": true,
+                        "dmgCounter": 1,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8850,
+                        "mHP": 8850,
+                        "cMP": 5725,
+                        "atkCounter": 2,
+                        "isAutoAtk": true,
+                        "dmgCounter": 3,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045285048,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 2102,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 2,
+                        "isAutoAtk": true,
+                        "dmgCounter": 2,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8850,
+                        "mHP": 8850,
+                        "cMP": 5725,
+                        "atkCounter": 3,
+                        "isAutoAtk": true,
+                        "dmgCounter": 3,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045285490,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1923,
+                        "mHP": 1923,
+                        "cMP": 2209,
+                        "atkCounter": 4,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 2,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8753,
+                        "mHP": 8850,
+                        "cMP": 5725,
+                        "atkCounter": 3,
+                        "isAutoAtk": true,
+                        "dmgCounter": 4,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045285901,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 1983,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 2,
+                        "isAutoAtk": true,
+                        "dmgCounter": 3,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 8150,
+                        "mHP": 8150,
+                        "cMP": 5275,
+                        "atkCounter": 3,
+                        "isAutoAtk": true,
+                        "dmgCounter": 0,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045285908,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 2083,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 2,
+                        "isAutoAtk": true,
+                        "dmgCounter": 3,
+                        "critCounter": 0
+                    },
+                    "1": {
+                        "cHP": 1923,
+                        "mHP": 1923,
+                        "cMP": 2209,
+                        "atkCounter": 4,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 2,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 7973,
+                        "mHP": 8150,
+                        "cMP": 5275,
+                        "atkCounter": 3,
+                        "isAutoAtk": true,
+                        "dmgCounter": 2,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045286221,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 2080,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 3,
+                        "isAutoAtk": true,
+                        "dmgCounter": 4,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8702,
+                        "mHP": 8850,
+                        "cMP": 5725,
+                        "atkCounter": 3,
+                        "isAutoAtk": true,
+                        "dmgCounter": 5,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045286227,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "2": {
+                        "cHP": 1480,
+                        "mHP": 1600,
+                        "cMP": 1600,
+                        "atkCounter": 3,
+                        "isAutoAtk": true,
+                        "dmgCounter": 2,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8702,
+                        "mHP": 8850,
+                        "cMP": 5725,
+                        "atkCounter": 3,
+                        "isAutoAtk": true,
+                        "dmgCounter": 6,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045287256,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 1846,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 3,
+                        "isAutoAtk": true,
+                        "dmgCounter": 5,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8702,
+                        "mHP": 8850,
+                        "cMP": 5725,
+                        "atkCounter": 4,
+                        "isAutoAtk": true,
+                        "dmgCounter": 6,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045287824,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1923,
+                        "mHP": 1923,
+                        "cMP": 2199,
+                        "atkCounter": 5,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 2,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8702,
+                        "mHP": 8850,
+                        "cMP": 5725,
+                        "atkCounter": 4,
+                        "isAutoAtk": true,
+                        "dmgCounter": 7,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045288531,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1910,
+                        "mHP": 1923,
+                        "cMP": 2199,
+                        "atkCounter": 5,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 3,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 8150,
+                        "mHP": 8150,
+                        "cMP": 5275,
+                        "atkCounter": 4,
+                        "isAutoAtk": true,
+                        "dmgCounter": 0,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045288536,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1567,
+                        "mHP": 1923,
+                        "cMP": 2199,
+                        "atkCounter": 5,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 4,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 7973,
+                        "mHP": 8150,
+                        "cMP": 5275,
+                        "atkCounter": 4,
+                        "isAutoAtk": true,
+                        "dmgCounter": 2,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045288563,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1567,
+                        "mHP": 1923,
+                        "cMP": 2199,
+                        "atkCounter": 5,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 4,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798045289009,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "2": {
+                        "cHP": 1437,
+                        "mHP": 1600,
+                        "cMP": 1600,
+                        "atkCounter": 4,
+                        "isAutoAtk": true,
+                        "dmgCounter": 3,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8702,
+                        "mHP": 8850,
+                        "cMP": 5725,
+                        "atkCounter": 4,
+                        "isAutoAtk": true,
+                        "dmgCounter": 8,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045289012,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 1825,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 4,
+                        "isAutoAtk": true,
+                        "dmgCounter": 6,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8702,
+                        "mHP": 8850,
+                        "cMP": 5725,
+                        "atkCounter": 4,
+                        "isAutoAtk": true,
+                        "dmgCounter": 9,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045289463,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1480,
+                        "mHP": 1923,
+                        "cMP": 2199,
+                        "atkCounter": 5,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 5,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8702,
+                        "mHP": 8850,
+                        "cMP": 5725,
+                        "atkCounter": 5,
+                        "isAutoAtk": true,
+                        "dmgCounter": 9,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045290162,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1480,
+                        "mHP": 1923,
+                        "cMP": 2189,
+                        "atkCounter": 6,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 5,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8574,
+                        "mHP": 8850,
+                        "cMP": 5725,
+                        "atkCounter": 5,
+                        "isAutoAtk": true,
+                        "dmgCounter": 10,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045290637,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 1846,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 4,
+                        "isAutoAtk": true,
+                        "dmgCounter": 6,
+                        "critCounter": 0
+                    },
+                    "1": {
+                        "cHP": 1518,
+                        "mHP": 1923,
+                        "cMP": 2274,
+                        "atkCounter": 6,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 5,
+                        "critCounter": 0
+                    },
+                    "2": {
+                        "cHP": 1453,
+                        "mHP": 1600,
+                        "cMP": 1600,
+                        "atkCounter": 4,
+                        "isAutoAtk": true,
+                        "dmgCounter": 3,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798045291166,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1310,
+                        "mHP": 1923,
+                        "cMP": 2274,
+                        "atkCounter": 6,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 6,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 8150,
+                        "mHP": 8150,
+                        "cMP": 5275,
+                        "atkCounter": 5,
+                        "abilityHrid": "/abilities/stunning_blow",
+                        "dmgCounter": 0,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045291170,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "2": {
+                        "cHP": 1199,
+                        "mHP": 1600,
+                        "cMP": 1600,
+                        "atkCounter": 4,
+                        "isAutoAtk": true,
+                        "dmgCounter": 4,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 7973,
+                        "mHP": 8150,
+                        "cMP": 5275,
+                        "atkCounter": 5,
+                        "isAutoAtk": true,
+                        "dmgCounter": 2,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045291392,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1100,
+                        "mHP": 1923,
+                        "cMP": 2274,
+                        "atkCounter": 6,
+                        "dmgCounter": 7,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 8150,
+                        "mHP": 8150,
+                        "cMP": 5225,
+                        "atkCounter": 6,
+                        "isAutoAtk": true,
+                        "dmgCounter": 0,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045291667,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 1846,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 4,
+                        "isAutoAtk": true,
+                        "dmgCounter": 7,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8574,
+                        "mHP": 8850,
+                        "cMP": 5725,
+                        "atkCounter": 6,
+                        "isAutoAtk": true,
+                        "dmgCounter": 10,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045291801,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 1798,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 5,
+                        "isAutoAtk": true,
+                        "dmgCounter": 8,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8574,
+                        "mHP": 8850,
+                        "cMP": 5725,
+                        "atkCounter": 6,
+                        "isAutoAtk": true,
+                        "dmgCounter": 11,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045291806,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "2": {
+                        "cHP": 1178,
+                        "mHP": 1600,
+                        "cMP": 1600,
+                        "atkCounter": 5,
+                        "isAutoAtk": true,
+                        "dmgCounter": 5,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8574,
+                        "mHP": 8850,
+                        "cMP": 5725,
+                        "atkCounter": 6,
+                        "isAutoAtk": true,
+                        "dmgCounter": 12,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045292494,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1100,
+                        "mHP": 1923,
+                        "cMP": 2274,
+                        "atkCounter": 7,
+                        "dmgCounter": 7,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798045293541,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1158,
+                        "mHP": 1923,
+                        "cMP": 2274,
+                        "atkCounter": 7,
+                        "dmgCounter": 7,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798045293791,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 1788,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 5,
+                        "isAutoAtk": true,
+                        "dmgCounter": 9,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 7973,
+                        "mHP": 8150,
+                        "cMP": 5275,
+                        "atkCounter": 6,
+                        "abilityHrid": "/abilities/stunning_blow",
+                        "dmgCounter": 2,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045293873,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 1752,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 5,
+                        "isAutoAtk": true,
+                        "dmgCounter": 10,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8574,
+                        "mHP": 8850,
+                        "cMP": 5725,
+                        "atkCounter": 7,
+                        "abilityHrid": "/abilities/guardian_aura",
+                        "dmgCounter": 12,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045294020,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {},
+                "mMap": {
+                    "0": {
+                        "cHP": 8574,
+                        "mHP": 8850,
+                        "cMP": 5625,
+                        "atkCounter": 8,
+                        "isAutoAtk": true,
+                        "dmgCounter": 12,
+                        "critCounter": 10
+                    },
+                    "1": {
+                        "cHP": 7973,
+                        "mHP": 8150,
+                        "cMP": 5275,
+                        "atkCounter": 6,
+                        "abilityHrid": "/abilities/stunning_blow",
+                        "dmgCounter": 2,
+                        "critCounter": 0
+                    },
+                    "2": {
+                        "cHP": 8150,
+                        "mHP": 8150,
+                        "cMP": 5225,
+                        "atkCounter": 6,
+                        "isAutoAtk": true,
+                        "dmgCounter": 0,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045294027,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "2": {
+                        "cHP": 908,
+                        "mHP": 1600,
+                        "cMP": 1600,
+                        "atkCounter": 5,
+                        "isAutoAtk": true,
+                        "dmgCounter": 6,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 8150,
+                        "mHP": 8150,
+                        "cMP": 5225,
+                        "atkCounter": 7,
+                        "isAutoAtk": true,
+                        "dmgCounter": 0,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045294033,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1136,
+                        "mHP": 1923,
+                        "cMP": 2274,
+                        "atkCounter": 7,
+                        "dmgCounter": 8,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 7973,
+                        "mHP": 8150,
+                        "cMP": 5225,
+                        "atkCounter": 7,
+                        "isAutoAtk": true,
+                        "dmgCounter": 2,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045294392,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1136,
+                        "mHP": 1923,
+                        "cMP": 2274,
+                        "atkCounter": 8,
+                        "dmgCounter": 8,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798045294597,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 1744,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 6,
+                        "isAutoAtk": true,
+                        "dmgCounter": 11,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8574,
+                        "mHP": 8850,
+                        "cMP": 5625,
+                        "atkCounter": 8,
+                        "isAutoAtk": true,
+                        "dmgCounter": 13,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045294603,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "2": {
+                        "cHP": 825,
+                        "mHP": 1600,
+                        "cMP": 1600,
+                        "atkCounter": 6,
+                        "isAutoAtk": true,
+                        "dmgCounter": 7,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8574,
+                        "mHP": 8850,
+                        "cMP": 5625,
+                        "atkCounter": 8,
+                        "isAutoAtk": true,
+                        "dmgCounter": 14,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045296229,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 1744,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 6,
+                        "isAutoAtk": true,
+                        "dmgCounter": 11,
+                        "critCounter": 0
+                    },
+                    "1": {
+                        "cHP": 1098,
+                        "mHP": 1923,
+                        "cMP": 2274,
+                        "atkCounter": 8,
+                        "dmgCounter": 9,
+                        "critCounter": 0
+                    },
+                    "2": {
+                        "cHP": 925,
+                        "mHP": 1600,
+                        "cMP": 1600,
+                        "atkCounter": 6,
+                        "isAutoAtk": true,
+                        "dmgCounter": 7,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8396,
+                        "mHP": 8850,
+                        "cMP": 5625,
+                        "atkCounter": 9,
+                        "abilityHrid": "/abilities/spike_shell",
+                        "dmgCounter": 15,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045296447,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {},
+                "mMap": {
+                    "0": {
+                        "cHP": 8396,
+                        "mHP": 8850,
+                        "cMP": 5560,
+                        "atkCounter": 10,
+                        "isAutoAtk": true,
+                        "dmgCounter": 15,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045296654,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 982,
+                        "mHP": 1923,
+                        "cMP": 2274,
+                        "atkCounter": 8,
+                        "dmgCounter": 10,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 8150,
+                        "mHP": 8150,
+                        "cMP": 5225,
+                        "atkCounter": 8,
+                        "isAutoAtk": true,
+                        "dmgCounter": 0,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045296657,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 1499,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 6,
+                        "isAutoAtk": true,
+                        "dmgCounter": 12,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 7973,
+                        "mHP": 8150,
+                        "cMP": 5225,
+                        "atkCounter": 8,
+                        "isAutoAtk": true,
+                        "dmgCounter": 2,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045297023,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 982,
+                        "mHP": 1923,
+                        "cMP": 2274,
+                        "atkCounter": 9,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 10,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798045297383,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "2": {
+                        "cHP": 806,
+                        "mHP": 1600,
+                        "cMP": 1600,
+                        "atkCounter": 7,
+                        "isAutoAtk": true,
+                        "dmgCounter": 8,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8396,
+                        "mHP": 8850,
+                        "cMP": 5560,
+                        "atkCounter": 10,
+                        "isAutoAtk": true,
+                        "dmgCounter": 16,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045297387,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 1441,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 7,
+                        "isAutoAtk": true,
+                        "dmgCounter": 13,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8396,
+                        "mHP": 8850,
+                        "cMP": 5560,
+                        "atkCounter": 10,
+                        "isAutoAtk": true,
+                        "dmgCounter": 17,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045298541,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1040,
+                        "mHP": 1923,
+                        "cMP": 2274,
+                        "atkCounter": 9,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 10,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798045298654,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 1014,
+                        "mHP": 1923,
+                        "cMP": 2274,
+                        "atkCounter": 9,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 11,
+                        "critCounter": 0
+                    },
+                    "2": {
+                        "cHP": 906,
+                        "mHP": 1600,
+                        "cMP": 1600,
+                        "atkCounter": 7,
+                        "isAutoAtk": true,
+                        "dmgCounter": 8,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8396,
+                        "mHP": 8850,
+                        "cMP": 5560,
+                        "atkCounter": 11,
+                        "abilityHrid": "/abilities/toughness",
+                        "dmgCounter": 18,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045298874,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {},
+                "mMap": {
+                    "0": {
+                        "cHP": 8396,
+                        "mHP": 8850,
+                        "cMP": 5495,
+                        "atkCounter": 12,
+                        "isAutoAtk": true,
+                        "dmgCounter": 18,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045299287,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 832,
+                        "mHP": 1923,
+                        "cMP": 2274,
+                        "atkCounter": 9,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 12,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 8150,
+                        "mHP": 8150,
+                        "cMP": 5225,
+                        "atkCounter": 9,
+                        "isAutoAtk": true,
+                        "dmgCounter": 0,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045299291,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 1342,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 7,
+                        "isAutoAtk": true,
+                        "dmgCounter": 14,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 7973,
+                        "mHP": 8150,
+                        "cMP": 5225,
+                        "atkCounter": 9,
+                        "isAutoAtk": true,
+                        "dmgCounter": 2,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045299364,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 813,
+                        "mHP": 1923,
+                        "cMP": 2264,
+                        "atkCounter": 10,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 13,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8396,
+                        "mHP": 8850,
+                        "cMP": 5495,
+                        "atkCounter": 12,
+                        "isAutoAtk": true,
+                        "dmgCounter": 19,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045300174,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "2": {
+                        "cHP": 866,
+                        "mHP": 1600,
+                        "cMP": 1600,
+                        "atkCounter": 8,
+                        "isAutoAtk": true,
+                        "dmgCounter": 9,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8396,
+                        "mHP": 8850,
+                        "cMP": 5495,
+                        "atkCounter": 12,
+                        "isAutoAtk": true,
+                        "dmgCounter": 20,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045300179,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 1236,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 8,
+                        "isAutoAtk": true,
+                        "dmgCounter": 15,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8389,
+                        "mHP": 8850,
+                        "cMP": 5495,
+                        "atkCounter": 12,
+                        "isAutoAtk": true,
+                        "dmgCounter": 21,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045300638,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 1257,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 8,
+                        "isAutoAtk": true,
+                        "dmgCounter": 15,
+                        "critCounter": 0
+                    },
+                    "1": {
+                        "cHP": 851,
+                        "mHP": 1923,
+                        "cMP": 2329,
+                        "atkCounter": 10,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 13,
+                        "critCounter": 0
+                    },
+                    "2": {
+                        "cHP": 882,
+                        "mHP": 1600,
+                        "cMP": 1600,
+                        "atkCounter": 8,
+                        "isAutoAtk": true,
+                        "dmgCounter": 9,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798045301080,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "2": {
+                        "cHP": 711,
+                        "mHP": 1600,
+                        "cMP": 1600,
+                        "atkCounter": 8,
+                        "isAutoAtk": true,
+                        "dmgCounter": 10,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8389,
+                        "mHP": 8850,
+                        "cMP": 5495,
+                        "atkCounter": 13,
+                        "isAutoAtk": true,
+                        "dmgCounter": 21,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045301701,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 807,
+                        "mHP": 1923,
+                        "cMP": 2319,
+                        "atkCounter": 11,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 14,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8342,
+                        "mHP": 8850,
+                        "cMP": 5495,
+                        "atkCounter": 13,
+                        "isAutoAtk": true,
+                        "dmgCounter": 22,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045301918,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 1257,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 8,
+                        "isAutoAtk": true,
+                        "dmgCounter": 15,
+                        "critCounter": 0
+                    },
+                    "1": {
+                        "cHP": 907,
+                        "mHP": 1923,
+                        "cMP": 2319,
+                        "atkCounter": 11,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 14,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 8150,
+                        "mHP": 8150,
+                        "cMP": 5225,
+                        "atkCounter": 10,
+                        "isAutoAtk": true,
+                        "dmgCounter": 1,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045301922,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "2": {
+                        "cHP": 427,
+                        "mHP": 1600,
+                        "cMP": 1600,
+                        "atkCounter": 8,
+                        "isAutoAtk": true,
+                        "dmgCounter": 11,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 7973,
+                        "mHP": 8150,
+                        "cMP": 5225,
+                        "atkCounter": 10,
+                        "isAutoAtk": true,
+                        "dmgCounter": 2,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045302965,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 1218,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 9,
+                        "isAutoAtk": true,
+                        "dmgCounter": 16,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8342,
+                        "mHP": 8850,
+                        "cMP": 5495,
+                        "atkCounter": 13,
+                        "isAutoAtk": true,
+                        "dmgCounter": 23,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045302969,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "2": {
+                        "cHP": 275,
+                        "mHP": 1600,
+                        "cMP": 1600,
+                        "atkCounter": 9,
+                        "isAutoAtk": true,
+                        "dmgCounter": 12,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8342,
+                        "mHP": 8850,
+                        "cMP": 5495,
+                        "atkCounter": 13,
+                        "isAutoAtk": true,
+                        "dmgCounter": 24,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045303285,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "0": {
+                        "cHP": 1218,
+                        "mHP": 2150,
+                        "cMP": 1600,
+                        "atkCounter": 9,
+                        "isAutoAtk": true,
+                        "dmgCounter": 17,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8342,
+                        "mHP": 8850,
+                        "cMP": 5495,
+                        "atkCounter": 14,
+                        "isAutoAtk": true,
+                        "dmgCounter": 24,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045303542,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 966,
+                        "mHP": 1923,
+                        "cMP": 2319,
+                        "atkCounter": 11,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 14,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798045304035,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "1": {
+                        "cHP": 952,
+                        "mHP": 1923,
+                        "cMP": 2309,
+                        "atkCounter": 12,
+                        "abilityHrid": "/abilities/entangle",
+                        "dmgCounter": 15,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 8293,
+                        "mHP": 8850,
+                        "cMP": 5495,
+                        "atkCounter": 14,
+                        "isAutoAtk": true,
+                        "dmgCounter": 25,
+                        "critCounter": 10
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798045304547,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 1,
+                "pMap": {
+                    "2": {
+                        "cHP": 237,
+                        "mHP": 1600,
+                        "cMP": 1600,
+                        "atkCounter": 9,
+                        "isAutoAtk": true,
+                        "dmgCounter": 13,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 8150,
+                        "mHP": 8150,
+                        "cMP": 5225,
+                        "atkCounter": 11,
+                        "isAutoAtk": true,
+                        "dmgCounter": 1,
+                        "critCounter": 0
+                    }
+                }
+            }
+        }
+    ]
+}
