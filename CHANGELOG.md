@@ -75,6 +75,10 @@ The explanations above the list are now behind a small ⓘ, so the items fit in 
 - With custom inventory tabs open, a loot drop that adds to a stack redraws only the items and totals that changed.
 - Chat history is much quicker to read at load and to save while you play.
 
+### Upgrade searches stop clear losers early
+
+A Combat Sim Upgrade search gives each option a quick run first and skips the full run when it clearly loses DPS, EXP and profit. Skipped options are marked "ruled out early" and show that run's figures. It applies to runs of 48 hours or more with the shared seed on, and is on by default ("Stop clear losers early").
+
 ### Settings files no longer carry your GitHub token
 
 - Export Settings leaves out the GitHub token and sync passphrase, so the file is safe to share. Importing a file leaves your sync setup and machine performance settings as they are.

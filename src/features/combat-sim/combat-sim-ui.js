@@ -19429,6 +19429,8 @@ class CombatSimUI {
                         (pick) => `<div style="display:flex; justify-content:space-between; gap:10px; padding:1px 0;">
                             <span style="color:#e0e0e0;">${simCandidateLabelHtml(pick.candidate)}${cheaperSwapChipHtml(
                                 rows.find((row) => row.candidate === pick.candidate)
+                            )}${stoppedEarlyChipHtml(
+                                rows.find((row) => row.candidate === pick.candidate)
                             )}${budgetPickChipHtml(
                                 pick,
                                 plan,

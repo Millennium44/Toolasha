@@ -1237,6 +1237,17 @@ describe('budget baskets A and B (#545)', () => {
         ui._upgradePlanMetric = 'profit';
     });
 
+    test('a pinned option that was ruled out early says so in the plan', () => {
+        const loser = row('Loser', { slot: '/equipment_types/legs', cost: 50, profitGain: -20 });
+        loser.stoppedEarly = { hours: 6 };
+        ui._renderUpgradeResults(analysis({ extra: [loser] }));
+        const marks = () => container().querySelectorAll('#mwi-csim-upgrade-budget [data-stopped-early]').length;
+        expect(marks()).toBe(0);
+        click('pin', 'Loser');
+        expect(picks()).toContain('Loser');
+        expect(marks()).toBe(1);
+    });
+
     test('a drink pick shows its upkeep apart from the one-time cost and the budget left', () => {
         ui._renderUpgradeResults(analysis({ withCoffee: true }));
         expect(picks()).toContain('Super Stamina Coffee');
