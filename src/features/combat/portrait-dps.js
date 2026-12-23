@@ -47,6 +47,7 @@
  */
 
 import config from '../../core/config.js';
+import { serverNow } from '../../core/server-clock.js';
 import domObserver from '../../core/dom-observer.js';
 import webSocketHook from '../../core/websocket.js';
 import { isTrialArea } from './combat-unit-buff-bars.js';
@@ -322,7 +323,7 @@ export function enemyMeterText(enemy, extras = null) {
     }
 
     if (extras?.showEnrage) {
-        const enrage = enrageLine(enrageSecondsLeft(enemy.enrageAt, extras.now ?? Date.now()));
+        const enrage = enrageLine(enrageSecondsLeft(enemy.enrageAt, extras.now ?? serverNow()));
         lines.push(
             enrage
                 ? { text: enrage.text, color: enrage.warn ? ROW_COLORS.gold : ROW_COLORS.neutral }

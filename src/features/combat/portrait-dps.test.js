@@ -10,6 +10,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { learnServerClock, resetServerClock } from '../../core/server-clock.js';
 
 const opts = vi.hoisted(() => ({
     position: 'above',
@@ -445,6 +446,21 @@ describe('the optional enemy lines', () => {
         expect(meter.lines[3]).toEqual({ text: 'hits for 210/s', color: '#f87171' });
         expect(meter.lines[4].text).toBe('enrage 29s');
         expect(meter.lines[4].color).toBe('#ffcf5c');
+    });
+
+    test('the countdown is measured on the server’s clock when the device’s is wrong', () => {
+        // `enrageAt` is built from the monster's `spawnTime`, a server stamp
+        vi.useFakeTimers();
+        vi.setSystemTime(1_000_000_000);
+        const serverTime = Date.now() - 5 * 60_000;
+        learnServerClock(serverTime);
+        const { now: _now, ...live } = extras();
+
+        const meter = enemyMeterText({ name: 'Veyes', damage: 0, dps: null, enrageAt: serverTime + 29_000 }, live);
+
+        expect(meter.lines[4].text).toBe('enrage 29s');
+        resetServerClock();
+        vi.useRealTimers();
     });
 
     test('past the timer it reads enraged', () => {
