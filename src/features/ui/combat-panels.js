@@ -755,8 +755,8 @@ function wholeCount(count) {
 }
 
 /**
- * The DPS table's rows from the last redraw, by what each one is about. Elements only: every figure is worked
- * out afresh on each redraw and compared with what the row holds, so nothing here can go stale.
+ * The DPS panel's rows and cards from the last redraw, by what each one is about. Elements only: every figure is
+ * worked out afresh on each redraw and compared with what the element holds, so nothing here can go stale.
  */
 const dpsRows = new Map();
 
@@ -774,6 +774,7 @@ function keptRow(used, key, cells, options) {
     let row = dpsRows.get(key);
     if (!row) {
         row = dpsRow(cells, options);
+        row.kept = true;
         row.keptCells = cells;
         dpsRows.set(key, row);
         return row;
@@ -794,8 +795,29 @@ function keptRow(used, key, cells, options) {
 }
 
 /**
- * Make `parent`'s children read as `blocks`, leaving alone whatever already does. A kept row is moved or
- * inserted as itself; any other block gives way to the one already standing there when the two are equal.
+ * The block for `key` as last built, or a new one when what it was built from has changed.
+ *
+ * @param {Set<string>} used - As `keptRow`
+ * @param {string} key - Which block
+ * @param {string} signature - Everything `build` reads that the caller does not write into the block afterwards
+ * @param {Function} build - `() => HTMLElement`
+ * @returns {HTMLElement}
+ */
+function keptBlock(used, key, signature, build) {
+    used.add(key);
+    let block = dpsRows.get(key);
+    if (block?.keptSignature !== signature) {
+        block = build();
+        block.kept = true;
+        block.keptSignature = signature;
+        dpsRows.set(key, block);
+    }
+    return block;
+}
+
+/**
+ * Make `parent`'s children read as `blocks`, leaving alone whatever already does. A kept block is moved or
+ * inserted as itself; any other gives way to the one already standing there when the two are equal.
  *
  * @param {HTMLElement} parent - The panel body
  * @param {HTMLElement[]} blocks - What it should hold, in order
@@ -806,7 +828,7 @@ function patchChildren(parent, blocks) {
     for (const block of blocks) {
         let standing = false;
         while (cursor && !wanted.has(cursor)) {
-            if (!block.keptCells && block.isEqualNode(cursor)) {
+            if (!block.kept && block.isEqualNode(cursor)) {
                 standing = true;
                 break;
             }
@@ -887,7 +909,40 @@ function healthDestroyed(enemy) {
  * @param {Object} breakdown - From `damageBreakdown`
  * @returns {HTMLElement}
  */
-function enemyHealthCard(breakdown) {
+function enemyHealthCard(breakdown, used) {
+    const killed = breakdown.enemies.filter((enemy) => enemy.kills > 0 && enemy.maxHP > 0);
+    // What only a kill changes. The figures that move with the clock are written below
+    const signature = JSON.stringify(killed.map((enemy) => [enemy.name, enemy.kills, enemy.maxHP, enemy.selfPaid]));
+    const holder = keptBlock(used, 'enemyHealth', signature, () => buildEnemyHealthCard(killed));
+    if (!killed.length) return holder;
+
+    const health = killed.reduce((sum, enemy) => sum + healthDestroyed(enemy), 0);
+    const battleTime = breakdown.seconds;
+    const totalTime = Math.max(breakdown.logging, battleTime);
+
+    const totalDPS = totalTime > 0 ? health / totalTime : null;
+    const battleDPS = battleTime > 0 ? health / battleTime : null;
+    const loss = totalDPS === null || battleDPS === null ? null : battleDPS - totalDPS;
+
+    const texts = [
+        ...[totalDPS, battleDPS, loss].map((value) => (value === null ? '—' : value.toFixed(1))),
+        timeReadable(Math.round(totalTime)),
+        timeReadable(Math.round(battleTime)),
+    ];
+    texts.forEach((text, index) => {
+        const element = holder.clocked[index];
+        if (element.textContent !== text) element.textContent = text;
+    });
+    return holder;
+}
+
+/**
+ * The enemy health card, its clocked figures left blank for `enemyHealthCard` to write.
+ *
+ * @param {Array<Object>} killed - Enemies with a kill and a known health bar
+ * @returns {HTMLElement}
+ */
+function buildEnemyHealthCard(killed) {
     const holder = document.createElement('div');
     Object.assign(holder.style, {
         border: `1px solid ${ROW_COLORS.gold}`,
@@ -898,8 +953,6 @@ function enemyHealthCard(breakdown) {
         gap: '6px',
         background: 'rgba(255, 214, 102, 0.04)',
     });
-
-    const killed = breakdown.enemies.filter((enemy) => enemy.kills > 0 && enemy.maxHP > 0);
 
     const title = document.createElement('div');
     title.textContent = 'DPS based off enemy HPs';
@@ -912,12 +965,6 @@ function enemyHealthCard(breakdown) {
 
     const health = killed.reduce((sum, enemy) => sum + healthDestroyed(enemy), 0);
     const kills = killed.reduce((sum, enemy) => sum + enemy.kills, 0);
-    const battleTime = breakdown.seconds;
-    const totalTime = Math.max(breakdown.logging, battleTime);
-
-    const totalDPS = totalTime > 0 ? health / totalTime : null;
-    const battleDPS = battleTime > 0 ? health / battleTime : null;
-
     // Title on the left, the three figures on the right, as DPs arranges them —
     // the caption under each is what makes three similar numbers legible
     const heading = document.createElement('div');
@@ -931,13 +978,9 @@ function enemyHealthCard(breakdown) {
     const figures = document.createElement('div');
     Object.assign(figures.style, { display: 'flex', gap: '14px', marginLeft: 'auto' });
     figures.append(
-        bigFigure(totalDPS, 'total time DPS', ROW_COLORS.gold),
-        bigFigure(battleDPS, 'battle time DPS', ROW_COLORS.gold),
-        bigFigure(
-            totalDPS === null || battleDPS === null ? null : battleDPS - totalDPS,
-            'DPS loss between battles',
-            ROW_COLORS.bad
-        )
+        bigFigure('total time DPS', ROW_COLORS.gold),
+        bigFigure('battle time DPS', ROW_COLORS.gold),
+        bigFigure('DPS loss between battles', ROW_COLORS.bad)
     );
     heading.append(title, figures);
     holder.appendChild(heading);
@@ -956,12 +999,16 @@ function enemyHealthCard(breakdown) {
         paddingTop: '5px',
     });
     strip.append(
-        statPair('Time logging', timeReadable(Math.round(totalTime)), ROW_COLORS.good),
-        statPair('Time in battle', timeReadable(Math.round(battleTime)), ROW_COLORS.good),
+        statPair('Time logging', '', ROW_COLORS.good),
+        statPair('Time in battle', '', ROW_COLORS.good),
         statPair('Total health destroyed', formatKMB(health), ROW_COLORS.good),
         statPair('Total enemies killed', formatWithSeparator(kills), COLORS.text)
     );
     holder.appendChild(strip);
+    holder.clocked = [
+        ...[...figures.children].map((figure) => figure.firstChild),
+        ...[...strip.children].slice(0, 2).map((pair) => pair.lastChild),
+    ];
 
     // Two to a row, each its own tile, as DPs draws them. A flat list of four
     // similar sentences is read one at a time; a grid is read at a glance.
@@ -984,19 +1031,17 @@ function enemyHealthCard(breakdown) {
 }
 
 /**
- * One of the three headline figures, with the caption that tells them apart.
+ * One of the three headline figures, with the caption that tells them apart. The figure is written by the caller.
  *
- * @param {number|null} value - The figure
  * @param {string} caption - What it is
  * @param {string} color - Ink
  * @returns {HTMLElement}
  */
-function bigFigure(value, caption, color) {
+function bigFigure(caption, color) {
     const wrap = document.createElement('div');
     Object.assign(wrap.style, { textAlign: 'right' });
 
     const figure = document.createElement('div');
-    figure.textContent = value === null ? '—' : value.toFixed(1);
     Object.assign(figure.style, { color, fontSize: '17px', fontWeight: 'bold', lineHeight: '1.2' });
 
     const label = document.createElement('div');
@@ -1378,31 +1423,38 @@ export const dpsPanel = new CombatPanel({
             }
         }
 
-        // Rows for what is no longer on the table
-        for (const key of dpsRows.keys()) if (!used.has(key)) dpsRows.delete(key);
-
-        body.appendChild(enemyHealthCard(breakdown));
+        body.appendChild(enemyHealthCard(breakdown, used));
 
         // The exchange, which the table cannot show: a party doing well on
         // paper is still losing if it is taking more than it deals
-        const exchange = card(body, 'Party');
-        exchange.append(
-            line('Taken per second', formatWithSeparator(Math.round(combatDPS.dtps ?? 0)), ROW_COLORS.bad),
-            line(
-                'Exchange',
-                combatDPS.dtps > 0 ? `${(combatDPS.dps / combatDPS.dtps).toFixed(1)}× in your favour` : 'untouched',
-                ROW_COLORS.gold
-            ),
-            line('Time fighting', timeReadable(Math.round(combatDPS.seconds)), COLORS.text)
+        const taken = formatWithSeparator(Math.round(combatDPS.dtps ?? 0));
+        const favor =
+            combatDPS.dtps > 0 ? `${(combatDPS.dps / combatDPS.dtps).toFixed(1)}× in your favour` : 'untouched';
+        const fighting = timeReadable(Math.round(combatDPS.seconds));
+        body.appendChild(
+            keptBlock(used, 'exchange', `${taken}|${favor}|${fighting}`, () => {
+                const exchange = card({ appendChild: () => {} }, 'Party');
+                exchange.append(
+                    line('Taken per second', taken, ROW_COLORS.bad),
+                    line('Exchange', favor, ROW_COLORS.gold),
+                    line('Time fighting', fighting, COLORS.text)
+                );
+                return exchange;
+            })
         );
 
         body.appendChild(
-            note(
-                'The game attributes nothing. A hit goes to whoever’s attack counter rose, then whoever is ' +
-                    'alone on the tick, then whoever’s mana fell — an ambiguous tick is split evenly only in a ' +
-                    'crowd nothing else can separate.'
+            keptBlock(used, 'attribution', '', () =>
+                note(
+                    'The game attributes nothing. A hit goes to whoever’s attack counter rose, then whoever is ' +
+                        'alone on the tick, then whoever’s mana fell — an ambiguous tick is split evenly only in a ' +
+                        'crowd nothing else can separate.'
+                )
             )
         );
+
+        // What is no longer on the panel
+        for (const key of dpsRows.keys()) if (!used.has(key)) dpsRows.delete(key);
     },
 });
 

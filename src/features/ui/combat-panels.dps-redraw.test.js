@@ -23,7 +23,18 @@ vi.mock('../../core/config.js', () => ({
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getCurrentActions: () => [],
-        getInitClientData: () => ({ abilityDetailMap: {}, itemDetailMap: {} }),
+        getInitClientData: () => ({
+            itemDetailMap: {},
+            abilityDetailMap: {
+                '/abilities/test_aura': {
+                    name: 'Test Aura',
+                    isSpecialAbility: true,
+                    abilityEffects: [
+                        { effectType: '/ability_effect_types/buff', targetType: 'allAllies', buffs: [{}] },
+                    ],
+                },
+            },
+        }),
         getCurrentCharacterId: () => env.characterId,
         getCurrentCharacterName: () => null,
         getCurrentCharacterGameMode: () => 'standard',
@@ -92,7 +103,8 @@ function compare(open = []) {
         openRows(kept, title);
         openRows(fresh, title);
     }
-    expect(kept.bodyEl.innerHTML).toBe(fresh.bodyEl.innerHTML);
+    // As a boolean: a failing diff of two whole panels runs the worker out of memory
+    expect(kept.bodyEl.innerHTML === fresh.bodyEl.innerHTML, 'the kept panel reads as a fresh one').toBe(true);
 }
 
 function send(tick) {
@@ -116,6 +128,8 @@ beforeEach(() => {
     env.characterId = 'c1';
     env.battle = null;
     env.saved.clear();
+    // Before the trackers start, or the run reads as starting after its own messages and logs no time
+    vi.setSystemTime(clockAt);
     tracker.default.initialize();
     combatDPS.initialize();
     kept.show({ remember: false });
@@ -133,19 +147,51 @@ afterEach(() => {
 });
 
 describe('a kept DPS panel reads as a fresh one', () => {
+    test('the reference is a panel of its own', () => expect(fresh).not.toBe(kept));
     test('rows closed', () => replay(party, [], 3), 60_000);
     test('players open', () => replay(five, [PLAYER_ROW], 3), 60_000);
     test('players and enemies open', () => replay(party, [PLAYER_ROW, ENEMY_ROW], 5), 60_000);
+
+    test('through rows opened, closed and opened again', () => {
+        replay({ ticks: five.ticks.slice(0, 80) }, [], 40);
+        [PLAYER_ROW, ENEMY_ROW].forEach((title) => {
+            openRows(kept, title);
+            openRows(fresh, title);
+        });
+        compare();
+        for (const panel of [kept, fresh]) {
+            rowsTitled(panel, ENEMY_ROW)[0].click();
+            rowsTitled(panel, PLAYER_ROW)[0].click();
+        }
+        expect(rowsTitled(kept, PLAYER_ROW)[0].textContent.startsWith('▶')).toBe(true);
+        expect(kept.bodyEl.textContent).toBe(fresh.bodyEl.textContent);
+        for (const panel of [kept, fresh]) rowsTitled(panel, PLAYER_ROW)[0].click();
+        expect(kept.bodyEl.textContent).toBe(fresh.bodyEl.textContent);
+        compare();
+    }, 60_000);
 
     test('through a filter change, a setting, Reset, another zone and another character', () => {
         const open = [PLAYER_ROW, ENEMY_ROW];
         const half = { ticks: five.ticks.slice(0, 60) };
         replay(half, open, 20);
 
+        // Two members with the same aura, so the party warning is on the panel
+        const aura = [{ abilityHrid: '/abilities/test_aura' }];
+        env.battle = {
+            players: [
+                { name: 'A', combatAbilities: aura },
+                { name: 'B', combatAbilities: aura },
+            ],
+        };
+        env.settings.partyLint_live = true;
+        compare(open);
+        expect(kept.bodyEl.textContent).toContain('auras do not stack');
+
         tracker.setFilterNonDamaging(false);
         compare(open);
         env.settings.partyLint_live = false;
         compare(open);
+        expect(kept.bodyEl.textContent).not.toContain('auras do not stack');
         env.settings.partyLint_live = true;
 
         tracker.resetDamageTracker();
@@ -189,7 +235,8 @@ describe('what a redraw leaves alone', () => {
     const feed = (count) => five.ticks.slice(0, count).forEach(send);
 
     test('rows that did not change stay the same nodes, and nothing is written with nothing new', () => {
-        feed(80);
+        feed(five.ticks.length);
+        expect(tracker.damageBreakdown().enemies.some((enemy) => enemy.kills > 0)).toBe(true);
         kept.refresh();
         openRows(kept, PLAYER_ROW);
         const before = [...kept.bodyEl.querySelectorAll('*')];
@@ -197,13 +244,15 @@ describe('what a redraw leaves alone', () => {
         observer.observe(kept.bodyEl, { subtree: true, childList: true, characterData: true, attributes: true });
 
         kept.refresh();
-        expect(observer.takeRecords()).toEqual([]);
+        expect(observer.takeRecords().length).toBe(0);
 
         // The clock moves: the wall-clock figures are written, the table's rows stay put
         clockAt += 60_000;
         vi.setSystemTime(clockAt);
         const rows = rowsTitled(kept, PLAYER_ROW);
+        const html = kept.bodyEl.innerHTML;
         kept.refresh();
+        expect(kept.bodyEl.innerHTML !== html, 'the logging clock is on the panel').toBe(true);
         expect(rowsTitled(kept, PLAYER_ROW)).toEqual(rows);
         rows.forEach((row, index) => expect(rowsTitled(kept, PLAYER_ROW)[index]).toBe(row));
         const gone = before.filter((node) => !kept.bodyEl.contains(node));
