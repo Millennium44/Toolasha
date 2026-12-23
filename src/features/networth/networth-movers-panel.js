@@ -49,6 +49,12 @@ export function explainChange(change) {
         case 'lost':
             lines.push(`Gone: ${units(change.countBefore)} held before, none now`);
             break;
+        case 'excluded':
+            lines.push('Excluded from net worth at the later reading; it is under excluded items below');
+            break;
+        case 'included':
+            lines.push('No longer excluded from net worth; it was under excluded items before');
+            break;
         case 'quantity':
             lines.push(`Quantity: ${count}`);
             break;

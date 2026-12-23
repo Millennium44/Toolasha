@@ -269,7 +269,14 @@ export function diffRecords(prev, cur, limit = TOP_COUNT) {
             cause: 'price',
         };
 
-        if (!a) {
+        // Excluded by name, an item leaves the rows while still held (and still in the total): not gained or
+        // lost. Exclusions do not reach market listings
+        const excludedIn = (record) => !listing && Object.hasOwn(record.ex || {}, ref[1]);
+        if (!a && excludedIn(prev)) {
+            change.cause = 'included';
+        } else if (!b && excludedIn(cur)) {
+            change.cause = 'excluded';
+        } else if (!a) {
             change.cause = change.unpricedAfter ? 'unpriced' : 'gained';
         } else if (!b) {
             change.cause = change.unpricedBefore ? 'unpriced' : 'lost';

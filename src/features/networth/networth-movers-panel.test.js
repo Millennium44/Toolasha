@@ -18,7 +18,8 @@ vi.mock('../../utils/overlay-format.js', async () => ({
     },
 }));
 
-const { openMoversPanel, renderMoversResult, rowLabel, MOVERS_PANEL_ID } = await import('./networth-movers-panel.js');
+const { openMoversPanel, renderMoversResult, rowLabel, explainChange, MOVERS_PANEL_ID } =
+    await import('./networth-movers-panel.js');
 
 const rest = {
     delta: 0,
@@ -56,6 +57,13 @@ const change = (extra) => ({
 afterEach(() => {
     document.body.innerHTML = '';
     moversMock.detailFor.mockReset();
+});
+
+describe('an excluded item', () => {
+    test('says it was excluded, or is no longer, rather than gone or new', () => {
+        expect(explainChange({ cause: 'excluded' })[0]).toMatch(/^Excluded from net worth/);
+        expect(explainChange({ cause: 'included' })[0]).toMatch(/^No longer excluded/);
+    });
 });
 
 describe('renderMoversResult', () => {

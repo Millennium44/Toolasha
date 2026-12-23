@@ -419,6 +419,21 @@ describe('sync ownership', () => {
     });
 });
 
+describe('an item excluded by name between two readings', () => {
+    test('is excluded, not gone, and coming back is not new', () => {
+        const held = record([['h', H('a'), 0, 5, 500]]);
+        const excluded = record([], { ex: { [H('a')]: 500 } });
+        expect(diffRecords(held, excluded).top[0].cause).toBe('excluded');
+        expect(diffRecords(excluded, held).top[0].cause).toBe('included');
+    });
+
+    test('a sold listing of an excluded item is still gone', () => {
+        const listed = record([['s', H('a'), 0, 5, 500]]);
+        const after = record([], { ex: { [H('a')]: 0 } });
+        expect(diffRecords(listed, after).top[0].cause).toBe('lost');
+    });
+});
+
 describe('a listing that partly filled', () => {
     test('is a value change with no made-up unit price', () => {
         const row = (count, value) => ['b', H('a'), 0, count, value];
