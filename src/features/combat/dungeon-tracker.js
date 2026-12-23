@@ -3310,6 +3310,16 @@ class DungeonTracker {
         try {
             const messages = document.querySelectorAll('[class*="ChatMessage_chatMessage"]');
             const events = [];
+            // A line can be in the log twice: chat history keeps a restored line beside the live one when its stamp
+            // was saved in another date format. Paired with itself, a key count made a run of no length, and the
+            // real run it opened was then refused as that run's duplicate
+            const seen = new Set();
+            const addEvent = (event) => {
+                const line = JSON.stringify([event.type, event.timestamp.getTime(), event.dungeonName, event.team]);
+                if (seen.has(line)) return;
+                seen.add(line);
+                events.push(event);
+            };
 
             // Extract all relevant events: key counts, party failed, battle ended, battle started
             for (const msg of messages) {
@@ -3346,7 +3356,7 @@ class DungeonTracker {
                 if (text.includes(DUNGEON_BATTLE_STARTED)) {
                     const dungeonName = text.split(DUNGEON_BATTLE_STARTED)[1]?.split(']')[0]?.trim();
                     if (dungeonName) {
-                        events.push({
+                        addEvent({
                             type: 'battle_start',
                             timestamp,
                             dungeonName,
@@ -3360,7 +3370,7 @@ class DungeonTracker {
                     const playerNames = Object.keys(keyCountsMap).sort();
 
                     if (playerNames.length > 0) {
-                        events.push({
+                        addEvent({
                             type: 'key',
                             timestamp,
                             team: playerNames,
@@ -3370,7 +3380,7 @@ class DungeonTracker {
                 }
                 // Extract "Party failed" messages
                 else if (text.match(DUNGEON_PARTY_FAILED_RE)) {
-                    events.push({
+                    addEvent({
                         type: 'fail',
                         timestamp,
                     });
@@ -3378,7 +3388,7 @@ class DungeonTracker {
                 // Extract "Battle ended:" messages (fled/canceled)
                 else if (text.includes(DUNGEON_BATTLE_ENDED)) {
                     const dungeonName = text.split(DUNGEON_BATTLE_ENDED)[1]?.split(']')[0]?.trim();
-                    events.push({
+                    addEvent({
                         type: 'cancel',
                         timestamp,
                         dungeonName,

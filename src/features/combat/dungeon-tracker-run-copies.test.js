@@ -218,6 +218,42 @@ describe('the Backfill button after a live run whose opening message was missed'
     });
 });
 
+describe('Backfill over a chat log that shows a line twice', () => {
+    // A restored line whose stamp was saved in another date format does not read like the live copy, so the
+    // chat history keeps both
+    test('one run is one run, and none is zero seconds long', async () => {
+        const twice = (iso) => {
+            const at = new Date(iso);
+            return `[${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}]`;
+        };
+        chatLog([
+            `${stamp(STARTS[0])} Battle started: Chimerical Den`,
+            `${stamp(STARTS[0])} Key counts: ${COUNTS}`,
+            `${stamp(STARTS[1])} Key counts: ${COUNTS}`,
+            `${twice(STARTS[1])} Key counts: ${COUNTS}`,
+            `${twice(STARTS[2])} Key counts: ${COUNTS}`,
+        ]);
+
+        expect((await tracker.backfillFromChatHistory()).runsAdded).toBe(2);
+        expect((await store.getAllRuns()).map((run) => run.duration)).toEqual([751_000, 755_000]);
+    });
+});
+
+describe('Backfill across New Year', () => {
+    test('a run that ends after midnight on January 1 keeps its length and its year', async () => {
+        vi.setSystemTime(new Date(2027, 0, 1, 9, 0, 0));
+        chatLog([
+            '[12/31 11:50:00 PM] Battle started: Chimerical Den',
+            '[12/31 11:50:00 PM] Key counts: [Alice - 12] [Bob - 8]',
+            '[1/1 12:02:30 AM] Key counts: [Alice - 11] [Bob - 7]',
+        ]);
+        await tracker.backfillFromChatHistory();
+        const [run] = await store.getAllRuns();
+        expect(run.duration).toBe(750_000);
+        expect(new Date(run.timestamp).getFullYear()).toBe(2026);
+    });
+});
+
 describe('what is never taken for the same run', () => {
     const run = (overrides = {}) => ({
         teamKey: 'Alice,Bob',
