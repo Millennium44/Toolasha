@@ -1,5 +1,6 @@
 import { defineConfig } from 'vitest/config';
 import forksFiles from './vitest.forks-files.js';
+import { happyDomBundle } from './scripts/happy-dom-bundle.mjs';
 
 // The production build injects the fork changelog and overview as virtual
 // modules (see changelogPlugin/overviewPlugin in rollup.config.js). Tests have
@@ -22,12 +23,22 @@ const forkVirtualsStub = () => ({
 // without the .claude exclusion the suite runs every test twice and the mathjs-heavy ones time out.
 const EXCLUDE = ['**/node_modules/**', '**/dist/**', '.claude/**'];
 
+// See scripts/happy-dom-bundle.mjs: the DOM environment loads from one file instead of 600
+const happyDomFile = await happyDomBundle();
+if (happyDomFile) process.env.TOOLASHA_HAPPY_DOM_BUNDLE = happyDomFile;
+const preload = (file) => ['--import', new URL(file, import.meta.url).href];
+const execArgv = [
+    ...(happyDomFile ? preload('./scripts/happy-dom-redirect.mjs') : []),
+    ...(process.platform === 'win32' ? preload('./scripts/precise-timers.mjs') : []),
+];
+
 export default defineConfig({
     plugins: [forkVirtualsStub()],
     test: {
         globals: true,
         environment: 'node',
         setupFiles: ['./vitest.setup.js'],
+        execArgv,
         exclude: EXCLUDE,
         // Half the cores, not all of them: the suite is often run while the
         // game (and sometimes several concurrent agent suites) share the same

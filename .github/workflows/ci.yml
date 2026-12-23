@@ -7,10 +7,10 @@ on:
         branches: [main]
 
 jobs:
-    lint-and-build:
-        # Run CI when:
-        # - push: normal commits (not release-please's release commits)
-        # - pull_request: normal PRs immediately, release-please PRs only after formatting
+    # The steps ran one after the other in one job, 15 minutes a run, 12 of them the suite (2026-12-23). They are
+    # independent, so they run as separate jobs, the suite in four parts. `lint-and-build` at the end passes only
+    # when every one of them did, and keeps the name the landing scripts look for.
+    lint:
         if: >
             (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore(main): release')) ||
             (github.event_name == 'pull_request' && (!startsWith(github.head_ref, 'release-please--') || contains(github.event.head_commit.message, 'chore: sync version and format')))
@@ -34,8 +34,50 @@ jobs:
             - name: Check Prettier formatting
               run: npm run format:check
 
-            - name: Run tests
-              run: npm test
+    test:
+        if: >
+            (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore(main): release')) ||
+            (github.event_name == 'pull_request' && (!startsWith(github.head_ref, 'release-please--') || contains(github.event.head_commit.message, 'chore: sync version and format')))
+        runs-on: ubuntu-latest
+        strategy:
+            # One part failing must not hide what the others would have found
+            fail-fast: false
+            matrix:
+                part: [1, 2, 3, 4]
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v7
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v7
+              with:
+                  node-version: '24'
+                  cache: 'npm'
+
+            - name: Install dependencies
+              run: npm ci
+
+            - name: Run tests (part ${{ matrix.part }} of 4)
+              # Every core: the config's half is for a PC that is also running the game
+              run: npm test -- --shard=${{ matrix.part }}/4 --maxWorkers=100%
+
+    build:
+        if: >
+            (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore(main): release')) ||
+            (github.event_name == 'pull_request' && (!startsWith(github.head_ref, 'release-please--') || contains(github.event.head_commit.message, 'chore: sync version and format')))
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v7
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v7
+              with:
+                  node-version: '24'
+                  cache: 'npm'
+
+            - name: Install dependencies
+              run: npm ci
 
             - name: Build (dev standalone)
               run: npm run build:dev
@@ -91,3 +133,20 @@ jobs:
 
             - name: Verify @require URLs are complete classic scripts
               run: npm run check:requires
+
+    lint-and-build:
+        needs: [lint, test, build]
+        # Runs after a failure too, so the check reports it instead of being skipped
+        if: >
+            !cancelled() && (
+            (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore(main): release')) ||
+            (github.event_name == 'pull_request' && (!startsWith(github.head_ref, 'release-please--') || contains(github.event.head_commit.message, 'chore: sync version and format')))
+            )
+        runs-on: ubuntu-latest
+        steps:
+            - name: Every job passed
+              env:
+                  RESULTS: ${{ needs.lint.result }} ${{ needs.test.result }} ${{ needs.build.result }}
+              run: |
+                  echo "lint, test, build: $RESULTS"
+                  [ "$RESULTS" = "success success success" ]
