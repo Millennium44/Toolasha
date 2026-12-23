@@ -63,9 +63,6 @@ export const SESSION_BOUNDARY_FIX_VERSION = 3;
 /** The first version whose sessions resume across a page reload. */
 export const RELOAD_RESUME_VERSION = 4;
 
-/** The first version whose sessions record every item of a drop that gives several. */
-export const MANY_ITEM_DROPS_VERSION = 6;
-
 /**
  * The version a session was recorded under.
  *
@@ -108,7 +105,6 @@ export default {
     FIRST_MESSAGE_FIX_VERSION,
     SESSION_BOUNDARY_FIX_VERSION,
     RELOAD_RESUME_VERSION,
-    MANY_ITEM_DROPS_VERSION,
     sessionTrackerVersion,
     isPreFixSession,
     mergedTrackerVersion,

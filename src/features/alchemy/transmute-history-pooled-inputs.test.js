@@ -80,6 +80,7 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 
 const { transmuteHistoryViewer } = await import('./transmute-history-viewer.js');
+const { mergeReloadSplitSessions } = await import('./alchemy-session-merge.js');
 
 /**
  * A refined-cape-shaped item: ~90% self-return, ~10% Philosopher's Stone.
@@ -184,6 +185,46 @@ describe('inputs per jackpot with a drop that gives many items', () => {
         expect(cell(totals[0])).toBe('3.50');
         const [pooled] = transmuteHistoryViewer.computePooledTotals(totals);
         expect(cell(pooled)).toBe('3.50');
+    });
+
+    /** Two parts of one run, split by a reload during the update: 1 fragment drop each, stored as 1 and as 800 */
+    const splitRun = (hrid) => {
+        const part = (id, startTime, trackerVersion, fragments) =>
+            mirror(hrid, {
+                id,
+                trackerVersion,
+                startTime,
+                lastActivityTime: startTime + 10_000,
+                totalAttempts: 10,
+                totalSuccesses: 4,
+                results: {
+                    [hrid]: { count: 3, isSelfReturn: true, totalValue: 0 },
+                    [FRAGMENT_HRID]: { count: fragments, isSelfReturn: false, totalValue: 10, priceEach: 10 },
+                },
+            });
+        return [part(`a-${hrid}`, 1_000, 5, 1), part(`b-${hrid}`, 11_500, 6, 800)];
+    };
+
+    test('a run merged across the update counts each drop once, whichever part is stored first', () => {
+        for (const parts of [splitRun(CAPE_HRIDS[0]), splitRun(CAPE_HRIDS[0]).reverse()]) {
+            const merged = mergeReloadSplitSessions(parts);
+            expect(merged).toHaveLength(1);
+            expect(merged[0].results[FRAGMENT_HRID].count).toBe(801);
+            loadSessions(merged);
+            // 14 mirrors consumed for 2 outputs, and the same as the two parts read apart
+            expect(cell(transmuteHistoryViewer.computeInputItemTotals()[0])).toBe('7.00');
+            loadSessions(parts);
+            expect(cell(transmuteHistoryViewer.computeInputItemTotals()[0])).toBe('7.00');
+        }
+    });
+
+    test('a pooled row over old, new and merged runs adds up their drops', () => {
+        const old = mirror(CAPE_HRIDS[0], { trackerVersion: 5 });
+        old.results[FRAGMENT_HRID].count = 2;
+        loadSessions([old, mirror(CAPE_HRIDS[1]), ...mergeReloadSplitSessions(splitRun(CAPE_HRIDS[2]))]);
+        const [pooled] = transmuteHistoryViewer.computePooledTotals(transmuteHistoryViewer.computeInputItemTotals());
+        // 14 + 14 + 14 consumed for 4 + 4 + 2 outputs
+        expect(cell(pooled)).toBe('4.20');
     });
 
     test('a session from before such drops were recorded in full holds drops already', () => {

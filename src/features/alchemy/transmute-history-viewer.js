@@ -58,7 +58,6 @@ import {
     totalsSessions,
 } from './alchemy-pre-fix-sessions.js';
 import { getAlchemyOutputShopValue, describeShopValue } from './alchemy-shop-value.js';
-import { isPreFixSession, MANY_ITEM_DROPS_VERSION } from './alchemy-tracker-version.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { alchemyHistoryViewer } from './alchemy-history-viewer.js';
 import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
@@ -1541,22 +1540,17 @@ class TransmuteHistoryViewer {
         // and keeps this in step with decompose should that ever change.
         // Taxed like any other output: the shop value is a market sell price.
         let revenueShopValued = false;
-        // A drop of 800 star fragments is one output, not 800: counted by item it read as next to no input each.
-        // Older sessions stored about one item per such drop, so their counts are drops already
         const itemsPerDrop = new Map(
-            isPreFixSession(session, MANY_ITEM_DROPS_VERSION)
-                ? []
-                : (itemDetails?.alchemyDetail?.transmuteDropTable || []).map((drop) => [
-                      drop.itemHrid,
-                      dropItemCount(drop),
-                  ])
+            (itemDetails?.alchemyDetail?.transmuteDropTable || []).map((drop) => [drop.itemHrid, dropItemCount(drop)])
         );
+        let hasManyItemDrop = false;
         for (const [resultItemHrid, result] of Object.entries(session.results || {})) {
             if (result.isSelfReturn) {
                 selfReturned += result.count || 0;
                 continue;
             }
-            nonSelfReturnOutputs += (result.count || 0) / (itemsPerDrop.get(resultItemHrid) ?? 1);
+            nonSelfReturnOutputs += result.count || 0;
+            if (result.count > 0 && itemsPerDrop.get(resultItemHrid) > 1) hasManyItemDrop = true;
             // A session recorded before results carried the unpriced flag stores an untradeable
             // output as priced at 0; the market can never price it, so no real value means shop value.
             const shopValue =
@@ -1572,6 +1566,16 @@ class TransmuteHistoryViewer {
                 continue;
             }
             revenue += taxedHistoryTotal(result.totalValue || 0, result.count || 0);
+        }
+
+        // A drop of 800 star fragments is one output, not 800: counted by item it read as next to no input each.
+        // Nor can the count be divided by 800: before tracker version 6 such a drop was stored as about one item, and
+        // one record can hold both (a run resumed across the update, a reload merge, an older build carrying on). The
+        // successes can tell: every tracker adds one for each output it stores, so what was not a self-return is a
+        // jackpot. No item's drop table hands its own input back several at a time
+        if (hasManyItemDrop) {
+            const jackpots = (session.totalSuccesses || 0) * bulkMultiplier - selfReturned;
+            if (jackpots > 0) nonSelfReturnOutputs = Math.min(nonSelfReturnOutputs, jackpots);
         }
 
         const attempts = session.totalAttempts || 0;

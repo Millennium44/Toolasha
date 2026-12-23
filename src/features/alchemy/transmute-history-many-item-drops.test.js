@@ -9,7 +9,7 @@
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ items: {}, prices: {}, inventory: [], actions: [] }));
+const game = vi.hoisted(() => ({ items: {}, prices: {}, inventory: [], actions: [], stored: [] }));
 
 vi.mock('../../core/config.js', () => ({
     default: { getSetting: () => true, getSettingValue: (_id, fallback) => fallback },
@@ -40,12 +40,19 @@ vi.mock('../../utils/market-data.js', () => ({
     },
 }));
 vi.mock('./alchemy-session-store.js', () => ({
-    createAlchemySessionStore: () => ({ load: async () => [], save: async () => {}, forget: () => {} }),
+    createAlchemySessionStore: () => ({
+        load: async () => structuredClone(game.stored),
+        save: async (_scope, sessions) => {
+            game.stored = structuredClone(sessions);
+        },
+        forget: () => {},
+    }),
     NO_CHARACTER: 'none',
 }));
 
 const { PHILOSOPHERS_STONE_ITEMS } = await import('../../__fixtures__/philosophers-stone-items.js');
 const { transmuteHistoryTracker: tracker } = await import('./transmute-history-tracker.js');
+const { transmuteHistoryViewer } = await import('./transmute-history-viewer.js');
 const { planSessionRepair } = await import('./transmute-session-repair.js');
 
 const TRANSMUTE = '/actions/alchemy/transmute';
@@ -82,6 +89,7 @@ const complete = (input, currentCount, rows, id) =>
 beforeEach(() => {
     game.items = PHILOSOPHERS_STONE_ITEMS;
     game.prices = { [MIRROR]: 10_000_000, [FRAGMENT]: 5_000, [SUNSTONE]: 400_000 };
+    game.stored = [];
     tracker.activeSession = null;
     tracker.characterId = 'char-1';
 });
@@ -127,6 +135,30 @@ describe('a transmute drop of many items', () => {
 
         expect(tracker.activeSession.totalAttempts).toBe(1);
         expect(tracker.activeSession.results[FRAGMENT].count).toBe(800);
+    });
+
+    test('a run begun before the update and resumed after it stays one row and counts each drop once', async () => {
+        await start(MIRROR, [stack('m', MIRROR, 10), stack('f', FRAGMENT, 100)]);
+        // The inventory holds a message's rows before the tracker hears of it
+        game.inventory = [stack('m', MIRROR, 8), stack('f', FRAGMENT, 900)];
+        await complete(MIRROR, 2, game.inventory);
+        // As version 5 stored it: the 800 fragments as one
+        game.stored[0].trackerVersion = 5;
+        game.stored[0].results[FRAGMENT].count = 1;
+        // The page reloads into the new version; a second fragment drop landed meanwhile
+        tracker.activeSession = null;
+        game.inventory = [stack('m', MIRROR, 6), stack('f', FRAGMENT, 1700)];
+        game.actions = [action(MIRROR, 4)];
+        await tracker.seedFromQueue();
+
+        expect(game.stored).toHaveLength(1);
+        const [session] = game.stored;
+        expect(session).toMatchObject({ trackerVersion: 5, totalAttempts: 4, totalSuccesses: 2 });
+        expect(session.results[FRAGMENT].count).toBe(801);
+        expect(transmuteHistoryViewer.computeSessionProfit(session)).toMatchObject({
+            netConsumed: 4,
+            nonSelfReturnOutputs: 2,
+        });
     });
 
     test('the old self-return repair leaves the session alone', async () => {
