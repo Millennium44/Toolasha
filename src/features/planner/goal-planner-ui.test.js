@@ -137,6 +137,11 @@ vi.mock('./goal-planner-context.js', () => ({
         return plannerContext.value;
     },
     withHouseCosts: async (context) => context,
+    goalNames: {
+        itemName: (hrid) => `Name of ${hrid}`,
+        skillName: (hrid) => `Name of ${hrid}`,
+        houseRoomName: (hrid) => `Name of ${hrid}`,
+    },
     coinsHeld: () => plannerContext.coins ?? 50_000_000,
 }));
 
@@ -1026,6 +1031,21 @@ describe('adding and removing a goal', () => {
 
         expect(text()).toContain('Pricing failed');
         plannerContext.onBuild = null;
+    });
+
+    test('a goal nothing has priced yet is named as the game names it, not by its id', async () => {
+        store.data.goalPlannerGoals_char1 = [
+            { id: 'i', type: 'equipment', itemHrid: '/items/cheese_sword', enhancementLevel: 0, createdAt: 1 },
+            { id: 's', type: 'skill', skillHrid: '/skills/cooking', targetLevel: 90, createdAt: 2 },
+            { id: 'h', type: 'house', roomHrid: '/house_rooms/dairy_barn', targetLevel: 3, createdAt: 3 },
+        ];
+        goalPlannerPanel.show();
+        await goalPlannerPanel.load();
+
+        expect(text()).toContain('Not priced yet');
+        expect(text()).toContain('Own Name of /items/cheese_sword');
+        expect(text()).toContain('Name of /skills/cooking 90');
+        expect(text()).toContain('Name of /house_rooms/dairy_barn');
     });
 
     test('a goal added before anything was priced prices once, rather than showing nothing', async () => {

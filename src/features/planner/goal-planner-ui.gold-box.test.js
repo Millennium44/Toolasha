@@ -129,6 +129,11 @@ vi.mock('./goal-planner-context.js', () => ({
         return plannerContext.value;
     },
     withHouseCosts: async (context) => context,
+    goalNames: {
+        itemName: (hrid) => `Name of ${hrid}`,
+        skillName: (hrid) => `Name of ${hrid}`,
+        houseRoomName: (hrid) => `Name of ${hrid}`,
+    },
     coinsHeld: () => plannerContext.coins ?? 50_000_000,
 }));
 

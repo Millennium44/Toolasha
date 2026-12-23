@@ -67,7 +67,7 @@ import {
     normalizeGoal,
 } from './goal-planner.js';
 import { shortDuration } from '../../utils/overlay-format.js';
-import { buildPlannerContext, withHouseCosts, coinsHeld } from './goal-planner-context.js';
+import { buildPlannerContext, withHouseCosts, coinsHeld, goalNames } from './goal-planner-context.js';
 import { prepareRouteInput, routeCacheKey, runRouteSearch, ROUTE_OBJECTIVES } from './leveling-route.js';
 import {
     loadGoals,
@@ -1084,7 +1084,10 @@ class GoalPlannerPanel {
             } catch (error) {
                 console.error('[GoalPlanner] Drawing a goal failed:', error);
                 this.bodyEl.appendChild(
-                    span(`${describeGoal(goal)} could not be drawn.`, { display: 'block', color: COLORS.bad })
+                    span(`${describeGoal(goal, goalNames)} could not be drawn.`, {
+                        display: 'block',
+                        color: COLORS.bad,
+                    })
                 );
             }
         }
@@ -1328,7 +1331,7 @@ class GoalPlannerPanel {
             marginBottom: '5px',
         });
 
-        const title = span(plan?.title || describeGoal(goal), { fontWeight: 'bold', color: COLORS.text });
+        const title = span(plan?.title || describeGoal(goal, goalNames), { fontWeight: 'bold', color: COLORS.text });
         heading.appendChild(title);
 
         if (plan) {

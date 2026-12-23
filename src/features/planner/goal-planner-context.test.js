@@ -194,7 +194,7 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
         excludeOwner === 'goal:mine' ? '' : `${short} short — reserved`,
 }));
 
-const { buildPlannerContext, gatheringSells } = await import('./goal-planner-context.js');
+const { buildPlannerContext, gatheringSells, goalNames } = await import('./goal-planner-context.js');
 const { planGoal } = await import('./goal-planner.js');
 
 /**
@@ -294,6 +294,19 @@ describe('gatheringSells', () => {
                 ],
             })
         ).toEqual([{ itemHrid: '/items/egg', name: 'Egg', unitsPerHour: 50 }]);
+    });
+});
+
+describe('goalNames', () => {
+    test('names an item from the game data with nothing priced', () => {
+        game.itemDetailMap = { '/items/cheese_sword': { name: 'Cheese Sword' } };
+        expect(goalNames.itemName('/items/cheese_sword')).toBe('Cheese Sword');
+        expect(goalNames.skillName('/skills/cooking')).toBe('Cooking');
+    });
+
+    test('an item the game data does not have still reads as words', () => {
+        expect(goalNames.itemName('/items/cheese_sword')).toBe('Cheese Sword');
+        expect(goalNames.houseRoomName('/house_rooms/dairy_barn')).toBe('Dairy Barn');
     });
 });
 

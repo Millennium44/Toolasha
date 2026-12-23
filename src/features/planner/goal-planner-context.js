@@ -206,6 +206,19 @@ function humanise(hrid) {
 }
 
 /**
+ * What the game calls the things goals are about. Needs no pricing, so a goal can be named before its first plan;
+ * the planning context carries the same lookups.
+ */
+export const goalNames = Object.freeze({
+    itemName: (itemHrid) =>
+        dataManager.getItemDetails(resolveBeltHrid(itemHrid, dataManager.getInitClientData()?.itemDetailMap))?.name ||
+        humanise(itemHrid),
+    skillName: (skillHrid) => humanise(skillHrid),
+    houseRoomName: (roomHrid) =>
+        dataManager.getInitClientData()?.houseRoomDetailMap?.[roomHrid]?.name || humanise(roomHrid),
+});
+
+/**
  * What a rate says when nothing limits how long it can be run.
  *
  * Frozen and shared: it is the same statement on every gathering, production
@@ -1327,12 +1340,9 @@ export async function buildPlannerContext({ measureRates = true, onProgress } = 
         // could have been picked — the panel offers the choice when there is one
         combatStatus: measured.combatStatus,
 
-        itemName: (itemHrid) =>
-            dataManager.getItemDetails(resolveBeltHrid(itemHrid, gameData?.itemDetailMap))?.name || humanise(itemHrid),
+        ...goalNames,
         // A stored hrid as the game lists it now (a belt saved under its old hrid)
         liveItemHrid: (itemHrid) => resolveBeltHrid(itemHrid, gameData?.itemDetailMap),
-        skillName: (skillHrid) => humanise(skillHrid),
-        houseRoomName: (roomHrid) => gameData?.houseRoomDetailMap?.[roomHrid]?.name || humanise(roomHrid),
 
         skill: skillState,
         owned: availableCount,
