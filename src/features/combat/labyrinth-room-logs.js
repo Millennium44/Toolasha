@@ -1347,7 +1347,9 @@ class LabyrinthRoomLogs {
         // Upward monster steps are its own healing, recorded so the endpoints
         // reconcile: start − end + healed is the gross damage it took.
         if (playerOk) {
-            const takenStep = fight.prevPlayerHp - player.cHP;
+            // Health you spent on your own ability (Insanity) was dealt by nobody. No labyrinth monster casts one
+            const spent = fight.attrState?.lastSelfPaid?.players[0] || 0;
+            const takenStep = fight.prevPlayerHp - player.cHP - spent;
             if (takenStep > 0) fight.grossTaken += takenStep;
             Object.assign(fight, {
                 lastAtkCounter: atkCounter,

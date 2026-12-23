@@ -164,6 +164,21 @@ describe('Marketplace Action dropdown portal', () => {
         expect(dropdown._dropdownPanel.style.display).toBe('flex');
     });
 
+    test('Escape is spent on an open portal, and left alone when none is open', () => {
+        const menu = actionMenu();
+        const dropdown = marketplaceShortcuts.buildDropdown(menu, '/items/cheese', 0);
+        menu.appendChild(dropdown);
+        dropdown.querySelector('.mwi-marketplace-dropdown-toggle').click();
+        const press = () => {
+            const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+            document.dispatchEvent(event);
+            return event.defaultPrevented;
+        };
+
+        expect(press()).toBe(true);
+        expect(press()).toBe(false);
+    });
+
     test('watches the document only while a portaled panel is open', async () => {
         marketplaceShortcuts.closeAllDropdowns();
         const menu = actionMenu();

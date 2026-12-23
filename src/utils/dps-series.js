@@ -24,7 +24,9 @@
  * Totals already standing when sampling began have no time attached, so they
  * are not drawn as if done in the first two seconds. A series reset because the
  * tracker itself reset starts from zero instead — there the totals really did
- * begin with the series.
+ * begin with the series. It begins at the run's own start, not at the first
+ * reading of it: a background tab can take that reading a minute into the run,
+ * and the minute's damage belongs to the minute ({@link seriesForNewRun}).
  */
 
 /** Bucket width */
@@ -61,6 +63,22 @@ export function newDpsSeries({ bucketMs = BUCKET_MS, maxBuckets = MAX_BUCKETS, f
 }
 
 /**
+ * The series for a run the tracker began since the last reading.
+ *
+ * @param {Object|null} previous - The series of the run before it
+ * @param {number|null} [startedAt] - When the tracker says the run began
+ * @returns {Object} A series counting from zero, from that moment; never from before the last
+ *   reading, which was still the run before
+ */
+export function seriesForNewRun(previous, startedAt = null) {
+    const series = newDpsSeries({ fromZero: true });
+    if (previous && previous.startAt !== null && Number.isFinite(startedAt)) {
+        series.startAt = Math.max(startedAt, previous.startAt + previous.lastIndex * previous.bucketMs);
+    }
+    return series;
+}
+
+/**
  * A bucket, created on demand.
  * @param {Object} series - The series
  * @param {number} index - Bucket index
@@ -82,13 +100,14 @@ function bucketAt(series, index) {
  */
 export function noteTotals(series, at, rows, { boss = false } = {}) {
     if (!series || !Number.isFinite(at)) return;
-    if (series.startAt === null) series.startAt = at;
+    const first = series.lastIndex < 0;
+    // A start stamped ahead of the reading is a clock that moved
+    if (series.startAt === null || (first && at < series.startAt)) series.startAt = at;
 
     const index = Math.floor((at - series.startAt) / series.bucketMs);
     if (index < series.lastIndex) return;
 
-    const first = series.lastIndex < 0;
-    const from = first ? index : Math.min(index, series.lastIndex + 1);
+    const from = first ? 0 : Math.min(index, series.lastIndex + 1);
     const span = index - from + 1;
 
     for (let i = from; i <= index; i++) {
@@ -157,43 +176,54 @@ export function seriesView(
     const begin = window === 'session' ? 0 : Math.max(0, end - RECENT_BUCKETS + 1);
 
     const seconds = series.bucketMs / 1000;
-    const read = (i) => series.buckets[i] || { damage: {}, party: 0, boss: false };
-
     const windowDamage = {};
-    for (let i = begin; i <= end; i++) {
-        for (const [key, damage] of Object.entries(read(i).damage)) {
-            windowDamage[key] = (windowDamage[key] || 0) + damage;
-        }
+    for (let i = begin; i <= Math.min(end, series.buckets.length - 1); i++) {
+        const { damage } = series.buckets[i];
+        for (const key in damage) windowDamage[key] = (windowDamage[key] || 0) + damage[key];
     }
     const keys = Object.keys(windowDamage).sort((a, b) => windowDamage[b] - windowDamage[a]);
 
-    const raw = [];
-    for (let i = begin; i <= end; i++) {
-        const lo = Math.max(0, i - Math.max(1, smooth) + 1);
-        const count = i - lo + 1;
-        let party = 0;
-        const players = {};
-        for (let j = lo; j <= i; j++) {
-            const bucket = read(j);
-            party += bucket.party;
-            for (const key of keys) players[key] = (players[key] || 0) + (bucket.damage[key] || 0);
-        }
-        for (const key of keys) players[key] = players[key] / count / seconds;
-        raw.push({ t: i * series.bucketMs, party: party / count / seconds, players, boss: read(i).boss });
+    // One flat column per line, read out of the bucket objects once: the
+    // average below visits every bucket `smooth` times, for every player
+    const reach = Math.max(1, smooth);
+    const base = Math.max(0, begin - reach + 1);
+    const partyDamage = new Float64Array(end - base + 1);
+    const playerDamage = keys.map(() => new Float64Array(end - base + 1));
+    const last = Math.min(end, series.buckets.length - 1);
+    for (let i = base; i <= last; i++) {
+        const bucket = series.buckets[i];
+        partyDamage[i - base] = bucket.party;
+        for (let k = 0; k < keys.length; k++) playerDamage[k][i - base] = bucket.damage[keys[k]] || 0;
     }
 
-    const factor = Math.max(1, Math.ceil(raw.length / Math.max(2, maxPoints)));
+    /**
+     * The trailing average of one column at one bucket, as a rate.
+     * @param {Float64Array} column - From above
+     * @param {number} i - Bucket index
+     * @returns {number}
+     */
+    const rateAt = (column, i) => {
+        const lo = Math.max(0, i - reach + 1);
+        let sum = 0;
+        for (let j = lo; j <= i; j++) sum += column[j - base];
+        return sum / (i - lo + 1) / seconds;
+    };
+
+    const total = end - begin + 1;
+    const factor = Math.max(1, Math.ceil(total / Math.max(2, maxPoints)));
     const points = [];
-    for (let i = 0; i < raw.length; i += factor) {
-        const group = raw.slice(i, i + factor);
+    for (let from = begin; from <= end; from += factor) {
+        const to = Math.min(end, from + factor - 1);
+        const meanOf = (column) => {
+            let sum = 0;
+            for (let i = from; i <= to; i++) sum += rateAt(column, i);
+            return sum / (to - from + 1);
+        };
         const players = {};
-        for (const key of keys) players[key] = group.reduce((sum, point) => sum + point.players[key], 0) / group.length;
-        points.push({
-            t: group[0].t,
-            party: group.reduce((sum, point) => sum + point.party, 0) / group.length,
-            players,
-            boss: group.some((point) => point.boss),
-        });
+        for (let k = 0; k < keys.length; k++) players[keys[k]] = meanOf(playerDamage[k]);
+        let boss = false;
+        for (let i = from; i <= Math.min(to, last); i++) boss = boss || series.buckets[i].boss;
+        points.push({ t: from * series.bucketMs, party: meanOf(partyDamage), players, boss });
     }
 
     return { startAt: series.startAt, bucketMs: series.bucketMs * factor, points, keys, names: { ...series.names } };

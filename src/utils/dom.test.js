@@ -23,11 +23,24 @@ const {
     removeStyles,
     dismissTooltips,
     fixTooltipOverflow,
+    isTypingTarget,
 } = await import('./dom.js');
 
 beforeEach(() => {
     document.body.innerHTML = '';
     document.head.querySelectorAll('style').forEach((s) => s.remove());
+});
+
+describe('isTypingTarget', () => {
+    test('text boxes, number boxes and selects are typed in; a ticked checkbox is not', () => {
+        const input = (type) => Object.assign(document.createElement('input'), { type });
+        for (const type of ['text', 'number', 'search', 'date']) expect(isTypingTarget(input(type))).toBe(true);
+        expect(isTypingTarget(document.createElement('select'))).toBe(true);
+        expect(isTypingTarget(document.createElement('textarea'))).toBe(true);
+        for (const type of ['checkbox', 'radio', 'range', 'button', 'file']) {
+            expect(isTypingTarget(input(type))).toBe(false);
+        }
+    });
 });
 
 describe('createColoredText', () => {

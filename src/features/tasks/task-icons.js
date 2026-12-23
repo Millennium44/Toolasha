@@ -58,6 +58,10 @@ class TaskIcons {
 
         // Track if we've shown the sprite warning
         this.spriteWarningShown = false;
+
+        // Whether the manifest has answered, and whether loading the monster sprite failed since start
+        this.manifestLoaded = false;
+        this.monsterSpriteFailed = false;
     }
 
     /**
@@ -154,7 +158,12 @@ class TaskIcons {
         });
         this.observers.push(unregisterTask);
 
-        // Fetch all sprite URLs from manifest, then inject monster sprite and re-process
+        // A failed monster sprite load gets one more try each time the module starts
+        this.manifestLoaded = false;
+        this.monsterSpriteFailed = false;
+
+        // Fetch all sprite URLs from manifest and re-process. The monster sprite itself waits for a
+        // monster task: see loadMonsterSprite
         this.loadManifest();
 
         // Watch for task rerolls via WebSocket
@@ -193,11 +202,11 @@ class TaskIcons {
         this.manifestPending = true;
         assetManifest.fetchManifest().then((urls) => {
             this.manifestPending = false;
+            this.manifestLoaded = true;
             if (Object.keys(urls).length === 0) return;
             this.manifestUrls = urls;
-            if (!this.cachedSpriteUrls.monsters) {
-                this.fetchAndInjectMonsterSprite(urls.monsters ? [urls.monsters] : []);
-            }
+            // A sprite that failed without the manifest's address is worth another try with it
+            this.monsterSpriteFailed = false;
             // Re-process now that all sprite URLs are available
             this.clearAllProcessedMarkers();
             this.processAllTaskCards();
@@ -215,6 +224,10 @@ class TaskIcons {
 
         // Check if monster sprites are loaded
         const monsterSpriteUrl = this.cachedSpriteUrls.monsters;
+        // Not loaded and not yet tried is not a failure: the first monster card asks for them
+        if (!monsterSpriteUrl && !this.monsterSpriteFailed) {
+            return;
+        }
         if (monsterSpriteUrl) {
             // Sprites are loaded, remove warning if it exists
             this.removeSpriteWarning();
@@ -511,6 +524,8 @@ class TaskIcons {
             return;
         }
 
+        this.loadMonsterSprite();
+
         // Count dungeons if dungeon icons are enabled
         let dungeonCount = 0;
         if (config.getSetting('taskIconsDungeons')) {
@@ -678,6 +693,17 @@ class TaskIcons {
     }
 
     /**
+     * Load the monster sprite the first time a monster task is on screen. It is several thousand nodes
+     * once injected, which a board with no monster task never needs. Before the manifest answers there
+     * is nothing to ask for: its arrival re-processes every card, which comes back here.
+     */
+    loadMonsterSprite() {
+        if (!this.manifestLoaded || this.cachedSpriteUrls.monsters || this.monsterSpriteFailed) return;
+        const url = this.manifestUrls.monsters;
+        this.fetchAndInjectMonsterSprite(url ? [url] : []);
+    }
+
+    /**
      * Fetch combat_monsters_sprite and inject it into the page
      * @param {Array<string>} detectedHashes - Array of webpack hashes to try
      * @returns {Promise<string|null>} Sprite URL if successful
@@ -749,6 +775,8 @@ class TaskIcons {
                 }
             }
 
+            this.monsterSpriteFailed = true;
+            this.checkAndShowSpriteWarning();
             return null;
         } finally {
             this.spriteFetchInProgress.monsters = false;

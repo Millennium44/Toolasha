@@ -19,6 +19,17 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - Saving a trial plan no longer writes over one saved in another tab that you have not seen. That plan is shown first, and your text stays in the box.
 - A chat line from January 1 is no longer dated a year early when your clock is a little slow.
 
+### DPS tracker matches real fights
+
+- Damage from Spike Shell and Retribution is credited to the ability, also after a recast in mid-fight. It went to auto attack or bleed.
+- Health a monster pays for its own ability, such as a werewolf's Insanity, no longer counts as your damage. It was up to 11% of a fight's total.
+- An Echo hit counts for the ability that echoed, not as a bleed.
+- In a party, bleeds, parry counters and reflected hits go to the player who dealt them. A teammate who happened to be healed in the same moment could get the credit.
+
+### DPS divides by the time you fought
+
+DPS runs from the start of each battle to the last kill, so waiting for the next battle no longer lowers it and the first swing's windup is counted. In eight recorded solo fights that moved DPS between 2% down and 6% up. Damage taken per second uses the same clock.
+
 ### Boss countdown counts the boss fight properly
 
 The boss countdown timed boss fights like normal ones, so it ran short near the boss. Boss fights and a dungeon's final wave are now timed apart, a "+" shows until one has been timed, and a party change starts the pace over.
@@ -78,6 +89,40 @@ The boss countdown timed boss fights like normal ones, so it ran short near the 
 ### Upgrade searches skip repeated fights
 
 With Shared seed on, options that come out as the same fight (two items with the same stats, or the leveling run behind several steps of one combat skill) are simulated once and share the result. Whole searches ran 12 to 28% fewer simulated hours in tests, with identical results.
+
+### Lighter combat and skill pages
+
+- Portrait DPS meters redraw only when the numbers change, and the DPS graph draws long sessions about four times faster.
+- The action countdown, hidden gathering tabs, the Risk of Ruin panel, monster icons and the guild trial sampler do less work in the background.
+
+### DPS graph no longer opens with a spike
+
+A run that started while the game tab was in the background put up to a minute of damage into the graph's first two seconds, in the live graph and the saved one.
+
+### Escape and Ctrl+K
+
+- One press of Escape closes the popup in front and no longer also the panel behind it.
+- Both keys work again after you tick a checkbox in a panel.
+
+### Drop luck with a very valuable rare
+
+When one rare drop is worth far more than the rest of a run, the drop luck percentile no longer bunches around the middle.
+
+### Food use with a Gluttonous Pouch
+
+Food use counts the pouch's faster eating, so food eaten on every cooldown no longer looks like it lasts too long, and the shopping amount covers it.
+
+### Welcome-back summary and warnings
+
+- Hours you played after switching back to a character are no longer listed as time away, and a new trial week is no longer reported as "No longer signed up".
+- The market data warning survives a redraw of the header and goes away when you turn it off.
+- The Iron Bell tile no longer shows the last character's bells per week after a switch.
+- The copied task CSV has separate Done and Goal columns, so a spreadsheet no longer turns progress into a date.
+- Two errors taking turns no longer push everything else out of the error log.
+
+### Max HP and MP match the game in the simulators
+
+The simulators rounded max HP and MP down where the game rounds to the nearest point.
 
 ### Upgrade searches stop clear losers early
 

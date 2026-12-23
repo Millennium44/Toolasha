@@ -729,8 +729,11 @@ describe('the engine as the tracker wires it', () => {
             pMap: { 0: { cHP: 1000, atkCounter: 5, abilityHrid: SPIKE } },
             mMap: {},
         });
+        // It lands: the attack counter rises
+        at(400);
+        listeners.battle_updated({ battleId: 1, pMap: { 0: { cHP: 1000, atkCounter: 6, isAutoAtk: true } }, mMap: {} });
         at(5000);
-        thorns(950, 4900, 1);
+        thorns(950, 4900, 1, { atkCounter: 6 });
 
         const row = abilityRow(SPIKE);
         expect(row?.damage).toBe(100);

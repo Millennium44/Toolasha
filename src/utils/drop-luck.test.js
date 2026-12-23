@@ -299,3 +299,42 @@ describe('sessionLuck', () => {
         expect(cdf(1.01e9)).toBeCloseTo(1, 3);
     });
 });
+
+describe('a rare worth far more than the takings', () => {
+    const waves = 100;
+    const common = { minCount: 1, maxCount: 1, dropRate: 0.5, price: 1000 };
+
+    /** The percentile of a run of `k` common drops and no rare, exactly: half of its own tie counts as worse */
+    const exact = (k, rarePaid) =>
+        Math.pow(1 - rarePaid, waves) * ((binomialCDF(k, waves, 0.5) + (k ? binomialCDF(k - 1, waves, 0.5) : 0)) / 2);
+
+    test.each([
+        ['whole', { minCount: 1, maxCount: 1, dropRate: 0.001, price: 1e9 }, 0.001],
+        // A party share: 0.2 of a piece pays one piece a fifth of the time
+        ['fixed share', { minCount: 0.2, maxCount: 0.2, dropRate: 0.01, price: 1e9 }, 0.002],
+        // Uniform on 0.5 to 1.5: an eighth of it rounds to nothing
+        ['ranged share', { minCount: 0.5, maxCount: 1.5, dropRate: 0.002, price: 1e9 }, 0.002 * 0.875],
+        ['range below one', { minCount: 0.2, maxCount: 0.6, dropRate: 0.01, price: 1e9 }, 0.004],
+    ])('does not blur the ordinary runs together (%s)', (_name, rare, rarePaid) => {
+        for (const byBoss of [false, true]) {
+            const drops = [common, rare];
+            const session = byBoss
+                ? { spawnInfo: soloZone, monsterDrops: {}, bossDrops: { b: drops }, normalCount: 0, bossCount: waves }
+                : { spawnInfo: soloZone, monsterDrops: { '/monsters/m': drops }, normalCount: waves };
+            for (const k of [38, 45, 50, 55, 62]) {
+                expect(Math.abs(sessionLuck(session, k * 1000).percentile - exact(k, rarePaid))).toBeLessThan(0.01);
+            }
+            // A run that did land the rare is ahead of every run that did not
+            expect(sessionLuck(session, 1e9 + 50000).percentile).toBeGreaterThan(Math.pow(1 - rarePaid, waves) - 0.01);
+        }
+    });
+
+    test('a run that earned nothing ties with the others that did', () => {
+        const session = {
+            spawnInfo: soloZone,
+            monsterDrops: { '/monsters/m': [{ minCount: 1, maxCount: 1, dropRate: 0.01, price: 1e9 }] },
+            normalCount: 10,
+        };
+        expect(sessionLuck(session, 0).percentile).toBeCloseTo(Math.pow(0.99, 10) / 2, 6);
+    });
+});

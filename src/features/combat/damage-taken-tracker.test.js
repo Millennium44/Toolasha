@@ -319,20 +319,20 @@ describe('what each slot is doing to the party this fight', () => {
         tick({ 0: { hp: 500, dmg: 0 } }, { 0: { hp: 2000 } });
         vi.setSystemTime(Date.now() + 5000);
         tick({ 0: { hp: 450, dmg: 1 } }, { 0: { hp: 2000 } });
-        // Ten seconds of throttled tab, then one more hit lands in the same fight
-        vi.setSystemTime(Date.now() + 10_000);
+        // A minute with nothing heard, then one more hit lands in the same fight
+        vi.setSystemTime(Date.now() + 60_000);
         tick({ 0: { hp: 400, dmg: 2 } }, { 0: { hp: 2000 } });
         vi.setSystemTime(Date.now() + 1000);
         tick({ 0: { hp: 350, dmg: 3 } }, { 0: { hp: 2000 } });
 
         const fight = tracker.battleTakenBreakdown();
-        // All three hits are real damage; only the last frame (1 s, 50 damage) is timed
+        // All three hits are real damage; the one after the minute is not timed: 100 damage over 6 s
         expect(fight.enemies['0'].damage).toBe(150);
-        expect(fight.enemies['0'].dps).toBeCloseTo(50);
+        expect(fight.enemies['0'].dps).toBeCloseTo(100 / 6);
         const you = tracker.takenBreakdown().players[0];
         expect(you.damage).toBe(150);
         expect(you.hits).toBe(3);
-        expect(tracker.takenBreakdown().seconds).toBeCloseTo(1);
+        expect(tracker.takenBreakdown().seconds).toBeCloseTo(6);
     });
 
     test('a stalled frame that kills the player still counts its damage', () => {

@@ -610,6 +610,7 @@ class NetworthHistoryChart {
         // ESC to close
         this.escHandler = (e) => {
             if (e.key === 'Escape') {
+                e.preventDefault(); // spent: a panel behind this stays open
                 this.closeModal();
             }
         };

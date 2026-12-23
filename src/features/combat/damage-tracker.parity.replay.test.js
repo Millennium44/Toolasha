@@ -10,6 +10,7 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import dungeon from '../../utils/__fixtures__/combat-dungeon.json';
+import echo from '../../utils/__fixtures__/combat-echo.json';
 import five from '../../utils/__fixtures__/combat-five.json';
 import party from '../../utils/__fixtures__/combat-party.json';
 import refresh from '../../utils/__fixtures__/combat-refresh.json';
@@ -32,6 +33,7 @@ vi.mock('../combat-stats/combat-stats-data-collector.js', () => ({
 }));
 
 const tracker = await import('./damage-tracker.js');
+const taken = await import('./damage-taken-tracker.js');
 
 const START = Date.parse('2026-09-12T00:00:00Z');
 
@@ -41,8 +43,10 @@ const START = Date.parse('2026-09-12T00:00:00Z');
  * @returns {Object} `damageBreakdown()` at the end
  */
 function replay(recording) {
-    for (const tick of recording.ticks) {
-        vi.setSystemTime(START + (tick.at || 0));
+    for (const [index, tick] of recording.ticks.entries()) {
+        // A trimmed recording states no time for its `new_battle`: it opens on the tick after it
+        const at = tick.at ?? recording.ticks.slice(index).find((later) => later.at !== undefined)?.at;
+        vi.setSystemTime(START + (at || 0));
         if (tick.type === 'new_battle') listeners.new_battle(tick.payload);
         else if (tick.type === 'battle_updated') listeners.battle_updated(tick.payload);
     }
@@ -99,6 +103,110 @@ describe('the team total against the table', () => {
         expect(Math.round(breakdown.team.unattributed)).toBe(unattributed);
         expect(Math.round(breakdown.team.filtered)).toBe(filtered);
         expect(Math.round(rows + breakdown.team.unattributed + breakdown.team.filtered)).toBe(lost);
+    });
+});
+
+/**
+ * The five-player run with each player's stats on its `new_battle`s, as the live message
+ * carries them and the trimmed recording does not. Player Three is the one who parries:
+ * they are in five lone ticks answering an attack without being struck, and nobody else is.
+ */
+const fiveWithStats = {
+    ...five,
+    ticks: five.ticks.map((tick) =>
+        tick.type === 'new_battle'
+            ? {
+                  ...tick,
+                  payload: {
+                      ...tick.payload,
+                      players: tick.payload.players.map((player, index) => ({
+                          ...player,
+                          combatDetails: { combatStats: index === 2 ? { parry: 0.08 } : {} },
+                      })),
+                  },
+              }
+            : tick
+    ),
+};
+
+/** @returns {Object} One player's abilities, action → `{damage, hits}` */
+const abilitiesOf = (breakdown, index) =>
+    Object.fromEntries(breakdown.players.find((row) => row.index === index).abilities.map((row) => [row.action, row]));
+
+describe('the seconds the rates divide by', () => {
+    // Counted straight off the messages: each `new_battle` to that battle's last
+    // kill. Only combat-run and combat-echo say when a `new_battle` arrived; the
+    // others can show no windup. Two recordings start mid-battle, before any roster
+    // is known, and may keep a little of that battle's wait
+    test.each([
+        ['combat-run', run, 66.9, 0.2],
+        ['combat-party', party, 92.9, 1.5],
+        ['combat-five', five, 144.3, 0.1],
+        ['combat-dungeon', dungeon, 59.0, 0.1],
+        ['combat-refresh', refresh, 46.7, 0.2],
+    ])('%s: dealt and taken both measure the fighting', (_name, recording, seconds, slack) => {
+        taken.default.initialize();
+        const takenTick = listeners.battle_updated;
+        const takenBattle = listeners.new_battle;
+        tracker.default.initialize();
+        const { new_battle: dealtBattle, battle_updated: dealtTick } = listeners;
+        listeners.new_battle = (data) => {
+            dealtBattle(data);
+            takenBattle(data);
+        };
+        listeners.battle_updated = (data) => {
+            dealtTick(data);
+            takenTick(data);
+        };
+
+        const dealt = replay(recording).seconds;
+        expect(Math.abs(dealt - seconds)).toBeLessThanOrEqual(slack);
+        expect(taken.takenBreakdown().seconds).toBeCloseTo(dealt, 3);
+        taken.default.cleanup();
+    });
+});
+
+describe('a tank’s Retribution and Spike Shell', () => {
+    // It answers an attack that missed the tank as well, and on those ticks the
+    // tank's health does not move: 38 of the run’s 89 reflects, 3,992 damage. The tank
+    // casts Spike Shell 0.3 s before every Retribution, so both are up together
+    test.each([
+        ['no stats stated', five],
+        ['stats stated', fiveWithStats],
+    ])('is never filed as an auto attack or a bleed, %s', (_name, recording) => {
+        const rows = abilitiesOf(replay(recording), '0');
+
+        const [retribution, thorns] = ['retribution', 'spike_shell'].map((name) => rows[`/abilities/${name}`].damage);
+        expect(Math.round(retribution + thorns)).toBeGreaterThan(9000);
+        expect(retribution).toBeGreaterThan(thorns);
+        expect(rows.auto.hits).toBeLessThan(31);
+        expect(rows.dot).toBeUndefined();
+    });
+});
+
+describe('a parry made for somebody else', () => {
+    // Four ticks carry the tank and Player Three, neither struck nor swinging, as a
+    // monster's attack is answered: 282 damage and two misses. The last swinger
+    // each time was another player, who was not in the tick at all
+    test('goes to the player who can parry', () => {
+        const rows = Object.fromEntries(replay(fiveWithStats).players.map((row) => [row.index, row.damage]));
+
+        expect(Math.round(rows[1])).toBe(5451);
+        expect(Math.round(rows[2])).toBe(11969 + 282);
+    });
+});
+
+describe('an Echo talisman', () => {
+    // Four of the casts here ring their target twice on one swing. The capture kept no
+    // ability names, so every cast is one unnamed ability
+    test('is a second hit of the cast, not a bleed', () => {
+        const breakdown = replay(echo);
+        const rows = abilitiesOf(breakdown, '0');
+
+        expect(rows.dot).toBeUndefined();
+        expect(Math.round(rows['/abilities/unrecorded'].damage)).toBe(29286);
+        expect(rows['/abilities/unrecorded'].hits).toBe(19);
+        expect(Math.round(breakdown.team.damage)).toBe(79460);
     });
 });
 

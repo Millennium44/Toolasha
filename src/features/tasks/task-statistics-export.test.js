@@ -55,20 +55,20 @@ describe('buildTaskStatisticsCsv', () => {
         const lines = buildTaskStatisticsCsv(rewards).split('\n');
 
         expect(lines).toHaveLength(4);
-        expect(lines[0]).toBe('Task,Type,Coins,Tokens,Action Profit,Completion (s),Progress');
-        expect(lines[1]).toBe('Foraging - Egg,Action,1000,2,5000,3600,50/100');
-        expect(lines[3]).toBe('Total,,5000,6,12345,7200,');
+        expect(lines[0]).toBe('Task,Type,Coins,Tokens,Action Profit,Completion (s),Done,Goal');
+        expect(lines[1]).toBe('Foraging - Egg,Action,1000,2,5000,3600,50,100');
+        expect(lines[3]).toBe('Total,,5000,6,12345,7200,,');
     });
 
     test('a combat task carries no action profit or completion time', () => {
         const lines = buildTaskStatisticsCsv(rewards).split('\n');
-        expect(lines[2]).toBe('Cow,Combat,4000,4,,,0/10');
+        expect(lines[2]).toBe('Cow,Combat,4000,4,,,0,10');
     });
 
     test('no tasks is still a header and a total row', () => {
         const lines = buildTaskStatisticsCsv({ taskDetails: [] }).split('\n');
         expect(lines).toHaveLength(2);
-        expect(lines[1]).toBe('Total,,,,,,');
+        expect(lines[1]).toBe('Total,,,,,,,');
     });
 
     test('a task name with a comma is quoted, not split across columns', () => {
@@ -87,6 +87,6 @@ describe('buildTaskStatisticsCsv', () => {
             ],
         };
         const lines = buildTaskStatisticsCsv(withComma).split('\n');
-        expect(lines[1]).toBe('"Foraging - Egg, Deluxe",Action,0,0,0,0,0/1');
+        expect(lines[1]).toBe('"Foraging - Egg, Deluxe",Action,0,0,0,0,0,1');
     });
 });

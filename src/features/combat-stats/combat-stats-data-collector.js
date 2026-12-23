@@ -424,16 +424,20 @@ class CombatStatsDataCollector {
 
     /**
      * Get game-theoretical maximum consumption rate per day for an item
-     * Based on cooldown floors: drinks 300s / 1.2 max concentration, food 60s flat
+     * Based on cooldown floors: drinks 300s / 1.2 max concentration, food 60s / (1 + food haste)
      * @param {string} itemHrid - Item HRID
+     * @param {Object|null} [combatStats] - The eater's combat stats, which leave out a food haste of zero;
+     *   without them food is taken at the most haste a pouch gives
      * @returns {number} Max consumptions per day
      */
-    getMaxRatePerDay(itemHrid) {
+    getMaxRatePerDay(itemHrid, combatStats = null) {
         const name = itemHrid.toLowerCase();
         if (name.includes('coffee') || name.includes('drink')) {
             return 345.6; // 300s / (1 + 0.20 max drink concentration) = 250s cooldown
         }
-        return 1440; // 60s food cooldown
+        // The Gluttonous Pouch speeds food up as the Guzzling Pouch does drinks: 10%, 20% at +20
+        const foodHaste = combatStats ? Math.max(0, Number(combatStats.foodHaste) || 0) : 0.2;
+        return 1440 * (1 + foodHaste);
     }
 
     /**
@@ -1388,8 +1392,11 @@ class CombatStatsDataCollector {
 
                             // Cap at game-theoretical maximum (cooldown-based):
                             // Drinks: 300s base / 1.2 max concentration (+20 guzzling pouch) = 345.6/day
-                            // Food: 60s base cooldown = 1440/day (drink concentration doesn't affect food)
-                            const maxRatePerDay = this.getMaxRatePerDay(consumable.itemHrid);
+                            // Food: 60s base cooldown = 1440/day, more with this player's own food haste
+                            const maxRatePerDay = this.getMaxRatePerDay(
+                                consumable.itemHrid,
+                                player.combatDetails?.combatStats
+                            );
                             const consumptionRate = Math.min(rawRate, maxRatePerDay / 86400);
 
                             // Per-day rate (MCS uses Math.ceil)

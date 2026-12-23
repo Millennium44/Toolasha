@@ -30,6 +30,11 @@
  *   peels the menu and the panel underneath it in the same gesture, which
  *   reads as "Escape closed both" even though it took two keydowns to do it.
  *
+ * The listener sits on `window`, not `document`. Popups of ours that close on
+ * Escape listen on `document` and mark the event (`preventDefault`); a panel
+ * opened before the popup would otherwise hear the key first, close, and leave
+ * the popup to close with it.
+ *
  * The listener exists only while at least one panel is registered, so a page
  * with every panel shut carries no keydown listener for this at all.
  */
@@ -73,8 +78,8 @@ function syncListener() {
     const wanted = stack.length > 0;
     if (wanted === listening) return;
     listening = wanted;
-    if (wanted) document.addEventListener('keydown', onKeydown);
-    else document.removeEventListener('keydown', onKeydown);
+    if (wanted) window.addEventListener('keydown', onKeydown);
+    else window.removeEventListener('keydown', onKeydown);
 }
 
 /**

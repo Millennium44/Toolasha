@@ -461,10 +461,17 @@ describe('a reflect on your own bar', () => {
             pMap: { 1: { cHP: 1000, cMP: 500, mMP: 1000, atkCounter: 1, abilityHrid: SPIKE } },
             mMap: {},
         });
+        // It lands: the attack counter rises
+        vi.setSystemTime(start + 800);
+        emit('battle_updated', {
+            battleId: 'b1',
+            pMap: { 1: { cHP: 1000, cMP: 480, mMP: 1000, atkCounter: 2, isAutoAtk: true } },
+            mMap: {},
+        });
         vi.setSystemTime(start + 4000);
         emit('battle_updated', {
             battleId: 'b1',
-            pMap: { 1: { cHP: 940, cMP: 500, mMP: 1000, atkCounter: 1 }, 2: { cHP: 1000 } },
+            pMap: { 1: { cHP: 940, cMP: 500, mMP: 1000, atkCounter: 2 }, 2: { cHP: 1000 } },
             mMap: { 0: { cHP: 4880, dmgCounter: 1, mHP: 5000, atkCounter: 1 } },
         });
 

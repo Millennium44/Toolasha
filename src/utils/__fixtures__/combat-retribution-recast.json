@@ -1,0 +1,2559 @@
+{
+    "format": "toolasha-combat-recording",
+    "version": 1,
+    "note": "Test server, solo, 2026-12-23. Every tick is whole and at its arrival time (ms since epoch). new_battle is cut to the fields the meters read, buff map to its reflect entries, names removed. abilityDetailMap is the game data for the abilities under test. Two battles: Retribution is up at the start of the first; the second opens with it half cast and in no buff map, and its new_battle arrived seven seconds late.",
+    "abilityDetailMap": {
+        "/abilities/insanity": {
+            "hrid": "/abilities/insanity",
+            "abilityEffects": [
+                {
+                    "targetType": "self",
+                    "effectType": "/ability_effect_types/buff",
+                    "combatStyleHrid": "",
+                    "damageType": "",
+                    "baseDamageFlat": 0,
+                    "baseDamageFlatLevelBonus": 0,
+                    "baseDamageRatio": 0,
+                    "baseDamageRatioLevelBonus": 0,
+                    "bonusAccuracyRatio": 0,
+                    "bonusAccuracyRatioLevelBonus": 0,
+                    "damageOverTimeRatio": 0,
+                    "damageOverTimeDuration": 0,
+                    "armorDamageRatio": 0,
+                    "armorDamageRatioLevelBonus": 0,
+                    "overallResistanceDamageRatio": 0,
+                    "overallResistanceDamageRatioLevelBonus": 0,
+                    "hpDrainRatio": 0,
+                    "pierceChance": 0,
+                    "blindChance": 0,
+                    "blindDuration": 0,
+                    "silenceChance": 0,
+                    "silenceDuration": 0,
+                    "stunChance": 0,
+                    "stunDuration": 0,
+                    "spendHpRatio": 0,
+                    "buffs": [
+                        {
+                            "uniqueHrid": "/buff_uniques/insanity_damage",
+                            "typeHrid": "/buff_types/damage",
+                            "ratioBoost": 0.3,
+                            "ratioBoostLevelBonus": 0.0015,
+                            "flatBoost": 0,
+                            "flatBoostLevelBonus": 0,
+                            "startTime": "0001-01-01T00:00:00Z",
+                            "duration": 12000000000
+                        },
+                        {
+                            "uniqueHrid": "/buff_uniques/insanity_attack_speed",
+                            "typeHrid": "/buff_types/attack_speed",
+                            "ratioBoost": 0.3,
+                            "ratioBoostLevelBonus": 0.0015,
+                            "flatBoost": 0,
+                            "flatBoostLevelBonus": 0,
+                            "startTime": "0001-01-01T00:00:00Z",
+                            "duration": 12000000000
+                        },
+                        {
+                            "uniqueHrid": "/buff_uniques/insanity_cast_speed",
+                            "typeHrid": "/buff_types/cast_speed",
+                            "ratioBoost": 0,
+                            "ratioBoostLevelBonus": 0,
+                            "flatBoost": 0.3,
+                            "flatBoostLevelBonus": 0.0015,
+                            "startTime": "0001-01-01T00:00:00Z",
+                            "duration": 12000000000
+                        }
+                    ]
+                },
+                {
+                    "targetType": "self",
+                    "effectType": "/ability_effect_types/spend_hp",
+                    "combatStyleHrid": "",
+                    "damageType": "",
+                    "baseDamageFlat": 0,
+                    "baseDamageFlatLevelBonus": 0,
+                    "baseDamageRatio": 0,
+                    "baseDamageRatioLevelBonus": 0,
+                    "bonusAccuracyRatio": 0,
+                    "bonusAccuracyRatioLevelBonus": 0,
+                    "damageOverTimeRatio": 0,
+                    "damageOverTimeDuration": 0,
+                    "armorDamageRatio": 0,
+                    "armorDamageRatioLevelBonus": 0,
+                    "overallResistanceDamageRatio": 0,
+                    "overallResistanceDamageRatioLevelBonus": 0,
+                    "hpDrainRatio": 0,
+                    "pierceChance": 0,
+                    "blindChance": 0,
+                    "blindDuration": 0,
+                    "silenceChance": 0,
+                    "silenceDuration": 0,
+                    "stunChance": 0,
+                    "stunDuration": 0,
+                    "spendHpRatio": 0.3,
+                    "buffs": null
+                }
+            ]
+        },
+        "/abilities/retribution": {
+            "hrid": "/abilities/retribution",
+            "abilityEffects": [
+                {
+                    "targetType": "self",
+                    "effectType": "/ability_effect_types/buff",
+                    "combatStyleHrid": "",
+                    "damageType": "",
+                    "baseDamageFlat": 0,
+                    "baseDamageFlatLevelBonus": 0,
+                    "baseDamageRatio": 0,
+                    "baseDamageRatioLevelBonus": 0,
+                    "bonusAccuracyRatio": 0,
+                    "bonusAccuracyRatioLevelBonus": 0,
+                    "damageOverTimeRatio": 0,
+                    "damageOverTimeDuration": 0,
+                    "armorDamageRatio": 0,
+                    "armorDamageRatioLevelBonus": 0,
+                    "overallResistanceDamageRatio": 0,
+                    "overallResistanceDamageRatioLevelBonus": 0,
+                    "hpDrainRatio": 0,
+                    "pierceChance": 0,
+                    "blindChance": 0,
+                    "blindDuration": 0,
+                    "silenceChance": 0,
+                    "silenceDuration": 0,
+                    "stunChance": 0,
+                    "stunDuration": 0,
+                    "spendHpRatio": 0,
+                    "buffs": [
+                        {
+                            "uniqueHrid": "/buff_uniques/retribution",
+                            "typeHrid": "/buff_types/retaliation",
+                            "ratioBoost": 0,
+                            "ratioBoostLevelBonus": 0,
+                            "flatBoost": 0.25,
+                            "flatBoostLevelBonus": 0.0025,
+                            "startTime": "0001-01-01T00:00:00Z",
+                            "duration": 30000000000
+                        }
+                    ]
+                }
+            ]
+        }
+    },
+    "ticks": [
+        {
+            "at": 1798037497853,
+            "type": "new_battle",
+            "payload": {
+                "battleId": 4,
+                "players": [
+                    {
+                        "hrid": "",
+                        "difficultyTier": 0,
+                        "spawnTime": "0001-01-01T00:00:00Z",
+                        "currentHitpoints": 2088,
+                        "maxHitpoints": 2873,
+                        "currentManapoints": 2398,
+                        "maxManapoints": 2398,
+                        "attackAttemptCounter": 49,
+                        "damageSplatCounter": 61,
+                        "criticalDamageSplatCounter": 0,
+                        "isPreparingAutoAttack": true,
+                        "preparingAbilityHrid": "",
+                        "name": "Player 1",
+                        "combatDetails": {
+                            "maxHitpoints": 2873,
+                            "combatStats": {
+                                "combatStyleHrids": ["/combat_styles/stab"],
+                                "damageType": "/damage_types/physical",
+                                "attackInterval": 2010916403,
+                                "autoAttackDamage": 0.6911999999999999,
+                                "abilityDamage": 0.020999999999999998,
+                                "castSpeed": 0.18,
+                                "criticalRate": 0.3264,
+                                "stabAccuracy": 6.576,
+                                "slashAccuracy": 2.04,
+                                "smashAccuracy": 2.04,
+                                "rangedAccuracy": 0.24000000000000002,
+                                "magicAccuracy": -0.6679999999999999,
+                                "stabDamage": 5.354400000000002,
+                                "slashDamage": 3.1944,
+                                "smashDamage": 3.3456,
+                                "rangedDamage": 0.24000000000000002,
+                                "magicDamage": 0.24000000000000002,
+                                "defensiveDamage": 0.8735999999999999,
+                                "taskDamage": 0.9,
+                                "physicalAmplify": 0.49618464000000007,
+                                "armorPenetration": 0.432,
+                                "retaliation": 0.7475,
+                                "maxHitpoints": 932,
+                                "maxHitpointsRatio": 0.10000000000000009,
+                                "maxManapoints": 500,
+                                "maxManapointsRatio": 0.10000000000000009,
+                                "stabEvasion": 3.3695999999999997,
+                                "slashEvasion": 3.3695999999999997,
+                                "smashEvasion": 3.3695999999999997,
+                                "rangedEvasion": 3.3695999999999997,
+                                "magicEvasion": 0.216,
+                                "armor": 307.20000000000005,
+                                "waterResistance": 171.36,
+                                "natureResistance": 123.84,
+                                "fireResistance": 171.36,
+                                "tenacity": 118.8,
+                                "hpRegenPer10": 0.04725999999999999,
+                                "mpRegenPer10": 0.0364,
+                                "drinkConcentration": 0.2,
+                                "combatDropQuantity": 0.29500000000000004,
+                                "combatRareFind": 1.2670000000000003,
+                                "primaryTraining": "/skills/attack",
+                                "focusTraining": "/skills/melee",
+                                "combatExperience": 0.8320000000000001,
+                                "meleeExperience": 0.48000000000000004,
+                                "foodSlots": 2,
+                                "drinkSlots": 2,
+                                "talismanSlots": 3,
+                                "talismanPower": 0.4,
+                                "fury": 0.032,
+                                "overkill": 0.42
+                            }
+                        },
+                        "combatAbilities": [
+                            { "abilityHrid": "/abilities/fierce_aura", "level": 200 },
+                            { "abilityHrid": "/abilities/retribution", "level": 200 }
+                        ],
+                        "combatBuffMap": {
+                            "/buff_uniques/retribution": {
+                                "uniqueHrid": "/buff_uniques/retribution",
+                                "typeHrid": "/buff_types/retaliation",
+                                "ratioBoost": 0,
+                                "ratioBoostLevelBonus": 0,
+                                "flatBoost": 0.7475,
+                                "flatBoostLevelBonus": 0.0025,
+                                "startTime": "2026-12-23T14:51:25.81070955Z",
+                                "duration": 30000000000
+                            }
+                        }
+                    }
+                ],
+                "monsters": [
+                    {
+                        "hrid": "/monsters/zombie",
+                        "difficultyTier": 4,
+                        "spawnTime": "2026-12-23T14:51:37.818940642Z",
+                        "currentHitpoints": 7600,
+                        "maxHitpoints": 7600,
+                        "currentManapoints": 5100,
+                        "maxManapoints": 5100,
+                        "attackAttemptCounter": 1,
+                        "damageSplatCounter": 0,
+                        "criticalDamageSplatCounter": 0,
+                        "isPreparingAutoAttack": true,
+                        "preparingAbilityHrid": "",
+                        "name": "Zombie",
+                        "combatDetails": {
+                            "maxHitpoints": 7600,
+                            "combatStats": {
+                                "combatStyleHrids": ["/combat_styles/slash"],
+                                "damageType": "/damage_types/physical",
+                                "attackInterval": 3400000000,
+                                "fireResistance": -20
+                            }
+                        }
+                    },
+                    {
+                        "hrid": "/monsters/zombie",
+                        "difficultyTier": 4,
+                        "spawnTime": "2026-12-23T14:51:37.818949689Z",
+                        "currentHitpoints": 7600,
+                        "maxHitpoints": 7600,
+                        "currentManapoints": 5100,
+                        "maxManapoints": 5100,
+                        "attackAttemptCounter": 1,
+                        "damageSplatCounter": 0,
+                        "criticalDamageSplatCounter": 0,
+                        "isPreparingAutoAttack": true,
+                        "preparingAbilityHrid": "",
+                        "name": "Zombie",
+                        "combatDetails": {
+                            "maxHitpoints": 7600,
+                            "combatStats": {
+                                "combatStyleHrids": ["/combat_styles/slash"],
+                                "damageType": "/damage_types/physical",
+                                "attackInterval": 3400000000,
+                                "fireResistance": -20
+                            }
+                        }
+                    },
+                    {
+                        "hrid": "/monsters/werewolf",
+                        "difficultyTier": 4,
+                        "spawnTime": "2026-12-23T14:51:37.818967Z",
+                        "currentHitpoints": 9700,
+                        "maxHitpoints": 9700,
+                        "currentManapoints": 6500,
+                        "maxManapoints": 6500,
+                        "attackAttemptCounter": 1,
+                        "damageSplatCounter": 0,
+                        "criticalDamageSplatCounter": 0,
+                        "isPreparingAutoAttack": true,
+                        "preparingAbilityHrid": "",
+                        "name": "Werewolf",
+                        "combatDetails": {
+                            "maxHitpoints": 9700,
+                            "combatStats": {
+                                "combatStyleHrids": ["/combat_styles/slash"],
+                                "damageType": "/damage_types/physical",
+                                "attackInterval": 3100000000,
+                                "waterResistance": 30,
+                                "natureResistance": 30,
+                                "fireResistance": 10
+                            }
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "at": 1798037499346,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 2088,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 50,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 61,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 4475,
+                        "mHP": 7600,
+                        "cMP": 5100,
+                        "mMP": 5100,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 1,
+                        "isAutoAtk": true,
+                        "int": 2698412698,
+                        "dmgCounter": 1,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037500225,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1972,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 50,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 62,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 9700,
+                        "mHP": 9700,
+                        "cMP": 6500,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 2,
+                        "isAutoAtk": true,
+                        "int": 2366412213,
+                        "dmgCounter": 0,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037500548,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1972,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 50,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 63,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 7600,
+                        "mHP": 7600,
+                        "cMP": 5100,
+                        "mMP": 5100,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 2,
+                        "isAutoAtk": true,
+                        "int": 2698412698,
+                        "dmgCounter": 0,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037500555,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1972,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 50,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 64,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 3977,
+                        "mHP": 7600,
+                        "cMP": 5100,
+                        "mMP": 5100,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 2,
+                        "isAutoAtk": true,
+                        "int": 2698412698,
+                        "dmgCounter": 2,
+                        "critCounter": 2
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037500756,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 2107,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 50,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 64,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798037500848,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 2107,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 51,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 64,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 1112,
+                        "mHP": 7600,
+                        "cMP": 5100,
+                        "mMP": 5100,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 2,
+                        "isAutoAtk": true,
+                        "int": 2698412698,
+                        "dmgCounter": 3,
+                        "critCounter": 3
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037502345,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 2107,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 52,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 64,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 0,
+                        "mHP": 7600,
+                        "cMP": 5100,
+                        "mMP": 5100,
+                        "isActive": false,
+                        "leftCombat": false,
+                        "atkCounter": 2,
+                        "int": 2698412698,
+                        "dmgCounter": 4,
+                        "critCounter": 3
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037502590,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 2107,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 52,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 65,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 9369,
+                        "mHP": 9700,
+                        "cMP": 6500,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 3,
+                        "isAutoAtk": true,
+                        "int": 2366412213,
+                        "dmgCounter": 1,
+                        "critCounter": 1
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037503254,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 2107,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 52,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 66,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 6935,
+                        "mHP": 7600,
+                        "cMP": 5100,
+                        "mMP": 5100,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 3,
+                        "abilityHrid": "/abilities/natures_veil",
+                        "int": 1587301587,
+                        "dmgCounter": 1,
+                        "critCounter": 1
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037503853,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 2107,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 53,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 66,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 4558,
+                        "mHP": 7600,
+                        "cMP": 5100,
+                        "mMP": 5100,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 3,
+                        "abilityHrid": "/abilities/natures_veil",
+                        "int": 1587301587,
+                        "dmgCounter": 2,
+                        "critCounter": 1
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037504840,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1981,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 53,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 67,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 4229,
+                        "mHP": 7600,
+                        "cMP": 5025,
+                        "mMP": 5100,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 4,
+                        "isAutoAtk": true,
+                        "int": 2698412698,
+                        "dmgCounter": 3,
+                        "critCounter": 1
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037504950,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1981,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 53,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 68,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 9369,
+                        "mHP": 9700,
+                        "cMP": 6500,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 4,
+                        "isAutoAtk": true,
+                        "int": 2366412213,
+                        "dmgCounter": 1,
+                        "critCounter": 1
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037505336,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1981,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 54,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 68,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 3162,
+                        "mHP": 7600,
+                        "cMP": 5025,
+                        "mMP": 5100,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 4,
+                        "isAutoAtk": true,
+                        "int": 2698412698,
+                        "dmgCounter": 4,
+                        "critCounter": 1
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037506180,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1981,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 54,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 68,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798037506834,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1981,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 55,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 68,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 297,
+                        "mHP": 7600,
+                        "cMP": 5025,
+                        "mMP": 5100,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 4,
+                        "isAutoAtk": true,
+                        "int": 2698412698,
+                        "dmgCounter": 5,
+                        "critCounter": 5
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037507329,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1838,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 55,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 69,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 8662,
+                        "mHP": 9700,
+                        "cMP": 6500,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 5,
+                        "isAutoAtk": true,
+                        "int": 2366412213,
+                        "dmgCounter": 2,
+                        "critCounter": 1
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037507538,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1838,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 55,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 70,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 0,
+                        "mHP": 7600,
+                        "cMP": 5025,
+                        "mMP": 5100,
+                        "isActive": false,
+                        "leftCombat": false,
+                        "atkCounter": 5,
+                        "int": 2698412698,
+                        "dmgCounter": 6,
+                        "critCounter": 6
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037508330,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1838,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 56,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 70,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 7321,
+                        "mHP": 9700,
+                        "cMP": 6500,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 5,
+                        "isAutoAtk": true,
+                        "int": 2366412213,
+                        "dmgCounter": 3,
+                        "critCounter": 1
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037509695,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1838,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 56,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 71,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 7087,
+                        "mHP": 9700,
+                        "cMP": 6500,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 6,
+                        "abilityHrid": "/abilities/maim",
+                        "int": 229007633,
+                        "dmgCounter": 4,
+                        "critCounter": 1
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037509836,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1838,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 57,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 71,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 4678,
+                        "mHP": 9700,
+                        "cMP": 6500,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 6,
+                        "abilityHrid": "/abilities/maim",
+                        "int": 229007633,
+                        "dmgCounter": 5,
+                        "critCounter": 1
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037509922,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1735,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 57,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 72,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 4072,
+                        "mHP": 9700,
+                        "cMP": 6450,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 7,
+                        "isAutoAtk": true,
+                        "int": 2366412213,
+                        "dmgCounter": 6,
+                        "critCounter": 6
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037510757,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1870,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 57,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 72,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798037511181,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1928,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 57,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 72,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798037511332,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1928,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 58,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 72,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 4072,
+                        "mHP": 9700,
+                        "cMP": 6450,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 7,
+                        "isAutoAtk": true,
+                        "int": 2366412213,
+                        "dmgCounter": 7,
+                        "critCounter": 6
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037512315,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1928,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 58,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 73,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 3475,
+                        "mHP": 9700,
+                        "cMP": 6450,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 8,
+                        "isAutoAtk": true,
+                        "int": 2366412213,
+                        "dmgCounter": 8,
+                        "critCounter": 6
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037513221,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1928,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 59,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 73,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 3040,
+                        "mHP": 9700,
+                        "cMP": 6450,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 8,
+                        "isAutoAtk": true,
+                        "int": 2366412213,
+                        "dmgCounter": 9,
+                        "critCounter": 6
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037513445,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1894,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 59,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 74,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 3040,
+                        "mHP": 9700,
+                        "cMP": 6450,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 8,
+                        "isAutoAtk": true,
+                        "int": 2366412213,
+                        "dmgCounter": 9,
+                        "critCounter": 6
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037516381,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1894,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 60,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 74,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 674,
+                        "mHP": 9700,
+                        "cMP": 6450,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 8,
+                        "isAutoAtk": true,
+                        "int": 2366412213,
+                        "dmgCounter": 10,
+                        "critCounter": 6
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037519728,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1894,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 60,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 75,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 368,
+                        "mHP": 9700,
+                        "cMP": 6450,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 9,
+                        "isAutoAtk": true,
+                        "int": 2366412213,
+                        "dmgCounter": 11,
+                        "critCounter": 11
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037520895,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1894,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 61,
+                        "int": 1496059495,
+                        "dmgCounter": 75,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 0,
+                        "mHP": 9700,
+                        "cMP": 6450,
+                        "mMP": 6500,
+                        "isActive": false,
+                        "leftCombat": false,
+                        "atkCounter": 9,
+                        "int": 2366412213,
+                        "dmgCounter": 12,
+                        "critCounter": 11
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037524439,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1894,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 61,
+                        "int": 1496059495,
+                        "dmgCounter": 75,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798037524455,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1894,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 61,
+                        "int": 1496059495,
+                        "dmgCounter": 75,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798037524534,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1860,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 61,
+                        "int": 1496059495,
+                        "dmgCounter": 76,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "2": {
+                        "cHP": 0,
+                        "mHP": 9700,
+                        "cMP": 6450,
+                        "mMP": 6500,
+                        "isActive": false,
+                        "leftCombat": false,
+                        "atkCounter": 9,
+                        "int": 2366412213,
+                        "dmgCounter": 12,
+                        "critCounter": 11
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037524696,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 4,
+                "pMap": {
+                    "0": {
+                        "cHP": 1918,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 61,
+                        "int": 1496059495,
+                        "dmgCounter": 76,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798037525984,
+            "type": "new_battle",
+            "payload": {
+                "battleId": 5,
+                "players": [
+                    {
+                        "hrid": "",
+                        "difficultyTier": 0,
+                        "spawnTime": "0001-01-01T00:00:00Z",
+                        "currentHitpoints": 1918,
+                        "maxHitpoints": 2873,
+                        "currentManapoints": 2398,
+                        "maxManapoints": 2398,
+                        "attackAttemptCounter": 62,
+                        "damageSplatCounter": 76,
+                        "criticalDamageSplatCounter": 0,
+                        "isPreparingAutoAttack": false,
+                        "preparingAbilityHrid": "/abilities/retribution",
+                        "name": "Player 1",
+                        "combatDetails": {
+                            "maxHitpoints": 2873,
+                            "combatStats": {
+                                "combatStyleHrids": ["/combat_styles/stab"],
+                                "damageType": "/damage_types/physical",
+                                "attackInterval": 2010916403,
+                                "autoAttackDamage": 0.6911999999999999,
+                                "abilityDamage": 0.020999999999999998,
+                                "castSpeed": 0.18,
+                                "criticalRate": 0.3264,
+                                "stabAccuracy": 6.576,
+                                "slashAccuracy": 2.04,
+                                "smashAccuracy": 2.04,
+                                "rangedAccuracy": 0.24000000000000002,
+                                "magicAccuracy": -0.6679999999999999,
+                                "stabDamage": 5.354400000000002,
+                                "slashDamage": 3.1944,
+                                "smashDamage": 3.3456,
+                                "rangedDamage": 0.24000000000000002,
+                                "magicDamage": 0.24000000000000002,
+                                "defensiveDamage": 0.8735999999999999,
+                                "taskDamage": 0.9,
+                                "physicalAmplify": 0.49618464000000007,
+                                "armorPenetration": 0.432,
+                                "maxHitpoints": 932,
+                                "maxHitpointsRatio": 0.10000000000000009,
+                                "maxManapoints": 500,
+                                "maxManapointsRatio": 0.10000000000000009,
+                                "stabEvasion": 3.3695999999999997,
+                                "slashEvasion": 3.3695999999999997,
+                                "smashEvasion": 3.3695999999999997,
+                                "rangedEvasion": 3.3695999999999997,
+                                "magicEvasion": 0.216,
+                                "armor": 307.20000000000005,
+                                "waterResistance": 171.36,
+                                "natureResistance": 123.84,
+                                "fireResistance": 171.36,
+                                "damageTaken": 0.0872,
+                                "tenacity": 118.8,
+                                "hpRegenPer10": 0.04725999999999999,
+                                "mpRegenPer10": 0.0364,
+                                "drinkConcentration": 0.2,
+                                "combatDropQuantity": 0.29500000000000004,
+                                "combatRareFind": 1.2670000000000003,
+                                "primaryTraining": "/skills/attack",
+                                "focusTraining": "/skills/melee",
+                                "combatExperience": 0.8320000000000001,
+                                "meleeExperience": 0.48000000000000004,
+                                "foodSlots": 2,
+                                "drinkSlots": 2,
+                                "talismanSlots": 3,
+                                "talismanPower": 0.4,
+                                "fury": 0.032,
+                                "overkill": 0.42
+                            }
+                        },
+                        "combatAbilities": [
+                            { "abilityHrid": "/abilities/fierce_aura", "level": 200 },
+                            { "abilityHrid": "/abilities/retribution", "level": 200 }
+                        ],
+                        "combatBuffMap": {}
+                    }
+                ],
+                "monsters": [
+                    {
+                        "hrid": "/monsters/werewolf",
+                        "difficultyTier": 4,
+                        "spawnTime": "2026-12-23T14:51:58.804345819Z",
+                        "currentHitpoints": 9700,
+                        "maxHitpoints": 9700,
+                        "currentManapoints": 6500,
+                        "maxManapoints": 6500,
+                        "attackAttemptCounter": 1,
+                        "damageSplatCounter": 0,
+                        "criticalDamageSplatCounter": 0,
+                        "isPreparingAutoAttack": true,
+                        "preparingAbilityHrid": "",
+                        "name": "Werewolf",
+                        "combatDetails": {
+                            "maxHitpoints": 9700,
+                            "combatStats": {
+                                "combatStyleHrids": ["/combat_styles/slash"],
+                                "damageType": "/damage_types/physical",
+                                "attackInterval": 3100000000,
+                                "waterResistance": 30,
+                                "natureResistance": 30,
+                                "fireResistance": 10
+                            }
+                        }
+                    },
+                    {
+                        "hrid": "/monsters/vampire",
+                        "difficultyTier": 4,
+                        "spawnTime": "2026-12-23T14:51:58.804358873Z",
+                        "currentHitpoints": 8800,
+                        "maxHitpoints": 8800,
+                        "currentManapoints": 5900,
+                        "maxManapoints": 5900,
+                        "attackAttemptCounter": 1,
+                        "damageSplatCounter": 0,
+                        "criticalDamageSplatCounter": 0,
+                        "isPreparingAutoAttack": true,
+                        "preparingAbilityHrid": "",
+                        "name": "Vampire",
+                        "combatDetails": {
+                            "maxHitpoints": 8800,
+                            "combatStats": {
+                                "combatStyleHrids": ["/combat_styles/stab"],
+                                "damageType": "/damage_types/physical",
+                                "attackInterval": 3300000000,
+                                "waterResistance": 30,
+                                "natureResistance": 30,
+                                "fireResistance": 10,
+                                "lifeSteal": 0.02
+                            }
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "at": 1798037525990,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 1883,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 62,
+                        "abilityHrid": "/abilities/retribution",
+                        "int": 220507166,
+                        "dmgCounter": 77,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798037525995,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 1883,
+                        "mHP": 2873,
+                        "cMP": 2333,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 63,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 77,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798037526106,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 1883,
+                        "mHP": 2873,
+                        "cMP": 2333,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 64,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 77,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 9700,
+                        "mHP": 9700,
+                        "cMP": 6500,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 1,
+                        "isAutoAtk": true,
+                        "int": 2366412213,
+                        "dmgCounter": 1,
+                        "critCounter": 1
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037526128,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 2018,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 64,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 77,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798037526302,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 2077,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 64,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 77,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798037526508,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 2077,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 64,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 78,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 9264,
+                        "mHP": 9700,
+                        "cMP": 6500,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 2,
+                        "isAutoAtk": true,
+                        "int": 2366412213,
+                        "dmgCounter": 2,
+                        "critCounter": 1
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037526511,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 2077,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 64,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 79,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 8569,
+                        "mHP": 8800,
+                        "cMP": 5900,
+                        "mMP": 5900,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 2,
+                        "isAutoAtk": true,
+                        "int": 2481203007,
+                        "dmgCounter": 1,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037526513,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 2077,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 64,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 79,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798037526523,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 2077,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 65,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 79,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 6072,
+                        "mHP": 9700,
+                        "cMP": 6500,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 2,
+                        "isAutoAtk": true,
+                        "int": 2366412213,
+                        "dmgCounter": 3,
+                        "critCounter": 3
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037526593,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 2077,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 66,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 79,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 5169,
+                        "mHP": 9700,
+                        "cMP": 6500,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 2,
+                        "isAutoAtk": true,
+                        "int": 2366412213,
+                        "dmgCounter": 4,
+                        "critCounter": 3
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037526666,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 2077,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 66,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 80,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 4739,
+                        "mHP": 9700,
+                        "cMP": 6500,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 3,
+                        "isAutoAtk": true,
+                        "int": 2366412213,
+                        "dmgCounter": 5,
+                        "critCounter": 3
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037526688,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 1970,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 66,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 81,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 8023,
+                        "mHP": 8800,
+                        "cMP": 5900,
+                        "mMP": 5900,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 3,
+                        "isAutoAtk": true,
+                        "int": 2481203007,
+                        "dmgCounter": 2,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037527172,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 1970,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 67,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 81,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 1953,
+                        "mHP": 9700,
+                        "cMP": 6500,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 3,
+                        "isAutoAtk": true,
+                        "int": 2366412213,
+                        "dmgCounter": 6,
+                        "critCounter": 6
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037527174,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 1970,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 67,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 82,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 1953,
+                        "mHP": 9700,
+                        "cMP": 6500,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 4,
+                        "isAutoAtk": true,
+                        "int": 2366412213,
+                        "dmgCounter": 6,
+                        "critCounter": 6
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037527189,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 2028,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 67,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 82,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798037527192,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 2028,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 67,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 83,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 8023,
+                        "mHP": 8800,
+                        "cMP": 5900,
+                        "mMP": 5900,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 4,
+                        "isAutoAtk": true,
+                        "int": 2481203007,
+                        "dmgCounter": 2,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037527202,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 2028,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 68,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 83,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 1555,
+                        "mHP": 9700,
+                        "cMP": 6500,
+                        "mMP": 6500,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 4,
+                        "isAutoAtk": true,
+                        "int": 2366412213,
+                        "dmgCounter": 7,
+                        "critCounter": 6
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037529117,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 2028,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 69,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 83,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "0": {
+                        "cHP": 0,
+                        "mHP": 9700,
+                        "cMP": 6500,
+                        "mMP": 6500,
+                        "isActive": false,
+                        "leftCombat": false,
+                        "atkCounter": 4,
+                        "int": 2366412213,
+                        "dmgCounter": 8,
+                        "critCounter": 8
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037529143,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 1906,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 69,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 84,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 7629,
+                        "mHP": 8800,
+                        "cMP": 5900,
+                        "mMP": 5900,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 5,
+                        "abilityHrid": "/abilities/vampirism",
+                        "int": 225563909,
+                        "dmgCounter": 3,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037529148,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {},
+                "mMap": {
+                    "1": {
+                        "cHP": 7629,
+                        "mHP": 8800,
+                        "cMP": 5835,
+                        "mMP": 5900,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 6,
+                        "abilityHrid": "/abilities/puncture",
+                        "int": 225563909,
+                        "dmgCounter": 3,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037529276,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 1806,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 69,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 85,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 7629,
+                        "mHP": 8800,
+                        "cMP": 5785,
+                        "mMP": 5900,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 7,
+                        "isAutoAtk": true,
+                        "int": 2481203007,
+                        "dmgCounter": 3,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037529753,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 1806,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 70,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 85,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 6573,
+                        "mHP": 8800,
+                        "cMP": 5785,
+                        "mMP": 5900,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 7,
+                        "isAutoAtk": true,
+                        "int": 2481203007,
+                        "dmgCounter": 4,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037530781,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 1941,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 70,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 85,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798037531734,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 1941,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 71,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 85,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 5941,
+                        "mHP": 8800,
+                        "cMP": 5785,
+                        "mMP": 5900,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 7,
+                        "isAutoAtk": true,
+                        "int": 2481203007,
+                        "dmgCounter": 5,
+                        "critCounter": 0
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037532329,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 1999,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 71,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 85,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798037532337,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 1999,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 71,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 86,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 5310,
+                        "mHP": 8800,
+                        "cMP": 5785,
+                        "mMP": 5900,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 8,
+                        "isAutoAtk": true,
+                        "int": 2481203007,
+                        "dmgCounter": 6,
+                        "critCounter": 6
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037532566,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 1999,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 72,
+                        "isAutoAtk": true,
+                        "int": 1496059495,
+                        "dmgCounter": 86,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 2527,
+                        "mHP": 8800,
+                        "cMP": 5785,
+                        "mMP": 5900,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 8,
+                        "isAutoAtk": true,
+                        "int": 2481203007,
+                        "dmgCounter": 7,
+                        "critCounter": 7
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037534053,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 1999,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 73,
+                        "int": 1496059495,
+                        "dmgCounter": 86,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {
+                    "1": {
+                        "cHP": 0,
+                        "mHP": 8800,
+                        "cMP": 5785,
+                        "mMP": 5900,
+                        "isActive": false,
+                        "leftCombat": false,
+                        "atkCounter": 8,
+                        "int": 2481203007,
+                        "dmgCounter": 8,
+                        "critCounter": 8
+                    }
+                }
+            }
+        },
+        {
+            "at": 1798037535406,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 1999,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 73,
+                        "int": 1496059495,
+                        "dmgCounter": 86,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        },
+        {
+            "at": 1798037536332,
+            "type": "battle_updated",
+            "payload": {
+                "battleId": 5,
+                "pMap": {
+                    "0": {
+                        "cHP": 2058,
+                        "mHP": 2873,
+                        "cMP": 2398,
+                        "mMP": 2398,
+                        "isActive": true,
+                        "leftCombat": false,
+                        "atkCounter": 73,
+                        "int": 1496059495,
+                        "dmgCounter": 86,
+                        "critCounter": 0
+                    }
+                },
+                "mMap": {}
+            }
+        }
+    ]
+}

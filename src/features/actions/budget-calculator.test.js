@@ -483,6 +483,26 @@ describe('budget calculator breakdown modal Escape listener', () => {
         expect(keydownRemoves).toBe(1);
     });
 
+    test('turning the feature off with the modal open leaves the next Escape to whatever is behind it', () => {
+        openModal();
+        budgetCalculator.disable();
+
+        const escape = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+        document.dispatchEvent(escape);
+        expect(escape.defaultPrevented).toBe(false);
+    });
+
+    test('opening the modal over an open one leaves a single Escape listener', () => {
+        openModal();
+        openModal();
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+        expect(document.getElementById('mwi-budget-modal-overlay')).toBeNull();
+
+        const escape = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+        document.dispatchEvent(escape);
+        expect(escape.defaultPrevented).toBe(false);
+    });
+
     test('opening and closing the modal by mouse repeatedly never grows the document listener count', () => {
         for (let i = 0; i < 5; i++) {
             const modal = openModal();

@@ -69,6 +69,8 @@
  * Toolasha's own.
  */
 
+import { newSelfPaidState, selfPaidHealth } from './damage-attribution.js';
+
 /**
  * What an unattributed hit is called when its tick named no candidate at all —
  * a damage-over-time tick, most likely, rather than a monster the ladder
@@ -81,7 +83,7 @@ export const DAMAGE_OVER_TIME_LABEL = 'Damage over time';
  * @returns {Object}
  */
 export function newTakenState() {
-    return { playersHP: {}, playersDmg: {}, monsters: {} };
+    return { playersHP: {}, playersDmg: {}, monsters: {}, casting: newSelfPaidState() };
 }
 
 /**
@@ -114,6 +116,8 @@ export function seedTakenState(state, data) {
         // Nobody has landed a hit on a battle that has just begun
         state.playersDmg[index] = 0;
     }
+    // Nothing is spent by a statement; this only notes what each player opens with
+    if (state.casting) selfPaidHealth(state.casting, data?.players, () => undefined);
 
     for (const [index, monster] of Object.entries(data?.monsters || {})) {
         const details = monster?.combatDetails || {};
@@ -199,14 +203,21 @@ export function findAttackers(mMap, state) {
  * previous reading to diff against, and treating the first sight as a full-health
  * hit would invent one enormous blow at the start of every battle.
  *
+ * Health a player spends on their own ability (Insanity) is not damage taken: the
+ * cost and the one splat it is taken to ring come out first. That splat is measured
+ * on monsters only; no recording has a player casting one.
+ *
  * @param {Object} tick - A `battle_updated` payload
  * @param {Object} state - From `newTakenState`, mutated
+ * @param {Object} [abilityDetailMap] - Game data, for the abilities that cost health
  * @returns {Array<Object>} `{playerIndex, monsters, damage, isMiss, isRegen, isDeath, isRevive}`
  */
-export function attributeIncoming(tick, state) {
+export function attributeIncoming(tick, state, abilityDetailMap) {
     const events = [];
     const pMap = tick?.pMap || {};
     const attackers = findAttackers(tick?.mMap, state);
+    const casting = (state.casting ||= newSelfPaidState());
+    const paid = selfPaidHealth(casting, pMap, (index) => state.playersHP[index], abilityDetailMap);
 
     for (const [index, player] of Object.entries(pMap)) {
         if (!player) continue;
@@ -234,8 +245,9 @@ export function attributeIncoming(tick, state) {
             continue;
         }
 
-        const lost = beforeHealth - health;
-        if (counter > beforeCounter) {
+        const spent = paid[index] || 0;
+        const lost = beforeHealth - health - spent;
+        if (counter - (spent ? 1 : 0) > beforeCounter) {
             // The counter rising says the swing landed, whatever health did.
             // `lost === 0` is the one case a health diff cannot tell apart
             // from a miss — MCS's own rule, kept as-is. `lost < 0` is a

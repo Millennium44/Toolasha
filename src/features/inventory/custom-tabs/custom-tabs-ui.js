@@ -2896,7 +2896,9 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             if (!panel.contains(e.target) && !button.contains(e.target)) close();
         };
         const onKeydown = (e) => {
-            if (e.key === 'Escape') close();
+            if (e.key !== 'Escape') return;
+            e.preventDefault(); // spent: a panel behind this stays open
+            close();
         };
         const onResize = () => close();
         // A fixed panel does not follow its button: close when the page, or a box holding the button, scrolls

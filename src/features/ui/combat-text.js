@@ -27,6 +27,7 @@
  */
 
 import config from '../../core/config.js';
+import dataManager from '../../core/data-manager.js';
 import webSocketHook from '../../core/websocket.js';
 import domObserver from '../../core/dom-observer.js';
 import { formatWithSeparator } from '../../utils/formatters.js';
@@ -179,7 +180,11 @@ function onBattleUpdated(data) {
         // crit — none of which a health diff can express. The diff is still used
         // for incoming damage, which has no attacker to find.
         // A death comes as a marker of its own with no amount; the blow that caused it is a hit like any other
-        const attributed = attributeTick(data, attribution).filter((hit) => !hit.isKill);
+        const attributed = attributeTick(data, attribution, {
+            abilityDetailMap: dataManager.getInitClientData?.()?.abilityDetailMap,
+        }).filter((hit) => !hit.isKill);
+        // After attributing, never before: what the tick states is the action being prepared for the next one
+        noteActions(attribution, data?.pMap);
         const incoming = healthDeltas(data?.pMap, allyHealth, 'ally');
         // Keeps enemy health current for the diff path even while unused
         healthDeltas(data?.mMap, enemyHealth, 'enemy');

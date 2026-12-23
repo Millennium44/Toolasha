@@ -221,6 +221,21 @@ describe('the header sparkline', () => {
         expect(slot.title).toContain('▼ 25% vs the average');
     });
 
+    test('a run that began while the tab was hidden does not open with a minute of damage in one point', () => {
+        startDpsSampler();
+        fight(20);
+        // The browser runs a hidden tab's timers about once a minute; this run hits for 1,000 a second throughout
+        const start = T0 + 20 * BUCKET_MS + 1000;
+        const later = (seconds) =>
+            sampleDamage(start + seconds * 1000, reading([{ index: '0', name: 'Cy', damage: seconds * 1000 }], start));
+        for (const seconds of [59, 61, 63, 65]) later(seconds);
+
+        const { points } = dpsSparkline({ now: start + 66_000 });
+        expect(points.length).toBeGreaterThan(20);
+        expect(Math.max(...points)).toBeLessThan(1100);
+        expect(Math.min(...points)).toBeGreaterThan(900);
+    });
+
     test('before any fighting time there is no average to draw or compare with', () => {
         startDpsSampler();
         fight(20);

@@ -17,6 +17,8 @@ const hooks = vi.hoisted(() => ({ battle: null, newBattle: null, areaCallback: n
 // unsubscribe bookkeeping, so a test can prove a listener from a torn-down
 // `initialize()` either does or does not still fire.
 const settingListeners = vi.hoisted(() => ({}));
+const game = vi.hoisted(() => ({ data: {} }));
+vi.mock('../../core/data-manager.js', () => ({ default: { getInitClientData: () => game.data } }));
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: vi.fn(() => true),
@@ -415,5 +417,68 @@ describe('the tick handler leaves the drawing to the next frame', () => {
         combatText.cleanup();
         expect(frames.queue).toEqual([]);
         combatText.initialize();
+    });
+});
+
+describe('health a monster spends on its own ability', () => {
+    test('is not logged as a hit', () => {
+        game.data = {
+            abilityDetailMap: {
+                '/abilities/insanity': {
+                    abilityEffects: [
+                        { targetType: 'self', effectType: '/ability_effect_types/spend_hp', spendHpRatio: 0.3 },
+                    ],
+                },
+            },
+        };
+        const unit = { cHP: 1000, atkCounter: 1, dmgCounter: 0, critCounter: 0, abilityHrid: '/abilities/insanity' };
+        battle({ battleId: 'b1', mMap: { 0: unit }, pMap: {} });
+        battle({
+            battleId: 'b1',
+            mMap: { 0: { ...unit, cHP: 700, atkCounter: 2, dmgCounter: 1 } },
+            pMap: { 0: { cHP: 500, atkCounter: 1 } },
+        });
+        game.data = {};
+        expect(combatLog()).toEqual([]);
+    });
+});
+
+describe('an area ability cast after a fight opened on another action', () => {
+    // A solo run on the test server, cut down: the fight opens on an auto-attack, and Crippling Slash, prepared
+    // later, strikes all three monsters. Monster 1's splat is the crit
+    const monster = (cHP, atkCounter, dmgCounter, critCounter) => ({ cHP, atkCounter, dmgCounter, critCounter });
+
+    test.each([
+        ['every one of them hit', 5974, { amount: 876, isMiss: false }],
+        // Not in the recording: the third monster's health left where it was, which is how a miss arrives
+        ['one of them missed', 6850, { amount: 0, isMiss: true }],
+    ])('keeps its critical hit and its other targets, with %s', (_case, thirdHealth, third) => {
+        game.data = {
+            abilityDetailMap: {
+                '/abilities/crippling_slash': { abilityEffects: [{ targetType: 'allEnemies', pierceChance: 0 }] },
+            },
+        };
+        hooks.newBattle({ players: [{ preparingAbilityHrid: '', isPreparingAutoAttack: true }] });
+        battle({
+            battleId: 2,
+            pMap: { 0: { cHP: 2873, cMP: 2348, atkCounter: 21, abilityHrid: '/abilities/crippling_slash' } },
+            mMap: { 0: monster(1630, 2, 4, 0), 1: monster(6850, 2, 0, 0), 2: monster(6850, 2, 0, 0) },
+        });
+        battle({
+            battleId: 2,
+            pMap: { 0: { cHP: 2873, cMP: 2293, atkCounter: 22, isAutoAtk: true } },
+            mMap: { 0: monster(0, 2, 5, 0), 1: monster(4027, 2, 1, 1), 2: monster(thirdHealth, 2, 1, 0) },
+        });
+        game.data = {};
+
+        const hits = combatLog()
+            .filter((entry) => entry.side === 'enemy')
+            .map(({ id, amount, isCrit, isMiss }) => ({ id: Number(id), amount, isCrit, isMiss }))
+            .sort((a, b) => a.id - b.id);
+        expect(hits).toEqual([
+            { id: 0, amount: 1630, isCrit: false, isMiss: false },
+            { id: 1, amount: 2823, isCrit: true, isMiss: false },
+            { id: 2, isCrit: false, ...third },
+        ]);
     });
 });

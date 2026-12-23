@@ -67,6 +67,7 @@ import {
     reflectingFor,
     reflectSummary,
 } from '../../utils/reflect-state.js';
+import { advanceFightClock, newFightClock, noteFightStart } from '../../utils/fight-clock.js';
 import {
     createLiveSessionPersister,
     isRestorable,
@@ -229,7 +230,8 @@ let monsterHealth = {};
 let announced = false;
 
 let startedAt = 0;
-let lastTickAt = 0;
+/** What part of the time between ticks was fighting — see `utils/fight-clock.js` */
+let clock = newFightClock();
 let seconds = 0;
 let battleId = null;
 
@@ -253,9 +255,6 @@ const MIN_SECONDS = 5;
  * reading as an enormous rate.
  */
 const MIN_BATTLE_SECONDS = 1;
-
-/** A tick further from the last than this is a new session, not a long swing */
-const MAX_TICK_GAP_MS = 2000;
 
 /** @returns {boolean} */
 /** How far back the hit tape reaches, and the most hits it keeps however busy the fight */
@@ -364,7 +363,7 @@ function beginRun() {
     battleHP = {};
     manaSeries = {};
     seconds = 0;
-    lastTickAt = 0;
+    clock = newFightClock();
     startedAt = Date.now();
     sessionOrigin = startedAt;
     restoredFrom = null;
@@ -653,6 +652,8 @@ export function damageBreakdown() {
             // the monster has never been seen alive this session, because a
             // guess here would be a claim about how hard the fight was.
             maxHP: monsterHealth[name] ?? null,
+            // Health the killed ones spent on their own abilities (Insanity), which nobody destroyed
+            selfPaid: entry.selfPaid || 0,
             accuracy: swings > 0 ? entry.hits / swings : null,
             critRate: entry.hits > 0 ? entry.crits / entry.hits : null,
             dps: measurable ? entry.damage / seconds : null,
@@ -1023,10 +1024,12 @@ export default {
                 battlesSinceInit += 1;
                 if (battlesSinceInit === 1 && pendingRestore) adoptPendingRestore();
 
+                noteFightStart(clock, data, Date.now());
                 noteActions(state, players);
                 noteCasts(players);
                 noteSheets(players);
-                noteReflectBuffs(reflect, players);
+                noteReflectCasts(reflect, players, Date.now());
+                noteReflectBuffs(reflect, players, dataManager.getInitClientData?.()?.abilityDetailMap);
                 seedHealingState(healState, players);
 
                 // Player health is the reflect rung's "hurt this tick" baseline.
@@ -1131,6 +1134,8 @@ export default {
                         state.dmgCounter = {};
                         state.critCounter = {};
                         state.playersHP = {};
+                        state.bleeds = {};
+                        state.monsterStrikesBack = {};
                         resetHealingBaselines(healState);
                     }
 
@@ -1202,7 +1207,7 @@ export default {
                 // A map on this tick is what is on the unit now, so it is read
                 // before the thorns it may explain
                 const abilityDetailMap = dataManager.getInitClientData?.()?.abilityDetailMap;
-                noteReflectBuffs(reflect, data?.pMap);
+                noteReflectBuffs(reflect, data?.pMap, abilityDetailMap);
                 const events = attributeTick(data, state, {
                     // A hit landing while a buff or heal is prepared is the
                     // auto-attack before it, not the buff's damage
@@ -1211,6 +1216,7 @@ export default {
                     // lost; it goes to the enemy rows here and nowhere per player
                     unattributed: true,
                     reflecting: reflectingFor(reflect, now, abilityDetailMap),
+                    now,
                 });
                 noteReflectEvents(reflect, events);
                 const nameOf = (index) => monsters[index]?.name || null;
@@ -1218,6 +1224,19 @@ export default {
                 foldEnemies(enemyTally, events, nameOf);
                 foldTeam(team, events);
                 noteHitTape(events, now);
+
+                // Part of a dead monster's health bar was its own doing. Counted when it dies,
+                // since the bars are counted by the kill
+                const spent = (battle.selfPaid ||= {});
+                for (const [index, amount] of Object.entries(state.lastSelfPaid.monsters)) {
+                    spent[index] = (spent[index] || 0) + amount;
+                }
+                for (const event of events) {
+                    const name = event.isKill ? nameOf(event.monsterIndex) : null;
+                    if (!name || !spent[event.monsterIndex]) continue;
+                    enemyTally[name].selfPaid = (enemyTally[name].selfPaid || 0) + spent[event.monsterIndex];
+                    delete spent[event.monsterIndex];
+                }
 
                 // Credited only to a tick's sole owner, so a kill on a shared or
                 // ownerless tick stays a kill of the monster and nobody's
@@ -1261,6 +1280,7 @@ export default {
                 // what was being prepared going into this tick
                 foldHealingTick(healState, data?.pMap, state.actions, abilityDetailMap, {
                     events,
+                    selfPaid: state.lastSelfPaid.players,
                     units: healingUnits(),
                 });
 
@@ -1268,14 +1288,10 @@ export default {
                 noteCasts(data?.pMap);
                 noteReflectCasts(reflect, data?.pMap, now);
 
-                // Only the gap between two ticks of one run is time spent
-                // fighting; the first tick after a break contributes none
-                const gap = now - lastTickAt;
-                if (lastTickAt && gap > 0 && gap < MAX_TICK_GAP_MS) {
-                    seconds += gap / 1000;
-                    battle.seconds += gap / 1000;
-                }
-                lastTickAt = now;
+                // From the battle's start to its last kill; the respawn between is no fight
+                const fought = advanceFightClock(clock, data, now).ms / 1000;
+                seconds += fought;
+                battle.seconds += fought;
                 persister.note();
             } catch (error) {
                 console.error('[DamageTracker] Reading a combat tick failed:', error);

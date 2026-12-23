@@ -12,6 +12,18 @@ import performanceMonitor from '../../utils/performance-monitor.js';
 /** How often the countdown redraws. The readout only shows tenths. */
 const TICK_MS = 100;
 
+/** Longest the countdown runs on from one read of the fill before reading it again. */
+const RESYNC_MS = 1000;
+
+/** Below this many seconds the fill is read on every tick, so the next action's restart is seen at once. */
+const LIVE_REMAINING_SECONDS = 0.15;
+
+/**
+ * Events after which the game may have restarted or re-timed the bar: a different action, or a speed change
+ * from gear, a loadout, a drink or a buff.
+ */
+const BAR_CHANGE_EVENTS = ['actions_updated', 'items_updated', 'consumables_updated', 'buffs_updated'];
+
 /**
  * Sanity bounds on the bar's `--duration`, in seconds.
  *
@@ -121,6 +133,14 @@ class ActionCountdown {
          * @type {number|null}
          */
         this.textTotalTime = null;
+        /**
+         * The last read of the animated fill, counted down from by the clock: the fill moves linearly over
+         * `--duration`, and asking for its computed transform ten times a second forced a style recalculation
+         * each time. Null when the next tick must read the fill.
+         * @type {{at: number, remaining: number, fillBar: Element, written: string}|null}
+         */
+        this.anchor = null;
+        this.barChangeHandler = null;
     }
 
     initialize() {
@@ -150,6 +170,10 @@ class ActionCountdown {
 
         this.actionCompletedHandler = () => this._onActionCompleted();
         dataManager.on('action_completed', this.actionCompletedHandler);
+        this.barChangeHandler = () => {
+            this.anchor = null;
+        };
+        for (const event of BAR_CHANGE_EVENTS) dataManager.on(event, this.barChangeHandler);
 
         this.unregisterObserver = domObserver.onClass('ActionCountdown', 'ProgressBar_text', (el) => {
             if (isActionBarText(el)) this._onProgressBarText(el);
@@ -172,6 +196,7 @@ class ActionCountdown {
         this.textEl = textEl;
         this.fillBar = null;
         this.cachedDuration = null;
+        this.anchor = null;
         // A new readout starts from what it prints: the previous action's total belongs to a bar that is
         // gone, and carried over it drove a labyrinth room's bar from the skilling action before it
         this.totalTime = 0;
@@ -240,6 +265,7 @@ class ActionCountdown {
         // The bar's `--duration` only changes when a new action starts, so it is
         // re-read once here rather than on every tick
         this.cachedDuration = null;
+        this.anchor = null;
         setTimeout(() => this._parseTotalTime(), 50);
     }
 
@@ -299,7 +325,10 @@ class ActionCountdown {
         // pays for a computed-style read of the animated bar. The browser
         // throttles the interval to about one wake a second back there; this
         // makes those wakes free, and the first visible tick repaints.
-        if (document.hidden) return;
+        if (document.hidden) {
+            this.anchor = null;
+            return;
+        }
 
         const span = this.textEl.querySelector('span');
         if (!span) return;
@@ -326,10 +355,12 @@ class ActionCountdown {
         if (!this.fillBar || !this.fillBar.isConnected) {
             this.fillBar = this._findFillBar();
             this.cachedDuration = null;
+            this.anchor = null;
         }
 
-        let remaining;
-        if (this.fillBar) {
+        let remaining = this._anchoredRemaining(span);
+        const anchored = remaining !== undefined;
+        if (!anchored && this.fillBar) {
             const transform = getComputedStyle(this.fillBar).transform;
             if (transform && transform !== 'none') {
                 const match = transform.match(/matrix\(([^)]+)\)/);
@@ -343,6 +374,7 @@ class ActionCountdown {
                 }
             }
         }
+        const readFromFill = !anchored && remaining !== undefined;
 
         if (remaining === undefined && this.lastCompletedAt) {
             const elapsed = (Date.now() - this.lastCompletedAt) / 1000;
@@ -351,8 +383,37 @@ class ActionCountdown {
 
         if (remaining !== undefined) {
             remaining = Math.max(0, remaining);
-            span.textContent = remaining.toFixed(1) + 's / ' + this.totalTime.toFixed(1) + 's';
+            const text = remaining.toFixed(1) + 's / ' + this.totalTime.toFixed(1) + 's';
+            // Only a change is written: each write replaces the text node
+            if (span.textContent !== text) span.textContent = text;
+            if (readFromFill) {
+                this.anchor = { at: performance.now(), remaining, fillBar: this.fillBar, written: text };
+            } else if (anchored) {
+                this.anchor.written = text;
+            }
         }
+    }
+
+    /**
+     * The time left, counted from the last read of the fill, when that read still stands: the same fill bar,
+     * the readout still holding what was written, the duration not dropped, read recently, and not at the end.
+     * @param {Element} span - The readout
+     * @returns {number|undefined} Seconds, or undefined when the fill must be read
+     */
+    _anchoredRemaining(span) {
+        const anchor = this.anchor;
+        if (!anchor) return undefined;
+        const age = performance.now() - anchor.at;
+        const remaining = anchor.remaining - age / 1000;
+        const stands =
+            this.cachedDuration !== null &&
+            anchor.fillBar === this.fillBar &&
+            age < RESYNC_MS &&
+            remaining > LIVE_REMAINING_SECONDS &&
+            span.textContent === anchor.written;
+        if (stands) return remaining;
+        this.anchor = null;
+        return undefined;
     }
 
     /**
@@ -415,6 +476,10 @@ class ActionCountdown {
                 dataManager.off('action_completed', this.actionCompletedHandler);
                 this.actionCompletedHandler = null;
             }
+            if (this.barChangeHandler) {
+                for (const event of BAR_CHANGE_EVENTS) dataManager.off(event, this.barChangeHandler);
+                this.barChangeHandler = null;
+            }
             if (this.unregisterObserver) {
                 this.unregisterObserver();
                 this.unregisterObserver = null;
@@ -428,6 +493,7 @@ class ActionCountdown {
             this.totalTime = null;
             this.textTotalTime = null;
             this.cachedDuration = null;
+            this.anchor = null;
             this.lastCompletedAt = null;
             this.initialized = false;
         } catch (error) {

@@ -2161,6 +2161,7 @@ function showCostsTableModal(container) {
     // ESC key to close
     const escHandler = (e) => {
         if (e.key === 'Escape') {
+            e.preventDefault(); // spent: a panel behind this stays open
             backdrop.remove();
             document.removeEventListener('keydown', escHandler);
         }

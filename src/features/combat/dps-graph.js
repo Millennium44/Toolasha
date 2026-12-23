@@ -32,7 +32,7 @@ import webSocketHook from '../../core/websocket.js';
 import { damageBreakdown } from './damage-tracker.js';
 import { BOARD_COLORS, boardNoteHTML } from '../../utils/damage-board.js';
 import { dpsGraphSVG, graphButtonsHTML, PARTY_COLOR } from '../../utils/dps-graph-svg.js';
-import { BUCKET_MS, newDpsSeries, noteTotals, seriesView } from '../../utils/dps-series.js';
+import { BUCKET_MS, newDpsSeries, noteTotals, seriesForNewRun, seriesView } from '../../utils/dps-series.js';
 import {
     createLiveSessionPersister,
     isRestorable,
@@ -151,7 +151,10 @@ export function sampleDamage(now = Date.now(), breakdown = damageBreakdown()) {
         // first reading has no such promise and is a baseline, and neither has
         // a run carried over a refresh: its totals were earned before this page.
         if (!adoptSavedGraph(sessionId, breakdown, now)) {
-            series = newDpsSeries({ fromZero: trackerSessionId !== null && !breakdown?.restored });
+            series =
+                trackerSessionId !== null && !breakdown?.restored
+                    ? seriesForNewRun(series, breakdown?.startedAt)
+                    : newDpsSeries();
         }
         trackerSessionId = sessionId;
     }

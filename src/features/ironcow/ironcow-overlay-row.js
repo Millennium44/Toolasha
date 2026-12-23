@@ -28,6 +28,7 @@
  * own name, same as any other tile with nothing to say yet.
  */
 
+import dataManager from '../../core/data-manager.js';
 import { registerRow } from '../../utils/overlay-rows.js';
 import { row, blank, ROW_COLORS } from '../../utils/overlay-format.js';
 import { formatLargeNumber } from '../../utils/formatters.js';
@@ -58,7 +59,9 @@ function nextStepLine() {
     if (!loopStage) return '';
     if (!loopStage.ready) return loopStage.blockedBy?.[0] || '';
 
-    const bellsPerWeek = ironCowRuntime.loop?.bells?.perWeek;
+    // The loop belongs to the character the panel last loaded; until it has loaded this one, there is no figure
+    const ours = ironCowRuntime.owner && ironCowRuntime.owner === dataManager.getCurrentCharacterId();
+    const bellsPerWeek = ours ? ironCowRuntime.loop?.bells?.perWeek : null;
     if (Number.isFinite(bellsPerWeek) && bellsPerWeek > 0) {
         return `Loop ready — ${formatLargeNumber(Math.round(bellsPerWeek))} bells/week`;
     }

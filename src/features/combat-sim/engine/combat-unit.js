@@ -486,12 +486,13 @@ class CombatUnit {
         details.magicLevel = this._boostedLevel(this.magicLevel, SLOT.magic_level);
 
         // Max HP/MP buffs (e.g. the guild shrine's +2%) are applied in the formula, not written back to combatStats,
-        // so a repeated updateCombatDetails call can't re-accumulate them.
-        details.maxHitpoints = Math.floor(
+        // so a repeated updateCombatDetails call can't re-accumulate them. Rounded to the nearest point, as the game
+        // does (150 stamina and 322.5 from gear is 1923, measured in a labyrinth fight; the client rounds too).
+        details.maxHitpoints = Math.round(
             (10 * (10 + details.staminaLevel) + stats.maxHitpoints + flatTotal[SLOT.max_hitpoints]) *
                 (1 + stats.maxHitpointsRatio + ratioTotal[SLOT.max_hitpoints])
         );
-        details.maxManapoints = Math.floor(
+        details.maxManapoints = Math.round(
             (10 * (10 + details.intelligenceLevel) + stats.maxManapoints + flatTotal[SLOT.max_manapoints]) *
                 (1 + stats.maxManapointsRatio + ratioTotal[SLOT.max_manapoints])
         );

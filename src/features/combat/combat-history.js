@@ -36,7 +36,7 @@ import { currentCharacterId, historyEnabled, saveHistoryEntry } from './meter-hi
 import { runningCombatAction } from '../../utils/combat-actions.js';
 import { BOARD_COLORS, boardNoteHTML } from '../../utils/damage-board.js';
 import { dpsGraphSVG, graphButtonsHTML, PARTY_COLOR } from '../../utils/dps-graph-svg.js';
-import { BUCKET_MS, newDpsSeries, noteTotals, seriesView } from '../../utils/dps-series.js';
+import { BUCKET_MS, newDpsSeries, noteTotals, seriesForNewRun, seriesView } from '../../utils/dps-series.js';
 import { playerColor, resolveRosterColors } from '../../utils/player-colors.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 
@@ -200,7 +200,8 @@ export function sampleCombatHistory(now = Date.now(), inputs = {}) {
         // the tracker adopting the run a page refresh interrupted: that moves
         // `startedAt` back and lands the whole earlier run in the totals at
         // once, which drawn from zero is one spike in the first bucket
-        series = newDpsSeries({ fromZero: last.characterId === characterId && !dealt?.restored });
+        series =
+            last.characterId === characterId && !dealt?.restored ? seriesForNewRun(series, startedAt) : newDpsSeries();
         audit = null;
         lastAuditAt = 0;
     } else if (last === null) {

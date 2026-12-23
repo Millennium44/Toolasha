@@ -1161,7 +1161,9 @@ class CombatScore {
                 }
             };
             const escapeCloser = (e) => {
-                if (e.key === 'Escape') closeSimFormatDropdown();
+                if (e.key !== 'Escape' || simFormatDropdown.style.display === 'none') return;
+                e.preventDefault(); // spent: a panel behind this stays open
+                closeSimFormatDropdown();
             };
             document.addEventListener('click', outsideClickCloser);
             document.addEventListener('keydown', escapeCloser);
@@ -1888,7 +1890,9 @@ class CombatScore {
             if (!preview.contains(e.target)) closePreview();
         };
         const escapeCloser = (e) => {
-            if (e.key === 'Escape') closePreview();
+            if (e.key !== 'Escape') return;
+            e.preventDefault(); // spent: a panel behind this stays open
+            closePreview();
         };
         const closePreview = () => {
             preview.remove();

@@ -209,6 +209,19 @@ describe('awayDiffLines — what it refuses to say', () => {
     });
 });
 
+describe('a guild trial signup across weeks', () => {
+    const signed = { signedUp: true, trialName: 'Badger', weekStartAt: '2026-11-30T00:00:00Z' };
+    const diff = (is) =>
+        line(awayDiffLines({ snapshot: snap({ guild: signed }), liveFacts: { guild: is }, now: NOW }), 'guild');
+
+    test('a new week is not a withdrawn signup, and a withdrawal in the same week still is', () => {
+        expect(diff({ signedUp: false, trialName: null, weekStartAt: '2026-12-07T00:00:00Z' })).toBeUndefined();
+        expect(diff({ signedUp: false, trialName: null, weekStartAt: signed.weekStartAt }).value).toBe(
+            'No longer signed up'
+        );
+    });
+});
+
 describe('computeAwayDiff', () => {
     const facts = { listings: { filled: 0, undercut: 3 } };
     const live = { listings: { filled: 0, undercut: 5 } };
@@ -227,6 +240,24 @@ describe('computeAwayDiff', () => {
         const card = await computeAwayDiff('alt', live, NOW);
         expect(card.at).toBe(NOW - 3 * HOUR);
         expect(card.lines).toHaveLength(1);
+    });
+
+    test('a character played on after the snapshot: no predicted run-out, and the gap is not called an absence', async () => {
+        const ale = { consumable: { name: 'Ale', secondsLeft: 3600 } };
+        stores.data.set(snapshotKey('alt'), snap({ ...facts, ...ale }));
+        const card = (playedUntil) => computeAwayDiff('alt', { ...live, ...ale }, NOW, playedUntil);
+
+        // The page was open for them an hour ago; the snapshot is from three hours ago
+        const played = await card(NOW - HOUR);
+        expect(played.played).toBe(true);
+        expect(played.lines.map(({ key }) => key)).toEqual(['listings']);
+
+        // Stamped while the switch away was still running, or never stamped at all
+        for (const until of [NOW - 3 * HOUR + 10_000, null]) {
+            const away = await card(until);
+            expect(away.played).toBe(false);
+            expect(away.lines.map(({ key }) => key)).toEqual(['consumable', 'listings']);
+        }
     });
 
     test('dismissing it keeps it dismissed for that snapshot', async () => {

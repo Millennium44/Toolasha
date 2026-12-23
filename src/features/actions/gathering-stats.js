@@ -49,6 +49,7 @@ class GatheringStats {
         this.indicatorUpdateDebounceTimer = null; // Debounce timer for indicator rendering
         this.DEBOUNCE_DELAY = 300; // 300ms debounce for event handlers
         this.resizeObserver = null;
+        this.tabRevealObserver = null; // Watches the hidden skill tabs that hold tiles waiting to be drawn
         this.stopTileScrolls = null; // Undo for the scroll-selection listeners
         this.scrollsChangedTimer = null; // Debounce timer for scroll-selection redraws
     }
@@ -536,6 +537,9 @@ class GatheringStats {
             const isBestExp = bestExpPanels.includes(actionPanel);
             const isBestOverall = bestOverallPanels.includes(actionPanel);
 
+            // A tile in a hidden tab still counts towards the best above; it is drawn when the tab is shown
+            if (this.deferWhileHidden(actionPanel, data)) continue;
+
             const profitSpan = data.displayElement.querySelector('[data-stat="profit"]');
             if (profitSpan) {
                 profitSpan.textContent = stripEmoji(profitSpan.textContent) + (isBestProfit ? ' 💰' : '');
@@ -593,6 +597,9 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
      * @returns {boolean|undefined} True when lines already showing were replaced
      */
     renderIndicators(actionPanel, data) {
+        if (this.deferWhileHidden(actionPanel, data)) return;
+        data.stale = false;
+
         const { profitPerHour, expPerHour, hasMissingPrices, excludeSellTax } = data;
         const scrollMark = tileScrollMarker(data.simulatedScrolls);
         const showProfit = config.getSetting('actionPanel_showProfitPerHour_gathering');
@@ -643,6 +650,47 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
         if (!showing) data.displayElement.style.visibility = 'hidden';
         this.fitLineFontSizes(actionPanel, data.displayElement);
         return showing;
+    }
+
+    /**
+     * Put off drawing a tile that sits in a hidden tab: its figures are kept, and the tab is watched so the
+     * tile is drawn when it is shown. Asked of the class on the tab, so no layout is read.
+     * @param {HTMLElement} actionPanel - Action panel container
+     * @param {Object} data - Stored action data
+     * @returns {boolean} True when the tile is hidden and must not be drawn now
+     */
+    deferWhileHidden(actionPanel, data) {
+        const hiddenTab = actionPanel.closest('[class*="TabPanel_hidden"]');
+        if (!hiddenTab) return false;
+        data.stale = true;
+        if (!this.tabRevealObserver) {
+            this.tabRevealObserver = new MutationObserver((mutations) => this.drawRevealedTiles(mutations));
+        }
+        this.tabRevealObserver.observe(hiddenTab, { attributes: true, attributeFilter: ['class'] });
+        return true;
+    }
+
+    /**
+     * Draw the tiles of a tab that has just been shown. Runs from the MutationObserver, so before the next
+     * paint: the tab never appears with the figures or the best marks it was hidden with.
+     * @param {MutationRecord[]} mutations - Class changes on watched tabs
+     */
+    drawRevealedTiles(mutations) {
+        const shown = mutations
+            .map((mutation) => mutation.target)
+            .filter((tab) => !tab.matches('[class*="TabPanel_hidden"]'));
+        if (!shown.length) return;
+
+        let drew = false;
+        for (const [actionPanel, data] of this.actionElements.entries()) {
+            // `profitPerHour` is absent until the tile's first figures are in; that update draws it
+            if (!data.stale || !data.displayElement || !('profitPerHour' in data)) continue;
+            if (!shown.some((tab) => tab.contains(actionPanel))) continue;
+            this.renderIndicators(actionPanel, data);
+            drew = true;
+        }
+        // Now, not on the debounce: the freshly drawn Eff. XP line and the marks come from this pass
+        if (drew) this.addBestActionIndicators();
     }
 
     /**
@@ -803,6 +851,8 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
             this.resizeObserver.disconnect();
             this.resizeObserver = null;
         }
+        this.tabRevealObserver?.disconnect();
+        this.tabRevealObserver = null;
 
         // CRITICAL: Remove injected DOM elements BEFORE clearing Maps
         // This prevents detached SVG elements from accumulating

@@ -38,7 +38,7 @@ export function csvField(value) {
  * @returns {string} CSV text, header row first, LF line endings
  */
 export function buildTaskStatisticsCsv(rewards) {
-    const header = ['Task', 'Type', 'Coins', 'Tokens', 'Action Profit', 'Completion (s)', 'Progress'];
+    const header = ['Task', 'Type', 'Coins', 'Tokens', 'Action Profit', 'Completion (s)', 'Done', 'Goal'];
     const rows = [header];
 
     for (const detail of rewards?.taskDetails || []) {
@@ -49,7 +49,9 @@ export function buildTaskStatisticsCsv(rewards) {
             detail.tokenReward,
             detail.isCombat ? '' : (detail.actionProfit ?? ''),
             detail.isCombat ? '' : (detail.completionSeconds ?? ''),
-            `${detail.currentCount}/${detail.goalCount}`,
+            // Two columns: a spreadsheet reads "5/10" as a date
+            detail.currentCount,
+            detail.goalCount,
         ]);
     }
 
@@ -60,6 +62,7 @@ export function buildTaskStatisticsCsv(rewards) {
         rewards?.totalTokens ?? '',
         rewards?.totalActionProfit ?? '',
         rewards?.totalCompletionSeconds ?? '',
+        '',
         '',
     ]);
 

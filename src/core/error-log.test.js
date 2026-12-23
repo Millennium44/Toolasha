@@ -77,6 +77,19 @@ describe('console.error capture', () => {
         expect(entries[0]).toMatchObject({ message: '[Tooltips] other failure', count: 1 });
     });
 
+    test('two failures taking turns are two entries, and do not flush the rest of the log', () => {
+        con.error('[Market] the one worth reading');
+        for (let i = 0; i < ERROR_LOG_CAP * 2; i++) {
+            con.error('[Tooltips] draw failed');
+            con.error('[Overlay] tile failed');
+        }
+        expect(getEntries().map(({ message, count }) => [message, count])).toEqual([
+            ['[Overlay] tile failed', ERROR_LOG_CAP * 2],
+            ['[Tooltips] draw failed', ERROR_LOG_CAP * 2],
+            ['[Market] the one worth reading', 1],
+        ]);
+    });
+
     test('returns newest first and never grows past the cap', () => {
         for (let i = 0; i < ERROR_LOG_CAP + 25; i++) con.error(`[Cap] failure ${i}`);
         const entries = getEntries();

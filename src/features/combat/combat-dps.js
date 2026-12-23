@@ -28,9 +28,12 @@
  */
 
 import config from '../../core/config.js';
+import dataManager from '../../core/data-manager.js';
 import webSocketHook from '../../core/websocket.js';
 import { damageBreakdown } from './damage-tracker.js';
 import { isLabyrinthFightActive } from './labyrinth-activity.js';
+import { newSelfPaidState, selfPaidHealth } from '../../utils/damage-attribution.js';
+import { advanceFightClock, newFightClock, noteFightStart } from '../../utils/fight-clock.js';
 import { registerRow } from '../../utils/overlay-rows.js';
 import { formatLargeNumber } from '../../utils/formatters.js';
 import { rows, blank, ROW_COLORS } from '../../utils/overlay-format.js';
@@ -39,12 +42,6 @@ import { dpsPanel } from '../../utils/bundle-bridge.js';
 
 /** Accuracy in its own color, so it does not read as part of the damage figure */
 const ACCURACY_COLOR = '#ff9800';
-
-/**
- * Ticks arrive about three times a second. A gap longer than this means the
- * fight stopped rather than that it was slow, so the time is not counted.
- */
-const MAX_TICK_GAP_MS = 2000;
 
 /** Below this the average is noise — a single fight says little about a build */
 const MIN_SECONDS = 5;
@@ -62,9 +59,11 @@ class CombatDPS {
         this.damage = 0;
         this.taken = 0;
         this.seconds = 0;
-        this.lastTickAt = 0;
+        this.clock = newFightClock();
         this.monsterHp = new Map();
         this.playerHp = new Map();
+        this.monsterCasts = newSelfPaidState();
+        this.playerCasts = newSelfPaidState();
         this.partySize = 1;
         // Every slot seen so far, from `new_battle`'s full roster or —
         // before one has arrived — accumulated from `pMap`, which is
@@ -130,6 +129,7 @@ class CombatDPS {
             const inLabyrinth = isLabyrinthFightActive();
             if (this.inLabyrinth !== null && this.inLabyrinth !== inLabyrinth) this.reset();
             this.inLabyrinth = inLabyrinth;
+            noteFightStart(this.clock, data, Date.now());
             for (const [slot, monster] of Object.entries(data?.monsters || {})) {
                 const hp = Number(
                     monster?.currentHitpoints ?? monster?.combatDetails?.currentHitpoints ?? monster?.cHP
@@ -138,6 +138,10 @@ class CombatDPS {
                 const seeded = Number.isFinite(hp) ? hp : Number.isFinite(max) ? max : null;
                 if (seeded !== null) this.monsterHp.set(slot, seeded);
             }
+            // Nothing is spent by a statement; this only notes what everybody opens with
+            this.monsterCasts = newSelfPaidState();
+            selfPaidHealth(this.monsterCasts, data?.monsters, () => undefined);
+            selfPaidHealth(this.playerCasts, data?.players, () => undefined);
             const roster = Object.keys(data?.players || {});
             for (const [slot, player] of Object.entries(data?.players || {})) {
                 const hp = Number(player?.currentHitpoints ?? player?.combatDetails?.currentHitpoints ?? player?.cHP);
@@ -191,7 +195,6 @@ class CombatDPS {
                     this.damage = 0;
                     this.taken = 0;
                     this.seconds = 0;
-                    this.lastTickAt = 0;
                 }
                 this.battleId = battleId;
                 // Cleared only when nothing just seeded them: `new_battle`
@@ -206,8 +209,8 @@ class CombatDPS {
                 this.battleSeeded = false;
             }
 
-            this.damage += this._foldSide(data?.mMap, this.monsterHp);
-            this.taken += this._foldSide(data?.pMap, this.playerHp);
+            this.damage += this._foldSide(data?.mMap, this.monsterHp, this.monsterCasts);
+            this.taken += this._foldSide(data?.pMap, this.playerHp, this.playerCasts);
 
             // Only a fallback for the ticks before any `new_battle` has
             // arrived (a reload mid-fight): `pMap` is actor-grouped and
@@ -219,13 +222,8 @@ class CombatDPS {
             for (const slot of Object.keys(data?.pMap || {})) this.partySlots.add(slot);
             if (this.partySlots.size > this.partySize) this.partySize = this.partySlots.size;
 
-            // Only the gap between two ticks of the same fight is time spent
-            // fighting; the first tick after a break contributes none
-            const gap = now - this.lastTickAt;
-            if (this.lastTickAt && gap > 0 && gap < MAX_TICK_GAP_MS) {
-                this.seconds += gap / 1000;
-            }
-            this.lastTickAt = now;
+            // From the battle's start to its last kill; the respawn between is no fight
+            this.seconds += advanceFightClock(this.clock, data, now).ms / 1000;
         } catch (error) {
             console.error('[CombatDPS] Reading a combat tick failed:', error);
         }
@@ -236,19 +234,23 @@ class CombatDPS {
      *
      * Health going **up** is a heal or a replacement, never negative damage, so
      * it is recorded and not counted. Treating it as damage of the other sign
-     * would let a healer's output cancel the party's.
+     * would let a healer's output cancel the party's. Health a unit spent on its
+     * own ability (Insanity) was dealt by nobody and is left out.
      *
      * @param {Object} unitMap - `mMap` or `pMap`
      * @param {Map} previous - Last tick's health, updated in place
+     * @param {Object} casts - What the side is casting, updated in place
      * @returns {number} Damage since the last tick
      */
-    _foldSide(unitMap, previous) {
+    _foldSide(unitMap, previous, casts) {
+        const abilityDetailMap = dataManager.getInitClientData?.()?.abilityDetailMap;
+        const spent = selfPaidHealth(casts, unitMap, (slot) => previous.get(slot), abilityDetailMap);
         let lost = 0;
         for (const [slot, unit] of Object.entries(unitMap || {})) {
             const current = Number(unit?.cHP);
             if (!Number.isFinite(current)) continue;
 
-            const before = previous.get(slot);
+            const before = previous.get(slot) - (spent[slot] || 0);
             if (Number.isFinite(before) && current < before) lost += before - current;
             previous.set(slot, current);
         }

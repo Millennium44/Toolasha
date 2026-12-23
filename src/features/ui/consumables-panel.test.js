@@ -278,7 +278,7 @@ describe('whether the panel was open', () => {
         await settled();
         expect(consumablesPanel.panel).not.toBeNull();
 
-        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
 
         expect(consumablesPanel.panel).toBeNull();
     });
@@ -290,7 +290,9 @@ describe('whether the panel was open', () => {
 
         // The listener is torn down with the panel; a stray Escape afterwards
         // must not throw for want of a panel to close
-        expect(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))).not.toThrow();
+        expect(() =>
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        ).not.toThrow();
     });
 
     test('going to the marketplace records the panel as closed', async () => {

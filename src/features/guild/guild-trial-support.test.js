@@ -66,6 +66,13 @@ describe('classifyAbility', () => {
 });
 
 describe('foldSupportTick', () => {
+    test('health a player spent on their own cast is not damage taken', () => {
+        const state = newSupportState();
+        foldSupportTick(state, { 0: unit({ cHP: 1000 }) }, {}, detailMap);
+        foldSupportTick(state, { 0: unit({ cHP: 650 }) }, {}, detailMap, null, { 0: 300 });
+        expect(state.players[0].damageTaken).toBe(50);
+    });
+
     test('health falling is damage taken and health rising is healing received', () => {
         const state = newSupportState();
         foldSupportTick(state, { 0: unit({ cHP: 1000 }) }, {}, detailMap);
