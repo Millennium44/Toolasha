@@ -1549,7 +1549,9 @@ export const dpsPanel = new CombatPanel({
         // Both rates from the tracker the header reads, so Reset and a restored run move them together
         const takenRate = breakdown.takenSeconds >= MIN_RATE_SECONDS ? breakdown.taken / breakdown.takenSeconds : null;
         const taken = takenRate === null ? '—' : formatWithSeparator(Math.round(takenRate));
-        const exchangeText = exchangeFigure(measurable ? teamDamage / breakdown.seconds : null, takenRate);
+        // A run carried on from an older save has damage taken for only part of what it dealt
+        const dealtRate = measurable && !breakdown.splitPartial ? teamDamage / breakdown.seconds : null;
+        const exchangeText = exchangeFigure(dealtRate, takenRate);
         const fighting = timeReadable(Math.round(breakdown.seconds));
         body.appendChild(
             keptBlock(used, 'exchange', `${taken}|${exchangeText}|${fighting}`, () => {

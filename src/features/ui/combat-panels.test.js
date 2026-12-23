@@ -395,6 +395,13 @@ describe('what the panels add over their tiles', () => {
         expect(dpsPanel.panel.textContent).toContain('taking 2.0× what you deal');
     });
 
+    test('a run carried on from an older save claims no exchange, its damage taken covering less of it', () => {
+        state.breakdown = { ...state.breakdown, taken: 3000, takenSeconds: 30, splitPartial: true };
+        dpsPanel.show();
+        expect(dpsPanel.panel.textContent).toContain('Taken per second100');
+        expect(dpsPanel.panel.textContent).toContain('Exchange—');
+    });
+
     test('damage taken over too little fighting is unknown, not zero', () => {
         dpsPanel.show();
         expect(dpsPanel.panel.textContent).toContain('Taken per second—');
