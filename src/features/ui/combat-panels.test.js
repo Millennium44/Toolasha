@@ -382,10 +382,22 @@ describe('what the panels add over their tiles', () => {
         expect(dpsPanel.panel.textContent).toContain('DPS —');
     });
 
-    test('Damage says whether you are winning the exchange', () => {
-        // 4,000 dealt against 500 taken
+    test('the party card says who out-damages whom, from the tracker the header reads', () => {
+        // 900,000 over 300 s dealt is 3,000 a second; the `combatDPS` figures (4,000 against 500) are not read
+        state.breakdown = { ...state.breakdown, taken: 30_000, takenSeconds: 300 };
         dpsPanel.show();
-        expect(dpsPanel.panel.textContent).toContain('8.0× in your favour');
+        expect(dpsPanel.panel.textContent).toContain('dealing 30.0× what you take');
+        expect(dpsPanel.panel.textContent).toContain('Taken per second100');
+        expect(dpsPanel.panel.textContent).toContain('Time fighting5m');
+
+        state.breakdown = { ...state.breakdown, taken: 1_800_000 };
+        dpsPanel.refresh();
+        expect(dpsPanel.panel.textContent).toContain('taking 2.0× what you deal');
+    });
+
+    test('damage taken over too little fighting is unknown, not zero', () => {
+        dpsPanel.show();
+        expect(dpsPanel.panel.textContent).toContain('Taken per second—');
     });
 
     test('DPs lays it out as a table, with the columns it uses', () => {

@@ -695,6 +695,9 @@ export function damageBreakdown() {
         logging,
         unownedKills,
         team: teamRow,
+        // Party health lost, over the fighting it was measured in
+        taken: team.taken || 0,
+        takenSeconds: team.takenSeconds || 0,
         // A player who only healed has no damage row, so healing is its own list
         healing: {
             total: healState.total,
@@ -1174,6 +1177,7 @@ export default {
                 // before the thorns it may explain
                 const abilityDetailMap = dataManager.getInitClientData?.()?.abilityDetailMap;
                 noteReflectBuffs(reflect, data?.pMap, abilityDetailMap);
+                const healthBefore = { ...state.playersHP };
                 const events = attributeTick(data, state, {
                     // A hit landing while a buff or heal is prepared is the
                     // auto-attack before it, not the buff's damage
@@ -1257,6 +1261,12 @@ export default {
                 // From the battle's start to its last kill; the respawn between is no fight
                 const fought = advanceFightClock(clock, data, now).ms / 1000;
                 seconds += fought;
+                // Health the party lost, less what a player spent on their own ability
+                for (const [index, player] of Object.entries(data?.pMap || {})) {
+                    const lost = healthBefore[index] - (state.lastSelfPaid.players[index] || 0) - Number(player?.cHP);
+                    if (lost > 0) team.taken = (team.taken || 0) + lost;
+                }
+                team.takenSeconds = (team.takenSeconds || 0) + fought;
                 battle.seconds += fought;
                 persister.note();
             } catch (error) {

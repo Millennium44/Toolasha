@@ -27,7 +27,6 @@
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
-import combatDPS from '../../features/combat/combat-dps.js';
 import combatStatsDataCollector from '../../features/combat-stats/combat-stats-data-collector.js';
 import { calculatePlayerStats } from '../../features/combat-stats/combat-stats-calculator.js';
 import { salesTaxNetted, setSalesTaxNetted } from '../../features/combat-stats/sales-tax-view.js';
@@ -846,6 +845,25 @@ function patchChildren(parent, blocks) {
     }
 }
 
+/** Below this a rate of damage taken is one fight's luck; the tracker holds its own rates to the same */
+const MIN_RATE_SECONDS = 5;
+
+/**
+ * Who out-damages whom, worded for either direction.
+ *
+ * @param {number|null} dealt - Party damage per second
+ * @param {number|null} taken - Party health lost per second
+ * @returns {string}
+ */
+function exchangeFigure(dealt, taken) {
+    if (dealt === null || taken === null) return '—';
+    if (!(taken > 0)) return 'untouched';
+    if (!(dealt > 0)) return 'nothing dealt';
+    return dealt >= taken
+        ? `dealing ${(dealt / taken).toFixed(1)}× what you take`
+        : `taking ${(taken / dealt).toFixed(1)}× what you deal`;
+}
+
 /**
  * A count with its share of the attempts, as MCS writes them: `193 (78.8%)`.
  *
@@ -1427,16 +1445,17 @@ export const dpsPanel = new CombatPanel({
 
         // The exchange, which the table cannot show: a party doing well on
         // paper is still losing if it is taking more than it deals
-        const taken = formatWithSeparator(Math.round(combatDPS.dtps ?? 0));
-        const favor =
-            combatDPS.dtps > 0 ? `${(combatDPS.dps / combatDPS.dtps).toFixed(1)}× in your favour` : 'untouched';
-        const fighting = timeReadable(Math.round(combatDPS.seconds));
+        // Both rates from the tracker the header reads, so Reset and a restored run move them together
+        const takenRate = breakdown.takenSeconds >= MIN_RATE_SECONDS ? breakdown.taken / breakdown.takenSeconds : null;
+        const taken = takenRate === null ? '—' : formatWithSeparator(Math.round(takenRate));
+        const exchangeText = exchangeFigure(measurable ? teamDamage / breakdown.seconds : null, takenRate);
+        const fighting = timeReadable(Math.round(breakdown.seconds));
         body.appendChild(
-            keptBlock(used, 'exchange', `${taken}|${favor}|${fighting}`, () => {
+            keptBlock(used, 'exchange', `${taken}|${exchangeText}|${fighting}`, () => {
                 const exchange = card({ appendChild: () => {} }, 'Party');
                 exchange.append(
                     line('Taken per second', taken, ROW_COLORS.bad),
-                    line('Exchange', favor, ROW_COLORS.gold),
+                    line('Exchange', exchangeText, ROW_COLORS.gold),
                     line('Time fighting', fighting, COLORS.text)
                 );
                 return exchange;
