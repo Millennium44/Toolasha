@@ -817,7 +817,8 @@ function buildSection(lines, diff) {
         const age = formatRelativeTime(Math.max(0, Date.now() - diff.at));
         drawBlock(
             section,
-            `Toollennium · Since you were away (${age})`,
+            // Played on since the snapshot: the changes are real, but this was not an absence
+            `Toollennium · Since you ${diff.played ? 'last switched away' : 'were away'} (${age})`,
             ROW_COLORS.gold,
             diff.lines,
             // Two instants cannot see a round trip, and the section must not be
@@ -1042,7 +1043,9 @@ export default {
         // moment at which the arriving character's live facts are readable
         awayDiff = await computeAwayDiff(
             characterId,
-            attempt('the live facts', () => collectFacts())
+            attempt('the live facts', () => collectFacts()),
+            Date.now(),
+            lastAlive
         );
         awayDiffMarked = false;
         if (characterId !== currentCharacterId()) {

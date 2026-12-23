@@ -940,6 +940,22 @@ describe('the away block', () => {
         expect(text()).not.toContain('could not be drawn');
     });
 
+    test('a character played for hours after the switch is not told that time was spent away', async () => {
+        // Switched away and back 29 hours ago, played until 5 hours ago with a fresh keg, then closed the page
+        storeSnapshot({ tasksReady: 4, consumable: { name: 'Ale', secondsLeft: 3600 } }, 29);
+        game.stored.set('sessionBriefingLastAlive_char-1', Date.now() - 5 * HOUR);
+        game.characterInfo = { unreadTaskCount: 1 };
+        game.consumable = { name: 'Ale', secondsLeft: 200_000 };
+
+        await feature.initialize();
+        showWelcomeModal();
+
+        expect(text()).toContain('Since you last switched away');
+        expect(text()).toContain('3 tasks claimed');
+        expect(text()).not.toContain('were away');
+        expect(text()).not.toContain('ran dry');
+    });
+
     test('the away block is reason enough to write a section on its own', async () => {
         // Nothing live needs this character at all — the only news is the past
         storeSnapshot({ tasksReady: 1 });

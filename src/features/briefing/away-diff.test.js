@@ -242,6 +242,24 @@ describe('computeAwayDiff', () => {
         expect(card.lines).toHaveLength(1);
     });
 
+    test('a character played on after the snapshot: no predicted run-out, and the gap is not called an absence', async () => {
+        const ale = { consumable: { name: 'Ale', secondsLeft: 3600 } };
+        stores.data.set(snapshotKey('alt'), snap({ ...facts, ...ale }));
+        const card = (playedUntil) => computeAwayDiff('alt', { ...live, ...ale }, NOW, playedUntil);
+
+        // The page was open for them an hour ago; the snapshot is from three hours ago
+        const played = await card(NOW - HOUR);
+        expect(played.played).toBe(true);
+        expect(played.lines.map(({ key }) => key)).toEqual(['listings']);
+
+        // Stamped while the switch away was still running, or never stamped at all
+        for (const until of [NOW - 3 * HOUR + 10_000, null]) {
+            const away = await card(until);
+            expect(away.played).toBe(false);
+            expect(away.lines.map(({ key }) => key)).toEqual(['consumable', 'listings']);
+        }
+    });
+
     test('dismissing it keeps it dismissed for that snapshot', async () => {
         stores.data.set(snapshotKey('alt'), snap(facts));
         const card = await computeAwayDiff('alt', live, NOW);

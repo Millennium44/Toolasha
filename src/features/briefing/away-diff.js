@@ -59,6 +59,9 @@ import { absoluteTime, snapshotSubjects } from '../account/account-briefing.js';
 /** Where the "this diff has been read" mark lives, per character */
 export const AWAY_DIFF_SEEN_PREFIX = 'briefingAwayDiffSeen_';
 
+/** A page-alive stamp this close after the snapshot is the switch away itself, not later play */
+const SWITCH_SLACK_MS = 90_000;
+
 /**
  * Where one character's read-mark lives.
  * @param {string} characterId - Whose
@@ -323,9 +326,13 @@ export function awayDiffLines({ snapshot, liveFacts, now = Date.now() }) {
  * @param {string|null} characterId - The arriving character
  * @param {Object|null} liveFacts - `collectFacts()`
  * @param {number} [now] - Clock, injectable for tests
- * @returns {Promise<{at: number, lines: Array<Object>}|null>} The card's contents
+ * @param {number|null} [playedUntil] - The last moment this device knows the character's page was open. A
+ *   snapshot is written only when switching away, so the character may have been played on after it. The net
+ *   changes are still true then, but the gap is not an absence (`played`), and the drink's predicted run-out
+ *   is dropped: somebody was there to restock it
+ * @returns {Promise<{at: number, lines: Array<Object>, played: boolean}|null>} The card's contents
  */
-export async function computeAwayDiff(characterId, liveFacts, now = Date.now()) {
+export async function computeAwayDiff(characterId, liveFacts, now = Date.now(), playedUntil = null) {
     if (!characterId || !liveFacts) return null;
 
     try {
@@ -335,9 +342,10 @@ export async function computeAwayDiff(characterId, liveFacts, now = Date.now()) 
         const seenAt = await storage.get(awayDiffSeenKey(characterId), SNAPSHOT_STORE, null);
         if (Number.isFinite(seenAt) && seenAt >= snapshot.at) return null;
 
-        const lines = awayDiffLines({ snapshot, liveFacts, now });
+        const played = Number.isFinite(playedUntil) && playedUntil > snapshot.at + SWITCH_SLACK_MS;
+        const lines = awayDiffLines({ snapshot, liveFacts, now }).filter(({ key }) => !played || key !== 'consumable');
         if (lines.length === 0) return null;
-        return { at: snapshot.at, lines };
+        return { at: snapshot.at, lines, played };
     } catch (error) {
         console.error('[AwayDiff] Could not build the away diff:', error);
         return null;
