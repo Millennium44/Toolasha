@@ -242,6 +242,25 @@ describe('combat boss eta', () => {
         expect(combatBossEta.getEtaText()).toContain('~');
     });
 
+    test('a dungeon times its final wave apart from the others', () => {
+        game.actions = [{ actionHrid: '/actions/combat/a_dungeon', isDone: false, ordinal: 0, difficultyTier: 0 }];
+        game.actionDetails['/actions/combat/a_dungeon'] = {
+            combatZoneInfo: { isDungeon: true, dungeonInfo: { maxWaves: 50 }, fightInfo: {} },
+        };
+        game.wsHandlers.new_battle({ battleId: 1, wave: 49 });
+        vi.advanceTimersByTime(10_000);
+        game.wsHandlers.new_battle({ battleId: 2, wave: 50 });
+        expect(combatBossEta.getEtaText()).toBe('boss now · ~10s+ left');
+
+        vi.advanceTimersByTime(180_000);
+        game.wsHandlers.new_battle({ battleId: 3, wave: 1 });
+        vi.advanceTimersByTime(10_000);
+        game.wsHandlers.new_battle({ battleId: 4, wave: 49 });
+
+        // 10 s for the wave being fought, then the 3 minute boss
+        expect(combatBossEta.getEtaText()).toBe('1 to boss · ~3m 15s left');
+    });
+
     test('the phone stylesheet is installed with the chip and removed with it', () => {
         game.actions = [{ actionHrid: BOSS_ZONE, isDone: false, ordinal: 0, difficultyTier: 0 }];
         game.actionDetails[BOSS_ZONE] = bossZoneDetail;

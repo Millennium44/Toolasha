@@ -204,6 +204,7 @@ class CombatBossEta {
         }
         // The gap this message closes is the previous battle's duration
         const previousBattle = this.battleNumber;
+        const previousWave = this.currentWave;
 
         const battlesPerBoss = Number(fightInfo?.battlesPerBoss) || 0;
         const hasBossSpawns = Array.isArray(fightInfo?.bossSpawns) && fightInfo.bossSpawns.length > 0;
@@ -227,7 +228,7 @@ class CombatBossEta {
 
         const now = Date.now();
         if (this.lastBattleAt !== null) {
-            this._addGap(now - this.lastBattleAt, previousBattle);
+            this._addGap(now - this.lastBattleAt, previousBattle, previousWave);
         }
         this.lastBattleAt = now;
 
@@ -238,8 +239,13 @@ class CombatBossEta {
      * File a finished battle's duration under boss or normal fights.
      * @param {number} gapMs
      * @param {number} previousBattle - Number of the battle the gap timed
+     * @param {number} previousWave - Dungeon wave the gap timed, 0 outside a dungeon
      */
-    _addGap(gapMs, previousBattle) {
+    _addGap(gapMs, previousBattle, previousWave) {
+        if (this.isDungeon && this.maxWaves > 0 && previousWave === this.maxWaves) {
+            this.bossSamples = addBattleGap(this.bossSamples, gapMs, { maxGapMs: DEFAULT_MAX_BOSS_GAP_MS });
+            return;
+        }
         if (this.hasBossCycle) {
             // A jump or a restart means the gap is not one battle of a known kind
             if (this.battleNumber !== previousBattle + 1) return;
