@@ -159,7 +159,9 @@ describe('queued Coinify row: Cash line', () => {
         );
 
         const text = document.querySelector('.mwi-queue-action-profit').innerHTML;
-        expect(text).toContain('Profit: <span style="color: #4ade80;">+8.02M</span>');
+        expect(text).toContain(
+            '<span class="mwi-queue-value-label">Profit: </span><span style="color: #4ade80;">+8.02M</span>'
+        );
         // 18,200 × 10 × 250 × 0.917 = 41,723,500
         expect(text).toMatch(/Cash:.*\+41\.72M/s);
         expect(text).not.toMatch(/NaN|undefined/);
@@ -227,7 +229,9 @@ describe('queued Coinify row: Cash line', () => {
         );
 
         const text = document.querySelector('.mwi-queue-action-profit').innerHTML;
-        expect(text).toContain('Profit: <span style="color: #4ade80;">+8.02M</span>');
+        expect(text).toContain(
+            '<span class="mwi-queue-value-label">Profit: </span><span style="color: #4ade80;">+8.02M</span>'
+        );
         expect(text).toMatch(/Cash:.*\+41\.72M/s);
     });
 

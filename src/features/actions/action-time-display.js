@@ -301,7 +301,45 @@ const QUEUE_EDIT_MENU_CSS = `
         font-size: 0.9em;
     }
 }
+/* A phone's popup is about 348px: the figures are tightened so time, profit and XP still share line two. Each figure
+   stays whole, catalysts sit on line one beside "Use:", and the Profit/Value word goes (the sign and color stay). */
+@media (pointer: coarse) and (max-width: 600px) {
+    .${COMPACT_MENU} [class*="QueuedActions_actionText"] {
+        column-gap: 6px;
+    }
+    .${COMPACT_MENU} [class*="QueuedActions_actionText"] > [class*="mwi-queue-"] {
+        font-size: 11px !important;
+        white-space: nowrap;
+        overflow-wrap: normal;
+    }
+    .${COMPACT_MENU} [class*="QueuedActions_actionText"] > .mwi-queue-action-catalysts {
+        order: 1;
+    }
+    .${COMPACT_MENU} .mwi-queue-value-label {
+        display: none;
+    }
+}
+/* The game's delete button is 18x17: a finger gets about 30px, without the button taking any more of the row */
+@media (pointer: coarse) {
+    .${QUEUE_EDIT_MENU_MARKER_CLASS} [class*="QueuedActions_action__"] [class*="Button_warning__"] {
+        position: relative;
+    }
+    .${QUEUE_EDIT_MENU_MARKER_CLASS} [class*="QueuedActions_action__"] [class*="Button_warning__"]::after {
+        content: '';
+        position: absolute;
+        inset: -6px;
+    }
+}
 `;
+
+/**
+ * The "Profit: " or "Value: " lead of a queue row's figure, in a span a phone's compact rows hide.
+ * @param {string} label - Profit or Value
+ * @returns {string} HTML
+ */
+function queueValueLabelHtml(label) {
+    return `<span class="mwi-queue-value-label">${label}: </span>`;
+}
 
 /**
  * ActionTimeDisplay class manages the time display panel and queue tooltips
@@ -1494,9 +1532,10 @@ class ActionTimeDisplay {
                 font-size: 0.85em;
                 margin-top: 2px;
             `;
+            // An unknown figure keeps its word: "[? · no sim value]" alone says nothing about what is missing
             profitDiv.innerHTML = figures.unknown
                 ? `${figures.label}: ${figures.text}`
-                : `${figures.label}: <span style="color: ${color};">${figures.text}</span>`;
+                : `${queueValueLabelHtml(figures.label)}<span style="color: ${color};">${figures.text}</span>`;
             profitDiv.title =
                 figures.title ||
                 (figures.label === 'Value'
@@ -6269,7 +6308,7 @@ class ActionTimeDisplay {
                                 config.getSettingValue('actionQueue_valueMode', 'profit') === 'estimated_value'
                                     ? 'Value'
                                     : 'Profit';
-                            let html = `${valueLabel}: <span style="color: ${profitColor};">${profitSign}${formatLargeNumber(Math.abs(Math.round(actionProfit)))}</span>`;
+                            let html = `${queueValueLabelHtml(valueLabel)}<span style="color: ${profitColor};">${profitSign}${formatLargeNumber(Math.abs(Math.round(actionProfit)))}</span>`;
                             html += sellTaxMarkerHtml(this._sellTaxExcludedRows.has(action), config.COLOR_WARNING);
                             html += this.buildQueueCoinifyCashLine(action);
                             profitDiv.innerHTML = html;

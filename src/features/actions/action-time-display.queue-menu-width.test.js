@@ -257,3 +257,18 @@ describe('QueuedActions edit-menu width contract', () => {
         });
     });
 });
+
+describe('compact rows on a phone', () => {
+    afterEach(() => actionTimeDisplay.cleanupRegistry.cleanupAll());
+
+    test('keeps each figure whole, moves catalysts up and widens the delete hit area', () => {
+        document.head.querySelectorAll('style').forEach((el) => el.remove());
+        actionTimeDisplay.initializeQueueObserver();
+        const css = styleText();
+
+        expect(css).toContain('@media (pointer: coarse) and (max-width: 600px)');
+        expect(css).toMatch(/\.mwi-queue-action-catalysts \{\s*order: 1;/);
+        expect(css).toMatch(/\.mwi-queue-value-label \{\s*display: none;/);
+        expect(css).toMatch(/Button_warning__"\]::after \{[^}]*inset: -6px;/);
+    });
+});
