@@ -637,6 +637,10 @@ class EnhancementUI {
         navContainer.appendChild(collapseButton);
         navContainer.appendChild(clearButton);
         navContainer.appendChild(closeButton);
+        // Height only: seven buttons have no width to spare at 250px
+        if (hasCoarsePointer()) {
+            for (const button of navContainer.children) button.style.minHeight = '28px';
+        }
 
         topRow.appendChild(title);
         topRow.appendChild(navContainer);

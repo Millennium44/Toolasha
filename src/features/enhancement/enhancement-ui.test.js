@@ -352,6 +352,17 @@ describe('luck readings', () => {
     });
 });
 
+describe('header buttons under a finger', () => {
+    test('every header button is at least 28px high', () => {
+        vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(pointer: coarse)' }));
+        const panel = enhancementUI.createFloatingUI();
+        const buttons = [...panel.querySelectorAll('#enhancementPanelHeader button')];
+        expect(buttons).toHaveLength(7);
+        expect(buttons.filter((b) => b.style.minHeight !== '28px')).toEqual([]);
+        vi.unstubAllGlobals();
+    });
+});
+
 describe('header close button', () => {
     const closeButton = (panel) => panel.querySelector('#enhancementCloseButton');
     const pointerDown = (el) => el.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));

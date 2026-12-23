@@ -64,6 +64,7 @@ import { partyLintWarnings, battleLintInputs } from '../../utils/party-lint.js';
 import { abilityBreakdownRows, abilityDamageText, abilityRateText } from '../../utils/damage-board.js';
 import { runningCombatAction } from '../../utils/combat-actions.js';
 import { registerCommand } from '../../utils/command-registry.js';
+import { hasCoarsePointer } from '../../utils/mobile.js';
 
 const REFRESH_MS = 2000;
 
@@ -2139,6 +2140,7 @@ function toggleButton(label, on, onClick) {
     // Engaged reads as the primary blue, otherwise the quiet blue; each variant carries its own hover fill
     styleGameButton(button, on ? 'primary' : 'quiet', true);
     button.style.whiteSpace = 'nowrap';
+    if (hasCoarsePointer()) button.style.minHeight = '28px';
     button.addEventListener('click', (event) => {
         event.stopPropagation();
         onClick();
