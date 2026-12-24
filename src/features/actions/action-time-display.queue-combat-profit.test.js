@@ -118,6 +118,7 @@ vi.mock('../../utils/all-zones-snapshot.js', async (importOriginal) => ({
 }));
 
 const { default: actionTimeDisplay, estimateCombatQueueRow } = await import('./action-time-display.js');
+const { zoneSimRateKey } = await import('../../utils/all-zones-snapshot.js');
 
 const NOW = new Date(2026, 8, 17, 12, 0, 0).getTime();
 const HOUR = 60 * 60 * 1000;
@@ -511,6 +512,32 @@ describe('the Queued Actions panel shows what a fight is expected to make', () =
 
         expect(profits(menu)).toEqual(['Profit: +2.00M (1.00M/hr)']);
         expect(menu.querySelector('.mwi-queue-action-profit').title).toContain('not known');
+    });
+
+    test('a single-zone rate with an unpriced running cost is marked as a ceiling', async () => {
+        const stored = {
+            version: 1,
+            rates: {},
+        };
+        stored.rates[zoneSimRateKey(GOBO, 3, COMBAT_ID)] = {
+            zoneHrid: GOBO,
+            difficultyTier: 3,
+            loadoutId: String(COMBAT_ID),
+            encountersPerHour: 500,
+            profitPerHour: 1_000_000,
+            unpricedDrops: [],
+            unpricedCosts: ['/items/donut'],
+            savedAt: NOW - HOUR,
+            hours: 24,
+        };
+        game.rates = stored.rates;
+        await actionTimeDisplay.refreshCombatSnapshot();
+        game.currentActions = [combatAction(1)];
+        const menu = queueMenu(['Gobo Planet (T3)']);
+        actionTimeDisplay.injectQueueTimes(menu);
+        await flush();
+
+        expect(profits(menu)).toEqual(['Profit: \u2264 +2.00M (1.00M/hr)']);
     });
 
     test('a Fight ∞ row reads the rate alone, and the total says it is short', async () => {
