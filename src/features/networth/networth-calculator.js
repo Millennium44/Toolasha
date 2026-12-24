@@ -37,6 +37,7 @@ import { refreshMarketValues, marketValueFor, reconcileBook } from '../../utils/
 import { calculateItemValueBatch } from '../../utils/networth-worker-manager.js';
 import { DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
 import { describeChestValue } from '../../utils/chest-value-minimum.js';
+import { taskShopTokenPrice, TASK_CRYSTAL_HRID } from '../../utils/task-shop-value.js';
 import { getKeyUnitCost } from '../../utils/key-cost.js';
 import { ironCowBook } from '../../utils/ironcow-valuation.js';
 import { readValuationSignature } from './networth-markers.js';
@@ -465,6 +466,13 @@ function priceWithPartial(itemHrid, enhancementLevel, priceCache = null, creditR
 
                 return { price: netValue, partial: chest.minimum };
             }
+        }
+
+        // A Task Crystal is never listed or crafted: it is worth the Task Tokens it is bought with, as
+        // chests and enhancing costs price it. Unreadable yet is 0 and says so
+        if (itemHrid === TASK_CRYSTAL_HRID) {
+            const tokens = taskShopTokenPrice(itemHrid);
+            return tokens ? { price: tokens.price, partial: tokens.partial } : { price: 0, partial: true };
         }
 
         // Try crafting cost as fallback
