@@ -1653,9 +1653,10 @@ function formatEnhancementDisplay(
 
         // Show breakdown
         const achievementRareFind = params.achievementRareFindBonus || 0;
+        const otherRareFind = params.otherRareFindBonus || 0;
         const equipmentRareFind = Math.max(
             0,
-            params.rareFindBonus - (params.houseRareFindBonus || 0) - achievementRareFind
+            params.rareFindBonus - (params.houseRareFindBonus || 0) - achievementRareFind - otherRareFind
         );
         if (equipmentRareFind > 0) {
             lines.push(
@@ -1677,6 +1678,11 @@ function formatEnhancementDisplay(
         if (achievementRareFind > 0) {
             lines.push(
                 `<div style="color: #ffaa55; font-size: 0.8em; padding-left: 10px;"><span style="color: ${GAME_COLORS.textDim};">Achievement:</span> +${achievementRareFind.toFixed(1)}%</div>`
+            );
+        }
+        if (otherRareFind > 0) {
+            lines.push(
+                `<div style="color: #ffaa55; font-size: 0.8em; padding-left: 10px;"><span style="color: ${GAME_COLORS.textDim};">MooPass, Guild and Seal:</span> +${otherRareFind.toFixed(1)}%</div>`
             );
         }
         lines.push('</div>');

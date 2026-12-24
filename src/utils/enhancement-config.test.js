@@ -66,7 +66,9 @@ vi.mock('../core/data-manager.js', () => ({
                 ? character.personalWisdom
                 : buff === '/buff_types/action_speed'
                   ? character.personalSpeed
-                  : 0,
+                  : buff === '/buff_types/rare_find'
+                    ? character.personalRareFind || 0
+                    : 0,
         get characterData() {
             return character.characterData;
         },
@@ -99,6 +101,7 @@ beforeEach(() => {
     character.personalWisdom = 0;
     character.achievementFlat = {};
     character.personalSpeed = 0;
+    character.personalRareFind = 0;
 });
 
 // The values the settings panel ships with — a professional enhancer, not this character
@@ -494,6 +497,28 @@ describe('buffs the game applies beyond gear, house, tea and community', () => {
         const params = getProRatesParams();
         expect(params.otherWisdomBonus).toBe(0);
         expect(params.otherSpeedBonus).toBe(0);
+        expect(params.otherRareFindBonus || 0).toBe(0);
+    });
+
+    test('rare find counts the Rarity shrine and the Seal of Rare Find, detected and on the manual bench', () => {
+        // Skilling Rarity shrine level 5 is 7.5%; the Seal is the game's flat boost
+        character.characterData.guildActionTypeBuffsMap = enhancing([
+            { typeHrid: '/buff_types/rare_find', flatBoost: 0.075 },
+        ]);
+        character.personalRareFind = 0.6;
+        for (const autoDetect of [true, false]) {
+            character.settings = autoDetect
+                ? { enhanceSim_autoDetect: true }
+                : { enhanceSim_autoDetect: false, ...SHIPPED };
+            resetDetectedSettingsCache();
+            const params = getEnhancingParams();
+            expect(params.otherRareFindBonus).toBeCloseTo(67.5, 9);
+            expect(params.rareFindBonus - params.houseRareFindBonus - params.achievementRareFindBonus).toBeCloseTo(
+                67.5,
+                9
+            );
+        }
+        expect(getProRatesParams().otherRareFindBonus || 0).toBe(0);
     });
 });
 
