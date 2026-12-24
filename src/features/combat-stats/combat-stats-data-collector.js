@@ -7,7 +7,7 @@ import webSocketHook from '../../core/websocket.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import { sessionKey, archiveSession } from './combat-session-history.js';
-import { characterKey, readScoped, readScopedFrom, writeScoped } from '../../utils/character-key.js';
+import { characterKey, readScoped, readScopedCheckedFrom, writeScoped } from '../../utils/character-key.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import { runningCombatAction } from '../../utils/combat-actions.js';
 import { isLabyrinthFightActive } from '../combat/labyrinth-activity.js';
@@ -236,6 +236,8 @@ class CombatStatsDataCollector {
         // Scoped key → fingerprint of the party record this page last handed to storage; see `_writeIfChanged`
         this._writtenPrints = new Map();
         this._ownSetDepth = 0;
+        // The stored counts have not been read (a load under way, or one that failed), so nothing is saved over them
+        this._trackingUnread = false;
         this._foreignWritesHeard = false;
         this.partyLastKnownConsumables = {}; // { playerName: { itemHrid: { itemHrid, lastSeenCount } } }
 
@@ -341,6 +343,8 @@ class CombatStatsDataCollector {
      */
     onCharacterSwitching() {
         this._resetTrackersInMemory();
+        // An unread record was the departing character's; the arriving one's own load says for itself
+        this._trackingUnread = false;
         this.latestCombatData = null;
         this.latestIsLabyrinth = false;
         this.currentBattleId = null;
@@ -655,15 +659,28 @@ class CombatStatsDataCollector {
             // Memory is about to be replaced by what storage holds, so what this page last wrote no longer
             // describes it
             this._writtenPrints.clear();
+            // Until the stored counts are in memory, a save would put this page's few over them
+            this._trackingUnread = true;
             // The three records (each with its legacy bare key) in one readonly transaction. Their keys are
             // built now, with `owner`, and every step below re-checks the character before using what it read.
             const batchBases = [CONSUMABLE_TRACKER_KEY, PARTY_TRACKERS_KEY, PARTY_SNAPSHOTS_KEY];
-            const batch = await storage.getMany(
+            const batch = await storage.tryGetMany(
                 batchBases.flatMap((base) => [characterKey(base), base]),
                 COMBAT_STORE
             );
             if (dataManager.getCurrentCharacterId() !== owner) return;
-            const saved = await readScopedFrom(CONSUMABLE_TRACKER_KEY, batch, COMBAT_STORE, null, DISCARD_LEGACY);
+            if (batch === null) {
+                console.warn(
+                    '[Combat Stats] Consumable tracking could not be read; not saved until a new run or reload'
+                );
+                return;
+            }
+            const { value: saved } = await readScopedCheckedFrom(
+                CONSUMABLE_TRACKER_KEY,
+                batch,
+                COMBAT_STORE,
+                DISCARD_LEGACY
+            );
             if (dataManager.getCurrentCharacterId() !== owner) return;
             if (saved) {
                 // Restore tracking state
@@ -721,11 +738,10 @@ class CombatStatsDataCollector {
             }
 
             // Load party member trackers (MCS-style)
-            const savedPartyTrackers = await readScopedFrom(
+            const { value: savedPartyTrackers } = await readScopedCheckedFrom(
                 PARTY_TRACKERS_KEY,
                 batch,
                 COMBAT_STORE,
-                null,
                 DISCARD_LEGACY
             );
             if (dataManager.getCurrentCharacterId() !== owner) return;
@@ -760,12 +776,18 @@ class CombatStatsDataCollector {
             }
 
             // Load party snapshots
-            const savedSnapshots = await readScopedFrom(PARTY_SNAPSHOTS_KEY, batch, COMBAT_STORE, null, DISCARD_LEGACY);
+            const { value: savedSnapshots } = await readScopedCheckedFrom(
+                PARTY_SNAPSHOTS_KEY,
+                batch,
+                COMBAT_STORE,
+                DISCARD_LEGACY
+            );
             if (dataManager.getCurrentCharacterId() !== owner) return;
             if (savedSnapshots) {
                 this.partyConsumableSnapshots = savedSnapshots;
             }
             this._writtenPrints.clear();
+            this._trackingUnread = false;
         } catch (error) {
             console.error('[Combat Stats] Error loading consumable tracking:', error);
         }
@@ -805,9 +827,9 @@ class CombatStatsDataCollector {
             // `onCharacterSwitching` blanks these trackers synchronously, so
             // what the resumed half writes is an EMPTY record over the arriving
             // character's stored counts, resetting their consumption rates.
-            if (!owner) return false;
+            if (!owner || this._trackingUnread) return false;
             if (!(await storeReadable(CONSUMABLE_TRACKER_KEY))) return false;
-            if (dataManager.getCurrentCharacterId() !== owner) return false;
+            if (dataManager.getCurrentCharacterId() !== owner || this._trackingUnread) return false;
             const MAX_WINDOW_MS = 24 * 60 * 60 * 1000;
 
             // Save current player tracker
@@ -978,6 +1000,8 @@ class CombatStatsDataCollector {
      */
     async resetConsumableTracking() {
         this._resetTrackersInMemory();
+        // A new run: the stored counts are cleared below, so nothing unread is left to protect
+        this._trackingUnread = false;
         // Fire-and-forget: don't await debounced writes so callers aren't blocked
         writeScoped(CONSUMABLE_TRACKER_KEY, null, COMBAT_STORE);
         writeScoped(PARTY_TRACKERS_KEY, null, COMBAT_STORE);

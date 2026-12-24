@@ -67,11 +67,14 @@ vi.mock('../../core/storage.js', () => {
             get,
             getJSON: get,
             // One transaction; the per-key hook still fires for each key, in order
-            getMany: async (keys) => {
+            tryGetMany: async (keys) => {
                 world.batches.push([...keys]);
+                if (world.unreadable) return null;
                 const read = (key) => {
                     world.onGet?.(key);
-                    return world.stored.has(key) ? structuredClone(world.stored.get(key)) : null;
+                    return world.stored.has(key)
+                        ? { found: true, value: structuredClone(world.stored.get(key)) }
+                        : { found: false, value: null };
                 };
                 return new Map(keys.map((key) => [key, read(key)]));
             },
@@ -170,6 +173,7 @@ beforeEach(() => {
     world.actionDetails = {};
     world.stored = new Map();
     world.onGet = null;
+    world.unreadable = false;
     world.batches = [];
     collector.cleanup();
     world.handlers = {};
@@ -209,6 +213,38 @@ describe('the first battle after load', () => {
         // The hour was spent consuming, so it stays in the time base
         expect(self().excludedMs).toBe(0);
         expect(collector.calcElapsedSeconds()).toBeCloseTo(HOUR / SECOND, 0);
+    });
+
+    test('counts that could not be read are not saved over, and a later load still has them', async () => {
+        await warmUp((battleId) => battle({ battleId, self: [slot(GUMMY, 1000)] }));
+        await collector.onConsumableUsed(used(GUMMY, 999));
+        const stored = structuredClone(world.stored.get('consumableTracker_char-self'));
+
+        // A reload whose read fails; storage is back by the next battle
+        collector.onCharacterSwitching();
+        world.unreadable = true;
+        await collector.loadConsumableTracking();
+        world.unreadable = false;
+        await collector.onNewBattle(battle({ battleId: 5, self: [slot(GUMMY, 998)] }));
+        await collector.onConsumableUsed(used(GUMMY, 997));
+        expect(world.stored.get('consumableTracker_char-self')).toEqual(stored);
+
+        collector.onCharacterSwitching();
+        await collector.loadConsumableTracking();
+        expect(self().actualConsumed[GUMMY]).toBe(1);
+        // Read now, so saving goes on; so does a new run after an unread one
+        await collector.onConsumableUsed(used(GUMMY, 996));
+        expect(world.stored.get('consumableTracker_char-self').actualConsumed[GUMMY]).toBeGreaterThan(1);
+    });
+
+    test('after an unread load, a new run is saved as usual', async () => {
+        world.unreadable = true;
+        await collector.loadConsumableTracking();
+        world.unreadable = false;
+        await collector.onNewBattle(battle({ battleId: 5, self: [slot(GUMMY, 998)] }));
+        const next = new Date(T0).toISOString();
+        await collector.onNewBattle(battle({ battleId: 1, runStart: next, self: [slot(GUMMY, 990)] }));
+        expect(world.stored.get('consumableTracker_char-self').runKey).toBe(next);
     });
 
     test('a record saved by an older build is a fresh baseline, not a gap to credit', async () => {

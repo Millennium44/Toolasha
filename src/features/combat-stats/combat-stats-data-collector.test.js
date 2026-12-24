@@ -79,6 +79,14 @@ vi.mock('../../core/storage.js', () => ({
             const value = await read(key);
             return value == null ? { found: false, value: null } : { found: true, value };
         },
+        tryGetMany: async (keys) => {
+            const reads = new Map();
+            for (const key of keys) {
+                const value = await read(key);
+                reads.set(key, value == null ? { found: false, value: null } : { found: true, value });
+            }
+            return reads;
+        },
         set: async (key, value, storeName) => {
             // Like the real one: announced synchronously, before the first await
             store.emit({ storeName, keys: [key], origin: 'local' });
