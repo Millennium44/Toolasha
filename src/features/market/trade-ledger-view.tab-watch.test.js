@@ -31,7 +31,7 @@ vi.mock('../../core/data-manager.js', () => ({
     default: { getItemDetails: () => ({ name: 'Holy Cheese' }) },
 }));
 vi.mock('./trade-ledger-store.js', () => ({
-    default: { getRecords: () => [], isReady: () => true, hasUnreadRecords: () => false, onceLoaded: () => () => {} },
+    default: { getRecords: () => [], isReady: () => true, unreadText: () => null, onceLoaded: () => () => {} },
 }));
 vi.mock('./estimated-listing-age.js', () => ({
     default: { personalListings: async () => [], cachedTopOfBook: () => null },

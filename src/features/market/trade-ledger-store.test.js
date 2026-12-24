@@ -2639,6 +2639,8 @@ describe('a day record that cannot be read while the single key is folded into i
 
         expect(LEDGER().get(REC(DAY1))).toEqual(held);
         expect(LEDGER().get(RECORDS_KEY)).toEqual([fill(2, DAY1)]);
+        expect(tradeLedgerStore.hasUnreadRecords()).toBe(true);
+        expect(tradeLedgerStore.unreadText()).toContain('2026-01-01');
     });
 });
 

@@ -115,8 +115,8 @@ vi.mock('./mooket/market-price-store.js', () => ({ default: { get: () => null } 
 vi.mock('./marketplace-shortcuts.js', () => ({ default: {} }));
 vi.mock('../../utils/csv-export.js', async (importOriginal) => ({
     ...(await importOriginal()),
-    downloadCsv: (_name, text) => {
-        world.csv = text;
+    downloadCsv: (name, text) => {
+        Object.assign(world, { csv: text, csvName: name });
     },
 }));
 vi.mock('../../utils/panel-geometry.js', () => ({
@@ -140,7 +140,8 @@ const HISTORY_READ = 'tradeHistory_char1';
 const LEDGER_READ = 'tradeLedgerState_char1';
 const LEDGER_FIRST_READ = 'tradeLedgerRecordsSplit_char1';
 const T = Date.UTC(2026, 0, 2, 12);
-const BUCKET = Math.floor(T / 86_400_000);
+const BUCKET = '2026-01-02';
+const DAY_BEFORE = '2026-01-01';
 
 const settle = async () => {
     for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0));
@@ -190,7 +191,7 @@ const exportLedger = () => [...document.querySelectorAll('button')].find((b) => 
 
 let started;
 beforeEach(async () => {
-    Object.assign(world, { characterId: 'char1', on: true, lastBook: null, csv: null });
+    Object.assign(world, { characterId: 'char1', on: true, lastBook: null, csv: null, csvName: null });
     world.gates.clear();
     world.failing.clear();
     world.log = [
@@ -305,10 +306,10 @@ describe('the Trade Ledger opened while it is read', () => {
     });
 
     test.each([
-        ['the first read fails', LEDGER_FIRST_READ],
-        ['the days cannot be listed', '*keys'],
-        ['the only day cannot be read', `tradeLedgerRec_char1_${BUCKET}`],
-    ])('%s: says so, not empty, and exports nothing', async (_name, key) => {
+        ['the first read fails', LEDGER_FIRST_READ, 'Some recorded fills'],
+        ['the days cannot be listed', '*keys', 'Some recorded fills'],
+        ['the only day cannot be read', `tradeLedgerRec_char1_${BUCKET}`, BUCKET],
+    ])('%s: says so, not empty, and the export says it too', async (_name, key, missing) => {
         world.failing.add(key);
         const release = hold(LEDGER_READ);
         await start();
@@ -318,17 +319,27 @@ describe('the Trade Ledger opened while it is read', () => {
         expect(ledger()).not.toContain(NOTHING_TRADED);
         expect(ledger()).not.toContain('No completed listings');
         exportLedger();
-        expect(world.csv).toBeNull();
+        expect(world.csvName).toContain('incomplete');
+        expect(window.alert).toHaveBeenCalledWith(expect.stringContaining(missing));
     });
 
-    test('one day of several unreadable: the rest is drawn and called incomplete', async () => {
-        world.stored.set(`tradeLedgerRec_char1_${BUCKET - 1}`, [{ ...fill('egg', 3), t: T - 86_400_000 }]);
-        world.failing.add(`tradeLedgerRec_char1_${BUCKET - 1}`);
+    test('one day of several unreadable: the rest is drawn, measured and exported, and the day is named', async () => {
+        world.stored.set(`tradeLedgerRec_char1_${DAY_BEFORE}`, [{ ...fill('egg', 3), t: T - 86_400_000 }]);
+        world.failing.add(`tradeLedgerRec_char1_${DAY_BEFORE}`);
+        world.log = world.log.map((row) => ({ ...row, status: 'filled', orderQuantity: 5 }));
         await start();
         openLedger();
         await settle();
         expect(ledger()).toContain('cheese');
         expect(ledger()).toContain('incomplete');
+        expect(ledger()).toContain(DAY_BEFORE);
+        expect(document.querySelectorAll('.mwi-trade-ledger-fill-times table')).not.toHaveLength(0);
+
+        exportLedger();
+        expect(world.csv).toContain('cheese');
+        expect(world.csv).toContain('milk');
+        expect(world.csvName).toContain('incomplete');
+        expect(window.alert).toHaveBeenCalledWith(expect.stringContaining(DAY_BEFORE));
     });
 
     test.each([

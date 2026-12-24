@@ -341,10 +341,11 @@ class TradeLedgerView {
      */
     ledgerNotice() {
         if (!tradeLedgerStore.isReady()) return 'Reading your trade ledger…';
-        if (!tradeLedgerStore.hasUnreadRecords()) return null;
+        const unread = tradeLedgerStore.unreadText();
+        if (!unread) return null;
         return this.aggregates?.items.length
-            ? 'Some recorded fills could not be read, so these figures are incomplete. Reload the page to try again.'
-            : 'Your recorded fills could not be read. They are not lost; reload the page to try again.';
+            ? `${unread} could not be read, so these figures are incomplete. Reload the page to try again.`
+            : `${unread} could not be read. They are not lost; reload the page to try again.`;
     }
 
     /**
@@ -653,13 +654,19 @@ class TradeLedgerView {
             return;
         }
 
-        if (tradeLedgerStore.hasUnreadRecords()) {
-            container.appendChild(this.buildFillTimeNote('Not shown: your recorded fills could not all be read.'));
-            return;
+        const unread = tradeLedgerStore.unreadText();
+        if (unread) {
+            container.appendChild(
+                this.buildFillTimeNote(
+                    `${unread} could not be read, so listings filled then are missing or misread here.`
+                )
+            );
         }
 
         const { sell, buy } = this.fillTimes;
         if (sell.filled === 0 && sell.censored === 0 && buy.filled === 0 && buy.censored === 0) {
+            // With fills missing, "none completed" is not known
+            if (unread) return;
             container.appendChild(
                 this.buildFillTimeNote(
                     'No completed listings in the log yet. A listing counts once every unit on it has filled.'
@@ -1018,12 +1025,11 @@ class TradeLedgerView {
      * on screen rather than silently exporting more than was visible.
      */
     exportCSV() {
-        // A file missing fills without saying so would pass for the whole ledger
-        const notice = this.ledgerNotice();
-        if (notice) {
-            alert(`${notice} Nothing was exported.`);
+        if (!tradeLedgerStore.isReady()) {
+            alert(`${this.ledgerNotice()} Nothing was exported.`);
             return;
         }
+        const unread = tradeLedgerStore.unreadText();
         const columns = [
             { key: 'item', label: 'Item' },
             { key: 'enhancementLevel', label: 'Enhancement' },
@@ -1046,7 +1052,11 @@ class TradeLedgerView {
             item: this.getItemName(item.itemHrid),
             lastActivity: new Date(item.lastActivity).toISOString(),
         }));
-        downloadCsv(csvFilename('trade-ledger'), toCsv(rows, columns));
+        // A file missing fills without saying so would pass for the whole ledger: its name says it too
+        downloadCsv(csvFilename(unread ? 'trade-ledger-incomplete' : 'trade-ledger'), toCsv(rows, columns));
+        if (unread) {
+            alert(`${unread} could not be read and are not in the exported file. Reload the page to try again.`);
+        }
     }
 
     /**

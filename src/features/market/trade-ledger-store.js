@@ -501,6 +501,9 @@ registerSyncRetention({
     floorMarkers: true,
 });
 
+/** How many unread days {@link TradeLedgerStore#unreadText} names */
+const UNREAD_DAYS_NAMED = 5;
+
 class TradeLedgerStore {
     constructor() {
         /** Where the last colliding fill was moved from and to (see `spaceFills`) */
@@ -511,6 +514,8 @@ class TradeLedgerStore {
         this.isLoaded = false;
         /** The last load could not read every stored record, so what is held may be short of what is stored */
         this.loadFailed = false;
+        /** The days (`YYYY-MM-DD`, UTC) that load could not read; empty when it cannot say which are missing */
+        this.unreadDays = [];
         /** One-shot callbacks waiting for the load to end (see {@link onceLoaded}) */
         this._loadWaiters = new Set();
         this.initHandler = null;
@@ -1182,6 +1187,8 @@ class TradeLedgerStore {
         const current = () => this._generation === started && ledgerCharId() === charId;
         const capsEpoch = this._capsEpoch;
         let unreadable = false;
+        /** Days that could not be read; one the split met after it was given up on does not reach this load */
+        let days = [];
         try {
             const markerProbe = await storage.tryGet(charKey(SPLIT_MARKER_BASE, charId), LEDGER_STORE);
             if (!current()) return;
@@ -1195,6 +1202,8 @@ class TradeLedgerStore {
                 const legacyProbe = await storage.tryGet(charKey(RECORDS_BASE, charId), LEDGER_STORE);
                 if (!current()) return;
                 unreadable = !buckets.readable || legacyProbe === null;
+                // Only when nothing else is missing do the days say all of it
+                if (legacyProbe !== null) days = buckets.unreadDays;
                 if (legacyProbe?.found && Array.isArray(legacyProbe.value)) {
                     stored = mergeRecords(stored, legacyProbe.value);
                     await withTimeout(this._absorbLegacy(charId, legacyProbe.value), MIGRATION_TIMEOUT_MS, undefined);
@@ -1214,13 +1223,18 @@ class TradeLedgerStore {
                     if (!current()) return;
                     // A split that hangs must not hold up the features that
                     // initialize after this one: fall back to the legacy path
+                    const unreadDays = [];
                     const split = await withTimeout(
-                        this._split(charId, Array.isArray(stored) ? stored : []),
+                        this._split(charId, Array.isArray(stored) ? stored : [], unreadDays),
                         MIGRATION_TIMEOUT_MS,
                         false
                     );
                     if (!current()) return;
                     this._legacy = !split;
+                    if (unreadDays.length > 0) {
+                        unreadable = true;
+                        days = [...unreadDays];
+                    }
                     this.records = mergeRecords(stored, this.records);
                 }
             }
@@ -1238,6 +1252,7 @@ class TradeLedgerStore {
             }
         } catch (error) {
             unreadable = true;
+            days = [];
             console.error('[TradeLedger] Failed to load ledger:', error);
             // Keep whatever is in memory; an empty ledger here would be written
             // back over the stored one by the next fill
@@ -1253,6 +1268,7 @@ class TradeLedgerStore {
         }
         this.isLoaded = true;
         this.loadFailed = unreadable;
+        this.unreadDays = days;
         this._loadedFor = charId;
         // A ledger at its cap evicts, and records its floor for sync, on the
         // load too: day records a pull wrote back before the floor was recorded
@@ -1293,6 +1309,21 @@ class TradeLedgerStore {
      */
     hasUnreadRecords() {
         return this.loadFailed;
+    }
+
+    /**
+     * What the last load could not read, as the subject of "could not be read".
+     * @returns {string|null} Null when everything was read
+     */
+    unreadText() {
+        if (!this.loadFailed) return null;
+        const days = this.unreadDays;
+        if (days.length === 0) return 'Some recorded fills';
+        const more = days.length - UNREAD_DAYS_NAMED;
+        return (
+            `The fills recorded on ${days.slice(0, UNREAD_DAYS_NAMED).join(', ')}` +
+            `${more > 0 ? ` and ${more} more day${more === 1 ? '' : 's'}` : ''} (UTC)`
+        );
     }
 
     /**
@@ -1561,21 +1592,22 @@ class TradeLedgerStore {
      * One key at a time rather than a whole-store read: the store holds the
      * other market trackers too.
      * @param {string} charId - Whose records
-     * @returns {Promise<{records: Array<Object>, readable: boolean}>} The records oldest first, capped, and
-     *   false when the keys could not be listed or a day could not be read
+     * @returns {Promise<{records: Array<Object>, readable: boolean, unreadDays: Array<string>}>} The records oldest
+     *   first, capped; `readable` is false when the keys could not be listed or a day could not be read
      * @private
      */
     async _readBuckets(charId) {
         const keys = await storage.tryGetAllKeys(LEDGER_STORE);
         const records = [];
-        let readable = keys !== null;
+        const unreadDays = [];
         for (const key of recordKeysFor(keys || [], RECORD_PREFIX, charId)) {
             const bucket = await storage.tryGet(key, LEDGER_STORE);
-            if (bucket === null) readable = false;
+            if (bucket === null) unreadDays.push(key.slice(recordKey(charId, '').length));
             else if (Array.isArray(bucket.value)) records.push(...bucket.value);
         }
+        const readable = keys !== null && unreadDays.length === 0;
         if (!readable) console.warn('[TradeLedger] Some stored fills could not be read');
-        return { records: mergeRecords([], records), readable };
+        return { records: mergeRecords([], records), readable, unreadDays };
     }
 
     /**
@@ -1588,10 +1620,11 @@ class TradeLedgerStore {
      * absorbed by that load (see {@link _absorbLegacy}).
      * @param {string} charId - Whose ledger
      * @param {Array<Object>} legacy - The single-key value, possibly empty
+     * @param {Array<string>} [unreadDays] - Takes the days that could not be read, which stop the split
      * @returns {Promise<boolean>} True when the day records are now the record
      * @private
      */
-    async _split(charId, legacy) {
+    async _split(charId, legacy, unreadDays = []) {
         const grouped = groupByBucket(legacy);
         if (grouped.size > 0) {
             const entries = {};
@@ -1599,9 +1632,10 @@ class TradeLedgerStore {
                 const key = recordKey(charId, bucket);
                 // A day that cannot be read is not an empty day: writing over it would drop fills only it holds
                 const probe = await storage.tryGet(key, LEDGER_STORE);
-                if (probe === null) return false;
-                entries[key] = Array.isArray(probe.value) ? mergeRecords(probe.value, records) : records;
+                if (probe === null) unreadDays.push(bucket);
+                else entries[key] = Array.isArray(probe.value) ? mergeRecords(probe.value, records) : records;
             }
+            if (unreadDays.length > 0) return false;
             const written = await storage.putAll(LEDGER_STORE, entries);
             if (written !== grouped.size || storage.isQuotaExceeded()) {
                 console.warn(
@@ -2092,6 +2126,7 @@ class TradeLedgerStore {
         this.states = {};
         this.isLoaded = false;
         this.loadFailed = false;
+        this.unreadDays = [];
         this._loadedFor = null;
         this._legacy = false;
         await this.initialize();
