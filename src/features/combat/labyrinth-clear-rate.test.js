@@ -6979,6 +6979,36 @@ describe('a Reset of the fight outcomes survives a sync pull', () => {
         }
     });
 
+    test('fights since the Reset outlive a fuller copy an earlier merge filed them under', async () => {
+        const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
+        const { merge } = mergeForKey('settings', 'labyrinthFightOutcomes_me');
+        const older = doc({ imp: bucket(11, 500) });
+        const peer = doc({ imp: { ...bucket(1, 3_000), byRules: { now: bucket(1, 3_000) } } });
+        const reset = doc({}, 2_000);
+
+        const expected = { imp: { ...bucket(1, 3_000), byRules: { now: bucket(1, 3_000) } } };
+        for (const met of [merge(older, peer), merge(peer, older)]) {
+            expect(met.totals.imp.attempts).toBe(11);
+            expect(merge(met, reset).totals).toEqual(expected);
+            expect(merge(reset, met).totals).toEqual(expected);
+        }
+        expect(merge(merge(older, reset), peer).totals).toEqual(expected);
+    });
+
+    test('a later clear under the current rules wins a tie, whichever copy is fuller overall', async () => {
+        const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
+        const { merge } = mergeForKey('settings', 'labyrinthFightOutcomes_me');
+        const lost = { attempts: 1, clears: 0, updatedAt: 1_000 };
+        const won = { attempts: 1, clears: 1, updatedAt: 2_000 };
+        const fuller = doc({ imp: { ...bucket(11, 1_000), byRules: { now: lost } } });
+        const peer = doc({ imp: { ...bucket(1, 2_000), byRules: { now: won } } });
+
+        for (const merged of [merge(fuller, peer), merge(peer, fuller)]) {
+            expect(merged.totals.imp.attempts).toBe(11);
+            expect(merged.totals.imp.byRules.now).toEqual(won);
+        }
+    });
+
     test('rooms the peer fought after the Reset survive it', async () => {
         const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
         const { merge } = mergeForKey('settings', 'labyrinthFightOutcomes_me');

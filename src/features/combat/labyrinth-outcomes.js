@@ -113,7 +113,7 @@ export function mergeOutcomeDocuments(stored, memory) {
     // holds the epoch is one that made or took the reset itself.
     // It counts the rooms a reset takes a history from, those fought in again since included.
     const whole = fuller(stored.totals || {}, mine.totals || {});
-    const dropped = Object.keys(whole).length - Object.keys(dropClearedBuckets(whole, clearedAt)).length;
+    const dropped = clearedAt > 0 ? Object.values(whole).filter((bucket) => !outlived(bucket, clearedAt)).length : 0;
     if (ourClear < theirClear && dropped > CLEAR_FOLD_LIMIT) {
         console.warn(
             `[LabyrinthClearRate] Refusing a fold that would drop ${dropped} outcome buckets at once on a reset ` +
@@ -170,6 +170,10 @@ function fuller(stored, mine) {
  * An unstamped bucket is one written before `updatedAt` existed - every fight in
  * it predates any reset that could be pending, so it goes, which is also the
  * bias a Reset behind a confirmation deserves.
+ *
+ * A count under one set of rules is a whole bucket with a clock of its own, and an earlier merge may have put one
+ * from after the reset inside a fuller bucket from before it. It then stands alone, as the device that counted it
+ * would have had it.
  * @param {Object} totals - The merged buckets
  * @param {number} clearedAt - The reset epoch, 0 for a record never reset
  * @returns {Object} The buckets that outlived it
@@ -177,16 +181,29 @@ function fuller(stored, mine) {
 function dropClearedBuckets(totals, clearedAt) {
     if (!(clearedAt > 0)) return totals;
     const kept = {};
-    const outlived = (counted) => (Number(counted?.updatedAt) || 0) > clearedAt;
     for (const [key, bucket] of Object.entries(totals)) {
-        if (!outlived(bucket)) continue;
-        // A count under one set of rules can have stopped before the reset in a bucket that went on after it
         const byRules = Object.entries(bucket.byRules || {});
-        kept[key] = byRules.every(([, counted]) => outlived(counted))
-            ? bucket
-            : { ...bucket, byRules: Object.fromEntries(byRules.filter(([, counted]) => outlived(counted))) };
+        const left = byRules.filter(([, counted]) => outlived(counted, clearedAt));
+        if (outlived(bucket, clearedAt)) {
+            // A count under one set of rules can have stopped before the reset in a bucket that went on after it
+            kept[key] = left.length === byRules.length ? bucket : { ...bucket, byRules: Object.fromEntries(left) };
+        } else if (left.length) {
+            const fullest = left.map(([, counted]) => counted).reduce((a, b) => (outweighs(b, a) ? b : a));
+            kept[key] = { ...fullest, byRules: Object.fromEntries(left) };
+        }
     }
     return kept;
+}
+
+/** Whether something was still being counted after a reset */
+function outlived(counted, clearedAt) {
+    return (Number(counted?.updatedAt) || 0) > clearedAt;
+}
+
+/** Whether a count is the fuller of two, or as full and the later: a clear counts no new attempt */
+function outweighs(a, b) {
+    const more = bucketWeight(a) - bucketWeight(b);
+    return more === 0 ? (Number(a?.updatedAt) || 0) > (Number(b?.updatedAt) || 0) : more > 0;
 }
 
 /**
@@ -205,7 +222,7 @@ function withRulesOf(winner, a, b) {
     }
     for (const [id, counted] of Object.entries(other.byRules || {})) {
         const held = out.byRules?.[id];
-        if (held && bucketWeight(held) >= bucketWeight(counted)) continue;
+        if (held && !outweighs(counted, held)) continue;
         out = { ...out, byRules: { ...out.byRules, [id]: counted } };
     }
     return out;

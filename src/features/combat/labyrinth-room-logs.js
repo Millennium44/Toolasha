@@ -2853,7 +2853,7 @@ class LabyrinthRoomLogs {
         if (leftOut) {
             const rulesLine = document.createElement('div');
             rulesLine.style.cssText = 'color:#9fb4d8; font-size:10px; margin-top:2px;';
-            rulesLine.textContent = `${leftOut} toward any reading of the sim`;
+            rulesLine.textContent = leftOut;
             rulesLine.title =
                 'The game has changed since these fights, or may have. They are all kept, and listed below in rows ' +
                 'of their own.';
