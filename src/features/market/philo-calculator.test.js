@@ -531,6 +531,19 @@ describe('cost basis', () => {
             expect(calc.getRefinementCraftCost(REFINED_HRID)).toBeCloseTo(10 * 20, 6);
         });
 
+        test('a row is costed at its own market price, not a craft from a lone buy offer', () => {
+            mocks.prices[`${OTHER_HRID}+0`] = { ask: null, bid: 20 };
+            mocks.prices[`${REFINED_HRID}+0`] = { ask: 5000, bid: 4500 };
+            calc.pricingMode = 'conservative';
+            const row = calc.calculateRow(REFINED_HRID, widget());
+            expect(row.costSource).toBe('market');
+            expect(row.cost).toBe(5000);
+
+            // Nothing sells the item either: a tradable row is dropped, as any unpriced one is
+            mocks.prices[`${REFINED_HRID}+0`] = { ask: null, bid: 4500 };
+            expect(calc.calculateRow(REFINED_HRID, widget())).toBeNull();
+        });
+
         test('an active artisan tea reduces the priced material count, not just the raw recipe', () => {
             // Without the tea slotted, the craft prices the full 10-shard recipe.
             calc.pricingMode = 'conservative';
