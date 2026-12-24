@@ -5,7 +5,7 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
-import { readScoped, writeScoped } from '../../utils/character-key.js';
+import { readScopedChecked, writeScoped } from '../../utils/character-key.js';
 
 /**
  * Where the panel's own preferences live.
@@ -111,8 +111,15 @@ class DungeonTrackerUIState {
         // without adopting, and what it leaves behind must not be the character
         // it was reading for
         this._resetToDefaults();
-        const savedState = await readScoped(UI_STATE_KEY, 'settings', null, { migrate: 'adopt' });
+        const { ok, value: savedState } = await readScopedChecked(UI_STATE_KEY, 'settings', { migrate: 'adopt' });
         if (currentOwner() !== owner) return;
+        // Unreadable is not "never saved": with no owner, `save()` cannot put these defaults over the stored ones
+        if (!ok) {
+            console.warn(
+                '[Dungeon Tracker UI] Panel preferences could not be read; changes are not saved until a reload'
+            );
+            return;
+        }
 
         this.owner = owner;
         if (savedState) {

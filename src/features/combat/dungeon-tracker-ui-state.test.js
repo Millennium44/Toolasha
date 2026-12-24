@@ -16,10 +16,10 @@ vi.mock('../../core/data-manager.js', () => ({
     default: { getCurrentCharacterId: () => world.charId },
 }));
 vi.mock('../../utils/character-key.js', () => ({
-    readScoped: async (base, _store, defaultValue = null) => {
-        const value = store.get(`${base}_${world.charId}`);
-        return value === undefined ? defaultValue : value;
-    },
+    readScopedChecked: async (base) =>
+        world.unreadable
+            ? { ok: false, value: null }
+            : { ok: true, value: store.get(`${base}_${world.charId}`) ?? null },
     writeScoped: async (base, value) => {
         store.set(`${base}_${world.charId}`, value);
         return true;
@@ -329,5 +329,26 @@ describe('panel width', () => {
             'calc(100vh / var(--toolasha-text-zoom, 1) - 251px - 10px)'
         );
         expect(dungeonTrackerUIState.heightCap(-40)).toBe('calc(100vh / var(--toolasha-text-zoom, 1) - 0px - 10px)');
+    });
+});
+
+describe('preferences that could not be read', () => {
+    test('a click afterwards does not save the defaults over them', async () => {
+        const saved = { isCollapsed: true, groupBy: 'date', position: { x: 5, y: 9 } };
+        store.set('dungeonTracker_uiState_market', saved);
+        world.charId = 'market';
+        world.unreadable = true;
+        await dungeonTrackerUIState.load();
+        world.unreadable = false;
+
+        dungeonTrackerUIState.isKeysExpanded = true;
+        await dungeonTrackerUIState.save();
+        expect(store.get('dungeonTracker_uiState_market')).toEqual(saved);
+
+        // Read again, saving works as before
+        await dungeonTrackerUIState.load();
+        expect(dungeonTrackerUIState.groupBy).toBe('date');
+        await dungeonTrackerUIState.save();
+        expect(store.get('dungeonTracker_uiState_market')).toMatchObject({ groupBy: 'date', isCollapsed: true });
     });
 });
