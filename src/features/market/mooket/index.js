@@ -624,20 +624,17 @@ class MarketHistoryPanel {
 
     async savePrefs() {
         try {
-            const writePrefs = () => {
+            const writePrefs = async () => {
+                // Only prefs whose read failed wait, to be read again first
+                if (this.prefsAtFailedRead && !(await this._recoverPrefs())) return;
                 const prefs = { ...this.prefs };
                 delete prefs.watchlist;
-                return storage.setJSON(PREFS_KEY, prefs, 'settings');
+                await storage.setJSON(PREFS_KEY, prefs, 'settings');
             };
             // Both handed to storage before either is waited for: a write waits out its delay, and pins handed
-            // over only after it were lost with the page when it closed in between. Only prefs whose read failed
-            // wait, to be read again first
+            // over only after it were lost with the page when it closed in between
             watchlistRecord.set(this.watchlist);
-            const pins = watchlistRecord.save();
-            const prefs = this.prefsAtFailedRead
-                ? this._recoverPrefs().then((may) => (may ? writePrefs() : undefined))
-                : writePrefs();
-            await Promise.all([pins, prefs]);
+            await Promise.all([watchlistRecord.save(), writePrefs()]);
         } catch (error) {
             console.error('[MarketHistory] Saving panel preferences failed:', error);
         }
