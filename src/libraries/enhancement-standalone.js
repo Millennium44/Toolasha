@@ -296,17 +296,14 @@ function calculate(params) {
     }
 
     // Step 3: Apply Philosopher's Mirror optimization
-    let mirrorStartLevel = null;
+    const mirrored = new Array(targetLevel + 1).fill(false);
 
     if (philosopherMirrorPrice > 0) {
         for (let level = 3; level <= targetLevel; level++) {
-            const traditionalCost = targetCosts[level];
             const mirrorCost = targetCosts[level - 2] + targetCosts[level - 1] + philosopherMirrorPrice;
 
-            if (mirrorCost < traditionalCost) {
-                if (mirrorStartLevel === null) {
-                    mirrorStartLevel = level;
-                }
+            if (mirrorCost < targetCosts[level]) {
+                mirrored[level] = true;
                 targetCosts[level] = mirrorCost;
             }
         }
@@ -318,25 +315,33 @@ function calculate(params) {
         curr.totalCost < best.totalCost ? curr : best
     );
 
-    if (mirrorStartLevel !== null) {
+    // The mirror decisions are made level by level and need not form one unbroken run up to the target, so the
+    // breakdown walks them back from the target. A target that is not mirror-built is bought the traditional way
+    // whatever lower levels would do.
+    if (mirrored[targetLevel]) {
         // Mirror strategy was optimal
-        const n = targetLevel - mirrorStartLevel;
-        const numLowerTier = fib(n);
-        const numUpperTier = fib(n + 1);
-        const numMirrors = mirrorFib(n);
+        const demand = new Array(targetLevel + 1).fill(0);
+        demand[targetLevel] = 1;
+        const consumedItems = [];
+        let numMirrors = 0;
+        let mirrorStartLevel = targetLevel;
 
-        const lowerTierLevel = mirrorStartLevel - 2;
-        const upperTierLevel = mirrorStartLevel - 1;
+        for (let level = targetLevel; level >= 1; level--) {
+            const quantity = demand[level];
+            if (!quantity) continue;
+            if (mirrored[level]) {
+                numMirrors += quantity;
+                mirrorStartLevel = level;
+                demand[level - 1] += quantity;
+                demand[level - 2] += quantity;
+            } else {
+                consumedItems.unshift({ level, quantity, costEach: targetCosts[level] });
+            }
+        }
 
-        const costLowerTier = targetCosts[lowerTierLevel];
-        const costUpperTier = targetCosts[upperTierLevel];
-        const attemptsLowerTier = targetAttempts[lowerTierLevel];
-        const attemptsUpperTier = targetAttempts[upperTierLevel];
-
-        const totalLowerTierCost = numLowerTier * costLowerTier;
-        const totalUpperTierCost = numUpperTier * costUpperTier;
+        const consumedItemsCost = consumedItems.reduce((sum, item) => sum + item.quantity * item.costEach, 0);
         const totalMirrorsCost = numMirrors * philosopherMirrorPrice;
-        const totalAttempts = numLowerTier * attemptsLowerTier + numUpperTier * attemptsUpperTier;
+        const totalAttempts = consumedItems.reduce((sum, item) => sum + item.quantity * targetAttempts[item.level], 0);
 
         return {
             targetLevel,
@@ -346,16 +351,13 @@ function calculate(params) {
             baseCost: 0,
             materialCost: 0,
             protectionCost: 0,
-            consumedItemsCost: totalLowerTierCost + totalUpperTierCost,
+            consumedItemsCost,
             mirrorCost: totalMirrorsCost,
             totalCost: targetCosts[targetLevel],
             usedMirror: true,
             mirrorStartLevel,
             mirrorCount: numMirrors,
-            consumedItems: [
-                { level: lowerTierLevel, quantity: numLowerTier, costEach: costLowerTier },
-                { level: upperTierLevel, quantity: numUpperTier, costEach: costUpperTier },
-            ],
+            consumedItems,
             traditionalCost: optimalTraditional.totalCost,
         };
     } else {
