@@ -181,6 +181,22 @@ Recorded fights and past checks now note the game rules they were made under, an
 - Crafting plan times with Invigoration count efficiency and Gourmet together.
 - An All Zones run with failed zones is marked partial wherever its results are used.
 
+### Trial scoreboard counts guildmates it cannot name
+
+Damage from trial members whose names have not arrived yet now shows on screen as one "Unnamed" row instead of being left out. Saved results and copied reports are unchanged.
+
+### Damage taken and DPS follow the right fight
+
+Damage taken no longer files a new fight under the last fight's monsters when the game skips the usual start message, and the DPS tile keeps the first room of a new labyrinth run.
+
+### Price panel pins survive a second tab
+
+A pin or price target saved in another tab is no longer dropped when this one saves, and a pin set just before closing the page is kept.
+
+### Another script on the page can manage your lists
+
+It can add and remove Watchlist items and price targets, and set Equipment Watch routes. Open panels update at once, and nothing changes before your lists have loaded.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights
