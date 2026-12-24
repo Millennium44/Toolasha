@@ -259,7 +259,7 @@ export function getHouseRoomName(houseRoomHrid) {
  * Formula from game data:
  * - flatBoostLevelBonus: 0.2% per level
  * - Total: totalLevels × 0.2%
- * - Max: 8 rooms × 8 levels = 64 × 0.2% = 12.8%
+ * - Max: 17 rooms × 8 levels = 136 × 0.2% = 27.2%
  */
 export function calculateHouseRareFind() {
     // Get all house rooms
