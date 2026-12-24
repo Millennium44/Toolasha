@@ -149,6 +149,8 @@ function noteArrival(clock, now, socket) {
             battleTicks: 0,
             battleCounted: 0,
             estimating: false,
+            /** Whether a tick that fought was called untimed, before the burst proved a backlog */
+            untimed: false,
             /** Arrival times over the drain window */
             recent: [[now, 0]],
             // The average as it stood before the silence: the burst's own arrival gaps are not evidence
@@ -297,12 +299,14 @@ function backlogTime(clock, now, ms, alive) {
  * @param {Object} data - `battle_updated` payload
  * @param {number} now - When it arrived, ms
  * @param {Object} [socket] - The socket it came over
- * @returns {{ms: number, untimed: boolean, battleMs: (number|undefined),
- *   tickMs: (number|undefined), stallGap: (number|undefined)}} Fighting time since the last tick or the
+ * @returns {{ms: number, untimed: boolean, provisional: (boolean|undefined), retimed: (boolean|undefined),
+ *   battleMs: (number|undefined), tickMs: (number|undefined), stallGap: (number|undefined)}} Fighting time since the last tick or the
  *   battle's start, and whether this tick follows an uncounted gap inside one battle, so a rate should
  *   leave its damage out too. On the tick that recognizes a backlog, `ms` settles the whole burst (and
  *   may be negative) and `stallGap` is the silence before it. In a backlog `battleMs` is the share of `ms`
- *   that belongs to the battle on screen and `tickMs` the time of this tick alone
+ *   that belongs to the battle on screen and `tickMs` the time of this tick alone. An untimed tick whose
+ *   silence may yet prove a backlog is `provisional`; the recognizing tick is `retimed` when it did, and
+ *   what was left out for that tick then belongs in a rate again
  */
 export function advanceFightClock(clock, data, now, socket) {
     noteArrival(clock, now, socket);
@@ -335,8 +339,15 @@ export function advanceFightClock(clock, data, now, socket) {
     const wasEstimating = clock.run?.estimating === true;
     if (fighting) clock.foughtAt = now;
     const queued = backlogTime(clock, now, ms, fighting);
-    if (queued === null) return { ms, untimed };
+    if (queued === null) {
+        if (!untimed || !fighting || !clock.run) return { ms, untimed };
+        clock.run.untimed = true;
+        return { ms, untimed, provisional: true };
+    }
     const settled = { ...queued, untimed: untimed && !fighting };
-    if (!wasEstimating) settled.stallGap = clock.run.gap;
+    if (!wasEstimating) {
+        settled.stallGap = clock.run.gap;
+        settled.retimed = clock.run.untimed;
+    }
     return settled;
 }

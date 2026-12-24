@@ -71,6 +71,31 @@ let enemyTally = {};
  */
 let gapTally = {};
 
+/**
+ * What the last untimed frame left out of the rates, `{ tally, battle, slots }`, while its silence may
+ * still prove to be a frozen page whose time is counted after all; null otherwise.
+ */
+let leftOut = null;
+
+/** Put back into the rates what was left out for a frame whose time has since been counted */
+function takeBackLeftOut() {
+    if (!leftOut) return;
+    for (const [index, entry] of Object.entries(leftOut.tally)) {
+        const gap = gapTally[index];
+        if (!gap) continue;
+        for (const key of ['damage', 'regen', 'hits', 'misses']) {
+            if (entry[key]) gap[key] = Math.max(0, (gap[key] || 0) - entry[key]);
+        }
+    }
+    // A battle that has since ended has no rate left to mend
+    if (leftOut.battle === battleTaken && battleTaken.untimed) {
+        for (const [slot, damage] of Object.entries(leftOut.slots)) {
+            battleTaken.untimed[slot] = Math.max(0, (battleTaken.untimed[slot] || 0) - damage);
+        }
+    }
+    leftOut = null;
+}
+
 /** Wave name → encounters, damage, range */
 let waves = {};
 
@@ -178,6 +203,7 @@ function beginRun() {
     tally = {};
     enemyTally = {};
     gapTally = {};
+    leftOut = null;
     waves = {};
     battleTaken = { enemies: {}, seconds: 0 };
     encounters = 0;
@@ -536,9 +562,15 @@ export default {
                 // damage, so the totals, tallies and wave stats keep it, with its deaths, revives
                 // and misses; only the per-second rate leaves it out, along with its seconds —
                 // counting the damage with no seconds would inflate the rate.
-                const { ms, battleMs = ms, untimed } = advanceFightClock(clock, data, now, context?.socket);
+                const timing = advanceFightClock(clock, data, now, context?.socket);
+                const { ms, battleMs = ms, untimed } = timing;
+                if (timing.retimed) takeBackLeftOut();
                 foldTaken(tally, events);
                 if (untimed) foldTaken(gapTally, events);
+                if (timing.provisional) {
+                    leftOut = { tally: {}, battle: battleTaken, slots: {} };
+                    foldTaken(leftOut.tally, events);
+                }
                 foldTakenByEnemy(enemyTally, events, (index) => monsters[index] || null);
 
                 // The same hits again, by slot and for this fight only —
@@ -554,6 +586,7 @@ export default {
                     if (untimed) {
                         battleTaken.untimed ||= {};
                         battleTaken.untimed[slot] = (battleTaken.untimed[slot] || 0) + event.damage;
+                        if (timing.provisional) leftOut.slots[slot] = (leftOut.slots[slot] || 0) + event.damage;
                     }
                 }
 

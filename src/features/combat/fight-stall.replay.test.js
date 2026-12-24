@@ -530,3 +530,46 @@ describe('a backlog holding several battles', () => {
         expect(Math.abs(row.deadInWait - dead(plain).deadInWait)).toBeLessThan(3.5);
     });
 });
+
+describe('damage in the first message after a freeze past a minute', () => {
+    /** One long fight: a hit or a heal every tick, and one 3,000 hit in the tick the freeze ends on */
+    const fight = (big) =>
+        oneBattle(300).map((message, index) => {
+            const unit = message.payload.pMap?.[0];
+            if (!unit) return message;
+            const cHP = 5000 - (index % 3) * 100 - (index === big ? 3000 : 0);
+            return { ...message, payload: { ...message.payload, pMap: { 0: { ...unit, cHP, dmgCounter: index } } } };
+        });
+    const read = (messages) => {
+        let battle = null;
+        let run = null;
+        replay(messages, 0, () => {
+            const fightNow = taken.battleTakenBreakdown();
+            battle = { ...fightNow.enemies[0], seconds: fightNow.seconds };
+            run = taken.takenBreakdown();
+        });
+        return { battle, player: run.players[0], seconds: run.seconds };
+    };
+    // Tick 101 is the first to arrive once the page is back, 90 s later
+    const messages = fight(101);
+    const frozen = freeze(messages, [[100 * 1200 + 600, 90_000]]);
+
+    test('is back in both rates once its time is counted', () => {
+        const got = read(frozen);
+        expect(got.player.damage).toBe(read(messages).player.damage);
+        expect(got.player.dps).toBeCloseTo(got.player.damage / got.seconds, 6);
+        expect(got.player.hps).toBeCloseTo(got.player.regen / got.seconds, 6);
+        expect(got.battle.dps).toBeCloseTo(got.battle.damage / got.battle.seconds, 6);
+    });
+
+    test('stays out where nothing was queued behind it', () => {
+        // A closed lid: what happened meanwhile never comes, so its time is not counted either
+        const lost = messages.filter((m) => m.at <= 100 * 1200 || m.at > 100 * 1200 + 90_000);
+        const at = lost.findIndex((m) => m.at > 100 * 1200);
+        const hit = lost.map((m, index) =>
+            index === at ? { ...m, payload: { ...m.payload, pMap: { 0: { ...m.payload.pMap[0], cHP: 1500 } } } } : m
+        );
+        const got = read(hit);
+        expect(got.player.dps).toBeLessThan(got.player.damage / got.seconds - 5);
+    });
+});
