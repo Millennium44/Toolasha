@@ -19,6 +19,7 @@ import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
 import { MARKET_TAB_WATCH_SEL } from '../../utils/selectors.js';
 import { navigateToMarketplace, visibleTabsContainer, insertTabInOrder } from '../../utils/marketplace-tabs.js';
 import { readScoped, writeScoped } from '../../utils/character-key.js';
+import { captureOwner, noteTeardown, stillOurs } from '../../utils/init-ownership.js';
 import listingMarkers, { markerStateFor } from './listing-markers.js';
 
 /** Rows here are finished trades, not working orders. Markers are told so. */
@@ -174,27 +175,28 @@ class MarketHistoryViewer {
         }
 
         this.isInitialized = true;
+        const ticket = captureOwner(this);
 
         // Load K/M/B format preference
-        this.useKMBFormat = await storage.get('marketHistoryKMBFormat', 'settings', false);
+        const useKMBFormat = await storage.get('marketHistoryKMBFormat', 'settings', false);
+        if (!stillOurs(ticket)) return;
+        this.useKMBFormat = useKMBFormat;
 
         // Which date the table shows; anything but a saved "fill" is the listed date
-        this.dateBasis =
-            (await storage.get('marketHistoryDateBasis', 'settings', 'listed')) === 'fill' ? 'fill' : 'listed';
+        const dateBasis = await storage.get('marketHistoryDateBasis', 'settings', 'listed');
+        if (!stillOurs(ticket)) return;
+        this.dateBasis = dateBasis === 'fill' ? 'fill' : 'listed';
 
         // Load saved filters
         await this.loadFilters();
+        // Turned off, or the character switched, while the settings were read: `disable()` has already taken the
+        // tab and its watcher down, and nothing would take down the ones added below
+        if (!stillOurs(ticket)) return;
 
         // A marker registered after this table was built would otherwise not
         // appear until it was next opened — and the scripts that register them
         // load after this one does, so that is the ordinary case rather than
         // the exception
-        // Whatever is already registered goes first. `initialize()` sets
-        // `isInitialized` at the top but reaches here two awaits later, so a
-        // switch landing in between lets the arriving character's initialize
-        // register its own subscription and the parked one then overwrite the
-        // handle — stranding a subscription `disable()` can no longer reach,
-        // and redrawing the table once more for every switch survived.
         this.unsubscribeMarkers?.();
         this.unsubscribeMarkers = listingMarkers.onChange(() => {
             if (this.modal && this.modal.style.display !== 'none') this.renderTable();
@@ -3164,6 +3166,7 @@ class MarketHistoryViewer {
      * Disable the feature
      */
     disable() {
+        noteTeardown(this);
         try {
             if (this.unsubscribeMarkers) {
                 this.unsubscribeMarkers();
