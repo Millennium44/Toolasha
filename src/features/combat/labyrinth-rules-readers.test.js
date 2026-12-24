@@ -9,7 +9,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { afterPatchData, beforePatchData, stampFor } from '../../__fixtures__/labyrinth-rules.js';
+import { afterPatchData, beforePatchData, savedBuild, stampFor } from '../../__fixtures__/labyrinth-rules.js';
 
 const world = vi.hoisted(() => ({
     clientData: null,
@@ -79,7 +79,8 @@ vi.mock('../combat-sim/combat-sim-runner.js', () => ({
     cancelSimulation: () => {},
 }));
 
-import recorder from './labyrinth-fight-recorder.js';
+import storage from '../../core/storage.js';
+import recorder, { mergeAttempts } from './labyrinth-fight-recorder.js';
 import { labyrinthRoomLogs as logs } from './labyrinth-room-logs.js';
 import { simCacheMethods } from './labyrinth-sim-cache.js';
 import { FINGERPRINT_VERSION } from './labyrinth-fingerprint.js';
@@ -89,14 +90,7 @@ const NOW = PATCH + 7_200_000;
 const KEY = 'labyrinthFightRecorder_char1';
 const OLDER = (count) => `${count} fight${count === 1 ? '' : 's'} from before the patch not counted`;
 
-const build = {
-    version: 1,
-    playerDTO: { hrid: 'player1', attackLevel: 23 },
-    crates: [],
-    communityBuffs: {},
-    labyrinthCombatBuffs: [],
-    fullAbilities: true,
-};
+const build = savedBuild();
 /** Fights as the recorder stored them before it stamped the rules */
 const fights = (count, startedAt, over = {}) =>
     Array.from({ length: count }, (_, index) => ({
@@ -252,7 +246,7 @@ describe('the replay check', () => {
         const result = await context.replayRecordedFights();
 
         expect(result.groups.map((group) => group.fights)).toEqual([3]);
-        expect(result.diagnostics.excluded).toMatchObject({ olderRules: 9, unknownRules: 1 });
+        expect(result.diagnostics.excluded).toMatchObject({ rules: { older: 9, earlierVersion: 0, unknown: 1 } });
         const text = logs.renderReplayResult(result).textContent;
         expect(text).toContain(OLDER(9));
         expect(text).toContain('1 fight not counted');
@@ -322,7 +316,7 @@ describe('the accuracy view', () => {
 
         const show = [...logs.panel.querySelectorAll('span')].find((el) => el.textContent === 'show them on their own');
         show.click();
-        await vi.waitFor(() => expect(listText()).toContain('Before the patch: 4 fights'));
+        await vi.waitFor(() => expect(listText()).toContain('Older fights: 4 fights'));
         expect(accuracy).toHaveBeenLastCalledWith({ since: false, earlier: true });
         expect(listText()).toContain('Old game rules, judged by what was predicted at the time');
         expect(listText()).toContain('show the current rules');
@@ -376,4 +370,82 @@ test('a stamped fight is read by its stamp and not by its time', async () => {
     await load([...before(3, { rules }), ...after(3)]);
     const result = await context.replayRecordedFights();
     expect(result.groups.map((group) => group.fights)).toEqual([6]);
+});
+
+describe('fights from after the patch that carry no stamp', () => {
+    const stored = () => world.records.get(KEY).entries;
+    const NEXT = '2026-12-30T10:00:00.123456789Z';
+
+    test('are stamped as the pool is read, and still count once the game data is rebuilt', async () => {
+        await load([...before(9), ...spanning(), ...after(3)]);
+        await vi.waitFor(() => expect(stored().filter((entry) => entry.rules)).toHaveLength(3));
+        expect(stored()).toHaveLength(13);
+        // Told apart from one taken as a fight opened, and still so after a merge with a copy that has none
+        const { entries } = mergeAttempts(after(3), stored());
+        expect(entries.filter((entry) => entry.rules?.inferred)).toHaveLength(3);
+
+        world.clientData = afterPatchData({ versionTimestamp: NEXT });
+        await load(structuredClone(stored()));
+        const result = await context.replayRecordedFights();
+        expect(result.groups.map((group) => group.fights)).toEqual([3]);
+        expect(result.diagnostics.excluded.rules).toEqual({ older: 9, earlierVersion: 0, unknown: 1 });
+    });
+
+    test('are stamped later when the game data was not there at the time', async () => {
+        world.clientData = null;
+        await load(after(3));
+        expect(recorder.recordedAttempts().some((entry) => entry.rules)).toBe(false);
+        world.clientData = afterPatchData();
+        await recorder.load();
+        expect(recorder.recordedAttempts().every((entry) => entry.rules)).toBe(true);
+    });
+
+    test('cost one write, and none when every fight has its stamp', async () => {
+        const update = vi.spyOn(storage, storage.update ? 'update' : 'set');
+        await load(after(3));
+        await vi.waitFor(() => expect(stored().every((entry) => entry.rules)).toBe(true));
+        expect(update).toHaveBeenCalledTimes(1);
+        await load(structuredClone(stored()));
+        await recorder.load();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(update).toHaveBeenCalledTimes(1);
+    });
+
+    test('are left alone when the character changed while the pool was read', async () => {
+        world.records.set(KEY, { clearedAt: 0, entries: after(3) });
+        recorder.forget();
+        const loading = recorder.load();
+        world.character = 'char2';
+        await loading;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        world.character = 'char1';
+        expect(world.records.has('labyrinthFightRecorder_char2')).toBe(false);
+        expect(stored().some((entry) => entry.rules)).toBe(false);
+    });
+});
+
+test('fights from another release since the patch are not called older than the patch', async () => {
+    const rules = { ...stampFor(afterPatchData(), { monsterHrid: '/monsters/cyclops' }), gameVersion: 'v1.20261230.0' };
+    world.clientData = afterPatchData({ versionTimestamp: '2026-12-30T10:00:00.123456789Z' });
+    await load(after(9, { rules }));
+    const result = await context.replayRecordedFights();
+    const text = logs.renderReplayResult(result).textContent;
+    expect(text).toContain('9 fights from an earlier game version not counted');
+    expect(text).toContain('From an earlier game version (old rules, not compared with the sim)');
+    expect(text).not.toContain('efore the patch');
+});
+
+test('Export says what the panel says when every fight is left out', async () => {
+    accuracy.mockImplementation(async () => snapshot({ rows: [] }));
+    logs.view = 'accuracy';
+    await logs.renderAccuracy();
+    await logs.exportAccuracy();
+    expect(logs.exportButton.textContent).toBe('No fights counted under the current game rules yet');
+    expect(listText()).toContain(logs.exportButton.textContent);
+
+    accuracy.mockImplementation(async () =>
+        snapshot({ rows: [], leftOut: { older: 0, earlierVersion: 0, unknown: 0 } })
+    );
+    await logs.exportAccuracy();
+    expect(logs.exportButton.textContent).toBe('Nothing recorded yet');
 });

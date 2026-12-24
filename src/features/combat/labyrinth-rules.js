@@ -7,11 +7,12 @@
  * ones fought under the rules now loaded, the ones fought under others, and the ones nothing can place.
  *
  * What counts as a change of rules, any one of:
- * - the patch marker in the game data (the Constellation Temple), the marker `simBuild` was introduced for;
- * - `gameVersion`. It names a release and not a build: it stayed `v1.20260927.0` through five test-server
- *   patches in December 2026. It is the only sign of a rule that lives in the server's code (a parry's heal);
- * - the numbers this fight drew on: the monster and its abilities, and the saved build's items and abilities.
- *   Patches between two `gameVersion`s are data-only and show here.
+ * - a patch in `RULE_CHANGES`, seen in the game data and dated for the fights that carry no stamp. No matching
+ *   numbers bring a fight back across one;
+ * - the numbers this fight drew on: the monster and its abilities, and the saved build's items and abilities;
+ * - `gameVersion`, where those numbers cannot all be compared. It names a release and not a build: it stayed
+ *   `v1.20260927.0` through five test-server patches in December 2026, and moves for releases that change nothing
+ *   a fight reads. With every number the same it is taken for one of those.
  * `versionTimestamp` moves with every build of the data, so it never separates fights by itself; an equal one
  * proves that nothing changed. New items, texts, prices and sort order change none of these.
  *
@@ -23,16 +24,6 @@
 import { hasPatchGameData } from '../../utils/patch-gate.js';
 import { isTestServer } from '../../utils/game-server.js';
 
-/** When the live server (and its CN address, the same server) came back up with the Constellation patch */
-export const LIVE_PATCH_AT = Date.parse('2026-12-24T02:15:00Z');
-
-/**
- * The test server took the same rules in steps: 2026-12-04, 12-13, 12-19, 12-21 and 12-22. A fight with no stamp
- * from between the first step and the day after the last cannot be placed.
- */
-export const TEST_PATCH_FIRST_AT = Date.parse('2026-12-04T00:00:00Z');
-export const TEST_PATCH_DONE_AT = Date.parse('2026-12-23T00:00:00Z');
-
 /** The live hosts; the sim sites the script also runs on are neither server */
 const LIVE_HOSTNAMES = new Set([
     'www.milkywayidle.com',
@@ -41,8 +32,30 @@ const LIVE_HOSTNAMES = new Set([
     'milkywayidlecn.com',
 ]);
 
+/** The rules before the first of `RULE_CHANGES` */
 const BEFORE = 'before';
-const CONSTELLATION = 'constellation';
+
+/**
+ * The patches known to have changed how a labyrinth fight goes, oldest first. Add one here when a patch does that in
+ * the server's code, where no number in the game data shows it.
+ *
+ * `inData` tells from the game data that the patch is in. `live` and `test` are when each server took it: the last
+ * moment surely before it, and the first surely after.
+ *
+ * Constellation: the live server (and its CN address, the same server) came back up with it at 02:15 UTC. The test
+ * server took it in steps, 2026-12-04, 12-13, 12-19, 12-21 and 12-22, so a fight there with no stamp cannot be placed
+ * until the day after the last.
+ */
+export const RULE_CHANGES = [
+    {
+        era: 'constellation',
+        inData: hasPatchGameData,
+        live: [Date.parse('2026-12-24T02:15:00Z'), Date.parse('2026-12-24T02:15:00Z')],
+        test: [Date.parse('2026-12-04T00:00:00Z'), Date.parse('2026-12-23T00:00:00Z')],
+    },
+];
+
+const ERAS = [BEFORE, ...RULE_CHANGES.map((change) => change.era)];
 
 /** Starts every digest; bump it when what a digest covers changes, or old digests would read as other rules */
 const DIGEST_FORMAT = '1';
@@ -88,16 +101,34 @@ export function rulesServer(hostname) {
  * The rules a moment fell under, for a record that says nothing but when it was made.
  * @param {number} at - Milliseconds since the epoch
  * @param {'live'|'test'|null} server
- * @returns {'before'|'constellation'|null} Null when the moment cannot be placed
+ * @returns {string|null} One of `ERAS`; null when the moment cannot be placed
  */
 function eraAt(at, server) {
-    if (!(at > 0)) return null;
-    if (server === 'live') return at < LIVE_PATCH_AT ? BEFORE : CONSTELLATION;
-    if (server === 'test') {
-        if (at < TEST_PATCH_FIRST_AT) return BEFORE;
-        return at >= TEST_PATCH_DONE_AT ? CONSTELLATION : null;
+    if (!(at > 0) || !server) return null;
+    let era = BEFORE;
+    for (const change of RULE_CHANGES) {
+        const [from, done] = change[server];
+        if (at < from) return era;
+        if (at < done) return null;
+        era = change.era;
     }
-    return null;
+    return era;
+}
+
+/** The rules the game data shows */
+const eraIn = (clientData) => RULE_CHANGES.findLast((change) => change.inData(clientData))?.era ?? BEFORE;
+
+/** Whether one era came before another; false when either is not known */
+const isEarlier = (era, than) => ERAS.includes(era) && ERAS.indexOf(era) < ERAS.indexOf(than);
+
+/**
+ * When a build of the game data was made. The server writes nanoseconds, and a date with more than three decimals is
+ * left to each browser to read or refuse.
+ * @param {string|null|undefined} version - `versionTimestamp`
+ * @returns {number} Milliseconds since the epoch, or NaN
+ */
+export function dataBuiltAt(version) {
+    return Date.parse(String(version ?? '').replace(/(\.\d{3})\d+/, '$1'));
 }
 
 /**
@@ -115,8 +146,8 @@ function eraAt(at, server) {
  */
 export function labyrinthRulesNow(clientData, { hostname, at = Date.now() } = {}) {
     const server = rulesServer(hostname);
-    const loaded = clientData?.actionDetailMap ? (hasPatchGameData(clientData) ? CONSTELLATION : BEFORE) : null;
-    const stale = loaded === BEFORE && eraAt(at, server) === CONSTELLATION;
+    const loaded = clientData?.actionDetailMap ? eraIn(clientData) : null;
+    const stale = isEarlier(loaded, eraAt(at, server));
     return {
         server,
         era: stale ? null : loaded,
@@ -172,13 +203,22 @@ function roomDigest(clientData, monsterHrid) {
     if (!monster) return null;
     return cachedDigest(clientData, String(monsterHrid), () => {
         const abilities = Array.isArray(monster.abilities) ? monster.abilities : [];
-        return digestOf([
-            monster,
-            // With their default triggers, which are when a monster uses them
-            abilities.map((ability) => clientData.abilityDetailMap?.[ability?.abilityHrid]),
-            clientData.combatTriggerDependencyDetailMap,
-        ]);
+        // With their default triggers, which are when a monster uses them
+        const details = abilities.map((ability) => clientData.abilityDetailMap?.[ability?.abilityHrid]);
+        return digestOf([monster, details, triggerRows(clientData, details)]);
     });
+}
+
+/** The rows of the trigger table that these abilities' triggers go by */
+function triggerRows(clientData, value) {
+    const used = new Set();
+    const collect = (entry) => {
+        if (!entry || typeof entry !== 'object') return;
+        if (typeof entry.dependencyHrid === 'string') used.add(entry.dependencyHrid);
+        for (const child of Object.values(entry)) collect(child);
+    };
+    collect(value);
+    return [...used].sort().map((hrid) => [hrid, clientData.combatTriggerDependencyDetailMap?.[hrid]]);
 }
 
 /** Every hrid a saved build names, in the parts of it the labyrinth simulator reads */
@@ -218,9 +258,11 @@ function buildDigest(clientData, inputs) {
                     clientData.houseRoomDetailMap?.[hrid]?.actionBuffs,
                     clientData.houseRoomDetailMap?.[hrid]?.globalBuffs,
                     clientData.labyrinthCrateDetailMap?.[hrid],
-                    clientData.talismanModifierDetailMap?.[hrid],
+                    clientData.talismanModifierDetailMap?.[hrid]?.keys,
+                    clientData.talismanModifierDetailMap?.[hrid]?.gradeValues,
                 ])
                 .filter((row) => row.slice(1).some((entry) => entry !== undefined)),
+            triggerRows(clientData, inputs.playerDTO.abilities),
         ])
     );
 }
@@ -238,7 +280,7 @@ export function rulesStamp(now, { monsterHrid = '', replayInputs = null } = {}) 
     const stamp = {
         server: now.server,
         // What the data showed, even in a tab whose data was out of date; the reader holds it against the time
-        era: hasPatchGameData(now.clientData) ? CONSTELLATION : BEFORE,
+        era: eraIn(now.clientData),
         gameVersion: now.gameVersion,
         dataVersion: now.dataVersion,
     };
@@ -257,7 +299,7 @@ const text = (value) => (typeof value === 'string' && value ? value.slice(0, 64)
  * @returns {Object|null}
  */
 export function copyRulesStamp(stamp) {
-    if (stamp?.era !== BEFORE && stamp?.era !== CONSTELLATION) return null;
+    if (!ERAS.includes(stamp?.era)) return null;
     const copy = {
         server: stamp.server === 'live' || stamp.server === 'test' ? stamp.server : null,
         era: stamp.era,
@@ -286,8 +328,9 @@ function eraOf(record, server) {
     const stamp = record?.rules;
     if (stamp?.era) {
         // A tab that kept its old data after the server restarted with new rules
-        if (stamp.era === BEFORE && eraAt(start, stamp.server ?? server) === CONSTELLATION) return null;
-        return stamp.era;
+        if (isEarlier(stamp.era, eraAt(start, stamp.server ?? server))) return null;
+        // One this build has not heard of comes from a newer build's list
+        return ERAS.includes(stamp.era) ? stamp.era : null;
     }
     const era = eraAt(start, server);
     // Running while the server went down for the patch
@@ -306,7 +349,8 @@ function digestsDiffer(was, is) {
  * @param {Object} record - A recorded attempt, or a logged room
  * @param {ReturnType<typeof labyrinthRulesNow>} now
  * @param {Object|null} [inputs] - The saved build, when the record only references it
- * @returns {'current'|'older'|'unknown'} `older` is any other set of rules, which in practice is an earlier one
+ * @returns {'current'|'older'|'earlierVersion'|'unknown'} `older` is across one of `RULE_CHANGES`; `earlierVersion`
+ *   is a change between two of those: other numbers, or another release whose numbers cannot all be compared
  */
 export function rulesOf(record, now, inputs = record?.replayInputs) {
     const era = eraOf(record, now?.server ?? null);
@@ -316,17 +360,44 @@ export function rulesOf(record, now, inputs = record?.replayInputs) {
     const stamp = record.rules;
     if (!stamp?.era) {
         // No numbers to compare, so the loaded data must be no newer than the fight
-        const builtAt = Date.parse(now.dataVersion ?? '');
-        return builtAt <= spanOf(record).start ? 'current' : 'unknown';
+        return dataBuiltAt(now.dataVersion) <= spanOf(record).start ? 'current' : 'unknown';
     }
-    if (stamp.gameVersion !== now.gameVersion) return stamp.gameVersion && now.gameVersion ? 'older' : 'unknown';
     if (stamp.dataVersion && stamp.dataVersion === now.dataVersion) return 'current';
 
     const room = digestsDiffer(stamp.room, roomDigest(now.clientData, record.monsterHrid));
-    // Null for a fight stamped without its build, too: whether its gear changed cannot be told
     const build = digestsDiffer(stamp.build, buildDigest(now.clientData, inputs));
-    if (room || build) return 'older';
-    return room === false && build === false ? 'current' : 'unknown';
+    if (room || build) return 'earlierVersion';
+    // Every number the same, so a new release that changed none of them
+    if (room === false && build === false) return 'current';
+    if (!stamp.gameVersion || !now.gameVersion) return 'unknown';
+    if (stamp.gameVersion !== now.gameVersion) return 'earlierVersion';
+    // Stamped without its build: the same release and the same monster have to do. A build that was stamped and is
+    // no longer held is a comparison known to be missing
+    return room === false && !stamp.build ? 'current' : 'unknown';
+}
+
+/**
+ * Give the fights of a pool that carry no stamp the one they would have been given, while that can still be told.
+ *
+ * An unstamped fight counts only until the game data is next rebuilt; after that nothing says which numbers it was
+ * fought with. A fight that reads as current now was fought with the numbers now loaded, so they are its stamp. One
+ * whose build is not held gets a stamp without it, as a fight whose start was missed does. `inferred` marks a stamp
+ * worked out this way and not seen as the fight opened, so a later build can judge it again. No reader asks yet.
+ *
+ * @param {Array<Object>} attempts - The whole pool; not changed
+ * @param {ReturnType<typeof labyrinthRulesNow>} now
+ * @returns {Array<Object>} `attempts` itself when there is nothing to add
+ */
+export function stampCurrentFights(attempts, now) {
+    if (!now?.era) return attempts;
+    let changed = false;
+    const stamped = attempts.map((attempt) => {
+        if (attempt?.rules || rulesOf(attempt, now) !== 'current') return attempt;
+        const { monsterHrid, replayInputs } = attempt;
+        changed = true;
+        return { ...attempt, rules: { ...rulesStamp(now, { monsterHrid, replayInputs }), inferred: true } };
+    });
+    return changed ? stamped : attempts;
 }
 
 /**
@@ -335,7 +406,7 @@ export function rulesOf(record, now, inputs = record?.replayInputs) {
  *
  * @param {Array<Object>} attempts - The whole pool
  * @param {ReturnType<typeof labyrinthRulesNow>} now
- * @returns {function(Object): ('current'|'older'|'unknown')}
+ * @returns {function(Object): ('current'|'older'|'earlierVersion'|'unknown')}
  */
 export function poolRulesReader(attempts, now) {
     const builds = new Map();
@@ -349,53 +420,22 @@ export function poolRulesReader(attempts, now) {
  * Sort a pool by the rules its fights were fought under.
  * @param {Array<Object>} attempts
  * @param {ReturnType<typeof labyrinthRulesNow>} now
- * @returns {{current: Array<Object>, older: Array<Object>, unknown: Array<Object>}}
+ * @returns {{current: Array<Object>, older: Array<Object>, earlierVersion: Array<Object>, unknown: Array<Object>}}
  */
 export function splitByRules(attempts, now) {
     const read = poolRulesReader(attempts, now);
-    const out = { current: [], older: [], unknown: [] };
+    const out = { current: [], older: [], earlierVersion: [], unknown: [] };
     for (const attempt of attempts || []) out[read(attempt)].push(attempt);
     return out;
-}
-
-/**
- * Every number a player can bring to a combat room, or to a skilling one.
- *
- * A running count spans builds and keeps none of them, so it cannot be held to the gear it was made with the way a
- * single fight is. It is held to all gear instead: new equipment starts the count again, a change to prices, texts
- * or recipes does not.
- *
- * @param {Object|null} clientData
- * @param {boolean} combat - Combat numbers, else skilling ones
- * @returns {string}
- */
-function gearDigest(clientData, combat) {
-    return cachedDigest(clientData, combat ? 'gear:combat' : 'gear:skilling', () => {
-        const values = (map, read) =>
-            Object.keys(map || {})
-                .sort()
-                .map((hrid) => [hrid, ...read(map[hrid] || {})])
-                .filter((row) => row.slice(1).some((value) => value && Object.keys(value).length > 0));
-        return digestOf([
-            clientData.enhancementLevelTotalBonusMultiplierTable,
-            values(clientData.itemDetailMap, ({ equipmentDetail: gear }) =>
-                combat
-                    ? [gear?.combatStats, gear?.combatEnhancementBonuses]
-                    : [gear?.noncombatStats, gear?.noncombatEnhancementBonuses]
-            ),
-            values(clientData.houseRoomDetailMap, (room) => [room.actionBuffs, room.globalBuffs]),
-            values(clientData.talismanModifierDetailMap, (line) => [line.keys, line.gradeValues]),
-            clientData.labyrinthCrateDetailMap,
-            combat ? clientData.abilityDetailMap : null,
-        ]);
-    });
 }
 
 /**
  * What a running count needs to know of the rules it is counted under.
  *
  * `sighting` is the exact data in use, for telling whether anything changed between two looks at a floor.
- * `keyFor` is the rules one room is under, and is what counts are filed under.
+ * `keyFor` is the rules one room is under, and is what counts are filed under: the patch, the release and the
+ * monster's numbers. A count spans builds and keeps none of them, so gear is not part of it, and with gear
+ * unchecked a new release starts the count again.
  *
  * @param {ReturnType<typeof labyrinthRulesNow>} now
  * @returns {{sighting: string, keyFor: function(string): string}|null} Null when the rules cannot be told
@@ -405,10 +445,7 @@ export function countingRules(now) {
     const base = `${now.era}|${now.gameVersion ?? ''}`;
     return {
         sighting: `${base}|${now.dataVersion ?? ''}`,
-        keyFor: (subjectHrid) => {
-            const room = roomDigest(now.clientData, subjectHrid);
-            return `${base}|${room ?? ''}|${gearDigest(now.clientData, !String(subjectHrid).startsWith('/skills/'))}`;
-        },
+        keyFor: (subjectHrid) => `${base}|${roomDigest(now.clientData, subjectHrid) ?? ''}`,
     };
 }
 
@@ -424,17 +461,30 @@ export function countedBeforePatch(at, server) {
     return eraAt(Number(at), server) === BEFORE;
 }
 
+/**
+ * How many fights a split left out, by reason.
+ * @param {ReturnType<typeof splitByRules>} split
+ * @returns {{older: number, earlierVersion: number, unknown: number}}
+ */
+export function leftOutCounts({ older, earlierVersion, unknown }) {
+    return { older: older.length, earlierVersion: earlierVersion.length, unknown: unknown.length };
+}
+
+/** How many that is in all */
+export const leftOutTotal = ({ older = 0, earlierVersion = 0, unknown = 0 } = {}) => older + earlierVersion + unknown;
+
 const fights = (count) => `${count} fight${count === 1 ? '' : 's'}`;
 
 /**
  * The sentence for the fights a reading left out.
- * @param {{older?: number, unknown?: number}} counts
+ * @param {{older?: number, earlierVersion?: number, unknown?: number}} counts - As `leftOutCounts` gives them
  * @param {{stale?: boolean}|null} [now] - The rules now loaded, to say when they are out of date
  * @returns {string} Empty when nothing was left out
  */
-export function leftOutText({ older = 0, unknown = 0 } = {}, now = null) {
+export function leftOutText({ older = 0, earlierVersion = 0, unknown = 0 } = {}, now = null) {
     const parts = [];
     if (older > 0) parts.push(`${fights(older)} from before the patch not counted`);
+    if (earlierVersion > 0) parts.push(`${fights(earlierVersion)} from an earlier game version not counted`);
     if (unknown > 0) {
         parts.push(
             now?.stale

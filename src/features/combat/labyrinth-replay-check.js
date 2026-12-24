@@ -503,7 +503,7 @@ export function deriveObserved(attempts) {
  * game after it.
  *
  * @param {Array<Object>} attempts - From the recorder
- * @param {function(Object): string} [rulesOf] - `poolRulesReader()`: `current`, `older` or `unknown` for a fight
+ * @param {function(Object): string} [rulesOf] - `poolRulesReader()`: which rules a fight was under, as `rulesOf` names them
  * @returns {Array<Object>} One summary per monster+level bucket and set of rules, most-fought first
  */
 export function summarizePool(attempts, rulesOf) {

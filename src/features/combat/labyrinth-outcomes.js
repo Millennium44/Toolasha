@@ -575,7 +575,7 @@ export const outcomeMethods = {
 
     /**
      * What was actually observed for a monster at a level under the current game rules, if anything.
-     * @returns {{attempts: number, clears: number, leftOut: {older: number, unknown: number, text: string}}|null}
+     * @returns {{attempts: number, clears: number, leftOut: {older: number, earlierVersion: number, unknown: number, text: string}}|null}
      *   `leftOut` counts the fights not included
      */
     observedOutcome(monsterHrid, roomLevel) {
@@ -642,7 +642,7 @@ export const outcomeMethods = {
      *
      * @param {{since?: boolean, earlier?: boolean}} [options]
      * @returns {Promise<{rows: Array<Object>, summary: Object, earlier: boolean,
-     *   leftOut: {older: number, unknown: number, text: string}}>}
+     *   leftOut: {older: number, earlierVersion: number, unknown: number, text: string}}>}
      */
     async accuracySnapshot({ since = false, earlier = false } = {}) {
         await this.loadOutcomes();
@@ -668,8 +668,7 @@ export const outcomeMethods = {
         if (since && this._baseline) {
             // What was left out by the mark already is no part of the period
             const marked = leftOutOf(this._baseline.totals);
-            left.older = Math.max(0, left.older - marked.older);
-            left.unknown = Math.max(0, left.unknown - marked.unknown);
+            for (const reason of Object.keys(left)) left[reason] = Math.max(0, left[reason] - marked[reason]);
         }
         const totals = earlier ? totalsBesides(all, current) : current;
 

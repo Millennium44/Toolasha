@@ -54,7 +54,7 @@
  */
 
 import { nearMissRemainder, MIN_LAB_FIGHTS } from './labyrinth-replay-check.js';
-import { splitByRules, leftOutText } from './labyrinth-rules.js';
+import { leftOutCounts, splitByRules, leftOutText } from './labyrinth-rules.js';
 import { burnSummary } from './labyrinth-run-ledger-math.js';
 
 /**
@@ -114,12 +114,14 @@ export function rushFloorVerdict(
     const sourceAttempts = Array.isArray(attempts) ? attempts : [];
     const buildKnown = Boolean(snapshotsReady && currentFingerprint);
     // Only fights stamped with the current fingerprint can describe today's near misses
-    const byRules = rules ? splitByRules(sourceAttempts, rules) : { current: sourceAttempts, older: [], unknown: [] };
+    const byRules = rules
+        ? splitByRules(sourceAttempts, rules)
+        : { current: sourceAttempts, older: [], earlierVersion: [], unknown: [] };
     const current = buildKnown
         ? byRules.current.filter((attempt) => String(attempt?.fingerprint || '') === String(currentFingerprint))
         : [];
     const otherBuilds = byRules.current.length - current.length;
-    const otherRules = leftOutText({ older: byRules.older.length, unknown: byRules.unknown.length }, rules);
+    const otherRules = leftOutText(leftOutCounts(byRules), rules);
     const nearMiss = nearMissRemainder(current, minLosses);
     const burn = burnSummary(runs, 'torch');
     const cap = Number(torchCap) || 0;

@@ -59,6 +59,7 @@
  * history there is, and retired once they are not.
  */
 
+import dataManager from '../../core/data-manager.js';
 import { createPersistedRecord, mergeById } from '../../utils/persisted-record.js';
 import { copyReplayInputs, replayBuildKey, legacyReplayBuildKey, replayBuildIdFor } from './labyrinth-replay-inputs.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
@@ -74,7 +75,7 @@ import {
 import { scriptVersion } from '../../utils/script-version.js';
 import { isTestServer } from '../../utils/game-server.js';
 import { FINGERPRINT_SPEC, FINGERPRINT_VERSION, isCurrentFingerprintVersion } from './labyrinth-fingerprint.js';
-import { copyRulesStamp } from './labyrinth-rules.js';
+import { copyRulesStamp, labyrinthRulesNow, stampCurrentFights } from './labyrinth-rules.js';
 
 /** The labyrinth store, shared with the sim cache — this is labyrinth history */
 const STORE = 'labyrinth';
@@ -558,14 +559,21 @@ function modelMarker() {
  * @returns {Promise<Array<Object>|null>} null when the read failed or a reset overtook it; safe to retry
  */
 export async function load() {
-    if (record.isLoaded()) return attempts;
+    if (record.isLoaded()) {
+        // Asked again now in case the game data had not arrived when the pool was read
+        stampPool();
+        return attempts;
+    }
     if (loading) return loading;
     const started = poolGeneration;
+    const owner = dataManager.getCurrentCharacterId?.();
     loading = (async () => {
         try {
             record.set(storedRecord(internReplayBuilds(attempts), clearedAtOf(record.get())));
             if (!(await record.load()) || started !== poolGeneration) return null;
             attempts = entriesOf(readStored(record.get()));
+            // A switch whose `forget()` has not come yet: this pool is not the one that would be written to
+            if (dataManager.getCurrentCharacterId?.() === owner) stampPool();
             return attempts;
         } catch (error) {
             console.error('[LabyrinthFightRecorder] Reading the fight pool failed:', error);
@@ -576,6 +584,17 @@ export async function load() {
         }
     })();
     return loading;
+}
+
+/**
+ * Write the current rules onto the fights recorded without them, while their time still says they were fought under
+ * these. One save through the record's fold, and none when no fight needs it.
+ */
+function stampPool() {
+    const stamped = stampCurrentFights(attempts, labyrinthRulesNow(dataManager.getInitClientData?.()));
+    if (stamped === attempts) return;
+    attempts = stamped;
+    persist();
 }
 
 /**
@@ -600,6 +619,7 @@ export function forget() {
  */
 async function refreshFromPull() {
     const started = poolGeneration;
+    const owner = dataManager.getCurrentCharacterId?.();
     for (let round = 0; round < 3; round++) {
         const held = attempts;
         const heldLength = held.length;
@@ -610,6 +630,8 @@ async function refreshFromPull() {
         const next = entriesOf(readStored(record.get()));
         const changed = next.map(attemptIdentity).join() !== attempts.map(attemptIdentity).join();
         attempts = next;
+        // A device on an older build sends its fights without a stamp
+        if (dataManager.getCurrentCharacterId?.() === owner) stampPool();
         if (changed) {
             for (const listener of [...poolListeners]) {
                 try {

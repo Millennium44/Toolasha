@@ -154,9 +154,10 @@ export function sanitizeExport(value) {
  * @returns {Object}
  */
 export function buildAccuracyExport({ snapshot = null, attempts = [], replay = null, character = null, rules } = {}) {
-    const { current, legacy, legacyModel, legacyFingerprint, olderRules, unknownRules } = splitModelCohorts(attempts, {
-        rules,
-    });
+    const { current, legacy, legacyModel, legacyFingerprint, olderRules, earlierVersionRules, unknownRules } =
+        splitModelCohorts(attempts, {
+            rules,
+        });
     return {
         format: 'toolasha-labyrinth-accuracy',
         version: 1,
@@ -191,8 +192,12 @@ export function buildAccuracyExport({ snapshot = null, attempts = [], replay = n
             legacyModelExcluded: legacyModel.length,
             legacyFingerprintExcluded: legacyFingerprint.length,
             olderRulesExcluded: olderRules.length,
+            earlierVersionRulesExcluded: earlierVersionRules.length,
             unknownRulesExcluded: unknownRules.length,
-            rulesNote: leftOutText({ older: olderRules.length, unknown: unknownRules.length }, rules),
+            rulesNote: leftOutText(
+                { older: olderRules.length, earlierVersion: earlierVersionRules.length, unknown: unknownRules.length },
+                rules
+            ),
         },
         // The tick-capture file this export can be paired with, when one was
         // saved this session (guarded: test doubles may not carry the accessor)

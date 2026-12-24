@@ -106,6 +106,7 @@ import {
     isBeaconReveal,
 } from './labyrinth-supplies.js';
 import { outcomeMethods } from './labyrinth-outcomes.js';
+import { leftOutTotal } from './labyrinth-rules.js';
 import {
     simCacheMethods,
     DEFAULT_SIM_PRECISION_PCT,
@@ -8597,7 +8598,7 @@ class LabyrinthClearRate {
                 `${observed.clears}/${observed.attempts} (${(check.observed * 100).toFixed(0)}%)${note}`
             );
         }
-        const leftOut = (observed?.leftOut?.older || 0) + (observed?.leftOut?.unknown || 0);
+        const leftOut = leftOutTotal(observed?.leftOut);
         if (leftOut > 0) addRow('Older Fights', `${leftOut} not counted`, observed.leftOut.text);
 
         if (monster) {

@@ -1,7 +1,7 @@
 /** Saved room inputs, independent of unrelated loadouts and the current build. */
 import { deriveObserved, MIN_LAB_FIGHTS } from './labyrinth-replay-check.js';
 import { FINGERPRINT_VERSION } from './labyrinth-fingerprint.js';
-import { splitByRules } from './labyrinth-rules.js';
+import { leftOutCounts, splitByRules } from './labyrinth-rules.js';
 
 /**
  * A recorded cohort needs at least this many fights before a replay is worth a sim.
@@ -192,10 +192,11 @@ export function replayBuildSummary(inputs, itemDetailMap = {}) {
  */
 export function replayCandidates(attempts, fingerprint, rules) {
     const cohorts = new Map();
-    const byRules = rules ? splitByRules(attempts, rules) : { current: attempts, older: [], unknown: [] };
+    const byRules = rules
+        ? splitByRules(attempts, rules)
+        : { current: attempts, older: [], earlierVersion: [], unknown: [] };
     const excluded = {
-        olderRules: byRules.older.length,
-        unknownRules: byRules.unknown.length,
+        rules: leftOutCounts(byRules),
         build: 0,
         invalidSnapshot: 0,
         incomplete: 0,

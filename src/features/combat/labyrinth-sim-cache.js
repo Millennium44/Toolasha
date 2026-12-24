@@ -957,7 +957,7 @@ export const simCacheMethods = {
             cohorts: describeReplayCohorts(candidates, itemDetailMap),
             selected: selection.applied ? stored : [],
             max: MAX_REPLAY_GROUPS,
-            leftOut: leftOutText({ older: excluded.olderRules, unknown: excluded.unknownRules }, rules),
+            leftOut: leftOutText(excluded.rules, rules),
         };
     },
 
@@ -1006,7 +1006,7 @@ export const simCacheMethods = {
         const diagnostics = {
             excluded,
             // Fights from other game rules, which the sims below cannot be held against
-            leftOut: leftOutText({ older: excluded.olderRules, unknown: excluded.unknownRules }, rules),
+            leftOut: leftOutText(excluded.rules, rules),
             eligibleGroups: candidates.length,
             failedGroups: 0,
             // Honest either way: with a selection in force this is every

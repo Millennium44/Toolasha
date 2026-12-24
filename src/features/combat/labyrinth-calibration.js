@@ -57,8 +57,8 @@ export const CALIBRATION_BANDS = [
  * Three tests, and an attempt has to pass each one it is put to.
  *
  * The game's rules, asked first so the count of fights left out is the whole of them: a clear chance simulated
- * for the game as it was says nothing about the game as it is. `olderRules` were fought under other rules than
- * the ones loaded, `unknownRules` cannot be placed, and neither is measured. See labyrinth-rules.js.
+ * for the game as it was says nothing about the game as it is. `olderRules` were fought before a
+ * patch, `earlierVersionRules` under other numbers since, `unknownRules` cannot be placed, and neither is measured. See labyrinth-rules.js.
  *
  * `model.fullKit`: attempts recorded since the sim switched every path to full
  * monster abilities carry it, older records do not. Their predictions came from
@@ -82,12 +82,14 @@ export const CALIBRATION_BANDS = [
  *   attempts are taken as one set of rules
  * @returns {{current: Array<Object>, legacy: Array<Object>,
  *   legacyModel: Array<Object>, legacyFingerprint: Array<Object>,
- *   olderRules: Array<Object>, unknownRules: Array<Object>}}
+ *   olderRules: Array<Object>, earlierVersionRules: Array<Object>, unknownRules: Array<Object>}}
  */
 export function splitModelCohorts(attempts, { fingerprintVersion = FINGERPRINT_VERSION, rules } = {}) {
-    const byRules = rules ? splitByRules(attempts, rules) : { current: attempts, older: [], unknown: [] };
+    const byRules = rules
+        ? splitByRules(attempts, rules)
+        : { current: attempts, older: [], earlierVersion: [], unknown: [] };
     const current = [];
-    const legacy = [...byRules.older, ...byRules.unknown];
+    const legacy = [...byRules.older, ...byRules.earlierVersion, ...byRules.unknown];
     const legacyModel = [];
     const legacyFingerprint = [];
     for (const attempt of byRules.current || []) {
@@ -109,6 +111,7 @@ export function splitModelCohorts(attempts, { fingerprintVersion = FINGERPRINT_V
         legacyModel,
         legacyFingerprint,
         olderRules: byRules.older,
+        earlierVersionRules: byRules.earlierVersion,
         unknownRules: byRules.unknown,
     };
 }

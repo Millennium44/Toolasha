@@ -612,10 +612,11 @@ export function totalsBesides(totals, current) {
  * @param {Object} current - The same record through {@link totalsUnderRules}
  * @param {{keyFor: function(string): string}|null} rules - `countingRules()`
  * @param {function(number): boolean} isBefore - Whether a moment is before the patch
- * @returns {{older: number, unknown: number}}
+ * @returns {{older: number, earlierVersion: number, unknown: number}} `earlierVersion`: filed since the patch, under
+ *   another release or other monster numbers
  */
 export function entriesLeftOut(totals, current, rules, isBefore) {
-    const out = { older: 0, unknown: 0 };
+    const out = { older: 0, earlierVersion: 0, unknown: 0 };
     for (const [key, bucket] of Object.entries(totals || {})) {
         const attempts = Math.max(0, Number(bucket?.attempts) || 0);
         const left = Math.max(0, attempts - (Number(current?.[key]?.attempts) || 0));
@@ -629,11 +630,13 @@ export function entriesLeftOut(totals, current, rules, isBefore) {
             if (id.startsWith('before|')) filedBefore += Number(counted?.attempts) || 0;
             else filedOther += Number(counted?.attempts) || 0;
         }
-        let older = Math.max(filedBefore, Number(bucket.attemptsBeforePatch) || 0) + filedOther;
+        let older = Math.max(filedBefore, Number(bucket.attemptsBeforePatch) || 0);
         if (isBefore(Number(bucket.updatedAt) || 0)) older = left;
         older = Math.min(left, older);
+        const earlierVersion = Math.min(left - older, filedOther);
         out.older += older;
-        out.unknown += left - older;
+        out.earlierVersion += earlierVersion;
+        out.unknown += left - older - earlierVersion;
     }
     return out;
 }
@@ -1457,7 +1460,7 @@ export function accuracyReport(
         );
     }
     if (earlier) {
-        out.push('EARLIER RULES: fights from before the game patch, or that nothing places after it.');
+        out.push('EARLIER RULES: fights from before the game last changed, or that nothing places after it.');
         out.push('Judged by the predictions made at the time. They say nothing about the current rules.');
     } else if (leftOut?.text) {
         out.push(`Current game rules only: ${leftOut.text}`);

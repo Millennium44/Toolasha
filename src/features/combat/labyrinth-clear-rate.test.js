@@ -11946,6 +11946,26 @@ describe('the outcome record across a game patch', () => {
         expect(tooltip()).toContain('Older Fights40 not counted');
     });
 
+    test('an item added since keeps the count, and a new release starts it again under its own name', async () => {
+        patchLands();
+        await fightOn();
+        const added = afterPatchData({ versionTimestamp: '2026-12-30T10:00:00.123456789Z' });
+        added.itemDetailMap['/items/new_sword'] = { equipmentDetail: { combatStats: { stabAccuracy: 2 } } };
+        load(added);
+        expect((await labyrinthClearRate.accuracySnapshot()).summary).toMatchObject({ attempts: 4, clears: 1 });
+
+        load({ ...added, gameVersion: 'v1.20270115.0' });
+        const { summary, leftOut } = await labyrinthClearRate.accuracySnapshot();
+        expect(summary.attempts).toBe(0);
+        expect(leftOut).toMatchObject({
+            older: 0,
+            earlierVersion: 4,
+            unknown: 0,
+            text: '4 fights from an earlier game version not counted',
+        });
+        expect(tooltip()).toContain('Older Fights4 not counted');
+    });
+
     test('entries read after the patch on a floor last read before it are counted as unknown', async () => {
         await labyrinthClearRate.recordOutcomes(floor(3, 0));
         await labyrinthClearRate.recordOutcomes(floor(3, 2));

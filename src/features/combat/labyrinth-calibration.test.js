@@ -57,6 +57,7 @@ describe('splitModelCohorts', () => {
             legacyModel: [],
             legacyFingerprint: [],
             olderRules: [],
+            earlierVersionRules: [],
             unknownRules: [],
         };
         expect(splitModelCohorts([])).toEqual(empty);

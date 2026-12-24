@@ -55,6 +55,8 @@ import {
     poolRulesReader,
     splitByRules,
     leftOutText,
+    leftOutCounts,
+    leftOutTotal,
 } from './labyrinth-rules.js';
 import { exportMeta, buildAccuracyExport, sanitizeExport, downloadJson } from './labyrinth-accuracy-export.js';
 import { formatKMB, timeReadable } from '../../utils/formatters.js';
@@ -144,6 +146,10 @@ export function sessionIdentity(session) {
     if (!Number.isFinite(startedAt)) return null;
     return `${session.runKey || ''}|${startedAt}`;
 }
+
+/** Why the Accuracy tab shows no rooms, said by the tab and by the Export button on it */
+const NONE_UNDER_THESE_RULES = 'No fights counted under the current game rules yet';
+const NONE_SINCE_THE_MARK = 'Nothing recorded since the mark yet';
 
 /** Newest first, the order the log is kept in */
 const newestFirst = (a, b) => (Number(b?.startedAt) || 0) - (Number(a?.startedAt) || 0);
@@ -2843,14 +2849,14 @@ class LabyrinthRoomLogs {
         }
 
         const byRules = splitByRules(all, rules);
-        const leftOut = leftOutText({ older: byRules.older.length, unknown: byRules.unknown.length }, rules);
+        const leftOut = leftOutText(leftOutCounts(byRules), rules);
         if (leftOut) {
             const rulesLine = document.createElement('div');
             rulesLine.style.cssText = 'color:#9fb4d8; font-size:10px; margin-top:2px;';
             rulesLine.textContent = `${leftOut} toward any reading of the sim`;
             rulesLine.title =
-                'A game patch changed the rules these fights were fought under. They are all kept, and listed ' +
-                'below in rows of their own.';
+                'The game has changed since these fights, or may have. They are all kept, and listed below in rows ' +
+                'of their own.';
             header.appendChild(rulesLine);
         }
 
@@ -2894,7 +2900,10 @@ class LabyrinthRoomLogs {
     /** One pool group: the summary line, and the recent attempts on click */
     renderPoolGroup(group) {
         const key = `${group.monsterHrid}:${group.bucket}:${group.rules || ''}`;
-        const era = { older: ' · before the patch', unknown: ' · rules not known' }[group.rules] || '';
+        const era =
+            { older: ' · before the patch', earlierVersion: ' · earlier game version', unknown: ' · rules not known' }[
+                group.rules
+            ] || '';
         const card = document.createElement('div');
         card.style.cssText =
             'margin-top:4px; padding:4px 6px; border:1px solid rgba(146,182,255,0.2); border-radius:6px; ' +
@@ -3327,14 +3336,31 @@ class LabyrinthRoomLogs {
      */
     renderOlderFights(wanted) {
         if (!wanted) return null;
-        const older = summarizePool(splitByRules(labFightRecorder.recordedAttempts(), this.rulesNow()).older);
+        const { older, earlierVersion } = splitByRules(labFightRecorder.recordedAttempts(), this.rulesNow());
+        const box = document.createElement('div');
+        box.append(
+            ...[
+                this.olderFightsList(earlierVersion, 'From an earlier game version'),
+                this.olderFightsList(older, 'Before the patch'),
+            ].filter(Boolean)
+        );
+        return box.firstChild ? box : null;
+    }
+
+    /**
+     * @param {Array<Object>} fights - Fights under one other set of rules
+     * @param {string} label - Which
+     * @returns {HTMLElement|null} Null without fights
+     */
+    olderFightsList(fights, label) {
+        const older = summarizePool(fights);
         if (!older.length) return null;
         const shown = 5;
         const box = document.createElement('div');
         box.style.cssText = 'margin-top:4px; font-size:10px; color:rgba(221,232,255,0.7);';
         const head = document.createElement('div');
         head.style.cssText = 'font-weight:700;';
-        head.textContent = 'Before the patch (old rules, not compared with the sim):';
+        head.textContent = `${label} (old rules, not compared with the sim):`;
         box.appendChild(head);
         for (const group of older.slice(0, shown)) {
             const row = document.createElement('div');
@@ -3382,9 +3408,12 @@ class LabyrinthRoomLogs {
         } else if (session.incomplete || !session.completed) {
             header.appendChild(this.makeChip('Incomplete', 'rgba(244,124,71,0.22)', '#ffba92'));
         }
-        if (rulesOf({ ...session, monsterHrid: session.subjectHrid }, this.rulesNow()) === 'older') {
-            const chip = this.makeChip('Before patch', 'rgba(146,182,255,0.18)', '#9ec4ff');
-            chip.title = 'Fought before a game patch changed the rules. It does not count toward the sim accuracy.';
+        const era = { older: 'Before patch', earlierVersion: 'Earlier version' }[
+            rulesOf({ ...session, monsterHrid: session.subjectHrid }, this.rulesNow())
+        ];
+        if (era) {
+            const chip = this.makeChip(era, 'rgba(146,182,255,0.18)', '#9ec4ff');
+            chip.title = 'Fought before the game last changed the rules. It does not count toward the sim accuracy.';
             header.appendChild(chip);
         }
         card.appendChild(header);
@@ -3670,9 +3699,7 @@ class LabyrinthRoomLogs {
             !!this.lastAccuracy.earlier === this.earlierRules;
         let snapshot;
         try {
-            snapshot = reuse
-                ? this.lastAccuracy
-                : await this.simSource.accuracy({ since: this.sinceBaseline, earlier: this.earlierRules });
+            snapshot = reuse ? this.lastAccuracy : await this.simSource.accuracy(this.accuracyView());
         } catch (error) {
             console.error('[LabyrinthRoomLogs] Reading the fight record failed:', error);
             if (token !== this.renderToken) return;
@@ -3699,9 +3726,9 @@ class LabyrinthRoomLogs {
             list.appendChild(
                 this.makeNote(
                     leftOut && !snapshot.earlier
-                        ? 'No fights counted under the current game rules yet. They build up as you play.'
+                        ? `${NONE_UNDER_THESE_RULES}. They build up as you play.`
                         : snapshot.since
-                          ? 'Nothing recorded since the mark yet.'
+                          ? `${NONE_SINCE_THE_MARK}.`
                           : 'No labyrinth fights recorded yet. Fight some combat rooms and they will show up here.'
                 )
             );
@@ -3808,6 +3835,11 @@ class LabyrinthRoomLogs {
         return card;
     }
 
+    /** Which reading of the record the Accuracy tab is on, for an export to send the same one */
+    accuracyView() {
+        return { since: this.sinceBaseline, earlier: this.earlierRules };
+    }
+
     /**
      * Put the whole record on the clipboard.
      *
@@ -3816,9 +3848,13 @@ class LabyrinthRoomLogs {
      * rather than JSON because the point is that a person reads it.
      */
     async exportAccuracy() {
-        const snapshot = this.lastAccuracy || (await this.simSource?.accuracy?.());
+        const snapshot = this.lastAccuracy || (await this.simSource?.accuracy?.(this.accuracyView()));
         if (!snapshot?.rows?.length) {
-            this.flashExport('Nothing recorded yet');
+            // What the panel says, or a record whose fights are all left out would be called empty
+            const leftOut = !snapshot?.earlier && leftOutTotal(snapshot?.leftOut) > 0;
+            this.flashExport(
+                leftOut ? NONE_UNDER_THESE_RULES : snapshot?.since ? NONE_SINCE_THE_MARK : 'Nothing recorded yet'
+            );
             return;
         }
 
@@ -3891,7 +3927,7 @@ class LabyrinthRoomLogs {
     async _exportLoadedSanitized(ticket, button) {
         let snapshot = null;
         try {
-            snapshot = this.lastAccuracy || (await this.simSource?.accuracy?.()) || null;
+            snapshot = this.lastAccuracy || (await this.simSource?.accuracy?.(this.accuracyView())) || null;
         } catch (error) {
             console.error('[LabyrinthRoomLogs] Reading the fight record for export failed:', error);
         }
@@ -3983,7 +4019,7 @@ class LabyrinthRoomLogs {
         const head = document.createElement('div');
         head.style.cssText = 'font-weight:700; color:#9ec4ff;';
         head.textContent =
-            `${snapshot.earlier ? 'Before the patch: ' : ''}${summary.attempts} fights over ` +
+            `${snapshot.earlier ? 'Older fights: ' : ''}${summary.attempts} fights over ` +
             `${summary.buckets} monster/level rooms`;
         card.appendChild(head);
         if (snapshot.earlier) {
@@ -4084,8 +4120,8 @@ class LabyrinthRoomLogs {
      * @returns {HTMLElement|null} Null when nothing is left out
      */
     renderLeftOut(snapshot) {
-        const { older = 0, unknown = 0, text = '' } = snapshot.leftOut || {};
-        if (!snapshot.earlier && older + unknown === 0) return null;
+        const text = snapshot.leftOut?.text || '';
+        if (!snapshot.earlier && leftOutTotal(snapshot.leftOut) === 0) return null;
 
         const line = document.createElement('div');
         line.className = 'mwi-lab-rules-line';
@@ -4120,12 +4156,13 @@ class LabyrinthRoomLogs {
      */
     renderReliability(attempts) {
         const rules = this.rulesNow();
-        const { current, legacy, legacyModel, legacyFingerprint, olderRules, unknownRules } = splitModelCohorts(
-            attempts,
-            { rules }
-        );
+        const { current, legacy, legacyModel, legacyFingerprint, olderRules, earlierVersionRules, unknownRules } =
+            splitModelCohorts(attempts, { rules });
         const report = calibrationReport(current);
-        const leftOut = leftOutText({ older: olderRules.length, unknown: unknownRules.length }, rules);
+        const leftOut = leftOutText(
+            { older: olderRules.length, earlierVersion: earlierVersionRules.length, unknown: unknownRules.length },
+            rules
+        );
 
         const card = document.createElement('div');
         card.style.cssText =
@@ -4188,12 +4225,17 @@ class LabyrinthRoomLogs {
 
         // With too few since the patch, the old reading is offered under its own name rather than mixed in. Only
         // what the current sim model and fingerprint would have been measured on
-        const before = report.enough ? null : calibrationReport(splitModelCohorts(olderRules).current);
-        if (before?.count > 0) {
+        const others = [
+            ['From an earlier game version', earlierVersionRules],
+            ['Before the patch', olderRules],
+        ];
+        for (const [label, fights] of report.enough ? [] : others) {
+            const before = calibrationReport(splitModelCohorts(fights).current);
+            if (!(before.count > 0)) continue;
             const old = document.createElement('div');
             old.style.cssText = 'font-size:10px; color:rgba(221,232,255,0.7);';
             old.textContent =
-                `Before the patch (old rules, not the sim now): ${before.count} ` +
+                `${label} (old rules, not the sim now): ${before.count} ` +
                 `fight${before.count === 1 ? '' : 's'}, expected ${before.expected.toFixed(1)} clears, ` +
                 `got ${before.observed}.`;
             card.appendChild(old);
@@ -4253,8 +4295,10 @@ class LabyrinthRoomLogs {
             return button;
         };
 
-        const left = (snapshot.leftOut?.older || 0) + (snapshot.leftOut?.unknown || 0);
-        const whole = left > 0 ? 'Everything recorded under these rules · ' : 'Everything ever recorded · ';
+        const whole =
+            leftOutTotal(snapshot.leftOut) > 0
+                ? 'Everything recorded under these rules · '
+                : 'Everything ever recorded · ';
         if (!snapshot.baselineAt) {
             line.append(
                 whole,
