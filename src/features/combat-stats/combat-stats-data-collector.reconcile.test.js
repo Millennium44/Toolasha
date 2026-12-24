@@ -69,7 +69,7 @@ vi.mock('../../core/storage.js', () => {
             // One transaction; the per-key hook still fires for each key, in order
             tryGetMany: async (keys) => {
                 world.batches.push([...keys]);
-                if (world.unreadable) return null;
+                if (world.unreadable || keys.some((key) => world.damaged?.has(key))) return null;
                 const read = (key) => {
                     world.onGet?.(key);
                     return world.stored.has(key)
@@ -78,8 +78,12 @@ vi.mock('../../core/storage.js', () => {
                 };
                 return new Map(keys.map((key) => [key, read(key)]));
             },
-            tryGet: async (key) =>
-                world.stored.has(key) ? { found: true, value: world.stored.get(key) } : { found: false, value: null },
+            tryGet: async (key) => {
+                if (world.unreadable || world.damaged?.has(key)) return null;
+                return world.stored.has(key)
+                    ? { found: true, value: structuredClone(world.stored.get(key)) }
+                    : { found: false, value: null };
+            },
             set: async (key, value) => {
                 if (value === null) world.stored.delete(key);
                 else world.stored.set(key, structuredClone(value));
@@ -235,6 +239,42 @@ describe('the first battle after load', () => {
         // Read now, so saving goes on; so does a new run after an unread one
         await collector.onConsumableUsed(used(GUMMY, 996));
         expect(world.stored.get('consumableTracker_char-self').actualConsumed[GUMMY]).toBeGreaterThan(1);
+    });
+
+    test.each([
+        ['partyConsumableTrackers_char-self'],
+        ['partyConsumableSnapshots_char-self'],
+        ['partyConsumableSnapshots'],
+    ])('a damaged %s does not cost the player their own counts', async (damagedKey) => {
+        await warmUp((battleId) => battle({ battleId, self: [slot(GUMMY, 1000)] }));
+        await collector.onConsumableUsed(used(GUMMY, 999));
+        const party = { Mate: { [GUMMY]: 5 } };
+        world.stored.set(damagedKey, party);
+
+        collector.onCharacterSwitching();
+        world.damaged = new Set([damagedKey]);
+        try {
+            await collector.loadConsumableTracking();
+            expect(self().actualConsumed[GUMMY]).toBe(1);
+            await collector.onConsumableUsed(used(GUMMY, 998));
+            expect(world.stored.get('consumableTracker_char-self').actualConsumed[GUMMY]).toBe(2);
+            // The one that could not be read is not written over
+            expect(world.stored.get(damagedKey)).toEqual(party);
+        } finally {
+            world.damaged = null;
+            collector.onCharacterSwitching();
+        }
+    });
+
+    test('a party entry that is not a tracker is passed over, and saving goes on', async () => {
+        await warmUp((battleId) => battle({ battleId, self: [slot(GUMMY, 1000)] }));
+        await collector.onConsumableUsed(used(GUMMY, 999));
+        world.stored.set('partyConsumableTrackers_char-self', { Mate: null });
+
+        collector.onCharacterSwitching();
+        await collector.loadConsumableTracking();
+        await collector.onConsumableUsed(used(GUMMY, 998));
+        expect(world.stored.get('consumableTracker_char-self').actualConsumed[GUMMY]).toBe(2);
     });
 
     test('after an unread load, a new run is saved as usual', async () => {

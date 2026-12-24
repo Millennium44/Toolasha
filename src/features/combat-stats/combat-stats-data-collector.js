@@ -238,6 +238,8 @@ class CombatStatsDataCollector {
         this._ownSetDepth = 0;
         // The stored counts have not been read (a load under way, or one that failed), so nothing is saved over them
         this._trackingUnread = false;
+        // Of a load that finished, the records (by unscoped key) that could not be read: only those stay unsaved
+        this._unreadRecords = new Set();
         this._foreignWritesHeard = false;
         this.partyLastKnownConsumables = {}; // { playerName: { itemHrid: { itemHrid, lastSeenCount } } }
 
@@ -345,6 +347,7 @@ class CombatStatsDataCollector {
         this._resetTrackersInMemory();
         // An unread record was the departing character's; the arriving one's own load says for itself
         this._trackingUnread = false;
+        this._unreadRecords.clear();
         this.latestCombatData = null;
         this.latestIsLabyrinth = false;
         this.currentBattleId = null;
@@ -664,16 +667,28 @@ class CombatStatsDataCollector {
             // The three records (each with its legacy bare key) in one readonly transaction. Their keys are
             // built now, with `owner`, and every step below re-checks the character before using what it read.
             const batchBases = [CONSUMABLE_TRACKER_KEY, PARTY_TRACKERS_KEY, PARTY_SNAPSHOTS_KEY];
-            const batch = await storage.tryGetMany(
-                batchBases.flatMap((base) => [characterKey(base), base]),
-                COMBAT_STORE
-            );
+            const scopedKeys = batchBases.map((base) => characterKey(base));
+            const batchKeys = batchBases.flatMap((base, index) => [scopedKeys[index], base]);
+            let batch = await storage.tryGetMany(batchKeys, COMBAT_STORE);
             if (dataManager.getCurrentCharacterId() !== owner) return;
             if (batch === null) {
+                // One damaged record fails the whole batch: each is read on its own, so a party's does not
+                // cost the player their own counts. A bare key is only ever discarded, so one that cannot be
+                // read is as good as absent.
+                const reads = await Promise.all(batchKeys.map((key) => storage.tryGet(key, COMBAT_STORE)));
+                if (dataManager.getCurrentCharacterId() !== owner) return;
+                batch = new Map();
+                batchKeys.forEach((key, index) => {
+                    if (reads[index]) batch.set(key, reads[index]);
+                    else if (!scopedKeys.includes(key)) batch.set(key, { found: false, value: null });
+                });
+            }
+            this._unreadRecords = new Set(batchBases.filter((base, index) => !batch.has(scopedKeys[index])));
+            if (this._unreadRecords.size > 0) {
                 console.warn(
-                    '[Combat Stats] Consumable tracking could not be read; not saved until a new run or reload'
+                    '[Combat Stats] Could not be read, so not saved until a new run or reload:',
+                    [...this._unreadRecords].join(', ')
                 );
-                return;
             }
             const { value: saved } = await readScopedCheckedFrom(
                 CONSUMABLE_TRACKER_KEY,
@@ -750,8 +765,9 @@ class CombatStatsDataCollector {
                 this.partyConsumableTrackers = {};
                 Object.keys(savedPartyTrackers).forEach((playerName) => {
                     const playerTracker = savedPartyTrackers[playerName];
+                    // An entry that is not a tracker is passed over: a throw here would leave the whole load unread
                     if (
-                        playerTracker.actualConsumed &&
+                        playerTracker?.actualConsumed &&
                         playerTracker.defaultConsumed &&
                         playerTracker.inventoryAmount
                     ) {
@@ -789,6 +805,8 @@ class CombatStatsDataCollector {
             this._writtenPrints.clear();
             this._trackingUnread = false;
         } catch (error) {
+            // Saving stays off until a new run or a later load: what is stored was not taken in, so writing this
+            // page's few counts would lose it
             console.error('[Combat Stats] Error loading consumable tracking:', error);
         }
     }
@@ -872,7 +890,9 @@ class CombatStatsDataCollector {
                 waveIntervalSum: self.waveIntervalSum,
                 waveIntervalCount: self.waveIntervalCount,
             };
-            await storage.set(scopedFor(CONSUMABLE_TRACKER_KEY, owner), toSave, COMBAT_STORE);
+            if (!this._unreadRecords.has(CONSUMABLE_TRACKER_KEY)) {
+                await storage.set(scopedFor(CONSUMABLE_TRACKER_KEY, owner), toSave, COMBAT_STORE);
+            }
             if (dataManager.getCurrentCharacterId() !== owner) return false;
 
             // Save party member trackers (MCS-style)
@@ -972,6 +992,7 @@ class CombatStatsDataCollector {
      * @private
      */
     async _writeIfChanged(base, owner, value, fingerprint = JSON.stringify) {
+        if (this._unreadRecords.has(base)) return false;
         const key = scopedFor(base, owner);
         const print = fingerprint(value);
         if (this._writtenPrints.get(key) === print) return true;
@@ -1002,6 +1023,7 @@ class CombatStatsDataCollector {
         this._resetTrackersInMemory();
         // A new run: the stored counts are cleared below, so nothing unread is left to protect
         this._trackingUnread = false;
+        this._unreadRecords.clear();
         // Fire-and-forget: don't await debounced writes so callers aren't blocked
         writeScoped(CONSUMABLE_TRACKER_KEY, null, COMBAT_STORE);
         writeScoped(PARTY_TRACKERS_KEY, null, COMBAT_STORE);
