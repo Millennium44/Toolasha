@@ -129,10 +129,22 @@ describe('when the Combat Sim sees test-server rules', () => {
         expect(rules.testRulesState()).toMatchObject({ ok: false, code: 'base-changed', maps: ['itemDetailMap'] });
     });
 
-    test('data that already has talismans: refused', () => {
+    test('live that has the patch: not offered, and a stored "on" is ignored rather than refusing every run', () => {
         mocks.setting = true;
         mocks.clientData = testData();
-        expect(rules.testRulesState()).toMatchObject({ ok: false, code: 'already-patched' });
+        expect(rules.testRulesOffered()).toBe(false);
+        expect(rules.testRulesRequested()).toBe(false);
+        expect(rules.testRulesState()).toEqual({ on: false });
+        // Live without it is still offered the preview
+        mocks.clientData = liveData();
+        expect(rules.testRulesOffered()).toBe(true);
+    });
+
+    test('data that already has talismans is never patched twice', () => {
+        expect(rules.testRulesState({ requested: true, base: testData() })).toMatchObject({
+            ok: false,
+            code: 'already-patched',
+        });
     });
 
     test('on the test server the setting is not offered, whatever it holds; a debug base offers it', () => {

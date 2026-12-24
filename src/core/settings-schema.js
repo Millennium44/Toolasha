@@ -3270,7 +3270,7 @@ export const settingsGroups = {
             },
             skillingOptimizer_talismans: {
                 id: 'skillingOptimizer_talismans',
-                label: 'Skilling Simulator/Optimizer: Talismans section (test server)',
+                label: 'Skilling Simulator/Optimizer: Talismans section',
                 type: 'checkbox',
                 default: true,
                 get hidden() {
@@ -4113,15 +4113,15 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 requires: 'combatSim',
-                // On the test server the sim already runs on the test rules
+                // On the test server, and on live once its data carries the patch, the sim already runs on these rules
                 get hidden() {
-                    return isTestServer();
+                    return talismansActive();
                 },
                 help: "Live servers only. Simulate, All Zones and Upgrade analysis run on the test server's game data (talismans, changed items and abilities, the new zones), and their results are marked; the rest stays on live rules. Prices stay live: new items are unpriced. Also a checkbox on the Configure tab.",
             },
             combatSim_talismanLineRanking: {
                 id: 'combatSim_talismanLineRanking',
-                label: 'Combat Simulator: Talisman lines ranking (test server)',
+                label: 'Combat Simulator: Talisman lines ranking',
                 type: 'checkbox',
                 default: true,
                 get hidden() {
@@ -5048,7 +5048,7 @@ export const settingsGroups = {
             },
             loadoutTalismanCheck: {
                 id: 'loadoutTalismanCheck',
-                label: 'Test server: warn when loadout talismans will not work',
+                label: 'Loadout panel: Warn when loadout talismans will not work',
                 type: 'checkbox',
                 default: true,
                 get hidden() {
