@@ -215,6 +215,10 @@ The Trade Ledger, Overbid table, Goal Planner and Market History now say they ar
 - All Off and presets stop, and say why, when the undo copy cannot be read or saved.
 - A sync problem that keeps happening is said once instead of every 15 minutes.
 
+### Iron Cow mode keeps your original settings
+
+Turning the mode off and then reloading, switching character or syncing right away could lose the settings you had before it. The saved copy now goes only once your settings are back, and the mode stays as it was, and says why, when that copy cannot be read or saved.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights

@@ -1873,6 +1873,8 @@ class SettingsUI {
             ? 'background: linear-gradient(135deg, #7c5c20, #d4900a); border: 1px solid #ffc65c; ' +
               'box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45); color: #fff9e8; font-weight: 700;'
             : 'background: linear-gradient(135deg, #2a2a2a, #3a3a3a); border: 1px dashed #7c5c20; color: #c0c0c0;';
+        // Presses are ignored while a toggle is still saving, so the chip says so
+        if (modeToggleBusy) chip.style.cssText += ' opacity: 0.5; cursor: progress;';
     }
 
     /**
@@ -1886,6 +1888,7 @@ class SettingsUI {
         // One at a time for the page, not per chip: a remounted panel draws a new chip while a toggle is under way
         if (modeToggleBusy) return;
         modeToggleBusy = true;
+        this._paintModeChip(chip, ironCowMode.isEnabled(), mode);
         const repaint = () => {
             this._paintModeChip(chip, ironCowMode.isEnabled(), mode);
             this._refreshModeChips();
@@ -1908,6 +1911,8 @@ class SettingsUI {
             console.error('[SettingsUI] Toggling a mode failed:', error);
         } finally {
             modeToggleBusy = false;
+            this._paintModeChip(chip, ironCowMode.isEnabled(), mode);
+            this._refreshModeChips();
         }
     }
 

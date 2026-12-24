@@ -906,15 +906,18 @@ describe('the Iron Cow chip', () => {
             chip().click();
             await settle();
             expect(chip().getAttribute('aria-pressed')).toBe('false');
+            expect(chip().style.opacity).toBe('0.5');
 
             document.body.replaceChildren();
             drawPanel();
+            expect(chip().style.opacity).toBe('0.5');
             chip().click();
             await settle();
             expect(mocks.settingsMap.ironCow_enabled.isTrue).toBe(false);
 
             land();
             await settle();
+            expect(chip().style.opacity).toBe('');
             expect(mocks.store.get(KEY)).toBeNull();
             chip().click();
             await settle();
