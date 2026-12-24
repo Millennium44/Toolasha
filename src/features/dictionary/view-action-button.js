@@ -159,8 +159,10 @@ class ViewActionButton {
         // Get item name from title
         const itemName = titleElem.textContent.trim();
 
-        // Look up item HRID from display name (handles ★ ↔ (R) refined variants)
-        const itemHrid = getItemHridFromName(itemName);
+        // The icon drawn under the title names the item whatever the game language; the title text
+        // (handles ★ ↔ (R) refined variants) is the fallback
+        const body = titleElem.parentElement?.querySelector('[class*="ItemDictionary_itemAndDescription"]');
+        const itemHrid = getItemHridFromIconHref(getIconHref(body, 'items_sprite')) || getItemHridFromName(itemName);
         if (!itemHrid) return;
 
         // Check if this item has an associated action

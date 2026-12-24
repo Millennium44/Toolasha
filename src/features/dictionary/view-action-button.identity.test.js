@@ -143,3 +143,20 @@ describe('the action modal behind the missing count', () => {
         expect(lookups.materialCalls).toEqual([]);
     });
 });
+
+describe('the item dictionary', () => {
+    test('a translated dictionary title is resolved by the item icon under it', () => {
+        lookups.itemsByIcon = { [MILK_ICON]: '/items/milk' };
+        findActionForItem.mockReturnValueOnce({ actionHrid: '/actions/milking/cow', type: 'gathering' });
+        document.body.innerHTML =
+            '<div class="ItemDictionary_modalContent__a"><h1 class="ItemDictionary_title__b">牛奶</h1>' +
+            `<div class="ItemDictionary_itemAndDescription__c"><svg><use href="${MILK_ICON}"></use></svg></div></div>`;
+
+        viewActionButton.injectButton(document.querySelector('[class*="ItemDictionary_title"]'));
+        const button = document.querySelector('.mwi-view-action-button');
+        viewActionButton.disable();
+
+        expect(findActionForItem).toHaveBeenCalledWith('/items/milk');
+        expect(button).not.toBeNull();
+    });
+});
