@@ -575,6 +575,13 @@ describe('the material bill a path expects to consume', () => {
 });
 
 describe('calculateMinimumSellPrice', () => {
+    // Costs this size come from a low Enhancing level on high-level gear: adding or taking one coin no longer
+    // changes the number, and the one-coin search ran forever and froze the page
+    test.each([8.1e15, 1.234e16, 3.3e17, 7.7e20])('ends for a cost of %d', (cost) => {
+        const price = calculateMinimumSellPrice(cost, 0, 0, true);
+        expect(price / (cost / (1 - MARKET_TAX))).toBeCloseTo(1, 9);
+    });
+
     test('is the total cost plus the target rate for the time spent', () => {
         // one hour at 10M/hr on top of a 5M cost
         expect(calculateMinimumSellPrice(5_000_000, 3600, 10_000_000, false)).toBe(15_000_000);

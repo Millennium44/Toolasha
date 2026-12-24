@@ -88,6 +88,12 @@ const setPrice = async (modal, text) => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
+describe('breakEvenBid on a cost too large to count in single coins', () => {
+    test.each([8.1e15, 1.234e16, 3.3e17, 7.7e20])('ends for a cost of %d', (cost) => {
+        expect(breakEvenBid(cost, 0.04) / (cost / 0.96)).toBeCloseTo(1, 9);
+    });
+});
+
 describe('Pro bid check line', () => {
     beforeEach(() => {
         mocks.settings.itemTooltip_enhancementPath = true;

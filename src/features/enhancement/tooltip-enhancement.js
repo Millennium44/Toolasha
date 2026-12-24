@@ -39,9 +39,9 @@ import {
 import { getItemPrices } from '../../utils/market-data.js';
 import { sweepProtectFrom } from '../../utils/enhancement-protect-sweep.js';
 import { parseItemCount } from '../../utils/number-parser.js';
-import { MARKET_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
+import { MARKET_TAX } from '../../utils/profit-constants.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
-import { proSellLineText } from './pro-sell-rate.js';
+import { breakEvenBid, proSellLineText } from './pro-sell-rate.js';
 // The pricing rules moved to utils so the sim's advisor and the inventory savings card — each
 // in a bundle that cannot reach this module — could stop carrying their own drifted copies.
 // Re-exported below because this module's own callers import them from here.
@@ -1138,11 +1138,7 @@ export function calculateMinimumSellPrice(totalCost, totalTimeSeconds, hourlyRat
     const taxRate = isIronCowCharacter() ? 0 : MARKET_TAX;
     if (!includeTax || !(taxRate > 0) || !(breakeven > 0) || !Number.isFinite(breakeven)) return breakeven;
     // The game pays floor(price * 0.96) for one listing, so the lowest price that nets the breakeven in whole coins
-    const need = Math.ceil(breakeven);
-    let price = Math.ceil(need / (1 - taxRate));
-    while (price > 1 && floorPriceAfterTax(price - 1, taxRate) >= need) price--;
-    while (floorPriceAfterTax(price, taxRate) < need) price++;
-    return price;
+    return breakEvenBid(breakeven, taxRate);
 }
 
 /**

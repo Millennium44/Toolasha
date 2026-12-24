@@ -40,6 +40,9 @@ export function proSellFigures({ cost, seconds, price, taxRate = sellerTaxRate()
     return { net, profit, perHour: profit / (seconds / 3600) };
 }
 
+/** Above this the one-coin search below cannot be trusted to move: half the largest exact whole number */
+const MAX_SEARCHED_PRICE = Number.MAX_SAFE_INTEGER / 2;
+
 /**
  * The lowest whole-coin price whose after-tax take covers `cost`: cost / (1 - tax), searched so the
  * per-unit floor is respected.
@@ -52,6 +55,9 @@ export function breakEvenBid(cost, taxRate = sellerTaxRate()) {
     const need = Math.ceil(cost);
     if (!(taxRate > 0)) return need;
     let price = Math.ceil(need / (1 - taxRate));
+    // Past the whole numbers a double can tell apart, `price - 1` is `price` again and the search never ends.
+    // The estimate is as exact as a figure that size gets
+    if (price > MAX_SEARCHED_PRICE) return price;
     while (price > 1 && floorPriceAfterTax(price - 1, taxRate) >= need) price--;
     while (floorPriceAfterTax(price, taxRate) < need) price++;
     return price;
