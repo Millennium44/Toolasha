@@ -169,6 +169,10 @@ export function readMonsterUnits(root = document) {
 /**
  * Which drawn monster is which slot of the tick, joined on health.
  *
+ * The tick is read before the game draws it, so a monster dying on this tick
+ * still shows health on screen, and a tile already at zero belongs to an
+ * earlier death. Zero therefore names a slot only when every tile agrees.
+ *
  * @param {Array<{name: string, hp: number}>} units - From `readMonsterUnits`
  * @param {Object} mMap - The tick's monsters
  * @returns {Object<string, string>} Monster index → name, for the ones it is sure of
@@ -176,10 +180,12 @@ export function readMonsterUnits(root = document) {
 export function matchMonsterNames(units, mMap) {
     const names = {};
     if (!units?.length) return names;
+    const oneKind = new Set(units.map((unit) => unit.name)).size === 1;
 
     for (const [index, monster] of Object.entries(mMap || {})) {
         const health = Number(monster?.cHP);
         if (!Number.isFinite(health)) continue;
+        if (health <= 0 && !oneKind) continue;
 
         const candidates = units.filter((unit) => unit.hp === health);
         if (!candidates.length) continue;

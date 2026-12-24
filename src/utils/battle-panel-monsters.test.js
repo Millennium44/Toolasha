@@ -205,6 +205,16 @@ describe('joining the panel to the tick', () => {
         });
     });
 
+    test('a monster dying on this tick is not given the name of an earlier corpse', () => {
+        // The panel still shows the previous tick: the Rat is at 120 until the game draws its death
+        const units = [
+            { name: 'Fly', hp: 0 },
+            { name: 'Rat', hp: 120 },
+        ];
+
+        expect(matchMonsterNames(units, { 1: { cHP: 0 } })).toEqual({});
+    });
+
     test('nothing drawn is nothing claimed', () => {
         expect(matchMonsterNames([], { 0: { cHP: 2215 } })).toEqual({});
     });
