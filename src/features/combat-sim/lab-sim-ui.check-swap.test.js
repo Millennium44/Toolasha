@@ -691,6 +691,50 @@ describe('Check a swap', () => {
         expect(chips('combat')).toEqual(expected);
     });
 
+    test.each([
+        ['before', false],
+        ['after', true],
+    ])(
+        'a swap saved here and removed while unread stays removed (its save landing %s the failed read)',
+        async (_n, late) => {
+            const key = 'labSimCheckedSwaps_me';
+            storage.values[key] = capes(5);
+            ui.destroy();
+            ui.buildPanel();
+            await settle();
+            const { default: store } = await import('../../core/storage.js');
+            let land;
+            const landed = new Promise((resolve) => {
+                land = resolve;
+            });
+            const write = vi.spyOn(store, 'set').mockImplementation(async (name, value, _store, _now, options) => {
+                if (late) await landed;
+                if (name === key) storage.values[key] = value;
+                options?.onLanded?.();
+                return true;
+            });
+            try {
+                add(7);
+                await settle();
+                storage.unreadable = true;
+                await ui._adoptPulledSettings({ settings: [key] });
+                expect(ui._swapsUnread).toBe('me');
+                land();
+                await settle();
+                expect(storage.values[key].combat.map((swap) => swap.level)).toEqual([5, 7]);
+
+                // Readable again: the removal is what sets off the read that recovers
+                storage.unreadable = false;
+                ui.panel.querySelectorAll('[data-swap-remove]')[1].click();
+                await settle();
+                expect(ui._swapsUnread).toBe(null);
+                expect(chips('combat')).toEqual(['Sinister Cape +5']);
+            } finally {
+                write.mockRestore();
+            }
+        }
+    );
+
     test('a swap added while the queue was unread is kept past the limit, and what gave way is said', async () => {
         storage.values['labSimCheckedSwaps_me'] = capes(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12);
         await buildUnread();

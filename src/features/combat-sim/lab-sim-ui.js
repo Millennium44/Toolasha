@@ -1353,6 +1353,8 @@ class LabSimUI {
         this._swapEdits = 0;
         this._swapReads = 0;
         this._swapReadApplied = 0;
+        // The newest edit whose save has landed
+        this._swapSaveLanded = 0;
         this._swapRetryTimer = null;
         this._swapRetries = 0;
         // Whether this character's stored queues have been read back; until then an option toggle must not write
@@ -5558,12 +5560,22 @@ class LabSimUI {
             void this._retryUnreadSwaps();
             return;
         }
+        const ownerId = dataManager.getCurrentCharacterId();
+        const saved = JSON.parse(JSON.stringify({ ...this._checkedSwaps, options: this._swapOptions }));
+        const readsApplied = this._swapReadApplied;
+        const saveNumber = this._swapEdits;
+        // Storage holds this copy once the write lands, so a merge after a failed read starts from it: a swap saved
+        // here and removed while unread would otherwise come back as one added elsewhere. Not when a read has been
+        // applied since, or a later save has landed: those are newer than this copy
+        const onLanded = () => {
+            if (!this._stillSameCharacter(ownerId) || readsApplied !== this._swapReadApplied) return;
+            if (saveNumber <= this._swapSaveLanded) return;
+            this._swapSaveLanded = saveNumber;
+            this._swapsLastRead = { combat: [...saved.combat], skilling: [...saved.skilling] };
+            if (this._swapsBase) this._swapsBase = this._swapsLastRead;
+        };
         try {
-            await writeScoped(
-                CHECKED_SWAPS_KEY,
-                JSON.parse(JSON.stringify({ ...this._checkedSwaps, options: this._swapOptions })),
-                'settings'
-            );
+            await writeScoped(CHECKED_SWAPS_KEY, saved, 'settings', false, { onLanded });
         } catch (error) {
             console.error('[LabSimUI] Failed to save checked swaps:', error);
         }
