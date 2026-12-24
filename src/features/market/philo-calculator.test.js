@@ -521,6 +521,16 @@ describe('cost basis', () => {
             expect(calc.getRefinementCraftCost(REFINED_HRID)).toBeCloseTo(10 * 200, 6);
         });
 
+        test('a lone buy offer is not what buying a material costs: the craft is unpriced at ask', () => {
+            mocks.prices[`${OTHER_HRID}+0`] = { ask: null, bid: 20 };
+            for (const mode of ['conservative', 'hybrid']) {
+                calc.pricingMode = mode;
+                expect(calc.getRefinementCraftCost(REFINED_HRID)).toBeNull();
+            }
+            calc.pricingMode = 'optimistic'; // placing that offer is what this mode does
+            expect(calc.getRefinementCraftCost(REFINED_HRID)).toBeCloseTo(10 * 20, 6);
+        });
+
         test('an active artisan tea reduces the priced material count, not just the raw recipe', () => {
             // Without the tea slotted, the craft prices the full 10-shard recipe.
             calc.pricingMode = 'conservative';

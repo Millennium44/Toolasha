@@ -788,14 +788,14 @@ class PhiloCalculator {
      */
     craftCostOptions() {
         const buyType = this.getPriceType('buy');
-        const otherBuyType = buyType === 'ask' ? 'bid' : 'ask';
         return {
             priceMaterial: (hrid) => {
                 const priceData = ironCowBook(hrid) ?? marketAPI.getPrice(hrid, 0);
                 const preferred = priceData?.[buyType];
-                const other = priceData?.[otherBuyType];
-                const [rawPrice, basis] =
-                    preferred > 0 ? [preferred, buyType] : other > 0 ? [other, otherBuyType] : [null, null];
+                const ask = priceData?.ask;
+                // An ask stands in for a missing bid: it can be bought at. A bid never stands in for a missing
+                // ask (see quoteCatalyst): it is not what buying costs, so the craft stays unpriced.
+                const [rawPrice, basis] = preferred > 0 ? [preferred, buyType] : ask > 0 ? [ask, 'ask'] : [null, null];
                 if (rawPrice === null) return null;
                 return this.patientQuote(rawPrice, 'buy', basis, priceData, hrid);
             },
