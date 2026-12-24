@@ -30,6 +30,10 @@ const storageMock = vi.hoisted(() => {
         isQuotaExceeded: vi.fn(() => false),
     };
     mock.tryGetAllKeys = vi.fn(async () => [...store.keys()]);
+    mock.tryGet = vi.fn(async (key, name) => {
+        const value = await mock.get(key, name, null);
+        return { found: value != null, value };
+    });
     return mock;
 });
 

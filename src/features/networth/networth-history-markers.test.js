@@ -3,6 +3,10 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 const storageMock = vi.hoisted(() => ({
     get: vi.fn(async (key, store, fallback) => fallback),
     set: vi.fn(),
+    tryGet: vi.fn(async (key, store) => {
+        const value = await storageMock.get(key, store, null);
+        return { found: value != null, value };
+    }),
     delete: vi.fn(async () => true),
     getMany: vi.fn(async (keys) => new Map(keys.map((key) => [key, null]))),
     getAllKeys: vi.fn(async () => []),
@@ -84,6 +88,49 @@ const take = async (data) => {
     await networthHistory.takeSnapshot();
     return networthHistory.history.at(-1);
 };
+
+describe('a failed read of the remembered settings', () => {
+    const key = 'networthMarkerState_char-1';
+    const stored = { t: new Date('2026-11-02T11:00:00Z').getTime(), settings: { [LAB]: false } };
+    const stateWrites = () => storageMock.set.mock.calls.filter(([written]) => written === key);
+    let unreadable;
+    let delegating;
+
+    beforeEach(() => {
+        unreadable = true;
+        delegating = storageMock.tryGet.getMockImplementation();
+        storageMock.tryGet.mockImplementation(async (asked) =>
+            unreadable ? null : { found: asked === key, value: asked === key ? stored : null }
+        );
+        vi.spyOn(seriesStore, 'save').mockImplementation((_id, _rows, options) => options?.onLanded?.(true));
+        vi.spyOn(seriesStore, 'load').mockResolvedValue([{ t: stored.t, total: 1000 }]);
+    });
+
+    afterEach(() => {
+        networthHistory.disable();
+        vi.restoreAllMocks();
+        storageMock.tryGet.mockImplementation(delegating);
+    });
+
+    test('does not write over them, and the change is marked once a read works', async () => {
+        await networthHistory.initialize({ currentData: reading(true) });
+        expect(stateWrites()).toEqual([]);
+        expect(networthHistory.history).toHaveLength(1);
+
+        unreadable = false;
+        await networthHistory.takeSnapshot();
+        expect(networthHistory.history).toHaveLength(2);
+        expect(networthHistory.history[1].marker.changes).toEqual([{ id: LAB, from: false, to: true }]);
+        expect(stateWrites().at(-1)[1].settings[LAB]).toBe(true);
+    });
+
+    test('a read that never works costs one reading, not the history, and still writes nothing', async () => {
+        await networthHistory.initialize({ currentData: reading(true) });
+        await networthHistory.takeSnapshot();
+        expect(networthHistory.history).toHaveLength(2);
+        expect(stateWrites()).toEqual([]);
+    });
+});
 
 describe('deleting a marked point', () => {
     test('its marker moves to the next surviving point, so later totals still leave the step out', async () => {

@@ -23,6 +23,10 @@ const storageMock = vi.hoisted(() => ({
     // Delegates, so the per-test `getAllKeys` implementations below drive
     // the listing `chunked-history.js` actually reads through
     tryGetAllKeys: vi.fn(async (...args) => storageMock.getAllKeys(...args)),
+    tryGet: vi.fn(async (key, store) => {
+        const value = await storageMock.get(key, store, null);
+        return { found: value != null, value };
+    }),
     putAll: vi.fn(async () => 0),
     isQuotaExceeded: vi.fn(() => false),
 }));

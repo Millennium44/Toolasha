@@ -275,6 +275,10 @@ class NetworthHistory {
         this.networthFeature = null;
         /** `{t, settings}` of the last reading stored on this device, or null before the first */
         this.markerState = null;
+        /** The stored state could not be read: nothing is marked against it or written over it */
+        this._markerStateUnread = false;
+        /** Whether a reading has been passed over for it */
+        this._markerStateSkipped = false;
         /** The state to write once the point that moved it is on disk */
         this._markerStateToPersist = null;
         /**
@@ -377,17 +381,21 @@ class NetworthHistory {
     /**
      * @param {string} characterId - Whose state
      * @returns {Promise<{t: number, settings: Object}|null>} The stored state, or null when none or unreadable
+     *   (`_markerStateUnread` tells which)
      * @private
      */
     async _loadMarkerState(characterId) {
         try {
-            const state = await storage.get(`${MARKER_STATE_PREFIX}_${characterId}`, STORE_NAME, null);
+            const probed = await storage.tryGet(`${MARKER_STATE_PREFIX}_${characterId}`, STORE_NAME);
+            this._markerStateUnread = !probed;
+            const state = probed?.found ? probed.value : null;
             // A state an older build wrote has no coverage versions: it is read by when it was stored
             return state && Number.isFinite(state.t) && state.settings && typeof state.settings === 'object'
                 ? { ...state, settings: withRuleVersions(state.settings, state.t) }
                 : null;
         } catch (error) {
             console.warn('[NetworthHistory] Reading the marker state failed:', error);
+            this._markerStateUnread = true;
             return null;
         }
     }
@@ -407,7 +415,8 @@ class NetworthHistory {
         try {
             const signature = data.valuation;
             this._markerStateToPersist = null;
-            if (!signature) return null;
+            // Unread is not "first reading": adopted as one, a change made since the stored state is lost
+            if (!signature || this._markerStateUnread) return null;
             const before = this.markerState;
             // Advanced in memory now, so a second reading in this session cannot mark the change again; it is
             // written to storage only once the point carrying the marker has landed (see takeSnapshot)
@@ -727,6 +736,18 @@ class NetworthHistory {
         // so it owes none.
         if (Number.isFinite(data.marketTax)) snapshot.tax = this._isIronCow() ? 0 : Math.round(data.marketTax);
 
+        if (this._markerStateUnread) {
+            const asked = this._generation;
+            const state = await this._loadMarkerState(this.characterId);
+            if (this._generation !== asked) return;
+            this.markerState = state;
+            // A point taken now would carry a setting change's step unmarked: pass over one reading for it,
+            // and no more, so a read that never works does not stop the history
+            if (this._markerStateUnread && !this._markerStateSkipped) {
+                this._markerStateSkipped = true;
+                return;
+            }
+        }
         const marker = this._markerFor(snapshot, data);
         if (marker) snapshot.marker = marker;
 
@@ -1122,6 +1143,8 @@ class NetworthHistory {
         this.detailHistory = [];
         networthMovers.reset();
         this.markerState = null;
+        this._markerStateUnread = false;
+        this._markerStateSkipped = false;
         this._sealRepairWaiting = false;
         this.characterId = null;
         this.networthFeature = null;

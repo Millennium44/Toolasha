@@ -8,6 +8,10 @@ const storageMock = vi.hoisted(() => ({
     getMany: vi.fn(async (keys) => new Map(keys.map((key) => [key, null]))),
     getAllKeys: vi.fn(async () => []),
     tryGetAllKeys: vi.fn(async () => []),
+    tryGet: vi.fn(async (key, store) => {
+        const value = await storageMock.get(key, store, null);
+        return { found: value != null, value };
+    }),
     putAll: vi.fn(async () => 0),
     isQuotaExceeded: vi.fn(() => false),
 }));

@@ -58,6 +58,7 @@ vi.mock('../../core/connection-state.js', () => ({ default: { isConnected: () =>
 vi.mock('../../core/storage.js', () => ({
     default: {
         get: async (key, store, fallback) => structuredClone(state.store.get(key) ?? fallback),
+        tryGet: async (key) => ({ found: state.store.has(key), value: structuredClone(state.store.get(key) ?? null) }),
         getMany: async (keys) => new Map(keys.map((key) => [key, structuredClone(state.store.get(key) ?? null)])),
         getAllKeys: async () => [...state.store.keys()],
         tryGetAllKeys: async () => [...state.store.keys()],

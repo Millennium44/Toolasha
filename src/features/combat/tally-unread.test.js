@@ -72,6 +72,7 @@ const WATCHES = [
         fight: () => state.handlers.get('new_battle')({ players: [{}, {}] }),
         // the stored largest party, with this session's party as the latest
         expected: 52,
+        expectedTwice: 52,
     },
     {
         name: 'wave gap',
@@ -99,34 +100,51 @@ beforeEach(() => {
     state.unreadable = false;
 });
 
-describe.each(WATCHES)('$name after a failed read', ({ path, pure, key, seed, read, fight, expected = 41 }) => {
-    async function start() {
-        const { default: watch } = await import(path);
-        const { emptyTally } = await import(pure);
-        const before = emptyTally();
-        seed(before);
-        state.stored.set(key, structuredClone(before));
-        state.unreadable = true;
-        await watch.initialize();
-        return watch;
+describe.each(WATCHES)(
+    '$name after a failed read',
+    ({ path, pure, key, seed, read, fight, expected = 41, expectedTwice = 42 }) => {
+        async function start() {
+            const { default: watch } = await import(path);
+            const { emptyTally } = await import(pure);
+            const before = emptyTally();
+            seed(before);
+            state.stored.set(key, structuredClone(before));
+            state.unreadable = true;
+            await watch.initialize();
+            return watch;
+        }
+
+        test('leaves the stored tally alone while it cannot be read', async () => {
+            const watch = await start();
+            const before = structuredClone(state.stored.get(key));
+            fight();
+            await vi.advanceTimersByTimeAsync(10 * 60_000);
+            watch.cleanup();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(state.stored.get(key)).toEqual(before);
+        });
+
+        test('adds the session to it once a read works', async () => {
+            const watch = await start();
+            fight();
+            state.unreadable = false;
+            await vi.advanceTimersByTimeAsync(10 * 60_000);
+            expect(read(state.stored.get(key))).toBe(expected);
+            watch.cleanup();
+        });
+
+        test('still saves when the read at the first write failed as well', async () => {
+            const watch = await start();
+            const before = structuredClone(state.stored.get(key));
+            fight();
+            await vi.advanceTimersByTimeAsync(10 * 60_000);
+            expect(state.stored.get(key)).toEqual(before);
+
+            state.unreadable = false;
+            fight();
+            await vi.advanceTimersByTimeAsync(10 * 60_000);
+            expect(read(state.stored.get(key))).toBe(expectedTwice);
+            watch.cleanup();
+        });
     }
-
-    test('leaves the stored tally alone while it cannot be read', async () => {
-        const watch = await start();
-        const before = structuredClone(state.stored.get(key));
-        fight();
-        await vi.advanceTimersByTimeAsync(10 * 60_000);
-        watch.cleanup();
-        await vi.advanceTimersByTimeAsync(0);
-        expect(state.stored.get(key)).toEqual(before);
-    });
-
-    test('adds the session to it once a read works', async () => {
-        const watch = await start();
-        fight();
-        state.unreadable = false;
-        await vi.advanceTimersByTimeAsync(10 * 60_000);
-        expect(read(state.stored.get(key))).toBe(expected);
-        watch.cleanup();
-    });
-});
+);

@@ -8,6 +8,7 @@ vi.mock('../../core/storage.js', () => ({
         getMany: vi.fn(async () => new Map()),
         getAllKeys: vi.fn(async () => []),
         tryGetAllKeys: vi.fn(async () => []),
+        tryGet: vi.fn(async () => ({ found: false, value: null })),
         putAll: vi.fn(async () => 0),
         isQuotaExceeded: vi.fn(() => false),
     },
