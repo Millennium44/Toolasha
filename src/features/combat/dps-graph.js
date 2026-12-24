@@ -79,8 +79,13 @@ const persister = createLiveSessionPersister({
     serialize: () => {
         const characterId = dataManager.getCurrentCharacterId?.() ?? null;
         if (graphLoading || characterId === null || trackerSessionId === null || series.startAt === null) return null;
+        // No player's total yet: nothing to draw, and writing it would replace the saved graph of the run a
+        // reload is about to carry on (the tracker starts an empty run until the next battle proves it)
+        if (!Object.keys(series.totals).length) return null;
         return { characterId, sessionId: trackerSessionId, series };
     },
+    // Idle readings only append empty buckets, which a restore fills in again by itself
+    fingerprint: ({ sessionId, series: { totals, names } }) => JSON.stringify([sessionId, totals, names]),
 });
 
 /**

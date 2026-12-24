@@ -152,10 +152,11 @@ export function mergeCounts(target, source) {
  * @param {Promise<*>|*} pending - The storage call
  * @param {string} label - Owner, for the log
  */
-async function settle(pending, label) {
+async function settle(pending, label, onLost) {
     try {
-        await pending;
+        if ((await pending) !== true) onLost?.();
     } catch (error) {
+        onLost?.();
         console.error(`[LiveSessionPersist] ${label}: saving the live session failed:`, error);
     }
 }
@@ -174,6 +175,8 @@ async function settle(pending, label) {
  * @param {string} options.kind - Stamped on the payload, checked by {@link isRestorable}
  * @param {string} [options.label] - Owner, for logs
  * @param {number} [options.intervalMs] - Throttle
+ * @param {Function} [options.fingerprint] - `(payload) => string`; a write whose fingerprint matches the last
+ *   one that landed under the same key is skipped
  * @returns {{note: Function, flush: Function, discard: Function, start: Function, stop: Function,
  *   isStarted: Function}} The writer
  */
@@ -184,8 +187,11 @@ export function createLiveSessionPersister({
     kind,
     label = kind,
     intervalMs = LIVE_SESSION_PERSIST_MS,
+    fingerprint = null,
 }) {
     let timer = null;
+    /** Key and fingerprint of what was last handed to storage; dropped when that write does not land */
+    let written = null;
     let dirtyKey = null;
     let started = false;
 
@@ -217,11 +223,17 @@ export function createLiveSessionPersister({
             return;
         }
         if (!payload) return;
+        const print = fingerprint ? `${key}\n${fingerprint(payload)}` : null;
+        if (print !== null && print === written) return;
+        written = print;
 
         const savedAt = Date.now();
         // Called, not awaited, first: the transaction has to be opened inside
         // an unload handler's own task to have any chance of committing
-        settle(storage.set(key, { ...payload, kind, v: LIVE_SESSION_VERSION, savedAt }, storeName, true), label);
+        const pending = storage.set(key, { ...payload, kind, v: LIVE_SESSION_VERSION, savedAt }, storeName, true);
+        settle(pending, label, () => {
+            if (written === print) written = null;
+        });
     };
 
     const onHidden = () => {
@@ -245,6 +257,7 @@ export function createLiveSessionPersister({
         discard() {
             clearTimer();
             dirtyKey = null;
+            written = null;
             const key = currentKey();
             if (!started || !key) return;
             settle(storage.delete(key, storeName), label);
@@ -271,6 +284,7 @@ export function createLiveSessionPersister({
             if (flushFirst) flush();
             clearTimer();
             dirtyKey = null;
+            written = null;
             started = false;
             if (typeof window !== 'undefined') {
                 window.removeEventListener('beforeunload', flush, true);
