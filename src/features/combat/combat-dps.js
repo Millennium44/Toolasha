@@ -32,6 +32,7 @@ import dataManager from '../../core/data-manager.js';
 import webSocketHook from '../../core/websocket.js';
 import { damageBreakdown } from './damage-tracker.js';
 import { isLabyrinthFightActive } from './labyrinth-activity.js';
+import { newLabyrinthSessionState, noteLabyrinthUpdate } from '../../utils/labyrinth-session.js';
 import { newSelfPaidState, selfPaidHealth } from '../../utils/damage-attribution.js';
 import { advanceFightClock, newFightClock, noteFightStart } from '../../utils/fight-clock.js';
 import { registerRow } from '../../utils/overlay-rows.js';
@@ -51,6 +52,9 @@ class CombatDPS {
         this.isInitialized = false;
         this.battleHandler = null;
         this.newBattleHandler = null;
+        this.labyrinthHandler = null;
+        /** The open labyrinth run, kept through `reset` */
+        this.labyrinth = newLabyrinthSessionState();
         this.reset();
     }
 
@@ -75,6 +79,8 @@ class CombatDPS {
         this.battleSeeded = false;
         /** Whether the last `new_battle` was a labyrinth fight; null before one */
         this.inLabyrinth = null;
+        /** Which run the last `new_battle` belonged to; null when it could not say */
+        this.runKey = null;
     }
 
     initialize() {
@@ -86,6 +92,8 @@ class CombatDPS {
         this.newBattleHandler = (data, context) => this._onNewBattle(data, context?.socket);
         webSocketHook.on('battle_updated', this.battleHandler);
         webSocketHook.on('new_battle', this.newBattleHandler);
+        this.labyrinthHandler = (data) => noteLabyrinthUpdate(this.labyrinth, data);
+        webSocketHook.on('labyrinth_updated', this.labyrinthHandler);
     }
 
     disable() {
@@ -98,6 +106,11 @@ class CombatDPS {
                 webSocketHook.off('new_battle', this.newBattleHandler);
                 this.newBattleHandler = null;
             }
+            if (this.labyrinthHandler) {
+                webSocketHook.off('labyrinth_updated', this.labyrinthHandler);
+                this.labyrinthHandler = null;
+            }
+            this.labyrinth = newLabyrinthSessionState();
             this.reset();
             this.isInitialized = false;
         } catch (error) {
@@ -125,11 +138,16 @@ class CombatDPS {
      */
     _onNewBattle(data, socket) {
         try {
-            // Every labyrinth room is battle 1 and so is the first zone battle after one, so the falling battle id
-            // that marks a new run never comes: the change of place marks it instead
+            // Two runs can both be on battle 1 (every labyrinth room is, and so is a run's first fight), so the
+            // falling battle id that marks a new run may never come. A change of place marks it, and so does
+            // another run: a zone's `combatStartTime`, or the labyrinth run's own stamp, since there each
+            // room has its own `combatStartTime`
             const inLabyrinth = isLabyrinthFightActive();
-            if (this.inLabyrinth !== null && this.inLabyrinth !== inLabyrinth) this.reset();
+            const run = (inLabyrinth ? this.labyrinth.key : data?.combatStartTime) || null;
+            const moved = this.inLabyrinth !== null && this.inLabyrinth !== inLabyrinth;
+            if (moved || (run !== null && this.runKey !== null && run !== this.runKey)) this.reset();
             this.inLabyrinth = inLabyrinth;
+            this.runKey = run ?? this.runKey;
             noteFightStart(this.clock, data, Date.now(), socket);
             for (const [slot, monster] of Object.entries(data?.monsters || {})) {
                 const hp = Number(

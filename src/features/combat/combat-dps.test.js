@@ -38,6 +38,7 @@ vi.mock('../../utils/overlay-rows.js', () => ({
 }));
 
 const combatDPS = (await import('./combat-dps.js')).default;
+const { noteLabyrinthUpdate } = await import('../../utils/labyrinth-session.js');
 
 /** Draw the tile and hand back what it says */
 function draw() {
@@ -298,5 +299,53 @@ describe('without attribution', () => {
         expect(combatDPS.damage).toBe(10);
         // The battle was announced at 13 s and its last tick came at 21 s
         expect(combatDPS.seconds).toBeCloseTo(8);
+    });
+});
+
+describe('two runs that are both on battle 1', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(0);
+        place.labyrinth = false;
+        combatDPS.labyrinth = { active: false, key: null };
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        place.labyrinth = false;
+    });
+
+    // Three players against two of the same monster
+    const fight = (combatStartTime, to, at) => {
+        const players = [{ currentHitpoints: 100 }, { currentHitpoints: 100 }, { currentHitpoints: 100 }];
+        const monsters = [{ currentHitpoints: 500 }, { currentHitpoints: 500 }];
+        combatDPS._onNewBattle({ battleId: 1, combatStartTime, monsters, players });
+        vi.setSystemTime(at + 1000);
+        combatDPS._onBattleUpdated({ battleId: 1, mMap: { 0: { cHP: to }, 1: { cHP: to } }, pMap: {} });
+    };
+
+    test('a zone started again without a reload starts its own total', () => {
+        fight('2026-12-22T10:00:00Z', 100, 0);
+        fight('2026-12-22T11:00:00Z', 490, 10_000);
+        expect(combatDPS.damage).toBe(20);
+        expect(combatDPS.partySize).toBe(3);
+    });
+
+    test('the same run stated twice keeps its total', () => {
+        fight('2026-12-22T10:00:00Z', 100, 0);
+        fight('2026-12-22T10:00:00Z', 490, 10_000);
+        expect(combatDPS.damage).toBe(820);
+    });
+
+    test('a second labyrinth run starts its own total, its rooms do not', () => {
+        place.labyrinth = true;
+        const run = (startedAt) => noteLabyrinthUpdate(combatDPS.labyrinth, { labyrinth: { startedAt } });
+        run('2026-12-22T10:00:00Z');
+        fight('2026-12-22T10:00:01Z', 100, 0);
+        fight('2026-12-22T10:01:00Z', 100, 2000);
+        expect(combatDPS.damage).toBe(1600);
+        run('2026-12-22T12:00:00Z');
+        fight('2026-12-22T12:00:01Z', 490, 10_000);
+        expect(combatDPS.damage).toBe(20);
     });
 });
