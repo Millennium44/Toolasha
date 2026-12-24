@@ -201,7 +201,8 @@ export async function calculateCombatScore(profileData) {
             guildShrineCombat: guildShrineResult.combat.score,
             guildShrineCombatTokens: guildShrineResult.combat.tokens,
             guildShrineCombatUnpricedCredits: guildShrineResult.combat.unpricedCredits,
-            equipmentHidden: profileData.profile?.hideWearableItems || false,
+            // The game draws a profile's equipment tab only when the map is there, so a missing map is hidden gear
+            equipmentHidden: Boolean(profileData.profile?.hideWearableItems) || !profileData.profile?.wearableItemMap,
             hasEquipmentData: combatEquipmentResult.hasEquipmentData,
             // How many equipped pieces nothing could put a price on. The score
             // is short by whatever they are worth, and a caller that wants to

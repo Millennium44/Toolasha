@@ -780,3 +780,14 @@ describe('pieces gated by total level, stamina or intelligence', () => {
         expect(score.skillerEquipment).toBeCloseTo(300);
     });
 });
+
+describe('a profile that sends no gear', () => {
+    // The game client draws the equipment tab only when the profile carries wearableItemMap
+    test('an absent equipment map is hidden gear, an empty one is nothing worn', async () => {
+        const absent = await calculateCombatScore({ profile: { equippedAbilities: [] } });
+        const empty = await calculateCombatScore({ profile: { equippedAbilities: [], wearableItemMap: {} } });
+
+        expect(absent.equipmentHidden).toBe(true);
+        expect(empty.equipmentHidden).toBe(false);
+    });
+});
