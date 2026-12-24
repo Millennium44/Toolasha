@@ -172,15 +172,16 @@ export async function loadRecordTarget() {
             // met the moment it arrives. Held rather than dropped, so the next
             // quiet moment restores it properly.
             targetLoaded = true;
+            // Somebody set one while this was in the air. Theirs is newer than
+            // anything on disk, and putting the disk's value back would read as
+            // the box refusing what was typed into it. Checked before the stash,
+            // so a recording started since cannot keep the disk's value for later.
+            if (generation !== targetGeneration) return recordTarget();
+
             if (recorder()?.isRecording?.()) {
                 pending = { target: stored };
                 return recordTarget();
             }
-
-            // Somebody set one while this was in the air. Theirs is newer than
-            // anything on disk, and putting the disk's value back would read as
-            // the box refusing what was typed into it.
-            if (generation !== targetGeneration) return recordTarget();
 
             return recorder()?.setRecordTarget?.(stored) ?? null;
         } catch (error) {

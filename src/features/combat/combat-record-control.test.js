@@ -427,6 +427,24 @@ describe('remembering the target', () => {
         }
     });
 
+    test('a typed target is not replaced by the stored one when a recording starts before the load lands', async () => {
+        store.data.set('combatRecordControl_target', { value: 12, unit: 'fights' });
+        try {
+            const inFlight = loadRecordTarget();
+            // Typed, then Record pressed, both before the read has come back
+            const typed = setRecordTarget({ value: 200, unit: 'fights' });
+            shared.isRecording = () => true;
+            await Promise.all([typed, inFlight]);
+
+            shared.isRecording = () => false;
+            primeRecordTarget();
+
+            expect(recordTarget()).toEqual({ value: 200, unit: 'fights' });
+        } finally {
+            shared.isRecording = () => false;
+        }
+    });
+
     test('a failed write still sets the target, since the recording is what matters', async () => {
         const error = vi.spyOn(console, 'error').mockImplementation(() => {});
         store.fail = true;
