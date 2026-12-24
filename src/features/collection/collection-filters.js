@@ -170,7 +170,8 @@ const ACTION_TO_ITEM = {
     crimson_cow: 'crimson_milk',
     unicow: 'rainbow_milk',
     holy_cow: 'holy_milk',
-    eternal_holy_cow: 'holy_milk',
+    // The two top tiers drop the tier below's item as well; the count shown is that of the item only they give
+    eternal_holy_cow: 'eternal_milk',
     tree: 'log',
     birch_tree: 'birch_log',
     cedar_tree: 'cedar_log',
@@ -178,7 +179,7 @@ const ACTION_TO_ITEM = {
     ginkgo_tree: 'ginkgo_log',
     redwood_tree: 'redwood_log',
     arcane_tree: 'arcane_log',
-    ancient_arcane_tree: 'arcane_log',
+    ancient_arcane_tree: 'ancient_log',
 };
 
 /** Everything this feature stores per character, in the `collections` store */
@@ -1701,6 +1702,8 @@ class CollectionFilters {
         const stalenessColor = this._getBadgeStalenessColor();
 
         containerEl.querySelectorAll('.SkillAction_skillAction__1esCp').forEach((el) => {
+            // First, so a tile the page reuses for another action cannot keep the last one's count
+            el.querySelector('.toolasha-cf.collection-badge')?.remove();
             const useEl = el.querySelector('use');
             if (!useEl) return;
             const href = useEl.getAttribute('href') || useEl.getAttribute('xlink:href') || '';
@@ -1716,9 +1719,6 @@ class CollectionFilters {
             const n = this.collections[itemId];
             const nameEl = el.querySelector('.SkillAction_name__2VPXa');
             if (!nameEl) return;
-
-            // Remove old badge
-            el.querySelector('.toolasha-cf.collection-badge')?.remove();
 
             const tooltip = this._getBadgeStalenessTooltip(n);
             const colorStyle = stalenessColor ? ` style="color:${stalenessColor}"` : '';

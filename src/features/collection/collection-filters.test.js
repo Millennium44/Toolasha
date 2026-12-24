@@ -1252,14 +1252,26 @@ describe('the badge on a skilling tile', () => {
     });
 
     test('the eternal cow and ancient tree are badged with the item they make', () => {
-        // The new tier's main drops are holy_milk and arcane_log (eternal_milk / ancient_log are secondary)
-        collectionFilters.collections = { holy_milk: 4, arcane_log: 9 };
+        // Both cards drop the tier below's item too, whose count belongs to that tier's own card
+        collectionFilters.collections = { holy_milk: 190, eternal_milk: 4, arcane_log: 60, ancient_log: 9 };
         const grid = buildGrid(['eternal_holy_cow', 'ancient_arcane_tree']);
 
         collectionFilters._addSkillingBadges(grid);
 
         expect(badgeIn(grid, 'eternal_holy_cow').textContent).toBe('4');
         expect(badgeIn(grid, 'ancient_arcane_tree').textContent).toBe('9');
+    });
+
+    test('a tile reused for an action with no count loses the badge it had', () => {
+        collectionFilters.collections = { holy_milk: 190 };
+        const grid = buildGrid(['holy_cow']);
+        collectionFilters._addSkillingBadges(grid);
+        expect(badgeIn(grid, 'holy_cow').textContent).toBe('190');
+
+        grid.querySelector('use').setAttribute('href', '/static/media/items_sprite.svg#eternal_holy_cow');
+        collectionFilters._addSkillingBadges(grid);
+
+        expect(badgeIn(grid, 'eternal_holy_cow')).toBeFalsy();
     });
 
     test('an action producing nothing you have collected gets no badge', () => {
