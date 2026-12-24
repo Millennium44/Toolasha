@@ -1,12 +1,14 @@
 /**
  * @vitest-environment happy-dom
  *
- * Battle lengths when the page handled its messages late, for what times a battle from one
- * `new_battle` to the next.
+ * Battle lengths when the page handled its messages late, for the two readers that time a battle from
+ * one `new_battle` to the next: the Sim Accuracy replay and the boss countdown.
  */
-import { describe, test, expect, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+
+const game = vi.hoisted(() => ({ handlers: {}, action: null }));
 
 vi.mock('../../core/config.js', () => ({
     default: { getSetting: () => true, getSettingValue: (_key, fallback) => fallback, Z_FLOATING_PANEL: 100 },
@@ -16,13 +18,17 @@ vi.mock('../../core/data-manager.js', () => ({
         getInitClientData: () => ({ actionDetailMap: {}, abilityDetailMap: {} }),
         getCurrentCharacterId: () => 'char1',
         getCurrentCharacterGameMode: () => 'standard',
+        getCurrentActions: () => [game.action],
+        getActionDetails: () => ({
+            combatZoneInfo: { fightInfo: { battlesPerBoss: 10, bossSpawns: [{}] } },
+        }),
         on: () => {},
         off: () => {},
     },
 }));
 vi.mock('../../core/websocket.js', () => ({
     default: {
-        on: () => {},
+        on: (type, handler) => (game.handlers[type] = handler),
         off: () => {},
         onSocketEvent: () => {},
         offSocketEvent: () => {},
@@ -37,6 +43,8 @@ vi.mock('../combat-sim/combat-sim-adapter.js', () => ({
 vi.mock('../combat-sim/combat-sim-runner.js', () => ({ runSimulation: async () => ({}) }));
 
 import { aggregateObservations, noiseMargin, observeRecording, replayFights } from './combat-replay-check.js';
+import bossEta from './combat-boss-eta.js';
+import { averageBattleMs } from '../../utils/boss-eta.js';
 
 const folder = resolve(import.meta.dirname, '../../utils/__fixtures__');
 const load = (name) => JSON.parse(readFileSync(resolve(folder, name), 'utf8'));
@@ -163,5 +171,33 @@ describe('Sim Accuracy: the length of a replayed fight', () => {
         expect(secondsOf([at(0), at(9000), at(20_000, next)])).toEqual([9, 11]);
         expect(secondsOf([at(0, '0001-01-01T00:00:00Z'), at(9000)])).toEqual([9]);
         expect(secondsOf([at(0, null), at(9000)])).toEqual([9]);
+    });
+});
+
+describe('the boss countdown', () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        document.body.innerHTML = '';
+        game.action = { id: 1, actionHrid: '/actions/combat/fly', ordinal: 0, isDone: false };
+        bossEta.initialize();
+    });
+    afterEach(() => {
+        bossEta._reset();
+        vi.useRealTimers();
+    });
+
+    const play = (ticks) => {
+        for (const tick of ticks.filter((entry) => entry.type === 'new_battle')) {
+            vi.setSystemTime(tick.at);
+            game.handlers.new_battle(tick.payload);
+        }
+        return { normal: averageBattleMs(bossEta.samples), boss: averageBattleMs(bossEta.bossSamples) };
+    };
+
+    test('battles queued behind a frozen tab do not shrink the averages', () => {
+        const lengths = Array(24).fill(20_000);
+        lengths[9] = 45_000;
+        lengths[19] = 45_000;
+        expect(play(freeze(session(lengths), 130_000, 340_000))).toEqual({ normal: 20_000, boss: 45_000 });
     });
 });

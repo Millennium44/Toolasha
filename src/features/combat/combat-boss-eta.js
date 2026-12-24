@@ -36,6 +36,7 @@ import {
     bossEtaTooltip,
     DEFAULT_MAX_BOSS_GAP_MS,
 } from '../../utils/boss-eta.js';
+import { battleOpening, battleSpan } from '../../utils/fight-clock.js';
 import { compareActionQueueOrder, runningCombatAction } from '../../utils/combat-actions.js';
 import { isLabyrinthFightActive } from './labyrinth-activity.js';
 
@@ -100,10 +101,8 @@ class CombatBossEta {
         this.isDungeon = false;
         this.currentWave = 0;
         this.maxWaves = 0;
-        // null, not 0: a real Date.now() reading of exactly the epoch is not
-        // realistic, but tests drive a fake clock that starts at 0, so 0 would
-        // be indistinguishable from "no battle seen yet" there.
-        this.lastBattleAt = null;
+        // The opening of the battle being timed, null before one is seen
+        this.lastOpening = null;
         this.combatStartTime = null;
         this.samples = [];
         this.bossSamples = [];
@@ -201,7 +200,7 @@ class CombatBossEta {
             this.zoneKey = zoneKey;
             this.samples = [];
             this.bossSamples = [];
-            this.lastBattleAt = null;
+            this.lastOpening = null;
         }
         // The gap this message closes is the previous battle's duration
         const previousBattle = this.battleNumber;
@@ -237,12 +236,14 @@ class CombatBossEta {
             combatStartTime === this.combatStartTime;
         this.combatStartTime = combatStartTime;
 
-        const now = Date.now();
-        if (this.lastBattleAt === null) {
-            this.lastBattleAt = now;
+        const opening = battleOpening(data, Date.now());
+        if (this.lastOpening === null) {
+            this.lastOpening = opening;
         } else if (!sameBattle) {
-            this._addGap(now - this.lastBattleAt, previousBattle, previousWave);
-            this.lastBattleAt = now;
+            // The game's own spawn times where the page was behind: battles queued by a frozen tab arrive
+            // milliseconds apart, and three of them would fill the whole boss average
+            this._addGap(battleSpan(this.lastOpening, opening), previousBattle, previousWave);
+            this.lastOpening = opening;
         }
 
         this._injectOrUpdate();
