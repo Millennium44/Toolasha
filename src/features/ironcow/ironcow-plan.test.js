@@ -256,6 +256,17 @@ describe('deriveStages', () => {
         expect(stage(stages, 'jewelry').done).toBe(true);
     });
 
+    test("a Philosopher's piece counts for the gathering piece it consumed", () => {
+        game.inventory = [{ itemHrid: '/items/philosophers_necklace', count: 1 }];
+        game.equipment = new Map([
+            ['/item_locations/ring', { itemHrid: '/items/philosophers_ring' }],
+            ['/item_locations/earrings', { itemHrid: '/items/philosophers_earrings' }],
+        ]);
+        const jewelry = stage(deriveStages(readCharacterState()), 'jewelry');
+        expect(jewelry.parts.map((part) => part.done)).toEqual([true, true, true]);
+        expect(jewelry.done).toBe(true);
+    });
+
     test('the house rooms are optional and derive from what is built', () => {
         game.rooms = { [GARDEN]: 3 };
         let stages = deriveStages(readCharacterState());

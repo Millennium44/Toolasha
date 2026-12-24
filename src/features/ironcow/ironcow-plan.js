@@ -63,14 +63,15 @@ const SKILL_HRIDS = {
  * The three pieces stage 5 crafts.
  *
  * Spellings the game has plausibly used are listed together; a piece counts as
- * had when any of them is held or worn.
+ * had when any of them is held or worn. The Philosopher's piece of the same slot
+ * counts too: crafting it consumes the gathering piece, and it keeps that bonus.
  */
 export const JEWELRY = [
-    { label: 'Necklace of Efficiency', candidates: ['/items/necklace_of_efficiency'] },
-    { label: 'Ring of Gathering', candidates: ['/items/ring_of_gathering'] },
+    { label: 'Necklace of Efficiency', candidates: ['/items/necklace_of_efficiency', '/items/philosophers_necklace'] },
+    { label: 'Ring of Gathering', candidates: ['/items/ring_of_gathering', '/items/philosophers_ring'] },
     {
         label: 'Earrings of Gathering',
-        candidates: ['/items/earrings_of_gathering', '/items/earring_of_gathering'],
+        candidates: ['/items/earrings_of_gathering', '/items/earring_of_gathering', '/items/philosophers_earrings'],
     },
 ];
 
