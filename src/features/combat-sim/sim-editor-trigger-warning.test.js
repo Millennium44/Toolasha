@@ -111,3 +111,18 @@ describe('trigger editor on a small screen', () => {
         expect(popup.style.maxHeight).toBe('min(440px, calc(100vh - 16px))');
     });
 });
+
+describe('slot pickers on a small screen', () => {
+    test.each([
+        ['consumable', (editor, dto) => editor._openConsumablePicker('food', 0, dto, gameData)],
+        ['equipment', (editor, dto) => editor._openEquipmentPicker('/equipment_types/main_hand', dto, gameData)],
+        ['ability', (editor, dto) => editor._openAbilityPicker(0, dto, gameData)],
+    ])('the %s picker is capped to the window, for a landscape phone shorter than 400px', (kind, open) => {
+        const editor = new SimEditor({ editorEl: document.createElement('div') });
+        open(editor, { abilities: [], food: [], drinks: [], equipment: {} });
+
+        const popup = document.getElementById(`mwi-csim-${kind}-picker`);
+        expect(popup.style.maxWidth).toBe('calc(100vw - 16px)');
+        expect(popup.style.maxHeight).toBe('min(400px, calc(100vh - 16px))');
+    });
+});

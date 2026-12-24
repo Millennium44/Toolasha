@@ -4061,7 +4061,7 @@ export class SimEditor {
         popup.style.cssText =
             `position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); z-index:${PANEL_Z_CAP + 2};` +
             `background:${GAME_FRAME.background}; border:${GAME_FRAME.border}; border-radius:${GAME_FRAME.borderRadius};` +
-            'width:350px; max-height:400px; display:flex; flex-direction:column;' +
+            'width:350px; max-width:calc(100vw - 16px); max-height:min(400px, calc(100vh - 16px)); display:flex; flex-direction:column;' +
             `font-family:'Segoe UI',sans-serif; color:${GAME_COLORS.text}; font-size:13px; box-shadow:${GAME_FRAME.boxShadow};`;
 
         const header = document.createElement('div');
@@ -4245,7 +4245,7 @@ export class SimEditor {
         popup.style.cssText =
             `position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); z-index:${PANEL_Z_CAP + 2};` +
             `background:${GAME_FRAME.background}; border:${GAME_FRAME.border}; border-radius:${GAME_FRAME.borderRadius};` +
-            'width:350px; max-height:400px; display:flex; flex-direction:column;' +
+            'width:350px; max-width:calc(100vw - 16px); max-height:min(400px, calc(100vh - 16px)); display:flex; flex-direction:column;' +
             `font-family:'Segoe UI',sans-serif; color:${GAME_COLORS.text}; font-size:13px; box-shadow:${GAME_FRAME.boxShadow};`;
 
         const header = document.createElement('div');
@@ -4403,7 +4403,7 @@ export class SimEditor {
         popup.style.cssText =
             `position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); z-index:${PANEL_Z_CAP + 2};` +
             `background:${GAME_FRAME.background}; border:${GAME_FRAME.border}; border-radius:${GAME_FRAME.borderRadius};` +
-            'width:350px; max-height:400px; display:flex; flex-direction:column;' +
+            'width:350px; max-width:calc(100vw - 16px); max-height:min(400px, calc(100vh - 16px)); display:flex; flex-direction:column;' +
             `font-family:'Segoe UI',sans-serif; color:${GAME_COLORS.text}; font-size:13px; box-shadow:${GAME_FRAME.boxShadow};`;
 
         const slotLabel = isSpecialSlot ? 'Special Ability' : `Ability Slot ${slotIndex}`;
