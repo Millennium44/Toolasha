@@ -326,6 +326,16 @@ describe('two runs that are both on battle 1', () => {
         combatDPS._onBattleUpdated({ battleId: 1, mMap: { 0: { cHP: to }, 1: { cHP: to } }, pMap: {} });
     };
 
+    test('the session’s first labyrinth run keeps a room announced before its update', () => {
+        combatDPS.initialize();
+        place.labyrinth = true;
+        fight('2026-12-22T10:00:01Z', 100, 0);
+        hooks.labyrinth_updated({ labyrinth: { isActive: true, startedAt: '2026-12-22T10:00:00Z' } });
+        fight('2026-12-22T10:01:00Z', 100, 2000);
+        expect(combatDPS.damage).toBe(1600);
+        combatDPS.disable();
+    });
+
     test('a zone started again without a reload starts its own total', () => {
         fight('2026-12-22T10:00:00Z', 100, 0);
         fight('2026-12-22T11:00:00Z', 490, 10_000);
