@@ -495,7 +495,11 @@ export function rangeHover(range) {
               ? 'The rate has not started falling, so nothing says where it will'
               : range.state === 'falling'
                 ? 'The rate has only just started falling, so how far it goes is still open'
-                : `The rate has been falling long enough that the estimate holds to about ${range.halfWidth} tier${range.halfWidth === 1 ? '' : 's'} either side`;
+                : `${
+                      range.falling >= RANGE_SETTLED_FALLING_INTERVALS
+                          ? 'The rate has been falling long enough'
+                          : 'Enough tiers are done'
+                  } that the estimate holds to about ${range.halfWidth} tier${range.halfWidth === 1 ? '' : 's'} either side`;
     return (
         `\n${why}: the team could end anywhere from T${range.low} to T${range.high}. ` +
         'The width comes from replaying this estimate on past trials, mostly one guild on the test server, so ' +

@@ -235,4 +235,14 @@ describe('the Expected tier as a range — the rule of rates', () => {
         );
         expect(late.range.halfWidth).toBe(1);
     });
+
+    test('a range narrow for tiers done alone does not say the rate has been falling', () => {
+        // Opened late: tiers 15 and 16 seen, so one timed interval and no fall
+        const { record, last } = stamped(15, [1]);
+        const timing = tierTimingForecast(record, { timeLeftMs: 600_000, now: last, windowed: false });
+        expect(timing.range).toMatchObject({ state: 'settled', falling: 0 });
+        expect(rangeHover(timing.range)).toContain('Enough tiers are done');
+        expect(rangeHover(timing.range)).not.toContain('falling');
+        expect(rangeHover({ ...timing.range, falling: 3 })).toContain('has been falling long enough');
+    });
 });
