@@ -249,6 +249,21 @@ describe('restoring the persisted history', () => {
         expect(stored.value.entries).toEqual([old, snap({})]);
     });
 
+    test('Clear while the stored log is still being read again stays cleared', async () => {
+        const old = snap({ '/buff_uniques/precision': { typeHrid: '/buff_types/accuracy', ratioBoost: 0.5 } });
+        stored.value = { mode: 'all', entries: [old] };
+        stored.unreadable = true;
+        await panel._loadPersisted();
+
+        stored.unreadable = false;
+        panel.last = snap({});
+        panel._record();
+        panel._clearHistory();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(panel.history.size).toBe(0);
+        expect(stored.value.entries).toEqual([]);
+    });
+
     test('a monster clicked before the first read is done does not replace the stored log', async () => {
         const old = snap({ '/buff_uniques/precision': { typeHrid: '/buff_types/accuracy', ratioBoost: 0.5 } });
         stored.value = { mode: 'all', entries: [old] };

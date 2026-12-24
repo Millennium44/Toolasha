@@ -647,8 +647,11 @@ class MonsterStatCheckPanel {
      * @param {{keepChoices?: boolean}} [options] - Leave the view choices as they stand
      */
     async _loadPersisted({ keepChoices = false } = {}) {
+        const clears = this._clears;
         try {
             const probed = await storage.tryGet(STORE_KEY, STORE_NAME);
+            // Cleared while the read was out: what it found is what the player threw away
+            if (this._clears !== clears) return;
             this._logUnread = !probed;
             const saved = probed?.found ? probed.value : null;
             if (!saved) return;
@@ -699,8 +702,9 @@ class MonsterStatCheckPanel {
     _clearHistory() {
         this.history.clear();
         this.viewKey = null;
-        // A wipe needs nothing read first
+        // A wipe needs nothing read first, and a read still out must not bring the log back
         this._logUnread = false;
+        this._clears = (this._clears ?? 0) + 1;
         this._persist();
         this._render();
     }
