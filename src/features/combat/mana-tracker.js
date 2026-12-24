@@ -208,6 +208,9 @@ function markDead(now = Date.now()) {
 /** The local player is above 0 HP again: close the open dead interval */
 function markAlive(now = Date.now()) {
     if (deadSince === null) return;
+    // A revive inside the battle is itself an event: a dead player casts nothing, so without it the interval
+    // would be clipped to the last cast before the death and count as no time at all
+    if (firstEventAt !== null && now - lastEventAt <= COMBAT_GAP_MS) lastEventAt = now;
     deadMsStretch += deadOverlap(now);
     deadSince = null;
 }

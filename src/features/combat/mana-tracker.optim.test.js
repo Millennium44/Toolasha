@@ -724,6 +724,18 @@ describe('natural regeneration while dead', () => {
         expect(naturalRegenPerMinute()).toBeCloseTo(120 * (1 - 60 / 240), 6);
     });
 
+    test('a revive inside the battle counts the dead time even though nothing was cast since the death', () => {
+        game.handlers['new_battle'](battle());
+        castFor(60);
+        hp(0);
+        vi.advanceTimersByTime(60_000);
+        hp(500);
+        castFor(120);
+
+        // 240 s observed, 60 s of it dead
+        expect(naturalRegenPerMinute()).toBeCloseTo(120 * (1 - 60 / 240), 6);
+    });
+
     test('resetting the tally forgets dead time', () => {
         game.handlers['new_battle'](battle());
         castFor(60);
