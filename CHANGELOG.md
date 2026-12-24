@@ -216,7 +216,7 @@ The Trade Ledger, Overbid table, Goal Planner and Market History now say they ar
 
 ### Saved data survives a failed read
 
-- When the browser fails to read a saved record, it is no longer overwritten: listing ages, trade history, price panel settings, listing order, saved profiles, game modes, net worth item changes, food and drink counts, Goal Planner loadout, reroll caps, monster stat checks, and chest and dungeon panel settings.
+- When the browser fails to read a saved record, it is no longer overwritten: listing ages, trade history, price panel settings, listing order, saved profiles, game modes, net worth item changes, food and drink counts, Goal Planner loadout, reroll caps, lab swap lists, monster stat checks, and chest and dungeon panel settings.
 - All Off and presets stop, and say why, when the undo copy cannot be read or saved.
 - A guild trial recording from before a reload is joined to the new one instead of being lost.
 - A setting that changes your net worth is not counted as growth after a failed read.
@@ -234,6 +234,19 @@ The Trade Ledger, Overbid table, Goal Planner and Market History now say they ar
 - The sync line in settings says when the last push and pull worked, what failed and why, and whether pushes are paused or waiting on a GitHub limit.
 - A problem that keeps happening is said once instead of every 15 minutes, and its message goes away when sync works again, unless you still need to reload.
 - After a GitHub limit, automatic sync waits until it lifts. The buttons still work.
+
+### Simulated profits say what they left out
+
+- Combat rows in the queue, pinned actions and the planner mark a simulated profit when drops, food or keys had no price.
+- Check a swap no longer reads too expensive when a lab fight you left out wears the same loadout.
+- The sim's Enhance button no longer picks your best copy when the price assumes a fresh one.
+
+### Dungeon pace and mana regen count time right
+
+- After a reload or dropped connection in a dungeon, the pace no longer reads far too slow, and that run no longer makes later ones look fast.
+- Mana regen counts the time you were dead when you are revived mid-battle, and a guild trial you watch no longer counts as your fight.
+- The Iron Cow walk no longer types an alchemy amount into a recipe that uses the same item.
+- The down arrow in the Equipment Watch item search keeps the item you chose.
 
 ### Iron Cow mode keeps your original settings
 
