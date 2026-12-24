@@ -181,6 +181,32 @@ describe('editing teammates', () => {
         expect(entries.map((e) => e.name)).toEqual(['Bob (tank)']);
     });
 
+    test('an edit made on a clock that is behind still wins the sync fold', async () => {
+        const { added } = await addTeammates([{ name: 'Bob', dto: dto() }]);
+        const saved = await saveBuild('Mine', dto());
+        // Both were last stamped by a device whose clock runs an hour ahead
+        const ahead = Date.now() + 3600 * 1000;
+        db.value.entries[0].updatedAt = ahead;
+        db.value.builds[0].updatedAt = ahead;
+        const stale = structuredClone(db.value);
+
+        const fold = () => mergeRoster(db.value, stale);
+        await renameTeammate(added[0], 'Robert');
+        expect(fold().entries[0].name).toBe('Robert');
+
+        db.value = structuredClone(stale);
+        await replaceTeammateBuild(added[0], dto({ magicLevel: 120 }));
+        expect(fold().entries[0].dto.magicLevel).toBe(120);
+
+        db.value = structuredClone(stale);
+        await setTeammateAuras(added[0], [{ hrid: '/abilities/mystic_aura', level: 20 }], true);
+        expect(fold().entries[0].auras).toHaveLength(1);
+
+        db.value = structuredClone(stale);
+        await renameBuild(saved.id, 'Tank');
+        expect(fold().builds[0].name).toBe('Tank');
+    });
+
     test('an unknown id or a blank name changes nothing', async () => {
         const { added } = await addTeammates([{ name: 'Bob', dto: dto() }]);
         const before = structuredClone(db.value);

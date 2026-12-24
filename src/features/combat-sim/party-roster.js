@@ -433,6 +433,17 @@ export function evictedByCap(before, after) {
     return { teammates: lost('entries', MAX_ROSTER_SIZE), builds: lost('builds', MAX_SAVED_BUILDS) };
 }
 
+/**
+ * The stamp of an edit: later than the entry's last change even on a clock that is behind, so the edit wins the
+ * sync fold over the copy it was made from.
+ * @param {{updatedAt?: number}} entry
+ * @param {number} now
+ * @returns {number}
+ */
+function editStamp(entry, now) {
+    return Math.max(now, (entry.updatedAt || 0) + 1);
+}
+
 let idCounter = 0;
 
 /**
@@ -550,7 +561,7 @@ export async function renameTeammate(id, name) {
         if (!entry) return { write: false, found: false };
         if (!clean || entry.name === clean) return { write: false, found: true };
         entry.name = clean;
-        entry.updatedAt = now;
+        entry.updatedAt = editStamp(entry, now);
         return { write: true, found: true };
     });
     return { ok: result.ok, roster: result.roster, found: Boolean(result.outcome?.found) };
@@ -572,7 +583,7 @@ export async function replaceTeammateBuild(id, dto, gameMode) {
         if (!entry) return { write: false, found: false };
         entry.dto = sanitizeTeammateDTO(dto);
         entry.gameMode = dto.gameMode || gameMode || entry.gameMode || null;
-        entry.updatedAt = now;
+        entry.updatedAt = editStamp(entry, now);
         return { write: true, found: true };
     });
     return { ok: result.ok, roster: result.roster, found: Boolean(result.outcome?.found) };
@@ -606,7 +617,7 @@ export async function setTeammateAuras(id, auras, includeAsBuilt) {
         }
         entry.auras = kept;
         entry.includeAsBuilt = asBuilt;
-        entry.updatedAt = now;
+        entry.updatedAt = editStamp(entry, now);
         return { write: true, found: true, capped };
     });
     return {
@@ -684,7 +695,7 @@ export async function renameBuild(id, name) {
         const kept = uniqueBuildName(name, roster.builds, id);
         if (!kept || kept === build.name) return { write: false, found: true, name: build.name };
         build.name = kept;
-        build.updatedAt = now;
+        build.updatedAt = editStamp(build, now);
         return { write: true, found: true, name: kept };
     });
     return {
