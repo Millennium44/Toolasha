@@ -3,8 +3,7 @@
  *
  * The game renamed the talisman belts and changed their hrids (measured on the test server 2026-12-13):
  * small_talisman_belt -> talisman_belt, medium_talisman_belt -> dragon_belt, large_talisman_belt -> orions_belt.
- * The live server still sends the old hrids until the patch ships there, and saved loadouts, sim snapshots and
- * sim builds keep whichever hrid they were saved with. Every reader of a belt hrid from saved or synced data
+ * Saved loadouts, sim snapshots and sim builds keep whichever hrid they were saved with. Every reader of a belt hrid from saved or synced data
  * resolves it here against the item map it is about to look it up in, so a stored belt is never lost.
  * Stored records are never rewritten; only the lookup is.
  */

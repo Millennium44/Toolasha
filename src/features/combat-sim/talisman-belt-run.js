@@ -1,7 +1,7 @@
 /**
  * Talisman belt advisor, combat run
  *
- * Test server only. For each candidate belt (see features/talismans/talisman-belt-advisor.js) the player's build is
+ * For each candidate belt (see features/talismans/talisman-belt-advisor.js) the player's build is
  * simulated with that belt in the belt slot and the talismans slotted now, against the same build with the belt worn
  * now. Nothing is scaled: the sim is not linear in Talisman Power (defense lines divide, Special lines trigger), so
  * every candidate is its own sim.

@@ -1,7 +1,7 @@
 /**
  * Talisman core advisor
  *
- * Test server only. Answers "is adding the next line to one of my worn talismans with a core worth it, against what the
+ * Answers "is adding the next line to one of my worn talismans with a core worth it, against what the
  * core costs?". No sim and no new measurement: the next line is a draw, and every outcome of it is valued from the rows
  * the Talisman lines ranking already measured.
  *
@@ -179,7 +179,7 @@ function valueNextLine({ talisman, others, rowsByHrid, pool, odds, slots }) {
  */
 export function adviseCores({ talismans, ranking, power, typeHrid, gameData, priceInfo = getItemPriceInfo }) {
     if (!talismansActive()) {
-        return { status: 'refused', reason: 'live', message: 'Talismans exist on the test server only.', rows: [] };
+        return { status: 'refused', reason: 'live', message: 'Talisman data has not loaded.', rows: [] };
     }
     const detailMap = gameData?.talismanModifierDetailMap || {};
     const info = gameData?.talismanInfo || {};

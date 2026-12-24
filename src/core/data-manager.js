@@ -1822,7 +1822,7 @@ class DataManager {
 
         // talismans_updated: a delta, like abilities_updated. The game merges `endCharacterTalismans`
         // into its map by id and then removes `deletedTalismanIds` (updateCharacterTalismans).
-        // Live servers have no talismans and never send this.
+        // A character with no talismans may never be sent this.
         this.webSocketHook.on('talismans_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
             // Never applied to a departing character: one that lands mid-switch is held for the
@@ -3296,7 +3296,7 @@ class DataManager {
      * @returns {Map} Equipment map (slot HRID -> item)
      */
     getEquipment() {
-        // The copy carries the live talisman bonuses (empty off the test server and without a belt), so the
+        // The copy carries the live talisman bonuses (empty without a belt), so the
         // equipment parsers that rebuild skilling bonuses from this Map count them like gear
         return attachTalismanBonuses(new Map(this.characterEquipment), this.getLiveTalismanBonuses());
     }
@@ -3304,7 +3304,7 @@ class DataManager {
     /**
      * What the slotted talismans give with the belt worn right now: the share a reader that rebuilds skilling
      * bonuses from equipment must add. A reader of the server's totals (`characterData.noncombatStats`) must NOT
-     * add it, the server already counted it. Empty off the test server, with no belt, or with no talismans.
+     * add it, the server already counted it. Empty with no belt or no talismans.
      * Memoized on the buff state version, which talismans_updated and every equipment change bump.
      * @returns {{noncombat: Object, buffs: Object, combat: Object}} Do not mutate
      */

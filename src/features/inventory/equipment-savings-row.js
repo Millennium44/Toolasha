@@ -184,7 +184,7 @@ const SLOTS = [
     'belt',
 ];
 
-/** The slots drawn as sections: the belt slot exists on the test server only */
+/** The slots drawn as sections: the belt slot is drawn only with talisman data */
 function drawnSlots() {
     return talismansActive() ? SLOTS : SLOTS.filter((slot) => slot !== 'belt');
 }

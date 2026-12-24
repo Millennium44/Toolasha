@@ -1,6 +1,6 @@
 /**
  * The Skilling Optimizer's "Talismans" section: which skilling talisman lines are worth most for one of the
- * Optimizer's actions, the set to aim for, value per orb, and Improve mine. Test server only, behind
+ * Optimizer's actions, the set to aim for, value per orb, and Improve mine. Behind
  * `skillingOptimizer_talismans` (a sibling of the Optimizer's own `skillingOptimizer` switch).
  *
  * Exact figures, no sim: each line rides on the equipment Map of the gear the panel shows (the Optimizer's picked

@@ -1,7 +1,7 @@
 /**
  * Talisman window values
  *
- * Test server only. In the game's talisman window each modifier line shows its grade value ("+4.5%"). A worn
+ * In the game's talisman window each modifier line shows its grade value ("+4.5%"). A worn
  * Talisman Belt scales that value (Talisman Power), so this adds the scaled figure beside it: "+4.5% → +5.66%".
  *
  * The window and its rows are found by the game's CSS module class names (TalismanModal_*), and a row's modifier

@@ -1,11 +1,11 @@
 /**
- * Pure, dependency-light markers of the test-patch features in the game data, safe to import from a sim worker
+ * Pure, dependency-light markers of the talisman features in the game data, safe to import from a sim worker
  * (no data manager). The feature gates in patch-gate.js build on these.
  *
  * Talismans: `talismanModifierDetailMap` is the table of every talisman line, sent only by a client whose game
  * has talismans. The belt hrids were renamed between test builds (BELT_ITEMS vs RENAMED_BELT_ITEMS), so an item
  * hrid is not a stable marker; the line table is what every talisman feature reads and cannot work without.
- * Whether live sends it absent or empty before the patch is unverified; either way it reads as "no talismans".
+ * Absent or empty reads as "no talismans", which is also how data that has not loaded reads.
  */
 
 import { isTestServer } from './game-server.js';
@@ -21,8 +21,8 @@ export function hasTalismanData(modifierDetailMap) {
 }
 
 /**
- * Whether talismans and belts exist for a run holding this line table: the test server, or game data carrying
- * them (live once the patch ships). Pure in its argument apart from the host test.
+ * Whether talismans and belts exist for a run holding this line table: game data carrying them (both servers),
+ * or the test server. Pure in its argument apart from the host test.
  * @param {Object|null|undefined} modifierDetailMap - `talismanModifierDetailMap`
  * @returns {boolean}
  */

@@ -1,7 +1,7 @@
 /**
  * Talisman line ranking
  *
- * Test server only. Answers "which talisman lines are worth most for what I do, and which set of talismans should I
+ * Answers "which talisman lines are worth most for what I do, and which set of talismans should I
  * aim for", for the player's real build:
  *
  * - Combat: each combat line is simulated once, at the target grade, in one belt slot, against the same build with
@@ -290,7 +290,7 @@ export function checkCombatLines(lines, belt, gameData, grade) {
  */
 export function combatRankingReadiness({ gameData, playerDTO, zoneHrid }) {
     if (!talismansActive() || !gameData?.talismansEnabled) {
-        return { ok: false, reason: 'live', message: 'Talismans exist on the test server only.' };
+        return { ok: false, reason: 'live', message: 'Talisman data has not loaded.' };
     }
     if (
         !gameData.talismanModifierDetailMap ||

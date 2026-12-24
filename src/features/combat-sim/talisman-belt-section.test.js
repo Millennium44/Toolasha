@@ -371,7 +371,7 @@ describe('the belt advisor in the Combat Sim', () => {
     test('the live server: refused', async () => {
         mocks.test = false;
         await belts();
-        expect(results()).toContain('Talismans exist on the test server only.');
+        expect(results()).toContain('Talisman data has not loaded.');
         expect(mocks.sims).toHaveLength(0);
     });
 

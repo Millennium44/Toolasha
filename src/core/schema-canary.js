@@ -105,8 +105,8 @@ export const DUNGEON_WAVE_FALLBACKS = {
 };
 
 /**
- * Dungeons that so far exist only on the test server. Their fallback is checked when the game has them, and
- * their absence is not a failure: the live server does not carry them until the patch ships there.
+ * Dungeons added by a recent patch. Their fallback is checked when the game has them, and their absence is not
+ * a failure.
  */
 export const PREVIEW_DUNGEONS = new Set(['/actions/combat/constellation_temple']);
 

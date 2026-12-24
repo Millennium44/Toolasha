@@ -5425,7 +5425,7 @@ class CombatSimUI {
         triggerBar.querySelector('#mwi-csim-trigger-body').appendChild(triggerBox);
 
         upgradeContent.appendChild(triggerBar);
-        // The Talisman lines section (test server only, filled while its setting is on): see `_syncTalismanRanking`
+        // The Talisman lines section (filled while its setting is on): see `_syncTalismanRanking`
         if (talismansActive()) {
             const talismanRankBox = document.createElement('div');
             talismanRankBox.id = 'mwi-csim-talisman-rank-box';

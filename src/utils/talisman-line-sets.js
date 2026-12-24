@@ -1,7 +1,7 @@
 /**
  * Talisman line sets
  *
- * Test server only. The pieces of the talisman line ranking that do not depend on the Combat Sim, shared by the Combat
+ * The pieces of the talisman line ranking that do not depend on the Combat Sim, shared by the Combat
  * Sim's "Talisman lines" section (combat bundle) and the Skilling Optimizer's "Talismans" section (actions bundle):
  *
  * - talisman tables and limits, grade scaling, laying a chosen set of lines out as real talismans;
@@ -1055,7 +1055,7 @@ export async function runSkillingLineRanking(params, deps, options = {}) {
     const stopped = () => Boolean(options.abortSignal?.());
     const gameData = deps.getGameData();
     if (!talismansEnabledFor(gameData?.talismanModifierDetailMap))
-        return { status: 'refused', reason: 'live', message: 'Talismans exist on the test server only.' };
+        return { status: 'refused', reason: 'live', message: 'Talisman data has not loaded.' };
     const modifierDetailMap = gameData?.talismanModifierDetailMap;
     const lines = talismanLines(modifierDetailMap, SKILLING_TALISMAN_TYPE);
     if (!lines.length)

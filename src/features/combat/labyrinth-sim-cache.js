@@ -538,7 +538,7 @@ export const simCacheMethods = {
     /**
      * The talismans slotted right now, as the DTO builder reads them: slot, then each line's hrid and grade.
      * A room that sims the worn kit keeps these (see buildLabyrinthPlayerDTO), and a reroll or a swap keeps the
-     * talisman's id, so nothing else names them. Empty off the test server, where none is ever slotted.
+     * talisman's id, so nothing else names them. Empty when none is slotted.
      * @returns {string} '' or e.g. '1:/talisman_modifiers/armor@2+...;2:...'
      */
     _liveTalismanLines() {

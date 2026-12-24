@@ -1,6 +1,6 @@
 /**
  * The Upgrade tab's "Talisman lines" section: which combat talisman lines are worth most for this build, and the set
- * to aim for. Test server only, behind `combatSim_talismanLineRanking`. Combat only: the skilling ranking lives in the
+ * to aim for. Behind `combatSim_talismanLineRanking`. Combat only: the skilling ranking lives in the
  * Skilling Optimizer's Talismans section.
  *
  * Built by `combat-sim-ui.js` into the Upgrade tab, beside Tune triggers: a combat ranking needs the same player,

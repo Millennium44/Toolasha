@@ -178,10 +178,10 @@ import { combatLevelPanel } from '../features/ui/combat-level-panel.js';
 // bundle because the labyrinth-run predicate it suppresses on is already here.
 import equipmentMismatchWarning from '../features/equipment/equipment-mismatch-warning.js';
 
-// Test server: the belt-scaled value beside each line of the game's talisman window
+// The belt-scaled value beside each line of the game's talisman window
 import talismanWindowValues from '../features/equipment/talisman-window-values.js';
 
-// Test server: the reroll advisor in the game's talisman window
+// The reroll advisor in the game's talisman window
 import talismanRerollAdvisor from '../features/equipment/talisman-reroll-advisor.js';
 
 // Export to global namespace

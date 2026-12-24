@@ -297,7 +297,7 @@ class CombatUtilities {
      * @returns {Object} Attack result
      */
     static processAttack(source, target, abilityEffect = null, taskDamageMode = TASK_DAMAGE_OFF, options = null) {
-        // The 2026-12-04 combat patch (test server only). Read once per attack; off, every line below is the
+        // The 2026-12-04 combat patch. Read once per attack; off, every line below is the
         // pre-patch engine and draws the same random numbers.
         const newRules = dragonPlanetRules();
         if (newRules && abilityEffect?.combatStyleHrid === DRAGONBREATH_STYLE) {

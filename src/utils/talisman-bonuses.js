@@ -1,7 +1,7 @@
 /**
  * Talisman bonuses
  *
- * Talismans exist on the test server only. A character wears a Talisman Belt, the belt has 1 to 3 slots,
+ * A character wears a Talisman Belt, the belt has 1 to 3 slots,
  * and each slotted talisman carries up to four modifier lines, each with a grade from 1 to 6. A line's value is
  * `gradeValues[grade - 1] * (1 + talismanPower)`, where talismanPower comes from the worn belt
  * (`combatStats.talismanPower + combatEnhancementBonuses.talismanPower * steps(level)`).
@@ -378,7 +378,7 @@ export function talismanStatName(key) {
  * @param {Object} params.itemDetailMap - Item details from init_client_data
  * @param {Object} params.modifierDetailMap - `talismanModifierDetailMap` from init_client_data
  * @param {number[]} [params.enhancementTable] - `enhancementLevelTotalBonusMultiplierTable`
- * @returns {{noncombat: Object, buffs: Object, combat: Object}} Empty off the test server
+ * @returns {{noncombat: Object, buffs: Object, combat: Object}} Empty without talisman data
  */
 export function computeTalismanBonuses({ talismans, belt, itemDetailMap, modifierDetailMap, enhancementTable }) {
     const result = emptyTalismanBonuses();
@@ -483,7 +483,7 @@ export function describeScaledLine(scaled) {
 
 /**
  * A sim player's talismans as text lines for display, scaled by the belt it wears: one entry per slotted
- * talisman the belt has room for, each with `Name +value` lines. Empty off the test server and without a belt.
+ * talisman the belt has room for, each with `Name +value` lines. Empty without talisman data or a belt.
  * @param {Array<Object>|null|undefined} talismans - `dto.talismans`
  * @param {{itemHrid: string, enhancementLevel?: number}|null} belt
  * @param {Object} itemDetailMap

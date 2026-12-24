@@ -3519,7 +3519,7 @@ export class SimEditor {
     /**
      * The belt's talisman rows, editable: per slot the belt has, up to the game's line limit of lines (type and
      * grade), each with its value scaled by this belt. Slots the belt lacks are not drawn (and the engine ignores
-     * them); an empty slot offers "+ line". Empty off the test server and without a belt or slots.
+     * them); an empty slot offers "+ line". Empty without talisman data or a belt with slots.
      * @param {Object} dto - Player DTO (its `talismans` is what is edited)
      * @param {Object} gameData - The game data payload
      * @param {{hrid: string, enhancementLevel?: number}} belt - The worn belt

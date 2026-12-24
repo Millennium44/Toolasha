@@ -1,7 +1,7 @@
 /**
  * Talisman belt advisor
  *
- * Test server only. Answers "which belt upgrade is worth buying, against what it costs?" for the talismans the
+ * Answers "which belt upgrade is worth buying, against what it costs?" for the talismans the
  * player has slotted now: every candidate belt is valued by re-running the same valuation the Talisman lines ranking
  * uses (the sim for combat, the skilling math for skilling) with the candidate swapped in for the belt worn, and
  * priced from the market. This module holds what both surfaces share: the candidates, the prices, the gain per cost
@@ -357,7 +357,7 @@ export async function runSkillingBeltAdvisor(params, deps, options = {}) {
     const { actionHrid, metricKey } = params;
     const stopped = () => Boolean(options.abortSignal?.());
     if (!talismansActive()) {
-        return { status: 'refused', reason: 'live', message: 'Talismans exist on the test server only.' };
+        return { status: 'refused', reason: 'live', message: 'Talisman data has not loaded.' };
     }
     const gameData = deps.getGameData();
     const action = gameData?.actionDetailMap?.[actionHrid];

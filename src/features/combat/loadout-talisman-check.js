@@ -1,5 +1,5 @@
 /**
- * Loadout Talisman Check (test server only)
+ * Loadout Talisman Check
  *
  * Marks the selected loadout in the game's Loadouts panel when its talismans will not do what the player
  * expects (deleted, a slot the belt lacks, a combat/skilling mismatch, a duplicate Special line). See utils/loadout-talisman-check.js.

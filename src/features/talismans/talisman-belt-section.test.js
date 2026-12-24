@@ -364,7 +364,7 @@ describe('the belt advisor in the Optimizer', () => {
     test('on the live server: refused, and nothing evaluated', async () => {
         mocks.test = false;
         await belts();
-        expect(results()).toContain('Talismans exist on the test server only.');
+        expect(results()).toContain('Talisman data has not loaded.');
         expect(mocks.evaluations).toBe(0);
     });
 

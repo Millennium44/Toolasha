@@ -1,5 +1,5 @@
 /**
- * Loadout talisman checks (test server only)
+ * Loadout talisman checks
  *
  * Starting an action re-equips its loadout, talismans included. A loadout can name talismans that will not
  * do what the player expects:
@@ -40,7 +40,7 @@ const TYPE_SKILLING = '/talisman_types/skilling';
  * @param {Array<Object>|null} params.ownedTalismans - `characterData.characterTalismans`; null when not delivered
  * @param {Object} params.itemDetailMap - Item details from init_client_data
  * @param {Object} [params.modifierDetailMap] - `talismanModifierDetailMap`; without it duplicate Special lines are not checked
- * @returns {LoadoutTalismanWarning[]} Empty off the test server and when all is well
+ * @returns {LoadoutTalismanWarning[]} Empty without talisman data and when all is well
  */
 export function checkLoadoutTalismans({ loadout, ownedTalismans, itemDetailMap, modifierDetailMap }) {
     if (!talismansActive()) return [];

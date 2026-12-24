@@ -1,7 +1,7 @@
 /**
  * Talisman ranking view
  *
- * Test server only. What the Combat Sim's "Talisman lines" section and the Skilling Optimizer's "Talismans" section
+ * What the Combat Sim's "Talisman lines" section and the Skilling Optimizer's "Talismans" section
  * share: the controls (rank by, grade, set mode, cap, budget), the line table with value per orb, the recommended set
  * with its expected orbs, "Improve mine" over the talismans the player owns, and "Aim for this", which hands a target
  * to the reroll advisor in the talisman window.
@@ -861,7 +861,7 @@ export class TalismanRankingSectionBase {
             return;
         }
         if (!talismanRankingAvailableFor(this.typeHrid)) {
-            refuse('Talismans exist on the test server only.');
+            refuse('Talisman data has not loaded.');
             return;
         }
         const ownerId = dataManager.getCurrentCharacterId();
