@@ -434,7 +434,7 @@ export function battleSpan(opened, closed) {
     if (opened.spawnAt === null || closed.spawnAt === null || closed.spawnAt <= opened.spawnAt) {
         // The same battle stated twice: what follows began before this message
         if (closed.spawnAt !== null && closed.spawnAt === opened.spawnAt) closed.spawnAt = null;
-        return Math.max(0, closed.arrivedAt - opened.arrivedAt);
+        return Math.max(0, closed.arrivedAt - opened.at);
     }
     const spawned = closed.spawnAt - opened.spawnAt;
     const arrived = closed.arrivedAt - opened.at;
