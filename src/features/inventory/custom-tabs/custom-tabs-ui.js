@@ -1073,13 +1073,18 @@ export default class CustomTabsUI {
         // enhancement level changes. A 200ms debounce caused the enhanced item to disappear
         // from the custom tab for ~200ms while the new tile had no toolasha-ct-visible class.
         // Only this trigger may skip the layout, and only while nothing but counts and values moved (see
-        // `_layoutUnchanged`). No browser-tab check is needed: a hidden tab runs no animation frames.
+        // `_layoutUnchanged`). A hidden browser tab runs no animation frames, so an update that arrives there is
+        // remembered and the frame that fires on return runs in full.
         let rafId = null;
+        let arrivedHidden = false;
         this._onItemsUpdated = (data) => {
+            arrivedHidden ||= document.visibilityState === 'hidden';
             if (rafId) cancelAnimationFrame(rafId);
             rafId = requestAnimationFrame(() => {
                 rafId = null;
-                if (this._isActive && !this._deferWhileHidden()) this._applyLayout({ ifUnchanged: true });
+                const ifUnchanged = !arrivedHidden;
+                arrivedHidden = false;
+                if (this._isActive && !this._deferWhileHidden()) this._applyLayout({ ifUnchanged });
             });
             // Check if any changed items have a higher enhancement than bound items
             this._checkBindingEnhancements(data);
@@ -2392,9 +2397,10 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
 
     /** What a tile shows that decides where it goes: the sprite, the label and the enhancement level. */
     _tileKey(tile) {
-        const use = tile.querySelector('use');
+        // The same two elements `_tileBaseHrid` reads
+        const use = tile.querySelector('svg use');
         const href = use?.getAttribute('href') || use?.getAttribute('xlink:href') || '';
-        const label = tile.querySelector('svg')?.getAttribute('aria-label') || '';
+        const label = tile.querySelector('svg[aria-label]')?.getAttribute('aria-label') || '';
         const level = tile.querySelector('[class*="Item_enhancementLevel"]')?.textContent.trim() ?? '';
         return `${href}|${label}|${level}`;
     }

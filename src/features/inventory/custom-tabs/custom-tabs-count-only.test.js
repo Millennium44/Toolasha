@@ -250,6 +250,24 @@ describe('a count change leaves the layout alone', () => {
     });
 });
 
+describe('totals outside an open tab follow a count', () => {
+    const totals = () => [...inv.querySelectorAll('.toolasha-ct-section-value')].map((node) => node.textContent);
+    async function follows(config) {
+        const [cheese] = await open(config);
+        const before = totals();
+        const passes = fullPasses();
+        setCount(cheese, 900);
+        await itemsUpdated();
+        expect(passes).not.toHaveBeenCalled();
+        expect(totals()).not.toEqual(before);
+        await expectAsFullPass();
+    }
+
+    test("a collapsed parent's rollup of its subtab", () =>
+        follows([tab('a', ['milk'], { open: false, children: [tab('sub', ['cheese'])] })]));
+    test('Unorganized', () => follows([tab('a', ['milk'])]));
+});
+
 describe('anything else still runs the full pass', () => {
     const tabs = () => [tab('a', ['cheese', 'sword']), tab('b', ['milk'])];
     async function changed(mutate, stacks, config = tabs()) {
@@ -320,6 +338,28 @@ describe('anything else still runs the full pass', () => {
         expect(bound.items).toEqual(['/items/sword+4']);
         await expectAsFullPass();
         delete game.snapshots.one;
+    });
+
+    // A collapsed native category: owned, with no tile to show for it
+    test('a stack gained that has no tile', () => changed(() => game.stacks.push({ id: 'plank', level: 0, count: 3 })));
+
+    test('an update that arrived while the browser tab was hidden', async () => {
+        const [cheese] = await open(tabs());
+        const passes = fullPasses();
+        const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+        setCount(cheese, 6);
+        game.handlers.items_updated({});
+        state.mockReturnValue('visible');
+        // The one frame runs on return
+        for (const callback of frames.splice(0)) callback?.();
+        await settle();
+        state.mockRestore();
+        expect(passes).toHaveBeenCalled();
+        await expectAsFullPass();
+        passes.mockClear();
+        setCount(cheese, 7);
+        await itemsUpdated();
+        expect(passes).not.toHaveBeenCalled();
     });
 
     test('a new item followed by a count change before the frame', async () => {
