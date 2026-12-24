@@ -19,7 +19,7 @@ describe('scriptVersion', () => {
 describe('fromCurrentBuild', () => {
     test('keeps a record stamped with the running build', () => {
         globalThis.GM_info = { script: { version: '9.9.9' } };
-        expect(fromCurrentBuild({ scriptVersion: '9.9.9+patch' })).toBe(true);
+        expect(fromCurrentBuild({ scriptVersion: '9.9.9+patch+tal' })).toBe(true);
     });
 
     test('refuses a record of the same build stamped before the game rules marker', () => {
@@ -48,7 +48,7 @@ describe('currentBuildEntries', () => {
     test('keeps only the entries this build wrote', () => {
         globalThis.GM_info = { script: { version: '9.9.9' } };
         const kept = currentBuildEntries({
-            current: { scriptVersion: '9.9.9+patch', perHour: { a: 1 } },
+            current: { scriptVersion: '9.9.9+patch+tal', perHour: { a: 1 } },
             older: { scriptVersion: '9.9.8', perHour: { b: 2 } },
             unstamped: { perHour: { c: 3 } },
         });

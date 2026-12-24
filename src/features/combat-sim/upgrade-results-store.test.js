@@ -65,7 +65,7 @@ describe('upgrade-results-store', () => {
         expect(store.data[KEY]).toBeTruthy();
         expect(store.data[KEY].data.results).toHaveLength(1);
         expect(typeof store.data[KEY].savedAt).toBe('number');
-        expect(store.data[KEY].scriptVersion).toBe('9.9.9+patch');
+        expect(store.data[KEY].scriptVersion).toBe('9.9.9+patch+tal');
     });
 
     test('does not save an empty result set', async () => {
@@ -88,18 +88,18 @@ describe('upgrade-results-store', () => {
         const stopped = { baseline: {}, results: [], abilityOrder: { ran: true, expected: 6, stopped: true } };
         await saveUpgradeResults(KEY, stopped);
         expect(store.data[KEY]).toBeUndefined();
-        store.data[KEY] = { data: stopped, savedAt: 1, scriptVersion: '9.9.9+patch' };
+        store.data[KEY] = { data: stopped, savedAt: 1, scriptVersion: '9.9.9+patch+tal' };
         expect(await loadUpgradeResults(KEY)).toBeNull();
     });
 
     test('load returns null when the option is off, even with a stored payload', async () => {
-        store.data[KEY] = { data: sampleResults(), savedAt: 123, scriptVersion: '9.9.9+patch' };
+        store.data[KEY] = { data: sampleResults(), savedAt: 123, scriptVersion: '9.9.9+patch+tal' };
         expect(await loadUpgradeResults(KEY)).toBeNull();
     });
 
     test('load returns the payload when the option is on', async () => {
         settings.enabled = true;
-        store.data[KEY] = { data: sampleResults(), savedAt: 123, scriptVersion: '9.9.9+patch' };
+        store.data[KEY] = { data: sampleResults(), savedAt: 123, scriptVersion: '9.9.9+patch+tal' };
         const payload = await loadUpgradeResults(KEY);
         expect(payload.savedAt).toBe(123);
         expect(payload.data.results).toHaveLength(1);
@@ -107,7 +107,7 @@ describe('upgrade-results-store', () => {
 
     test('load returns null for an empty stored result set', async () => {
         settings.enabled = true;
-        store.data[KEY] = { data: { results: [] }, savedAt: 1, scriptVersion: '9.9.9+patch' };
+        store.data[KEY] = { data: { results: [] }, savedAt: 1, scriptVersion: '9.9.9+patch+tal' };
         expect(await loadUpgradeResults(KEY)).toBeNull();
     });
 
@@ -137,7 +137,7 @@ describe('upgrade-results-store', () => {
 
     test("clearUpgradeResults clears this character's scoped key to a dated empty record, which loads as nothing", async () => {
         settings.enabled = true;
-        store.data[`${KEY}_char1`] = { data: sampleResults(), savedAt: 1, scriptVersion: '9.9.9+patch' };
+        store.data[`${KEY}_char1`] = { data: sampleResults(), savedAt: 1, scriptVersion: '9.9.9+patch+tal' };
         expect(await loadUpgradeResults(KEY)).not.toBeNull();
         await clearUpgradeResults(KEY);
         // Not a delete (the gist keeps a deleted key) and not null (a pull does not fold a local null):

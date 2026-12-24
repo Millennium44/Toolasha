@@ -1,5 +1,3 @@
-import { talismansActive } from './patch-gate.js';
-
 /**
  * The running script's version, for stamping stored records.
  *
@@ -25,16 +23,16 @@ export function scriptVersion() {
 /**
  * The stamp for a stored simulator output: the build, plus which game rules it ran under.
  *
- * A result simmed before the 2026-12 patch is wrong now, and that switch was a data change that needed no new
- * script version, so `+patch` stays on the stamp: without it a pre-patch record of the same build would match.
+ * A result simmed before the 2026-12 patches is wrong now, and they were data changes that needed no new script
+ * version. Stored records are matched on this exact string, so the `+patch+tal` suffix stays: records written since
+ * the patch (on either server) carry it, and one written before it does not.
  * Null when the version is unknown, as {@link scriptVersion} is.
  *
- * @returns {string|null} The `@version`, with `+patch`, and `+tal` while talismans apply
+ * @returns {string|null} The `@version` with `+patch+tal`
  */
 export function simBuild() {
     const version = scriptVersion();
-    if (version === null) return null;
-    return `${version}+patch${talismansActive() ? '+tal' : ''}`;
+    return version === null ? null : `${version}+patch+tal`;
 }
 
 /**

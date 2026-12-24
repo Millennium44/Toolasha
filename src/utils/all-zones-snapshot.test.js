@@ -297,7 +297,7 @@ describe('single-zone rates', () => {
         expect(memory.get('allZonesSnapshot_char1')).toBe(allZones);
         expect(allZones).toEqual(snapshot);
         expect(Object.keys(await loadZoneSimRates())).toEqual(['/actions/combat/fly|2|41705']);
-        expect((await loadZoneSimRates())['/actions/combat/fly|2|41705'].scriptVersion).toBe('9.9.9+patch');
+        expect((await loadZoneSimRates())['/actions/combat/fly|2|41705'].scriptVersion).toBe('9.9.9+patch+tal');
     });
 
     test('saving replaces the same key, and drops the oldest past the limit', async () => {
@@ -323,14 +323,14 @@ describe('single-zone rates', () => {
         const key = zoneSimRateKey(FLY, 2, 41704);
         memory.set('zoneSimRates_char1', {
             rates: {
-                current: entry({ scriptVersion: '9.9.9+patch' }),
+                current: entry({ scriptVersion: '9.9.9+patch+tal' }),
                 previous: entry({ scriptVersion: '9.9.8' }),
                 [key]: entry(),
             },
         });
 
         expect(await loadZoneSimRates()).toEqual({
-            current: expect.objectContaining({ scriptVersion: '9.9.9+patch' }),
+            current: expect.objectContaining({ scriptVersion: '9.9.9+patch+tal' }),
         });
     });
 });
@@ -339,7 +339,7 @@ describe('all-zones persistence', () => {
     test('stamps a snapshot and only loads it in the build that produced it', async () => {
         memory.clear();
         expect(await saveAllZonesSnapshot(snapshot)).toBe(true);
-        expect((await loadAllZonesSnapshot()).scriptVersion).toBe('9.9.9+patch');
+        expect((await loadAllZonesSnapshot()).scriptVersion).toBe('9.9.9+patch+tal');
 
         globalThis.GM_info = { script: { version: '9.9.10' } };
         expect(await loadAllZonesSnapshot()).toBeNull();
