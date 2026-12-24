@@ -762,7 +762,7 @@ describe('a build with no belt, tried with one it does not wear', () => {
     });
 
     test.each([
-        ['unpriced', /no market listing at \+0/],
+        ['unpriced', /none for sale at \+0/],
         ['ironcow', /Iron Cow cannot buy/],
     ])('%s: a measured gain with no cost, never 0, and no budget plan takes it', async (kind, why) => {
         beltSim();

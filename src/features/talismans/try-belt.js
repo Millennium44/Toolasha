@@ -7,9 +7,10 @@
  *
  * The rules:
  * - A belt already held (in the bag, or worn while the measured build has none) costs nothing and comes first.
- * - Else the cheapest belt the character's levels allow, at +0, by the belt advisor's own quotes (`quoteBelt`): a live
- *   order-book price or the player's own, at the Buy price the profit pricing mode uses. An estimate is not a quote, a
- *   missing price is never zero, and a level with no listing never falls back to the +0 price.
+ * - Else the cheapest belt the character's levels allow, at +0, by the belt advisor's own quotes (`quoteBelt`): the
+ *   lowest one for sale, or the player's own price. The profit pricing mode does not apply: belts trade a few a day, so
+ *   the best buy offer is no price anyone sells at (Dragon Belt on 2026-12-24: offers at 20M, for sale at 996M). An
+ *   estimate is not a quote, a missing price is never zero, and a level with none for sale never uses the +0 price.
  * - With no quote (or for an Iron Cow, who cannot buy), the lowest belt the levels allow, with no market cost.
  * - No belt the levels allow: nothing is picked for the player, who can still pick one.
  *
@@ -21,6 +22,7 @@ import { formatKMB } from '../../utils/formatters.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { beltLabel, resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
 import { BELT_LOCATION, getBeltSlotCount } from '../../utils/talisman-bonuses.js';
+import { getItemPriceInfo } from '../../utils/market-data.js';
 import { MAX_BELT_LEVEL, listBelts, quoteBelt } from './talisman-belt-advisor.js';
 
 /** Where a sim build (a player DTO) carries its belt */
@@ -103,6 +105,17 @@ export function beltChoices(itemDetailMap, facts) {
 }
 
 /**
+ * What a belt can be bought for now: the lowest one for sale, or the player's own price.
+ * @param {string} hrid
+ * @param {number} level
+ * @param {Function} [priceInfo] - getItemPriceInfo-shaped; injectable for tests
+ * @returns {number|null} Null when none is for sale
+ */
+function buyNowPrice(hrid, level, priceInfo = getItemPriceInfo) {
+    return quoteBelt(hrid, level, 'buy', (itemHrid, options) => priceInfo(itemHrid, { ...options, mode: 'ask' }));
+}
+
+/**
  * What trying this belt costs.
  * @param {{hrid: string, level: number}} belt
  * @param {BeltFacts} facts
@@ -114,7 +127,7 @@ export function triedBeltCost(belt, facts, priceInfo) {
     const own = facts.held.filter((h) => h.hrid === belt.hrid && h.level === belt.level);
     if (own.length) return { kind: own.some((h) => h.where === 'bag') ? 'bag' : 'worn', price: 0 };
     if (facts.ironCow) return { kind: 'ironcow', price: null };
-    const price = quoteBelt(belt.hrid, belt.level, 'buy', priceInfo);
+    const price = buyNowPrice(belt.hrid, belt.level, priceInfo);
     return price === null ? { kind: 'unpriced', price: null } : { kind: 'priced', price };
 }
 
@@ -134,7 +147,7 @@ export function defaultTriedBelt(choices, facts, priceInfo) {
     let best = null;
     if (!facts.ironCow) {
         for (const c of allowed) {
-            const price = quoteBelt(c.hrid, 0, 'buy', priceInfo);
+            const price = buyNowPrice(c.hrid, 0, priceInfo);
             // At one price the later (larger) belt is the better buy
             if (price !== null && (!best || price <= best.price)) best = { hrid: c.hrid, price };
         }
@@ -200,9 +213,9 @@ export function triedCostText(tried) {
         case 'ironcow':
             return 'no market cost: an Iron Cow cannot buy it';
         case 'priced':
-            return `${formatKMB(tried.cost.price)} coins to buy`;
+            return `${formatKMB(tried.cost.price)} coins to buy now`;
         default:
-            return `belt price not known: no market listing at +${tried.level}`;
+            return `belt price not known: none for sale at +${tried.level}`;
     }
 }
 

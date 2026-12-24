@@ -461,7 +461,7 @@ export function talismanCostDetail(candidate) {
     }
     if (candidate.type === TALISMAN_BELT) {
         const { label, level, kind } = candidate.talismanBelt;
-        const why = kind === 'ironcow' ? 'an Iron Cow cannot buy it' : `no market listing at +${level}`;
+        const why = kind === 'ironcow' ? 'an Iron Cow cannot buy it' : `none for sale at +${level}`;
         return {
             talisman: { kind: 'belt' },
             note: talismanCostSentence(candidate, candidate.cost ?? null),

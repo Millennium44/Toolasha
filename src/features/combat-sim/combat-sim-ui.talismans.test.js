@@ -1070,7 +1070,7 @@ describe('a build with no belt', () => {
         ui._allPlayersRoster.mockReturnValue(null);
         ui._talismanRanking = section(TRIED);
         expect(ui._talismanNoteLines().join(' ')).toMatch(
-            /you wear no Talisman Belt.*Dragon Belt \(40\.0M coins to buy\)/
+            /you wear no Talisman Belt.*Dragon Belt \(40\.0M coins to buy now\)/
         );
     });
 
@@ -1085,7 +1085,7 @@ describe('a build with no belt', () => {
                 talismanAppearance: { talismanTypeHrid: '/talisman_types/combat', iconHrid: null, marker: 2 },
             },
         });
-        expect(upgradeCostCell(row(40_000_000, 'priced', '40.0M coins to buy')).text).toBe('40.0M');
+        expect(upgradeCostCell(row(40_000_000, 'priced', '40.0M coins to buy now')).text).toBe('40.0M');
         expect(upgradeCostCell(row(0, 'bag', 'you have one in your bag'))).toMatchObject({
             text: 'free',
             title: expect.stringMatching(/in your bag/),

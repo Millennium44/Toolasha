@@ -136,7 +136,7 @@ describe('the belt to start on', () => {
         expect(belt.hrid).toBe(SMALL);
         const tried = describeTriedBelt(belt, items, f, prices({}));
         expect(pickerNote(belt, choices, f, tried)).toBe(
-            'Belt price not known: no market listing at +0; needs total level 1000 (your level has not loaded).'
+            'Belt price not known: none for sale at +0; needs total level 1000 (your level has not loaded).'
         );
     });
 
@@ -165,7 +165,7 @@ describe('what it costs', () => {
         const f = facts();
         const tried = describeTriedBelt(belt, items, f, table);
         expect(tried.cost).toEqual({ kind: 'priced', price: 9e8 });
-        expect(pickerNote(belt, beltChoices(items, f), f, tried)).toBe('900.0M coins to buy; you have one at +5.');
+        expect(pickerNote(belt, beltChoices(items, f), f, tried)).toBe('900.0M coins to buy now; you have one at +5.');
     });
 
     test('worn on the character while the measured loadout has none: free, and said', () => {
@@ -184,7 +184,7 @@ describe('what it costs', () => {
         const belt = { hrid: ORION, level: 5 };
         const tried = describeTriedBelt(belt, items, f, prices({ [`${ORION}@5`]: 1e9 }));
         expect(pickerNote(belt, beltChoices(items, f), f, tried)).toBe(
-            '1.0B coins to buy; needs total level 1500 (their level is not known here).'
+            '1.0B coins to buy now; needs total level 1500 (their level is not known here).'
         );
     });
 });
@@ -202,4 +202,23 @@ test('a tried belt goes on a copy: the build is not changed', () => {
     expect(dto.equipment['/equipment_types/belt']).toBeUndefined();
     expect(triedBeltKey({ hrid: STAR, level: 3 })).toBe(`${STAR}@3`);
     expect(triedBeltKey(null)).toBe('');
+});
+
+test('priced at the lowest one for sale, whatever side the pricing mode buys at', () => {
+    // The live market file of 2026-12-24 20:06 UTC: a Dragon Belt had an offer at 20M and sellers from 996M
+    const book = {
+        [SMALL]: { ask: 285_000_000, bid: 256_000_000 },
+        [DRAGON]: { ask: 996_000_000, bid: 20_080_000 },
+        [ORION]: { ask: null, bid: 457_600_000 },
+        [STAR]: { ask: null, bid: 417_600_000 },
+    };
+    // A profit mode that buys at the offers, unless the caller names a side of the book
+    const optimistic = (hrid, { enhancementLevel, mode = 'bid' }) => {
+        const price = enhancementLevel === 0 ? book[hrid][mode] : null;
+        return { price, source: price === null ? null : 'book' };
+    };
+    const f = { isSelf: true, held: [], levels: { '/skills/total_level': 1980 }, ironCow: false };
+    expect(defaultTriedBelt(beltChoices(items, f), f, optimistic)).toEqual({ hrid: SMALL, level: 0 });
+    expect(triedBeltCost({ hrid: DRAGON, level: 0 }, f, optimistic)).toEqual({ kind: 'priced', price: 996_000_000 });
+    expect(triedBeltCost({ hrid: ORION, level: 0 }, f, optimistic)).toEqual({ kind: 'unpriced', price: null });
 });

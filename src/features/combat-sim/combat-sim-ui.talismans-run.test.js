@@ -1149,7 +1149,7 @@ describe('Analyze with the Talismans chip', () => {
             // No worn talisman to reroll: the ranking is not asked, though it has targets ready
             expect(mocks.prepareCalls).toEqual([]);
             expect(seen[0].talismanInputs).toMatchObject({ rerolls: null, rerollStatus: 'no_belt' });
-            expect(seen[0].talismanInputs.triedBelt.costText).toMatch(/40\.0M coins to buy/);
+            expect(seen[0].talismanInputs.triedBelt.costText).toMatch(/40\.0M coins to buy now/);
             expect(seen[0].playerDTOs.every((d) => !d.equipment['/equipment_types/belt'])).toBe(true);
             expect(mocks.editedDTOs.player1.equipment).toEqual({});
         });

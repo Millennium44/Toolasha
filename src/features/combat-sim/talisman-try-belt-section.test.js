@@ -251,7 +251,7 @@ describe('the picker', () => {
         expect(q('try-belt').style.display).toBe('flex');
         expect(q('try-belt-pick').value).toBe(DRAGON);
         expect(q('try-belt-level').value).toBe('0');
-        expect(q('try-belt-note').textContent).toBe('200.0M coins to buy.');
+        expect(q('try-belt-note').textContent).toBe('200.0M coins to buy now.');
         expect([...q('try-belt-pick').options].map((o) => o.textContent)).toEqual([
             'Talisman Belt (1 slot)',
             'Dragon Belt (2 slots)',
@@ -278,9 +278,9 @@ describe('the picker', () => {
 
     test('another belt and level: the note, the price and the estimate follow', () => {
         choose('try-belt-pick', STAR);
-        expect(q('try-belt-note').textContent).toBe('Belt price not known: no market listing at +0.');
+        expect(q('try-belt-note').textContent).toBe('Belt price not known: none for sale at +0.');
         choose('try-belt-level', 10);
-        expect(q('try-belt-note').textContent).toBe('Belt price not known: no market listing at +10.');
+        expect(q('try-belt-note').textContent).toBe('Belt price not known: none for sale at +10.');
         // .216 + .00432 x 14.5 steps
         expect(q('estimate').textContent).toContain('3 slots, Talisman Power 27.9%');
         choose('try-belt-pick', ORION);
@@ -344,7 +344,7 @@ describe('a ranking on a tried belt', () => {
         }
         expect(dto).toEqual(player('/players/1'));
         expect(q('tried-belt').textContent).toBe(
-            'Tried with Dragon Belt +0, a belt you do not own: 200.0M coins to buy. Every gain is over wearing no belt. ' +
+            'Tried with Dragon Belt +0, a belt you do not own: 200.0M coins to buy now. Every gain is over wearing no belt. ' +
                 'Nothing on the character changed. The belt was priced when the ranking ran.'
         );
         const total = q('tried-total').textContent;
@@ -377,7 +377,7 @@ describe('a ranking on a tried belt', () => {
         mount();
         expect(q('try-belt-pick').value).toBe('/items/talisman_belt');
         await press('run');
-        expect(q('tried-belt').textContent).toContain('belt price not known: no market listing at +0');
+        expect(q('tried-belt').textContent).toContain('belt price not known: none for sale at +0');
         expect(q('tried-total').textContent).toContain('total cost not known, as the belt price is not known');
         expect(q('tried-total').textContent).not.toMatch(/for ~|belt 0/);
     });
@@ -386,7 +386,7 @@ describe('a ranking on a tried belt', () => {
         choose('try-belt-level', 5);
         await press('run');
         expect(q('tried-belt').textContent).toContain('Dragon Belt +5');
-        expect(q('tried-belt').textContent).toContain('no market listing at +5');
+        expect(q('tried-belt').textContent).toContain('none for sale at +5');
         expect(results()).not.toContain('200.0M');
     });
 
@@ -396,7 +396,7 @@ describe('a ranking on a tried belt', () => {
         expect(q('try-belt-note').textContent).toBe('No market cost: an Iron Cow cannot buy it.');
         await press('run');
         expect(q('tried-total').textContent).toContain('with no market cost, as an Iron Cow cannot buy the belt');
-        expect(results()).not.toContain('coins to buy');
+        expect(results()).not.toContain('coins to buy now');
     });
 
     test('in the bag: said, and nothing to pay for the belt', async () => {
