@@ -222,6 +222,9 @@ function setGearTier(tierEl, tier) {
     if ([...tierEl.options].some((option) => option.value === wanted)) tierEl.value = wanted;
 }
 
+/** Whether a mode is being turned on or off */
+let modeToggleBusy = false;
+
 class SettingsUI {
     constructor() {
         this.config = config;
@@ -1880,29 +1883,31 @@ class SettingsUI {
      * @param {HTMLElement} chip - Its chip, repainted afterwards
      */
     async handleToggleMode(mode, chip) {
-        if (chip.dataset.busy === 'true') return;
-        chip.dataset.busy = 'true';
+        // One at a time for the page, not per chip: a remounted panel draws a new chip while a toggle is under way
+        if (modeToggleBusy) return;
+        modeToggleBusy = true;
+        const repaint = () => {
+            this._paintModeChip(chip, ironCowMode.isEnabled(), mode);
+            this._refreshModeChips();
+            this._syncIronCowSettingInputs();
+            this.applyDisabledByState();
+        };
 
         try {
             // The mode sets its own switch, once the player's settings are safely stored or in hand
             if (ironCowMode.isEnabled()) {
-                if ((await ironCowMode.disable()) === false) this._ironCowLeftOn();
+                if ((await ironCowMode.disable({ onOff: repaint })) === false) this._ironCowLeftOn();
             } else if ((await ironCowMode.enable()) === false) {
                 alert(
-                    'Iron Cow mode was not turned on: your current settings could not be saved, so they could not ' +
-                        'be put back later. Nothing was changed. ' +
-                        (ironCowMode.isSnapshotDamaged()
-                            ? 'An older saved copy of them is damaged; with sync on, Settings → Diagnostics can repair it.'
-                            : 'Reload the page and try again.')
+                    'Iron Cow mode was not turned on: your current settings could not be read or saved, so they ' +
+                        'could not be put back later. Nothing was changed. Reload the page and try again.'
                 );
             }
-            this._paintModeChip(chip, ironCowMode.isEnabled(), mode);
-            this._syncIronCowSettingInputs();
-            this.applyDisabledByState();
+            repaint();
         } catch (error) {
             console.error('[SettingsUI] Toggling a mode failed:', error);
         } finally {
-            delete chip.dataset.busy;
+            modeToggleBusy = false;
         }
     }
 

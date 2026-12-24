@@ -81,6 +81,8 @@ const mocks = vi.hoisted(() => ({
     /** Keys whose read fails, and the records storage knows to be damaged */
     unreadable: new Set(),
     damagedRecords: [],
+    /** Held open to keep the settings save after a mode change in flight */
+    settingsSaveGate: null,
     /** Held open to keep a snapshot read or write in flight across a character switch */
     snapshotGate: null,
     /** What `syncManager.gistLinkState()` answers for the Gist ID box */
@@ -338,6 +340,7 @@ vi.mock('../../core/config.js', () => ({
             return mocks.settingsMap;
         },
         getSetting: (id) => mocks.settingsMap[id]?.isTrue ?? false,
+        saveSettings: async () => true,
         readDeviceLivePrices: async () => mocks.deviceLivePrices,
         getSettingValue: (id, fallback = null) => mocks.settingsMap[id]?.value ?? fallback,
         setSetting: (id, value) => {
@@ -400,6 +403,11 @@ const damagedWatch = vi.hoisted(() => ({ listeners: new Set() }));
 vi.mock('../../core/storage.js', () => ({
     default: {
         damagedRecords: () => mocks.damagedRecords,
+        putIfDamaged: async (key, _store, value) => {
+            mocks.unreadable.delete(key);
+            mocks.store.set(key, value);
+            return { written: true };
+        },
         onDamagedRecord: (listener) => {
             damagedWatch.listeners.add(listener);
             return () => damagedWatch.listeners.delete(listener);
@@ -428,6 +436,8 @@ vi.mock('../../core/storage.js', () => ({
             return true;
         },
         update: async (key, mutate) => {
+            if (mocks.snapshotWrite === 'throw') throw new Error('disk full');
+            if (mocks.snapshotWrite === false) return null;
             const found = mocks.store.has(key);
             const next = mutate(mocks.store.get(key), found);
             if (next !== undefined) mocks.store.set(key, next);
@@ -471,6 +481,9 @@ vi.mock('../../core/settings-storage.js', () => ({
             return mocks.loadResult ?? mocks.settingsMap;
         },
         setSetting: async () => {},
+        whenSaved: async () => {
+            await mocks.settingsSaveGate;
+        },
         clearSharedScopeConflicts: async () => {
             sharedRecord.clears += 1;
             if (sharedRecord.fail) throw new Error('storage closed');
@@ -680,6 +693,7 @@ beforeEach(() => {
     mocks.snapshotGate = null;
     mocks.unreadable = new Set();
     mocks.damagedRecords = [];
+    mocks.settingsSaveGate = null;
     for (const group of Object.values(schema)) {
         for (const [id, definition] of Object.entries(group.settings)) {
             mocks.settingsMap[id] = { id, type: 'checkbox', isTrue: definition.default ?? false };
@@ -870,15 +884,41 @@ describe('the Iron Cow chip', () => {
             expect(globalThis.alert).not.toHaveBeenCalled();
         });
 
-        test('turning on over a damaged older copy is refused, naming the damage', async () => {
+        test('turning on over a damaged older copy replaces it', async () => {
             drawPanel();
             mocks.unreadable.add(KEY);
             mocks.damagedRecords = [{ store: 'settings', key: KEY }];
             chip().click();
             await settle();
+            expect(mocks.settingsMap.ironCow_enabled.isTrue).toBe(true);
+            expect(mocks.store.has(KEY)).toBe(true);
+            expect(globalThis.alert).not.toHaveBeenCalled();
+        });
+
+        test('the chip shows off at once, and a remounted one cannot start another toggle meanwhile', async () => {
+            drawPanel();
+            chip().click();
+            await settle();
+            let land;
+            mocks.settingsSaveGate = new Promise((resolve) => {
+                land = resolve;
+            });
+            chip().click();
+            await settle();
+            expect(chip().getAttribute('aria-pressed')).toBe('false');
+
+            document.body.replaceChildren();
+            drawPanel();
+            chip().click();
+            await settle();
             expect(mocks.settingsMap.ironCow_enabled.isTrue).toBe(false);
-            expect(mocks.store.has(KEY)).toBe(false);
-            expect(globalThis.alert.mock.calls[0][0]).toContain('Diagnostics');
+
+            land();
+            await settle();
+            expect(mocks.store.get(KEY)).toBeNull();
+            chip().click();
+            await settle();
+            expect(mocks.settingsMap.ironCow_enabled.isTrue).toBe(true);
         });
 
         test.each([[false], ['throw']])('a failed save (%s) does not turn the mode on, and says so', async (write) => {

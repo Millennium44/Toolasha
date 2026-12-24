@@ -6,6 +6,7 @@
 
 import config from '../../core/config.js';
 import storage from '../../core/storage.js';
+import settingsStorage from '../../core/settings-storage.js';
 import { settingsGroups } from '../../core/settings-schema.js';
 import dataManager from '../../core/data-manager.js';
 import { PRICING_MODE_SETTING } from '../../utils/pricing-side-select.js';
@@ -280,27 +281,82 @@ class IronCowMode {
     }
 
     /**
+     * The originals in a snapshot already stored that were never put back.
+     *
+     * A snapshot is cleared when the mode goes off, so one still there while the mode is off is either a leftover
+     * or the only copy of originals that were never put back. It is the second when every setting it would change
+     * is still at the value the mode forces; those originals are then kept. Any other state is the player's own
+     * settings, and a stale copy must not bring back what they have since changed.
+     * @param {Object} current - From `_captureManaged`
+     * @param {*} raw - The stored snapshot, as read
+     * @returns {Object} Setting id → `{type, value}`; empty when there are none
+     */
+    _unrestoredOriginals(current, raw) {
+        const stored = raw == null ? null : storage.parseJSON(raw, this._snapshotKey(), null);
+        if (!stored || typeof stored !== 'object') return {};
+        const moved = Object.keys(current).filter(
+            (id) => stored[id] && typeof stored[id] === 'object' && stored[id].value !== getIronCowDisabledValue(id)
+        );
+        if (moved.some((id) => current[id].value !== getIronCowDisabledValue(id))) return {};
+        return Object.fromEntries(moved.map((id) => [id, stored[id]]));
+    }
+
+    /**
+     * Whether the settings in hand can no longer be acted on for the character a change was started for: another
+     * character's, emptied for a switch whose id has not moved yet, or never read.
+     * @param {string} key - `_snapshotKey()` when the change started
+     * @returns {boolean}
+     */
+    _settingsGone(key) {
+        return this._snapshotKey() !== key || Boolean(config.isSettingsReloading?.());
+    }
+
+    /**
      * Enable Iron Cow mode.
      * Saves a snapshot of current values, and only once it is stored turns the mode on and force-disables every
-     * affected setting. A snapshot already there that cannot be read is never written over.
-     * @returns {Promise<boolean|null>} True when on; false when the snapshot could not be read or saved, and null
-     *   when the character changed meanwhile (nothing was changed in either case)
+     * affected setting. A snapshot already there is never written over unread, unless it is damaged on disk and
+     * so holds nothing that could still be read.
+     * @returns {Promise<boolean|null>} True when on; false when the player's settings or the snapshot could not be
+     *   read or saved, and null when the character changed, or something else turned the mode on, meanwhile
+     *   (nothing was forced in either case)
      */
     async enable() {
         const key = this._snapshotKey();
-        // 1. Save snapshot of current values before forcing them off
+        // The map holds nothing, or defaults standing in for settings that could not be read
+        if (config.isSettingsReloading?.()) return false;
         try {
-            if (!(await storage.tryGet(key, 'settings'))) return false;
+            const read = await storage.tryGet(key, 'settings');
+            if (this._settingsGone(key) || this.isEnabled()) return null;
+            if (!read) {
+                if (!this.isSnapshotDamaged()) return false;
+                // Checked again and written in one transaction, so a record that reads after all is left alone
+                const put = await storage.putIfDamaged(key, 'settings', this._captureManaged());
+                if (this._settingsGone(key) || this.isEnabled()) return null;
+                if (!put?.written) return false;
+            }
             let saved = false;
+            let unrestored = null;
             // The settings stay editable until the mode is on, so one changed while the snapshot was being
             // written is taken in by another
             for (let attempt = 0; attempt < 5 && !saved; attempt += 1) {
-                if (this._snapshotKey() !== key) return null;
-                const snapshot = this._captureManaged();
-                if ((await storage.setJSON(key, snapshot, 'settings', true)) === false) return false;
-                saved = JSON.stringify(this._captureManaged()) === JSON.stringify(snapshot);
+                const current = this._captureManaged();
+                const outcome = await storage.update(
+                    key,
+                    (raw) => {
+                        // Decided from the snapshot found there, not from the one the first pass wrote
+                        unrestored ??= this._unrestoredOriginals(current, raw);
+                        const snapshot = { ...current };
+                        for (const [id, original] of Object.entries(unrestored)) {
+                            if (current[id]?.value === getIronCowDisabledValue(id)) snapshot[id] = original;
+                        }
+                        return snapshot;
+                    },
+                    'settings'
+                );
+                if (this._settingsGone(key) || this.isEnabled()) return null;
+                if (!outcome) return false;
+                saved = JSON.stringify(this._captureManaged()) === JSON.stringify(current);
             }
-            if (this._snapshotKey() !== key) return null;
             if (!saved) return false;
         } catch (error) {
             console.error('[IronCowMode] Saving the snapshot failed:', error);
@@ -357,8 +413,9 @@ class IronCowMode {
         // rebuilt from the forced values and the player's originals lost
         const read = await storage.tryGet(key, 'settings');
         if (!read) return;
-        // A character switch during the read makes this the wrong character's snapshot
-        if (this._snapshotKey() !== key) return;
+        // A character switch during the read makes this the wrong character's snapshot, and a mode turned off
+        // meanwhile has just restored from it
+        if (this._settingsGone(key) || !this.isEnabled()) return;
         const stored = read.found ? storage.parseJSON(read.value, key, null) : null;
         const snapshot = stored && typeof stored === 'object' ? { ...stored } : {};
         let added = false;
@@ -382,11 +439,14 @@ class IronCowMode {
 
     /**
      * Disable Iron Cow mode.
-     * Turns the mode off and restores each setting to its pre-Iron-Cow value from the snapshot.
+     * Restores each setting to its pre-Iron-Cow value from the snapshot and turns the mode off, then clears the
+     * snapshot once those settings are on disk.
+     * @param {{onOff?: () => void}} [options] - `onOff`: called as soon as the mode is off and the settings are
+     *   back, before the wait for them to be saved
      * @returns {Promise<boolean|null>} True when off; false when the snapshot could not be read, and null when the
      *   character changed meanwhile (nothing was changed in either case)
      */
-    async disable() {
+    async disable({ onOff } = {}) {
         // The key is decided once, synchronously, before the first await.
         // `_snapshotKey()` reads the *current* character, and this method spans
         // two storage round-trips — a character switch landing between them (the
@@ -400,11 +460,11 @@ class IronCowMode {
         // with every setting left forced
         const read = await storage.tryGet(key, 'settings');
         if (!read) return false;
-        // The settings in hand are the arriving character's now, and this snapshot is not theirs
-        if (this._snapshotKey() !== key) return null;
+        // The settings in hand are not the ones this snapshot was taken from, or there are none to restore into
+        if (this._settingsGone(key)) return null;
         const snapshot = read.found ? storage.parseJSON(read.value, key, null) : null;
-        // Off and restored with no await between, so nothing sees the mode off over forced settings
-        config.setSetting(IRON_COW_ENABLED_SETTING, false);
+        // Each of these queues its own save, in this order. The mode goes off last, so a reload part-way finds it
+        // still on, with the snapshot, and turning it off again restores the rest
         if (snapshot) {
             for (const [id, entry] of Object.entries(snapshot)) {
                 if (!IRON_COW_SETTINGS.has(id)) continue;
@@ -416,17 +476,51 @@ class IronCowMode {
                     config.setSettingValue(id, entry.value);
                 }
             }
+        }
+        config.setSetting(IRON_COW_ENABLED_SETTING, false);
+        onOff?.();
+        if (snapshot && (await this._settingsLanded(key))) {
             // null, not a delete: sync carries whole keys, so a deleted snapshot is still in the gist and a
             // sibling tab's pull would write it back. A null is a newer value the whole-key rule carries, and
-            // every reader (`reconcile`, this method) treats it as absent. Only when there was one to clear.
-            await storage.set(key, null, 'settings', true);
+            // every reader (`reconcile`, this method) treats it as absent. Only the snapshot restored from:
+            // another tab may have turned the mode on again meanwhile, and stored its own.
+            const restored = JSON.stringify(read.value);
+            await storage.update(
+                key,
+                (current) => (JSON.stringify(current) === restored ? null : undefined),
+                'settings'
+            );
         }
         return true;
     }
 
     /**
+     * Wait for the settings just written to reach storage, and say whether they did.
+     *
+     * `whenSaved` settles once every queued save has, refused ones included, and answers nothing; a refused save
+     * puts its ids back among the unsaved ones first. The save asked for after it therefore carries whatever was
+     * refused, and its answer is the answer for all of them.
+     * @param {string} key - `_snapshotKey()` when the change started
+     * @returns {Promise<boolean>} False when they were refused, or when it can no longer be told
+     */
+    async _settingsLanded(key) {
+        // A switch drops the unsaved ids along with the map, after which a save says nothing about them. A pull
+        // replaces the map too; the snapshot is then kept for nothing, which is harmless
+        const map = config.settingsMap;
+        const same = () => !this._settingsGone(key) && config.settingsMap === map && !this.isEnabled();
+        try {
+            await settingsStorage.whenSaved();
+            if (!same()) return false;
+            return (await config.saveSettings()) === true && same();
+        } catch (error) {
+            console.error('[IronCowMode] Saving the restored settings failed; keeping their snapshot:', error);
+            return false;
+        }
+    }
+
+    /**
      * Turn the mode off and leave every setting as the mode forced it, for a snapshot damaged on disk: without
-     * this the player could never leave the mode. The snapshot is left alone; a sync repair may still bring it back.
+     * this the player could never leave the mode. The snapshot is left as it is; the next turn-on replaces it.
      * @returns {boolean} Whether the mode was turned off
      */
     disableWithoutRestoring() {
