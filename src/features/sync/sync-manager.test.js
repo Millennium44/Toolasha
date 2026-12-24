@@ -425,6 +425,7 @@ beforeEach(() => {
     syncManager._resetOnceNotices();
     syncManager.failureNotices = [];
     syncManager.rateLimit = null;
+    syncManager.unsavedPullAt = null;
     panelOpens.length = 0;
     clearPullSummary();
     syncManager.busy = false;
@@ -5934,6 +5935,8 @@ describe('what the player is told about a sync that fails and recovers', () => {
     });
 
     describe('a pull that did not apply whole', () => {
+        const UNSAVED = /Some of a download could not be saved on this device \(.+\), so reload the page\.$/;
+
         beforeEach(() => {
             gist.read = remote(LATER);
             payload.complete = false;
@@ -5953,13 +5956,13 @@ describe('what the player is told about a sync that fails and recovers', () => {
             // A pressed one always answers
             await syncManager.pull();
             expect(toasts).toHaveLength(3);
-            expect(await status()).toContain('Some of the download could not be saved on this device.');
+            expect(await status()).toMatch(UNSAVED);
 
             payload.complete = true;
             payload.expected = { settings: 0 };
             await quietPull();
-            expect(toasts.every((toast) => toast.dismissed)).toBe(true);
-            expect(reloadPrompts.some((prompt) => prompt.outcome === 'dismissed')).toBe(false);
+            // The writes that fell short can still land: the reload is owed whatever a later pull says
+            expect(toasts.some((toast) => toast.dismissed)).toBe(false);
 
             stored.map.toolasha_sync_lastHash = `h:${payload.text}`;
             gist.read = remote('2026-04-01T00:00:00.000Z', '{"remote":2}');
@@ -5980,7 +5983,32 @@ describe('what the player is told about a sync that fails and recovers', () => {
             expect(await quietPull()).toMatchObject({ reason: 'not-modified' });
             expect(toasts).toHaveLength(1);
             expect(toasts[0].dismissed).toBeUndefined();
-            expect(await status()).toContain('Some of the download could not be saved on this device.');
+            expect(await status()).toMatch(UNSAVED);
+        });
+
+        test('whose timed-out write lands late still asks for the reload once a pull finds nothing to do', async () => {
+            await quietPull();
+            const failedAt = await status();
+            expect(failedAt).toMatch(UNSAVED);
+
+            // The write landed after all: storage now equals the gist, and the retry has nothing to write
+            payload.complete = true;
+            payload.failed = [];
+            payload.expected = { xpHistory: 0 };
+            expect(await quietPull()).toMatchObject({ ok: true, reason: 'wrote-nothing' });
+            expect(toasts).toHaveLength(1);
+            expect(toasts[0].dismissed).toBeUndefined();
+            expect(await status()).toMatch(UNSAVED);
+            expect(await status()).not.toContain('Last successful pull');
+
+            // Nor does an outage that comes and goes, or letting the gist go, end what only a reload does
+            gist.readError = new FakeGistError('http', 'GitHub is having trouble (HTTP 502).');
+            await syncManager.pull();
+            gist.readError = null;
+            await syncManager.pull();
+            await syncManager.forgetGist();
+            expect(toasts[0].dismissed).toBeUndefined();
+            expect(await status()).toMatch(UNSAVED);
         });
 
         test('that left something needing a reload is said each time, and stays up', async () => {
@@ -6001,6 +6029,17 @@ describe('what the player is told about a sync that fails and recovers', () => {
             for (let tick = 0; tick < 3; tick += 1) await quietPull();
             expect(toasts).toHaveLength(1);
             expect(toasts[0].message).toContain('Nothing was applied');
+            expect(await status()).toContain('The last pull failed');
+
+            // Only sync's own mark was written, so a pull that works is the end of it
+            stored.failPutAllKey = null;
+            payload.complete = true;
+            payload.failed = [];
+            payload.expected = { settings: 0 };
+            await quietPull();
+            expect(toasts[0].dismissed).toBe(true);
+            expect(await status()).toContain('Last successful pull');
+            expect(await status()).not.toContain('could not be saved');
         });
     });
 
@@ -6041,6 +6080,76 @@ describe('what the player is told about a sync that fails and recovers', () => {
             await quietPull();
             expect(toasts).toHaveLength(2);
             expect(toasts[1].message).toContain('Reload now');
+        });
+    });
+
+    describe('a pull answered with "Keep this device and push"', () => {
+        beforeEach(async () => {
+            gist.readError = new FakeGistError('http', 'GitHub is having trouble (HTTP 502).');
+            await quietPull();
+            gist.readError = null;
+            gist.read = remote(LATER);
+            payload.text = '{"local":2}';
+            dialog.answer = 'push';
+        });
+
+        test('is a push that worked, not a pull', async () => {
+            gist.writeError = new FakeGistError('http', 'GitHub rejected the gist.');
+            await syncManager.push();
+            gist.writeError = null;
+
+            expect(await syncManager.pull()).toMatchObject({ ok: true });
+            expect(gist.writes).toHaveLength(1);
+            expect(syncManager.lastPullAt).toBeNull();
+            expect(await status()).toContain('The last pull failed');
+            expect(await status()).not.toContain('The last push failed');
+            expect(toasts[0].dismissed).toBeUndefined();
+            expect(toasts[1].dismissed).toBe(true);
+        });
+
+        test('is a failed push when it could not go up', async () => {
+            gist.writeError = new FakeGistError('offline', 'Could not reach GitHub.');
+            await syncManager.pull();
+            expect(await status()).toContain('): Could not reach GitHub.');
+            expect(await status()).toMatch(/The last push failed .*The last pull failed .*HTTP 502/);
+        });
+    });
+
+    describe('letting the gist go', () => {
+        test('takes down what was said of it, and keeps what is not about it', async () => {
+            const kinds = ['parse', 'wrong-server', 'passphrase', 'ambiguous', 'auth'];
+            for (const kind of kinds) {
+                gist.readError = new FakeGistError(kind, `It failed: ${kind}.`);
+                await quietPull();
+            }
+            stored.map.toolasha_sync_mergeHeld = { exportedAt: AT, hash: 'h' };
+            await syncManager.push();
+            stored.map.toolasha_sync_mergeHeld = null;
+            // A download that fell short, then a damaged record
+            gist.readError = null;
+            gist.read = remote(LATER);
+            payload.complete = false;
+            payload.latched = 0;
+            await quietPull();
+            stored.unreadable.add('toolasha_sync_baseline');
+            stored.damaged.push('toolasha_sync_baseline');
+            await quietPull();
+            expect(toasts).toHaveLength(8);
+
+            expect(await syncManager.forgetGist()).toMatchObject({ ok: true });
+            expect(toasts.map((toast) => Boolean(toast.dismissed))).toEqual([
+                ...[true, true, true, true, false],
+                true,
+                ...[false, false],
+            ]);
+        });
+
+        test('a gist that is gone leaves its own notice up', async () => {
+            gist.readError = new FakeGistError('parse', 'It is corrupted.');
+            await quietPull();
+            gist.readError = new FakeGistError('not-found', 'That gist no longer exists.');
+            await quietPull();
+            expect(toasts.map((toast) => Boolean(toast.dismissed))).toEqual([true, false]);
         });
     });
 
