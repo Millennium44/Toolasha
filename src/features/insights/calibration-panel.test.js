@@ -63,8 +63,14 @@ vi.mock('../alchemy/coinify-history-tracker.js', () => ({
     default: { loadSessions: async () => store.alchemy.coinify },
 }));
 
+vi.mock('./alchemy-calibration.js', async (importOriginal) => {
+    const actual = await importOriginal();
+    return { ...actual, summarizeAlchemyCalibration: vi.fn(actual.summarizeAlchemyCalibration) };
+});
+
 store.rows = [];
 
+const { summarizeAlchemyCalibration } = await import('./alchemy-calibration.js');
 const { calibrationPanel, registerCalibrationRow, forgetAlchemySessions } = await import('./calibration-panel.js');
 const { ROW_COLORS } = await import('../../utils/overlay-format.js');
 
@@ -536,6 +542,32 @@ describe('the alchemy success cards', () => {
         calibrationPanel.render();
 
         expect(text()).not.toContain('Coinify success (1000 attempts)');
+    });
+});
+
+describe('redrawing the alchemy cards', () => {
+    test('summarizes one read of the sessions once, and the cards stay the same', async () => {
+        store.alchemy.coinify = [
+            {
+                id: 'c',
+                startTime: now - HOUR,
+                inputItemHrid: '/items/x',
+                predictedRate: 0.7,
+                totalAttempts: 1000,
+                totalSuccesses: 700,
+                trackerVersion: 2,
+            },
+        ];
+        calibrationPanel.show({ remember: false });
+        await vi.advanceTimersByTimeAsync(3000);
+        const drawn = text();
+        summarizeAlchemyCalibration.mockClear();
+
+        await vi.advanceTimersByTimeAsync(3000);
+
+        expect(summarizeAlchemyCalibration).not.toHaveBeenCalled();
+        expect(text()).toBe(drawn);
+        expect(drawn).toContain('70');
     });
 });
 

@@ -162,6 +162,19 @@ function alchemySessions() {
     return alchemyCache;
 }
 
+/** The summary of one read of the sessions: the panel redraws far more often than it reads */
+const alchemySummaries = new WeakMap();
+
+/**
+ * @param {Object} sessionsByKind - One read, from {@link alchemySessions}
+ * @returns {Object} From `summarizeAlchemyCalibration`
+ */
+function alchemySummaryOf(sessionsByKind) {
+    let summary = alchemySummaries.get(sessionsByKind);
+    if (!summary) alchemySummaries.set(sessionsByKind, (summary = summarizeAlchemyCalibration(sessionsByKind)));
+    return summary;
+}
+
 /**
  * Take the read, and never let a failing tracker blank the others.
  * @returns {Promise<void>}
@@ -919,7 +932,7 @@ export const calibrationPanel = createPanel({
                 )
             );
         }
-        const alchemySummary = alchemy ? summarizeAlchemyCalibration(alchemy) : { kinds: [] };
+        const alchemySummary = alchemy ? alchemySummaryOf(alchemy) : { kinds: [] };
         if (!all.length && !enhancing.length && !alchemySummary.kinds.length) {
             body.appendChild(panelNote('No finished runs measured yet.'));
             body.appendChild(
