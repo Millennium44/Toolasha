@@ -621,6 +621,14 @@ class MonsterStatCheckPanel {
 
     /** Save the log and the view choices so a refresh keeps them. */
     _persist() {
+        // The stored log was never read: written now, this session's few views would replace it. Read it
+        // first, and leave the choices just made as they are
+        if (this._logUnread) {
+            void this._loadPersisted({ keepChoices: true }).then(() => {
+                if (!this._logUnread) this._persist();
+            });
+            return;
+        }
         try {
             const payload = {
                 mode: this.viewMode,
@@ -634,14 +642,24 @@ class MonsterStatCheckPanel {
         }
     }
 
-    /** Restore a persisted log on start, without clobbering anything just clicked. */
-    async _loadPersisted() {
+    /**
+     * Restore a persisted log on start, without clobbering anything just clicked.
+     * @param {{keepChoices?: boolean}} [options] - Leave the view choices as they stand
+     */
+    async _loadPersisted({ keepChoices = false } = {}) {
         try {
-            const saved = await storage.get(STORE_KEY, STORE_NAME, null);
+            const probed = await storage.tryGet(STORE_KEY, STORE_NAME);
+            this._logUnread = !probed;
+            const saved = probed?.found ? probed.value : null;
             if (!saved) return;
-            if (saved.mode === 'all' || saved.mode === 'discrepancies') this.viewMode = saved.mode;
-            if (saved.simMode === 'buffed' || saved.simMode === 'baseline') this.simMode = saved.simMode;
-            if (saved.foldMode === 'folded' || saved.foldMode === 'raw') this.foldMode = saved.foldMode;
+            if (!keepChoices) {
+                if (saved.mode === 'all' || saved.mode === 'discrepancies') this.viewMode = saved.mode;
+                if (saved.simMode === 'buffed' || saved.simMode === 'baseline') this.simMode = saved.simMode;
+                if (saved.foldMode === 'folded' || saved.foldMode === 'raw') this.foldMode = saved.foldMode;
+            }
+            // Stored views go under the ones recorded since, so eviction still takes the oldest first
+            const recorded = [...this.history.entries()];
+            this.history.clear();
             for (const entry of saved.entries || []) {
                 if (!entry?.hrid) continue;
                 // The same key the entry was recorded under — monster, room AND
@@ -650,6 +668,13 @@ class MonsterStatCheckPanel {
                 // monster/level down to the oldest and then persisted the loss.
                 const key = this._recordKey(entry);
                 if (!this.history.has(key)) this.history.set(key, entry);
+            }
+            for (const [key, entry] of recorded) {
+                this.history.delete(key);
+                this.history.set(key, entry);
+            }
+            while (this.history.size > MAX_HISTORY) {
+                this.history.delete(this.history.keys().next().value);
             }
             if (this.container && this.displayed) this._render();
         } catch (error) {
@@ -674,6 +699,8 @@ class MonsterStatCheckPanel {
     _clearHistory() {
         this.history.clear();
         this.viewKey = null;
+        // A wipe needs nothing read first
+        this._logUnread = false;
         this._persist();
         this._render();
     }

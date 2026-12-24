@@ -95,6 +95,7 @@ vi.mock('../../core/websocket.js', () => ({
 vi.mock('../../core/storage.js', () => ({
     default: {
         get: async () => stored.value,
+        tryGet: async () => (stored.unreadable ? null : { found: stored.value != null, value: stored.value }),
         set: async (_k, v) => {
             stored.value = v;
         },
@@ -205,6 +206,7 @@ beforeEach(() => {
     panel.fightStartBuffMap = null;
     panel.displayed = null;
     stored.value = null;
+    stored.unreadable = false;
     clearRate.fingerprint = 'fp-now';
     clearRate.fingerprintCalls = [];
     clearRate.probeResults = [];
@@ -230,6 +232,23 @@ beforeEach(() => {
 });
 
 describe('restoring the persisted history', () => {
+    test('a failed restore does not let the next view replace the stored log, and saving resumes', async () => {
+        const old = snap({ '/buff_uniques/precision': { typeHrid: '/buff_types/accuracy', ratioBoost: 0.5 } });
+        stored.value = { mode: 'all', entries: [old] };
+        stored.unreadable = true;
+        await panel._loadPersisted();
+
+        panel.last = snap({});
+        panel._record();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(stored.value.entries).toEqual([old]);
+
+        stored.unreadable = false;
+        panel._record();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(stored.value.entries).toEqual([old, snap({})]);
+    });
+
     test('distinct buff states of one monster/level all survive a reload', async () => {
         const bare = snap({});
         const buffed = snap({ '/buff_uniques/fierce_aura': { typeHrid: '/buff_types/damage', ratioBoost: 0.2 } });
