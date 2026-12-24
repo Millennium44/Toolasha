@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Queue alchemy starts with the most profitable items
+
+The Queue alchemy button on a custom inventory tab now goes through the tab by profit per hour, best first, with unpriced items last. Pick "Tab order" on its panel, or in Settings, to keep the order of the tab.
+
 <!-- shipped in 3.104.0 -->
 
 ### Bulk sell button on custom inventory tabs
