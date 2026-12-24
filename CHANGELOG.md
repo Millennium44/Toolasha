@@ -31,7 +31,7 @@ With "Show Uncollected Items" on, opening Collections could save every count as 
 
 - Compact queue rows stay on two lines, long names shorten with "…", and the delete button is easier to hit.
 - Alchemy History, the Combat Sim and its pickers, the Goal Planner and the Dungeon Tracker fit the screen and keep their close buttons.
-- Close, minimize and drag buttons on Toollennium's panels are big enough for a finger.
+- Close, minimize and drag buttons are bigger on many panels, including the Combat Sim, DPS panels and Alchemy History.
 - Nudging an overlay tile's resize handle on a narrow screen no longer shrinks the wider size you saved.
 
 ### Orange and teal dots show together
