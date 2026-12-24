@@ -147,6 +147,7 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
 
 const { TalismanLineRankingSection } = await import('./talisman-line-ranking-ui.js');
 
+const { generateTalismanCandidates } = await import('./talisman-upgrade-candidates.js');
 const { describeRecord } = await import('../../utils/talisman-ranking-record.js');
 
 const BELT = '/equipment_types/belt';
@@ -622,5 +623,25 @@ describe('the belt the Upgrade tab reads', () => {
         expect(host._refreshZonesNote).toHaveBeenCalledTimes(2);
         const worn = { ...dto, equipment: { ...dto.equipment, [BELT]: { hrid: '/items/dragon_belt', enhancementLevel: 0 } } };
         expect(section.triedBeltFor(worn, dto.hrid)).toBeNull();
+    });
+
+    test('a build saved with an old belt hrid wears a belt: none is tried, and its swaps are still offered', () => {
+        const items = section._tryBeltItems();
+        expect(items['/items/medium_talisman_belt']).toBeUndefined();
+        const old = {
+            ...dto,
+            equipment: { ...dto.equipment, [BELT]: { hrid: '/items/medium_talisman_belt', enhancementLevel: 0 } },
+            talismans: [],
+        };
+        expect(section.triedBeltFor(old, dto.hrid)).toBeNull();
+        const lines = [{ hrid: '/talisman_modifiers/armor', grade: 2 }];
+        const map = { '/talisman_modifiers/armor': { talismanTypeHrid: '/talisman_types/combat' } };
+        const inputs = {
+            owned: [{ id: 1, slotIndex: 0, modifiers: lines }],
+            triedBelt: { hrid: '/items/orions_belt', level: 0, label: 'x', cost: { price: 1 } },
+        };
+        const gameData = { talismansEnabled: true, itemDetailMap: items, talismanModifierDetailMap: map };
+        const rows = generateTalismanCandidates(old, gameData, inputs, { isSelf: true });
+        expect(rows.map((r) => r.type)).toEqual(['talisman_swap']);
     });
 });

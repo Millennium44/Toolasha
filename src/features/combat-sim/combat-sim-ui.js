@@ -9167,11 +9167,14 @@ class CombatSimUI {
     async _talismanInputsFor(playerDTO, selfHrid, gameData, savedTargets = null) {
         if (!selfHrid || playerDTO?.hrid !== selfHrid) return null;
         const beltless = this._beltlessInputs(playerDTO, selfHrid, gameData, savedTargets);
-        const rerolls = savedTargets
-            ? savedTargets
-            : this._talismanRanking
+        // With no belt worn there is no talisman to reroll, whatever the ranking says
+        const rerolls = beltless
+            ? NO_BELT_REROLLS
+            : savedTargets
+              ? savedTargets
+              : this._talismanRanking
               ? await this._talismanRanking.prepareRerolls(playerDTO, gameData, () => this._upgradeAborted)
-              : { rerolls: null, rerollStatus: beltless ? 'no_belt' : 'no_ranking', limited: false };
+              : { rerolls: null, rerollStatus: 'no_ranking', limited: false };
         return buildTalismanInputs({
             ownedRecords: dataManager.getCharacterTalismans?.() || [],
             modifierDetailMap: gameData?.talismanModifierDetailMap,

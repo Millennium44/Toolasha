@@ -946,7 +946,7 @@ describe('Analyze with the Talismans chip', () => {
             },
         };
         mocks.editedDTOs = {
-            player1: { hrid: 'player1', equipment: {} },
+            player1: { hrid: 'player1', equipment: { '/equipment_types/belt': { hrid: '/items/dragon_belt' } } },
             player2: { hrid: 'player2', equipment: {} },
         };
         mocks.editorSelfHrid = 'player1';
@@ -1107,6 +1107,7 @@ describe('Analyze with the Talismans chip', () => {
                 cost: { kind: 'priced', price },
                 needs: '',
             });
+            mocks.editedDTOs.player1.equipment = {};
             mocks.triedBelt = tried('/items/talisman_belt', 10);
             await stopAfterOneRow();
             mocks.triedBelt = tried('/items/orions_belt', 99);
@@ -1136,12 +1137,18 @@ describe('Analyze with the Talismans chip', () => {
             cost: { kind: 'priced', price: 40_000_000 },
             needs: '',
         };
+        beforeEach(() => {
+            mocks.editedDTOs.player1.equipment = {};
+        });
 
         test('Analyze hands over the belt picked in the section, and the build it measures stays beltless', async () => {
             mocks.triedBelt = TRIED;
             await press();
             expect(mocks.triedCalls).toContainEqual(['player1', 'player1']);
             expect(seen[0].talismanInputs.triedBelt).toMatchObject(TRIED);
+            // No worn talisman to reroll: the ranking is not asked, though it has targets ready
+            expect(mocks.prepareCalls).toEqual([]);
+            expect(seen[0].talismanInputs).toMatchObject({ rerolls: null, rerollStatus: 'no_belt' });
             expect(seen[0].talismanInputs.triedBelt.costText).toMatch(/40\.0M coins to buy/);
             expect(seen[0].playerDTOs.every((d) => !d.equipment['/equipment_types/belt'])).toBe(true);
             expect(mocks.editedDTOs.player1.equipment).toEqual({});
