@@ -6,7 +6,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
-import recorded from '../../utils/__fixtures__/labyrinth-live-fights.json';
+import recorded from '../../utils/__fixtures__/live-labyrinth-fights.json';
 import { resetServerClock, learnServerClock } from '../../core/server-clock.js';
 
 const settings = vi.hoisted(() => ({ labyrinthLiveCombatSim: false }));
