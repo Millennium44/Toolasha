@@ -147,7 +147,7 @@ const TIP_TRY_BELT =
     'It starts on a belt you already hold, else the cheapest your level allows at +0. Nothing on your character changes.';
 const TIP_TRY_LEVEL = 'The enhancement level of the belt to try. A higher level gives more Talisman Power.';
 const TIP_TRY_NOTE =
-    'What the belt costs: the market price at that level (Buy, as your profit pricing mode reads it), or nothing when you hold one. With no listing at that level the price is not known, never 0.';
+    'What the belt costs: the lowest one for sale at that level, or your own price if you set one. It costs nothing when you hold one. Your profit pricing mode does not change it. With none for sale at that level the price is not known, never 0.';
 const TIP_HASH = 'Rank: the line with the biggest gain is 1.';
 const TIP_LINE = 'The talisman line. Hover the name for its value at the measured grade.';
 

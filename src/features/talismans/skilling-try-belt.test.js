@@ -195,6 +195,8 @@ afterEach(() => {
 test('no belt on the gear: ranked on the cheapest, with the gain over no belt worked out by hand', async () => {
     expect(q('try-belt-pick').value).toBe(DRAGON);
     expect(q('try-belt-note').textContent).toBe('200.0M coins to buy now.');
+    // The profit pricing mode does not price the belt, so the hover must not say it does
+    expect(q('try-belt-note').title).toMatch(/lowest one for sale/);
     await press('run');
     const result = section._result;
     expect(result).toMatchObject({ status: 'done', slots: 2, belt: { itemHrid: DRAGON, enhancementLevel: 0 } });
