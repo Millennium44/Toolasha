@@ -86,6 +86,7 @@ import replayCheck, {
 } from './combat-replay-check.js';
 import { labyrinthRulesNow, zoneRulesStamp } from './labyrinth-rules.js';
 import { mergeForKey } from '../../utils/sync-merge-registry.js';
+import recording from '../../utils/__fixtures__/combat-run.json';
 
 const ZONE = '/actions/combat/fly';
 const HISTORY_KEY = 'combatReplayCheck_history_char1';
@@ -93,7 +94,14 @@ const OBSERVATIONS_KEY = 'combatReplayCheck_observations_char1';
 const PATCHED = '/actions/combat/constellation_temple';
 
 /** Game data with one zone, a build's weapon and food, and whatever a test changes */
-function clientData({ hp = 100, stab = 0.05, restore = 50, built = '2026-11-28T00:00:00Z', patched = false } = {}) {
+function clientData({
+    hp = 100,
+    xp = 40,
+    stab = 0.05,
+    restore = 50,
+    built = '2026-11-28T00:00:00Z',
+    patched = false,
+} = {}) {
     return {
         gameVersion: 'v1',
         versionTimestamp: built,
@@ -107,7 +115,9 @@ function clientData({ hp = 100, stab = 0.05, restore = 50, built = '2026-11-28T0
             },
             ...(patched ? { [PATCHED]: {} } : {}),
         },
-        combatMonsterDetailMap: { '/monsters/fly': { combatDetails: { maxHitpoints: hp }, abilities: [] } },
+        combatMonsterDetailMap: {
+            '/monsters/fly': { experience: xp, combatDetails: { maxHitpoints: hp }, abilities: [] },
+        },
         abilityDetailMap: {},
         itemDetailMap: {
             '/items/sword': { equipmentDetail: { combatStats: { stabAccuracy: stab } } },
@@ -196,6 +206,7 @@ describe('the figures', () => {
 
     test.each([
         ['a monster of the zone', { hp: 200 }],
+        ['the experience a monster of the zone pays', { xp: 80 }],
         ['an item of the build', { stab: 0.5 }],
         ['food of the build', { restore: 80 }],
     ])('a change to %s leaves them out', (_name, change) => {
@@ -222,6 +233,39 @@ describe('the figures', () => {
         replayCheck.remember(observation({ recordingId: 'a', fights: 6, rules: stamp(game.clientData) }));
 
         expect(replayCheck.observations[0].rules).toEqual(first.rules);
+    });
+});
+
+describe('through the real derivation', () => {
+    const file = () => ({ ...recording, combatZone: { zoneHrid: ZONE, difficultyTier: 0 }, loadout: LOADOUT });
+
+    test('an ingested recording is marked and counted, and left out once the patch is in', async () => {
+        await replayCheck.ingest(file());
+
+        const [kept] = store.get(OBSERVATIONS_KEY).entries;
+        expect(kept.rules?.room).toBeTruthy();
+        expect(kept.rules.build).toBeTruthy();
+        const fought = replayCheck.observed().fights;
+
+        game.clientData = clientData({ patched: true, built: '2026-12-24T03:00:00Z' });
+
+        expect(replayCheck.observed()).toBe(null);
+        expect(replayCheck.byRules().counts.older).toBe(fought);
+        expect(replayCheck.observations).toHaveLength(1);
+    });
+
+    test('a checkpoint recovered later keeps the mark it was written with', async () => {
+        await replayCheck.checkpoint(file());
+        const written = store.get('combatReplayCheck_recordingCheckpoint_char1').rules;
+        expect(written?.room).toBeTruthy();
+        game.clientData = clientData({ hp: 200, built: '2026-12-01T00:00:00Z' });
+        vi.spyOn(console, 'log').mockImplementation(() => {});
+
+        await replayCheck.recover();
+
+        expect(replayCheck.observations[0].rules).toEqual(written);
+        expect(replayCheck.byRules().counts.earlierVersion).toBeGreaterThan(0);
+        vi.restoreAllMocks();
     });
 });
 

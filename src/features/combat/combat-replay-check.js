@@ -404,6 +404,9 @@ const DISCARD_LEGACY = { migrate: 'discard' };
 const DEFAULT_TARGET_UNIT = 'fights';
 let lastTargetUnit = DEFAULT_TARGET_UNIT;
 
+/** Which of the not-counted lists are open. Module level, so the panel's refresh does not close them */
+const shownLeftOut = { fights: false, checks: false };
+
 /**
  * The DTO fields that describe the character rather than the world.
  *
@@ -3107,6 +3110,8 @@ class ReplayCheck {
         // And the unit the empty box counts in, which is the cleared target's
         // unit and nothing else — see DEFAULT_TARGET_UNIT
         lastTargetUnit = DEFAULT_TARGET_UNIT;
+        shownLeftOut.fights = false;
+        shownLeftOut.checks = false;
     }
 }
 
@@ -3834,9 +3839,6 @@ function drawCheckRows(body, title, entries, reasons = null) {
         );
     }
 }
-
-/** Which of the not-counted lists are open. Module level, so the panel's refresh does not close them */
-const shownLeftOut = { fights: false, checks: false };
 
 /**
  * The line saying what was left out, and the button that shows it on its own.

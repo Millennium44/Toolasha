@@ -531,7 +531,10 @@ function zoneDigest(clientData, zoneHrid) {
         digestOf([
             action.combatZoneInfo,
             action.buffs,
-            [...zoneMonsters(action.combatZoneInfo)].sort().map((hrid) => roomDigest(clientData, hrid)),
+            // Kept apart from the rest: a room's digest leaves experience out, and this check compares it
+            [...zoneMonsters(action.combatZoneInfo)]
+                .sort()
+                .map((hrid) => [roomDigest(clientData, hrid), clientData.combatMonsterDetailMap?.[hrid]?.experience]),
         ])
     );
 }
