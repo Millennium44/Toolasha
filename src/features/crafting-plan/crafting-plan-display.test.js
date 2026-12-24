@@ -1767,6 +1767,58 @@ describe('the count-input listener', () => {
     });
 });
 
+describe('a half-typed gold/hr figure', () => {
+    beforeEach(() => {
+        document.body.innerHTML = '';
+        state.inventory = [];
+        state.settings = { actionPanel_bestCraftingPlan: true, actionPanel_craftingPlanTimeCost: true };
+        state.plan = craftPlanBuying('/items/wood', 'Wood', 100);
+        state.planFor = null;
+        state.missing = [];
+        craftingPlanDisplay.disable();
+    });
+    afterEach(() => {
+        craftingPlanDisplay.disable();
+        document.body.innerHTML = '';
+    });
+
+    test('survives the rebuild an action completion asks for, and is read on commit', async () => {
+        craftingPlanDisplay.initialize();
+        const panel = document.createElement('div');
+        document.body.appendChild(panel);
+        panels.subscriber({ panel, actionHrid: '/actions/crafting/wooden_bow' });
+        const box = () => panel.querySelector('input[type="text"]');
+        const typed = box();
+        typed.focus();
+        typed.value = '3m';
+
+        for (const handler of state.gameListeners.items_updated) handler();
+        await craftingPlanDisplay._pendingPricingRebuild;
+        panels.refreshSubscriber(panel);
+
+        expect(box()).toBe(typed);
+        expect(box().value).toBe('3m');
+
+        typed.dispatchEvent(new Event('change'));
+        expect(state.settings.actionPanel_craftingPlanGoldPerHour).toBe(3000000);
+        expect(box()).not.toBe(typed);
+    });
+
+    test('a focused box with nothing typed still follows the inventory', async () => {
+        craftingPlanDisplay.initialize();
+        const panel = document.createElement('div');
+        document.body.appendChild(panel);
+        panels.subscriber({ panel, actionHrid: '/actions/crafting/wooden_bow' });
+        const before = panel.querySelector('input[type="text"]');
+        before.focus();
+
+        for (const handler of state.gameListeners.items_updated) handler();
+        await craftingPlanDisplay._pendingPricingRebuild;
+
+        expect(panel.querySelector('input[type="text"]')).not.toBe(before);
+    });
+});
+
 /**
  * The panel used to rebuild only on `actions_updated` or its own Mode button —
  * a pricing-mode or tick change made anywhere else (the Settings panel, the

@@ -698,6 +698,8 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
     goldInput.type = 'text';
     goldInput.inputMode = 'decimal';
     goldInput.value = goldPerHour || '';
+    // What the box was drawn with: anything else in it is still being typed (see hasUncommittedEdit)
+    goldInput.dataset.drawnValue = goldInput.value;
     goldInput.placeholder = '500000';
     goldInput.style.cssText = `
         width: 80px; margin-left: auto; padding: 2px 4px;
@@ -1069,6 +1071,18 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
     return section;
 }
 
+/**
+ * Whether the player is part-way through typing in a panel's gold/hr box. The box commits on `change`, so a
+ * redraw asked for by the game (every action completion changes the items) would discard what was typed.
+ * @param {HTMLElement} panel - Action detail panel
+ * @returns {boolean}
+ */
+function hasUncommittedEdit(panel) {
+    const input = panel.ownerDocument?.activeElement;
+    const drawn = input?.dataset?.drawnValue;
+    return drawn !== undefined && input.value !== drawn && panel.contains(input);
+}
+
 class CraftingPlanDisplay {
     constructor() {
         this.isInitialized = false;
@@ -1124,7 +1138,7 @@ class CraftingPlanDisplay {
         // reuses for a different action without any click landing inside it.
         const unregisterRefresh = onActionPanelsRefresh((panel) => {
             const rebuild = this.rebuildFns.get(panel);
-            if (rebuild) rebuild();
+            if (rebuild && !hasUncommittedEdit(panel)) rebuild();
         });
         this.unregisterHandlers.push(unregisterRefresh);
 
@@ -1161,7 +1175,8 @@ class CraftingPlanDisplay {
             this._pendingPricingRebuild = Promise.resolve()
                 .then(() => {
                     for (const panel of this.activePanels) {
-                        this.rebuildFns.get(panel)?.();
+                        // Committing the edit redraws the panel itself
+                        if (!hasUncommittedEdit(panel)) this.rebuildFns.get(panel)?.();
                     }
                 })
                 .finally(() => {
