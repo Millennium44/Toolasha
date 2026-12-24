@@ -489,6 +489,30 @@ describe('the Queued Actions panel shows what a fight is expected to make', () =
         expect(menu.textContent).not.toContain('undefined');
     });
 
+    test('a figure from a run that could not price everything is marked on the row and the total', async () => {
+        game.snapshot = snapshot();
+        Object.assign(game.snapshot.zones[0], { unpricedDrops: ['/items/odd_thing'], unpricedCosts: [] });
+        await actionTimeDisplay.refreshCombatSnapshot();
+        game.currentActions = [combatAction(1)];
+        const menu = queueMenu(['Gobo Planet (T3)']);
+        actionTimeDisplay.injectQueueTimes(menu);
+        await flush();
+
+        expect(profits(menu)).toEqual(['Profit: ≥ +2.00M (1.00M/hr)']);
+        expect(totalText()).toContain('Total profit: ≥ +2.00M');
+        expect(menu.querySelector('.mwi-queue-action-profit').title).toContain('odd thing');
+    });
+
+    test('a run saved before the fields is left unmarked, and its hover says it is not known', async () => {
+        game.currentActions = [combatAction(1)];
+        const menu = queueMenu(['Gobo Planet (T3)']);
+        actionTimeDisplay.injectQueueTimes(menu);
+        await flush();
+
+        expect(profits(menu)).toEqual(['Profit: +2.00M (1.00M/hr)']);
+        expect(menu.querySelector('.mwi-queue-action-profit').title).toContain('not known');
+    });
+
     test('a Fight ∞ row reads the rate alone, and the total says it is short', async () => {
         game.currentActions = [combatAction(1), combatAction(2, { maxCount: 0 })];
         const menu = queueMenu(['Gobo Planet (T3)', 'Gobo Planet (T3)']);

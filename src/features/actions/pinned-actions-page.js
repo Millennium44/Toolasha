@@ -28,6 +28,8 @@ import { calcXpPerAction } from '../alchemy/alchemy-rankings.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { addStyles, removeStyles } from '../../utils/dom.js';
 import {
+    gapMark,
+    gapSentence,
     ALL_ZONES_SNAPSHOT_KEY,
     ALL_ZONES_SNAPSHOT_SAVED_EVENT,
     ALL_ZONES_SNAPSHOT_STORE,
@@ -164,6 +166,8 @@ export function combatZoneRows(snapshot, currentFingerprint) {
                 // asks for gear, not a number — so it sorts with the unknowns
                 level: null,
                 profitPerHour: Number.isFinite(zone.profitPerHour) ? zone.profitPerHour : null,
+                unpricedDrops: zone.unpricedDrops,
+                unpricedCosts: zone.unpricedCosts,
                 expPerHour: Number.isFinite(zone.xpPerHour) ? zone.xpPerHour : null,
                 // What the run said it would sell each hour — the snapshot's
                 // profit figure is the sim's raw claim, and this is what lets
@@ -809,7 +813,7 @@ class PinnedActionsPage {
                 ? 'measuring…'
                 : action.hasMissingPrices
                   ? '-- ⚠'
-                  : `${profitPrefix}${formatCompact(action.profitPerHour)}${action.outputPriceEstimated ? ' ⚠' : ''}`;
+                  : `${gapMark(action)}${profitPrefix}${formatCompact(action.profitPerHour)}${action.outputPriceEstimated ? ' ⚠' : ''}`;
             const expText = action.pending ? 'measuring…' : formatCompact(action.expPerHour);
 
             const row = document.createElement('div');
@@ -909,9 +913,14 @@ class PinnedActionsPage {
     provenanceHtml(action) {
         if (action.source !== 'combat-sim') return '';
 
+        const gaps = Array.isArray(action.unpricedDrops) && Array.isArray(action.unpricedCosts) ? action : undefined;
+        const note = gapSentence(gaps);
+        const unpriced = gapMark(gaps)
+            ? `<span style="color: #d9a441; font-size: 0.8em; margin-left: 6px;" title="${note}">unpriced items</span>`
+            : '';
         const age = formatAge(action.simulatedAt);
         const simulated = age
-            ? `<span style="color: ${GAME_COLORS.textDim}; font-size: 0.8em; margin-left: 6px;" title="From the last all-zones simulation">sim ${age}</span>`
+            ? `<span style="color: ${GAME_COLORS.textDim}; font-size: 0.8em; margin-left: 6px;" title="From the last all-zones simulation${gaps ? '' : `. ${note}`}">sim ${age}</span>`
             : '';
         const stale = action.gearChanged
             ? `<span style="color: #d9a441; font-size: 0.8em; margin-left: 6px;"
@@ -923,7 +932,7 @@ class PinnedActionsPage {
                 title="${action.failedCount} zone/tier${action.failedCount === 1 ? '' : 's'} failed to simulate in that run, so a better zone may be missing from this list">partial run</span>`
             : '';
 
-        return `${simulated}${stale}${partial}`;
+        return `${simulated}${stale}${partial}${unpriced}`;
     }
 
     /**

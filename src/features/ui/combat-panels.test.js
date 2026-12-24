@@ -950,6 +950,16 @@ describe('what the panels add over their tiles', () => {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('the sim forecast beside the measured revenue', () => {
+    test('marks a figure from a run that could not price everything', async () => {
+        state.snapshot.zones[0].unpricedDrops = ['/items/odd_thing'];
+        state.snapshot.zones[0].unpricedCosts = [];
+        profitPanel.show();
+        await flush();
+        profitPanel.refresh();
+
+        expect(profitPanel.panel.textContent).toContain('\u2265 24.0M/day');
+    });
+
     test('quotes the snapshot row for this zone at this tier, dated and marked simulated', async () => {
         profitPanel.show();
         await flush();

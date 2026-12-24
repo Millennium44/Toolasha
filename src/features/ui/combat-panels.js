@@ -56,6 +56,8 @@ import {
     ALL_ZONES_SNAPSHOT_STORE,
     loadAllZonesSnapshot,
     bestSoloZone,
+    gapMark,
+    gapSentence,
     zoneFromSnapshot,
 } from '../../utils/all-zones-snapshot.js';
 import { characterKey } from '../../utils/character-key.js';
@@ -302,14 +304,15 @@ function drawSoloComparison(card_, party, mode, tax) {
 
     const line_ = line(
         'vs best solo (sim)',
-        `${best.zoneName} · ${formatKMB(soloPerDay)}/day${failed ? ' (partial run)' : ''}`,
+        `${best.zoneName} · ${gapMark(best.gaps)}${formatKMB(soloPerDay)}/day${failed ? ' (partial run)' : ''}`,
         ahead ? COLORS.textDim : ROW_COLORS.bad,
         `Your best solo zone in the last all-zones sim, simulated${aged} — against your measured ` +
             `${formatKMB(yours)}/day here. A simulated figure beside a measured one: the sim knows nothing ` +
             'about this run, and a snapshot from older gear understates what solo would earn now.' +
             (failed
                 ? ` ${failed} zone/tier${failed === 1 ? '' : 's'} failed to simulate in that run, so a better one may be missing.`
-                : '')
+                : '') +
+            ` ${gapSentence(best.gaps)}`
     );
     card_.appendChild(line_);
 }
@@ -349,7 +352,7 @@ function drawSimHere(body) {
     card_.appendChild(
         line(
             'sim said here',
-            `${formatKMB(perDay)}/day · simulated${dated ? ` ${dated}` : ', undated'}`,
+            `${gapMark(row.gaps)}${formatKMB(perDay)}/day · simulated${dated ? ` ${dated}` : ', undated'}`,
             COLORS.textDim,
             `The last all-zones sim's figure for ${row.zoneName}` +
                 (row.difficultyTier ? ` at tier ${row.difficultyTier}` : '') +
@@ -358,7 +361,8 @@ function drawSimHere(body) {
                     ? ` — ${ageDays === 0 ? 'today' : `${ageDays} day${ageDays === 1 ? '' : 's'} ago`}`
                     : '') +
                 '. A simulated figure beside a measured one: the sim knows nothing about this run, its party or ' +
-                'its luck, and a snapshot from older gear or prices does not describe today.'
+                'its luck, and a snapshot from older gear or prices does not describe today.' +
+                ` ${gapSentence(row.gaps)}`
         )
     );
 }

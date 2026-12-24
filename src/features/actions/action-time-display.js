@@ -69,6 +69,8 @@ import {
     loadAllZonesSnapshot,
     loadZoneSimRates,
     loadoutSignature,
+    gapMark,
+    gapSentence,
     zoneFromSnapshot,
     zoneSimRateFor,
     zoneSimRateKey,
@@ -715,6 +717,7 @@ export function estimateCombatQueueRow({
             text: '[∞]',
             title: '',
             rateFlags: picked.reading ? picked.reading.flags : null,
+            gaps: picked.reading?.gaps,
             profitPerHour: picked.reading?.profitPerHour ?? null,
             profitTotal: null,
             revenuePerHour: picked.reading?.revenuePerHour ?? null,
@@ -772,6 +775,7 @@ export function estimateCombatQueueRow({
         title,
         rateFlags: reading.flags,
         source: useZoneRate ? 'zone' : 'allZones',
+        gaps: reading.gaps,
         profitPerHour,
         profitTotal,
         revenuePerHour,
@@ -862,6 +866,7 @@ function describeAllZonesRate(zone, gear, where, now) {
     if (gear.flag) flags.push(gear.flag);
     return {
         rate: zone.encountersPerHour,
+        gaps: zone.gaps,
         profitPerHour: Number.isFinite(zone.profitPerHour) ? zone.profitPerHour : null,
         revenuePerHour: Number.isFinite(zone.revenuePerHour) ? zone.revenuePerHour : null,
         // Summed across skills, as the simulator totals it — never a per-skill breakdown
@@ -913,6 +918,7 @@ export function describeZoneSimRate(zoneRate, rowLoadout, where, now = Date.now(
 
     return {
         rate: zoneRate.encountersPerHour,
+        gaps: zoneRate.gaps,
         profitPerHour: Number.isFinite(zoneRate.profitPerHour) ? zoneRate.profitPerHour : null,
         revenuePerHour: Number.isFinite(zoneRate.revenuePerHour) ? zoneRate.revenuePerHour : null,
         // Summed across skills, as the simulator totals it — never a per-skill breakdown
@@ -1570,11 +1576,13 @@ class ActionTimeDisplay {
         const money = (value) => formatLargeNumber(Math.abs(Math.round(value)));
         const negative = (total === null ? perHour : total) < 0;
         const sign = negative ? '-' : '+';
-        const text =
+        const revenue = fields.perHour === 'revenuePerHour';
+        const figure =
             total === null
                 ? `${sign}${money(perHour)}/hr`
                 : `${sign}${money(total)} (${negative ? '-' : ''}${money(perHour)}/hr)`;
-        return { label: fields.label, text, negative };
+        const text = `${gapMark(combat.gaps, { revenue })}${figure}`;
+        return { label: fields.label, text, negative, note: gapSentence(combat.gaps, { revenue }) };
     }
 
     /**
@@ -1604,13 +1612,14 @@ class ActionTimeDisplay {
             profitDiv.innerHTML = figures.unknown
                 ? `${figures.label}: ${figures.text}`
                 : `${queueValueLabelHtml(figures.label)}<span style="color: ${color};">${figures.text}</span>`;
-            profitDiv.title =
+            const title =
                 figures.title ||
                 (figures.label === 'Value'
                     ? 'Estimated, not measured: the simulated rate for this fight, over the time this row is ' +
                       'expected to take. What its drops sell for after tax, before the consumables it drinks.'
                     : 'Estimated, not measured: the simulated rate for this fight, over the time this row is ' +
                       'expected to take. Net of the consumables the simulation drank.');
+            profitDiv.title = figures.note ? `${title} ${figures.note}` : title;
             const container = actionDiv.querySelector('[class*="QueuedActions_actionText"]');
             (container || actionDiv).appendChild(profitDiv);
         } catch (error) {
@@ -1640,6 +1649,10 @@ class ActionTimeDisplay {
         }
         tally.total += total;
         tally.hasAny = true;
+        // What any row's figure left out, the total left out too
+        for (const key of ['unpricedDrops', 'unpricedCosts']) {
+            if (combat.gaps?.[key]?.length) tally[key] = [...(tally[key] || []), ...combat.gaps[key]];
+        }
     }
 
     /**
@@ -6425,7 +6438,7 @@ class ActionTimeDisplay {
                 // way the time total says it: `+ [?]`, not a quietly smaller number
                 const incomplete = hasIncompleteProfitData ? ' + [?]' : '';
                 const amount = hasProfitData
-                    ? `<span style="color: ${valueColor};">${valueSign}${formatLargeNumber(Math.abs(Math.round(totalProfit)))}</span>${incomplete}${sellTaxMarkerHtml(hasSellTaxExcluded, config.COLOR_WARNING)}`
+                    ? `<span style="color: ${valueColor};">${gapMark(valueTally, { revenue: isEstimatedValue })}${valueSign}${formatLargeNumber(Math.abs(Math.round(totalProfit)))}</span>${incomplete}${sellTaxMarkerHtml(hasSellTaxExcluded, config.COLOR_WARNING)}`
                     : '<span style="color: #aaa;">-- ⚠</span>';
                 const valueText = `<br>${valueLabel}: ${amount}`;
                 totalDiv.innerHTML = baseText + valueText + xpText;

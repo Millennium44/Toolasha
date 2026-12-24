@@ -5280,6 +5280,22 @@ describe('all-zones snapshot', () => {
         expect('costEstimated' in snapshot.zones[0]).toBe(false);
     });
 
+    test('a zone keeps what its profit left out, through storage and the accessors', async () => {
+        const gap = zoneResult('Fly');
+        gap.revenue = { netPerHour: 100, unpricedDrops: ['/items/a'], unpricedConsumables: ['/items/b'] };
+        const snapshot = buildAllZonesSnapshot([gap], { hours: 4, savedAt: 1700000000000 });
+        await saveAllZonesSnapshot(snapshot);
+        const loaded = await loadAllZonesSnapshot();
+        const { zoneFromSnapshot, bestSoloZone } = await import('../../utils/all-zones-snapshot.js');
+
+        expect(loaded.zones[0].unpricedDrops).toEqual(['/items/a']);
+        expect(zoneFromSnapshot(loaded, '/actions/combat/Fly', 0).gaps).toEqual({
+            unpricedDrops: ['/items/a'],
+            unpricedCosts: ['/items/b'],
+        });
+        expect(bestSoloZone(loaded).gaps.unpricedDrops).toEqual(['/items/a']);
+    });
+
     test('a zone with no result is left out rather than stored as a zero', () => {
         const snapshot = buildAllZonesSnapshot([zoneResult('Fly'), null, { zone: { name: 'X' } }]);
         expect(snapshot.zones).toHaveLength(1);

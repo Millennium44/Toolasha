@@ -26,6 +26,7 @@ vi.mock('./combat-sim-adapter.js', () => ({
 vi.mock('./combat-sim-runner.js', () => ({ runSimulation: vi.fn() }));
 
 const { prepareZoneRateRun, simulateZoneRate, zoneRateEntry, ZONE_RATE_SIM_HOURS } = await import('./zone-rate-sim.js');
+const adapter = await import('./combat-sim-adapter.js');
 
 const FLY = '/actions/combat/fly';
 const DEN = '/actions/combat/chimerical_den';
@@ -259,5 +260,33 @@ describe('simulateZoneRate', () => {
             { deps: { ...deps(), run: async () => finished, save: async () => false } }
         );
         expect(outcome).toEqual({ ok: false, error: 'The rate could not be saved.' });
+    });
+});
+
+describe('a single-zone rate says what its profit left out', () => {
+    const run = async () => ({ encounters: 2400, simulatedTime: 24 * HOUR_NS, experienceGained: {}, deaths: {} });
+    const { calculateSimRevenue } = adapter;
+
+    test('the unpriced drops, consumables and keys are stored with the entry', async () => {
+        const save = vi.fn(async () => true);
+        calculateSimRevenue.mockReturnValueOnce({
+            netPerHour: 5,
+            revenuePerHour: 9,
+            unpricedDrops: ['/items/a'],
+            unpricedConsumables: ['/items/b'],
+            unpricedKeys: ['/items/c'],
+        });
+        const outcome = await simulateZoneRate({ zoneHrid: FLY }, { deps: { ...deps(), run, save } });
+
+        expect(outcome.entry.unpricedDrops).toEqual(['/items/a']);
+        expect(outcome.entry.unpricedCosts).toEqual(['/items/b', '/items/c']);
+    });
+
+    test('a revenue that cannot say leaves the fields off rather than claiming nothing was left out', async () => {
+        calculateSimRevenue.mockReturnValueOnce(null);
+        const save = vi.fn(async () => true);
+        const outcome = await simulateZoneRate({ zoneHrid: FLY }, { deps: { ...deps(), run, save } });
+
+        expect('unpricedDrops' in outcome.entry).toBe(false);
     });
 });

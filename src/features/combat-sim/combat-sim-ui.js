@@ -106,6 +106,7 @@ import {
     saveSimConsumableRateForZone,
     resaveAllZonesSnapshot,
     loadAllZonesSnapshot,
+    unpricedFields,
 } from '../../utils/all-zones-snapshot.js';
 import { formatWithSeparator, formatRatePerHour, formatKMB, parseKMB, timeReadable } from '../../utils/formatters.js';
 import { shortCount, exactTitleAttr } from './short-count.js';
@@ -2996,6 +2997,8 @@ export function buildAllZonesSnapshot(zoneResults, options = {}) {
                 // with, and a net one under that label would be a different question's answer.
                 revenuePerHour: Number.isFinite(result.revenue?.revenuePerHour) ? result.revenue.revenuePerHour : null,
                 xpPerHour: totalXp / simHours,
+                // What the profit above left out, so a reader can mark it
+                ...unpricedFields(result.revenue),
                 // The one figure that turns a zone into a *duration*: the results
                 // table computes it, shows it and throws it away, so anything
                 // wanting to say how long a fight count takes had nothing to read.

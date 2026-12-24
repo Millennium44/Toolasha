@@ -323,11 +323,18 @@ export function combatRatesFromSnapshot(snapshot, { now = Date.now(), loadout = 
         : '';
     const suffix = flags.length ? ` (${flags.join(', ')})` : '';
 
+    // As the other flags: said on the rate's own label, which is where the planner shows it
+    const unpricedSuffix = (zone) => {
+        const drops = zone.unpricedDrops?.length ? 'some drops unpriced, counted as 0' : '';
+        const costs = zone.unpricedCosts?.length ? 'some running costs unpriced, counted as free' : '';
+        return drops || costs ? ` (${[drops, costs].filter(Boolean).join('; ')})` : '';
+    };
+
     const rates = snapshot.zones
         .filter((zone) => zone?.zoneHrid && Number.isFinite(zone.profitPerHour) && zone.profitPerHour > 0)
         .map((zone) => ({
             actionHrid: zone.zoneHrid,
-            label: `${zoneLabel(zone)} — from your all-zones run ${age}${suffix}`,
+            label: `${zoneLabel(zone)} — from your all-zones run ${age}${suffix}${unpricedSuffix(zone)}`,
             goldPerHour: zone.profitPerHour,
             kind: 'combat',
             zoneHrid: zone.zoneHrid,

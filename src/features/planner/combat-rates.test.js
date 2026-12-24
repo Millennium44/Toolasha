@@ -551,3 +551,14 @@ describe('combatRatesFromSnapshot — a run with failed zones', () => {
         expect(losing.status.note).toContain('failed to simulate');
     });
 });
+
+describe('combatRatesFromSnapshot — a zone that could not price everything', () => {
+    test('says so on its label, and says nothing for a run saved before the fields', () => {
+        const snap = snapshot();
+        Object.assign(snap.zones[1], { unpricedDrops: [], unpricedCosts: ['/items/donut'] });
+        const { rates } = combatRatesFromSnapshot(snap, { now: NOW });
+
+        expect(rates[0].label).toContain('running costs unpriced');
+        expect(rates[1].label).not.toContain('unpriced');
+    });
+});

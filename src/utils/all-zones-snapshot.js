@@ -103,6 +103,66 @@ export async function loadAllZonesSnapshot() {
 }
 
 /**
+ * What a simulated profit left out, to be stored beside it: the drops nothing priced (counted as 0) and the
+ * consumables and dungeon keys nothing priced (counted as free).
+ *
+ * @param {Object|null} revenue - From `calculateSimRevenue`
+ * @returns {{unpricedDrops: string[], unpricedCosts: string[]}|{}} Empty when the revenue does not say, which a
+ *   reader takes as "not known", never as "nothing left out"
+ */
+export function unpricedFields(revenue) {
+    if (!Array.isArray(revenue?.unpricedDrops)) return {};
+    return {
+        unpricedDrops: [...revenue.unpricedDrops],
+        unpricedCosts: [...(revenue.unpricedConsumables || []), ...(revenue.unpricedKeys || [])],
+    };
+}
+
+/**
+ * The stored form of {@link unpricedFields} read back. A record written before the fields has none.
+ * @param {Object} record - A stored zone row or single-zone rate
+ * @returns {{gaps?: {unpricedDrops: string[], unpricedCosts: string[]}}} Spread into the row read out
+ */
+function storedGaps(record) {
+    const { unpricedDrops, unpricedCosts } = record;
+    if (!Array.isArray(unpricedDrops) || !Array.isArray(unpricedCosts)) return {};
+    return { gaps: { unpricedDrops, unpricedCosts } };
+}
+
+/**
+ * The mark in front of a simulated figure that left something out, as the Combat Sim's own tables draw it:
+ * "≥" for unpriced drops (a floor), "≤" for unpriced running costs (a ceiling), "?" for both. Revenue has no
+ * costs in it, so only drops mark it.
+ * @param {{unpricedDrops?: string[], unpricedCosts?: string[]}|undefined} gaps - Undefined when not known
+ * @param {{revenue?: boolean}} [options] - The figure is gross revenue
+ * @returns {string} '≥ ', '≤ ', '? ' or ''
+ */
+export function gapMark(gaps, { revenue = false } = {}) {
+    const drops = Boolean(gaps?.unpricedDrops?.length);
+    const costs = !revenue && Boolean(gaps?.unpricedCosts?.length);
+    if (drops && costs) return '? ';
+    if (drops) return '≥ ';
+    return costs ? '≤ ' : '';
+}
+
+/**
+ * The same, in words, for a tooltip.
+ * @param {{unpricedDrops?: string[], unpricedCosts?: string[]}|undefined} gaps - Undefined when not known
+ * @param {{revenue?: boolean}} [options] - The figure is gross revenue
+ * @returns {string} A sentence, or '' when nothing was left out
+ */
+export function gapSentence(gaps, { revenue = false } = {}) {
+    if (!gaps) return 'Whether any item had no price is not known for this simulation.';
+    const names = (hrids) => hrids.map((hrid) => String(hrid).split('/').pop().replace(/_/g, ' ')).join(', ');
+    const parts = [];
+    if (gaps.unpricedDrops?.length) parts.push(`No price for ${names(gaps.unpricedDrops)}: drops counted as 0.`);
+    if (!revenue && gaps.unpricedCosts?.length) {
+        parts.push(`No price for ${names(gaps.unpricedCosts)}: running costs counted as free.`);
+    }
+    return parts.join(' ');
+}
+
+/**
  * The snapshot's row for one particular zone at one particular tier.
  *
  * For the surfaces that compare a *measured* run against what the sim promised
@@ -141,6 +201,7 @@ export function zoneFromSnapshot(snapshot, zoneHrid, difficultyTier = 0) {
         zoneHrid: zone.zoneHrid,
         difficultyTier: zone.difficultyTier ?? 0,
         profitPerHour: zone.profitPerHour,
+        ...storedGaps(zone),
         // The gross the zone's drops fetch after sale tax, before consumables. A run written
         // before the field has none, and null is the answer — never the net figure standing in
         // for it, which would quote a profit under a revenue label.
@@ -237,6 +298,7 @@ export function bestSoloZone(snapshot, { isDungeonZone } = {}) {
         zoneHrid: best.zoneHrid,
         difficultyTier: best.difficultyTier ?? 0,
         profitPerHour: best.profitPerHour,
+        ...storedGaps(best),
         savedAt: snapshot.savedAt ?? null,
         fingerprint: snapshot.fingerprint ?? null,
         // A zone that failed to simulate may have been the better one, so "best" is only best of those that ran
@@ -626,6 +688,7 @@ export function zoneSimRateFor(rates, zoneHrid, difficultyTier = 0, loadoutId = 
         signature: entry.signature ?? null,
         encountersPerHour: entry.encountersPerHour,
         profitPerHour: finite(entry.profitPerHour),
+        ...storedGaps(entry),
         // As in `zoneFromSnapshot`: absent in a rate stored before the field, and null rather
         // than the net figure
         revenuePerHour: finite(entry.revenuePerHour),

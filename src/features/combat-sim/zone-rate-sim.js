@@ -30,7 +30,12 @@ import { runSimulation } from './combat-sim-runner.js';
 import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
 import { characterKey } from '../../utils/character-key.js';
 import { resolveLoadoutTalismans } from '../../utils/talisman-bonuses.js';
-import { ZONE_SIM_RATES_KEY, loadoutSignature, saveZoneSimRate } from '../../utils/all-zones-snapshot.js';
+import {
+    ZONE_SIM_RATES_KEY,
+    loadoutSignature,
+    saveZoneSimRate,
+    unpricedFields,
+} from '../../utils/all-zones-snapshot.js';
 
 /** The length the queue's button asks for */
 export const ZONE_RATE_SIM_HOURS = 24;
@@ -142,10 +147,12 @@ export function zoneRateEntry(
     // (`taxedDropValue`). Kept alongside the net so a surface asking "estimated value" has an
     // answer of its own rather than a net figure under a gross label.
     let revenuePerHour = null;
+    let unpriced = {};
     try {
         const result = revenue(simResult, params.gameData, 'player1', simHours);
         profitPerHour = Number.isFinite(result?.netPerHour) ? result.netPerHour : null;
         revenuePerHour = Number.isFinite(result?.revenuePerHour) ? result.revenuePerHour : null;
+        unpriced = unpricedFields(result);
     } catch {
         // Market data may be unavailable; the rate does not depend on it
     }
@@ -170,6 +177,7 @@ export function zoneRateEntry(
         encountersPerHour: encounters / simHours,
         profitPerHour,
         revenuePerHour,
+        ...unpriced,
         xpPerHour: xp / simHours,
         deathsPerHour: (Number(simResult.deaths?.player1) || 0) / simHours,
         partySize,

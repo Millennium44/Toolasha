@@ -882,3 +882,19 @@ describe('combatZoneRows — a run with failed zones', () => {
         expect(page.provenanceHtml(rows[0])).toContain('partial run');
     });
 });
+
+describe('a simulated zone row that could not price everything', () => {
+    test('carries the gaps to the row, and marks it', () => {
+        const [fly] = combatZoneRows(
+            { ...SNAPSHOT, zones: [{ ...SNAPSHOT.zones[0], unpricedDrops: ['/items/a'], unpricedCosts: [] }] },
+            'gear-a'
+        );
+        expect(page.provenanceHtml(fly)).toContain('unpriced items');
+    });
+
+    test('a row from an older run is not marked, only said to be unknown', () => {
+        const [fly] = combatZoneRows(SNAPSHOT, 'gear-a');
+        expect(page.provenanceHtml(fly)).not.toContain('unpriced items');
+        expect(page.provenanceHtml(fly)).toContain('not known');
+    });
+});
