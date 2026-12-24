@@ -172,6 +172,7 @@ export function combatZoneRows(snapshot, currentFingerprint) {
                 source: 'combat-sim',
                 simulatedAt: snapshot.savedAt ?? null,
                 gearChanged,
+                failedCount: snapshot.failedZones?.length || 0,
             };
         });
 }
@@ -917,7 +918,12 @@ class PinnedActionsPage {
                 title="Your equipment has changed since this zone was simulated — re-run the all-zones simulation for current numbers">gear changed since</span>`
             : '';
 
-        return `${simulated}${stale}`;
+        const partial = action.failedCount
+            ? `<span style="color: #d9a441; font-size: 0.8em; margin-left: 6px;"
+                title="${action.failedCount} zone/tier${action.failedCount === 1 ? '' : 's'} failed to simulate in that run, so a better zone may be missing from this list">partial run</span>`
+            : '';
+
+        return `${simulated}${stale}${partial}`;
     }
 
     /**

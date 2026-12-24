@@ -818,3 +818,16 @@ describe('a reward with no value at all', () => {
         expect(rewards.items.map((item) => item.minimum)).toEqual([true, false]);
     });
 });
+
+describe('a dungeon tier the all-zones run failed to simulate', () => {
+    test('is told apart from one it never covered', () => {
+        const rows = buildDungeonRoiRows({
+            dungeons,
+            snapshot: { zones: [], failedZones: [{ zoneHrid: DEN, difficultyTier: 0 }] },
+            pricing,
+        });
+
+        expect(rows.find((row) => row.key === `${DEN}::T0`).simFailed).toBe(true);
+        expect(rows.filter((row) => row.simFailed)).toHaveLength(1);
+    });
+});

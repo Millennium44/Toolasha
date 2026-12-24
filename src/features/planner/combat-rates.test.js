@@ -528,3 +528,26 @@ describe('loadCombatRates', () => {
         vi.restoreAllMocks();
     });
 });
+
+describe('combatRatesFromSnapshot — a run with failed zones', () => {
+    const failedZones = [{ zoneHrid: '/actions/combat/aaa', difficultyTier: 3 }];
+
+    test('is ranked but marked partial', () => {
+        const { best, status } = combatRatesFromSnapshot(snapshot({ failedZones }), { now: NOW });
+
+        expect(best.label).toContain('partial run');
+        expect(status.note).toContain('1 zone/tier failed to simulate');
+    });
+
+    test('with nothing profitable, does not claim no zone turns a profit without saying one failed', () => {
+        const { status } = combatRatesFromSnapshot(snapshot({ failedZones, zones: [] }), { now: NOW });
+        const losing = combatRatesFromSnapshot(
+            snapshot({ failedZones, zones: [{ zoneHrid: '/actions/combat/fly', profitPerHour: -5 }] }),
+            { now: NOW }
+        );
+
+        expect(status.hasSnapshot).toBe(false);
+        expect(status.note).toContain('failed to simulate');
+        expect(losing.status.note).toContain('failed to simulate');
+    });
+});

@@ -2909,6 +2909,8 @@ export async function currentGearFingerprint() {
  * @param {number} [options.savedAt] - When it finished
  * @param {boolean} [options.maxTierFood] - Whether the run substituted max-tier food
  * @param {Object|null} [options.loadout] - `{source, name}`, the gear the run was configured from
+ * @param {Array<{zoneHrid: string, difficultyTier: number}>} [options.failedZones] - Zone/tiers whose simulation
+ *   failed or stalled, so have no row. Stored only when there are any: the run is then a partial one
  * Dungeon rows additionally carry `dungeon` — completions, party size,
  * consumable cost and deaths per simulated hour — which is what the dungeon
  * ROI board needs to quote a simulated clear time for a tier nobody has run.
@@ -2932,6 +2934,7 @@ export function buildAllZonesSnapshot(zoneResults, options = {}) {
         maxTierFood = false,
         loadout = null,
         partySize = null,
+        failedZones = [],
     } = options;
 
     // The run's party size, taken from the run itself where the caller did not
@@ -3035,6 +3038,9 @@ export function buildAllZonesSnapshot(zoneResults, options = {}) {
         fingerprint,
         maxTierFood: Boolean(maxTierFood),
         partySize: recordedPartySize,
+        ...(failedZones.length
+            ? { failedZones: failedZones.map(({ zoneHrid, difficultyTier }) => ({ zoneHrid, difficultyTier })) }
+            : {}),
         loadout: {
             source: loadout?.source || 'unknown',
             name: loadout?.name || null,
@@ -9963,6 +9969,7 @@ class CombatSimUI {
                 const snapshotMeta = {
                     hours,
                     playerHrid,
+                    failedZones: sweepRuns.flatMap((run) => run.simResults.failedZones || []),
                     fingerprint: gearFingerprint(playerDTOs),
                     maxTierFood: useMaxTierFood,
                     // Which gear this run was configured from, recorded as

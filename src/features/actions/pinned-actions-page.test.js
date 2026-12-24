@@ -869,3 +869,16 @@ describe('the Materials tab', () => {
         page.activeTab = 'overview';
     });
 });
+
+describe('combatZoneRows — a run with failed zones', () => {
+    test('marks every row as from a partial run', () => {
+        const rows = combatZoneRows(
+            { ...SNAPSHOT, failedZones: [{ zoneHrid: '/actions/combat/aaa', difficultyTier: 3 }] },
+            null
+        );
+
+        expect(rows.length).toBeGreaterThan(0);
+        expect(rows.every((row) => row.failedCount === 1)).toBe(true);
+        expect(page.provenanceHtml(rows[0])).toContain('partial run');
+    });
+});

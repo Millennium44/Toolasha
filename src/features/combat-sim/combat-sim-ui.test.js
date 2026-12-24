@@ -6607,6 +6607,22 @@ describe('the all-zones table', () => {
             expect(last).toContain('1 zone/tier failed to simulate and is left out');
         });
 
+        test('a sweep with failed zones stores its snapshot as partial, and a re-price keeps it so', async () => {
+            const lost = [{ zoneHrid: '/actions/combat/fly', difficultyTier: 3 }];
+            mocks.allZonesResult = Object.assign([null], { failedCount: 1, failedZones: lost });
+
+            await ui._onSimulateAllZones();
+            expect((await loadAllZonesSnapshot()).failedZones).toEqual(lost);
+
+            const firstSavedAt = (await loadAllZonesSnapshot()).savedAt;
+            vi.spyOn(Date, 'now').mockReturnValue(firstSavedAt + 1000);
+            ui._resaveAllZonesSnapshot([]);
+            await ui._resaveChain;
+            Date.now.mockRestore();
+            expect((await loadAllZonesSnapshot()).savedAt).toBeGreaterThan(firstSavedAt);
+            expect((await loadAllZonesSnapshot()).failedZones).toEqual(lost);
+        });
+
         test('with the option off, the run gets the food the character carries', async () => {
             ui._maxTierFoodEnabled = false;
             await ui._onSimulateAllZones();

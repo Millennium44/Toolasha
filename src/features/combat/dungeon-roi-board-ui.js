@@ -499,8 +499,10 @@ class DungeonRoiBoardUI {
         note.style.cssText = 'color: #888; font-size: 10px; padding: 4px 0 0;';
         const hasSim = this.rows.some((row) => row.clearSource === 'sim');
         const anySnapshotless = this.rows.some((row) => row.runs === 0 && row.clearSource !== 'sim');
+        const anyFailed = this.rows.some((row) => row.simFailed);
         note.textContent =
             (hasSim ? 'Rows marked "sim" use the last All Zones run of the combat sim. ' : '') +
+            (anyFailed ? 'Some dungeon tiers failed to simulate in that run and have no sim figures. ' : '') +
             (anySnapshotless
                 ? "Run the combat sim's All Zones pass to fill clear time and food for dungeons you have not run."
                 : '');

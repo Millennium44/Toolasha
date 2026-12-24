@@ -219,7 +219,7 @@ export function snapshotLoadout(snapshot) {
  * @param {Object} [options] - `{isDungeonZone}`
  * @param {Function} [options.isDungeonZone] - `(zoneHrid) => boolean`
  * @returns {{zoneName: string, zoneHrid: string, difficultyTier: number,
- *   profitPerHour: number, savedAt: number|null, fingerprint: string|null}|null}
+ *   profitPerHour: number, savedAt: number|null, fingerprint: string|null, failedCount: number}|null}
  */
 export function bestSoloZone(snapshot, { isDungeonZone } = {}) {
     const zones = Array.isArray(snapshot?.zones) ? snapshot.zones : [];
@@ -239,6 +239,10 @@ export function bestSoloZone(snapshot, { isDungeonZone } = {}) {
         profitPerHour: best.profitPerHour,
         savedAt: snapshot.savedAt ?? null,
         fingerprint: snapshot.fingerprint ?? null,
+        // A zone that failed to simulate may have been the better one, so "best" is only best of those that ran
+        failedCount: (snapshot.failedZones || []).filter(
+            (failed) => typeof isDungeonZone !== 'function' || isDungeonZone(failed.zoneHrid) !== true
+        ).length,
     };
 }
 

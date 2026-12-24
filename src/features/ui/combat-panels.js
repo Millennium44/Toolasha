@@ -298,14 +298,18 @@ function drawSoloComparison(card_, party, mode, tax) {
     const soloPerDay = best.profitPerHour * 24;
     const ahead = yours >= soloPerDay;
     const aged = best.savedAt ? ` on ${new Date(best.savedAt).toLocaleDateString()}` : '';
+    const failed = best.failedCount || 0;
 
     const line_ = line(
         'vs best solo (sim)',
-        `${best.zoneName} · ${formatKMB(soloPerDay)}/day`,
+        `${best.zoneName} · ${formatKMB(soloPerDay)}/day${failed ? ' (partial run)' : ''}`,
         ahead ? COLORS.textDim : ROW_COLORS.bad,
         `Your best solo zone in the last all-zones sim, simulated${aged} — against your measured ` +
             `${formatKMB(yours)}/day here. A simulated figure beside a measured one: the sim knows nothing ` +
-            'about this run, and a snapshot from older gear understates what solo would earn now.'
+            'about this run, and a snapshot from older gear understates what solo would earn now.' +
+            (failed
+                ? ` ${failed} zone/tier${failed === 1 ? '' : 's'} failed to simulate in that run, so a better one may be missing.`
+                : '')
     );
     card_.appendChild(line_);
 }

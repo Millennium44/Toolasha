@@ -293,7 +293,13 @@ export function combatRatesFromSnapshot(snapshot, { now = Date.now(), loadout = 
         },
     };
 
-    if (!snapshot || !Array.isArray(snapshot.zones) || !snapshot.zones.length) return absent;
+    if (!snapshot || !Array.isArray(snapshot.zones) || !snapshot.zones.length) {
+        // A run that was made and lost every zone is not "no run yet"
+        const lost = snapshot?.failedZones?.length || 0;
+        if (!lost) return absent;
+        const note = `Every zone of your last all-zones run failed to simulate (${lost}), so combat is not ranked.`;
+        return { ...absent, status: { ...absent.status, note } };
+    }
 
     const savedAt = Number.isFinite(snapshot.savedAt) ? snapshot.savedAt : null;
     const ageMs = savedAt === null ? null : Math.max(0, now - savedAt);
@@ -310,6 +316,11 @@ export function combatRatesFromSnapshot(snapshot, { now = Date.now(), loadout = 
     const flags = [];
     if (stale) flags.push('stale');
     if (gearChanged) flags.push('gear changed');
+    const failed = snapshot.failedZones?.length || 0;
+    if (failed) flags.push('partial run');
+    const failedNote = failed
+        ? `${failed} zone/tier${failed === 1 ? '' : 's'} failed to simulate in that run, so a better one may be missing.`
+        : '';
     const suffix = flags.length ? ` (${flags.join(', ')})` : '';
 
     const rates = snapshot.zones
@@ -360,7 +371,9 @@ export function combatRatesFromSnapshot(snapshot, { now = Date.now(), loadout = 
             best: null,
             status: {
                 ...status,
-                note: `Your all-zones run from ${age} found no zone that turns a profit, so combat is not ranked.`,
+                note:
+                    `Your all-zones run from ${age} found no zone that turns a profit, so combat is not ranked.` +
+                    (failedNote ? ` ${failedNote}` : ''),
             },
         };
     }
@@ -377,6 +390,9 @@ export function combatRatesFromSnapshot(snapshot, { now = Date.now(), loadout = 
             `Combat rates are from an all-zones run ${age}, and ${gearLabel} has changed since — ` +
             're-run the all-zones sim to re-rank them against it.';
     }
+
+    if (failedNote)
+        note = note ? `${note} ${failedNote}` : `Combat rates are from a partial all-zones run: ${failedNote}`;
 
     return { rates, best: rates[0], status: { ...status, note } };
 }

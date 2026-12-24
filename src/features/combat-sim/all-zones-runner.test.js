@@ -238,7 +238,9 @@ describe('per-zone parties and streamed results', () => {
             hours: 1,
         });
         workers[0].onmessage({ data: { type: 'all_zones_result', results: [null], failedIndexes: [0] } });
-        expect((await run).failedCount).toBe(1);
+        const results = await run;
+        expect(results.failedCount).toBe(1);
+        expect(results.failedZones).toEqual([{ zoneHrid: '/actions/combat/a', difficultyTier: 0 }]);
     });
 
     test('results streamed before a cancel stay with the caller', async () => {

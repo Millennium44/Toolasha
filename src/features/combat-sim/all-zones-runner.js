@@ -124,7 +124,10 @@ export async function runAllZonesSimulation(params, onProgress) {
                 const results = Array.isArray(msg.results) ? msg.results : [];
                 // Carried on the array so a caller can say its table is short: a failed zone's null reads the
                 // same as a tier early exit skipped
-                if (msg.failedIndexes?.length) results.failedCount = msg.failedIndexes.length;
+                if (msg.failedIndexes?.length) {
+                    results.failedCount = msg.failedIndexes.length;
+                    results.failedZones = msg.failedIndexes.map((i) => zones[i]).filter(Boolean);
+                }
                 resolve(results);
             } else if (msg.type === 'error') {
                 worker.terminate();

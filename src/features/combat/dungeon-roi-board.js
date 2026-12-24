@@ -481,6 +481,12 @@ export function buildDungeonRoiRows(input) {
             const tierRuns = byTier.get(tier) || [];
             const economicsTier = tier ?? 0;
             const sim = tier === null ? null : simReading(snapshot, dungeon.hrid, tier);
+            // Asked for and lost, unlike a tier that run never covered
+            const simFailed =
+                !sim &&
+                (snapshot?.failedZones || []).some(
+                    (failed) => failed.zoneHrid === dungeon.hrid && (failed.difficultyTier ?? 0) === tier
+                );
 
             let partySize;
             let partySizeSource;
@@ -591,6 +597,7 @@ export function buildDungeonRoiRows(input) {
                 partySizeSource,
                 clearSeconds,
                 clearSource,
+                simFailed,
                 wavesPerMinute,
                 keyCostPerRun: keys.total,
                 keyEntries: keys.entries,

@@ -85,6 +85,20 @@ describe('bestSoloZone', () => {
         expect(best).toMatchObject({ zoneName: 'Rat', profitPerHour: 400_000, savedAt: snapshot.savedAt });
     });
 
+    test('counts the solo zones the run failed to simulate, dungeons aside', () => {
+        const partial = {
+            ...snapshot,
+            failedZones: [
+                { zoneHrid: '/actions/combat/rat', difficultyTier: 3 },
+                { zoneHrid: '/actions/combat/chimerical_den', difficultyTier: 0 },
+            ],
+        };
+        const isDungeonZone = (hrid) => hrid === '/actions/combat/chimerical_den';
+
+        expect(bestSoloZone(partial, { isDungeonZone }).failedCount).toBe(1);
+        expect(bestSoloZone(snapshot, { isDungeonZone }).failedCount).toBe(0);
+    });
+
     test('without a predicate every zone competes', () => {
         // Most zones are not dungeons, and a caller without game data still
         // deserves an answer rather than a null
