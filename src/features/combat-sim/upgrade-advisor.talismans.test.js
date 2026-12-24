@@ -741,6 +741,22 @@ describe('a build with no belt, tried with one it does not wear', () => {
         expect(result.talismanNote).toMatch(/You wear no Talisman Belt.*Orion's Belt.*Gains are over wearing no belt/);
     });
 
+    test('lines edited in Configure are not talismans the player has', () => {
+        // Four owned, three slots: only slotted talismans can go in together, and only ones really owned
+        const A1 = [{ ...A6[0], grade: 1 }];
+        const four = [owned(A1, 11), owned(A1, 12), owned(A6, 13), owned(A1, 14)];
+        const together = (worn) =>
+            rowsOf(bare(worn), four, tried(PRICED))
+                .map((r) => r.talismanSet)
+                .filter((set) => set.length > 1);
+        expect(together({ 1: A1, 2: A6, 3: A1 })).toHaveLength(1);
+        expect(together({ 1: A1, 2: A6, 3: A1 })[0]).toHaveLength(3);
+        // One of three edited to a second G6 when one is owned: the owned copy counts once
+        expect(together({ 1: A6, 2: A6, 3: A1 })[0].map((t) => t.modifiers[0].grade)).toEqual([6, 1]);
+        // All edited: no set is called theirs
+        expect(together({ 1: [{ ...A6[0], grade: 3 }], 2: [{ ...A6[0], grade: 4 }] })).toEqual([]);
+    });
+
     test('the count before the run is the count the run opens with', async () => {
         beltSim();
         const params = runParams(bare(), beltInputs(TWO, tried(PRICED)));

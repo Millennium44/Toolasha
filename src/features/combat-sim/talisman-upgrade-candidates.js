@@ -183,7 +183,9 @@ export function wearsNoBelt(playerDTO) {
 /**
  * Candidate rows for a build with no belt: the tried belt with each distinct combat talisman owned in slot 1, and
  * with several at once. The talismans that go in together are every one owned when they all fit, else the ones the
- * build has slotted (two or more). More owned than fit and fewer than two slotted: each is tried alone.
+ * build has slotted (two or more). More owned than fit and fewer than two slotted: each is tried alone. Lines edited
+ * in Configure stay on a build whose belt is taken off, so a slotted talisman counts only when an owned one has its
+ * exact lines, each owned copy once: the row's cost is the belt alone.
  *
  * @param {Object} playerDTO
  * @param {Object} gameData
@@ -226,9 +228,20 @@ export function generateTriedBeltRows(playerDTO, gameData, inputs) {
     };
     const distinct = [...new Map(owned.map((r) => [lineSignature(r.modifiers), r])).values()];
     const rows = distinct.map((r) => row([r]));
+    const copies = new Map();
+    for (const r of owned) {
+        const sig = lineSignature(r.modifiers);
+        copies.set(sig, (copies.get(sig) || 0) + 1);
+    }
     const slotted = (playerDTO.talismans || [])
         .filter((t) => t?.slotIndex >= 1 && t.slotIndex <= slots && isCombatTalisman(t.modifiers, map))
-        .sort((a, b) => a.slotIndex - b.slotIndex);
+        .sort((a, b) => a.slotIndex - b.slotIndex)
+        .filter((t) => {
+            const sig = lineSignature(t.modifiers);
+            const left = copies.get(sig) || 0;
+            copies.set(sig, left - 1);
+            return left > 0;
+        });
     const together = owned.length <= slots ? owned : slotted;
     if (together.length >= 2) rows.push(row(together));
     return rows;
@@ -603,7 +616,7 @@ function triedBeltRunNote(inputs) {
         `You wear no Talisman Belt, so your talismans are tried with ${belt.label} (${belt.costText})${belt.needs ? `; it ${belt.needs}` : ''}. ` +
         'Gains are over wearing no belt.' +
         (inputs.owned.length > belt.slots
-            ? ` You hold ${inputs.owned.length} and it has ${belt.slots} slot${belt.slots === 1 ? '' : 's'}, so each is tried alone, plus the ones slotted together if there are two or more.`
+            ? ` You hold ${inputs.owned.length} and it has ${belt.slots} slot${belt.slots === 1 ? '' : 's'}, so each is tried alone${belt.slots > 1 ? ', plus the ones slotted together if there are two or more' : ''}.`
             : '') +
         (picker ? ' Pick another belt at "Try a belt" below.' : '') +
         ' Reroll rows need a belt you wear.'

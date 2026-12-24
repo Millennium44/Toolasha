@@ -297,8 +297,8 @@ test('another belt picked puts the result out of date; another loadout drops the
     choose('try-belt-pick', ORION);
     expect(q('stale').textContent).toContain('with a tried Dragon Belt +0');
     mocks.source = 'Bait';
+    // The Optimizer calls only this on a loadout change
     section.gearChanged();
-    fire('items_updated');
     expect(q('try-belt-pick').value).toBe(DRAGON);
 });
 
@@ -333,4 +333,5 @@ test('the belt advisor does not use the tried belt; the core advisor does', asyn
     await press('run');
     await press('core-run');
     expect(q('core-results').textContent).toContain('Talisman Power 15.0%');
+    expect(q('core-results').textContent).toContain('its price is not in these core costs');
 });

@@ -1991,6 +1991,7 @@ export class TalismanRankingSectionBase {
                         gameData: dataManager.getInitClientData?.() || {},
                     });
                     result.notValued = ranking?.notValued?.length || 0;
+                    result.triedBelt = ranking?.triedBelt || null;
                     result.context = ranking?.zoneName
                         ? `${ranking.zoneName} T${ranking.difficultyTier}`
                         : ranking?.actionName || '';
@@ -2032,6 +2033,13 @@ export class TalismanRankingSectionBase {
                     `talisman does not hold, by its game-data weight. Prices were read when the check ran.`
             )}</div>`,
         ];
+        if (result.triedBelt) {
+            parts.push(
+                `<div style="color:#ff9800; font-size:11px; margin-bottom:4px;">${escapeHtml(
+                    `Gains are with the tried ${result.triedBelt.label}; its price is not in these core costs.`
+                )}</div>`
+            );
+        }
         const rows = result.rows;
         const profitLike = metric.key === 'profit' || metric.balanced;
         if (profitLike && (result.hasMissingPrices || rows.some((row) => row.hasMissingPrices))) {

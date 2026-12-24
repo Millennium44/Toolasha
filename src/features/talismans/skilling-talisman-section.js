@@ -251,6 +251,8 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
 
     /** The host's gear, picked loadout or its rows, changed: a shown ranking may be for other gear */
     gearChanged() {
+        // The picker belongs to the gear shown: other gear drops the pick, and gear with a belt has no picker
+        this._updateEstimate();
         this._refreshStale();
     }
 
