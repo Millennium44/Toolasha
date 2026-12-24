@@ -399,7 +399,9 @@ const MAX_RATE_LIMIT_WAIT_MS = 60 * 60 * 1000;
  *
  * `retry-after` is a wait, so no clock matters to it, and GitHub asks for it to be honored first.
  * `x-ratelimit-reset` is a time on GitHub's clock: the wait is counted from the response's own `date` where it
- * is readable, so a device whose clock is off still waits the right length. It describes the hourly quota, and
+ * is readable, so a device whose clock is off still waits the right length. Only the userscript manager's answer
+ * has it: a page fetch cannot read the `date` header across origins, so there the wait is counted on the device's
+ * clock, and a wrong one costs an hour at most. The reset describes the hourly quota, and
  * says nothing about a refusal that came with quota left.
  *
  * @param {Record<string, string>} headers - Response headers, lower-cased
