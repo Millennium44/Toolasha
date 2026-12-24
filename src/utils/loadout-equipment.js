@@ -72,11 +72,11 @@ export function highestOwnedEnhancements(items) {
  * A loadout pinned with "use exact enhancement" wears what it says. Every other
  * loadout wears the best copy owned, so a stored level is a stale reading of
  * that rather than a fact — it is the level at the moment the loadout was last
- * saved, and enhancing the item since does not rewrite it.
+ * saved, and neither enhancing the item since nor selling that copy rewrites it.
  *
- * Never lower than what is stored: an inventory that has not arrived yet is an
- * empty map, and dropping a known +10 to 0 on the strength of it would be worse
- * than the staleness this is here to fix.
+ * The stored level stands in only when no copy is known: an inventory that has not
+ * arrived yet is an empty map, and dropping a known +10 to 0 on the strength of it
+ * would be worse than the staleness this is here to fix.
  *
  * @param {Object} snapshot - The loadout (or a raw `characterLoadoutMap` entry
  *   — both carry `useExactEnhancement`)
@@ -88,5 +88,5 @@ export function resolveEnhancementLevel(snapshot, equip, owned) {
     const stored = equip?.enhancementLevel || 0;
     if (snapshot?.useExactEnhancement) return stored;
     const highest = owned?.get(equip?.itemHrid);
-    return highest === undefined ? stored : Math.max(stored, highest);
+    return highest === undefined ? stored : highest;
 }
