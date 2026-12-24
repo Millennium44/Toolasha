@@ -24,7 +24,7 @@ import inventoryBadgeManager from '../inventory-badge-manager.js';
 // from Combat (it loads first). Resolve at runtime through the bundle bridge, with a fallback
 // to the static import for dev single-bundle builds.
 import loadoutSnapshotLocal from '../../combat/loadout-snapshot.js';
-import { loadoutSnapshot, transmuteQueueWalk } from '../../../utils/bundle-bridge.js';
+import { bulkSellAssistant, loadoutSnapshot, transmuteQueueWalk } from '../../../utils/bundle-bridge.js';
 import { hasTransmutableEntry } from '../../../utils/transmute-queue-items.js';
 import { itemHridFromIcon } from '../../../utils/item-icon.js';
 function getLoadoutSnapshot() {
@@ -48,6 +48,7 @@ import {
     renameTab,
     setTabColor,
     setTabTransmuteButton,
+    setTabSellButton,
     moveTab,
     addItem,
     moveItem,
@@ -431,7 +432,8 @@ export const PANEL_CSS = `
     font-size: 11px;
     color: #aaa;
 }
-.toolasha-ct-transmute-btn {
+.toolasha-ct-transmute-btn,
+.toolasha-ct-sell-btn {
     background: ${GAME_COLORS.raisedMore};
     border: 1px solid ${GAME_COLORS.border};
     border-radius: 3px;
@@ -446,7 +448,16 @@ export const PANEL_CSS = `
     /* Above the tab name, which is laid over the whole header */
     z-index: 1;
 }
-.toolasha-ct-transmute-btn:hover { color: #fff; border-color: #6b6fa8; }
+.toolasha-ct-transmute-btn:hover,
+.toolasha-ct-sell-btn:hover { color: #fff; border-color: #6b6fa8; }
+/* With a Bulk sell button the name takes the room left between the buttons and the totals, and shortens
+   there, rather than being centered across the header underneath them */
+.toolasha-ct-section-header--sell .toolasha-ct-section-name {
+    position: static;
+    flex: 1 1 0;
+    min-width: 0;
+}
+.toolasha-ct-section-header--sell .toolasha-ct-section-right { margin-left: 0; }
 .toolasha-ct-section-actions {
     /* Takes no room until hover, so the count and value sit at the right edge */
     display: none;
@@ -1016,6 +1027,13 @@ export default class CustomTabsUI {
         this._configCharId = charId;
         this._storedNativeTabPending = true;
         this._unlistenPulls = onSyncPullApplied((written) => this._adoptPulledConfig(written));
+        const assistant = bulkSellAssistant();
+        if (assistant) {
+            this._unregisterHandlers.push(
+                assistant.setTabConfigSource(() => ({ characterId: this._configCharId, config: this._config })),
+                assistant.onReadyChange((ready) => this._onBulkSellReady(ready))
+            );
+        }
 
         // Inject CSS
         this._styleEl = document.createElement('style');
@@ -3659,6 +3677,63 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     }
 
     /**
+     * The header's "Bulk sell" button, for a tab the player turned it on for (stored as `sellButton`), while the
+     * Bulk Sell Assistant is running and the tab holds something it could look at. A press opens the assistant
+     * on this tab and starts nothing.
+     * @param {Object} tab
+     * @returns {HTMLButtonElement|null}
+     */
+    _sellButton(tab) {
+        try {
+            if (tab.sellButton !== true) return null;
+            const assistant = bulkSellAssistant();
+            if (!assistant?.isReady() || !assistant.hasSellableItem(this._config, tab.id)) return null;
+        } catch (error) {
+            console.error('[CustomTabs] Bulk sell check failed:', error);
+            return null;
+        }
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'toolasha-ct-sell-btn';
+        button.textContent = 'Bulk sell';
+        button.title = 'Open Bulk Sell with this tab picked. Nothing is sold until you press its Start';
+        button.draggable = false;
+        button.addEventListener('click', (event) => {
+            // The header's own click opens and closes the tab
+            event.stopPropagation();
+            const result = bulkSellAssistant()?.openForTab(tab.id);
+            if (result && !result.ok && result.message) {
+                button.textContent = result.message;
+                setTimeout(() => {
+                    if (button.isConnected) button.textContent = 'Bulk sell';
+                }, 3000);
+            }
+        });
+        return button;
+    }
+
+    /**
+     * Add or drop the Bulk sell buttons when the assistant is switched on or off under a drawn panel.
+     * @param {boolean} ready
+     */
+    _onBulkSellReady(ready) {
+        if (!ready) {
+            document.querySelectorAll('.toolasha-ct-sell-btn').forEach((button) => {
+                button.parentElement?.classList.remove('toolasha-ct-section-header--sell');
+                button.remove();
+            });
+            return;
+        }
+        if (!this._isActive || !this._isConfigForCurrentCharacter()) return;
+        if (this._dragInProgress || this._tileDragData) {
+            this._relayoutAfterDrag = true;
+            return;
+        }
+        this._removeInjectedEls();
+        this._applyLayout();
+    }
+
+    /**
      * Inject a single section header + show its tiles via CSS order
      * @param {HTMLElement} invContainer
      * @param {Object} tab
@@ -3730,6 +3805,11 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         // Left of the name, so the edit icons that appear on hover at the right never move it
         const transmuteButton = this._transmuteButton(tab);
         if (transmuteButton) header.appendChild(transmuteButton);
+        const sellButton = this._sellButton(tab);
+        if (sellButton) {
+            header.classList.add('toolasha-ct-section-header--sell');
+            header.appendChild(sellButton);
+        }
 
         const name = document.createElement('span');
         name.className = 'toolasha-ct-section-name';
@@ -4277,6 +4357,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
                 <div class="toolasha-ct-swatches"></div>
 
                 <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-transmute-cb"${tab.transmuteButton === true ? ' checked' : ''}> Show a Queue alchemy button (best action per item)</label>
+                <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-sell-cb"${tab.sellButton === true ? ' checked' : ''}> Show a Bulk sell button</label>
 
                 <label>Add Category <span class="toolasha-ct-addall-label"><input type="checkbox" class="toolasha-ct-addall-cb"${config.getSetting('inventoryTabs_categoryAddAll') ? ' checked' : ''}> All items</span></label>
                 <div class="toolasha-ct-categories"></div>
@@ -4320,6 +4401,12 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
 
         modal.querySelector('.toolasha-ct-transmute-cb').addEventListener('change', (event) => {
             this._config = setTabTransmuteButton(this._config, tabId, event.target.checked);
+            this._save();
+            this._applyLayout();
+        });
+
+        modal.querySelector('.toolasha-ct-sell-cb').addEventListener('change', (event) => {
+            this._config = setTabSellButton(this._config, tabId, event.target.checked);
             this._save();
             this._applyLayout();
         });

@@ -342,6 +342,15 @@ export function transmuteQueueWalk() {
 }
 
 /**
+ * The Bulk Sell Assistant, for a custom inventory tab's "Bulk sell" button. It is in the same (market) bundle as
+ * the tabs panel; it is reached here so the panel does not import the whole assistant.
+ * @returns {Object|null} The assistant, or null when the market bundle is absent
+ */
+export function bulkSellAssistant() {
+    return toolashaRoot()?.Market?.bulkSellAssistant || null;
+}
+
+/**
  * The action-time engine, for its queue-walk ledger (`buildInventoryLookup`,
  * `calculateSingleQueueActionTime`, `deductQueueActionMaterials`). Reached
  * through the global because the engine is an actions-bundle singleton with

@@ -504,6 +504,18 @@ class BulkSellAssistant {
         this._transmuteHintMemo = null;
         this._hasTabs = false;
         this._tabPrefLoaded = false;
+        /** The read of the remembered tab, shared by every picker fill that has to wait for it */
+        this._prefRead = null;
+        /** Bumped by every pick (the picker or a tab's button), so an older read never overwrites a newer pick */
+        this._selectionSeq = 0;
+        /** Bumped by every picker fill, so only the newest one draws */
+        this._populateSeq = 0;
+        /** Gives the inventory tabs as the player holds them, edits not yet written included; see setTabConfigSource */
+        this._tabSource = null;
+        /** Told when the assistant starts or stops running, so a tab header can add or drop its button */
+        this._readyListeners = new Set();
+        /** How many `_start()` calls are still building their queue: a run under way before `state` says so */
+        this._starting = 0;
         this.toggleBtn = null;
         this.panelVisible = false;
         this.rulesOpen = false;
@@ -687,6 +699,163 @@ class BulkSellAssistant {
         return [...collectHeldKeys(this.holdProviders)];
     }
 
+    /**
+     * Let the inventory tabs panel give its tab config as it holds it. Its saves are written a few seconds late,
+     * so a read of storage can miss an item just taken out of a tab and sell it.
+     * @param {Function} source - Returns `{characterId, config}`
+     * @returns {Function} Removes the source
+     */
+    setTabConfigSource(source) {
+        this._tabSource = source;
+        return () => {
+            if (this._tabSource === source) this._tabSource = null;
+        };
+    }
+
+    /**
+     * @param {Function} listener - Called with whether the assistant is running, each time that changes
+     * @returns {Function} Removes the listener
+     */
+    onReadyChange(listener) {
+        this._readyListeners.add(listener);
+        return () => this._readyListeners.delete(listener);
+    }
+
+    _notifyReady() {
+        const ready = this.isReady();
+        for (const listener of this._readyListeners) {
+            try {
+                listener(ready);
+            } catch (error) {
+                console.error('[BulkSellAssistant] A ready listener failed:', error);
+            }
+        }
+    }
+
+    /** @returns {boolean} Whether the feature is on and set up */
+    isReady() {
+        return Boolean(this.isInitialized && this.bookHandler && config.getSetting('market_bulkSellAssistant'));
+    }
+
+    /** @returns {Object|null} The panel's tab config, when it holds the current character's */
+    _liveTabConfig() {
+        const held = this._tabSource?.();
+        if (!held?.config?.tabs || held.characterId !== dataManager.getCurrentCharacterId()) return null;
+        return held.config;
+    }
+
+    /** The tab config: the panel's copy when there is one, else the stored one */
+    async _readTabConfig() {
+        return this._liveTabConfig() ?? (await loadTabConfig(dataManager.getCurrentCharacterId()));
+    }
+
+    /**
+     * What a run on a tab sells from: the tab's items (child tabs included), less those of any tab above it.
+     * @returns {{tab: Object, tabItems: Set<string>, aboveItems: Set<string>}|null} Null when there is no such tab
+     */
+    _tabFilter(tabConfig, tabId) {
+        const found = findTab(tabConfig, tabId);
+        if (!found) return null;
+        return {
+            tab: found.tab,
+            tabItems: collectTabItems(found.tab),
+            aboveItems: collectItemsAboveTab(tabConfig, tabId),
+        };
+    }
+
+    /** Whether an inventory row is a stack a run could offer at all */
+    _isSellableStack(item, clientData) {
+        if (item.itemLocationHrid !== '/item_locations/inventory') return false;
+        if ((item.count || 0) <= 0) return false;
+        if (item.itemHrid === '/items/coin') return false;
+        return Boolean(clientData?.itemDetailMap?.[item.itemHrid]?.isTradable);
+    }
+
+    /**
+     * Whether a run on this tab would have anything to look at. Holds, locks and reservations are left to the
+     * run, which counts and reports them.
+     * @param {Object} tabConfig
+     * @param {string} tabId
+     * @returns {boolean}
+     */
+    hasSellableItem(tabConfig, tabId) {
+        const filter = this._tabFilter(tabConfig, tabId);
+        if (!filter) return false;
+        const clientData = dataManager.getInitClientData();
+        return (dataManager.characterItems || []).some((item) => {
+            if (!this._isSellableStack(item, clientData)) return false;
+            const key = holdKey(item.itemHrid, item.enhancementLevel);
+            return filter.tabItems.has(key) && !filter.aboveItems.has(key);
+        });
+    }
+
+    /** @returns {boolean} Whether a run is under way, or being built */
+    _isRunning() {
+        return this._starting > 0 || (this.state !== 'idle' && this.state !== 'done');
+    }
+
+    /**
+     * A tab header's "Bulk sell" press: open the marketplace and the panel with that tab picked. It starts
+     * nothing; the player presses Start. A run under way keeps its tab.
+     * @param {string} tabId
+     * @returns {{ok: boolean, message: string}} `message` says why, for the button, when not ok
+     */
+    openForTab(tabId) {
+        if (!this.isReady()) return { ok: false, message: 'Bulk Sell is off' };
+        if (this._isRunning()) {
+            this._showPanel();
+            return { ok: false, message: 'Run in progress' };
+        }
+        const tabConfig = this._liveTabConfig();
+        const ready = Boolean(tabConfig && findTab(tabConfig, tabId));
+        // A panel already up must not be left offering another source: the pick moves even when the tab cannot
+        // be read, and the picker then shows it as not found, which Start refuses
+        if (ready || this.panelVisible) {
+            // A finished run's summary and queue belong to the source it ran on
+            this._stop('');
+            this._selectionSeq++;
+            this._tabPrefLoaded = true;
+            this._prefRead = null;
+            this.selectedTabId = tabId;
+        }
+        if (!ready) {
+            if (this.panelVisible) this._populateTabSelect();
+            return { ok: false, message: 'Tab not ready' };
+        }
+        const prefKey = this._tabPrefKey();
+        if (prefKey) storage.set(prefKey, tabId, 'settings');
+        return this._showPanel() ? { ok: true, message: '' } : { ok: false, message: 'Open the marketplace' };
+    }
+
+    /**
+     * Show the panel (never hide it), opening the marketplace when it is not on screen.
+     * @returns {boolean} False when the marketplace is not open and there is no way to open it
+     */
+    _showPanel() {
+        this.panelVisible = true;
+        const tabBar = this._findMarketTabBar();
+        const onScreen = Boolean(tabBar?.getClientRects().length);
+        let reachable = true;
+        if (!onScreen) {
+            // The game's own navigation entry, as the other features open the marketplace: the game's handler
+            // for opening it from code takes an item, and no item is to be opened here
+            const nav = [...document.querySelectorAll('[class*="NavigationBar_nav__"]')].find((entry) =>
+                entry.querySelector('svg[aria-label="navigationBar.marketplace"]')
+            );
+            if (nav) clickThroughReact(nav);
+            else reachable = false;
+        }
+        // With no marketplace in the page yet, the tab-strip watcher draws the panel when it mounts
+        const mounted = this._findMarketTabBar();
+        if (mounted) {
+            this._ensureButton(mounted);
+            if (!this.chip || !document.body.contains(this.chip)) this._buildPanel();
+            else this._populateTabSelect();
+            this._syncButton();
+        }
+        return reachable;
+    }
+
     async initialize() {
         if (this.isInitialized) return;
         if (!config.getSetting('market_bulkSellAssistant')) return;
@@ -751,6 +920,7 @@ class BulkSellAssistant {
             { childList: true, subtree: true }
         );
         ensureUI();
+        this._notifyReady();
     }
 
     /**
@@ -917,6 +1087,7 @@ class BulkSellAssistant {
             'background:rgba(20,26,44,0.95); ' +
             'color:#cfd8ea; font-size:12px; padding:2px 4px; max-width:150px; cursor:pointer; font-family:inherit;';
         tabSel.addEventListener('change', () => {
+            this._selectionSeq++;
             this.selectedTabId = tabSel.value;
             const prefKey = this._tabPrefKey();
             if (prefKey) storage.set(prefKey, tabSel.value, 'settings');
@@ -1191,22 +1362,23 @@ class BulkSellAssistant {
         // and the arriving character's sell run was filtered by a tab that is
         // not theirs.
         const ticket = captureOwner(this);
+        const fill = ++this._populateSeq;
         let tabs = [];
         try {
             if (!this._tabPrefLoaded) {
                 this._tabPrefLoaded = true;
-                const prefKey = this._tabPrefKey();
-                const saved = prefKey ? await storage.get(prefKey, 'settings', null) : null;
-                if (!stillOurs(ticket)) return;
-                if (saved) this.selectedTabId = saved;
+                this._prefRead = this._readTabPref();
             }
-            const tabConfig = await loadTabConfig(dataManager.getCurrentCharacterId());
+            await this._prefRead;
+            if (!stillOurs(ticket)) return;
+            const tabConfig = await this._readTabConfig();
             if (!stillOurs(ticket)) return;
             tabs = tabConfig.tabs || [];
         } catch (error) {
             console.error('[BulkSellAssistant] Failed to load inventory tab config:', error);
         }
-        if (!stillOurs(ticket)) return;
+        // A newer fill is on its way or done; this one read older tabs
+        if (!stillOurs(ticket) || fill !== this._populateSeq) return;
 
         // The Watchlist is a list of items like a tab is, so it belongs in the
         // same picker rather than as a second control beside it. Offered only
@@ -1221,6 +1393,12 @@ class BulkSellAssistant {
             }
         };
         walk(tabs, 0);
+        // A picked source that is gone stays picked, and Start refuses it. Falling back to "All items" made
+        // the next press sell the whole inventory
+        if (this.selectedTabId !== 'all' && !options.some((o) => o.value === this.selectedTabId)) {
+            const label = this.selectedTabId === WATCHLIST_SOURCE ? 'Watchlist (empty)' : '(tab not found)';
+            options.push({ value: this.selectedTabId, label });
+        }
 
         this._hasTabs = options.length > 1;
         const signature = JSON.stringify(options);
@@ -1234,9 +1412,22 @@ class BulkSellAssistant {
                 sel.appendChild(o);
             }
         }
-        sel.value = options.some((o) => o.value === this.selectedTabId) ? this.selectedTabId : 'all';
-        this.selectedTabId = sel.value;
+        sel.value = this.selectedTabId;
         this._render();
+    }
+
+    /** Take up this character's remembered tab, unless something was picked while it was being read */
+    async _readTabPref() {
+        const ticket = captureOwner(this);
+        const picked = this._selectionSeq;
+        const prefKey = this._tabPrefKey();
+        try {
+            const saved = prefKey ? await storage.get(prefKey, 'settings', null) : null;
+            if (stillOurs(ticket) && saved && picked === this._selectionSeq) this.selectedTabId = saved;
+        } catch (error) {
+            // Every later fill waits on this same read: a rejection kept would leave the picker without tabs
+            console.error('[BulkSellAssistant] Reading the remembered tab failed:', error);
+        }
     }
 
     /**
@@ -2415,6 +2606,16 @@ class BulkSellAssistant {
     }
 
     async _start() {
+        this._starting++;
+        try {
+            await this._buildRun();
+        } finally {
+            this._starting--;
+        }
+    }
+
+    /** Build the queue from the picked source and open its first item */
+    async _buildRun() {
         // A run belongs to the character who pressed Start. Two awaits below —
         // the inventory tab config and the loadout store's readiness — can span
         // a `character_switching` teardown, and everything after them reads the
@@ -2430,7 +2631,8 @@ class BulkSellAssistant {
         let aboveItems = null;
         let watchedHrids = null;
         let tabName = '';
-        if (this.selectedTabId === WATCHLIST_SOURCE) {
+        const sourceId = this.selectedTabId;
+        if (sourceId === WATCHLIST_SOURCE) {
             watchedHrids = this._watchlistItems();
             tabName = 'Watchlist';
             if (!watchedHrids.size) {
@@ -2440,12 +2642,12 @@ class BulkSellAssistant {
                 this._render();
                 return;
             }
-        } else if (this.selectedTabId && this.selectedTabId !== 'all') {
+        } else if (sourceId && sourceId !== 'all') {
             try {
-                const tabConfig = await loadTabConfig(dataManager.getCurrentCharacterId());
+                const tabConfig = await this._readTabConfig();
                 if (!stillOurs(ticket)) return;
-                const found = findTab(tabConfig, this.selectedTabId);
-                if (!found) {
+                const filter = this._tabFilter(tabConfig, sourceId);
+                if (!filter) {
                     this.statusNote = 'Selected tab no longer exists';
                     this.statusDetail = '';
                     this.state = 'idle';
@@ -2453,11 +2655,10 @@ class BulkSellAssistant {
                     this._populateTabSelect();
                     return;
                 }
-                tabItems = collectTabItems(found.tab);
                 // Tabs above the selected one act as keep-lists: an item also
                 // assigned to any of them is never sold
-                aboveItems = collectItemsAboveTab(tabConfig, this.selectedTabId);
-                tabName = found.tab.name;
+                ({ tabItems, aboveItems } = filter);
+                tabName = filter.tab.name;
             } catch (error) {
                 console.error('[BulkSellAssistant] Failed to load inventory tab config:', error);
                 this.statusNote = 'Could not load tab config';
@@ -2538,10 +2739,7 @@ class BulkSellAssistant {
         const unlimitedKeys = unlimitedRowInputs();
         let heldUnlimited = 0;
         const items = (dataManager.characterItems || []).filter((item) => {
-            if (item.itemLocationHrid !== '/item_locations/inventory') return false;
-            if ((item.count || 0) <= 0) return false;
-            if (item.itemHrid === '/items/coin') return false;
-            if (!clientData?.itemDetailMap?.[item.itemHrid]?.isTradable) return false;
+            if (!this._isSellableStack(item, clientData)) return false;
             const key = holdKey(item.itemHrid, item.enhancementLevel);
             // Held items are counted, not silently dropped: an item vanishing
             // from the sell queue with no explanation is indistinguishable from
@@ -3523,9 +3721,11 @@ class BulkSellAssistant {
         // per-character) and the sell queue was filtered by a tab the arriving
         // character does not have.
         this._tabPrefLoaded = false;
+        this._prefRead = null;
         this.selectedTabId = 'all';
 
         this.isInitialized = false;
+        this._notifyReady();
     }
 
     disable() {
