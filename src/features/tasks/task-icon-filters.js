@@ -70,6 +70,11 @@ class TaskIconFilters {
                 name: 'Pirate Cove',
                 spriteId: 'pirate_cove',
             },
+            '/actions/combat/constellation_temple': {
+                id: 'constellation_temple',
+                name: 'Constellation Temple',
+                spriteId: 'constellation_temple',
+            },
         };
     }
 

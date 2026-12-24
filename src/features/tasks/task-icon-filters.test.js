@@ -108,6 +108,7 @@ describe('folding the old keys into one', () => {
                 sinister_circus: false,
                 enchanted_fortress: false,
                 pirate_cove: false,
+                constellation_temple: false,
             },
         });
     });
