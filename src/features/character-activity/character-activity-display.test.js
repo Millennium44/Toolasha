@@ -7,7 +7,7 @@
  * there is no answer.
  */
 
-import { describe, test, expect } from 'vitest';
+import { describe, test, expect, afterEach } from 'vitest';
 import {
     computeSlotDisplayState,
     resolveDisplayProjection,
@@ -17,6 +17,7 @@ import {
     formatStaleness,
 } from './character-activity-display.js';
 import { MAX_RECORD_AGE_MS } from './character-activity-storage.js';
+import { learnServerClock, resetServerClock } from '../../core/server-clock.js';
 
 const NOW = Date.UTC(2026, 7, 27, 12, 0, 0);
 const HOUR = 60 * 60 * 1000;
@@ -403,5 +404,51 @@ describe('segment helpers', () => {
 
     test('a paused segment is marked as such', () => {
         expect(formatActivityLine({ actionName: 'Cow' }, true, 2)).toBe('Cow ⏸ +2 queued');
+    });
+});
+
+describe('a device clock that is wrong', () => {
+    afterEach(() => resetServerClock());
+
+    // `observedAt` is this device's clock, `lastOfflineTime` the server's. NOW is this device's reading.
+    const SLOW_BY = 3 * 60 * 1000;
+
+    test('the character just left is not read as outdated on a slow clock', () => {
+        learnServerClock(NOW + SLOW_BY, NOW);
+        const character = { id: '1', isOnline: false, lastOfflineTime: NOW + SLOW_BY - 1000 };
+
+        const state = computeSlotDisplayState(record(), character, PREFS, NOW);
+
+        expect(state.firstLineText).toBe('Cow');
+    });
+
+    test('a record from a device with a right clock is not outdated on a fast one', () => {
+        // This device is ahead; the record was stamped by one that is not
+        learnServerClock(NOW - SLOW_BY, NOW);
+        const serverNowMs = NOW - SLOW_BY;
+        const character = { id: '1', isOnline: false, lastOfflineTime: serverNowMs - 1000 };
+
+        const state = computeSlotDisplayState(record({ observedAt: serverNowMs }), character, PREFS, NOW);
+
+        expect(state.firstLineText).toBe('Cow');
+    });
+
+    test('the offline limit and the pass expiry are placed on this device clock', () => {
+        learnServerClock(NOW + SLOW_BY, NOW);
+        const offline = { hourCap: 8, mooPassExpireTime: NOW + SLOW_BY + 100 * HOUR };
+        const stored = record({ endsInMs: null, terminalCause: 'infinite', offline });
+
+        const resolved = resolveDisplayProjection(stored, NOW + SLOW_BY);
+
+        expect(resolved.terminalCause).toBe('offline');
+        expect(resolved.terminalAt).toBe(NOW + 8 * HOUR);
+    });
+
+    test('a pass that ended before the character went offline stays ignored', () => {
+        learnServerClock(NOW + SLOW_BY, NOW);
+        const offline = { hourCap: 8, mooPassExpireTime: NOW + SLOW_BY - 1000 };
+        const stored = record({ endsInMs: null, terminalCause: 'infinite', offline });
+
+        expect(resolveDisplayProjection(stored, NOW + SLOW_BY).terminalCause).toBe('offline');
     });
 });

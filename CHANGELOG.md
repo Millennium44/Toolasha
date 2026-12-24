@@ -29,6 +29,10 @@ The goals for equipping any belt or Explorer's piece, and for gathering one of t
 ### Task Crystals count in net worth
 
 Task Crystals and unenhanced task badges you hold were counted as worth nothing. They now count at the value of the Task Tokens they cost, so net worth can step up once.
+### Enhancing rare find and offline status read right
+
+- The "Rare Find" line in the enhancing panel and simulator settings now counts your guild's Rarity shrine, the Seal of Rare Find and MooPass.
+- Character select no longer calls a character you just left "outdated" when your device's clock runs slow.
 
 ### Bigger buttons on phones
 
