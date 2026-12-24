@@ -2203,7 +2203,7 @@ function registerFeatures() {
             liveStop: true,
         },
         {
-            // Test server only: the module returns at once anywhere else
+            // The module returns at once without talisman data
             key: 'talismanWindowValues',
             name: 'Talisman Window Values',
             category: 'UI',
@@ -2212,7 +2212,7 @@ function registerFeatures() {
             liveStop: true,
         },
         {
-            // Test server only: the module returns at once anywhere else
+            // The module returns at once without talisman data
             key: 'talismanRerollAdvisor',
             name: 'Talisman Reroll Advisor',
             category: 'UI',

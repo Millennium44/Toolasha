@@ -20715,7 +20715,7 @@ describe('the Talisman lines section follows its setting and the server', () => 
     });
     const drawn = () => ui.panel.querySelector('.mwi-csim-talisman-rank-test');
 
-    test('the empty rank box exists on the test server only', () => {
+    test('the empty rank box exists with talisman data', () => {
         mocks.testServer = true;
         ui.buildPanel();
         expect(ui.panel.querySelector('#mwi-csim-talisman-rank-box')).not.toBeNull();

@@ -519,7 +519,7 @@ describe('trial simulator controls and ownership', () => {
         }
         expect(feature.skillingParticipantCount).toBe(4);
     });
-    test('switching to the game curve keeps the measured success instead of resetting to 80%', () => {
+    test('switching to the game curve keeps the measured success instead of resetting to the base', () => {
         feature.kind = 'skilling';
         feature.skillingMembers = [
             {

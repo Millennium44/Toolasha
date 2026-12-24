@@ -23,7 +23,7 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 
-// Talismans exist on the test server only
+// The test server reads as having talismans even without the table
 const server = vi.hoisted(() => ({ test: true }));
 vi.mock('../../utils/game-server.js', () => ({ isTestServer: () => server.test }));
 

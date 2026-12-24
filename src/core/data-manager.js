@@ -1822,7 +1822,6 @@ class DataManager {
 
         // talismans_updated: a delta, like abilities_updated. The game merges `endCharacterTalismans`
         // into its map by id and then removes `deletedTalismanIds` (updateCharacterTalismans).
-        // A character with no talismans may never be sent this.
         this.webSocketHook.on('talismans_updated', (data, context) => {
             if (!this._isFromActiveSocket(context)) return;
             // Never applied to a departing character: one that lands mid-switch is held for the

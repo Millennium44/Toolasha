@@ -296,7 +296,7 @@ class EquipmentLevelDisplay {
             ['/items/stone_key_fragment', 'Z9'],
             ['/items/dark_key_fragment', 'Z10'],
             ['/items/burning_key_fragment', 'Z11'],
-            // Dragon Planet (Test server): action category sortIndex 12
+            // Dragon Planet: action category sortIndex 12
             ['/items/dragon_key_fragment', 'Z12'],
 
             // Entry keys (dungeon identifiers)

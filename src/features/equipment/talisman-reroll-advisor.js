@@ -1,8 +1,7 @@
 /**
  * Talisman reroll advisor
  *
- * Runs wherever the game data has talismans (`talismansActive()`: the test server, or live data that carries the
- * talisman table). In the game's talisman window the player picks a target — up to ten wanted lines, each a
+ * Runs wherever the game data has talismans (`talismansActive()`). In the game's talisman window the player picks a target — up to ten wanted lines, each a
  * modifier type and a minimum grade, and how many of them are needed (all, or any K) — and the advisor shows the
  * next move (which orb, whether to lock a line with a Binding Orb, or whether to keep or use a pending roll) and how many of each orb the best strategy spends on
  * average from here. The strategy itself comes from utils/talisman-reroll-solver.js, which states its method and

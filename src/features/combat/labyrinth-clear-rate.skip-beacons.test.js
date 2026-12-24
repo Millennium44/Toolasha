@@ -134,7 +134,7 @@ vi.mock('../../api/marketplace.js', () => ({
 }));
 // snapshots/resolveEquipment back the persisted-combat-cache gear fingerprint below;
 // the rest of this file never touches loadout-snapshot, so {} was enough before it
-// Talismans exist on the test server only; a test flips this to prove the live-server answer
+// The test server reads as having talismans even without the table; a test flips this
 const server = vi.hoisted(() => ({ test: true }));
 vi.mock('../../utils/game-server.js', async (importOriginal) => ({
     ...(await importOriginal()),
