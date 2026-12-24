@@ -6,33 +6,37 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Right prices for items new to the market
+
+Items from the new patch such as Ancient Lumber, Ethereal Fabric and Dragon Scale Coffee were counted well above what they sell for, which made crafting them look far more profitable than it is. Prices now follow what players really pay.
+
+### Try a talisman belt before you own one
+
+With no belt on, the combat and skilling talisman tools and the Combat Sim's Upgrade tab now let you pick a belt to try, starting with one you hold or the cheapest you can use. Results compare it with wearing no belt and include what the belt costs.
+
 ### Lab Sim skilling rooms count your house and experience gear
 
 The Lab Sim left your house rooms out of skilling rooms, so clear chances read too low, and left the experience on your necklace, charms and tools out of XP per attempt. Both now match the odds on the labyrinth panel.
-
-### Task Crystals count in net worth
-
-Task Crystals and unenhanced task badges you hold were counted as worth nothing. They now count at the value of the Task Tokens they cost, so net worth can step up once.
 
 ### Queue alchemy starts with the most profitable items
 
 The Queue alchemy button on a custom inventory tab now goes through the tab by profit per hour, best first, with unpriced items last. Pick "Tab order" on its panel, or in Settings, to keep the order of the tab.
 
-### Right prices for items new to the market
+### Task Crystals count in net worth
 
-Items from the new patch such as Ancient Lumber, Ethereal Fabric and Dragon Scale Coffee were counted well above what they sell for, which made crafting them look far more profitable than it is. Prices now follow what players really pay.
+Task Crystals and unenhanced task badges you hold were counted as worth nothing. They now count at the value of the Task Tokens they cost, so net worth can step up once.
 
 ### Collection counts for the new Milking and Woodcutting tiers
 
 Eternal Holy Cow and Ancient Arcane Tree showed the previous tier's collection count. They now show Eternal Milk and Ancient Log.
 
-### The damage graph survives quick refreshes
-
-Refreshing twice in a row during a fight started the damage graph over. It now carries on, and it no longer saves every 10 seconds while nothing changes.
-
 ### Achievement finisher helps with the new patch goals
 
 The goals for equipping any belt or Explorer's piece, and for gathering one of the new top-tier resources, now show the cheapest way to do them with a Go button.
+
+### The damage graph survives quick refreshes
+
+Refreshing twice in a row during a fight started the damage graph over. It now carries on, and it no longer saves every 10 seconds while nothing changes.
 
 ### Enhancing rare find and offline status read right
 
