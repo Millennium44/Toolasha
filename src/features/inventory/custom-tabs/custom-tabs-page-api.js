@@ -13,6 +13,8 @@
  *   and only an empty tab can be removed.
  * - A loadout binding keeps its items: in the tab that holds the binding, an item the binding lists (at any level)
  *   cannot be added, removed or moved out. Reordering inside the tab is allowed.
+ * - Only so many item removals are remembered for sync (`removalRoom` in `read`); a call that would push an older
+ *   one out, or leave no room to undo itself, is refused, since a forgotten removal comes back from another device.
  * - An answer's `undo` is more operations for `apply`, planned against the new fingerprint, so it is refused once the
  *   layout has changed again. The stored layout is never put back wholesale: its old stamps would lose every sync.
  *
@@ -27,6 +29,7 @@ import { stableStringify } from '../../../utils/stable-stringify.js';
 import { otherBeltHrid } from '../../../utils/talisman-belt-aliases.js';
 import {
     LINEBREAK_HRID,
+    MAX_ITEM_TOMBSTONES,
     addItem,
     addTab,
     claimedBeforeTab,
@@ -100,7 +103,7 @@ function arrangement(tabs) {
     return tabs.map((tab) => ({
         id: tab.id,
         name: tab.name ?? null,
-        color: tab.color ?? null,
+        color: tab.color || null,
         transmuteButton: tab.transmuteButton === true,
         items: tab.items,
         bindings: tab.loadoutBindings ?? {},
@@ -133,7 +136,7 @@ function view(tab) {
     return {
         id: tab.id,
         name: tab.name,
-        color: tab.color ?? null,
+        color: tab.color || null,
         transmuteButton: tab.transmuteButton === true,
         open: tab.open === true,
         entries: tab.items.map((stored) => {
@@ -222,7 +225,8 @@ function placement(held, topTabPriority) {
  *
  * An entry's level 0 means the item without a level: it takes every level no tab names exactly.
  * @param {string} characterId - Whose layout
- * @returns {Object} `{ok, ready, characterId, fingerprint, tabs, unassigned, duplicates, topTabPriority}`
+ * @returns {Object} `{ok, ready, characterId, fingerprint, tabs, unassigned, duplicates, topTabPriority,
+ *   removalRoom}`
  */
 function read(characterId) {
     const { held, why } = open(characterId);
@@ -234,6 +238,7 @@ function read(characterId) {
         characterId,
         fingerprint: fingerprintOf(held),
         topTabPriority,
+        removalRoom: Math.max(0, MAX_ITEM_TOMBSTONES - removals(held).length),
         tabs: held.tabs.map(view),
         ...placement(held, topTabPriority),
     });
@@ -247,7 +252,8 @@ function itemOf(op) {
     const { itemHrid, level = 0 } = op;
     const known =
         typeof itemHrid === 'string' &&
-        Boolean(dataManager.getItemDetails?.(itemHrid)) &&
+        // A tab may still hold a renamed belt under the name the game no longer knows
+        namesOf(itemHrid).some((name) => dataManager.getItemDetails?.(name)) &&
         Number.isInteger(level) &&
         level >= 0 &&
         level <= maxEnhancementLevel();
@@ -259,7 +265,8 @@ function nameOf(name) {
     return text && text.length <= MAX_NAME ? text : refuse('no such name');
 }
 
-const colorOf = (color) => (color === null || COLOR.test(color) ? color : refuse('no such color'));
+const isColor = (color) => typeof color === 'string' && COLOR.test(color);
+const colorOf = (color) => (color === null || isColor(color) ? color : refuse('no such color'));
 
 function indexOf(index, max) {
     return Number.isInteger(index) && index >= 0 && index <= max ? index : refuse('no such position');
@@ -330,9 +337,9 @@ const OPERATIONS = {
     setColor(scratch, op, find) {
         const { tab } = find(op.tabId);
         const color = colorOf(op.color);
-        const was = tab.color ?? null;
+        const was = tab.color || null;
         if (color === was) return { next: scratch, inverse: [] };
-        if (was !== null && !COLOR.test(was)) refuse('its present color could not be put back');
+        if (was !== null && !isColor(was)) refuse('its present color could not be put back');
         return {
             next: setTabColor(scratch, tab.id, color),
             inverse: [{ op: 'setColor', tabId: tab.id, color: was }],
@@ -399,7 +406,7 @@ const OPERATIONS = {
         if (tab.items.length || tab.children.length || Object.keys(tab.loadoutBindings ?? {}).length) {
             refuse('the tab is not empty');
         }
-        if (nameOf(tab.name) !== tab.name || (tab.color != null && !COLOR.test(tab.color))) {
+        if (nameOf(tab.name) !== tab.name || (tab.color && !isColor(tab.color))) {
             refuse('the tab could not be put back as it is');
         }
         const siblings = parent ? parent.children : scratch.tabs;
@@ -410,13 +417,28 @@ const OPERATIONS = {
             parentId: parent?.id ?? null,
             index: siblings.indexOf(tab),
             name: tab.name,
-            color: tab.color ?? null,
+            color: tab.color || null,
             transmuteButton: tab.transmuteButton === true,
             open: tab.open === true,
         };
         return { next: removeTab(scratch, tab.id), inverse: [again] };
     },
 };
+
+/** The item removals a layout remembers, as `[tabId, stored name]` */
+function removals(held) {
+    return Object.entries(held.removedItems ?? {}).flatMap(([tabId, bucket]) =>
+        Object.keys(bucket).map((stored) => [tabId, stored])
+    );
+}
+
+/** Whether going from `held` to `next` pushed a remembered removal out without its item being back */
+function forgets(held, next) {
+    return removals(held).some(
+        ([tabId, stored]) =>
+            next.removedItems?.[tabId]?.[stored] === undefined && !findTab(next, tabId)?.tab.items.includes(stored)
+    );
+}
 
 /** How many edits an operation amounts to */
 const weight = (op) => 1 + (Array.isArray(op?.items) ? op.items.length : 0);
@@ -474,6 +496,11 @@ function apply(characterId, fingerprint, operations) {
         }
     });
     if (problems.length) return answer('refused', { problems });
+    // The undo of an add is a removal too
+    const toUndo = undo.filter((op) => op.op === 'removeItem').length;
+    if (forgets(held, scratch) || removals(scratch).length + toUndo > MAX_ITEM_TOMBSTONES) {
+        return answer('too many recent removals', { removalRoom: MAX_ITEM_TOMBSTONES - removals(held).length });
+    }
 
     if (changed) {
         panel.commitOutsideEdit(scratch)?.catch((error) => {

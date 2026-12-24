@@ -68,8 +68,7 @@ vi.mock('../../../core/data-manager.js', () => ({
         getIsCharacterSwitching: () => game.switching,
         getInitClientData: () => ({}),
         getInventory: () => game.inventory,
-        getItemDetails: (hrid) =>
-            /^\/items\/(cheese|plum|book|sword|talisman_belt|small_talisman_belt)$/.test(hrid) ? {} : null,
+        getItemDetails: (hrid) => (/^\/items\/(cheese|plum|book|sword|talisman_belt)$/.test(hrid) ? {} : null),
         on: () => {},
         off: () => {},
     },
@@ -258,6 +257,15 @@ describe('read', () => {
         await start({ version: 1, tabs: [tab('a', { items: ['/items/small_talisman_belt'] })] });
         game.inventory = [inv('/items/talisman_belt')];
         expect(read().unassigned).toEqual([]);
+    });
+
+    test('a belt held under its old name can be moved, removed and put back', async () => {
+        await start({ version: 1, tabs: [tab('a', { items: ['/items/small_talisman_belt'] }), tab('b')] });
+        const answer = apply([{ op: 'removeItem', tabId: 'a', itemHrid: '/items/talisman_belt' }]);
+        expect(answer.ok).toBe(true);
+        await flush();
+        expect(api.apply(ME, answer.undo.fingerprint, answer.undo.operations).ok).toBe(true);
+        expect(byId(read(), 'a').entries).toEqual([{ itemHrid: '/items/small_talisman_belt', level: 0 }]);
     });
 
     test('no tabs is ready and empty', async () => {
@@ -477,6 +485,45 @@ describe('apply', () => {
     });
 });
 
+describe('the rest', () => {
+    test('a first tab is added to a layout with none', async () => {
+        await start(null);
+        const answer = apply([{ op: 'addTab', ref: 'a', name: 'First', items: [{ itemHrid: CHEESE }] }]);
+        expect(answer.ok).toBe(true);
+        await flush();
+        expect(stored().tabs.map((t) => [t.id, t.items])).toEqual([[answer.refs.a, [CHEESE]]]);
+    });
+
+    test('an empty string is no color, and a color must be a string', async () => {
+        await start({ version: 1, tabs: [tab('a', { color: '' })] });
+        expect(apply([{ op: 'setColor', tabId: 'a', color: ['#aabbcc'] }]).problems[0].why).toBe('no such color');
+        expect(apply([{ op: 'setColor', tabId: 'a', color: '#aabbcc' }]).ok).toBe(true);
+    });
+
+    test('a call that would push an older removal out of memory is refused', async () => {
+        const now = Date.now();
+        const bucket = Object.fromEntries(Array.from({ length: 499 }, (_, i) => [`/items/gone_${i}`, now - 1000]));
+        await start({ ...layout(), removedItems: { food: bucket } });
+        expect(read().removalRoom).toBe(1);
+        const two = [
+            { op: 'removeItem', tabId: 'food', itemHrid: CHEESE },
+            { op: 'removeItem', tabId: 'food', itemHrid: PLUM },
+        ];
+        expect(apply(two)).toMatchObject({ ok: false, why: 'too many recent removals', removalRoom: 1 });
+        const one = apply(two.slice(0, 1));
+        expect(one.ok).toBe(true);
+        // At the limit a move can still be taken back, but an add that could not be undone is refused
+        await flush();
+        expect(api.apply(ME, one.undo.fingerprint, one.undo.operations).ok).toBe(true);
+        expect(
+            apply([
+                { op: 'addItem', tabId: 'empty', itemHrid: CHEESE },
+                { op: 'addItem', tabId: 'empty', itemHrid: PLUM },
+            ])
+        ).toMatchObject({ ok: false, why: 'too many recent removals' });
+    });
+});
+
 describe('loadout bindings', () => {
     test('a bound item cannot be taken out, moved or added back in its tab, at any level', async () => {
         await start();
@@ -500,6 +547,19 @@ describe('loadout bindings', () => {
         expect(byId(read(), 'gear').entries.map((e) => e.itemHrid)).toEqual([SWORD]);
         expect(byId(read(), 'gear').bindings[0].items).toEqual([{ itemHrid: BOOK, level: 2 }]);
     });
+
+    test('nor does a better copy bring it back', async () => {
+        await start({
+            version: 1,
+            tabs: [tab('gear', { items: [SWORD], loadoutBindings: { Boss: [`${SWORD}+5`] } })],
+        });
+        const ui = customTabsPanel();
+        ui._config = removeItem(ui._config, 'gear', SWORD);
+        loadouts.snapshots = { s1: { name: 'Boss', equipment: [{ itemHrid: SWORD, enhancementLevel: 5 }] } };
+        ui._checkBindingEnhancements({ endCharacterItems: [inv(SWORD, 7)] });
+        expect(byId(read(), 'gear').entries).toEqual([]);
+        expect(byId(read(), 'gear').bindings[0].items).toEqual([{ itemHrid: SWORD, level: 7 }]);
+    });
 });
 
 describe('sync', () => {
@@ -514,6 +574,30 @@ describe('sync', () => {
         expect(apply([], fingerprint)).toMatchObject({ ok: false, why: 'a sync is being taken in' });
         await vi.waitFor(() => expect(read().tabs).toHaveLength(4));
         expect(apply([], fingerprint)).toMatchObject({ ok: false, why: 'the layout has changed' });
+    });
+
+    /** A pull folds the other device's copy, made before the edit, into what is stored */
+    const pullStale = async (copy) => {
+        const { mergeForKey } = await import('../../../utils/sync-merge-registry.js');
+        const merge = mergeForKey('settings', KEY);
+        storageMock.kept.set(KEY, merge.merge(stored(), structuredClone(copy)));
+        announceSyncPullApplied({ settings: [KEY] });
+        await vi.waitFor(() => expect(apply([]).ok).toBe(true));
+    };
+    const ids = () => read().tabs.map((t) => t.id);
+
+    test('a removed tab stays gone, and after an undo only the new one is there', async () => {
+        await start();
+        const old = structuredClone(stored());
+        const removed = apply([{ op: 'removeTab', tabId: 'empty' }]);
+        await flush();
+        await pullStale(old);
+        expect(ids()).toEqual(['food', 'gear']);
+
+        const back = api.apply(ME, read().fingerprint, removed.undo.operations);
+        await flush();
+        await pullStale(old);
+        expect(ids()).toEqual(['food', 'gear', back.refs.empty]);
     });
 
     test('a pull written but not taken in yet is kept under the edit', async () => {
