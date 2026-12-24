@@ -146,7 +146,9 @@ export function createEquipmentItemPicker({ slot, label, items, value, query, on
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             event.preventDefault();
             list.focus({ preventScroll: true });
-            choose(event.key === 'ArrowDown' ? 0 : rows.length - 1);
+            // Stepping into the list keeps the choice already made: row 0 is "Select Item", which would clear it
+            const kept = selected ? rows.findIndex((row) => row.dataset.itemHrid === selected) : -1;
+            choose(kept >= 0 ? kept : event.key === 'ArrowDown' ? 0 : rows.length - 1);
         }
     });
     list.addEventListener('keydown', (event) => {

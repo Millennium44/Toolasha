@@ -100,6 +100,14 @@ describe('Equipment Watch searchable item list', () => {
         expect(list.querySelector('[aria-selected="true"]').dataset.itemHrid).toBe('/items/holy_sword');
     });
 
+    test('stepping from the search box into the list keeps the item already chosen', () => {
+        const { search, list, onChange } = make({ value: '/items/holy_sword' });
+        for (const value of ['ArrowDown', 'ArrowUp']) key(search, value);
+        expect(onChange).not.toHaveBeenCalled();
+        expect(list.querySelector('[aria-selected="true"]').dataset.itemHrid).toBe('/items/holy_sword');
+        expect(document.activeElement).toBe(list);
+    });
+
     test('arrow, boundary, page, and activation keys choose the explicit HRID and clearing still works', () => {
         const { list, onChange } = make({ value: '/items/holy_sword' });
         key(list, 'ArrowDown');
