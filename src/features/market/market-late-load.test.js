@@ -241,8 +241,11 @@ afterEach(async () => {
 });
 
 describe('the Trade Ledger opened while it is read', () => {
-    test('says it is reading, then draws the fills once without being reopened', async () => {
-        const release = hold(LEDGER_READ);
+    test.each([
+        ['before any fill is read', LEDGER_FIRST_READ],
+        ['with the fills read and the baselines not', LEDGER_READ],
+    ])('%s, says it is reading, then draws the fills once without being reopened', async (_name, key) => {
+        const release = hold(key);
         await start();
         openLedger();
         await settle();
