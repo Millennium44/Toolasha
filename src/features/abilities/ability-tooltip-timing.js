@@ -17,6 +17,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import tooltipObserver from '../../core/tooltip-observer.js';
 import dom from '../../utils/dom.js';
+import { fiberFor } from '../../utils/react-click.js';
 import {
     getCurrentAbilityTimingStats,
     calculateEffectiveAbilityTiming,
@@ -72,7 +73,8 @@ class AbilityTooltipTiming {
         if (!abilityTooltip) return;
 
         const name = abilityTooltip.querySelector('[class*="Ability_name"]')?.textContent?.trim();
-        const abilityHrid = this.hridFromName(name);
+        // A translated name matches nothing; the game's Ability component carries the hrid as a prop
+        const abilityHrid = this.hridFromName(name) || this.hridFromFiber(abilityTooltip);
         if (!abilityHrid) return;
 
         const details = dataManager.getInitClientData()?.abilityDetailMap?.[abilityHrid];
@@ -84,8 +86,21 @@ class AbilityTooltipTiming {
         const timing = calculateEffectiveAbilityTiming(details.cooldownDuration, details.castDuration, stats);
         if (!timing) return;
 
-        this.injectInline(abilityTooltip, 'Cooldown:', timing.baseCooldown, timing.effectiveCooldown);
-        this.injectInline(abilityTooltip, 'Cast Time:', timing.baseCastTime, timing.effectiveCastTime);
+        this.injectInline(abilityTooltip, 'Cooldown:', 1, timing.baseCooldown, timing.effectiveCooldown);
+        this.injectInline(abilityTooltip, 'Cast Time:', 2, timing.baseCastTime, timing.effectiveCastTime);
+    }
+
+    /**
+     * Ability HRID from the React props above the tooltip.
+     * @param {Element} element - The `Ability_abilityTooltip` container
+     * @returns {string|null}
+     */
+    hridFromFiber(element) {
+        for (let fiber = fiberFor(element); fiber; fiber = fiber.return) {
+            const hrid = fiber.memoizedProps?.abilityHrid;
+            if (typeof hrid === 'string' && hrid.startsWith('/abilities/')) return hrid;
+        }
+        return null;
     }
 
     /**
@@ -93,22 +108,26 @@ class AbilityTooltipTiming {
      * base one.
      *
      * The native tooltip renders each line as a plain, class-less div, so the
-     * target is found by its own leaf text rather than by a selector. Once
-     * annotated a line has an element child and stops matching, so a second call
-     * for the same tooltip adds nothing — no separate bookkeeping needed.
+     * target is found by its own leaf text; on a translated client by its place,
+     * the game always drawing description, cooldown, cast time, MP cost in that
+     * order. Once annotated a line has an element child and stops matching, so a
+     * second call for the same tooltip adds nothing — no separate bookkeeping needed.
      *
      * @param {Element} abilityTooltip - The `Ability_abilityTooltip` container
      * @param {string} linePrefix - Text the native line starts with, e.g. 'Cooldown:'
+     * @param {number} position - The line's index among the detail lines
      * @param {number} base - Base value in seconds
      * @param {number} effective - Effective value in seconds
      */
-    injectInline(abilityTooltip, linePrefix, base, effective) {
+    injectInline(abilityTooltip, linePrefix, position, base, effective) {
         const rounded = Math.round(effective * 100) / 100;
         if (rounded === Math.round(base * 100) / 100) return;
 
-        const lineElement = Array.from(abilityTooltip.querySelectorAll('div')).find(
-            (el) => el.children.length === 0 && el.textContent.trim().startsWith(linePrefix)
-        );
+        const placed = abilityTooltip.querySelector('[class*="Ability_abilityDetail"] > div')?.children[position];
+        const lineElement =
+            Array.from(abilityTooltip.querySelectorAll('div')).find(
+                (el) => el.children.length === 0 && el.textContent.trim().startsWith(linePrefix)
+            ) || (placed?.children.length === 0 ? placed : null);
         if (!lineElement) return;
 
         lineElement.appendChild(

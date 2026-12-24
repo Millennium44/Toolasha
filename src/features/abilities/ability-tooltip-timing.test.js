@@ -193,3 +193,28 @@ describe('ability tooltip timing', () => {
         expect(mocks.subscribers.has('AbilityTooltipTiming')).toBe(false);
     });
 });
+
+describe('a translated client', () => {
+    test('the ability comes from the React props and the lines from their place', () => {
+        // Ability_abilityDetail holds one div: description, cooldown, cast time, MP cost
+        document.body.innerHTML =
+            '<div id="root"></div><div class="Ability_abilityTooltip__x"><div class="Ability_name__y">狂暴</div>' +
+            '<div class="Ability_abilityDetail__z"><div><div>说明</div><div>冷却时间: 20秒</div>' +
+            '<div>施法时间: 2秒</div><div>消耗: 30</div></div></div></div>';
+        const tooltip = document.querySelector('[class*="Ability_abilityTooltip"]');
+        const ability = { memoizedProps: { abilityHrid: '/abilities/berserk' }, return: null };
+        ability.child = { stateNode: tooltip, memoizedProps: {}, return: ability };
+        document.getElementById('root')._reactRootContainer = { current: ability };
+        abilityTooltipTiming.initialize();
+
+        openTooltip(document.body);
+
+        const lines = Array.from(tooltip.querySelectorAll('[class*="Ability_abilityDetail"] > div > div'));
+        expect(lines.map((line) => line.textContent)).toEqual([
+            '说明',
+            '冷却时间: 20秒 (16s)',
+            '施法时间: 2秒 (1.6s)',
+            '消耗: 30',
+        ]);
+    });
+});

@@ -100,3 +100,23 @@ describe('right-click on an ability icon', () => {
         expect(state.opened).toEqual([]);
     });
 });
+
+describe('the action menu on a translated client', () => {
+    test('the ability is read from the React props above the menu', () => {
+        state.items = { '/items/insanity': { abilityBookDetail: {} } };
+        document.body.innerHTML =
+            '<div id="root"></div><div id="popup"><div class="Ability_actionMenu__a"><div class="Ability_itemInfo__b">' +
+            '<div class="Ability_count__c">Lv.5</div><div class="Ability_name__d">疯狂</div></div>' +
+            '<button>链接到聊天</button></div></div>';
+        const menu = document.querySelector('[class*="Ability_actionMenu"]');
+        const ability = { memoizedProps: { abilityHrid: '/abilities/insanity' }, return: null };
+        ability.child = { stateNode: menu, memoizedProps: {}, return: ability };
+        document.getElementById('root')._reactRootContainer = { current: ability };
+
+        feature.cleanup();
+        feature.initialize();
+        document.querySelector('.mwi-ability-dictionary-btn').click();
+
+        expect(state.opened).toEqual(['/items/insanity']);
+    });
+});

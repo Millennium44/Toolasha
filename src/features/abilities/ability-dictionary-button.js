@@ -4,16 +4,18 @@
  * shown when clicking an ability in the Abilities panel), opening the
  * dictionary entry for that ability's book item.
  *
- * The popup's class name is unknown and varies with game builds, so menus are
- * found purely by content: a container holding a "Link to Chat" button plus a
- * "Lv.N <Ability Name>" heading whose name resolves to a real ability. Item
- * action menus are left alone — they already have this button.
+ * The menu is found by its `Ability_actionMenu` class, and otherwise by content:
+ * a container holding a "Link to Chat" button plus a "Lv.N <Ability Name>"
+ * heading. The ability is read from that heading, or from the React props when
+ * the game is not in English. Item action menus are left alone — they already
+ * have this button.
  */
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import { openItemDictionary } from '../../utils/item-navigation.js';
+import { fiberFor } from '../../utils/react-click.js';
 
 const BTN_CLASS = 'mwi-ability-dictionary-btn';
 
@@ -104,6 +106,14 @@ class AbilityDictionaryButton {
      */
     _scan(root) {
         if (!root || root.nodeType !== Node.ELEMENT_NODE) return;
+        // Its one button is Link to Chat, in whatever language
+        const menus = Array.from(root.querySelectorAll('[class*="Ability_actionMenu"]'));
+        if (root.matches('[class*="Ability_actionMenu"]')) menus.push(root);
+        for (const menu of menus) {
+            const link = menu.querySelector(`button:not(.${BTN_CLASS})`);
+            if (link) this._injectButton(menu, link);
+        }
+
         const buttons = [];
         if (root.tagName === 'BUTTON') buttons.push(root);
         if (root.childElementCount > 0) buttons.push(...root.querySelectorAll('button'));
@@ -148,8 +158,15 @@ class AbilityDictionaryButton {
         if (menu.querySelector('[class*="Item_name"]')) return null;
 
         const match = (menu.textContent || '').match(/Lv\.\s*\d+\s*([^\n]+?)\s*(?:Link to Chat|$)/);
-        if (!match) return null;
-        return this._getAbilityNameMap().get(match[1].trim().toLowerCase()) || null;
+        const named = match && this._getAbilityNameMap().get(match[1].trim().toLowerCase());
+        if (named) return named;
+
+        if (!menu.matches('[class*="Ability_actionMenu"]')) return null;
+        for (let fiber = fiberFor(menu); fiber; fiber = fiber.return) {
+            const hrid = fiber.memoizedProps?.abilityHrid;
+            if (typeof hrid === 'string' && hrid.startsWith('/abilities/')) return hrid;
+        }
+        return null;
     }
 
     /**
