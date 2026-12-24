@@ -335,7 +335,7 @@ class IronCowMode {
                 if (!put?.written) return false;
             }
             let saved = false;
-            let unrestored = null;
+            const found = { unrestored: null };
             // The settings stay editable until the mode is on, so one changed while the snapshot was being
             // written is taken in by another
             for (let attempt = 0; attempt < 5 && !saved; attempt += 1) {
@@ -344,9 +344,9 @@ class IronCowMode {
                     key,
                     (raw) => {
                         // Decided from the snapshot found there, not from the one the first pass wrote
-                        unrestored ??= this._unrestoredOriginals(current, raw);
+                        found.unrestored ??= this._unrestoredOriginals(current, raw);
                         const snapshot = { ...current };
-                        for (const [id, original] of Object.entries(unrestored)) {
+                        for (const [id, original] of Object.entries(found.unrestored)) {
                             if (current[id]?.value === getIronCowDisabledValue(id)) snapshot[id] = original;
                         }
                         return snapshot;
