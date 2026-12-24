@@ -1093,7 +1093,8 @@ class EstimatedListingAge {
                 if (!this._ownsMemory(owner)) return;
                 // Adoption deletes the legacy copy; with the pool still unread, its anchor half is kept from here
                 if (this._anchorsUnread) {
-                    await this.addAnchors(stored.filter((entry) => entry && !entry.itemHrid));
+                    const adopted = Array.isArray(stored) ? stored : [];
+                    await this.addAnchors(adopted.filter((entry) => entry && !entry.itemHrid));
                     if (!this._ownsMemory(owner)) return;
                 }
             }
@@ -1264,7 +1265,9 @@ class EstimatedListingAge {
     async _persistAnchors(immediate = false) {
         try {
             await storage.setJSON(this.anchorsKey, this.anchors, LISTINGS_STORE, immediate, {
-                fold: (stored, value) => {
+                fold: (held, value) => {
+                    // A pool saved as text is parsed as the load parses it, not replaced
+                    const stored = typeof held === 'string' ? storage.parseJSON(held, this.anchorsKey, null) : held;
                     if (!Array.isArray(stored) || !Array.isArray(value)) return value;
                     const merged = mergeAnchorPools(value, stored);
                     this._adoptAnchors(merged);

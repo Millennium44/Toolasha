@@ -941,6 +941,7 @@ describe('opened before the trade ledger is ready', () => {
 
     test('a closed panel stops waiting', async () => {
         await goldSourcesPanel.openModal();
+        expect(ledger.listeners.size).toBe(1);
         goldSourcesPanel.closeModal();
         expect(ledger.listeners.size).toBe(0);
     });
@@ -948,6 +949,7 @@ describe('opened before the trade ledger is ready', () => {
     test('another character’s ledger does not redraw the old one’s answer', async () => {
         const who = vi.spyOn(dataManager, 'getCurrentCharacterId').mockReturnValue('one');
         await goldSourcesPanel.openModal();
+        expect(ledger.listeners.size).toBe(1);
 
         who.mockReturnValue('two');
         finishLedger();

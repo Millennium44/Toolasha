@@ -2438,4 +2438,24 @@ describe('an anchor pool that could not be read', () => {
         expect(estimatedListingAge.anchorsLoaded).toBe(true);
         expect(estimatedListingAge.anchors.map((anchor) => anchor.id)).toEqual(expect.arrayContaining([5, 7]));
     });
+
+    test('keeps the legacy anchors when the log is adopted while the old key is unread', async () => {
+        const listings = storageMock.storeFor('marketListings');
+        listings.set(LEGACY_KEY, [
+            { id: 11, timestamp: 1500 },
+            { id: 12, timestamp: Date.now(), itemHrid: '/items/a', status: 'active' },
+        ]);
+        // Only the reads that tell failure apart fail: the adoption's own `get` then works
+        storageMock.tryGet.mockImplementation(async (key, store) =>
+            key === LEGACY_KEY ? null : realTryGet(key, store)
+        );
+        storageMock.getJSON.mockImplementation(async (key, store, fallback) =>
+            key === LEGACY_KEY ? fallback : realGetJSON(key, store, fallback)
+        );
+
+        await estimatedListingAge.loadHistoricalData();
+
+        expect(listings.has(LEGACY_KEY)).toBe(false);
+        expect(listings.get(ANCHORS_KEY).map((anchor) => anchor.id)).toEqual(expect.arrayContaining([5, 11]));
+    });
 });
