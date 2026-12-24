@@ -99,6 +99,7 @@ vi.mock('../../utils/panel-geometry.js', () => ({
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPrices: () => ({ ask: 400000, bid: 380000 }),
+    getItemPrice: () => null,
     getItemPriceInfo: () => ({ price: 400000, estimated: false, source: 'market' }),
 }));
 vi.mock('../../features/combat/combat-dps.js', () => ({
@@ -156,6 +157,8 @@ vi.mock('../../features/combat/damage-taken-tracker.js', () => ({
 }));
 
 const { dpsPanel, deathsPanel, profitPanel, combatProfitView } = await import('./combat-panels.js');
+const { default: marketAPI } = await import('../../api/marketplace.js');
+const { calculatePlayerStats } = await import('../combat-stats/combat-stats-calculator.js');
 const { salesTaxNetted, setSalesTaxNetted } = await import('../../features/combat-stats/sales-tax-view.js');
 
 const panels = () => [dpsPanel, deathsPanel, profitPanel];
@@ -1306,5 +1309,55 @@ describe('the folded header status line', () => {
         expect(line.textContent).toBe('3 deaths \u00b7 1 player');
         deathsPanel.minimizeCtl.setCollapsed(false);
         expect(line.style.display).toBe('none');
+    });
+});
+
+describe('a profit that leaves something unpriced out says so', () => {
+    const text = () => profitPanel.panel.textContent;
+    const click = (label) =>
+        [...profitPanel.panel.querySelectorAll('button')].find((b) => b.textContent === label).click();
+    const boxOf = (title) =>
+        [...profitPanel.panel.querySelectorAll('div')].find((el) => el.firstChild?.textContent.startsWith(title));
+
+    afterEach(() => vi.restoreAllMocks());
+
+    test('a drop with no quote marks every figure, and the mark clears when the price appears', () => {
+        const quote = vi.spyOn(marketAPI, 'getPrice').mockReturnValue(null);
+        state.stats.players[1].loot.b = { itemHrid: '/items/odd_thing', count: 3 };
+        profitPanel.show();
+
+        expect(text()).toContain('1 drop type not fully priced');
+        expect(boxOf('Lazy Profit').textContent).toContain('coin/day *');
+        expect(combatProfitView(calculatePlayerStats(state.stats.players[1], 3600)).gap).toContain('1 drop type');
+
+        quote.mockReturnValue({ ask: 100, bid: 90 });
+        profitPanel.refresh();
+        expect(text()).not.toContain('not fully priced');
+        expect(text()).not.toContain(' *');
+    });
+
+    test('only the cases reading the empty side are marked', () => {
+        vi.spyOn(marketAPI, 'getPrice').mockReturnValue({ ask: 100, bid: -1 });
+        state.stats.players[1].loot.b = { itemHrid: '/items/odd_thing', count: 3 };
+        profitPanel.show();
+
+        expect(boxOf('Lazy Profit').textContent).toContain('coin/day *');
+        expect(boxOf('Patient Profit').textContent).not.toContain('*');
+    });
+
+    test('unpriced food and keys are named, and Costs Off drops their mark', () => {
+        vi.spyOn(marketAPI, 'getPrice').mockReturnValue(null);
+        state.stats.players[1].consumables = [{ itemHrid: '/items/odd_food', consumed: 2, consumedPerDay: 48 }];
+        state.stats.players[1].loot.c = { itemHrid: '/items/chimerical_chest', count: 1 };
+        state.openable['/items/chimerical_chest'] = true;
+        profitPanel.show();
+
+        expect(text()).toContain('1 consumable with no market price');
+        expect(text()).toContain('2 key types with no price');
+
+        click('Costs On');
+        expect(text()).not.toContain('consumable with no market price');
+        expect(text()).not.toContain('key types with no price');
+        click('Costs Off');
     });
 });

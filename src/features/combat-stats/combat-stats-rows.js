@@ -275,6 +275,7 @@ registerRow({
             Math.round(view.cost),
             Math.round(view.profit),
             view.title,
+            view.gap,
             warming ? 1 : 0,
             luckNotes.join('~'),
         ].join('|');
@@ -289,7 +290,11 @@ registerRow({
         // operators on one tile is already tight, and the second decimal buys
         // nothing here — 95.1M against 95.14M is not a distinction anybody acts
         // on when the figure moves by millions a minute.
-        const segments = [{ text: formatLargeNumber(Math.round(view.revenue), 1), color: ROW_COLORS.good }];
+        // A figure leaving something unpriced out carries the Profit panel's "*"
+        const marked = (text, gap) => (gap ? `${text}*` : text);
+        const segments = [
+            { text: marked(formatLargeNumber(Math.round(view.revenue), 1), view.revenueGap), color: ROW_COLORS.good },
+        ];
 
         // The MooPass sits between revenue and consumables, in its own color,
         // because it is a standing bill rather than a cost of this run
@@ -302,13 +307,13 @@ registerRow({
         if (view.cost) {
             segments.push(
                 { text: '-', color: ROW_COLORS.dim },
-                { text: formatLargeNumber(Math.round(view.cost), 1), color: ROW_COLORS.bad }
+                { text: marked(formatLargeNumber(Math.round(view.cost), 1), view.costGap), color: ROW_COLORS.bad }
             );
         }
         segments.push(
             { text: '=', color: ROW_COLORS.dim },
             {
-                text: `${formatLargeNumber(Math.round(view.profit), 1)}/day`,
+                text: marked(`${formatLargeNumber(Math.round(view.profit), 1)}/day`, view.gap),
                 color: view.profit >= 0 ? ROW_COLORS.gold : warming ? ROW_COLORS.dim : ROW_COLORS.bad,
                 bold: true,
             }
@@ -323,6 +328,7 @@ registerRow({
                 : '') +
             `${view.title}.\nDouble-click for the other readings, costs and the MooPass tax.` +
             (view.tax ? '\nThe middle figure is the weekly MooPass, per day.' : '') +
+            (view.gap ? `\n* ${view.gap}` : '') +
             (luckNotes.length ? `\n${luckNotes.join('\n')}` : '');
     },
     onOpen: () => profitPanel()?.toggle(),

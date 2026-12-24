@@ -434,3 +434,20 @@ describe('the rows summarise their own inputs', () => {
         expect(renderRow('consumables')).toContain('20m + ?');
     });
 });
+
+describe('Combat Revenue marks a figure that leaves something unpriced out', () => {
+    test('the profit and the short side carry the mark, the tooltip says why, and it clears', () => {
+        collector.data = run({ name: 'Alice' });
+        const view = { title: 'Lazy Profit', revenue: 100, cost: 10, tax: 0, profit: 90 };
+        game.profitView = () => view;
+        const whole = versionOf('combatRevenue');
+        expect(renderRow('combatRevenue')).not.toContain('*');
+
+        game.profitView = () => ({ ...view, revenueGap: 'Left out: 1 drop.', costGap: '', gap: 'Left out: 1 drop.' });
+        expect(versionOf('combatRevenue')).not.toBe(whole);
+        expect(renderRow('combatRevenue')).toContain('100*');
+        expect(renderRow('combatRevenue')).toContain('90/day*');
+        expect(renderRow('combatRevenue')).not.toContain('10*');
+        expect(titleOf('combatRevenue')).toContain('* Left out: 1 drop.');
+    });
+});

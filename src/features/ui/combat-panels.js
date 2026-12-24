@@ -158,6 +158,7 @@ function drawPartyProfit(body, mode, tax) {
 
     const card_ = card(body, 'Per player');
     const dungeon = party.some((player) => player.isDungeonRun);
+    const gaps = [];
 
     for (const player of party) {
         const cases = profitCases(player);
@@ -177,17 +178,24 @@ function drawPartyProfit(body, mode, tax) {
         if (player.isCurrentPlayer) name.style.fontWeight = 'bold';
         Object.assign(name.style, { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' });
 
+        const reason = gapReason(scenario);
+        if (reason) gaps.push(`* ${player.name}: ${reason}`);
         row.append(
             name,
-            piece(`${formatKMB(scenario.revenue)}/day`, ROW_COLORS.good),
-            piece(`${formatKMB(profit)}/day`, profit >= 0 ? ROW_COLORS.good : ROW_COLORS.bad)
+            piece(
+                gapMarked(`${formatKMB(scenario.revenue)}/day`, gapReason(scenario, { cost: false })),
+                ROW_COLORS.good
+            ),
+            piece(gapMarked(`${formatKMB(profit)}/day`, reason), profit >= 0 ? ROW_COLORS.good : ROW_COLORS.bad)
         );
         row.title =
             `${player.name}: ${scenario.equation}.\n` +
             `Revenue ${formatWithSeparator(Math.round(scenario.revenue))}/day, ` +
-            `cost ${formatWithSeparator(Math.round(scenario.cost))}/day.`;
+            `cost ${formatWithSeparator(Math.round(scenario.cost))}/day.` +
+            (reason ? `\n${reason}` : '');
         card_.appendChild(row);
     }
+    for (const gap of gaps) card_.appendChild(note(gap));
 
     card_.appendChild(
         note(
@@ -307,12 +315,13 @@ function drawSoloComparison(card_, party, mode, tax) {
         `${best.zoneName} · ${gapMark(best.gaps)}${formatKMB(soloPerDay)}/day${failed ? ' (partial run)' : ''}`,
         ahead ? COLORS.textDim : ROW_COLORS.bad,
         `Your best solo zone in the last all-zones sim, simulated${aged} — against your measured ` +
-            `${formatKMB(yours)}/day here. A simulated figure beside a measured one: the sim knows nothing ` +
+            `${gapMarked(`${formatKMB(yours)}/day`, gapReason(scenario))} here. A simulated figure beside a measured one: the sim knows nothing ` +
             'about this run, and a snapshot from older gear understates what solo would earn now.' +
             (failed
                 ? ` ${failed} zone/tier${failed === 1 ? '' : 's'} failed to simulate in that run, so a better one may be missing.`
                 : '') +
-            ` ${gapSentence(best.gaps)}`
+            ` ${gapSentence(best.gaps)}` +
+            (gapReason(scenario) ? ` Your measured figure: ${gapReason(scenario)}` : '')
     );
     card_.appendChild(line_);
 }
@@ -2085,6 +2094,30 @@ function saveProfitView() {
 }
 
 /**
+ * What a case leaves out for want of a price, as one sentence; '' when it is whole. Costs that are switched off
+ * leave nothing out of the figure, so they are not named.
+ *
+ * @param {Object} scenario - From `profitCases`
+ * @param {{revenue?: boolean, cost?: boolean}} [parts] - Which half of the figure is asked about
+ * @returns {string}
+ */
+function gapReason(scenario, { revenue = true, cost = true } = {}) {
+    const parts = [];
+    const drops = revenue ? scenario.unpricedDrops : 0;
+    if (drops) parts.push(`${drops} drop type${drops === 1 ? '' : 's'} not fully priced`);
+    if (cost && profitView.costsOn) {
+        const food = scenario.unpricedConsumables;
+        if (food) parts.push(`${food} consumable${food === 1 ? '' : 's'} with no market price`);
+        const keys = scenario.unpricedKeys;
+        if (keys) parts.push(`${keys} key type${keys === 1 ? '' : 's'} with no price`);
+    }
+    return parts.length ? `Left out: ${parts.join(', ')}.` : '';
+}
+
+/** A figure that leaves something unpriced out carries the Combat Statistics popup's " *" */
+const gapMarked = (text, reason) => (reason ? `${text} *` : text);
+
+/**
  * A profit box in HWhat's shape: the case, the figure, the rule, the sum.
  *
  * The arithmetic line is the part worth copying. "55.6M/day" is a conclusion,
@@ -2108,7 +2141,8 @@ function profitBox(body, scenario, tax = 0) {
     Object.assign(heading.style, { color: color, fontWeight: 'bold' });
 
     const figure = document.createElement('div');
-    figure.textContent = `${formatKMB(value)} coin/day`;
+    const reason = gapReason(scenario);
+    figure.textContent = gapMarked(`${formatKMB(value)} coin/day`, reason);
     Object.assign(figure.style, { color: color, fontSize: '17px', fontWeight: 'bold', lineHeight: '1.3' });
 
     const rule = document.createElement('div');
@@ -2131,6 +2165,10 @@ function profitBox(body, scenario, tax = 0) {
     });
 
     block.append(heading, figure, rule, sum);
+    if (reason) {
+        block.title = reason;
+        block.appendChild(note(`* ${reason}`));
+    }
     return block;
 }
 
@@ -2176,6 +2214,15 @@ function profitCases(stats) {
             (stats.dailyKeyCosts?.bid ?? stats.dailyKeyCosts ?? 0),
     };
 
+    // What each side leaves out for want of a price. Food and keys are costed once whichever side is read
+    const food = (stats.consumableBreakdown || []).filter((item) => item.pricePerItem === null).length;
+    const keys = stats.unpricedKeys?.length || 0;
+    const gaps = (side) => ({
+        unpricedDrops: stats.unpricedDrops?.[side] || 0,
+        unpricedConsumables: food,
+        unpricedKeys: keys,
+    });
+
     // All four ways round the book, each once. Lazy, Mid and Patient are the
     // three worth a name; Ask - Ask is the fourth corner — everything at the
     // asking price, which is the optimistic reading and the one HWhat shows
@@ -2183,6 +2230,7 @@ function profitCases(stats) {
     return [
         {
             key: 'lazy',
+            ...gaps('bid'),
             title: 'Lazy Profit',
             shorthand: 'Bid - Ask',
             color: ROW_COLORS.good,
@@ -2192,6 +2240,7 @@ function profitCases(stats) {
         },
         {
             key: 'mid',
+            ...gaps('bid'),
             title: 'Mid Profit',
             shorthand: 'Bid - Bid',
             color: ROW_COLORS.accent,
@@ -2201,6 +2250,7 @@ function profitCases(stats) {
         },
         {
             key: 'patient',
+            ...gaps('ask'),
             title: 'Patient Profit',
             shorthand: 'Ask - Bid',
             color: ROW_COLORS.gold,
@@ -2210,6 +2260,7 @@ function profitCases(stats) {
         },
         {
             key: 'askask',
+            ...gaps('ask'),
             title: 'Ask - Ask',
             shorthand: '',
             color: '#c79ae8',
@@ -2232,7 +2283,8 @@ function profitCases(stats) {
  * own cache and nothing is priced twice per tick.
  *
  * @param {Object} stats - From `calculatePlayerStats`
- * @returns {{title: string, revenue: number, cost: number, tax: number, profit: number}|null}
+ * @returns {{title: string, revenue: number, cost: number, tax: number, profit: number, revenueGap: string,
+ *   costGap: string, gap: string}|null} The `gap` sentences are '' when nothing is left out for want of a price
  */
 export function combatProfitView(stats) {
     if (!stats) return null;
@@ -2242,7 +2294,16 @@ export function combatProfitView(stats) {
     const cost = profitView.costsOn ? headline.cost : 0;
     const tax = profitView.moopassOn ? cowbellTax().perDay : 0;
 
-    return { title: headline.title, revenue: headline.revenue, cost, tax, profit: headline.revenue - cost - tax };
+    return {
+        title: headline.title,
+        revenue: headline.revenue,
+        cost,
+        tax,
+        profit: headline.revenue - cost - tax,
+        revenueGap: gapReason(headline, { cost: false }),
+        costGap: gapReason(headline, { revenue: false }),
+        gap: gapReason(headline),
+    };
 }
 
 export const profitPanel = new CombatPanel({
@@ -2311,16 +2372,26 @@ export const profitPanel = new CombatPanel({
         const total = headline.revenue - (profitView.costsOn ? headline.cost : 0) - tax;
         const equation = document.createElement('div');
         Object.assign(equation.style, { fontSize: '14px', fontWeight: 'bold' });
-        equation.appendChild(piece(formatKMB(headline.revenue), ROW_COLORS.good));
+        const reason = gapReason(headline);
+        const revenueGap = gapReason(headline, { cost: false });
+        const costGap = gapReason(headline, { revenue: false });
+        equation.appendChild(piece(gapMarked(formatKMB(headline.revenue), revenueGap), ROW_COLORS.good));
         if (tax) {
             equation.append(piece(' - ', COLORS.textDim), piece(formatKMB(tax), '#e8b4d8'));
         }
         if (profitView.costsOn) {
-            equation.append(piece(' - ', COLORS.textDim), piece(formatKMB(headline.cost), ROW_COLORS.bad));
+            equation.append(
+                piece(' - ', COLORS.textDim),
+                piece(gapMarked(formatKMB(headline.cost), costGap), ROW_COLORS.bad)
+            );
         }
         if (tax || profitView.costsOn) equation.appendChild(piece(' = ', COLORS.textDim));
-        equation.appendChild(piece(`${formatKMB(total)}/day`, ROW_COLORS.gold));
-        summary.append(equation, note(`${headline.title} · ${formatKMB(total / 24)}/hr`));
+        equation.appendChild(piece(gapMarked(`${formatKMB(total)}/day`, reason), ROW_COLORS.gold));
+        summary.append(equation, note(`${headline.title} · ${gapMarked(`${formatKMB(total / 24)}/hr`, reason)}`));
+        if (reason) {
+            summary.title = reason;
+            summary.appendChild(note(`* ${reason}`));
+        }
 
         // Before the four cases, since "who is being paid" is a coarser question
         // than "which price to sell at" and answering it changes what you do next
@@ -2329,17 +2400,22 @@ export const profitPanel = new CombatPanel({
         for (const scenario of cases) profitBox(body, scenario, tax);
 
         const spread = card(body, 'Difference');
+        // Each side's missing drops move the difference; the costs cancel out of it
+        const patientGap = [gapReason(cases[2], { cost: false }), gapReason(cases[0], { cost: false })].find(Boolean);
+        const dailyCostGap = gapReason(cases[0], { revenue: false });
         // Patient against lazy: the tax is in both, so it cancels
         const best = cases[2].revenue - (profitView.costsOn ? cases[2].cost : 0);
         const worst = cases[0].revenue - (profitView.costsOn ? cases[0].cost : 0);
         spread.append(
-            line('Patient over lazy', formatKMB(best - worst), ROW_COLORS.gold),
-            line('Consumables/day', formatKMB(cases[0].cost), ROW_COLORS.bad),
+            line('Patient over lazy', gapMarked(formatKMB(best - worst), patientGap), ROW_COLORS.gold, patientGap),
+            line('Consumables/day', gapMarked(formatKMB(cases[0].cost), dailyCostGap), ROW_COLORS.bad, dailyCostGap),
             line('Run length', timeReadable(Math.round(stats.duration)), COLORS.text)
         );
         spread.appendChild(
             note('How much the same run is worth for being patient with the order book rather than taking the spread.')
         );
+        const spreadGaps = [...new Set([patientGap, dailyCostGap].filter(Boolean))];
+        if (spreadGaps.length) spread.appendChild(note(`* ${spreadGaps.join(' ')}`));
 
         body.appendChild(taxCard(stats));
 
@@ -2416,6 +2492,13 @@ function taxCard(stats) {
     }
 
     const profit = stats.dailyProfit?.bid ?? 0;
+    // Read at bid whatever the Costs switch says, so the food and keys are always part of it
+    const food = (stats.consumableBreakdown || []).filter((item) => item.pricePerItem === null).length;
+    const missing = [];
+    if (stats.unpricedDrops?.bid) missing.push('some drops');
+    if (food) missing.push('some consumables');
+    if (stats.unpricedKeys?.length) missing.push('some keys');
+    const reason = missing.length ? `Left out for want of a price: ${missing.join(', ')}.` : '';
 
     block.append(
         line(
@@ -2427,16 +2510,22 @@ function taxCard(stats) {
         line('Per day', formatKMB(tax.perDay), ROW_COLORS.bad),
         line(
             'This run covers it',
-            profit >= tax.perDay ? 'yes' : 'no',
+            gapMarked(profit >= tax.perDay ? 'yes' : 'no', reason),
             profit >= tax.perDay ? ROW_COLORS.good : ROW_COLORS.bad,
-            'Daily profit at bid against the daily cost of the weekly MooPass.'
+            `Daily profit at bid against the daily cost of the weekly MooPass. ${reason}`.trim()
         )
     );
     if (profit > 0) {
         block.appendChild(
-            line('Days of profit per week of MooPass', (tax.perWeek / profit).toFixed(1), ROW_COLORS.accent)
+            line(
+                'Days of profit per week of MooPass',
+                gapMarked((tax.perWeek / profit).toFixed(1), reason),
+                ROW_COLORS.accent,
+                reason
+            )
         );
     }
+    if (reason) block.appendChild(note(`* ${reason}`));
     if (!profitView.moopassOn) {
         block.appendChild(note('Not counted against the figures above — press Moopass in the header to include it.'));
     }
