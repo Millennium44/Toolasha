@@ -742,16 +742,27 @@ class TaskRerollProtection {
 
     /**
      * Persist cap protection toggle and thresholds (per character).
+     *
+     * A press saves the setting it changed and no other: when the saved ones could not be read, the
+     * other two in hand are defaults, and saving them too put those over the player's own.
+     * @param {string} [only] - The one base key to save; all three when omitted
      * @private
      */
-    async _saveCapProtection() {
+    async _saveCapProtection(only) {
         const charId = dataManager.getCurrentCharacterId() || 'default';
         // The debounced writes can span teardown and a new character load.
         // Keep this edit's values with its owner through every continuation.
         const { capProtectionEnabled, coinThreshold, cowbellThreshold } = this;
-        await storage.set(`taskCapProtection_${charId}`, capProtectionEnabled, 'settings');
-        await storage.set(`taskCapCoinThreshold_${charId}`, coinThreshold, 'settings');
-        await storage.set(`taskCapCowbellThreshold_${charId}`, cowbellThreshold, 'settings');
+        const saves = (base) => !only || only === base;
+        if (saves('taskCapProtection')) {
+            await storage.set(`taskCapProtection_${charId}`, capProtectionEnabled, 'settings');
+        }
+        if (saves('taskCapCoinThreshold')) {
+            await storage.set(`taskCapCoinThreshold_${charId}`, coinThreshold, 'settings');
+        }
+        if (saves('taskCapCowbellThreshold')) {
+            await storage.set(`taskCapCowbellThreshold_${charId}`, cowbellThreshold, 'settings');
+        }
     }
 
     /**
@@ -1038,13 +1049,13 @@ class TaskRerollProtection {
                     if (!isCurrent()) return;
                     this.coinThreshold = parseInt(e.target.value, 10);
                     this._processAllCards();
-                    await this._saveCapProtection();
+                    await this._saveCapProtection('taskCapCoinThreshold');
                 });
                 cowbellSel.addEventListener('change', async (e) => {
                     if (!isCurrent()) return;
                     this.cowbellThreshold = parseInt(e.target.value, 10);
                     this._processAllCards();
-                    await this._saveCapProtection();
+                    await this._saveCapProtection('taskCapCowbellThreshold');
                 });
             } else {
                 capRow.innerHTML = `
@@ -1061,7 +1072,7 @@ class TaskRerollProtection {
             this.capProtectionEnabled = !this.capProtectionEnabled;
             renderCapRow();
             this._processAllCards();
-            await this._saveCapProtection();
+            await this._saveCapProtection('taskCapProtection');
         });
         capRow.addEventListener('mouseover', () => {
             capRow.style.background = 'rgba(255,255,255,0.04)';

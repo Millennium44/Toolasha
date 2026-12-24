@@ -432,6 +432,33 @@ test('removing a loaded protection during cap resolution does not resurrect it',
     expect(world.disk.get('taskProtectedHrids_alice')).toEqual([THIRD]);
 });
 
+test('changing one cap setting leaves the other two as saved, even when they could not be read', async () => {
+    seed('alice', { hrids: [MILKING], enabled: true, coin: 40000, cowbell: 4 });
+    const capKeys = ['taskCapProtection_alice', 'taskCapCoinThreshold_alice', 'taskCapCowbellThreshold_alice'];
+    const { getMany } = storage;
+    // The batch's reads fail, which storage answers with nulls
+    storage.getMany = async (keys) => new Map(keys.map((key) => [key, null]));
+    try {
+        await feature.initialize();
+    } finally {
+        storage.getMany = getMany;
+    }
+    const settle = async () => {
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+    };
+    // The popup shows the defaults (off); the player turns it on, then picks one threshold
+    protection.openConfigPopup();
+    const popup = document.getElementById('mwi-task-protection-popup');
+    [...popup.querySelectorAll('span')].find((el) => el.textContent === 'Block rerolls at cap').click();
+    await settle();
+    expect(capKeys.map((key) => world.disk.get(key))).toEqual([true, 40000, 4]);
+    const coin = popup.querySelector('#mwi-cap-coin');
+    coin.value = '80000';
+    coin.dispatchEvent(new Event('change'));
+    await settle();
+    expect(capKeys.map((key) => world.disk.get(key))).toEqual([true, 80000, 4]);
+});
+
 test('current popup edits still update and save the loaded settings', async () => {
     seed('alice', newState);
     await feature.initialize();
