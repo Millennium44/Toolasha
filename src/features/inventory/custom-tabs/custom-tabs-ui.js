@@ -505,11 +505,17 @@ export const PANEL_CSS = `
     line-height: 1;
 }
 .toolasha-ct-node-btn:hover { color: #ddd; }
-/* Finger-sized tab actions; the name leaves the middle of the row so they cannot cover it */
+/* Finger-sized tab actions; the name leaves the middle of the row so they cannot cover it. It keeps a readable
+   width: a row too full for that puts its actions on a second line instead of past the screen edge */
 @media (pointer: coarse) {
     .toolasha-ct-node-btn { min-width: 28px; min-height: 28px; flex-shrink: 0; }
-    .toolasha-ct-section-name { position: static; flex: 1 1 0; min-width: 0; }
+    .toolasha-ct-transmute-btn,
+    .toolasha-ct-sell-btn { min-height: 28px; }
+    .toolasha-ct-section-header { flex-wrap: wrap; }
+    .toolasha-ct-section-name,
+    .toolasha-ct-section-header--sell .toolasha-ct-section-name { position: static; flex: 1 1 64px; min-width: 64px; }
     .toolasha-ct-section-right { margin-left: 0; }
+    .toolasha-ct-section-actions { margin-left: auto; }
 }
 
 /* ---------- Unorganized bucket header ---------- */
