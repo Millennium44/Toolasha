@@ -98,3 +98,16 @@ describe('trigger editor rows', () => {
         expect(document.querySelector('[data-trig-warn="0"]').style.display).toBe('none');
     });
 });
+
+describe('trigger editor on a small screen', () => {
+    test('is capped to the window, so neither its close button nor Save can sit off-screen', () => {
+        // Centered by transform and never clamped: 400px overflowed a 375px phone, 440px a landscape one
+        const editor = new SimEditor({ editorEl: document.createElement('div') });
+        const dto = { abilities: [{ hrid: QUICK_AID, triggers: [] }], food: [], drinks: [] };
+        editor._openTriggerEditor('abilities', 0, dto, gameData);
+
+        const popup = document.getElementById('mwi-csim-trigger-editor');
+        expect(popup.style.maxWidth).toBe('calc(100vw - 16px)');
+        expect(popup.style.maxHeight).toBe('min(440px, calc(100vh - 16px))');
+    });
+});
