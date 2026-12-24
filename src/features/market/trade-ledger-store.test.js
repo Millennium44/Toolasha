@@ -2643,6 +2643,42 @@ describe('a day record that cannot be read while the single key is folded into i
 });
 
 describe('waiting for the load', () => {
+    test.each(['processListings', '_repairOverRecorded'])('a throw in %s still ends the wait', async (method) => {
+        dataManagerMock.characterData = {};
+        const seen = vi.fn();
+        tradeLedgerStore.onceLoaded(seen);
+        const broken = vi.spyOn(tradeLedgerStore, method).mockImplementation(() => {
+            throw new Error('broken listing');
+        });
+        try {
+            await expect(tradeLedgerStore.initialize()).rejects.toThrow('broken listing');
+        } finally {
+            broken.mockRestore();
+        }
+        expect(seen).toHaveBeenCalledTimes(1);
+        tradeLedgerStore.disable();
+    });
+
+    test('turned off and on while it is read, it ends once, after the second start has added the offline fills', async () => {
+        dataManagerMock.characterData = {};
+        dataManagerMock.listings = [listing(1, 10)];
+        await tradeLedgerStore.initialize();
+        await tradeLedgerStore._recordsChain;
+        tradeLedgerStore.disable();
+        const before = tradeLedgerStore.getRecords().length;
+
+        dataManagerMock.listings = [listing(1, 25)];
+        const seen = vi.fn(() => tradeLedgerStore.getRecords().length);
+        tradeLedgerStore.onceLoaded(seen);
+        const first = tradeLedgerStore.initialize();
+        tradeLedgerStore.disable();
+        const second = tradeLedgerStore.initialize();
+        await Promise.all([first, second]);
+        expect(seen).toHaveBeenCalledTimes(1);
+        expect(seen.mock.results[0].value).toBe(before + 1);
+        tradeLedgerStore.disable();
+    });
+
     test('is told once, with the fills made while the script was not running already in', async () => {
         dataManagerMock.characterData = {};
         dataManagerMock.listings = [listing(1, 10)];

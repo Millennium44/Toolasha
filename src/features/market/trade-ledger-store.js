@@ -1115,29 +1115,29 @@ class TradeLedgerStore {
         // left to stop it by. On a character switch the same tail orphaned the
         // departing character's handler pair under the arriving character's.
         const ticket = captureOwner(this);
-        await this.load();
-        // Ahead of the snapshot pass, not merely ahead of the registrations:
-        // the snapshot writes, and a torn-down store must not write.
-        if (!stillOurs(ticket)) {
-            // Turned off while it was read: what was read stands, so nobody is left waiting for it
-            if (this.isLoaded) this._announceLoaded();
-            return;
-        }
+        try {
+            await this.load();
+            // Ahead of the snapshot pass, not merely ahead of the registrations:
+            // the snapshot writes, and a torn-down store must not write.
+            if (!stillOurs(ticket)) return;
 
-        // Diff the listings we already have against the stored baselines: fills
-        // that landed while the script was not running surface here. Snapshot
-        // mode, because this is the complete set of open listings — baselines
-        // for listings that ended offline are unknowable and get dropped. Only
-        // when character data has actually arrived, though: before that,
-        // getMarketListings() is an empty array that means "not loaded yet",
-        // and treating it as a snapshot would wipe every stored baseline.
-        if (dataManager.characterData) {
-            this.processListings(dataManager.getMarketListings(), true);
-            this._repairOverRecorded();
+            // Diff the listings we already have against the stored baselines: fills
+            // that landed while the script was not running surface here. Snapshot
+            // mode, because this is the complete set of open listings — baselines
+            // for listings that ended offline are unknowable and get dropped. Only
+            // when character data has actually arrived, though: before that,
+            // getMarketListings() is an empty array that means "not loaded yet",
+            // and treating it as a snapshot would wipe every stored baseline.
+            if (dataManager.characterData) {
+                this.processListings(dataManager.getMarketListings(), true);
+                this._repairOverRecorded();
+            }
+        } finally {
+            // After the snapshot pass, so whoever waited reads the offline fills too, and also when it threw.
+            // Turned off while it was read, what was read stands and nobody is left waiting for it; turned on
+            // again too, that start answers after its own pass
+            if (this.isLoaded && (stillOurs(ticket) || !this.isInitialized)) this._announceLoaded();
         }
-
-        // After the snapshot pass, so whoever waited reads the offline fills too
-        this._announceLoaded();
 
         this.initHandler = (data) => {
             if (Array.isArray(data?.myMarketListings)) {
