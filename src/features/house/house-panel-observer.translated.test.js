@@ -49,4 +49,18 @@ describe('identifying the room in the modal', () => {
     test('the buffs dialog, with no room open, is no room', () => {
         expect(observer.identifyRoomFromModal(modal('房屋增益', null))).toBeNull();
     });
+
+    test('a header that named no room is not searched for again until its text changes', () => {
+        const content = modal('House Buffs', null);
+        const reads = vi.spyOn(document, 'getElementById');
+
+        observer.identifyRoomFromModal(content);
+        observer.identifyRoomFromModal(content);
+        expect(reads).toHaveBeenCalledTimes(1);
+
+        content.firstElementChild.textContent = 'House Buffs 2';
+        observer.identifyRoomFromModal(content);
+        expect(reads).toHaveBeenCalledTimes(2);
+        reads.mockRestore();
+    });
 });

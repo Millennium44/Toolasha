@@ -18,6 +18,7 @@ class HousePanelObserver {
         this.processedCards = new WeakSet();
         this.modalObserver = null; // Unwatch function for the current modal's mutation watcher
         this.translatedRooms = new Map(); // Translated modal header text to room hrid
+        this.roomlessHeaders = new WeakMap(); // Header element to the text that named no room
     }
 
     /**
@@ -124,6 +125,8 @@ class HousePanelObserver {
         // room it has open. Kept per header text: this runs on every mutation and the lookup walks the React tree
         const cached = this.translatedRooms.get(roomName);
         if (cached) return cached;
+        // The House Buffs dialog uses the same classes and names no room, on any client
+        if (this.roomlessHeaders.get(header) === roomName) return null;
         for (let fiber = fiberFor(header); fiber; fiber = fiber.return) {
             const hrid = fiber.stateNode?.state?.selectedHouseRoomHrid;
             if (hrid && initData.houseRoomDetailMap[hrid]) {
@@ -132,6 +135,7 @@ class HousePanelObserver {
             }
         }
 
+        this.roomlessHeaders.set(header, roomName);
         return null;
     }
 
