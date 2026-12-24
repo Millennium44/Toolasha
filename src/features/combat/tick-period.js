@@ -405,13 +405,19 @@ export function foldHpFall(tally, attributed) {
 export function modeCluster(values, tolerance = CLUSTER_TOLERANCE) {
     if (!values?.length) return null;
 
+    // Ascending centers move both edges of the window only forward, so one pass counts every
+    // neighborhood: the panel and the overlay tile ask again on every refresh. Ties keep the smallest
+    const sorted = [...values].sort((a, b) => a - b);
     let bestCenter = null;
     let bestCount = 0;
-    for (const center of values) {
+    let low = 0;
+    let high = 0;
+    for (const center of sorted) {
         if (!(center > 0)) continue;
-        const inside = values.filter((value) => Math.abs(value - center) <= center * tolerance).length;
-        if (inside > bestCount || (inside === bestCount && bestCenter !== null && center < bestCenter)) {
-            bestCount = inside;
+        while (low < sorted.length && center - sorted[low] > center * tolerance) low += 1;
+        while (high < sorted.length && sorted[high] - center <= center * tolerance) high += 1;
+        if (high - low > bestCount) {
+            bestCount = high - low;
             bestCenter = center;
         }
     }

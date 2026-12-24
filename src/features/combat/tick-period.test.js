@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { percentile } from './wave-gap.js';
 import {
     battleRosterSize,
     createTickPeriodWatch,
@@ -473,6 +474,32 @@ describe('the party limit on recovery', () => {
         // And nothing else carries the note either
         for (const effect of summarize(party).effects) {
             if (effect.key !== EFFECTS.hot) expect(effect.limit).toBeNull();
+        }
+    });
+});
+
+describe('modeCluster window counting', () => {
+    it('picks the same densest window a value-by-value count does, ties to the smallest', () => {
+        let seed = 11;
+        const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+        for (let run = 0; run < 200; run++) {
+            const values = Array.from({ length: 1 + (run % 40) }, () => 500 + Math.floor(random() * 40) * 50);
+            const inside = (center) => values.filter((value) => Math.abs(value - center) <= center * 0.1).length;
+            const most = Math.max(...values.map(inside));
+            const center = Math.min(...values.filter((value) => inside(value) === most));
+            const seeded = values.filter((value) => Math.abs(value - center) <= center * 0.1).sort((a, b) => a - b);
+            const seedMedian = percentile(seeded, 0.5);
+            const members = values.filter((value) => Math.abs(value - seedMedian) <= seedMedian * 0.1);
+
+            const cluster = modeCluster(values);
+
+            expect(cluster.n).toBe(members.length);
+            expect(cluster.median).toBe(
+                percentile(
+                    [...members].sort((a, b) => a - b),
+                    0.5
+                )
+            );
         }
     });
 });
