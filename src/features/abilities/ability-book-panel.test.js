@@ -902,3 +902,29 @@ describe('the Tester shop as the buy side', () => {
         buy.remove();
     });
 });
+
+describe('the live rate after an idle stretch', () => {
+    test('time before the first gain is not divided into the rate', () => {
+        vi.useFakeTimers();
+        const poke = () => abilityPlans().find((entry) => entry.name === 'Poke');
+        const sampleEvery5s = (from, to) => {
+            for (let t = from; t <= to; t += 5000) {
+                vi.setSystemTime(t);
+                poke();
+            }
+        };
+        vi.setSystemTime(0);
+        dataManager.emit('character_switching', {});
+
+        // Five minutes with the panel open and no fight, then a minute of 100 xp every five seconds
+        sampleEvery5s(0, 300_000);
+        for (let t = 305_000; t <= 360_000; t += 5000) {
+            game.character.characterAbilities[0].experience += 100;
+            vi.setSystemTime(t);
+            poke();
+        }
+
+        expect(poke().experiencePerHour).toBeCloseTo(72_000);
+        vi.useRealTimers();
+    });
+});

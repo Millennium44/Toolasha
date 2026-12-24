@@ -90,7 +90,7 @@ const abilityTargets = new Map();
  * total, which is all it reads. Ten minutes back rather than session start, so a
  * change of activity shows up rather than being averaged away.
  */
-const abilityHistory = createSkillHistory();
+const abilityHistory = createSkillHistory({ startAtFirstGain: true });
 
 /**
  * The target set for one ability.
