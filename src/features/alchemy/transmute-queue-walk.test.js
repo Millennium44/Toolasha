@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
     dmHandlers: new Map(),
     wsHandlers: new Map(),
     answer: null,
+    answers: {},
     protectedCategory: null,
     successRate: 0.6,
     bulk: 1,
@@ -21,13 +22,17 @@ const state = vi.hoisted(() => ({
     geometry: {},
     asks: {},
     buyPanel: null,
+    settings: {},
     coinifyResult: { successRate: 0.5, requirementCosts: [{ count: 1 }] },
 }));
 
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: () => false,
-        getSettingValue: (_k, fallback) => fallback,
+        getSettingValue: (key, fallback) => state.settings[key] ?? fallback,
+        setSettingValue: (key, value) => {
+            state.settings[key] = value;
+        },
         onSettingChange: () => () => {},
         Z_FLOATING_PANEL: 1100,
     },
@@ -125,7 +130,7 @@ vi.mock('../../utils/talisman-bonuses.js', async (importOriginal) => ({
 vi.mock('../crafting-plan/crafting-plan-walk.js', () => ({ default: { active: false } }));
 vi.mock('./alchemy-catalyst-mark.js', async (importOriginal) => ({
     ...(await importOriginal()),
-    computeCatalystAnswer: () => state.answer,
+    computeCatalystAnswer: (_action, selection) => state.answers[selection.itemHrid] || state.answer,
     requestExpectedValue: () => state.ev?.promise,
 }));
 vi.mock('./alchemy-tabs.js', async (importOriginal) => ({
@@ -171,6 +176,8 @@ const { clickThroughReact } = await import('../../utils/react-click.js');
 const { showToast } = await import('../../utils/toast.js');
 const { selectCatalyst } = await import('./transmute-queue-game.js');
 const { navigateToMarketplace } = await import('../../utils/marketplace-tabs.js');
+const { navigateToAlchemyItem } = await import('../../utils/item-navigation.js');
+const { default: config } = await import('../../core/config.js');
 const { rankCatalystOptions } = await import('./alchemy-catalyst-mark.js');
 
 const INV = '/item_locations/inventory';
@@ -275,6 +282,8 @@ beforeEach(() => {
     slotHolds = 'prime_catalyst';
     walk.collapsed = false;
     state.asks = {};
+    state.settings = {};
+    state.answers = {};
     state.buyPanel = { startBuyWalk: vi.fn(() => true) };
     state.answer = priced(100, 200, 300);
     state.details = {
@@ -1485,5 +1494,230 @@ describe('the walk', () => {
             expect(text()).toContain('The catalyst slot did not take Prime Catalyst');
             expect(clickThroughReact).not.toHaveBeenCalled();
         });
+    });
+});
+
+describe('the order of the walk', () => {
+    const LOSS = '/items/loss_ore';
+    const FLOOR = '/items/floor_ore';
+    const CEIL = '/items/ceil_ore';
+    const NOFIG = '/items/nofig_ore';
+    const TIE = '/items/tie_ore';
+    const figure = (perHour, extra) => ({ transmute: profit('transmute', perHour, extra) });
+    const floorFlags = { unpricedOutputs: ['/items/x'] };
+    const ceilFlags = { hasMissingPrices: true };
+    const addItem = (hrid, name, figures) => {
+        state.details[hrid] = {
+            name,
+            itemLevel: 1,
+            alchemyDetail: { bulkMultiplier: 1, transmuteSuccessRate: 0.5, transmuteDropTable: table([GEM, 1]) },
+        };
+        state.inventory.push(stack(hrid, 5));
+        state.profits[hrid] = figures;
+    };
+    const names = () => walk.steps.map((step) => step.name);
+    const choose = (value) => {
+        const select = walkPanel().querySelector('[data-role="order"]');
+        select.value = value;
+        select.dispatchEvent(new Event('change'));
+    };
+    const ENTRIES = [NOFIG, CEIL, LOSS, CRYSTAL, TIE, FLOOR, GEM, CRYSTAL];
+
+    beforeEach(() => {
+        state.profits[CRYSTAL] = figure(100);
+        state.profits[GEM] = figure(500);
+        addItem(LOSS, 'Loss Ore', figure(-50));
+        addItem(TIE, 'Tie Ore', figure(100));
+        addItem(FLOOR, 'Floor Ore', figure(300, floorFlags));
+        addItem(CEIL, 'Ceil Ore', figure(900, ceilFlags));
+        addItem(NOFIG, 'No Figure Ore', {});
+    });
+
+    test('most profit first: complete figures and losses, then partials, then no figure; ties keep tab order', async () => {
+        await startWalk(ENTRIES);
+        expect(names()).toEqual([
+            'Star Gem',
+            'Crystal Shard',
+            'Tie Ore',
+            'Loss Ore',
+            'Ceil Ore',
+            'Floor Ore',
+            'No Figure Ore',
+        ]);
+        expect(text()).toContain('Step 1 of 7: Star Gem');
+        expect(walkPanel().querySelector('[data-role="order"]').value).toBe('profit');
+    });
+
+    test('a floor above the best complete figure goes first; a loss-only floor never passes a complete loss', async () => {
+        state.profits[FLOOR] = figure(800, floorFlags);
+        await startWalk([CRYSTAL, FLOOR, GEM]);
+        expect(names()).toEqual(['Floor Ore', 'Star Gem', 'Crystal Shard']);
+        walk.reset();
+        state.profits[FLOOR] = figure(-500, floorFlags);
+        await startWalk([FLOOR, LOSS]);
+        expect(names()).toEqual(['Loss Ore', 'Floor Ore']);
+    });
+
+    test('an item with no figure says it is last', async () => {
+        await startWalk([NOFIG]);
+        expect(text()).toContain('No profit figure, so it is listed last');
+    });
+
+    test('a remembered Tab order is used from the start', async () => {
+        state.settings.inventoryTabs_alchemyQueueOrder = 'tab';
+        await startWalk(ENTRIES);
+        expect(names()).toEqual([
+            'No Figure Ore',
+            'Ceil Ore',
+            'Loss Ore',
+            'Crystal Shard',
+            'Tie Ore',
+            'Floor Ore',
+            'Star Gem',
+        ]);
+        expect(walkPanel().querySelector('[data-role="order"]').value).toBe('tab');
+    });
+
+    test('changing it mid-walk keeps the step and reorders only the rest, pressing and opening nothing', async () => {
+        await startWalk(ENTRIES);
+        const current = walk.currentStep();
+        navigateToAlchemyItem.mockClear();
+        choose('tab');
+        expect(walk.currentStep()).toBe(current);
+        expect(names()).toEqual([
+            'Star Gem',
+            'No Figure Ore',
+            'Ceil Ore',
+            'Loss Ore',
+            'Crystal Shard',
+            'Tie Ore',
+            'Floor Ore',
+        ]);
+        choose('profit');
+        expect(names()[1]).toBe('Crystal Shard');
+        expect(clickThroughReact).not.toHaveBeenCalled();
+        expect(navigateToAlchemyItem).not.toHaveBeenCalled();
+        expect(state.settings.inventoryTabs_alchemyQueueOrder).toBe('profit');
+    });
+
+    test('between steps the change renames Next, and Next opens what it names', async () => {
+        await startWalk([CRYSTAL, TIE, GEM]);
+        expect(names()).toEqual(['Star Gem', 'Crystal Shard', 'Tie Ore']);
+        press('queue');
+        await vi.advanceTimersByTimeAsync(10);
+        state.actions = [row(1, GEM)];
+        emitWs('actions_updated', { endCharacterActions: state.actions });
+        expect(text()).toContain('Next, step 2 of 3: Crystal Shard');
+        state.profits[TIE] = figure(400);
+        choose('tab');
+        choose('profit');
+        expect(text()).toContain('Next, step 2 of 3: Tie Ore');
+        press('queue');
+        expect(walk.currentStep().name).toBe('Tie Ore');
+    });
+
+    test('later figure changes move nothing', async () => {
+        await startWalk([CRYSTAL, TIE, GEM]);
+        state.profits[TIE] = figure(9000);
+        state.inventory = [...state.inventory, stack(PRIME, 9)];
+        emitDm('items_updated');
+        expect(names()).toEqual(['Star Gem', 'Crystal Shard', 'Tie Ore']);
+    });
+
+    test('expected values arriving late reorder only the steps not yet shown', async () => {
+        let done;
+        state.ev = { promise: new Promise((resolve) => (done = resolve)) };
+        await startWalk([CRYSTAL, TIE, GEM]);
+        state.profits[TIE] = figure(9000);
+        done();
+        await vi.advanceTimersByTimeAsync(10);
+        expect(names()).toEqual(['Star Gem', 'Tie Ore', 'Crystal Shard']);
+    });
+
+    test('expected values arriving between steps keep the item Next names', async () => {
+        let done;
+        state.ev = { promise: new Promise((resolve) => (done = resolve)) };
+        addItem('/items/last_ore', 'Last Ore', figure(10));
+        await startWalk([CRYSTAL, TIE, GEM, '/items/last_ore']);
+        press('queue');
+        await vi.advanceTimersByTimeAsync(10);
+        state.actions = [row(1, GEM)];
+        emitWs('actions_updated', { endCharacterActions: state.actions });
+        state.profits['/items/last_ore'] = figure(9000);
+        done();
+        await vi.advanceTimersByTimeAsync(10);
+        expect(names()).toEqual(['Star Gem', 'Crystal Shard', 'Last Ore', 'Tie Ore']);
+    });
+
+    test('the buy step offers catalysts for the steps that fit the free rows in walk order, and follows a change', async () => {
+        state.asks = { [PRIME]: 1000 };
+        state.inventory = state.inventory.filter((item) => item.itemHrid !== PRIME);
+        drawPanel('Queued Actions (2/3)');
+        await startWalk([CRYSTAL, GEM]);
+        expect(walk.steps.map((step) => step.name)).toEqual(['Star Gem', 'Crystal Shard']);
+        const gemOffer = text().match(/Prime Catalyst ×\d+/)[0];
+        choose('tab');
+        expect(walk.steps.map((step) => step.name)).toEqual(['Crystal Shard', 'Star Gem']);
+        expect(text().match(/Prime Catalyst ×\d+/)[0]).not.toBe(gemOffer);
+        expect(clickThroughReact).not.toHaveBeenCalled();
+    });
+
+    test('a change that leaves nothing to buy goes on to step 1 without pressing anything', async () => {
+        state.asks = { [PRIME]: 1000 };
+        state.inventory = state.inventory.filter((item) => item.itemHrid !== PRIME);
+        // Only Star Gem wants a catalyst, and one queue row is free
+        state.answers = { [CRYSTAL]: priced(300, 200, 100) };
+        drawPanel('Queued Actions (2/3)');
+        await startWalk([CRYSTAL, GEM]);
+        expect(walk.buy).not.toBeNull();
+        choose('tab');
+        expect(walk.buy).toBeNull();
+        expect(text()).toContain('Step 1 of 2: Crystal Shard');
+        expect(clickThroughReact).not.toHaveBeenCalled();
+    });
+
+    test('a setting changed elsewhere mid-walk moves nothing; the next walk uses it', async () => {
+        await startWalk([CRYSTAL, TIE, GEM]);
+        config.setSettingValue('inventoryTabs_alchemyQueueOrder', 'tab');
+        emitDm('items_updated');
+        expect(names()).toEqual(['Star Gem', 'Crystal Shard', 'Tie Ore']);
+        walk.reset();
+        await startWalk([CRYSTAL, TIE, GEM]);
+        expect(names()).toEqual(['Crystal Shard', 'Tie Ore', 'Star Gem']);
+    });
+
+    test('the control is off while the buy walk runs', async () => {
+        state.asks = { [PRIME]: 1000 };
+        state.inventory = state.inventory.filter((item) => item.itemHrid !== PRIME);
+        await startWalk([CRYSTAL, GEM]);
+        const select = () => walkPanel().querySelector('[data-role="order"]');
+        expect(select().disabled).toBe(false);
+        press('queue');
+        expect(walk.buy.phase).toBe('buying');
+        expect(select().disabled).toBe(true);
+    });
+
+    test('on a touch screen the control and the buttons are at least 28px tall', async () => {
+        vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(pointer: coarse)' }));
+        try {
+            await startWalk([CRYSTAL]);
+            for (const role of ['order', 'queue', 'skip', 'stop', 'collapse']) {
+                const height = parseFloat(walkPanel().querySelector(`[data-role="${role}"]`).style.minHeight);
+                expect(height).toBeGreaterThanOrEqual(28);
+            }
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    test('the control is hidden when the panel is folded or the walk has ended', async () => {
+        await startWalk([CRYSTAL]);
+        const orderRow = () => walkPanel().querySelector('[data-role="order-row"]');
+        expect(orderRow().style.display).toBe('flex');
+        press('collapse');
+        expect(orderRow().style.display).toBe('none');
+        press('collapse');
+        press('stop');
+        expect(orderRow().style.display).toBe('none');
     });
 });

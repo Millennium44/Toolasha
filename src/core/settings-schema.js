@@ -3117,6 +3117,18 @@ export const settingsGroups = {
                 help: 'Adds a Toollennium tab to the character panel where you can organize inventory items into personal tabs. + Tab adds one; Queue alchemy walks a tab through alchemy, Bulk sell opens Bulk Sell on it.',
                 requiresRefresh: true,
             },
+            inventoryTabs_alchemyQueueOrder: {
+                id: 'inventoryTabs_alchemyQueueOrder',
+                label: 'Custom Inventory Tabs: Queue alchemy order',
+                type: 'select',
+                default: 'profit',
+                options: [
+                    { value: 'profit', label: 'Most profit first' },
+                    { value: 'tab', label: 'Tab order' },
+                ],
+                requires: 'inventoryTabs',
+                help: 'The order Queue alchemy goes through a tab. Most profit first uses the profit per hour of the action picked for each item; unpriced items go last. Also set on the walk panel.',
+            },
             inventoryTabs_showUnorganized: {
                 id: 'inventoryTabs_showUnorganized',
                 label: 'Custom Inventory Tabs: Show Unorganized bucket',

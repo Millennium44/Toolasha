@@ -1,8 +1,8 @@
 /**
  * Alchemy queue walk (the file keeps its old name).
  *
- * Started from a custom inventory tab's "Queue alchemy" button. It takes the tab's items one at a time, in tab
- * order, and for each picks the best alchemy action (the highest profit per hour of Coinify, Decompose and
+ * Started from a custom inventory tab's "Queue alchemy" button. It takes the tab's items one at a time, most
+ * profitable first or in tab order (the panel's Order control, `orderWalkSteps`), and for each picks the best alchemy action (the highest profit per hour of Coinify, Decompose and
  * Transmute, ranked as the item tooltip's Profits section ranks them), opens that tab on the item, sets Repeat to ∞
  * (an item that transmutes back into itself keeps going until the stack is gone) and puts the best held catalyst
  * for that action in the slot. When every action loses money the step says so and Skip is the highlighted button.
@@ -18,6 +18,10 @@
  * The best catalyst is the alchemy panel's own rule (`computeCatalystAnswer` and `rankCatalystOptions`, as the
  * catalyst picker's mark draws it); a best catalyst the player does not hold is named with a rough count to buy,
  * and the best one they do hold goes in the slot meanwhile.
+ *
+ * The order is worked out when the walk starts, once more if the expected-value calculator finishes after that, and
+ * when the player changes the panel's control (a change from Settings or sync applies to the next walk). Later price, stack or catalyst changes refresh the step's figures but move
+ * nothing. A reorder never moves the step on screen.
  *
  * The walk lives in memory: a reload ends it, a character switch ends it, and Stop ends it.
  */
@@ -64,12 +68,19 @@ import { showToast } from '../../utils/toast.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { makeDraggable } from '../../utils/floating-panel.js';
+import { hasCoarsePointer } from '../../utils/mobile.js';
 import { registerFloatingPanel, unregisterFloatingPanel } from '../../utils/panel-z-index.js';
 import { restoreGeometry, saveGeometry, saveCollapsed, wasCollapsed } from '../../utils/panel-geometry.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
 const GEOMETRY_KEY = 'transmute-queue-walk';
 const PANEL_ID = 'mwi-transmute-queue-walk';
+/** The remembered order: 'profit' or 'tab' */
+export const ORDER_SETTING = 'inventoryTabs_alchemyQueueOrder';
+const ORDER_OPTIONS = [
+    ['profit', 'Most profit first'],
+    ['tab', 'Tab order'],
+];
 /** How long after Queue it the game has to answer with a new row before the press is called ignored */
 export const ACCEPT_TIMEOUT_MS = 4000;
 /** How often the panel is read while a step is set up and waiting */
@@ -244,6 +255,43 @@ export function rankAlchemyActions(hrid, candidates) {
 }
 
 /**
+ * Walk steps in the chosen order. "profit" ranks each item by the figure of the action the walk picks for it, with
+ * `rankAlchemyActions`' own rule applied across items: floors above the best complete figure, then complete figures
+ * (losses included), then other partial figures, then items with no figure. Ties keep tab order.
+ *
+ * @param {Array<{hrid: string, actions: string[], tabIndex: number}>} steps
+ * @param {'profit'|'tab'} order
+ * @param {Array} [all] - Every step of the walk: the best complete figure is taken from all of them, so sorting the
+ *   steps left does not promote a floor that the whole walk's order did not
+ * @returns {Array} A new array of the same steps
+ */
+export function orderWalkSteps(steps, order, all = steps) {
+    const byTab = [...steps].sort((a, b) => a.tabIndex - b.tabIndex);
+    if (order === 'tab') return byTab;
+    const ranks = new Map(all.map((step) => [step, rankAlchemyActions(step.hrid, step.actions)]));
+    const rows = byTab.map((step) => ({ step, rank: ranks.get(step) }));
+    const known = rows.filter((row) => row.rank);
+    const byProfit = (a, b) => b.rank.perHour - a.rank.perHour;
+    const complete = known.filter((row) => !row.rank.partial).sort(byProfit);
+    const bestComplete = [...ranks.values()].reduce(
+        (best, rank) => (rank && !rank.partial ? Math.max(best, rank.perHour) : best),
+        -Infinity
+    );
+    const promoted = known.filter((row) => row.rank.bound === '≥' && row.rank.perHour > bestComplete).sort(byProfit);
+    const rest = known.filter((row) => row.rank.partial && !promoted.includes(row)).sort(byProfit);
+    const unknown = rows.filter((row) => !row.rank);
+    return [...promoted, ...complete, ...rest, ...unknown].map((row) => row.step);
+}
+
+/** The order the player chose @returns {'profit'|'tab'} */
+const chosenOrder = () => (config.getSettingValue(ORDER_SETTING, 'profit') === 'tab' ? 'tab' : 'profit');
+
+/** A compact game button is 24px tall: give a finger 28 @param {HTMLElement} button */
+function fingerSize(button) {
+    if (hasCoarsePointer()) Object.assign(button.style, { minHeight: '28px', minWidth: '28px' });
+}
+
+/**
  * Give a walk button another look. `styleGameButton` adds its hover listeners every call, so only the colors it
  * sets are redone here (the listeners read `_restBg` and `_hoverBg` at event time).
  * @param {HTMLElement} button
@@ -271,6 +319,8 @@ class TransmuteQueueWalk {
     /** @private */
     _reset() {
         this.tabName = '';
+        /** 'profit' or 'tab', read at start and changed only by the panel's control */
+        this.order = 'profit';
         this.characterId = null;
         this.steps = [];
         this.index = 0;
@@ -315,11 +365,12 @@ class TransmuteQueueWalk {
         this._removePanel();
         this._reset();
         this.tabName = tabName;
+        this.order = chosenOrder();
         this.characterId = dataManager.getCurrentCharacterId?.() ?? null;
 
         const { items, skipped } = classifyTransmuteEntries(entries);
         this.skipped = [...skipped];
-        for (const item of items) {
+        for (const [tabIndex, item] of items.entries()) {
             // An action the character's level cannot run is not offered; the item is skipped when none is left
             const reasons = [];
             const actions = [];
@@ -329,7 +380,7 @@ class TransmuteQueueWalk {
                 else actions.push(type);
             }
             if (actions.length === 0) this.skipped.push({ hrid: item.hrid, name: item.name, reason: reasons[0] });
-            else this.steps.push({ ...item, actions, status: 'pending' });
+            else this.steps.push({ ...item, actions, tabIndex, status: 'pending' });
         }
         // Essence and crate drops price only once the expected-value calculator has run; when it has, this walk's
         // ranking is worked out again
@@ -346,10 +397,38 @@ class TransmuteQueueWalk {
 
         this.active = true;
         this._listen();
+        this._orderFrom(0);
         this.buy = this._planBuy();
         if (this.buy) this._render();
         else this._beginStep(0);
         return { started: true, message: '' };
+    }
+
+    /**
+     * Put the steps from `from` onwards in the chosen order; the ones before it stay where they are.
+     * @param {number} from
+     * @private
+     */
+    _orderFrom(from) {
+        this.steps = [...this.steps.slice(0, from), ...orderWalkSteps(this.steps.slice(from), this.order, this.steps)];
+    }
+
+    /**
+     * The player changed the order (remembered for later walks): only what is left moves, never the current step, and nothing is opened or
+     * pressed. In the buy step nothing is current, so every step moves and the offer is worked out again.
+     * @private
+     */
+    _applyOrder(order) {
+        this.order = order === 'tab' ? 'tab' : 'profit';
+        config.setSettingValue(ORDER_SETTING, this.order);
+        if (!this.active) return;
+        if (this.buy) {
+            this._orderFrom(0);
+            this._replanBuy();
+            return;
+        }
+        this._orderFrom(this.index + 1);
+        this._render();
     }
 
     /**
@@ -431,7 +510,8 @@ class TransmuteQueueWalk {
     }
 
     /**
-     * Wait for the expected-value calculator, then re-rank the current step's catalyst if this walk is still the one.
+     * Wait for the expected-value calculator, then, if this walk is still the one, order the steps not yet shown again
+     * and re-rank the current step's catalyst. Between steps the item Next names stays.
      * @param {number} runId
      * @returns {Promise<void>}
      * @private
@@ -442,9 +522,14 @@ class TransmuteQueueWalk {
         } catch (error) {
             console.error('[TransmuteQueueWalk] Expected value start failed:', error);
         }
-        if (this.runId !== runId) return;
-        if (this.buy) this._replanBuy();
-        else this._refreshCatalyst();
+        if (this.runId !== runId || !this.active) return;
+        if (this.buy) {
+            this._orderFrom(0);
+            this._replanBuy();
+            return;
+        }
+        this._orderFrom(this.index + (this.pause ? 2 : 1));
+        this._refreshCatalyst();
     }
 
     /**
@@ -1201,6 +1286,9 @@ class TransmuteQueueWalk {
             const total = this.steps.length;
             line(`Step ${this.index + 1} of ${total}: ${step.name} ×${formatWithSeparator(step.held)}`, 'step');
             line(`${actionLabel(step.action)} · ∞ · catalyst: ${step.catalyst?.label || 'none'}`, 'setup');
+            if (step.perHour === null && this.order === 'profit') {
+                line('No profit figure, so it is listed last', 'unknown', GAME_COLORS.textDim);
+            }
             if (step.partial && !step.loses && step.perHour !== null) {
                 line(
                     `Profit not fully priced (${step.bound} ${formatKMB(step.perHour)}/hr)`,
@@ -1245,6 +1333,7 @@ class TransmuteQueueWalk {
                 again.textContent = 'Open Alchemy again';
                 again.dataset.role = 'reopen';
                 styleGameButton(again, 'primary', true);
+                fingerSize(again);
                 again.addEventListener('click', () => this.reopen());
                 lines.push(again);
             }
@@ -1272,6 +1361,13 @@ class TransmuteQueueWalk {
             toggle.textContent = this.collapsed ? '▸' : '▾';
             toggle.title = this.collapsed ? 'Unfold the panel' : 'Fold the panel to its step line';
         }
+
+        panel.querySelector('[data-role="order-row"]').style.display = this.active && !this.collapsed ? 'flex' : 'none';
+        const orderSelect = panel.querySelector('[data-role="order"]');
+        // Written only when it differs, so a redraw leaves an open list alone
+        if (orderSelect.value !== this.order) orderSelect.value = this.order;
+        // The buy walk is filling forms: a reorder here could leave the buy step and open Alchemy under it
+        orderSelect.disabled = this.buy?.phase === 'buying';
 
         const buttons = panel.querySelector('[data-role="buttons"]');
         // Folded, only Stop stays: a Queue it without the status line above it would be a blind press, and a
@@ -1356,6 +1452,7 @@ class TransmuteQueueWalk {
             padding: '0 4px',
             font: 'inherit',
         });
+        if (hasCoarsePointer()) Object.assign(toggle.style, { minWidth: '28px', minHeight: '28px' });
         toggle.addEventListener('click', () => {
             this.collapsed = !this.collapsed;
             saveCollapsed(GEOMETRY_KEY, this.collapsed);
@@ -1363,6 +1460,31 @@ class TransmuteQueueWalk {
         });
         handle.appendChild(toggle);
         panel.appendChild(handle);
+        // Built once, outside the redrawn body, so a redraw never closes an open list
+        const orderRow = document.createElement('label');
+        orderRow.dataset.role = 'order-row';
+        Object.assign(orderRow.style, { display: 'flex', alignItems: 'center', gap: '6px' });
+        orderRow.append('Order');
+        const orderSelect = document.createElement('select');
+        orderSelect.dataset.role = 'order';
+        Object.assign(orderSelect.style, {
+            font: 'inherit',
+            color: GAME_COLORS.text,
+            background: GAME_FRAME.background,
+            border: GAME_FRAME.border,
+            borderRadius: '4px',
+            minWidth: '0',
+        });
+        if (hasCoarsePointer()) orderSelect.style.minHeight = '32px';
+        for (const [value, label] of ORDER_OPTIONS) {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = label;
+            orderSelect.appendChild(option);
+        }
+        orderSelect.addEventListener('change', () => this._applyOrder(orderSelect.value));
+        orderRow.appendChild(orderSelect);
+        panel.appendChild(orderRow);
         const body = document.createElement('div');
         body.dataset.role = 'body';
         panel.appendChild(body);
@@ -1376,6 +1498,7 @@ class TransmuteQueueWalk {
             button.dataset.role = role;
             button.dataset.variant = variant;
             styleGameButton(button, variant, true);
+            fingerSize(button);
             button.addEventListener('click', onClick);
             buttons.appendChild(button);
         };
