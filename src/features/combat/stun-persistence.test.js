@@ -507,3 +507,59 @@ describe('a real recording', () => {
         expect(deaths).toHaveLength(0);
     });
 });
+
+describe('messages the page handled late', () => {
+    const STUNNED = { pMap: { 0: player({ isStunned: true }) } };
+    const OVER = { pMap: { 0: player() }, mMap: { 0: monster({ cHP: 0, isActive: false }) } };
+
+    /** Play `[message, arrival in ms]` pairs, the wave opening at 0 */
+    function play(messages) {
+        const watch = createStunWatch({ clientData: CLIENT_DATA });
+        watch.newBattle({ monsters: ONE_STUNNER, players: [{ name: 'P' }] }, 0);
+        for (const [message, at] of messages) watch.battleUpdated(message, at);
+        return watch.drain();
+    }
+
+    // The stun lasts 3 s; its caster dies 3.5 s after casting it
+    const played = [
+        [{ pMap: { 0: player() } }, 1000],
+        [STUNNED, 2000],
+        [STUNNED, 4000],
+        [OVER, 5500],
+    ];
+
+    it('does not let a caster that outlived its stun vote for "cancelled" when a freeze hid the time', () => {
+        expect(play(played)[0]).toMatchObject({ qualifies: false, discard: 'deathAfterDuration' });
+        const frozen = played.map(([message], index) => [message, 9000 + index * 5]);
+        expect(play(frozen)[0]).toMatchObject({ qualifies: false, discard: 'lateMessages' });
+    });
+
+    it('drops a stun with the silence in the middle of it', () => {
+        const split = [played[0], played[1], [STUNNED, 7000], [OVER, 7005]];
+        expect(play(split)[0].discard).toBe('lateMessages');
+    });
+
+    it('counts again once the page has caught up', () => {
+        const later = [
+            [played[0][0], 6000],
+            ...[13_000, 14_000, 15_000].map((at, i) => [[STUNNED, STUNNED, OVER][i], at]),
+        ];
+        const steady = [
+            later[0],
+            [{ pMap: { 0: player() } }, 9500],
+            [{ pMap: { 0: player() } }, 12_500],
+            ...later.slice(1),
+        ];
+        expect(play(steady)[0].qualifies).toBe(true);
+    });
+
+    it('is counted in a tally saved before the reason existed, and nothing unknown is', () => {
+        const tally = emptyTally();
+        delete tally.discards.lateMessages;
+        foldEpisode(tally, { qualifies: false, discard: 'lateMessages' }, 1);
+        foldEpisode(tally, { qualifies: false, discard: 'toString' }, 2);
+        expect(tally.discards.lateMessages).toBe(1);
+        expect(summarize(tally, wilsonInterval).discarded).toBe(1);
+        expect(Object.keys(tally.discards)).not.toContain('toString');
+    });
+});

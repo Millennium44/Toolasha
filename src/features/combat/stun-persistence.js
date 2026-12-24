@@ -41,7 +41,7 @@
  * roughly half are not. Guessing which golem stunned you would be inventing the
  * measurement, so an ambiguous wave is discarded and counted as discarded.
  *
- * Three more discards, each of which would otherwise bias the answer:
+ * Four more discards, each of which would otherwise bias the answer:
  *
  * - **The wave ended.** `new_battle` cuts off the evidence mid-episode, and a
  *   stun still flagged when the payload stops arriving looks exactly like a
@@ -52,6 +52,8 @@
  *   well as a persisting one.
  * - **The caster outlived the stun's nominal duration.** Then its death proves
  *   nothing either way.
+ * - **The tab was behind.** After a freeze the queued messages arrive together, so a caster that
+ *   outlived the stun looks as if it died during it, and votes for "cancelled".
  *
  * The discard counts are reported next to the headline rather than hidden,
  * because they are how anyone reading it knows the sample was selected honestly.
@@ -80,6 +82,7 @@
  */
 
 import dataManager from '../../core/data-manager.js';
+import { STALL_MIN_MS } from '../../utils/fight-clock.js';
 
 /** How many stun episodes it takes before the verdict says anything */
 export const MIN_EPISODES = 30;
@@ -101,6 +104,7 @@ export const DISCARD_REASONS = [
     'waveEnded',
     'possibleRestun',
     'noDuration',
+    'lateMessages',
 ];
 
 /** Plain-language names for the discard reasons */
@@ -111,10 +115,17 @@ export const DISCARD_LABELS = {
     waveEnded: 'Wave ended before the stun was seen to end',
     possibleRestun: 'Another stunner could have re-applied it',
     noDuration: 'No stun duration in game data for that caster',
+    lateMessages: 'The tab was behind, so the stun could not be timed',
 };
 
 /** The two directions measured, keyed by the side the stunned unit is on */
 export const DIRECTIONS = { monsterCaster: 'monsterCaster', playerCaster: 'playerCaster' };
+
+/**
+ * A backlog is worked off in less time than it took to pile up, and never watched for longer than this:
+ * how long after a silence arrival times are not believed
+ */
+const MAX_BACKLOG_MS = 30_000;
 
 /** Nanoseconds per second — every duration in the game data is in nanoseconds */
 const NS_PER_SECOND = 1e9;
@@ -219,6 +230,9 @@ export function createStunWatch({ clientData = null } = {}) {
 
     let tick = 0;
     let roster = null;
+    /** When the last message arrived, and until when the ones after a silence may be a frozen tab's backlog */
+    let lastAt = null;
+    let lateUntil = -Infinity;
     /** @type {Map<string, Object>} Per-unit state, keyed by side and slot */
     let units = new Map();
     /** @type {Map<string, Set<string>>} Abilities each player slot has been seen using */
@@ -246,6 +260,20 @@ export function createStunWatch({ clientData = null } = {}) {
             units.set(key, state);
         }
         return state;
+    }
+
+    /**
+     * Take in a message's arrival, and mark the stuns still running when it cannot be trusted. Nothing
+     * inside a battle carries the game's own time, so a stun around a freeze is given up, not repaired.
+     * @param {number} at - Arrival time in ms
+     * @returns {void}
+     */
+    function noteArrival(at) {
+        const silence = lastAt === null ? 0 : at - lastAt;
+        lastAt = at;
+        if (silence >= STALL_MIN_MS) lateUntil = at + Math.min(silence, MAX_BACKLOG_MS);
+        if (at > lateUntil) return;
+        for (const [, state] of units) if (state.stun) state.stun.late = true;
     }
 
     /**
@@ -335,6 +363,7 @@ export function createStunWatch({ clientData = null } = {}) {
             truncated: false,
             casterWasLast: false,
             restunSuspect: false,
+            late: at <= lateUntil,
         };
     }
 
@@ -359,6 +388,7 @@ export function createStunWatch({ clientData = null } = {}) {
          * @returns {void}
          */
         newBattle(payload, at) {
+            noteArrival(at);
             for (const [, state] of units) {
                 if (!state.stun) continue;
                 state.stun.truncated = true;
@@ -399,6 +429,7 @@ export function createStunWatch({ clientData = null } = {}) {
          * @returns {void}
          */
         battleUpdated(payload, at) {
+            noteArrival(at);
             tick += 1;
 
             const sides = [
@@ -567,6 +598,11 @@ export function judgeEpisode(episode, caster) {
         out.discard = 'noDuration';
         return out;
     }
+    // Everything above rests on the order of the messages; the rest needs to know when they were sent
+    if (episode.late) {
+        out.discard = 'lateMessages';
+        return out;
+    }
     if (out.deathMs - episode.startMs >= episode.durationSeconds * 1000) {
         out.discard = 'deathAfterDuration';
         return out;
@@ -633,7 +669,8 @@ export function foldEpisode(tally, episode, now = Date.now()) {
 
     if (!episode.qualifies) {
         const reason = episode.discard;
-        if (reason && reason in tally.discards) tally.discards[reason] += 1;
+        // By the list, not by the tally's own keys: one saved before a reason existed has no key for it
+        if (DISCARD_REASONS.includes(reason)) tally.discards[reason] = (tally.discards[reason] || 0) + 1;
         return tally;
     }
 
