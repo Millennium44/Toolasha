@@ -457,10 +457,12 @@ export function chestBreakdown(entry, dropTable, priceOf) {
  * @param {Object} tally - The tally
  * @param {Object} dropTables - `openableLootDropMap`
  * @param {Function} priceOf - `(itemHrid) => number|null`
+ * @param {Function} [chosenZero] - `(itemHrid) => boolean`, an item a setting counts as nothing: not a missing
+ *   price
  * @returns {Array<Object>} Performances, each with `chestHrid`, `perChestValue` and `perChestMinimum` (a drop
  *   has no price, so the per-chest figure is a floor)
  */
-export function summariseTally(tally, dropTables, priceOf) {
+export function summariseTally(tally, dropTables, priceOf, chosenZero = () => false) {
     // Every chest the game knows about, plus anything in the tally that the game
     // has since stopped listing — history should not vanish on a game update
     const chestHrids = new Set([...Object.keys(dropTables || {}), ...Object.keys(tally || {})]);
@@ -473,7 +475,9 @@ export function summariseTally(tally, dropTables, priceOf) {
             (sum, [itemHrid, count]) => sum + count * (priceOf(itemHrid) || 0),
             0
         );
-        const perChestMinimum = Object.keys(perChest).some((itemHrid) => !(priceOf(itemHrid) > 0));
+        const perChestMinimum = Object.keys(perChest).some(
+            (itemHrid) => !(priceOf(itemHrid) > 0) && !chosenZero(itemHrid)
+        );
         return { chestHrid, perChestValue, perChestMinimum, ...performance };
     });
 

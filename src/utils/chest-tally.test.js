@@ -283,6 +283,15 @@ describe('summariseTally', () => {
 
         const rows = summariseTally({}, dropTables, (hrid) => (hrid === '/items/coin' ? 1 : null));
         expect(rows.find((row) => row.chestHrid === CHEST).perChestMinimum).toBe(true);
+
+        // A setting that counts the drop as nothing is a choice, not a missing price
+        const chosen = summariseTally(
+            {},
+            dropTables,
+            (hrid) => (hrid === '/items/coin' ? 1 : null),
+            (hrid) => hrid !== '/items/coin'
+        );
+        expect(chosen.every((row) => row.perChestMinimum === false)).toBe(true);
     });
 
     test('unopened chests wait behind the ones with a verdict', () => {

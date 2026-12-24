@@ -1334,7 +1334,9 @@ class TreasureTracker {
         // it is only ever defensive — a ledger the purge has not yet reached
         // (an unreadable flag read, a write that has not landed) or a stray
         // row folded in from a peer that has not purged either.
-        const rows = summariseTally(withoutScrolls(this.tally), dropTables, this._priceOf());
+        const rows = summariseTally(withoutScrolls(this.tally), dropTables, this._priceOf(), (itemHrid) =>
+            this._chosenZero(itemHrid)
+        );
         // Totals are taken before sorting, because they are the same figures
         // whichever way the rows are ordered
         const totals = tallyTotals(rows);
@@ -1461,6 +1463,21 @@ class TreasureTracker {
         if (mode === 'zero') return null;
         if (mode === 'mirror') return getItemPrice(MIRROR_HRID, { context: 'profit', side: 'sell' }) || null;
         return this._tokenValue(itemHrid);
+    }
+
+    /**
+     * Whether a setting counts this untradable reward as nothing, which is the player's choice and not a
+     * missing price. Follows {@link _untradableValue}'s two 'zero' answers.
+     * @param {string} itemHrid - The item
+     * @returns {boolean}
+     */
+    _chosenZero(itemHrid) {
+        if (isScrollItem(itemHrid)) return this.settings.scrollValue === 'zero';
+        return (
+            this.settings.capeValue === 'zero' &&
+            isEquipmentItem(itemHrid) &&
+            this._derivedValue(itemHrid) === undefined
+        );
     }
 
     /**
