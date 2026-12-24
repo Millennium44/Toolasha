@@ -12,6 +12,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - Production arbitrage marks a sale nobody has an order for as "price estimated" and lists it after the priced ones.
 - The philo calculator no longer costs materials at a single low buy offer when none are for sale.
 
+### Combat, key and philo figures count prices the same way
+
+- The combat summary now takes market tax off every drop, as Combat Statistics does. Before, only chests were taxed, so totals can read up to 4% lower.
+- Your own price for a dungeon key, or for food on the dungeon returns board, is now used.
+- Combat Statistics says when a key has no price instead of quietly leaving it out of the profit.
+- The philo calculator's Instant column no longer counts essences at the higher asking price, and marks a missing Philosopher's Stone price.
+
 <!-- shipped in 3.105.0 -->
 
 ### Right prices for items new to the market
