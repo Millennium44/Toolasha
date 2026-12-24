@@ -26,6 +26,11 @@ Refreshing twice in a row during a fight started the damage graph over. It now c
 
 The goals for equipping any belt or Explorer's piece, and for gathering one of the new top-tier resources, now show the cheapest way to do them with a Go button.
 
+### Enhancing rare find and offline status read right
+
+- The "Rare Find" line in the enhancing panel and simulator settings now counts your guild's Rarity shrine, the Seal of Rare Find and MooPass.
+- Character select no longer calls a character you just left "outdated" when your device's clock runs slow.
+
 ### Bigger buttons on phones
 
 On a touch screen the small header buttons on the Overlay, Queue Monitor, Dungeon Tracker, Consumables, What's New, custom inventory tabs and the Combat Sim's pickers are now big enough to press. The Enhancement Tracker's title is no longer cut off on a phone.
