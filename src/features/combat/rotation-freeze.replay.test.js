@@ -89,15 +89,17 @@ describe('the rotation audit', () => {
         expect(read).toEqual(play(recording, ticks, { watching: false }));
     });
 
-    test.each(recordings)('%s: a wait as a battle opens is not a freeze', (_name, recording) => {
+    // A test per wait: one recording takes seconds to play this often, and all three together pass the time limit
+    const waits = recordings.flatMap(([name, recording]) =>
+        [12_000, 20_000, 40_000].map((wait) => [name, wait, recording])
+    );
+    test.each(waits)('%s: a wait of %i ms as a battle opens is not a freeze', (_name, wait, recording) => {
         const { ticks } = session(recording);
         const starts = ticks.flatMap((tick, index) => (index && tick.type === 'new_battle' ? [index] : []));
-        for (const wait of [12_000, 20_000, 40_000]) {
-            for (const start of starts.slice(0, 15)) {
-                for (const from of [start, start + 1]) {
-                    const waited = ticks.map((tick, index) => ({ ...tick, at: tick.at + (index >= from ? wait : 0) }));
-                    expect(play(recording, waited)).toEqual(play(recording, waited, { watching: false }));
-                }
+        for (const start of starts.slice(0, 15)) {
+            for (const from of [start, start + 1]) {
+                const waited = ticks.map((tick, index) => ({ ...tick, at: tick.at + (index >= from ? wait : 0) }));
+                expect(play(recording, waited)).toEqual(play(recording, waited, { watching: false }));
             }
         }
     });
