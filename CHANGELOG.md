@@ -115,6 +115,7 @@ On the best valuation, enhancement and net worth costs now update when you level
 
 - The live chance starts from the room's simulated chance and leans on the fight more as it goes on, so it no longer jumps to 0% or 100% early.
 - After a page reload mid-fight it keeps the real time left instead of starting a new two minutes.
+- Monster Stat Check's uptime harness counts every swing of a one-monster fight. It used to miss about one in six.
 
 ### Alchemy History counts every catalyst transmute
 
