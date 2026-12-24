@@ -307,7 +307,11 @@ describe('a list that is not in hand is never written over', () => {
         for (let i = 0; i < 5; i++) await Promise.resolve();
         expect(lists.watch(ME, SCALE)).toEqual({ ok: false, why: 'not loaded' });
         expect(lists.setSavingsRoute(ME, SWORD, 0, 'buy')).toEqual({ ok: false, why: 'not loaded' });
+        const pins = pricePanel.loadPrefs();
+        expect(lists.setPriceTarget(ME, SCALE, 0, 'ask', 5)).toEqual({ ok: false, why: 'not loaded' });
+        expect(lists.removePriceTarget(ME, '/items/milk', 0, true)).toEqual({ ok: false, why: 'not loaded' });
         open();
+        await pins;
         storageMock.gate = null;
         await Promise.all(loading);
         await settle();
