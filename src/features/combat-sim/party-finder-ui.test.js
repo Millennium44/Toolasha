@@ -2151,6 +2151,21 @@ describe('include my party', () => {
         expect(tab.sortedRows().map(labelOfRow).sort()).toEqual(['You + Captain', 'You alone']);
     });
 
+    test('a member whose profile shows no gear says so on their row', async () => {
+        setParty([
+            ['c1', 'Captain', build(100)],
+            ['c2', 'Mate', build(90)],
+        ]);
+        state.built.profileStatus = [
+            { hrid: 'player2', name: 'Captain', found: true, gearless: true, hidden: true },
+            { hrid: 'player3', name: 'Mate', found: true, gearless: false, hidden: false },
+        ];
+        await mountTab();
+        const [captain, mate] = partyRows();
+        expect(captain.querySelector('[data-pf-party-gearless]').title).toContain('their profile hides equipment');
+        expect(mate.querySelector('[data-pf-party-gearless]')).toBeNull();
+    });
+
     test('the party rows never reach the saved roster', async () => {
         seedRoster([['a', 'Ann', build(80)]]);
         const before = structuredClone(state.db);

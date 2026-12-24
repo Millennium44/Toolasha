@@ -77,6 +77,7 @@ import { tuneTemplate, clearTunerCache } from './party-template-tuner.js';
 import { readHoursBox } from './sim-hours-input.js';
 import { BUTTON_LOOK, GAME_COLORS } from '../../utils/game-look.js';
 import { getItemDetailResolved } from '../../utils/talisman-belt-aliases.js';
+import { sharedProfileWarning } from '../../utils/shared-profile-status.js';
 import { PARTY_TEMPLATES, TEMPLATE_ROLE_GROUPS, templatesForGroup, templateTeammateName } from './party-templates.js';
 import {
     planSweep,
@@ -1159,7 +1160,9 @@ export class PartyFinderTab {
                     delete build[field];
                 }
             }
-            members.push({ characterID: member.characterID, characterName: name, dto: build });
+            const status = dto ? built?.profileStatus?.find((entry) => entry.hrid === hrid) : null;
+            const gearWarning = status?.gearless ? sharedProfileWarning(name, status).text : null;
+            members.push({ characterID: member.characterID, characterName: name, dto: build, gearWarning });
         });
         settle(members, '');
     }
@@ -1218,6 +1221,14 @@ export class PartyFinderTab {
                 ? `${row.name} (saved party: ${row.savedParty})`
                 : `${row.name} (in party)`;
             line.appendChild(name);
+            if (row.gearWarning) {
+                const gear = document.createElement('span');
+                gear.dataset.pfPartyGearless = '';
+                gear.style.cssText = 'color:#e0703a; font-size:11px;';
+                gear.textContent = 'simulated with NO gear';
+                gear.title = row.gearWarning;
+                line.appendChild(gear);
+            }
             if (row.status === 'missing') {
                 const why = document.createElement('span');
                 why.dataset.pfPartyMissing = '';

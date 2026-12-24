@@ -847,6 +847,7 @@ export function planPartyLock({
             status: ready ? 'ready' : 'missing',
             duplicates,
             savedParty: member.savedParty || null,
+            gearWarning: (ready && member.gearWarning) || null,
         });
         if (ready) {
             const picks = auraPicks.get(id);
