@@ -192,6 +192,21 @@ describe('CombatLevelProgress', () => {
         expect(staminaTextContainer.querySelector('.mwi-combat-level-precise')).toBeNull();
     });
 
+    test('the title follows the whole level when the decimal stays the same', () => {
+        dataManager.getSkills.mockReturnValue(makeSkills({ stamina: 5, attack: 6, defense: 11 }));
+        feature.initialize();
+        const companion = () => document.querySelector('.mwi-combat-level-precise');
+        const before = decimalCombatLevel(dataManager.getSkills());
+        const first = companion().textContent;
+
+        // Ten more Stamina is exactly one combat level, so the decimal stays put
+        dataManager.getSkills.mockReturnValue(makeSkills({ stamina: 15, attack: 6, defense: 11 }));
+        dataManagerHandlers.get('skills_updated')();
+
+        expect(companion().textContent).toBe(first);
+        expect(companion().title).toContain(`native display: ${Math.floor(before) + 1}`);
+    });
+
     test('removes the companion span when required data becomes unavailable (e.g. character switching)', () => {
         dataManager.getSkills.mockReturnValue(makeFullSkillSet());
         feature.initialize();

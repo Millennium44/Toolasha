@@ -148,9 +148,10 @@ class CombatLevelProgress {
 
         const decimalText = rawCombatLevel.toFixed(1).split('.')[1];
         const text = `.${decimalText}`;
-        if (span.textContent === text) return;
-        span.textContent = text;
-        span.title = `Combat Level from current whole skill levels · native display: ${Math.floor(rawCombatLevel)}`;
+        // Compared apart: 133.2 rising to 134.2 keeps the decimal and changes the title
+        const title = `Combat Level from current whole skill levels · native display: ${Math.floor(rawCombatLevel)}`;
+        if (span.textContent !== text) span.textContent = text;
+        if (span.title !== title) span.title = title;
     }
 
     /**
