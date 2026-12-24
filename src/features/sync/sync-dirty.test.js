@@ -671,6 +671,20 @@ describe('the interval push to a chunk gist with only hot records written (#909)
             expect(gist.writes[1].manifest.hash).toBe('h:{"local":2}');
         });
 
+        test('sends nothing while a rate limit stands, and what was held once it lifts', async () => {
+            const page = hiddenPage();
+            write('xpHistory', ['xpHistory_603281']);
+            payload.text = '{"local":2}';
+            syncManager._noteRateLimit(new Date(Date.now() + 5 * 60 * 1000));
+            page.hide();
+            await settle();
+            expect(gist.writes).toHaveLength(1);
+            minutesLater(16 + 6);
+            page.hide();
+            await settle();
+            expect(gist.writes).toHaveLength(2);
+        });
+
         test('hidden again five minutes after its push, with fresh hot writes, it waits', async () => {
             const page = hiddenPage();
             write('xpHistory', ['xpHistory_603281']);

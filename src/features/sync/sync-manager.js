@@ -450,6 +450,18 @@ class SyncManager {
          * a token or passphrase change, a character switch and any gist link change.
          */
         this.heldUpload = null;
+        /** Why each half last failed, `{at, why, saving}`, until it works again. Memory only: what this tab saw */
+        this.lastFailure = { push: null, pull: null };
+        /** When a pull in this tab last worked (a pull's stored stamp is the gist's own time), or null */
+        this.lastPullAt = null;
+        /** A returned failure's own message, for the status line; the outcome carries only its reason */
+        this.quietWhy = null;
+        /** Failures told and not over: `{label, kind, key, toast}`; see `_halfWorked` */
+        this.failureNotices = [];
+        /** The held-back records last named on screen; see `_doPull` */
+        this.heldSaid = null;
+        /** A rate limit GitHub named an end for, `{from, until}` on this device's clock, or null */
+        this.rateLimit = null;
     }
 
     /**
@@ -511,8 +523,9 @@ class SyncManager {
         // Another token may reach another account's gists: nothing read with the old one is kept
         const forgetChunks = () => {
             clearRawFileCache();
-            // Whether this one works is news, whatever was said of the last
+            // Whether this one works is news, whatever was said of the last; so is any limit on it
             this._forgetAuthNotices();
+            this.rateLimit = null;
         };
         config.onSettingChange('sync_token', forgetChunks);
         this.settingListeners.push(['sync_token', forgetChunks]);
@@ -1097,10 +1110,13 @@ class SyncManager {
                     return this._doPush(silent, opToken, false, null, checkRounds + 1);
                 }
                 if (!silent) {
-                    showToast('Sync push stopped: the gist kept changing while it was being checked. Try again.', {
-                        kind: 'warn',
-                        duration: 0,
-                    });
+                    this._trackFailure(
+                        'push',
+                        showToast('Sync push stopped: the gist kept changing while it was being checked. Try again.', {
+                            kind: 'warn',
+                            duration: 0,
+                        })
+                    );
                 }
                 return { ok: false, reason: 'behind' };
             }
@@ -1119,6 +1135,8 @@ class SyncManager {
             // listed is retried by the next interval.
             if (unattended && error instanceof GistError && ['passphrase', 'unlisted'].includes(error.kind)) {
                 console.warn(`[Sync] Skipped an automatic push (${error.kind}): ${error.message}`);
+                this.quietWhy = error.message;
+                this._noteRateLimit(error.resetAt);
                 return { ok: false, reason: error.kind };
             }
             throw error;
@@ -1305,6 +1323,7 @@ class SyncManager {
             if (!unattended) throw error;
             if (error instanceof GistError && error.kind === 'passphrase') {
                 console.warn(`[Sync] Skipped an automatic merge (passphrase): ${error.message}`);
+                this.quietWhy = error.message;
                 return { ok: false, reason: 'passphrase' };
             }
             // A gist that is corrupt or in a newer format stays that way until
@@ -1312,6 +1331,7 @@ class SyncManager {
             // Saying so every interval is noise; once is the record.
             if (error instanceof GistError && error.kind === 'parse') {
                 this._logStuckOnce('parse', error);
+                this.quietWhy = error.message;
                 return { ok: false, reason: 'parse' };
             }
             throw error;
@@ -1338,11 +1358,14 @@ class SyncManager {
         } catch (error) {
             this._logStuckOnce('unmergeable', error);
             if (!unattended) {
-                showToast(
-                    `Sync push stopped: the gist could not be merged with this device's data ` +
-                        `(${error?.message || 'unknown reason'}). Nothing was pushed. "Push and overwrite the ` +
-                        'gist" replaces it instead.',
-                    { kind: 'error', duration: 0 }
+                this._trackFailure(
+                    'push',
+                    showToast(
+                        `Sync push stopped: the gist could not be merged with this device's data ` +
+                            `(${error?.message || 'unknown reason'}). Nothing was pushed. "Push and overwrite the ` +
+                            'gist" replaces it instead.',
+                        { kind: 'error', duration: 0 }
+                    )
                 );
             }
             return { ok: false, reason: 'unmergeable' };
@@ -1580,6 +1603,7 @@ class SyncManager {
                     opToken,
                 });
                 if (error instanceof GistError && error.kind === 'passphrase') {
+                    this.quietWhy = error.message;
                     return { ok: false, reason: 'passphrase' };
                 }
                 if (!(error instanceof GistError) || error.kind === 'parse') {
@@ -2443,9 +2467,12 @@ class SyncManager {
      */
     _heldBackResult(silent) {
         if (!silent) {
-            showToast(
-                'Sync push paused: some downloaded records are still waiting. Pull again after storage recovers.',
-                { kind: 'warn', duration: 0 }
+            this._trackFailure(
+                'push',
+                showToast(
+                    'Sync push paused: some downloaded records are still waiting. Pull again after storage recovers.',
+                    { kind: 'warn', duration: 0 }
+                )
             );
         }
         return { ok: false, reason: 'held-back' };
@@ -2754,7 +2781,12 @@ class SyncManager {
             // exists, and applying it now would silently undo whatever that
             // operation just did.
             if (!this._stillOwns(opToken)) return this._supersededResult(silent, 'pull', opToken);
-            if (answer === 'push') return this._doPush(false, opToken);
+            if (answer === 'push') {
+                const pushed = await this._doPush(false, opToken);
+                // One that did not go up is this pull's failure, as its toast says
+                if (pushed?.ok) this._noteOutcome('push', pushed);
+                return pushed;
+            }
             if (answer !== 'pull' && answer !== 'merge') return { ok: true, skipped: true, reason: 'cancelled' };
             pushBack = answer === 'merge';
             gistChosen = answer === 'pull';
@@ -2781,10 +2813,16 @@ class SyncManager {
         // even if it lands only part of the data. Unmarked, that tab could apply its older copy over it.
         if (!(await rememberLocal({ [KEY_APPLY_EPOCH]: `${Date.now()}-${Math.random().toString(36).slice(2)}` }))) {
             console.error('[Sync] Could not mark the pull before applying it; nothing was applied.');
-            showToast('Sync pull could not write to storage. Nothing was applied; reload and try again.', {
-                kind: 'error',
-                duration: 0,
-            });
+            if (this._sayIncompleteOnce(silent, 'incomplete:nothing-applied')) {
+                this._trackFailure(
+                    'pull',
+                    showToast('Sync pull could not write to storage. Nothing was applied; reload and try again.', {
+                        kind: 'error',
+                        duration: 0,
+                    }),
+                    { kind: 'incomplete', key: 'incomplete:nothing-applied' }
+                );
+            }
             return { ok: false, reason: 'incomplete-apply' };
         }
         if (!this._stillOwns(opToken)) return this._supersededResult(silent, 'pull', opToken);
@@ -2853,6 +2891,15 @@ class SyncManager {
             // Stores that did write are latched against further saves, so stored data changed under this
             // tab (auto-reload may act); with nothing latched this is a write failure, recovery only
             const changedUnderneath = Number(latched) > 0 || (latchedKeys?.length ?? 0) > 0;
+            // The interval's retry failing on the same records is no news. One that latched something always is:
+            // changes made before the reload are lost, so it is said each time, as before
+            const notice = `incomplete:${JSON.stringify([
+                (failed || []).map((entry) => entry.store).sort(),
+                (mergeHeld || []).map((entry) => `${entry.store}/${entry.key}/${entry.label}`).sort(),
+            ])}`;
+            if (!this._sayIncompleteOnce(silent, notice) && !changedUnderneath) {
+                return { ok: false, reason: 'incomplete-apply' };
+            }
             const reloadPrompt = this._recordReloadPrompt(
                 'sync-pull',
                 'Sync pull did not apply cleanly; reload advised',
@@ -2865,14 +2912,23 @@ class SyncManager {
                     ],
                 }
             );
-            showToast(
+            const toast = showToast(
                 mergeHeld?.length
                     ? `Sync pull could not safely combine ${mergeHeld.map((entry) => entry.label).join(', ')}. ` +
                           "This device's copies were kept. Nothing was recorded as synced; reload and pull again."
                     : `Sync pull could not write ${stores || 'some stores'}. Nothing was recorded as synced — ` +
                           'free some space or reload and try again.',
-                { kind: 'error', duration: 0, onClose: () => reloadPrompt?.settle('dismissed') }
+                {
+                    kind: 'error',
+                    duration: 0,
+                    // Taken down by a later pull that worked, it was not the player who dismissed it
+                    onClose: (reason) => {
+                        if (reason !== 'programmatic') reloadPrompt?.settle('dismissed');
+                    },
+                }
             );
+            // With something latched the reload is still owed after a later pull works, so that toast stays up
+            this._trackFailure('pull', changedUnderneath ? null : toast, { kind: 'incomplete', key: notice });
             return { ok: false, reason: 'incomplete-apply' };
         }
 
@@ -3065,6 +3121,15 @@ class SyncManager {
             return { ok: true, merged: merged?.length || 0 };
         }
 
+        // The interval retries held records on every pull. The same ones, still held since the last pull (its
+        // marker was there when this one started) and with nothing to reload for, were already said
+        const heldNow = heldBack
+            ? JSON.stringify(mergeHeld.map((entry) => `${entry.store}/${entry.key}/${entry.label}`).sort())
+            : null;
+        const heldRepeat = silent && latched === 0 && !notCombined && Boolean(held) && this.heldSaid === heldNow;
+        this.heldSaid = heldNow;
+        if (heldBack && heldRepeat) return { ok: true, merged: merged?.length || 0 };
+
         // Not politeness: the stores this pull replaced stop accepting writes
         // until the reload (see `storage.finishRestore`), because anything this
         // session still holds in memory is the pre-pull copy and writing it
@@ -3122,6 +3187,7 @@ class SyncManager {
             await this._leavePushOwed(opToken, appliedHash);
             throw error;
         }
+        this._noteOutcome('push', pushed);
         // A trim dialog the player cancelled sends nothing either, and stands the push down as a success
         if (pushed?.ok === false || pushed?.reason === 'cancelled') await this._leavePushOwed(opToken, appliedHash);
         return { ok: true, merged: mergedCount, pushedBack: pushed?.ok === true && !pushed?.skipped };
@@ -3552,6 +3618,169 @@ class SyncManager {
     _resetOnceNotices() {
         this._toastedSilently = null;
         this._stuckLogged = null;
+        this.heldSaid = null;
+        // What was last told was about the gist this device has let go
+        this.lastFailure = { push: null, pull: null };
+        this.lastPullAt = null;
+    }
+
+    /**
+     * Whether an automatic sync should say this, and note that it did. A pressed one always says it, and does
+     * not use up the automatic one's notice.
+     * @param {boolean} silent - Whether nobody pressed a button for it
+     * @param {string} key - What the notice is about
+     * @returns {boolean} False when it was already said
+     * @private
+     */
+    _sayOnce(silent, key) {
+        if (!silent) return true;
+        this._toastedSilently = this._toastedSilently || new Set();
+        if (this._toastedSilently.has(key)) return false;
+        this._toastedSilently.add(key);
+        return true;
+    }
+
+    /**
+     * `_sayOnce` for a pull that did not apply whole, where another set of records is a change: the set before it
+     * is forgotten, so going back to it is news too.
+     * @param {boolean} silent - Whether nobody pressed a button for it
+     * @param {string} key - `incomplete:` and what was not applied
+     * @returns {boolean} False when it was already said
+     * @private
+     */
+    _sayIncompleteOnce(silent, key) {
+        for (const said of [...(this._toastedSilently || [])]) {
+            if (said.startsWith('incomplete:') && said !== key) this._toastedSilently.delete(said);
+        }
+        return this._sayOnce(silent, key);
+    }
+
+    /**
+     * Keep a failure's notice until the half it is about works again.
+     * @param {'push'|'pull'} label - The half that failed
+     * @param {{dismiss: Function}|null|undefined} toast - Its toast, when it should come down then
+     * @param {{kind?: string, key?: string|null}} [notice] - The failure's kind, and its once-only key
+     * @private
+     */
+    _trackFailure(label, toast, { kind = 'stopped', key = null } = {}) {
+        this.failureNotices.push({ label, kind, key, toast: toast ?? null });
+    }
+
+    /**
+     * Take down the failure toasts that are over, and let the same problems be said again.
+     * @param {(notice: {label: string, kind: string}) => boolean} isOver - Which ones
+     * @private
+     */
+    _endFailures(isOver) {
+        const over = this.failureNotices.filter(isOver);
+        if (!over.length) return;
+        this.failureNotices = this.failureNotices.filter((notice) => !over.includes(notice));
+        for (const { key, toast } of over) {
+            if (key) this._toastedSilently?.delete(key);
+            toast?.dismiss?.();
+        }
+    }
+
+    /**
+     * One half got through to the gist: its last failure is over, and what was said of it.
+     *
+     * Not a record that could not be read (`store-unreadable`): a pull in step with the gist reads few of them,
+     * so only a push that went up clears that (see `_runUntraced`).
+     *
+     * Nor a download that could not be saved here, when this one saved nothing either: a gist that has not moved,
+     * or one stood down on, proves GitHub answers and nothing about this device's storage.
+     * @param {'push'|'pull'} label - The half that worked
+     * @param {string} [reason] - Why it applied nothing, when it did not
+     * @private
+     */
+    _halfWorked(label, reason) {
+        const savedNothing = label === 'pull' && (reason === 'not-modified' || reason === 'conflict');
+        if (!savedNothing || !this.lastFailure[label]?.saving) this.lastFailure[label] = null;
+        this.rateLimit = null;
+        this._forgetOutageNotices(label);
+        this._endFailures(
+            (notice) =>
+                notice.label === label &&
+                notice.kind !== 'store-unreadable' &&
+                !(savedNothing && notice.kind === 'incomplete')
+        );
+    }
+
+    /**
+     * Take what a push or pull returned into the status line. An outcome that never asked GitHub (nothing
+     * changed, another tab's turn, held for a settings load) says nothing about whether that half works.
+     * @param {'push'|'pull'} label - The half
+     * @param {{ok: boolean, skipped?: boolean, reason?: string}|undefined} outcome - What it returned
+     * @private
+     */
+    _noteOutcome(label, outcome) {
+        if (outcome?.ok) {
+            if (outcome.skipped && !GIST_READ_REASONS.has(outcome.reason)) {
+                // Everything here is in the gist, so there is no failed push left to speak of
+                if (label === 'push' && outcome.reason === 'gist-has-it') this.lastFailure.push = null;
+                return;
+            }
+            this._halfWorked(label, outcome.reason);
+            // One that stood down because both sides moved took nothing, and an unchanged gist does not make up
+            // for a download that is still not saved here
+            if (label === 'pull' && outcome.reason !== 'conflict' && !this.lastFailure.pull) {
+                this.lastPullAt = new Date().toISOString();
+            }
+            return;
+        }
+        const why = RETURNED_FAILURES[outcome?.reason];
+        if (!why) return;
+        const saving = outcome.reason === 'incomplete-apply' || outcome.reason === 'unconfirmed-apply';
+        this._noteFailure(label, saving ? why : this.quietWhy || why, saving);
+    }
+
+    /**
+     * Remember why one half failed, for the status line.
+     * @param {'push'|'pull'} label - The half
+     * @param {string} message - The failure's message
+     * @param {boolean} [saving=false] - A download that could not be saved here, rather than one that did not come
+     * @private
+     */
+    _noteFailure(label, message, saving = false) {
+        this.lastFailure[label] = { at: new Date().toISOString(), why: shortReason(message), saving };
+    }
+
+    /**
+     * Remember when GitHub said a rate limit lifts. A time it did not give, or already past, sets nothing.
+     * @param {Date|null|undefined} resetAt - From the refusal, on this device's clock
+     * @private
+     */
+    _noteRateLimit(resetAt) {
+        const until = resetAt instanceof Date ? resetAt.getTime() : NaN;
+        const from = Date.now();
+        if (until > from) this.rateLimit = { from, until };
+    }
+
+    /**
+     * Whether a rate limit still stands. A clock set back to before it was noted ends it rather than extends it.
+     * @returns {boolean} True while GitHub would refuse
+     * @private
+     */
+    _rateLimitStands() {
+        const now = Date.now();
+        return Boolean(this.rateLimit) && now >= this.rateLimit.from && now < this.rateLimit.until;
+    }
+
+    /**
+     * One tick of the repeating schedule, let pass while a rate limit stands: the next tick does the same work.
+     *
+     * Only the schedule and the hidden tab's push wait. A pressed sync always tries, and so do the three page-load
+     * pulls and the push on a takeover: those do not come again, and a refused request costs less than a chance missed.
+     * @param {'push'|'pull'} label - The half this tick runs
+     * @param {Function} run - Starts it
+     * @private
+     */
+    _scheduledTick(label, run) {
+        if (this._rateLimitStands()) {
+            traceSync('held-for-rate-limit', { label });
+            return;
+        }
+        run();
     }
 
     /**
@@ -3588,27 +3817,68 @@ class SyncManager {
     }
 
     /**
-     * A one-line summary for the settings panel.
+     * A short summary for the settings panel: where the gist link stands, when each half last worked, and what
+     * stands in the way. Failures and the last pull are what this tab saw; the rest is stored for the device.
      * @returns {Promise<string>} Status text
      */
     async describeStatus() {
         if (!config.getSetting('sync_enabled', false)) return 'Sync is off.';
         if (!this._token()) return 'Sync is on, but no GitHub token is set.';
-        const gistId = await storage.get(KEY_GIST_ID, STORE, null);
-        const lastSyncedAt = await storage.get(KEY_LAST_SYNCED_AT, STORE, null);
+        const parts = [await this._describeLink()];
+        for (const label of ['push', 'pull']) {
+            const failure = this.lastFailure[label];
+            if (failure) parts.push(`The last ${label} failed (${formatWhen(failure.at)}): ${failure.why}`);
+        }
+        if (config.getSetting('sync_auto', false) && this._rateLimitStands()) {
+            const until = new Date(this.rateLimit.until).toLocaleTimeString();
+            parts.push(`Automatic sync waits until ${until}, when GitHub's limit lifts.`);
+        }
+        return parts.join(' ');
+    }
+
+    /**
+     * The stored half of `describeStatus`. A record that cannot be read is said to be unreadable, never taken for
+     * one that is not there: that told a linked device it had no gist yet.
+     * @returns {Promise<string>} Status text
+     * @private
+     */
+    async _describeLink() {
+        const keys = [
+            KEY_GIST_ID,
+            KEY_LAST_SYNCED_AT,
+            KEY_LAST_PUSHED_AT,
+            KEY_START_NEW,
+            KEY_LINK_PENDING,
+            KEY_MERGE_HELD,
+        ];
+        const reads = await Promise.all(keys.map((key) => storage.tryGet(key, STORE)));
+        if (reads.some((read) => !read)) return 'The sync status could not be read just now.';
+        const [gistId, lastSyncedAt, lastPushedAt, startNew, linkPending, held] = reads.map((read) =>
+            read.found ? (read.value ?? null) : null
+        );
         if (!gistId) {
-            if (await storage.get(KEY_START_NEW, STORE, null)) {
-                return `Ready. The next Push creates a new gist for ${serverName(serverKind())}.`;
-            }
-            return 'Ready. No gist yet — press Push to find or create one.';
+            return startNew
+                ? `Ready. The next Push creates a new gist for ${serverName(serverKind())}.`
+                : 'Ready. No gist yet — press Push to find or create one.';
         }
-        if (!lastSyncedAt && (await storage.get(KEY_LINK_PENDING, STORE, null))) {
-            return (
-                'Linked to a gist, not yet synced. Automatic sync waits until you Push (and choose "Merge with ' +
-                'the gist and push") or Pull once.'
+        const parts = [];
+        if (!lastSyncedAt) {
+            parts.push(
+                linkPending
+                    ? 'Linked to a gist, not yet synced. Automatic sync waits until you Push (and choose "Merge with ' +
+                          'the gist and push") or Pull once.'
+                    : 'Linked to a gist, not yet synced.'
             );
+        } else {
+            if (lastPushedAt) parts.push(`Last successful push: ${formatWhen(lastPushedAt)}.`);
+            // The stored stamp is the time of the gist's copy, not of the pull that took it: only a pull this
+            // tab saw has a time of its own
+            if (this.lastPullAt) parts.push(`Last successful pull: ${formatWhen(this.lastPullAt)}.`);
+            else if (lastSyncedAt !== lastPushedAt) parts.push(`Last synced ${formatWhen(lastSyncedAt)}.`);
+            else parts.push('No pull since this page loaded.');
         }
-        return lastSyncedAt ? `Last synced ${formatWhen(lastSyncedAt)}.` : 'Linked to a gist, not yet synced.';
+        if (held) parts.push('Pushes are paused until a pull brings in the records still waiting.');
+        return parts.join(' ');
     }
 
     /**
@@ -3810,7 +4080,7 @@ class SyncManager {
         traceSync('schedule-started');
         this.timers.registerInterval(
             setInterval(() => {
-                this.push({ silent: true, unattended: true, hourly: true });
+                this._scheduledTick('push', () => this.push({ silent: true, unattended: true, hourly: true }));
             }, AUTO_PUSH_INTERVAL_MS)
         );
 
@@ -3822,10 +4092,10 @@ class SyncManager {
         this.timers.scheduleTimeout(() => {
             this.timers.registerInterval(
                 setInterval(() => {
-                    this.pull({ silent: true });
+                    this._scheduledTick('pull', () => this.pull({ silent: true }));
                 }, AUTO_PUSH_INTERVAL_MS)
             );
-            this.pull({ silent: true });
+            this._scheduledTick('pull', () => this.pull({ silent: true }));
         }, AUTO_PULL_OFFSET_MS);
     }
 
@@ -3862,6 +4132,8 @@ class SyncManager {
      */
     async _pushHeldOnHidden() {
         if (!this.isLeader || this.busy || !config.getSetting('sync_auto', false)) return null;
+        // Every switch away from the tab comes here, so a rate limit holds these as it does the schedule
+        if (this._rateLimitStands()) return null;
         const scope = await this._readScope();
         const storedHash = await readBookkeeping(KEY_LAST_HASH, null);
         if (unchangedSinceClean(scope, storedHash)) return null;
@@ -4492,6 +4764,7 @@ class SyncManager {
         const token = (this._busySeq = (this._busySeq || 0) + 1);
         this.busy = token;
         this.busySince = Date.now();
+        this.quietWhy = null;
         try {
             // A takeover skips the cross-tab lock: the wedged operation it is
             // replacing is the very thing still holding it
@@ -4504,28 +4777,31 @@ class SyncManager {
                 this._toastedSilently?.delete('store-unreadable');
                 this._toastedSilently?.delete(DAMAGED_RECORD_NOTICE);
                 this._forgetAuthNotices();
+                this._endFailures(({ kind }) => kind === 'store-unreadable' || kind === 'auth');
             }
             // One that got through to the gist ends the outage or the mistake this half's failure was told
             // about, so the next one is news. A skip that never asked GitHub ends nothing
-            if (outcome?.ok && (!outcome.skipped || GIST_READ_REASONS.has(outcome.reason))) {
-                this._forgetOutageNotices(label);
-            }
+            this._noteOutcome(label, outcome);
             // A push that found the gist already held everything read and opened it, though it sent nothing
             if (outcome?.ok && outcome.reason === 'gist-has-it') this._forgetOutageNotices('pull');
             return outcome;
         } catch (error) {
             if (!this._stillOwns(token)) return this._supersededResult(silent, label, token);
+            // A merging pull whose push back failed: the pull is not what failed
+            const half = error?.pullApplied ? 'push' : label;
+            if (error?.pullApplied) this._noteOutcome('pull', { ok: true });
             // GistError messages are written to be shown; anything else is a bug
             // here and gets a generic message with the detail in the console.
             // Neither path can carry the token: it only ever appears in a header.
             if (error instanceof GistError) {
                 console.warn(`[Sync] ${label} failed (${error.kind})`, error.githubMessage || '');
                 if (error.kind === 'not-found') await this._forgetGistNow();
+                this._noteRateLimit(error.resetAt);
                 // A corrupt or newer-format gist fails every unattended sync the
                 // same way until someone pushes over it. One sticky toast says
                 // so; repeating it every interval only stacks them.
                 // The other server's gist and an unclear choice of gist are the same: one sticky
-                // toast a session, for pushes and pulls alike, until the gist link changes
+                // toast for pushes and pulls alike, until the half that said it works or the gist link changes
                 const outage = ONCE_AN_OUTAGE_KINDS.has(error.kind);
                 const once = outage || ONCE_A_SESSION_KINDS.has(error.kind);
                 // A damaged record has its own key: a failed read that clears by itself must not use up the
@@ -4536,19 +4812,27 @@ class SyncManager {
                 const repeat =
                     error.notice ||
                     (outage ? outageNotice(error, label) : byMessage ? `${error.kind}:${error.message}` : error.kind);
-                this._toastedSilently = this._toastedSilently || new Set();
-                if (silent && once && this._toastedSilently.has(repeat)) {
-                    return { ok: false, reason: error.kind };
+                this._noteFailure(half, error.message);
+                if (once && !this._sayOnce(silent, repeat)) return { ok: false, reason: error.kind };
+                // A failure the player has to act on must not fade before they have read what to do about it.
+                // It comes down by itself once that half works
+                const stays = ACTIONABLE_KINDS.has(error.kind) || Boolean(error.actionable);
+                const toast = showToast(
+                    error.pullApplied ? describePushBackFailure(error) : describeFailure(label, error),
+                    {
+                        kind: error.kind === 'rate-limit' ? 'warn' : 'error',
+                        duration: stays ? 0 : undefined,
+                    }
+                );
+                if (stays || once) {
+                    this._trackFailure(half, stays ? toast : null, {
+                        kind: error.kind,
+                        key: silent && once ? repeat : null,
+                    });
                 }
-                if (silent && once) this._toastedSilently.add(repeat);
-                showToast(error.pullApplied ? describePushBackFailure(error) : describeFailure(label, error), {
-                    kind: error.kind === 'rate-limit' ? 'warn' : 'error',
-                    // A failure the player has to act on must not fade before
-                    // they have read what to do about it
-                    duration: ACTIONABLE_KINDS.has(error.kind) || error.actionable ? 0 : undefined,
-                });
             } else {
                 console.error(`[Sync] ${label} failed:`, error);
+                this._noteFailure(half, error?.message || 'unexpected error');
                 showToast(
                     error?.pullApplied
                         ? `Sync pull applied, but sending the merged result back failed: ` +
@@ -4632,6 +4916,37 @@ function outageNotice(error, label) {
 
 /** Why a pull that read the gist, or was told it has not moved, then applied nothing */
 const GIST_READ_REASONS = new Set(['not-modified', 'not-newer', 'in-step', 'same-content', 'conflict']);
+
+/**
+ * Failures a push or pull returns rather than throws, in words for the status line. Used when the failure left no
+ * message of its own (`quietWhy`). A push refused over held-back records is not here: the status says it is paused
+ */
+const RETURNED_FAILURES = {
+    passphrase: 'The gist needs the sync passphrase.',
+    unlisted: 'The gist could not be read before writing it.',
+    parse: 'The gist could not be read.',
+    unmergeable: "The gist could not be merged with this device's data.",
+    behind: 'The gist changed while the push was being checked.',
+    raced: 'Another device pushed at the same time.',
+    storage: "This device's sync records could not be read.",
+    'incomplete-apply': 'Some of the download could not be saved on this device.',
+    'unconfirmed-apply': 'The download was applied but could not be recorded.',
+};
+
+/**
+ * A failure's message cut to its first sentence, which says why; the rest is advice the toast gives. A gist id it
+ * names is left out.
+ * @param {string} message - The failure's message
+ * @returns {string} One sentence
+ */
+function shortReason(message) {
+    const text = String(message)
+        .replace(/ \(gist [^)\s]+\)/g, '')
+        .replace(/\bin gist [0-9a-z]{12,}/gi, 'in the gist')
+        .trim();
+    const first = text.match(/^[\s\S]*?[.!?](?=\s+["A-Z])/)?.[0] ?? text;
+    return /[.!?]$/.test(first) ? first : `${first}.`;
+}
 
 /** The once-a-session notice key of a sync record damaged on disk, apart from a read that failed for now */
 const DAMAGED_RECORD_NOTICE = DAMAGED_SYNC_RECORD_NOTICE;

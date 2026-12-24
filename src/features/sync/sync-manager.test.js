@@ -104,8 +104,15 @@ vi.mock('../../utils/persisted-record.js', () => ({
 const toasts = vi.hoisted(() => []);
 vi.mock('../../utils/toast.js', () => ({
     showToast: (message, options) => {
-        toasts.push({ message, ...options });
-        return null;
+        const toast = { message, ...options };
+        toasts.push(toast);
+        return {
+            // As the real one: gone, and its `onClose` told that the script did it
+            dismiss: () => {
+                toast.dismissed = true;
+                toast.onClose?.('programmatic');
+            },
+        };
     },
 }));
 
@@ -416,6 +423,8 @@ beforeEach(() => {
     gist.inspectError = null;
     gist.inspect = null;
     syncManager._resetOnceNotices();
+    syncManager.failureNotices = [];
+    syncManager.rateLimit = null;
     panelOpens.length = 0;
     clearPullSummary();
     syncManager.busy = false;
@@ -5718,5 +5727,382 @@ describe('the upload held for the next merge', () => {
         await syncManager.push({ silent: true, unattended: true });
         expect(gist.writes).toHaveLength(1);
         expect(syncManager.heldUpload).toBeNull();
+    });
+});
+
+describe('what the player is told about a sync that fails and recovers', () => {
+    const AT = '2026-02-01T00:00:00.000Z';
+    const LATER = '2026-03-01T00:00:00.000Z';
+    const when = (iso) => new Date(iso).toLocaleString();
+    const remote = (exportedAt, body = '{"remote":1}') => ({
+        manifest: { exportedAt, chunks: 1, hash: `h:${body}`, bytes: body.length },
+        payload: body,
+    });
+    let edits;
+    const quietPush = () => {
+        payload.text = `{"local":${(edits += 1)}}`;
+        return syncManager.push({ silent: true, unattended: true });
+    };
+    const quietPull = () => syncManager.pull({ silent: true });
+    const status = () => syncManager.describeStatus();
+
+    beforeEach(() => {
+        edits = 100;
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = AT;
+        stored.map.toolasha_sync_lastHash = 'h:{"local":1}';
+        gist.read = remote(AT);
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+    });
+
+    describe('the status line', () => {
+        test('says when the last push and the last pull worked', async () => {
+            await quietPush();
+            const pushedAt = stored.map.toolasha_sync_lastPushedAt;
+            expect(await status()).toBe(`Last successful push: ${when(pushedAt)}. No pull since this page loaded.`);
+            await quietPull();
+            expect(await status()).toBe(
+                `Last successful push: ${when(pushedAt)}. Last successful pull: ${when(syncManager.lastPullAt)}.`
+            );
+        });
+
+        test('a push that failed is named with its reason, until one works', async () => {
+            gist.writeError = new FakeGistError('http', 'GitHub is having trouble (HTTP 502). Try again later.');
+            await quietPush();
+            expect(await status()).toMatch(/The last push failed \(.+\): GitHub is having trouble \(HTTP 502\)\.$/);
+
+            // Nothing to send, a pull that worked: neither says a push works
+            stored.map.toolasha_sync_lastHash = `h:${payload.text}`;
+            expect(await syncManager.push({ silent: true, unattended: true })).toMatchObject({ reason: 'unchanged' });
+            await quietPull();
+            expect(await status()).toContain('The last push failed');
+
+            gist.writeError = null;
+            await quietPush();
+            expect(await status()).not.toContain('failed');
+        });
+
+        test('a push that stopped without a toast is named too', async () => {
+            stored.map.toolasha_sync_unapplied = { since: AT };
+            gist.readError = new FakeGistError('passphrase', 'No sync passphrase is set here. Enter it.');
+            expect(await quietPush()).toMatchObject({ ok: false, reason: 'passphrase' });
+            expect(toasts).toHaveLength(0);
+            expect(await status()).toContain('No sync passphrase is set here.');
+            gist.readError = null;
+            payload.mergeThrows = new Error('newer format');
+            await quietPush();
+            expect(await status()).toContain("The gist could not be merged with this device's data.");
+        });
+
+        test('a pull that failed is named, and never with the gist id', async () => {
+            const id = 'abcdef0123456789abcdef0123456789';
+            gist.readError = new FakeGistError('parse', `The manifest in gist ${id} is not one this script wrote.`);
+            await quietPull();
+            expect(await status()).toContain('): The manifest in the gist is not one this script wrote.');
+            gist.readError = new FakeGistError('parse', `The manifest is not valid JSON (gist ${id}). Push again.`);
+            await quietPull();
+            expect(await status()).toMatch(/The last pull failed \(.+\): The manifest is not valid JSON\.$/);
+        });
+
+        test('a merging pull whose push back failed is a failed push, not a failed pull', async () => {
+            gist.read = remote(LATER);
+            payload.text = '{"local":2}';
+            dialog.answer = 'merge';
+            gist.writeError = new FakeGistError('offline', 'Could not reach GitHub.');
+            await syncManager.pull();
+            expect(await status()).toContain('Last successful pull: ');
+            expect(await status()).toContain('The last push failed');
+            expect(await status()).not.toContain('The last pull failed');
+        });
+
+        test('says pushes are paused while records are held back', async () => {
+            stored.map.toolasha_sync_mergeHeld = { exportedAt: AT, hash: 'h' };
+            expect(await status()).toContain('Pushes are paused until a pull brings in the records still waiting.');
+        });
+
+        test('a record that cannot be read is not "no gist yet"', async () => {
+            stored.unreadable.add('toolasha_sync_gistId');
+            expect(await status()).toBe('The sync status could not be read just now.');
+        });
+
+        test('a failure of the gist just unlinked is not said of the next one', async () => {
+            gist.readError = new FakeGistError('parse', 'The gist is corrupted.');
+            await quietPull();
+            await syncManager.forgetGist();
+            expect(await status()).toBe('Ready. No gist yet \u2014 press Push to find or create one.');
+        });
+    });
+
+    describe('a rate limit', () => {
+        const MINUTE = 60 * 1000;
+        let tab;
+
+        /** The real schedule, in the one tab that runs it */
+        const openTab = async () => {
+            vi.useFakeTimers();
+            vi.stubGlobal('navigator', {});
+            settings.values.sync_auto = true;
+            tab = new SyncManager();
+            await tab.initialize();
+        };
+        const limit = (minutes) =>
+            new FakeGistError('rate-limit', 'GitHub is rate-limiting this token. Try again later.', {
+                resetAt: minutes === null ? null : new Date(Date.now() + minutes * MINUTE),
+            });
+
+        afterEach(() => tab.cleanup());
+
+        test('the schedule waits until GitHub said, a pressed button does not', async () => {
+            await openTab();
+            await vi.advanceTimersByTimeAsync(5 * MINUTE);
+            gist.readError = limit(40);
+            await tab.pull();
+            const reads = gist.readCalls;
+            expect(await tab.describeStatus()).toContain(
+                `Automatic sync waits until ${gist.readError.resetAt.toLocaleTimeString()}, when GitHub's limit lifts.`
+            );
+
+            await vi.advanceTimersByTimeAsync(39 * MINUTE);
+            expect(gist.readCalls).toBe(reads);
+            // A push that runs builds first; its compression does not follow the fake clock, so its write is not waited for
+            expect(payload.builtScopes).toHaveLength(0);
+
+            await tab.pull();
+            expect(gist.readCalls).toBe(reads + 1);
+
+            // Lifted: the next ticks try again by themselves
+            gist.readError = null;
+            await vi.advanceTimersByTimeAsync(20 * MINUTE);
+            expect(gist.readCalls).toBeGreaterThan(reads + 1);
+            expect(payload.builtScopes.length).toBeGreaterThan(0);
+            expect(await tab.describeStatus()).not.toContain('waits until');
+        });
+
+        test('one seen by a push that could not list the gist holds the schedule too', async () => {
+            await openTab();
+            await vi.advanceTimersByTimeAsync(5 * MINUTE);
+            payload.text = '{"local":2}';
+            gist.writeError = new FakeGistError('unlisted', 'It could not be listed.', limit(40));
+            gist.writeError.kind = 'unlisted';
+            await tab.push({ silent: true, unattended: true });
+            const reads = gist.readCalls;
+            await vi.advanceTimersByTimeAsync(39 * MINUTE);
+            expect(payload.builtScopes).toHaveLength(1);
+            expect(gist.readCalls).toBe(reads);
+        });
+
+        test.each([
+            ['no time given', null],
+            ['a time already past', -5],
+        ])('%s: the schedule goes on as before', async (_name, minutes) => {
+            await openTab();
+            await vi.advanceTimersByTimeAsync(5 * MINUTE);
+            gist.readError = limit(minutes);
+            await tab.pull();
+            const reads = gist.readCalls;
+            await vi.advanceTimersByTimeAsync(15 * MINUTE);
+            expect(gist.readCalls).toBeGreaterThan(reads);
+        });
+
+        test('a clock set back, a new token or a sync that works ends the wait', async () => {
+            await openTab();
+            gist.readError = limit(40);
+            await tab.pull();
+            expect(tab._rateLimitStands()).toBe(true);
+            vi.setSystemTime(Date.now() - 24 * 60 * MINUTE);
+            expect(tab._rateLimitStands()).toBe(false);
+
+            await tab.pull();
+            gist.readError = limit(40);
+            await tab.pull();
+            for (const callback of settings.listeners.sync_token) await callback();
+            expect(tab._rateLimitStands()).toBe(false);
+
+            await tab.pull();
+            expect(tab._rateLimitStands()).toBe(true);
+            gist.readError = null;
+            await tab.pull();
+            expect(tab._rateLimitStands()).toBe(false);
+        });
+    });
+
+    describe('a pull that did not apply whole', () => {
+        beforeEach(() => {
+            gist.read = remote(LATER);
+            payload.complete = false;
+            payload.failed = [{ store: 'xpHistory' }];
+            payload.latched = 0;
+        });
+
+        test('is said once by the automatic pulls until it changes or clears', async () => {
+            for (let tick = 0; tick < 3; tick += 1) await quietPull();
+            expect(toasts).toHaveLength(1);
+            expect(reloadPrompts).toHaveLength(1);
+
+            payload.failed = [{ store: 'xpHistory' }, { store: 'marketplace' }];
+            for (let tick = 0; tick < 2; tick += 1) await quietPull();
+            expect(toasts).toHaveLength(2);
+
+            // A pressed one always answers
+            await syncManager.pull();
+            expect(toasts).toHaveLength(3);
+            expect(await status()).toContain('Some of the download could not be saved on this device.');
+
+            payload.complete = true;
+            payload.expected = { settings: 0 };
+            await quietPull();
+            expect(toasts.every((toast) => toast.dismissed)).toBe(true);
+            expect(reloadPrompts.some((prompt) => prompt.outcome === 'dismissed')).toBe(false);
+
+            stored.map.toolasha_sync_lastHash = `h:${payload.text}`;
+            gist.read = remote('2026-04-01T00:00:00.000Z', '{"remote":2}');
+            payload.complete = false;
+            await quietPull();
+            expect(toasts).toHaveLength(4);
+        });
+
+        test('is not over because the gist has not moved since', async () => {
+            // Both sides moved: the interval pull notes the version and leaves it
+            gist.remoteEtag = 'W/"e1"';
+            gist.remoteFiles = { 'toolasha-sync.json': 120 };
+            payload.text = '{"local":2}';
+            expect(await quietPull()).toMatchObject({ reason: 'conflict' });
+            dialog.answer = 'pull';
+            expect(await syncManager.pull()).toMatchObject({ reason: 'incomplete-apply' });
+
+            expect(await quietPull()).toMatchObject({ reason: 'not-modified' });
+            expect(toasts).toHaveLength(1);
+            expect(toasts[0].dismissed).toBeUndefined();
+            expect(await status()).toContain('Some of the download could not be saved on this device.');
+        });
+
+        test('that left something needing a reload is said each time, and stays up', async () => {
+            payload.latched = 1;
+            await quietPull();
+            await quietPull();
+            expect(toasts).toHaveLength(2);
+            expect(reloadPrompts.map((prompt) => prompt.kind)).toEqual(['data-changed', 'data-changed']);
+
+            payload.complete = true;
+            payload.expected = { settings: 0 };
+            await quietPull();
+            expect(toasts.some((toast) => toast.dismissed)).toBe(false);
+        });
+
+        test('one that could not even be marked is said once', async () => {
+            stored.failPutAllKey = 'toolasha_sync_applyEpoch';
+            for (let tick = 0; tick < 3; tick += 1) await quietPull();
+            expect(toasts).toHaveLength(1);
+            expect(toasts[0].message).toContain('Nothing was applied');
+        });
+    });
+
+    describe('records a pull held back', () => {
+        const xp = { store: 'xpHistory', key: 'xp_1', label: 'Skill XP history' };
+        const market = { store: 'marketplace', key: 'm_1', label: 'market history' };
+
+        beforeEach(() => {
+            gist.read = remote(LATER);
+            payload.latched = 0;
+            payload.mergeHeld = [xp, market];
+        });
+
+        test('are said once by the automatic pulls that retry them, and a new set again', async () => {
+            await quietPull();
+            payload.mergeHeld = [market, xp];
+            for (let tick = 0; tick < 2; tick += 1) expect(await quietPull()).toMatchObject({ ok: true });
+            expect(payload.applyCalls).toBe(3);
+            expect(toasts).toHaveLength(1);
+
+            payload.mergeHeld = [{ ...xp, key: 'xp_2' }, market];
+            for (let tick = 0; tick < 2; tick += 1) await quietPull();
+            expect(toasts).toHaveLength(2);
+
+            // Landed, then held again
+            payload.mergeHeld = [];
+            await quietPull();
+            stored.map.toolasha_sync_lastHash = `h:${payload.text}`;
+            gist.read = remote('2026-04-01T00:00:00.000Z', '{"remote":2}');
+            payload.mergeHeld = [{ ...xp, key: 'xp_2' }, market];
+            await quietPull();
+            expect(toasts).toHaveLength(3);
+        });
+
+        test('are said with a reload that is owed, however often', async () => {
+            payload.latched = 1;
+            await quietPull();
+            await quietPull();
+            expect(toasts).toHaveLength(2);
+            expect(toasts[1].message).toContain('Reload now');
+        });
+    });
+
+    describe('when that half works again', () => {
+        test.each(['parse', 'ambiguous', 'wrong-server'])(
+            'a %s notice comes down, and a second one is said',
+            async (kind) => {
+                const failure = new FakeGistError(kind, 'It did not work.');
+                gist.readError = failure;
+                for (let tick = 0; tick < 3; tick += 1) await quietPull();
+                expect(toasts).toHaveLength(1);
+                expect(toasts[0].dismissed).toBeUndefined();
+
+                gist.readError = null;
+                await quietPull();
+                expect(toasts[0].dismissed).toBe(true);
+
+                gist.readError = failure;
+                for (let tick = 0; tick < 3; tick += 1) await quietPull();
+                expect(toasts).toHaveLength(2);
+            }
+        );
+
+        test('its failure toasts come down, the other half\u2019s stay', async () => {
+            gist.writeError = new FakeGistError('auth', 'GitHub let this token read the gist but not write it.');
+            await quietPush();
+            await syncManager.push();
+            stored.map.toolasha_sync_lastHash = `h:${payload.text}`;
+            await quietPull();
+            expect(await syncManager.push({ silent: true, unattended: true })).toMatchObject({ reason: 'unchanged' });
+            expect(toasts.map((toast) => Boolean(toast.dismissed))).toEqual([false, false]);
+            await quietPush();
+            expect(toasts).toHaveLength(2);
+
+            gist.writeError = null;
+            await quietPush();
+            expect(toasts.map((toast) => toast.dismissed)).toEqual([true, true]);
+        });
+
+        test('a damaged record\u2019s notice stays through a pull that read little, until a push goes up', async () => {
+            stored.unreadable.add('toolasha_sync_baseline');
+            stored.damaged.push('toolasha_sync_baseline');
+            gist.read = remote(LATER);
+            await quietPull();
+            expect(toasts).toHaveLength(1);
+            gist.read = remote(AT);
+            expect(await quietPull()).toMatchObject({ reason: 'not-newer' });
+            expect(toasts[0].dismissed).toBeUndefined();
+
+            stored.unreadable.clear();
+            stored.damaged = [];
+            await quietPush();
+            expect(toasts[0].dismissed).toBe(true);
+        });
+
+        test('the pressed push that was paused stops saying so once a push goes up', async () => {
+            stored.map.toolasha_sync_mergeHeld = { exportedAt: AT, hash: 'h' };
+            await syncManager.push();
+            expect(toasts[0].message).toContain('Sync push paused');
+            stored.map.toolasha_sync_mergeHeld = null;
+            await quietPush();
+            expect(toasts[0].dismissed).toBe(true);
+        });
     });
 });
