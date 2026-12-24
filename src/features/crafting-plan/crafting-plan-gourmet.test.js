@@ -59,7 +59,13 @@ vi.mock('../../utils/market-data.js', () => ({
 }));
 vi.mock('../../utils/game-lookups.js', () => ({ getShopCoinOnlyCost: () => 0, getShopCoinCost: () => 0 }));
 vi.mock('../../utils/action-calculator.js', () => ({
-    calculateActionStats: () => ({ actionTime: 36, totalEfficiency: 0 }),
+    // `game.doubledEfficiency` is what an Invigorated craft's doubled drinks give instead of none
+    calculateActionStats: (action, options) => ({
+        actionTime: 36,
+        // With no outcome named, the mix of the two, as the real one weighs them (the tests' chance is a half)
+        totalEfficiency:
+            (game.doubledEfficiency || 0) * ({ normal: 0, doubled: 1 }[options.actionContext?.drinkOutcome] ?? 0.5),
+    }),
 }));
 vi.mock('../../utils/experience-calculator.js', () => ({ calculateExpPerHour: () => null }));
 vi.mock('../../utils/drink-calculator.js', () => ({ artisanTeaShortfall: () => [] }));
@@ -112,6 +118,7 @@ const amounts = (node) => ({
 });
 
 beforeEach(() => {
+    game.doubledEfficiency = 0;
     const action = (type, output, inputs, extra = {}) => ({
         type,
         levelRequirement: { skillHrid: type.replace('action_types', 'skills'), level: 1 },
@@ -334,6 +341,28 @@ describe('the plan panel', () => {
     };
     const drawn = (action, count) => buildPlanUI(`/actions/${action}`, undefined, true, panelWith(count));
 
+    test('seconds per unit average the items each outcome makes, not the two bonuses apart', () => {
+        game.drinks[BREWING] = TEA_SLOT;
+        game.equipment = attachTalismanBonuses(new Map(), {
+            noncombat: { invigoration: 0.5 },
+            buffs: {},
+            combat: {},
+        });
+        game.doubledEfficiency = 100;
+
+        // Half the crafts: 1.12 items each at 36 s. The other half: twice as efficient and 1.24 items.
+        const itemsPerSecond = (0.5 * 1.12 + 0.5 * 2 * 1.24) / 36;
+        expect(describeCraft('/items/tea').secondsPerUnit).toBeCloseTo(1 / itemsPerSecond, 6);
+
+        // The plan panel's saving per hour divides by the same time: 100 items at that rate
+        game.prices['/items/tea'] = 2000;
+        const saved = 100 * 2000 - (100 * 1000) / 1.18;
+        const perHour = saved / (100 / itemsPerSecond / 3600);
+        expect(drawn('brewing/tea', 100).textContent).toContain(
+            `Per hour of crafting${(perHour / 1000).toFixed(1)}K/hr`
+        );
+    });
+
     test('says the tea was counted, and the shopping list still buys the full amount', () => {
         expect(drawn('brewing/tea', 100).querySelector('.mwi-crafting-plan-gourmet')).toBeNull();
 
@@ -407,5 +436,31 @@ describe('Cost Summary', () => {
         costSummary.cleanup();
         expect(game.listeners.consumables_updated.size).toBe(0);
         expect(game.listeners.buffs_updated.size).toBe(0);
+    });
+});
+
+describe('Invigoration times on the hard shapes', () => {
+    const invigorated = () => {
+        game.drinks[BREWING] = TEA_SLOT;
+        game.equipment = attachTalismanBonuses(new Map(), {
+            noncombat: { invigoration: 0.5 },
+            buffs: {},
+            combat: {},
+        });
+        game.doubledEfficiency = 100;
+    };
+    const itemsPerSecond = (0.5 * 1.12 + 0.5 * 2 * 1.24) / 36;
+
+    test('the same intermediate under two parents keeps one time per unit', () => {
+        invigorated();
+        plan('crate');
+        expect(describeCraft('/items/tea').secondsPerUnit).toBeCloseTo(1 / itemsPerSecond, 6);
+        expect(describeCraft('/items/super_tea').secondsPerUnit).toBeCloseTo(1 / itemsPerSecond, 6);
+    });
+
+    test('an unpriced ingredient still refuses the item rather than timing a free one', () => {
+        invigorated();
+        delete game.prices['/items/leaf'];
+        expect(describeCraft('/items/tea')).toBeNull();
     });
 });

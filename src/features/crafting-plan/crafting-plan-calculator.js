@@ -14,6 +14,7 @@ import { calculateActionStats } from '../../utils/action-calculator.js';
 import { calculateEfficiencyMultiplier, gourmetBonusFor } from '../../utils/efficiency.js';
 import { actionStartEligibility } from '../../utils/craft-start-eligibility.js';
 import { resolveActionContext } from '../../utils/action-context.js';
+import { drinkOutcomes } from '../../utils/talisman-bonuses.js';
 import { INVENTORY_LOCATION } from '../../utils/inventory-reservations.js';
 import { artisanInputTotal, getArtisanMaterialMode, usesWorstCaseRounding } from '../../utils/artisan-material-mode.js';
 
@@ -111,15 +112,42 @@ export function getArtisanBonus(actionType, variant = 'current', outcome) {
  * @param {string} actionType - e.g. '/action_types/brewing'
  * @returns {number} Extra copies per item made (0.12 for 12%), 0 when none or unreadable
  */
-export function getGourmetBonus(actionType) {
+export function getGourmetBonus(actionType, outcome) {
     try {
         const itemDetailMap = dataManager.getInitClientData()?.itemDetailMap || {};
         const { equipment, drinks } = resolveActionContext(actionType);
-        const bonus = gourmetBonusFor({ actionType, equipment, drinks, itemDetailMap });
+        const bonus = gourmetBonusFor({ actionType, equipment, drinks, itemDetailMap, outcome });
         return bonus > 0 ? bonus : 0;
     } catch {
         return 0;
     }
+}
+
+/**
+ * What to multiply a step's `actionTime / efficiency / (1 + Gourmet)` time by when Invigoration is worn. That time
+ * divides by the averaged efficiency and the averaged Gourmet separately, but each outcome has its own pair, and the
+ * items an hour makes average their product.
+ *
+ * @param {Object} action - Action detail
+ * @param {Object} statsOptions - What the caller gave `calculateActionStats` for this action
+ * @returns {number} 1 without Invigoration, or when the figures cannot be read
+ */
+export function invigorationTimeFactor(action, statsOptions) {
+    const outcomes = drinkOutcomes(statsOptions.equipment, action.type);
+    if (outcomes.length < 2) return 1;
+    const context = resolveActionContext(action.type);
+    const craftsPerSecond = (stats, gourmetBonus) =>
+        (calculateEfficiencyMultiplier(stats?.totalEfficiency) * (1 + gourmetBonus)) / stats?.actionTime;
+    const averaged = craftsPerSecond(calculateActionStats(action, statsOptions), getGourmetBonus(action.type));
+    const weighted = outcomes.reduce((sum, { outcome, weight }) => {
+        const stats = calculateActionStats(action, {
+            ...statsOptions,
+            actionContext: { ...context, drinkOutcome: outcome },
+        });
+        return sum + weight * craftsPerSecond(stats, getGourmetBonus(action.type, outcome));
+    }, 0);
+    const factor = averaged / weighted;
+    return Number.isFinite(factor) && factor > 0 ? factor : 1;
 }
 
 /**

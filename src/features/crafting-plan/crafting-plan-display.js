@@ -10,7 +10,11 @@ import dataManager from '../../core/data-manager.js';
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
 import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
 import { openBillOwner, openMaterialsList } from '../actions/missing-materials-button.js';
-import { computeBestCraftingPlan, collectMissingMaterials } from './crafting-plan-calculator.js';
+import {
+    computeBestCraftingPlan,
+    collectMissingMaterials,
+    invigorationTimeFactor,
+} from './crafting-plan-calculator.js';
 import craftingPlanWalk, { buildWalkSteps, WALK_KEY_ATTRIBUTE } from './crafting-plan-walk.js';
 import { normalizePlannedSurplus } from './crafting-plan-surplus.js';
 import { createCollapsibleSection } from '../../utils/ui-components.js';
@@ -399,8 +403,13 @@ export function calculateSavingsPerHour(saving, craftSeconds) {
  * @returns {Object} From calculateActionStats
  */
 function calculateStepStats(actionDetails, skills, itemDetailMap) {
+    return calculateActionStats(actionDetails, stepStatsOptions(actionDetails, skills, itemDetailMap));
+}
+
+/** What a step's `calculateActionStats` call is given */
+function stepStatsOptions(actionDetails, skills, itemDetailMap) {
     const { equipment } = resolveActionContext(actionDetails.type);
-    return calculateActionStats(actionDetails, { skills, equipment, itemDetailMap, includeCommunityBuff: true });
+    return { skills, equipment, itemDetailMap, includeCommunityBuff: true };
 }
 
 /**
@@ -417,7 +426,9 @@ function totalCraftSecondsOf(steps) {
         const actionDetails = step.actionHrid ? gameData?.actionDetailMap?.[step.actionHrid] : null;
         if (!actionDetails || !(step.averageActions > 0)) continue;
         const stats = calculateStepStats(actionDetails, skills, gameData.itemDetailMap);
-        seconds += (stats.actionTime * step.averageActions) / calculateEfficiencyMultiplier(stats.totalEfficiency);
+        seconds +=
+            ((stats.actionTime * step.averageActions) / calculateEfficiencyMultiplier(stats.totalEfficiency)) *
+            invigorationTimeFactor(actionDetails, stepStatsOptions(actionDetails, skills, gameData.itemDetailMap));
     }
     return seconds;
 }

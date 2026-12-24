@@ -94,6 +94,7 @@ vi.mock('./crafting-plan-calculator.js', async () => {
     const actual = await vi.importActual('./crafting-plan-calculator.js');
     return {
         getGourmetBonus: () => 0,
+        invigorationTimeFactor: actual.invigorationTimeFactor,
         // `planFor`, when a test sets it, builds a plan from the quantity the
         // display actually asked for — the seam the count-scaling tests need.
         // Every other test leaves it unset and gets the fixed `state.plan`, as before.
