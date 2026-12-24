@@ -3362,6 +3362,7 @@ describe('the live clear chance on the attempt bar', () => {
         // moves a long way between blows, which is exactly what was on screen
         const shown = [];
         const lumpy = [
+            [1, 1],
             [0.98, 0.99],
             [0.97, 0.95],
             [0.8, 0.94],
@@ -3379,7 +3380,7 @@ describe('the live clear chance on the attempt bar', () => {
             // Before MIN_ELAPSED_SECONDS the node now holds a placeholder
             // instead of clearing; only quoted chances belong to this check
             expect(text).toBeTruthy();
-            if (!text.includes('…')) shown.push(text.replace(/\|.*$/, '').trim());
+            if (!text.includes('…')) shown.push(text.replace(/ \|.*$/, ']').trim());
         }
 
         expect(shown.length).toBeGreaterThan(2);
@@ -3479,7 +3480,7 @@ describe('the live clear chance on the attempt bar', () => {
     test('a replayed figure replaces the band once one is in hand', () => {
         buildActionBar();
         runTicks([
-            [0.98, 0.99],
+            [1, 1],
             [0.9, 0.95],
             [0.8, 0.9],
             [0.7, 0.85],
@@ -3504,7 +3505,7 @@ describe('the live clear chance on the attempt bar', () => {
 
     describe('a replay that has landed keeps the header', () => {
         const warmUp = [
-            [0.98, 0.99],
+            [1, 1],
             [0.9, 0.95],
             [0.8, 0.9],
             [0.7, 0.85],
@@ -3590,6 +3591,32 @@ describe('the live clear chance on the attempt bar', () => {
 
             expect(liveText()).not.toContain('Clear ~63%');
         });
+    });
+
+    test('a figure the room tile simulated is the one the fight is weighed against', async () => {
+        const { runLabyrinthSimulation } = await import('../combat-sim/combat-sim-runner.js');
+        const adapter = await import('../combat-sim/combat-sim-adapter.js');
+        buildActionBar('Labyrinth - Imp Lv.200');
+        labyrinthClearRate.roomData = [[{ monsterHrid: '/monsters/imp', recommendedLevel: 200 }]];
+        labyrinthClearRate._pathData = [{ x: 0, y: 0 }];
+        labyrinthClearRate.combatCache.clear();
+        adapter.buildPlayerDTO.mockReturnValue({ equipment: {} });
+        adapter.buildGameDataPayload.mockReturnValue({ combatMonsterDetailMap: {} });
+        runLabyrinthSimulation.mockResolvedValue({ labyAttemptCount: 1000, encounters: 870, simulatedTime: 1e13 });
+        try {
+            // The map tile's own path: sim the room, store it
+            const tile = await labyrinthClearRate.computeCombatClear('/monsters/imp', 200);
+            expect(tile.clearChance).toBe(0.87);
+
+            openFight();
+            expect(labyrinthClearRate._fight.prior).toBe(0.87);
+            expect(liveText()).toMatch(/Clear [~>]\d+% /);
+        } finally {
+            adapter.buildPlayerDTO.mockReset();
+            adapter.buildGameDataPayload.mockReset();
+            runLabyrinthSimulation.mockReset();
+            labyrinthClearRate.combatCache.clear();
+        }
     });
 
     test('a fight whose mana the server never sent replays at full, not at NaN', () => {

@@ -7,16 +7,22 @@
  *
  * The method is deliberately crude. Two rates are measured from the fight in
  * progress — how fast the monster's health is falling, and how fast yours is —
- * and extrapolated to three finish lines: the monster dies, you die, the 120s
- * timer expires. No abilities, no procs, no healing model, no monster
- * mechanics. What it captures is the part that dominates: whether the trade is
- * going your way fast enough.
+ * and carried forward to three finish lines: the monster dies, you die, the 120s
+ * timer expires. No abilities, no procs, no monster mechanics; healing counts
+ * only as slower loss.
  *
- * The uncertainty is the interesting part. Damage arrives in lumps, so rates
- * measured over a few seconds are noisy and rates measured over a minute are
- * not. Both times-to-die are therefore treated as distributions whose spread
- * narrows as evidence accumulates, and the clear chance is the probability the
- * monster's runs out first — and inside the timer.
+ * Damage arrives in blows, so a rate read off ten seconds is a guess and one read
+ * off a minute is a measurement. Each side's future loss is a spread around its
+ * rate that narrows as the fight supplies evidence. Early on that still says very
+ * little, so the clear chance simulated for the room beforehand is weighed in,
+ * by how much of the fight is still to come.
+ *
+ * Scored on 31 recorded fights (12 won, 19 timed out) at 10, 20, 40, 60 and 90 s,
+ * with that simulated chance in hand: Brier 0.010 against 0.063 for the rule this
+ * replaced, which five times said under 5% of a fight that was won or over 95% of
+ * one that was lost. Without it the recordings cannot tell the two rules apart
+ * (0.064), and a monster barely scratched is left as a range. No recorded fight
+ * ended in a death; that side was checked on simulated fights only.
  *
  * Pure module: no DOM, no sockets, no game data. Whatever ends up feeding it
  * (socket fields or scraped bars) is somebody else's problem.
@@ -31,12 +37,18 @@ export const FIGHT_TIMEOUT_SECONDS = 120;
  */
 export const MIN_ELAPSED_SECONDS = 6;
 
-/**
- * Coefficient of variation on a time-to-die estimated from a full fight's
- * worth of evidence. Damage is lumpy — crits, misses, ability cycles — so even
- * a well-measured rate does not pin the finish to the second.
- */
-const BASE_SPREAD = 0.18;
+/** Watched this long, a rate can stand on its own; before it the reading is shown as a range */
+const CONFIDENT_SECONDS = FIGHT_TIMEOUT_SECONDS / 4;
+
+/** The size of a typical blow, as a share of the health it lands on: what makes a rate uncertain */
+const MONSTER_BLOW = 0.08;
+const PLAYER_BLOW = 0.1;
+
+/** Neither the simulated chance nor the measured one is trusted past this, so the other can always overrule it */
+const CHANCE_FLOOR = 0.02;
+
+/** A chance beyond these is shown as "under" or "over", never as 0% or 100%, while the fight is running */
+const SHOWN_FLOOR = 0.05;
 
 /**
  * Standard normal CDF, Abramowitz & Stegun 26.2.17. Accurate to ~7.5e-8, which
@@ -57,15 +69,37 @@ export function normalCdf(z) {
 }
 
 /**
- * Spread on a time-to-die, as a fraction of the estimate. Falls as the fight
- * supplies evidence: a rate read off six seconds is a guess, one read off a
- * minute is a measurement.
- * @param {number} elapsed - Seconds of fight observed
- * @returns {number} Coefficient of variation
+ * Chance that at least `needed` health is lost over the next `ahead` seconds.
+ *
+ * Blows of size `blow` landing at the measured rate: the spread of what is still
+ * to come covers both the luck of the blows ahead and how little of the rate has
+ * been seen. A side not hit yet still gets one blow's worth of doubt.
+ * @param {number} needed - Share of maximum health still to lose
+ * @param {number} lost - Share lost over the window
+ * @param {number} observed - Seconds in the window
+ * @param {number} ahead - Seconds to come
+ * @param {number} blow - Typical blow, as a share of maximum health
+ * @returns {number} 0..1
  */
-function spreadFor(elapsed) {
-    const evidence = Math.max(1, elapsed / FIGHT_TIMEOUT_SECONDS);
-    return BASE_SPREAD / Math.sqrt(evidence) + 0.35 / Math.sqrt(Math.max(1, elapsed));
+function chanceOfLosing(needed, lost, observed, ahead, blow) {
+    if (ahead <= 0) return 0;
+    const variance = ((lost * blow + blow * blow) / observed) * ahead * (1 + ahead / observed);
+    return normalCdf(((lost / observed) * ahead - needed) / Math.sqrt(variance));
+}
+
+/**
+ * Two chances averaged in log-odds.
+ * @param {number} measured - From the fight so far
+ * @param {number} prior - Simulated before it
+ * @param {number} seen - Share of the fight seen, 0..1: the measured one's weight
+ * @returns {number} 0..1
+ */
+function weighIn(measured, prior, seen) {
+    const logit = (chance) => {
+        const p = Math.min(1 - CHANCE_FLOOR, Math.max(CHANCE_FLOOR, chance));
+        return Math.log(p / (1 - p));
+    };
+    return 1 / (1 + Math.exp(-(seen * logit(measured) + (1 - seen) * logit(prior))));
 }
 
 /**
@@ -78,9 +112,10 @@ function spreadFor(elapsed) {
  * run back to a full health bar. Watching a fight from its start is the normal
  * case but not a requirement — the first update can arrive with damage already
  * done, and an estimator that insisted on full health would simply never
- * appear. What being late costs you is the clock: the time already spent is
- * invisible, so pass `remainingSeconds: null` and the timeout drops out of the
- * estimate rather than being guessed at.
+ * appear. What being late can cost you is the clock: with the time already spent
+ * unknown, pass `remainingSeconds: null`. Most lost rooms run out of time, so no
+ * chance is quoted then — except a low one, when even the longest the room could
+ * still run is not enough.
  *
  * @param {Object} state - Fight in progress
  * @param {number} state.monsterHpFraction - Monster health remaining now, 0..1
@@ -94,9 +129,11 @@ function spreadFor(elapsed) {
  * @param {number} [state.playerLostFraction] - Yours over the window
  * @param {number|null} [state.remainingSeconds] - Time left on the room timer;
  *   null when unknown, omitted to derive it from elapsedSeconds
+ * @param {number|null} [state.prior] - Clear chance simulated for this room beforehand, 0..1
  * @param {number} [state.timeoutSeconds] - Room timer, for the rare non-120s case
  * @returns {Object|null} { clearChance, reason, killSeconds, deathSeconds,
- *   remainingSeconds, timerKnown, confident } — null when the state is unusable
+ *   remainingSeconds, timerKnown, confident, settled } — null when the state is unusable;
+ *   `settled` when the fight is already decided
  */
 export function estimateLiveClearChance(state) {
     const monsterHp = Number(state?.monsterHpFraction);
@@ -130,7 +167,7 @@ export function estimateLiveClearChance(state) {
 
     // Settled fights need no estimate, and must not be run through the rate
     // math — a dead monster has an undefined time-to-die
-    const settled = { remainingSeconds: remaining, timerKnown: remaining !== null, confident: true };
+    const settled = { remainingSeconds: remaining, timerKnown: remaining !== null, confident: true, settled: true };
     if (monsterHp <= 0) return { clearChance: 1, reason: 'monster is down', ...settled };
     if (playerHp <= 0) return { clearChance: 0, reason: 'you are down', ...settled };
     if (remaining !== null && remaining <= 0) return { clearChance: 0, reason: 'out of time', ...settled };
@@ -148,39 +185,28 @@ export function estimateLiveClearChance(state) {
     // Time each side has left at the rate measured over the window
     const killSeconds = monsterLost > 0 ? (monsterHp * observed) / monsterLost : Infinity;
     const deathSeconds = playerLost > 0 ? (playerHp * observed) / playerLost : Infinity;
-    const confident = observed >= FIGHT_TIMEOUT_SECONDS / 4;
 
-    // Taking no damage at all is not evidence of invulnerability, but it is
-    // evidence that death is not what ends this fight — the timer is
-    if (killSeconds === Infinity) {
-        return {
-            clearChance: 0,
-            reason: 'not damaging it',
-            killSeconds,
-            deathSeconds,
-            remainingSeconds: remaining,
-            timerKnown: remaining !== null,
-            confident,
-        };
+    // With the clock unknown this is the longest the room can still run
+    const ahead = remaining ?? Math.max(0, timeout - observed);
+    const kills = chanceOfLosing(monsterHp, monsterLost, observed, ahead, MONSTER_BLOW);
+    // You have to last until the kill, or to the end of the timer if that comes first
+    const dies = chanceOfLosing(playerHp, playerLost, observed, Math.min(ahead, killSeconds), PLAYER_BLOW);
+    let clearChance = kills * (1 - dies);
+
+    const prior = state?.prior;
+    const weighed = remaining !== null && Number.isFinite(prior);
+    if (weighed) {
+        clearChance = weighIn(clearChance, prior, Math.min(1, Math.max(observed / timeout, monsterLost, playerLost)));
     }
 
-    const spread = spreadFor(observed);
-    const killSigma = killSeconds * spread;
-
-    // P(kill lands inside the time left). Both finish lines are uncertain, so
-    // the race against death compares two spread-out times rather than two
-    // numbers.
-    const beatsTimer = remaining === null ? 1 : normalCdf((remaining - killSeconds) / Math.max(1e-6, killSigma));
-    let beatsDeath = 1;
-    if (deathSeconds !== Infinity) {
-        const deathSigma = deathSeconds * spread;
-        const sigma = Math.sqrt(killSigma * killSigma + deathSigma * deathSigma);
-        beatsDeath = normalCdf((deathSeconds - killSeconds) / Math.max(1e-6, sigma));
+    let reason = dies > 1 - kills ? 'racing the monster' : 'racing the clock';
+    if (killSeconds === Infinity) reason = 'not damaging it';
+    // Less than one ordinary blow landed is no rate at all: a fight has been won after 40 s of that
+    const measured = observed >= CONFIDENT_SECONDS && monsterLost >= MONSTER_BLOW;
+    if (remaining === null && !(measured && clearChance < SHOWN_FLOOR)) {
+        clearChance = null;
+        reason = 'joined in progress, room timer unknown';
     }
-
-    const clearChance = Math.min(1, Math.max(0, beatsTimer * beatsDeath));
-    const reason =
-        beatsDeath < beatsTimer ? 'racing the monster' : deathSeconds === Infinity ? 'racing the clock' : 'racing both';
 
     return {
         clearChance,
@@ -189,7 +215,7 @@ export function estimateLiveClearChance(state) {
         deathSeconds,
         remainingSeconds: remaining,
         timerKnown: remaining !== null,
-        confident,
+        confident: weighed || measured,
     };
 }
 
@@ -201,8 +227,9 @@ const DISPLAY_STEP_PCT = 5;
  *
  * Quoted in steps of five. Rates measured off two health bars do not support a
  * figure to the percentage point, and a readout wobbling between 71 and 73 as
- * blows land reads as noise however accurate its average is. Certainty is left
- * exact: 0% and 100% are claims worth making precisely.
+ * blows land reads as noise however accurate its average is. A fight still
+ * running is never called: past either end it reads "under 5%" or "over 95%",
+ * and 0% and 100% are kept for one that is over.
  *
  * @param {Object|null} estimate - Result of estimateLiveClearChance
  * @returns {string} Empty when there is nothing worth saying yet
@@ -210,9 +237,11 @@ const DISPLAY_STEP_PCT = 5;
 export function formatLiveClearChance(estimate) {
     if (!estimate) return '';
     if (estimate.clearChance === null) return '';
-    const raw = estimate.clearChance * 100;
-    const pct = raw <= 0 || raw >= 100 ? Math.round(raw) : Math.round(raw / DISPLAY_STEP_PCT) * DISPLAY_STEP_PCT;
+    const chance = estimate.clearChance;
+    let shown = `~${Math.round((chance * 100) / DISPLAY_STEP_PCT) * DISPLAY_STEP_PCT}%`;
+    if (!estimate.settled && chance < SHOWN_FLOOR) shown = `<${SHOWN_FLOOR * 100}%`;
+    else if (!estimate.settled && chance > 1 - SHOWN_FLOOR) shown = `>${100 - SHOWN_FLOOR * 100}%`;
     // A number the fight has not yet earned is marked, not hidden: watching it
     // firm up is itself informative
-    return estimate.confident ? `Clear ~${pct}%` : `Clear ~${pct}%?`;
+    return estimate.confident ? `Clear ${shown}` : `Clear ${shown}?`;
 }

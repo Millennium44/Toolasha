@@ -164,7 +164,12 @@ export function liveClearDisplay({ estimate, replay = null, previousBand = null,
         // flatters a fight whose cooldowns are actually spent. The same tilde
         // the extrapolated estimate wears; a bare number would claim an
         // exactness the reconstruction does not have.
-        return { text: `Clear ~${(replay.clearChance * 100).toFixed(0)}%`, source: 'replay', ...nothing };
+        // A few hundred trials that all went one way are not a certainty either
+        const pct = replay.clearChance * 100;
+        let shown = `~${pct.toFixed(0)}%`;
+        if (pct < 0.5) shown = '<1%';
+        else if (pct > 99.5) shown = '>99%';
+        return { text: `Clear ${shown}`, source: 'replay', ...nothing };
     }
     if (!estimate || estimate.clearChance === null) return { text: '', source: 'none', ...nothing };
     if (estimate.confident) {

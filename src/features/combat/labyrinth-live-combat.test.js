@@ -96,7 +96,7 @@ describe('estimateLiveClearChance joined in progress', () => {
             observedSeconds: 20,
             monsterLostFraction: 0.4,
             playerLostFraction: 0.1,
-            remainingSeconds: null,
+            remainingSeconds: 60,
         });
         expect(late.killSeconds).toBeCloseTo(10, 6);
         expect(late.deathSeconds).toBeCloseTo(140, 6);
@@ -107,15 +107,24 @@ describe('estimateLiveClearChance joined in progress', () => {
         const state = {
             monsterHpFraction: 0.5,
             playerHpFraction: 1,
-            observedSeconds: 30,
+            observedSeconds: 80,
             monsterLostFraction: 0.1,
             playerLostFraction: 0,
         };
-        // Kill is 150s away — past any room timer — but with no clock to race,
-        // an untouchable player is winning
+        // The kill is 400s away, past the 40 the room can have left at most: lost whatever the clock says
         const unknownClock = estimateLiveClearChance({ ...state, remainingSeconds: null });
         expect(unknownClock.timerKnown).toBe(false);
-        expect(unknownClock.clearChance).toBe(1);
+        expect(unknownClock.clearChance).toBeLessThan(0.05);
+
+        // Half gone in that time could still make it, or not: that is up to the clock nobody knows
+        const maybe = estimateLiveClearChance({
+            ...state,
+            monsterLostFraction: 0.5,
+            remainingSeconds: null,
+            prior: 0.9,
+        });
+        expect(maybe.clearChance).toBeNull();
+        expect(formatLiveClearChance(maybe)).toBe('');
 
         // Give it the clock and the same fight is lost
         const knownClock = estimateLiveClearChance({ ...state, remainingSeconds: 40 });
@@ -159,8 +168,8 @@ describe('estimateLiveClearChance joined in progress', () => {
 
 describe('formatLiveClearChance', () => {
     test('marks a number the fight has not yet earned', () => {
-        expect(formatLiveClearChance(at(0.3, 0.95, 10))).toMatch(/^Clear ~\d+%\?$/);
-        expect(formatLiveClearChance(at(0.3, 0.95, 40))).toMatch(/^Clear ~\d+%$/);
+        expect(formatLiveClearChance(at(0.3, 0.95, 10))).toMatch(/^Clear \S+%\?$/);
+        expect(formatLiveClearChance(at(0.5, 0.95, 60))).toMatch(/^Clear ~\d+%$/);
     });
 
     test('says nothing when there is nothing to say', () => {
@@ -174,11 +183,53 @@ describe('formatLiveClearChance', () => {
         expect(shown(0.724)).toBe('Clear ~70%');
     });
 
-    test('leaves certainty exact rather than rounding it away', () => {
-        const shown = (clearChance) => formatLiveClearChance({ clearChance, confident: true });
-        expect(shown(1)).toBe('Clear ~100%');
-        expect(shown(0)).toBe('Clear ~0%');
-        // Just short of certain still rounds, so 97% never reads as a promise
-        expect(shown(0.97)).toBe('Clear ~95%');
+    test('a fight still running is never called, one that is over is', () => {
+        const shown = (clearChance, settled) => formatLiveClearChance({ clearChance, confident: true, settled });
+        expect(shown(1, true)).toBe('Clear ~100%');
+        expect(shown(0, true)).toBe('Clear ~0%');
+        for (const chance of [0, 1e-9, 0.049]) expect(shown(chance)).toBe('Clear <5%');
+        for (const chance of [1, 0.98, 0.951]) expect(shown(chance)).toBe('Clear >95%');
+        expect(shown(0.05)).toBe('Clear ~5%');
+        expect(shown(0.95)).toBe('Clear ~95%');
+    });
+});
+
+describe('the simulated chance weighed in', () => {
+    const early = { monsterHpFraction: 0.95, playerHpFraction: 1, elapsedSeconds: 10 };
+
+    test('it carries the start of a fight and gives way as the fight is seen', () => {
+        const chance = (state, prior) => estimateLiveClearChance({ ...state, prior }).clearChance;
+        expect(chance(early, 0.9)).toBeGreaterThan(0.75);
+        expect(chance(early, 0.02)).toBeLessThan(0.1);
+        // 100 s in with most of the monster left, a room simulated as a sure thing is still lost
+        expect(chance({ monsterHpFraction: 0.7, playerHpFraction: 1, elapsedSeconds: 100 }, 1)).toBeLessThan(0.1);
+        // A monster all but dead is won however hopeless the room looked, and however early it is
+        expect(chance({ monsterHpFraction: 0.02, playerHpFraction: 0.9, elapsedSeconds: 30 }, 0)).toBeGreaterThan(0.9);
+    });
+
+    test('a figure with it behind is quoted from the start, one without waits', () => {
+        expect(estimateLiveClearChance({ ...early, prior: 0.5 }).confident).toBe(true);
+        for (const prior of [null, undefined, NaN]) {
+            const alone = estimateLiveClearChance({ ...early, prior });
+            expect(alone.confident).toBe(false);
+            expect(Number.isFinite(alone.clearChance)).toBe(true);
+        }
+    });
+});
+
+describe('what the measured rates support', () => {
+    test('a monster not hit yet ten seconds in is unlikely, not impossible', () => {
+        const { clearChance, reason } = at(1, 1, 10);
+        expect(reason).toBe('not damaging it');
+        expect(clearChance).toBeGreaterThan(0.05);
+        expect(clearChance).toBeLessThan(0.3);
+    });
+
+    test('a kill due just inside the timer is not a near certainty', () => {
+        // Six seconds to spare out of 120, and a blow or two decides it
+        const tight = at(0.214, 1, 90);
+        expect(tight.killSeconds).toBeLessThan(25);
+        expect(tight.clearChance).toBeGreaterThan(0.5);
+        expect(tight.clearChance).toBeLessThan(0.85);
     });
 });

@@ -2556,6 +2556,7 @@ class LabyrinthClearRate {
         const monsterHpFraction = monster.cHP / monster.mHP;
         const playerHpFraction = player.cHP / player.mHP;
 
+        const prior = this._livePrior(started, observedSeconds);
         const estimate = estimateLiveClearChance({
             monsterHpFraction,
             playerHpFraction,
@@ -2563,6 +2564,7 @@ class LabyrinthClearRate {
             monsterLostFraction: started.firstMonsterFraction - monsterHpFraction,
             playerLostFraction: started.firstPlayerFraction - playerHpFraction,
             remainingSeconds: started.caughtStart ? Math.max(0, FIGHT_TIMEOUT_SECONDS - observedSeconds) : null,
+            prior,
         });
         // The replayed figure is the better answer once one has landed for this
         // fight, and it keeps the header until the fight ends — a slow replay
@@ -2627,7 +2629,11 @@ class LabyrinthClearRate {
             // Before MIN_ELAPSED_SECONDS there is no chance worth quoting. A
             // placeholder holds the slot instead of blinking the node in and
             // out at every fight's start.
-            this.renderLiveNode(` [Clear …${clock}]`, ['Sizing up this fight — too early to quote a chance']);
+            this.renderLiveNode(` [Clear …${clock}]`, [
+                started.caughtStart
+                    ? 'Sizing up this fight — too early to quote a chance'
+                    : 'Joined this fight in progress and its room timer is unknown, so no chance is quoted',
+            ]);
             return;
         }
         this.renderLiveNode(
@@ -2647,7 +2653,12 @@ class LabyrinthClearRate {
                     ? `Latest reading ${(estimate.clearChance * 100).toFixed(0)}%, averaged to ` +
                       `${(display.smoothed * 100).toFixed(0)}% — health arrives in lumps, so a single reading swings`
                     : '',
-                fresh && estimate ? `Extrapolated from health lost: ${(estimate.clearChance * 100).toFixed(0)}%` : '',
+                fresh && Number.isFinite(estimate?.clearChance)
+                    ? `Extrapolated from health lost: ${(estimate.clearChance * 100).toFixed(0)}%`
+                    : '',
+                prior !== null
+                    ? `The room was simulated at ${(prior * 100).toFixed(0)}% beforehand, which counts for less as the fight goes on`
+                    : '',
                 estimate?.timerKnown
                     ? `${Math.round(estimate.remainingSeconds)}s left on the room timer`
                     : 'Joined this fight in progress, so the room timer is unknown and left out',
@@ -2825,6 +2836,7 @@ class LabyrinthClearRate {
 
         this._fight = {
             battleId: data?.battleId,
+            monsterHrid: monsters[0]?.hrid || null,
             monsterMaxHp,
             startedAt: Date.now(),
             caughtStart: true,
@@ -2833,6 +2845,28 @@ class LabyrinthClearRate {
             lastMonsterHp: monsterHp > 0 ? monsterHp : monsterMaxHp,
             lastAtkCounter: 0,
         };
+    }
+
+    /**
+     * The clear chance the calculator simulated for the room this fight is in, looked up once it is
+     * needed and kept for the fight. Null while the room has not been simulated.
+     * @param {Object} fight - The tracked fight record
+     * @param {number} observedSeconds - Length of the watched window
+     * @returns {number|null} 0..1
+     */
+    _livePrior(fight, observedSeconds) {
+        if (Number.isFinite(fight.prior)) return fight.prior;
+        if (!fight.caughtStart || observedSeconds < MIN_ELAPSED_SECONDS) return null;
+        const now = Date.now();
+        if (fight.priorCheckedAt && now - fight.priorCheckedAt < LIVE_COMBAT_REDRAW_MS) return null;
+        fight.priorCheckedAt = now;
+        const room = this.liveRoomContext();
+        // The grid can still be on the room before this one
+        if (!room || (fight.monsterHrid && fight.monsterHrid !== room.monsterHrid)) return null;
+        const forecast = this.roomForecast(room.monsterHrid, room.roomLevel, 'combat');
+        if (!forecast || forecast.failed || !Number.isFinite(forecast.clearChance)) return null;
+        fight.prior = forecast.clearChance;
+        return fight.prior;
     }
 
     /**

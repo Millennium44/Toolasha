@@ -117,6 +117,16 @@ describe('what the attempt bar shows', () => {
         expect(out).toMatchObject({ text: 'Clear ~63%', source: 'replay' });
     });
 
+    test('a replay whose trials all went one way is still not a certainty', () => {
+        const text = (clearChance) => liveClearDisplay({ estimate: null, replay: { clearChance } }).text;
+        expect([text(0), text(1), text(0.01), text(0.99)]).toEqual([
+            'Clear <1%',
+            'Clear >99%',
+            'Clear ~1%',
+            'Clear ~99%',
+        ]);
+    });
+
     test('an earned extrapolation is quoted as a figure', () => {
         expect(liveClearDisplay({ estimate: measured(0.62) })).toMatchObject({
             text: 'Clear ~60%',
