@@ -76,6 +76,13 @@ On the best valuation, enhancement and net worth costs now update when you level
 - A profile's weapon is recognized for the Regal Sword, Taurus Slasher and Soul Hunter Crossbow, so its class tag is right.
 - A recording target you type is no longer replaced by the saved one.
 
+### Shop links, wave gaps and party builds
+
+- "View Guild Shop" opens the Shop tab for officers and during a guild trial, instead of Buildings or In Progress.
+- Wave Gap no longer counts a connection delay as respawn time.
+- Party Finder says when a member is simulated with no gear because their profile shows none.
+- The notice about an upcoming reload reads as a proper sentence.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights
