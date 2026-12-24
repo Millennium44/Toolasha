@@ -323,6 +323,21 @@ describe('watchlistTotals', () => {
         });
     });
 
+    test('a held item the market does not trade is worth nothing there, not unpriced', () => {
+        const entries = [{ hrid: '/items/chimerical_token' }, { hrid: '/items/cheese' }];
+        const lookups = {
+            quantityOf: () => 3,
+            pricesFor: (hrid) => (hrid === '/items/cheese' ? { ask: 10, bid: 9 } : null),
+        };
+        const sellable = (hrid) => hrid === '/items/cheese';
+        expect(watchlistTotals(valueWatchlist(entries, { ...lookups, sellable }))).toMatchObject({
+            ask: 30,
+            askMinimum: false,
+            bidMinimum: false,
+        });
+        expect(watchlistTotals(valueWatchlist(entries, lookups)).askMinimum).toBe(true);
+    });
+
     test('an empty list is zero, not nothing', () => {
         expect(watchlistTotals([])).toEqual({
             ask: 0,

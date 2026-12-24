@@ -23,6 +23,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 The Combat Profit panel and Party Loot now put a * on a figure that leaves out a drop, food or key with no price, and say what is missing. A chest whose key has no price shows ~ in net worth and the inventory, since it reads too high without the key's cost.
 
+### Philo calculator uses your custom prices
+
+Prices you set yourself now count for the inputs, drops, stone and catalysts in the Philosopher's Stone Calculator, as they do elsewhere. What you type in its own boxes still comes first.
+
+### More totals say when they leave something out
+
+The watchlist, treasure tracker, transmute walk and Combat Sim key costs show ≥ when an item in the total has no price. Net worth also no longer takes market tax off a chest valued on its contents, which were already taxed.
+
 <!-- shipped in 3.105.0 -->
 
 ### Right prices for items new to the market

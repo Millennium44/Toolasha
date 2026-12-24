@@ -444,6 +444,8 @@ export function listedCounts(listings) {
  * @param {Function} lookups.pricesFor - `(hrid, enhancementLevel) => {ask, bid}|null`
  * @param {Function} [lookups.vendorOf] - `(hrid) => number`
  * @param {Function} [lookups.listedOf] - `(hrid, enhancementLevel) => {listed, unclaimed}`
+ * @param {Function} [lookups.sellable] - `(hrid) => boolean`, whether the market trades it at all. One it does not
+ *   is worth nothing there rather than unpriced. Defaults to true.
  * @param {Function} [lookups.afterTax] - `(price, hrid) => number`, what one unit sold on the
  *   market at `price` actually pays out (item-aware: the cowbell bag's own rate, per-unit floored). The vendor floor and `totalBid` use this net figure, since a
  *   bid is only worth what you keep of it; the vendor sale is untaxed. Defaults to
@@ -452,7 +454,7 @@ export function listedCounts(listings) {
  *   `ask`, `bid`, `flag`, `totalAsk`, `totalBid`. `quantity` is everything you
  *   own of the item wherever it is sitting; `held` is only the bag.
  */
-export function valueWatchlist(entries, { quantityOf, pricesFor, vendorOf, listedOf, afterTax }) {
+export function valueWatchlist(entries, { quantityOf, pricesFor, vendorOf, listedOf, afterTax, sellable }) {
     return (entries || []).map((entry) => {
         // The level the row is about, which is what it must be counted and
         // priced at — a +5 row quoting the +0 ask is quoting a different item
@@ -486,6 +488,7 @@ export function valueWatchlist(entries, { quantityOf, pricesFor, vendorOf, liste
             flag: floor.flag,
             totalAsk: ask * quantity,
             totalBid: floor.price * quantity,
+            ...(sellable?.(entry.hrid) === false && { unsellable: true }),
         };
     });
 }
@@ -494,7 +497,7 @@ export function valueWatchlist(entries, { quantityOf, pricesFor, vendorOf, liste
  * What the whole list is worth.
  * @param {Array<Object>} rows - From `valueWatchlist`
  * @returns {{ask: number, bid: number, items: number, held: number, askMinimum: boolean, bidMinimum: boolean}}
- *   A side is a minimum when something you hold has no price on it, so it added nothing
+ *   A side is a minimum when something you hold that the market trades has no price on it, so it added nothing
  */
 export function watchlistTotals(rows) {
     return (rows || []).reduce(
@@ -505,8 +508,8 @@ export function watchlistTotals(rows) {
             // How many of the tracked items you actually hold any of, which is
             // the "12 / 30" a collection checklist is for
             held: totals.held + (row.quantity > 0 ? 1 : 0),
-            askMinimum: totals.askMinimum || (row.quantity > 0 && !(row.totalAsk > 0)),
-            bidMinimum: totals.bidMinimum || (row.quantity > 0 && !(row.totalBid > 0)),
+            askMinimum: totals.askMinimum || (row.quantity > 0 && !row.unsellable && !(row.totalAsk > 0)),
+            bidMinimum: totals.bidMinimum || (row.quantity > 0 && !row.unsellable && !(row.totalBid > 0)),
         }),
         { ask: 0, bid: 0, items: 0, held: 0, askMinimum: false, bidMinimum: false }
     );

@@ -459,6 +459,11 @@ export function watchlistRows() {
         pricesFor: (hrid, level) => getItemPrices(live(hrid), level),
         vendorOf: (hrid) => vendorPriceOf(live(hrid)),
         listedOf: (hrid, level) => listed[watchlistKey(live(hrid), level)],
+        // A dungeon token has no market price to be missing. The game leaves the field out for what it does not trade
+        sellable: (hrid) => {
+            const details = itemDetailMap?.[live(hrid)];
+            return !details || details.isTradable === true;
+        },
         // The payout the game-facing market code uses: the cowbell bag's own rate, floored per unit.
         // An Iron Cow character never pays market tax (the same rule as profit-helpers' outputTaxRate,
         // which is too heavy to import here), and its prices are untaxed vendor/coinify values, kept

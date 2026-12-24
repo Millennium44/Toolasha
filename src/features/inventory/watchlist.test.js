@@ -202,7 +202,9 @@ const { registeredRows } = await import('../../utils/overlay-rows.js');
 
 const itemDetailMap = {
     '/items/coin': { name: 'Coin' },
-    '/items/cheese': { name: 'Cheese', sellPrice: 10 },
+    '/items/cheese': { name: 'Cheese', sellPrice: 10, isTradable: true },
+    // The game gives an untradable item no isTradable at all
+    '/items/chimerical_token': { name: 'Chimerical Token' },
     '/items/rare_hat': { name: 'Rare Hat', sellPrice: 5000 },
     '/items/trainee_charm': { name: 'Trainee Charm', sellPrice: 250000 },
     '/items/purples_gift': { name: "Purple's Gift", sellPrice: 100 },
@@ -335,6 +337,16 @@ describe('a held item with no ask', () => {
 
         const total = watchlistPanel.headerTotal.textContent;
         expect(total).toMatch(/^≥ .* ask · [^≥]* bid$/);
+    });
+
+    test('a held token the market does not trade marks nothing', () => {
+        game.inventory = [...game.inventory, { itemHrid: '/items/chimerical_token', count: 7 }];
+        watchItem('/items/cheese');
+        watchItem('/items/chimerical_token');
+        watchlistPanel.show();
+        watchlistPanel._render();
+
+        expect(watchlistPanel.headerTotal.textContent).not.toContain('≥');
     });
 });
 
