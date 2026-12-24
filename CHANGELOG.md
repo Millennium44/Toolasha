@@ -26,6 +26,10 @@ Refreshing twice in a row during a fight started the damage graph over. It now c
 
 The goals for equipping any belt or Explorer's piece, and for gathering one of the new top-tier resources, now show the cheapest way to do them with a Go button.
 
+### Lab Sim skilling rooms count your house and experience gear
+
+The Lab Sim left your house rooms out of skilling rooms, so clear chances read too low, and left the experience on your necklace, charms and tools out of XP per attempt. Both now match the odds on the labyrinth panel.
+
 ### Bigger buttons on phones
 
 On a touch screen the small header buttons on the Overlay, Queue Monitor, Dungeon Tracker, Consumables, What's New, custom inventory tabs and the Combat Sim's pickers are now big enough to press. The Enhancement Tracker's title is no longer cut off on a phone.
