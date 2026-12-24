@@ -18,6 +18,10 @@ Items from the new patch such as Ancient Lumber, Ethereal Fabric and Dragon Scal
 
 Eternal Holy Cow and Ancient Arcane Tree showed the previous tier's collection count. They now show Eternal Milk and Ancient Log.
 
+### The damage graph survives quick refreshes
+
+Refreshing twice in a row during a fight started the damage graph over. It now carries on, and it no longer saves every 10 seconds while nothing changes.
+
 ### Bigger buttons on phones
 
 On a touch screen the small header buttons on the Overlay, Queue Monitor, Dungeon Tracker, Consumables, What's New, custom inventory tabs and the Combat Sim's pickers are now big enough to press. The Enhancement Tracker's title is no longer cut off on a phone.

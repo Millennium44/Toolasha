@@ -53,6 +53,8 @@ export const GRAPH_VIEWS = [
 let series = newDpsSeries();
 /** The tracker run the series covers: its `sessionId`, or `startedAt` where it states none */
 let trackerSessionId = null;
+/** The tracker does not know yet which run it is on, so nothing may be saved over the last one */
+let runUndecided = false;
 let boss = false;
 let view = 'recent';
 let onNewBattle = null;
@@ -79,8 +81,10 @@ const persister = createLiveSessionPersister({
     serialize: () => {
         const characterId = dataManager.getCurrentCharacterId?.() ?? null;
         if (graphLoading || characterId === null || trackerSessionId === null || series.startAt === null) return null;
-        // No player's total yet: nothing to draw, and writing it would replace the saved graph of the run a
-        // reload is about to carry on (the tracker starts an empty run until the next battle proves it)
+        // Until a battle proves the run, the tracker counts a temporary one: writing that would replace the
+        // saved graph of the run a reload is about to carry on
+        if (runUndecided) return null;
+        // No player's total yet: nothing to draw
         if (!Object.keys(series.totals).length) return null;
         return { characterId, sessionId: trackerSessionId, series };
     },
@@ -150,6 +154,7 @@ export function isBossBattle(data) {
  */
 export function sampleDamage(now = Date.now(), breakdown = damageBreakdown()) {
     const sessionId = breakdown?.sessionId ?? breakdown?.startedAt ?? null;
+    runUndecided = breakdown?.undecided === true;
     if (sessionId !== trackerSessionId) {
         // A run that changed while sampling means the tracker began a new one
         // just now, so its totals start at zero with this series. The very
@@ -180,6 +185,7 @@ export function startDpsSampler() {
     if (onNewBattle || config.getSetting('combatDpsGraph') !== true) return;
     series = newDpsSeries();
     trackerSessionId = null;
+    runUndecided = false;
     boss = false;
     savedGraph = null;
 

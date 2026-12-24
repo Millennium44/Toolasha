@@ -697,6 +697,9 @@ export function damageBreakdown() {
         startedAt,
         // Which run this is, unchanged by a restore — see `sessionOrigin`
         sessionId: sessionOrigin,
+        // True until a battle has named the run and any saved one was taken or passed over: a save made now
+        // could replace the run a refresh is about to carry on
+        undecided: !sessionKey || restoreLoading || Boolean(pendingRestore),
         // Set when this run was carried over a page refresh
         restored: restoredFrom ? { ...restoredFrom } : null,
         logging,

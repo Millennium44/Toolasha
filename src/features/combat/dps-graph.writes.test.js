@@ -73,6 +73,23 @@ describe('writes of the saved DPS series', () => {
         expect(fake.data.get(KEY)).toEqual({ sessionId: 42 });
     });
 
+    test('damage counted before the tracker knows its run never replaces the saved run', async () => {
+        fake.data.set(KEY, { sessionId: 42 });
+        opts.breakdown = { ...reading(4_999_000, 700), undecided: true };
+        await start();
+        await vi.advanceTimersByTimeAsync(20_000);
+        window.dispatchEvent(new Event('pagehide'));
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(writes).toBe(0);
+        expect(fake.data.get(KEY)).toEqual({ sessionId: 42 });
+
+        // The first battle names the run, and it is saved from there on
+        opts.breakdown = reading(4_999_000, 900);
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(fake.data.get(KEY).series.totals).toEqual({ 0: 900 });
+    });
+
     test('a run is written once when it stops moving, and again when damage moves', async () => {
         opts.breakdown = reading(1000, 500);
         await start();
