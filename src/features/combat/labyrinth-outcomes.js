@@ -96,34 +96,31 @@ export function mergeOutcomeDocuments(stored, memory) {
     const mine = memory || emptyOutcomeDocument();
     if (!stored || stored.version !== OUTCOME_STORAGE_VERSION) return mine;
 
-    const totals = { ...(stored.totals || {}) };
-    for (const [key, bucket] of Object.entries(mine.totals || {})) {
-        const theirs = totals[key];
-        totals[key] = withRulesOf(
-            theirs && bucketWeight(theirs) > bucketWeight(bucket) ? theirs : bucket,
-            theirs,
-            bucket
-        );
-    }
+    // Each copy answers to the reset before the two are weighed: a fuller one from before it would win, be dropped,
+    // and take what the other device has counted since with it
+    const foldSince = (epoch) =>
+        fuller(dropClearedBuckets(stored.totals || {}, epoch), dropClearedBuckets(mine.totals || {}, epoch));
 
     const ourClear = Number(stored.clearedAt) || 0;
     const theirClear = Number(mine.clearedAt) || 0;
     let clearedAt = Math.max(ourClear, theirClear);
-    let kept = dropClearedBuckets(totals, clearedAt);
+    let kept = foldSince(clearedAt);
 
     // The mass-delete refusal from custom-tabs-data.js: a fold must never be the
     // thing that empties the record. Held back whole - the epoch is not carried
     // either, so the next fold does not quietly finish what this one refused -
     // and only ever against a reset from elsewhere, since a device that already
     // holds the epoch is one that made or took the reset itself.
-    const dropped = Object.keys(totals).length - Object.keys(kept).length;
+    // It counts the rooms a reset takes a history from, those fought in again since included.
+    const whole = fuller(stored.totals || {}, mine.totals || {});
+    const dropped = Object.keys(whole).length - Object.keys(dropClearedBuckets(whole, clearedAt)).length;
     if (ourClear < theirClear && dropped > CLEAR_FOLD_LIMIT) {
         console.warn(
             `[LabyrinthClearRate] Refusing a fold that would drop ${dropped} outcome buckets at once on a reset ` +
                 'this device did not make; every bucket is kept. Reset here to clear them.'
         );
         clearedAt = ourClear;
-        kept = dropClearedBuckets(totals, clearedAt);
+        kept = foldSince(clearedAt);
     }
 
     const seen = mine.seen && Object.keys(mine.seen).length ? mine.seen : stored.seen || {};
@@ -149,6 +146,25 @@ export function mergeOutcomeDocuments(stored, memory) {
 }
 
 /**
+ * Every bucket of two records, the fuller copy of the ones both hold.
+ * @param {Object} stored - One record's buckets
+ * @param {Object} mine - The other's, which wins a tie
+ * @returns {Object}
+ */
+function fuller(stored, mine) {
+    const totals = { ...stored };
+    for (const [key, bucket] of Object.entries(mine)) {
+        const theirs = totals[key];
+        totals[key] = withRulesOf(
+            theirs && bucketWeight(theirs) > bucketWeight(bucket) ? theirs : bucket,
+            theirs,
+            bucket
+        );
+    }
+    return totals;
+}
+
+/**
  * Drop every bucket that stopped counting before the reset.
  *
  * An unstamped bucket is one written before `updatedAt` existed - every fight in
@@ -164,7 +180,7 @@ function dropClearedBuckets(totals, clearedAt) {
     const outlived = (counted) => (Number(counted?.updatedAt) || 0) > clearedAt;
     for (const [key, bucket] of Object.entries(totals)) {
         if (!outlived(bucket)) continue;
-        // The merge may have brought these over from a copy the reset threw away
+        // A count under one set of rules can have stopped before the reset in a bucket that went on after it
         const byRules = Object.entries(bucket.byRules || {});
         kept[key] = byRules.every(([, counted]) => outlived(counted))
             ? bucket

@@ -6967,6 +6967,18 @@ describe('a Reset of the fight outcomes survives a sync pull', () => {
         expect(merge(afterReset, bPulled).totals).toEqual({});
     });
 
+    test('a room fought since the Reset keeps those fights against a fuller copy from before it', async () => {
+        const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
+        const { merge } = mergeForKey('settings', 'labyrinthFightOutcomes_me');
+        const old = doc({ imp: bucket(60, 500) });
+        const since = doc({ imp: bucket(5, 2_000) }, 1_000);
+
+        for (const merged of [merge(old, since), merge(since, old)]) {
+            expect(merged.totals).toEqual({ imp: bucket(5, 2_000) });
+            expect(merged.clearedAt).toBe(1_000);
+        }
+    });
+
     test('rooms the peer fought after the Reset survive it', async () => {
         const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
         const { merge } = mergeForKey('settings', 'labyrinthFightOutcomes_me');
@@ -12004,8 +12016,7 @@ describe('the outcome record across a game patch', () => {
             clearedAt: PATCH + 8_000_000,
         };
         for (const merged of [merge(peer, reset), merge(reset, peer)]) {
-            expect(merged.totals[KEY]?.attempts ?? 0).toBeLessThanOrEqual(1);
-            expect(Object.keys(merged.totals[KEY]?.byRules || {})).toHaveLength(0);
+            expect(merged.totals[KEY]).toEqual(reset.totals[KEY]);
         }
     });
 
