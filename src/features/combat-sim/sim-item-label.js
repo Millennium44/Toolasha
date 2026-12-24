@@ -3,6 +3,7 @@ import dataManager from '../../core/data-manager.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
 import { talismanBadgeHTML } from '../../utils/talisman-appearance.js';
 import { simEntityIconHtml, simSkillHrid, simScrollItemHrid } from './sim-entity-label.js';
+import { isTalismanCandidate } from './talisman-upgrade-candidates.js';
 
 const ITEM_HRID = /^\/items\/[a-zA-Z0-9_]+$/;
 const ABILITY_HRID = /^\/abilities\/[a-zA-Z0-9_]+$/;
@@ -79,7 +80,7 @@ export function simCandidateLabelHtml(candidate, itemDetailMap) {
         return simEntityIconHtml(simSkillHrid(candidate.skillKey)) + escapeText(description);
     }
     // A talisman row: the worn or spare talisman's icon and marker (plain data on the row), then the plain text
-    if (candidate?.type === 'talisman_swap' || candidate?.type === 'talisman_reroll') {
+    if (isTalismanCandidate(candidate)) {
         return talismanBadgeHTML(candidate.talismanAppearance || {}) + escapeText(description);
     }
     if (candidate?.type === 'scroll') {

@@ -207,6 +207,26 @@ export function triedCostText(tried) {
 }
 
 /**
+ * A tried belt as the Upgrade tab's rows carry it: plain data, with the cost in words.
+ * @param {Object|null} tried - From {@link describeTriedBelt}
+ * @returns {Object|null}
+ */
+export function triedBeltForRows(tried) {
+    return tried ? { ...tried, costText: triedCostText(tried) } : null;
+}
+
+/**
+ * The belt the live character would start on, for a caller with no picker on screen.
+ * @param {Object} itemDetailMap
+ * @returns {Object|null} From {@link describeTriedBelt}; null when their levels allow none
+ */
+export function startingTriedBelt(itemDetailMap) {
+    const facts = readBeltFacts(true, itemDetailMap);
+    const belt = defaultTriedBelt(beltChoices(itemDetailMap, facts), facts);
+    return belt ? describeTriedBelt(belt, itemDetailMap, facts) : null;
+}
+
+/**
  * The picker's note: the cost, then what stands in the way of wearing it.
  * @param {{hrid: string, level: number}} belt
  * @param {Array<Object>} choices

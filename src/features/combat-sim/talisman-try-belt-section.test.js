@@ -610,3 +610,17 @@ test('no editor yet: the live character is ranked on the tried belt', async () =
     expect(q('tried-belt').textContent).toContain('Dragon Belt +0');
     expect(q('stale').textContent).toBe('');
 });
+
+describe('the belt the Upgrade tab reads', () => {
+    test('is the pick shown here; a change redraws the notes there; a worn belt gives none', () => {
+        host._refreshAllPlayersNote = vi.fn();
+        host._refreshZonesNote = vi.fn();
+        choose('try-belt-pick', '/items/orions_belt_refined');
+        choose('try-belt-level', 5);
+        expect(section.triedBeltFor(dto, dto.hrid)).toMatchObject({ hrid: '/items/orions_belt_refined', level: 5, slots: 3 });
+        expect(host._refreshAllPlayersNote).toHaveBeenCalledTimes(2);
+        expect(host._refreshZonesNote).toHaveBeenCalledTimes(2);
+        const worn = { ...dto, equipment: { ...dto.equipment, [BELT]: { hrid: '/items/dragon_belt', enhancementLevel: 0 } } };
+        expect(section.triedBeltFor(worn, dto.hrid)).toBeNull();
+    });
+});

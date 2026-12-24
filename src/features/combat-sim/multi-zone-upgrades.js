@@ -32,6 +32,7 @@
 
 import { candidateKey, SIGNIFICANCE_Z, GOLD_PER_STEP_PCT } from './upgrade-advisor.js';
 import { isUnrankedSwap } from './upgrade-fold.js';
+import { isFreeTalismanRow } from './talisman-upgrade-candidates.js';
 import { partialCostOf } from './cost-basis-text.js';
 import { profitScale } from './trigger-tuning.js';
 
@@ -265,8 +266,8 @@ export function combineZoneUpgrades(scenarios, objective = 'profit') {
             const refuted = inWeight.some((z) => z.refuted);
             const unrankedSwap = inWeight.some((z) => z.unrankedSwap);
             const significant = !unpriced && Math.abs(gain) > SIGNIFICANCE_Z * sigma;
-            // As the zone's own table (`freeSwapEconomics`): a free talisman swap repays only through a real gain
-            const idleFreeSwap = entry.candidate?.type === 'talisman_swap' && !(significant && gain > 0);
+            // As the zone's own table (`freeSwapEconomics`): a free talisman row repays only through a real gain
+            const idleFreeSwap = isFreeTalismanRow(entry.candidate, cost) && !(significant && gain > 0);
             let repayHours = null;
             if (obj === 'profit' && !unpriced && cost != null) {
                 // A free row that loses profit never repays either (`computeEconomics`)

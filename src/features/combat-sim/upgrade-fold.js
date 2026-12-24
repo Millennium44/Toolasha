@@ -6,6 +6,8 @@
  * Copy for chat read the full list); a folded row is simply not drawn until the group is opened.
  */
 
+import { isFreeTalismanRow } from './talisman-upgrade-candidates.js';
+
 /** Rows kept per drink slot before the rest fold, and orders kept when none clears the noise */
 export const FOLD_KEEP = 3;
 
@@ -82,7 +84,7 @@ export function isUnrankedSwap(row) {
 }
 
 /**
- * A free talisman swap (a spare the player already owns) that does not clear its error bar as an improvement.
+ * A free talisman row (a spare the player already owns, or a tried belt already held) that does not clear its error bar as an improvement.
  * Costing nothing, it would tie for first on every gold-per column on a within-noise sliver, so like the ability
  * orders it is shown but never ranked, scored or marked best. A row without error bars (a remembered run from
  * before they existed) is never judged.
@@ -90,7 +92,7 @@ export function isUnrankedSwap(row) {
  * @returns {boolean}
  */
 export function isIdleFreeTalismanSwap(row) {
-    if (row?.candidate?.type !== 'talisman_swap' || row.cost !== 0) return false;
+    if (row?.cost !== 0 || !isFreeTalismanRow(row.candidate, row.cost)) return false;
     if (!row.significantBy || !row.deltas) return false;
     return !clearsNoiseAsImprovement(row);
 }

@@ -323,6 +323,13 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         return this._payload()?.itemDetailMap || {};
     }
 
+    _onTryBelt(role) {
+        super._onTryBelt(role);
+        // The Upgrade tab's own notes name the belt its talisman rows will try
+        this.host._refreshAllPlayersNote?.();
+        this.host._refreshZonesNote?.();
+    }
+
     /** @returns {Object|null} The measured player's build in Configure (null: no editor yet) */
     _editedDTO() {
         const dtos = this.host._editor?.getEditedDTOs?.();
@@ -372,6 +379,16 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
             ]),
             isSelf,
         };
+    }
+
+    /**
+     * The belt tried for a build the Upgrade tab is about to measure: the pick here, else the one it starts on.
+     * @param {Object|null} dto - The measured player's build; null before Configure has one (the live character)
+     * @param {string|null} selfHrid
+     * @returns {Object|null} From `describeTriedBelt`; null with a belt worn or none picked
+     */
+    triedBeltFor(dto, selfHrid) {
+        return this._tryBeltNow(dto ? this._subjectOf(dto, selfHrid) : this._tryBeltSubject())?.tried || null;
     }
 
     /** @returns {{triedBelt?: string}} The tried belt as an input; nothing at all with a belt worn */

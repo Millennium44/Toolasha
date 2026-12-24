@@ -685,6 +685,9 @@ vi.mock('./talisman-line-ranking-ui.js', () => ({
             return this.busy;
         }
         onShow() {}
+        triedBeltFor() {
+            return null;
+        }
         rerollProblem() {
             return mocks.rerollProblem;
         }
@@ -885,7 +888,7 @@ describe('the Talismans chip', () => {
         mocks.editedDTOs = null;
         const note = () => ui.panel.querySelector('#mwi-csim-upgrade-all-note');
         // Through the real checkbox, as a player ticks it
-        ui._talismanRanking = { rerollProblem: () => 'no_ranking', isBusy: () => false, detach() {} };
+        ui._talismanRanking = { rerollProblem: () => 'no_ranking', isBusy: () => false, detach() {}, triedBeltFor: () => null };
         box().checked = true;
         box().dispatchEvent(new Event('change', { bubbles: true }));
         expect(note().style.display).toBe('block');
@@ -893,7 +896,7 @@ describe('the Talismans chip', () => {
         expect(note().textContent).toMatch(/Talisman lines/);
         expect(note().textContent).not.toMatch(/No spare combat talismans/);
         // A usable ranking (a result exists, no player to compare with yet): nothing said about a missing one
-        ui._talismanRanking = { rerollProblem: () => 'other_player', isBusy: () => false, detach() {} };
+        ui._talismanRanking = { rerollProblem: () => 'other_player', isBusy: () => false, detach() {}, triedBeltFor: () => null };
         box().dispatchEvent(new Event('change', { bubbles: true }));
         expect(note().textContent).toMatch(/your own spares are tried/);
         expect(note().textContent).not.toMatch(/Run "Talisman lines"/);
@@ -935,17 +938,18 @@ describe('the Talismans chip', () => {
         vi.spyOn(ui, '_upgradeAllChosen').mockReturnValue(false);
         vi.spyOn(ui, '_upgradePlayerIndex').mockReturnValue(0);
         vi.spyOn(ui, '_allPlayersRoster').mockReturnValue({
-            dtos: [{ hrid: 'me', equipment: {}, talismans: [] }],
+            // A belt is worn: with none the note is about the belt to try (see 'a build with no belt')
+            dtos: [{ hrid: 'me', equipment: { '/equipment_types/belt': { hrid: '/items/b' } }, talismans: [] }],
             selfHrid: 'me',
             names: ['Me'],
             labels: ['Me'],
             skipped: [],
         });
-        ui._talismanRanking = { rerollProblem: () => 'no_ranking', isBusy: () => false, detach() {} };
+        ui._talismanRanking = { rerollProblem: () => 'no_ranking', isBusy: () => false, detach() {}, triedBeltFor: () => null };
         const text = ui._talismanNoteLines().join(' ');
         expect(text).toMatch(/0 spare swaps to try/);
         expect(text).toMatch(/Talisman lines/);
-        ui._talismanRanking = { rerollProblem: () => null, isBusy: () => false, detach() {} };
+        ui._talismanRanking = { rerollProblem: () => null, isBusy: () => false, detach() {}, triedBeltFor: () => null };
         expect(ui._talismanNoteLines().join(' ')).toMatch(/up to 3 rerolls per worn talisman/);
         vi.restoreAllMocks();
         ui._talismanRanking = null;
@@ -998,5 +1002,82 @@ describe('a talisman row in the table', () => {
         // The hover is attribute-safe whatever the lines are called
         const odd = { ...swap, replacesText: 'x" onmouseover="alert(1)' };
         expect(upgradeRowNotesHtml({ candidate: odd })).not.toContain('onmouseover="alert');
+    });
+});
+
+describe('a build with no belt', () => {
+    const TRIED = {
+        hrid: '/items/dragon_belt',
+        level: 0,
+        label: 'Dragon Belt',
+        slots: 2,
+        cost: { kind: 'priced', price: 40_000_000 },
+        needs: '',
+    };
+    const section = (tried) => ({
+        rerollProblem: () => null,
+        isBusy: () => false,
+        detach() {},
+        triedBeltFor: () => tried,
+    });
+    beforeEach(() => ui.buildPanel());
+    // In the test itself: the panel puts its remembered ticks back after it is built
+    const tick = () => {
+        mocks.talismanAvailable = true;
+        ui._syncTalismanChip();
+        box().checked = true;
+        vi.spyOn(ui, '_upgradeAllChosen').mockReturnValue(false);
+        vi.spyOn(ui, '_upgradePlayerIndex').mockReturnValue(0);
+        vi.spyOn(ui, '_allPlayersRoster').mockReturnValue({
+            dtos: [{ hrid: 'me', equipment: {}, talismans: [] }],
+            selfHrid: 'me',
+            names: ['Me'],
+            labels: ['Me'],
+            skipped: [],
+        });
+    };
+    afterEach(() => {
+        vi.restoreAllMocks();
+        ui.destroy();
+    });
+
+    test('the note before a run names no swaps or rerolls: none held, or none picked', () => {
+        tick();
+        ui._talismanRanking = section(TRIED);
+        expect(ui._talismanNoteLines().join(' ')).toMatch(/0 belt rows to try.*hold no combat talisman/);
+        ui._talismanRanking = section(null);
+        expect(ui._talismanNoteLines().join(' ')).toMatch(/none is picked/);
+        expect(ui._talismanNoteLines().join(' ')).not.toMatch(/rerolls per worn/);
+    });
+
+    test('before Configure is opened the note names the belt it will try', () => {
+        tick();
+        ui._allPlayersRoster.mockReturnValue(null);
+        ui._talismanRanking = section(TRIED);
+        expect(ui._talismanNoteLines().join(' ')).toMatch(/you wear no Talisman Belt.*Dragon Belt \(40\.0M coins to buy\)/);
+    });
+
+    test('the cost cell and label: priced, in the bag and no price', () => {
+        const row = (cost, kind, costText) => ({
+            cost,
+            candidate: {
+                type: 'talisman_belt',
+                description: 'Dragon Belt with Armor G2 <b>',
+                cost,
+                talismanBelt: { label: 'Dragon Belt', level: 0, kind, costText, needs: '' },
+                talismanAppearance: { talismanTypeHrid: '/talisman_types/combat', iconHrid: null, marker: 2 },
+            },
+        });
+        expect(upgradeCostCell(row(40_000_000, 'priced', '40.0M coins to buy')).text).toBe('40.0M');
+        expect(upgradeCostCell(row(0, 'bag', 'you have one in your bag'))).toMatchObject({
+            text: 'free',
+            title: expect.stringMatching(/in your bag/),
+        });
+        expect(upgradeCostCell(row(null, 'unpriced', 'belt price not known'))).toMatchObject({
+            text: '?',
+            title: expect.stringMatching(/belt price not known/),
+        });
+        expect(simCandidateLabelHtml(row(0, 'bag', '').candidate)).toContain('data-talisman-marker="2"');
+        expect(upgradeRowNotesHtml(row(40_000_000, 'priced', 'x'))).toMatch(/belt not owned/);
     });
 });

@@ -193,6 +193,7 @@ import { runSimulation, cancelActiveSimulations } from './combat-sim-runner.js';
 import { runAllZonesSimulation, cancelAllZonesSimulation } from './all-zones-runner.js';
 import { PartyFinderTab } from './party-finder-ui.js';
 import { TalismanLineRankingSection, talismanRankingAvailable } from './talisman-line-ranking-ui.js';
+import { startingTriedBelt, triedBeltForRows, triedCostText } from '../talismans/try-belt.js';
 import {
     runUpgradeAnalysis,
     getStyleExcludedSkills,
@@ -226,12 +227,14 @@ import {
     REROLLS_PER_TALISMAN,
     buildTalismanInputs,
     generateTalismanSwaps,
+    generateTriedBeltRows,
     isTalismanCandidate,
     rerollTargetsToSave,
     savedRerollTargets,
     talismanCostSentence,
     talismanRowNote,
     talismanRunNote,
+    wearsNoBelt,
 } from './talisman-upgrade-candidates.js';
 import {
     VERIFY_DEFAULTS,
@@ -323,6 +326,8 @@ import {
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 
 const PANEL_ID = 'mwi-combat-sim-panel';
+/** The reroll answer for a build with no belt: there is no worn talisman to reroll */
+const NO_BELT_REROLLS = { rerolls: null, rerollStatus: 'no_belt', limited: false };
 const ACCENT = '#4a9eff';
 // The window follows the game's plain look: the frame, dividers and selected states are neutral and the
 // action buttons are the game's blue. ACCENT stays blue for figures, headings and the progress fill.
@@ -4580,7 +4585,8 @@ const UPGRADE_MODES = [
         hidden: true,
         title:
             'Your own spare combat talismans tried in each belt slot (free, since you own them), and the best next ' +
-            'rerolls of the ones you wear, taken from the Talisman lines ranking below (run it first). A reroll row ' +
+            'rerolls of the ones you wear, taken from the Talisman lines ranking below (run it first). With no belt worn, ' +
+            'your talismans are tried with the belt picked at "Try a belt" below, and the belt is the cost. A reroll row ' +
             'simulates the target lines only, so its gain is a floor. Adds many sims, so it starts off. ' +
             'Not for party members, imported profiles or All players.',
     },
@@ -9153,23 +9159,50 @@ class CombatSimUI {
      * @param {Object} playerDTO - The analysed player
      * @param {string|null} selfHrid - The live character's hrid in the roster
      * @param {Object} gameData - The run's payload
-     * @param {Object|null} [savedTargets] - A resumed run's own prepared targets (`savedRerollTargets`). Used instead of
+     * @param {Object|null} [savedTargets] - A resumed run's own prepared targets and tried belt (`savedRerollTargets`). Used instead of
      *   the ranking, which a reload empties and a later Rank replaces: the run must go on with the rows it started with
      * @returns {Promise<Object|null>}
      * @private
      */
     async _talismanInputsFor(playerDTO, selfHrid, gameData, savedTargets = null) {
         if (!selfHrid || playerDTO?.hrid !== selfHrid) return null;
+        const beltless = this._beltlessInputs(playerDTO, selfHrid, gameData, savedTargets);
         const rerolls = savedTargets
             ? savedTargets
             : this._talismanRanking
               ? await this._talismanRanking.prepareRerolls(playerDTO, gameData, () => this._upgradeAborted)
-              : { rerolls: null, rerollStatus: 'no_ranking', limited: false };
+              : { rerolls: null, rerollStatus: beltless ? 'no_belt' : 'no_ranking', limited: false };
         return buildTalismanInputs({
             ownedRecords: dataManager.getCharacterTalismans?.() || [],
             modifierDetailMap: gameData?.talismanModifierDetailMap,
             rerolls,
+            beltless,
         });
+    }
+
+    /**
+     * What the talisman rows of a build with no belt need: the belt picked at "Try a belt" (or the one it starts on),
+     * and that there is no picker while the Talisman lines section is off. The belt never goes on the build itself.
+     * @param {Object} playerDTO - The live character's build
+     * @param {string} selfHrid
+     * @param {Object} gameData
+     * @param {Object|null} [saved] - A resumed run's saved targets: the belt it started with, at the price it read then
+     * @returns {{triedBelt?: Object, beltPicker?: boolean}|null} null when the build wears a belt
+     * @private
+     */
+    _beltlessInputs(playerDTO, selfHrid, gameData, saved = null) {
+        if (!wearsNoBelt(playerDTO)) return null;
+        if (saved) {
+            return {
+                ...(saved.triedBelt ? { triedBelt: saved.triedBelt } : {}),
+                ...(saved.beltPicker === false ? { beltPicker: false } : {}),
+            };
+        }
+        const picker = this._talismanRanking;
+        const tried = triedBeltForRows(
+            picker ? picker.triedBeltFor(playerDTO, selfHrid) : startingTriedBelt(gameData?.itemDetailMap)
+        );
+        return { ...(tried ? { triedBelt: tried } : {}), ...(picker ? {} : { beltPicker: false }) };
     }
 
     /**
@@ -14881,6 +14914,12 @@ class CombatSimUI {
             // No roster yet (the Configure tab has not been opened): Analyze still loads the live character and tries
             // every spare, so say that, without a count it cannot know
             if (roster) return [];
+            const tried = this._talismanRanking?.triedBeltFor(null, null);
+            if (tried) {
+                return [
+                    `Talismans: you wear no Talisman Belt, so your own talismans are tried with ${tried.label} (${triedCostText(tried)}).`,
+                ];
+            }
             const problem = this._talismanRanking ? this._talismanRanking.rerollProblem(null) : 'no_ranking';
             const base = 'Talismans: your own spares are tried in each belt slot';
             const why = problem === 'no_ranking' ? talismanRunNote({ rerollStatus: 'no_ranking' }, 1, 0) : '';
@@ -14893,10 +14932,18 @@ class CombatSimUI {
         }
         try {
             const gameData = this._panelGameData();
+            const beltless = this._beltlessInputs(dto, roster.selfHrid, gameData);
             const inputs = buildTalismanInputs({
                 ownedRecords: dataManager.getCharacterTalismans?.() || [],
                 modifierDetailMap: gameData?.talismanModifierDetailMap,
+                rerolls: beltless ? NO_BELT_REROLLS : null,
+                beltless,
             });
+            if (beltless) {
+                const rows = generateTriedBeltRows(dto, gameData, inputs).length;
+                const count = `${formatWithSeparator(rows)} belt row${rows === 1 ? '' : 's'} to try`;
+                return [`Talismans: ${count}. ${talismanRunNote(inputs, 0, 0)}`];
+            }
             const problem = this._talismanRanking ? this._talismanRanking.rerollProblem(dto) : 'no_ranking';
             const swaps = generateTalismanSwaps(dto, gameData, inputs).length;
             const text = [`Talismans: ${formatWithSeparator(swaps)} spare swap${swaps === 1 ? '' : 's'} to try`];
@@ -15534,10 +15581,18 @@ class CombatSimUI {
                     const worn = (base.playerDTOs[base.playerIndex]?.talismans || []).filter(
                         (t) => t?.slotIndex >= 1 && t.modifiers?.length
                     ).length;
+                    const measured = base.playerDTOs[base.playerIndex];
+                    const beltless =
+                        measured && measured.hrid === base.selfHrid
+                            ? this._beltlessInputs(measured, base.selfHrid, this._panelGameData())
+                            : null;
                     base.talismanInputs = buildTalismanInputs({
                         ownedRecords: dataManager.getCharacterTalismans?.() || [],
                         modifierDetailMap: this._panelGameData()?.talismanModifierDetailMap,
+                        rerolls: beltless ? NO_BELT_REROLLS : null,
+                        beltless,
                         rerollEstimate:
+                            !beltless &&
                             this._talismanRanking?.rerollProblem(base.playerDTOs[base.playerIndex]) === null
                                 ? worn * REROLLS_PER_TALISMAN
                                 : 0,

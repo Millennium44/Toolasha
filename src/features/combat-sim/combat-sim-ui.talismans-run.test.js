@@ -601,6 +601,9 @@ vi.mock('../../utils/profit-helpers.js', () => ({
 // tick tests below can flip `mocks.patientTick` to prove they honour it.
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
+    // What a belt to try is quoted from: only the Dragon Belt has a listing
+    getItemPriceInfo: (hrid) =>
+        hrid === '/items/dragon_belt' ? { price: 30_000_000, source: 'book' } : { price: null, source: null },
     getItemPrices: () => ({}),
     getItemPrice: (hrid, options = {}) => {
         const price = mocks.prices[hrid] || { bid: 0, ask: 0 };
@@ -688,6 +691,10 @@ vi.mock('./talisman-line-ranking-ui.js', () => ({
             return this.busy;
         }
         onShow() {}
+        triedBeltFor(dto, selfHrid) {
+            mocks.triedCalls.push([dto?.hrid ?? null, selfHrid]);
+            return mocks.triedBelt;
+        }
         rerollProblem() {
             return mocks.rerollProblem;
         }
@@ -921,6 +928,8 @@ describe('Analyze with the Talismans chip', () => {
         mocks.talismanAvailable = true;
         mocks.rerollProblem = null;
         mocks.prepareCalls.length = 0;
+        mocks.triedCalls = [];
+        mocks.triedBelt = null;
         mocks.onPrepare = null;
         mocks.rerollsResult = {
             rerolls: [{ slot: 1, fromSig: 'x', to: [], orbs: 3, coins: 10 }],
@@ -1089,12 +1098,100 @@ describe('Analyze with the Talismans chip', () => {
             expect(seen[0].talismanInputs).toMatchObject({ rerolls: null, rerollStatus: 'no_ranking' });
         });
 
+        test('a run made with a tried belt goes on with it, whatever is picked now', async () => {
+            const tried = (hrid, price) => ({
+                hrid,
+                level: 0,
+                label: hrid,
+                slots: 1,
+                cost: { kind: 'priced', price },
+                needs: '',
+            });
+            mocks.triedBelt = tried('/items/talisman_belt', 10);
+            await stopAfterOneRow();
+            mocks.triedBelt = tried('/items/orions_belt', 99);
+            await resume();
+            expect(seen).toHaveLength(1);
+            expect(seen[0].talismanInputs.triedBelt).toMatchObject({
+                hrid: '/items/talisman_belt',
+                cost: { price: 10 },
+            });
+        });
+
         test('a spare talisman sold since still refuses the resume', async () => {
             await stopAfterOneRow();
             mocks.ownedTalismans = [];
             await resume();
             expect(seen).toEqual([]);
             expect(ui.panel.querySelector('#mwi-csim-status').textContent).toContain('Not resumed');
+        });
+    });
+
+    describe('with no belt worn', () => {
+        const TRIED = {
+            hrid: '/items/dragon_belt',
+            level: 3,
+            label: 'Dragon Belt +3',
+            slots: 2,
+            cost: { kind: 'priced', price: 40_000_000 },
+            needs: '',
+        };
+
+        test('Analyze hands over the belt picked in the section, and the build it measures stays beltless', async () => {
+            mocks.triedBelt = TRIED;
+            await press();
+            expect(mocks.triedCalls).toContainEqual(['player1', 'player1']);
+            expect(seen[0].talismanInputs.triedBelt).toMatchObject(TRIED);
+            expect(seen[0].talismanInputs.triedBelt.costText).toMatch(/40\.0M coins to buy/);
+            expect(seen[0].playerDTOs.every((d) => !d.equipment['/equipment_types/belt'])).toBe(true);
+            expect(mocks.editedDTOs.player1.equipment).toEqual({});
+        });
+
+        test('a belt worn: the section is not asked and the inputs have no new key', async () => {
+            mocks.triedBelt = TRIED;
+            mocks.editedDTOs.player1.equipment['/equipment_types/belt'] = { hrid: '/items/dragon_belt', enhancementLevel: 0 };
+            await press();
+            expect(mocks.triedCalls).toEqual([]);
+            expect(Object.keys(seen[0].talismanInputs).sort()).toEqual([
+                'owned',
+                'rerollEstimate',
+                'rerollLimited',
+                'rerollStatus',
+                'rerolls',
+            ]);
+        });
+
+        test('a teammate gets none', async () => {
+            mocks.triedBelt = TRIED;
+            vi.spyOn(ui, '_upgradePlayerIndex').mockReturnValue(1);
+            await press();
+            expect(seen[0].talismanInputs ?? null).toBeNull();
+        });
+
+        test('the section off: the belt the character would start on, and no word of a picker', async () => {
+            const { CURRENT_BELT_ITEMS } = await import('../../__fixtures__/talisman-bonuses.js');
+            mocks.gameData.itemDetailMap = CURRENT_BELT_ITEMS;
+            ui._talismanRanking = null;
+            await press();
+            expect(seen[0].talismanInputs).toMatchObject({
+                beltPicker: false,
+                rerollStatus: 'no_belt',
+                triedBelt: { hrid: '/items/dragon_belt', level: 0, cost: { kind: 'priced', price: 30_000_000 } },
+            });
+        });
+
+        test('Compare zones: every zone gets the same belt', async () => {
+            mocks.triedBelt = TRIED;
+            const box = ui.panel.querySelector('#mwi-csim-upgrade-zones-on');
+            box.checked = true;
+            box.dispatchEvent(new Event('change', { bubbles: true }));
+            ui.panel.querySelector('#mwi-csim-zone').innerHTML = mocks.zones
+                .map((z) => `<option value="${z.hrid}">${z.name}</option>`)
+                .join('');
+            ui.panel.querySelector('#mwi-csim-zone').value = '/zones/a';
+            await press();
+            expect(seen).toHaveLength(2);
+            for (const params of seen) expect(params.talismanInputs.triedBelt).toMatchObject(TRIED);
         });
     });
 

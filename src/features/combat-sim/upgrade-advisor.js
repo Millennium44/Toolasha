@@ -101,6 +101,7 @@ import {
     applyTalismanCandidate,
     beltRowTalismanKeys,
     generateTalismanCandidates,
+    isFreeTalismanRow,
     isTalismanCandidate,
     pendingRerollEstimate,
     talismanResultNote,
@@ -3580,8 +3581,9 @@ function calculateUpgradeCostWithoutMirror(candidate, gameData, isSelf) {
     if (candidate.abilityOrder) return 0;
 
     // A swap puts on a talisman already owned (free); a reroll carries the coin figure its orb count was priced at,
-    // or null (unpriced, never 0) when the orb scale has no market price
-    if (isTalismanCandidate(candidate)) return candidate.type === 'talisman_swap' ? 0 : (candidate.cost ?? null);
+    // or null (unpriced, never 0) when the orb scale has no market price. A tried belt's row carries the belt's price
+    // the same way: 0 only for one already held
+    if (isTalismanCandidate(candidate)) return isFreeTalismanRow(candidate) ? 0 : (candidate.cost ?? null);
 
     // Combat skill levels cost XP and time, not gold
     if (candidate.type === 'combat_level') {
@@ -5679,7 +5681,7 @@ function explainUpgradeCostWithoutMirror(candidate, gameData, isSelf) {
     if (isTalismanCandidate(candidate)) {
         const talisman = talismanCostDetail(candidate);
         // Unpriced stays null, never 0: a reroll nothing prices is not a free one
-        const net = candidate.type === 'talisman_swap' ? 0 : (candidate.cost ?? null);
+        const net = isFreeTalismanRow(candidate) ? 0 : (candidate.cost ?? null);
         return {
             buys: [],
             credits: [],
@@ -6049,8 +6051,14 @@ export function testRulesUnpricedNames(candidate, gameData) {
         String(hrid).split('/').pop().replace(/_/g, ' ');
     // Free by design or never a purchase: nothing is bought, so there is no figure to be wrong
     if (candidate.abilityOrder || candidate.type === 'combat_level' || candidate.type === 'scroll') return [];
-    // Orbs and owned talismans are not priced from the item recipes the test-server overlay changes
-    if (isTalismanCandidate(candidate)) return [];
+    // Orbs, owned talismans and a belt already held are not priced from the item recipes the test-server overlay
+    // changes. A tried belt that would be bought is
+    if (isTalismanCandidate(candidate)) {
+        const belt = candidate.talismanBelt;
+        if (!belt || isFreeTalismanRow(candidate)) return [];
+        if (!(divergent instanceof Set)) return ['the test-server data'];
+        return divergent.has(belt.hrid) ? [nameOf(belt.hrid)] : [];
+    }
     if (!(divergent instanceof Set)) return ['the test-server data'];
     const hrids = new Set();
     const add = (hrid) => {
@@ -6622,9 +6630,9 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             significantBy.profit = false;
             goldPer.profit = Infinity;
         }
-        // A free talisman swap costs nothing, so any nonzero gain would tie for first on gold per 0.01%: only an axis
+        // A free talisman row costs nothing, so any nonzero gain would tie for first on gold per 0.01%: only an axis
         // that cleared its error bar is ranked (the same rule that keeps ability-order rows out of the ranking)
-        if (candidate.type === 'talisman_swap') {
+        if (isFreeTalismanRow(candidate)) {
             for (const key of Object.keys(goldPer)) {
                 if (!significantBy[key]) goldPer[key] = Infinity;
             }
@@ -6649,7 +6657,7 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             // error bar; the planner narrows this to the axis actually chosen
             significant: Boolean(significantBy.dps || significantBy.profit || significantBy.xp),
         };
-        if (candidate.type === 'talisman_swap') row.economics = freeSwapEconomics(row);
+        if (isFreeTalismanRow(candidate)) row.economics = freeSwapEconomics(row);
         return row;
     };
 
@@ -8245,7 +8253,7 @@ export function withUnknownCost(economics, costUnpriced, costUnpricedBaseline = 
 }
 
 /**
- * A free talisman swap's economics: free would read payback 0, repay 0 and an infinite return, which would put a swap
+ * The economics of a free talisman row (a spare swapped in, a tried belt already held): free would read payback 0, repay 0 and an infinite return, which would put a swap
  * that did not clear its error bar first in every column. Repay and return need a profit gain that cleared its bar;
  * the payback needs some axis that did. `significantBy` is two-sided, so a loss past its bar counts as no gain.
  * Every place that rebuilds a row's economics (the close-call re-sim) goes through this.
@@ -8254,7 +8262,7 @@ export function withUnknownCost(economics, costUnpriced, costUnpricedBaseline = 
  */
 export function freeSwapEconomics(row) {
     const economics = row.economics;
-    if (!economics || row.candidate?.type !== 'talisman_swap') return economics;
+    if (!economics || !isFreeTalismanRow(row.candidate)) return economics;
     const by = row.significantBy || {};
     const out = { ...economics };
     if (!by.profit || !(economics.profitGainPerHour > 0)) {

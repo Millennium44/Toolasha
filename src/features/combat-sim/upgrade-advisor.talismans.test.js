@@ -218,7 +218,7 @@ vi.mock('../../utils/game-server.js', async (importOriginal) => ({
     isTestServer: () => true,
 }));
 
-const { BELT_ITEMS, MODIFIER_DETAILS, TALISMAN_ENHANCEMENT_TABLE } =
+const { BELT_ITEMS, CURRENT_BELT_ITEMS, MODIFIER_DETAILS, TALISMAN_ENHANCEMENT_TABLE } =
     await import('../../__fixtures__/talisman-bonuses.js');
 const { computeTalismanBonuses } = await import('../../utils/talisman-bonuses.js');
 const advisor = await import('./upgrade-advisor.js');
@@ -661,5 +661,214 @@ describe('the checkpoint', () => {
         // A spare gained between the run and the resume changes the rows: not resumable
         const more = runParams(build, inputs([owned(A6, 1), owned(M3, 2)]));
         expect(fingerprint(more).upgrades).not.toBe(fingerprint(runParams(build, inputs([owned(A6, 1)]))).upgrades);
+    });
+});
+
+describe('a build with no belt, tried with one it does not wear', () => {
+    const ORION = '/items/orions_belt';
+    const TWO = [owned(A6, 11), owned(A6, 12)];
+    const DATA = { ...GAME_DATA, itemDetailMap: { ...BELT_ITEMS, ...CURRENT_BELT_ITEMS } };
+    const bare = (worn = {}) => ({ ...player(worn), equipment: {} });
+    const tried = (cost, over = {}) => ({
+        hrid: ORION,
+        level: 0,
+        label: "Orion's Belt",
+        slots: 3,
+        cost,
+        needs: '',
+        costText: 'the cost in words',
+        ...over,
+    });
+    const PRICED = { kind: 'priced', price: 5_000_000 };
+    const HELD = { kind: 'bag', price: 0 };
+    const beltInputs = (records, belt) =>
+        mod.buildTalismanInputs({
+            ownedRecords: records,
+            modifierDetailMap: MODIFIER_DETAILS,
+            rerolls: { rerolls: null, rerollStatus: 'no_belt', limited: false },
+            beltless: belt ? { triedBelt: belt } : {},
+        });
+    const rowsOf = (build, records, belt) =>
+        mod.generateTalismanCandidates(build, DATA, beltInputs(records, belt), { isSelf: true });
+    /** Damage from the Armor the engine's own rules read, 1000 with no belt whatever talismans the build carries */
+    const beltSim = (dpsOf = (armor) => 1000 + armor * 400) => {
+        const seen = [];
+        runSimulation.mockImplementation(async ({ playerDTOs, hours }) => {
+            const worn = playerDTOs[0].equipment[BELT];
+            seen.push({ belt: worn ?? null, talismans: playerDTOs[0].talismans });
+            const armor = worn
+                ? computeTalismanBonuses({
+                      talismans: playerDTOs[0].talismans,
+                      belt: { itemHrid: worn.hrid, enhancementLevel: worn.enhancementLevel },
+                      itemDetailMap: DATA.itemDetailMap,
+                      modifierDetailMap: MODIFIER_DETAILS,
+                      enhancementTable: TALISMAN_ENHANCEMENT_TABLE,
+                  }).combat.armor || 0
+                : 0;
+            return {
+                simulatedTime: hours * 3600 * 1e9,
+                encounters: 5 * hours,
+                deaths: {},
+                totalDamageDealt: { '/players/me': dpsOf(armor) * hours * 3600 },
+                experienceGained: {},
+            };
+        });
+        return seen;
+    };
+    const run = (build, records, belt, over) =>
+        advisor.runUpgradeAnalysis(runParams(build, beltInputs(records, belt), over), null, { now: () => 0 });
+
+    beforeEach(() => buildGameDataPayload.mockReturnValue(DATA));
+
+    test('the belt goes on with the talismans, is measured against no belt, and its price is the cost', async () => {
+        const seen = beltSim();
+        const build = bare({ 3: A6 });
+        const before = structuredClone(build);
+        const result = await run(build, TWO, tried(PRICED));
+        // Two talismans with identical lines: one row for one of them, one for both
+        expect(result.results.map((r) => r.candidate.talismanSet.length).sort()).toEqual([1, 2]);
+        const one = result.results.find((r) => r.candidate.talismanSet.length === 1);
+        const two = result.results.find((r) => r.candidate.talismanSet.length === 2);
+        expect(two.deltas.dps).toBeCloseTo(one.deltas.dps * 2, 6);
+        expect(one.deltas.dps).toBeGreaterThan(0);
+        expect([one.cost, two.cost]).toEqual([5_000_000, 5_000_000]);
+        expect(one.goldPer.dps).toBeGreaterThan(0);
+        expect(Number.isFinite(one.goldPer.dps)).toBe(true);
+        // The baseline wore nothing, and the player's own build still does
+        expect(seen[0].belt).toBeNull();
+        expect(seen.filter((s) => s.belt).every((s) => s.belt.hrid === ORION)).toBe(true);
+        expect(build).toEqual(before);
+        expect(result.talismanNote).toMatch(/You wear no Talisman Belt.*Orion's Belt.*Gains are over wearing no belt/);
+    });
+
+    test('the count before the run is the count the run opens with', async () => {
+        beltSim();
+        const params = runParams(bare(), beltInputs(TWO, tried(PRICED)));
+        const counted = advisor.estimateUpgradeSims({ ...params, playerDTOs: structuredClone(params.playerDTOs) });
+        const progress = [];
+        await advisor.runUpgradeAnalysis(params, (p) => progress.push(p), { now: () => 0 });
+        expect(counted).toBe(progress[0].total);
+    });
+
+    test('a belt in the bag costs 0 and a gain within noise is never ranked; a priced one keeps the paid rules', async () => {
+        beltSim(() => 1000);
+        const [free] = (await run(bare(), [owned(A6, 1)], tried(HELD))).results;
+        expect(free.cost).toBe(0);
+        expect(Object.values(free.goldPer).every((v) => v === Infinity)).toBe(true);
+        expect(free.economics.paybackHours).toBe(Infinity);
+        expect(fold.isUnrankedSwap(free)).toBe(true);
+        const [paid] = (await run(bare(), [owned(A6, 1)], tried(PRICED))).results;
+        expect(fold.isIdleFreeTalismanSwap(paid)).toBe(false);
+    });
+
+    test.each([
+        ['unpriced', /no market listing at \+0/],
+        ['ironcow', /Iron Cow cannot buy/],
+    ])('%s: a measured gain with no cost, never 0, and no budget plan takes it', async (kind, why) => {
+        beltSim();
+        const [row] = (await run(bare(), [owned(A6, 1)], tried({ kind, price: null }))).results;
+        expect(row.cost).toBeNull();
+        expect(row.costDetail.unpriced.join()).toMatch(why);
+        expect(row.costDetail.net).toBeNull();
+        expect(row.deltas.dps).toBeGreaterThan(0);
+        expect(advisor.planWithinBudget([{ ...row, attemptsDelta: -1, significant: true }], 1e12).picks).toEqual([]);
+    });
+
+    test('who gets no rows: a belt worn, nothing held, none tried, another player', () => {
+        expect(rowsOf(player({ 1: A2 }), TWO, tried(PRICED)).some((r) => r.type === 'talisman_belt')).toBe(false);
+        expect(rowsOf(bare(), [], tried(PRICED))).toEqual([]);
+        expect(rowsOf(bare(), TWO, null)).toEqual([]);
+        expect(
+            mod.generateTalismanCandidates(bare(), DATA, beltInputs(TWO, tried(PRICED)), { isSelf: false })
+        ).toEqual([]);
+        // The lab leaves talisman rows out, these included
+        expect(advisor.candidateAppliesToDTO(rowsOf(bare(), TWO, tried(PRICED))[0], bare(), DATA)).toBe(false);
+    });
+
+    test('more held than fit: each alone, plus the ones slotted within the belt', () => {
+        const four = [owned(A6, 1), owned(A2, 2), owned(M3, 3), owned(lines([ARMOR, 5]), 4)];
+        const sizes = (build, belt) => rowsOf(build, four, belt).map((r) => r.talismanSet.length);
+        expect(sizes(bare(), tried(PRICED))).toEqual([1, 1, 1, 1]);
+        expect(sizes(bare({ 1: A6, 2: M3 }), tried(PRICED))).toEqual([1, 1, 1, 1, 2]);
+        // A talisman left in slot 3 does not count on a 1-slot belt
+        const small = tried(PRICED, { hrid: '/items/talisman_belt', label: 'Talisman Belt', slots: 1 });
+        expect(sizes(bare({ 1: A6, 3: M3 }), small)).toEqual([1, 1, 1, 1]);
+        const refined = tried(PRICED, { hrid: '/items/orions_belt_refined', level: 7 });
+        const row = rowsOf(bare(), [owned(A6, 1)], refined)[0];
+        expect(advisor.applyCandidateToDTO(bare(), row).equipment[BELT]).toEqual({
+            hrid: '/items/orions_belt_refined',
+            enhancementLevel: 7,
+        });
+    });
+
+    test('a belt put on since: the row refuses to be applied', () => {
+        const row = rowsOf(bare(), TWO, tried(PRICED))[0];
+        expect(() => advisor.applyCandidateToDTO(player({}), row)).toThrow(/wears a belt now/);
+    });
+
+    test('one tried-belt row in a plan, and never beside a bought belt', () => {
+        const [a, both] = rowsOf(bare(), TWO, tried(PRICED));
+        const beltRow = { type: 'equipment', slot: BELT, upgradeHrid: ORION, upgradeLevel: 0, cost: 5 };
+        const res = (candidate, saved) => ({ candidate, cost: candidate.cost, attemptsDelta: -saved, significant: true });
+        for (const rows of [
+            [res(a, 1), res(both, 2)],
+            [res(a, 1), res(beltRow, 2)],
+        ]) {
+            expect(advisor.planWithinBudget(rows, 1e12, { singleLoadout: true }).picks).toHaveLength(1);
+        }
+        expect(mod.talismanAssignmentKey(a)).not.toBe(mod.talismanAssignmentKey(both));
+        const enhanced = rowsOf(bare(), TWO, tried(PRICED, { level: 5 }))[0];
+        expect(mod.talismanAssignmentKey(a)).not.toBe(mod.talismanAssignmentKey(enhanced));
+    });
+
+    test('the checkpoint tells belts and levels apart, not prices, and keeps the belt it ran with', () => {
+        const print = (belt) =>
+            checkpointFingerprint(runParams(bare(), beltInputs(TWO, belt)), {
+                ownerId: 1,
+                dtoSignature: (dto) => JSON.stringify(dto.talismans),
+                version: 'v',
+                settings: {},
+            }).upgrades;
+        expect(print(tried(PRICED))).toBe(print(tried({ kind: 'priced', price: 9 })));
+        expect(print(tried(PRICED))).not.toBe(print(tried(PRICED, { level: 1 })));
+        expect(print(tried(PRICED))).not.toBe(print(tried(PRICED, { hrid: '/items/dragon_belt' })));
+        expect(print(tried(PRICED))).not.toBe(print(null));
+        const saved = mod.savedRerollTargets(
+            JSON.parse(JSON.stringify({ summary: { rerollTargets: mod.rerollTargetsToSave(beltInputs(TWO, tried(PRICED))) } }))
+        );
+        expect(saved.triedBelt).toEqual(tried(PRICED));
+        // A worn belt: the signature and the saved targets have no new key
+        expect(mod.talismanInputsSignature(inputs(TWO))).not.toHaveProperty('triedBelt');
+        expect(mod.rerollTargetsToSave(inputs(TWO))).not.toHaveProperty('triedBelt');
+    });
+
+    test('test-server rules: a belt that costs something else there has no figure; one in the bag stays free', () => {
+        const preview = { ...DATA, testRulesPreview: { costDivergent: new Set([ORION]) } };
+        const names = (belt) => advisor.testRulesUnpricedNames(rowsOf(bare(), TWO, belt)[0], preview);
+        expect(names(tried(PRICED))).toEqual(["Orion's Belt"]);
+        expect(names(tried(HELD))).toEqual([]);
+    });
+
+    test('Compare zones: a held belt with no real gain never repays at once', () => {
+        const row = (cost) => ({ candidate: { type: 'talisman_belt', cost }, cost });
+        expect(mod.isFreeTalismanRow(row(0).candidate, 0)).toBe(true);
+        expect(mod.isFreeTalismanRow(row(5).candidate, 5)).toBe(false);
+        expect(mod.isFreeTalismanRow(row(null).candidate, null)).toBe(false);
+    });
+
+    test('every note: tried, no talismans, none picked, and no picker on screen', () => {
+        const note = (records, belt, over = {}) => mod.talismanRunNote({ ...beltInputs(records, belt), ...over }, 0, 0);
+        expect(note(TWO, tried(PRICED))).toMatch(/tried with Orion's Belt.*Pick another belt at "Try a belt"/);
+        expect(note(TWO, tried(PRICED), { beltPicker: false })).not.toMatch(/Try a belt/);
+        expect(note([], tried(PRICED))).toMatch(/a belt with no talisman does nothing/);
+        expect(note(TWO, null)).toMatch(/none is picked/);
+        expect(note(TWO, null, { beltPicker: false })).toMatch(/your level allows none/);
+    });
+
+    test('the row says the belt is not owned, or held and not worn', () => {
+        const say = (belt) => mod.talismanRowNote(rowsOf(bare(), TWO, belt)[0]);
+        expect(say(tried(PRICED))).toMatchObject({ text: 'belt not owned', title: expect.stringMatching(/you do not own/) });
+        expect(say(tried(HELD)).text).toBe('belt not worn');
+        expect(say(tried(PRICED, { needs: 'needs total level 1500, you have 900' })).title).toMatch(/you have 900/);
     });
 });

@@ -1,7 +1,7 @@
 /**
  * Talisman candidates for the Combat Sim's Upgrade tab.
  *
- * Two kinds of row, both for the player's own character only:
+ * Three kinds of row, all for the player's own character only:
  *
  * - **Swap** (`talisman_swap`): a spare combat talisman the player owns, tried in a belt slot of the simulated
  *   build. Free (cost 0): the talisman is already owned.
@@ -9,6 +9,9 @@
  *   ranking's `planImprovements` targets. The row simulates the talisman as the target lines ONLY (every other
  *   line counts as nothing), so its gain is a floor. Its cost is the expected orbs in coins when the orb scale is
  *   market prices, otherwise null (unpriced, shown with orb counts).
+ * - **Tried belt** (`talisman_belt`): for a build that wears NO belt, a belt it does not wear together with talismans
+ *   the player owns, compared with no belt. The belt comes from the Talisman lines section's "Try a belt" picker and
+ *   travels in `inputs.triedBelt`. It costs the belt: 0 when one is held, null (never 0) when it has no price.
  *
  * Pure: no game data manager, no import of the advisor (it would be a cycle). Everything a row needs travels in
  * `params.talismanInputs`, a serializable bundle, so the Compare zones reuse key and the checkpoint fingerprint
@@ -26,6 +29,7 @@ import { REMOVED_LINE_LABEL, getBeltSlotCount, isRemovedTalismanLine } from '../
 /** Candidate types */
 export const TALISMAN_SWAP = 'talisman_swap';
 export const TALISMAN_REROLL = 'talisman_reroll';
+export const TALISMAN_BELT = 'talisman_belt';
 
 const COMBAT_TYPE = '/talisman_types/combat';
 const BELT_TYPE = '/equipment_types/belt';
@@ -34,12 +38,23 @@ const BELT_TYPE = '/equipment_types/belt';
 export const REROLLS_PER_TALISMAN = 3;
 
 /**
- * Whether a candidate is one of the two talisman kinds.
+ * Whether a candidate is one of the talisman kinds.
  * @param {Object|null|undefined} candidate
  * @returns {boolean}
  */
 export function isTalismanCandidate(candidate) {
-    return candidate?.type === TALISMAN_SWAP || candidate?.type === TALISMAN_REROLL;
+    return [TALISMAN_SWAP, TALISMAN_REROLL, TALISMAN_BELT].includes(candidate?.type);
+}
+
+/**
+ * Whether a talisman row costs nothing: a spare already owned, or a tried belt already held. Such a row would top
+ * every gold-per column, so it is ranked only on a gain that cleared its error bar.
+ * @param {Object|null|undefined} candidate
+ * @param {number|null} [cost] - The row's cost
+ * @returns {boolean}
+ */
+export function isFreeTalismanRow(candidate, cost = candidate?.cost) {
+    return candidate?.type === TALISMAN_SWAP || (candidate?.type === TALISMAN_BELT && cost === 0);
 }
 
 /**
@@ -153,6 +168,70 @@ function buildSlots(playerDTO, gameData) {
         });
     }
     return { slots };
+}
+
+/**
+ * Whether a build's belt slot is empty, so its talismans do nothing and only a tried belt gives rows.
+ * @param {Object} playerDTO
+ * @returns {boolean}
+ */
+export function wearsNoBelt(playerDTO) {
+    const belt = playerDTO?.equipment?.[BELT_TYPE];
+    return !belt?.hrid && !belt?.itemHrid;
+}
+
+/**
+ * Candidate rows for a build with no belt: the tried belt with each distinct combat talisman owned in slot 1, and
+ * with several at once. The talismans that go in together are every one owned when they all fit, else the ones the
+ * build has slotted (two or more). More owned than fit and fewer than two slotted: each is tried alone.
+ *
+ * @param {Object} playerDTO
+ * @param {Object} gameData
+ * @param {Object|null} inputs - `params.talismanInputs`
+ * @returns {Array<Object>} Empty when the build wears a belt, none is tried or no combat talisman is owned
+ */
+export function generateTriedBeltRows(playerDTO, gameData, inputs) {
+    const belt = inputs?.triedBelt;
+    if (!belt?.hrid || !Array.isArray(inputs.owned) || !wearsNoBelt(playerDTO)) return [];
+    const slots = getBeltSlotCount({ itemHrid: belt.hrid }, gameData?.itemDetailMap);
+    if (!(slots >= 1)) return [];
+    const map = gameData?.talismanModifierDetailMap;
+    const owned = inputs.owned.filter((r) => isCombatTalisman(r.modifiers, map));
+    const row = (records) => {
+        const set = records.map((r, i) => ({ slotIndex: i + 1, modifiers: copyLines(r.modifiers) }));
+        const lines = set.map((t) => linesText(t.modifiers, map));
+        return {
+            type: TALISMAN_BELT,
+            slot: 'talisman_belt',
+            upgradeHrid: `talisman_belt:${belt.hrid}@${belt.level}:${set.map((t) => lineSignature(t.modifiers)).join('/')}`,
+            upgradeLevel: 0,
+            description:
+                set.length === 1
+                    ? `${belt.label} with ${lines[0]}`
+                    : `${belt.label} with ${set.length} talismans: ${lines.join(' / ')}`,
+            cost: Number.isFinite(belt.cost?.price) && belt.cost.price >= 0 ? belt.cost.price : null,
+            noPurchase: true,
+            isSelf: true,
+            talismanBelt: {
+                hrid: belt.hrid,
+                level: belt.level,
+                label: belt.label,
+                kind: belt.cost?.kind || 'unpriced',
+                costText: belt.costText || '',
+                needs: belt.needs || '',
+            },
+            talismanSet: set,
+            talismanAppearance: appearanceOf(records[0]),
+        };
+    };
+    const distinct = [...new Map(owned.map((r) => [lineSignature(r.modifiers), r])).values()];
+    const rows = distinct.map((r) => row([r]));
+    const slotted = (playerDTO.talismans || [])
+        .filter((t) => t?.slotIndex >= 1 && t.slotIndex <= slots && isCombatTalisman(t.modifiers, map))
+        .sort((a, b) => a.slotIndex - b.slotIndex);
+    const together = owned.length <= slots ? owned : slotted;
+    if (together.length >= 2) rows.push(row(together));
+    return rows;
 }
 
 /**
@@ -274,7 +353,7 @@ export function generateTalismanRerolls(playerDTO, gameData, inputs) {
 }
 
 /**
- * Every talisman candidate for one player: swaps then rerolls. Empty for anyone but the live character.
+ * Every talisman candidate for one player: swaps then rerolls, or the tried belt's rows when no belt is worn. Empty for anyone but the live character.
  * @param {Object} playerDTO
  * @param {Object} gameData
  * @param {Object|null} inputs - `params.talismanInputs`
@@ -286,6 +365,7 @@ export function generateTalismanCandidates(playerDTO, gameData, inputs, { isSelf
     return [
         ...generateTalismanSwaps(playerDTO, gameData, inputs),
         ...generateTalismanRerolls(playerDTO, gameData, inputs),
+        ...generateTriedBeltRows(playerDTO, gameData, inputs),
     ];
 }
 
@@ -303,13 +383,24 @@ export function pendingRerollEstimate(inputs) {
 /**
  * Write a candidate's lines into the DTO's slot. Replaces the slot's record (any other slot is untouched) with
  * `{slotIndex, modifiers}` in the shape the adapter builds. Throws when the slot no longer holds the lines the row
- * was measured against, so a stale apply fails loudly instead of overwriting a different talisman.
+ * was measured against, so a stale apply fails loudly instead of overwriting a different talisman. A tried belt's row
+ * puts the belt and its talismans on, and throws on a build that wears a belt by now.
  *
  * @param {Object} dto - A sim player DTO, changed in place
  * @param {Object} candidate - A talisman candidate
  * @returns {Object} The same DTO
  */
 export function applyTalismanCandidate(dto, candidate) {
+    if (candidate?.type === TALISMAN_BELT) {
+        const { talismanBelt: belt, talismanSet: set } = candidate;
+        if (!belt?.hrid || !set?.length) throw new Error('That belt row has no belt or talismans. Analyze again.');
+        if (!wearsNoBelt(dto)) {
+            throw new Error('This build wears a belt now, and the row was measured without one. Analyze again.');
+        }
+        dto.equipment = { ...dto.equipment, [BELT_TYPE]: { hrid: belt.hrid, enhancementLevel: belt.level } };
+        dto.talismans = set.map((t) => ({ slotIndex: t.slotIndex, modifiers: copyLines(t.modifiers) }));
+        return dto;
+    }
     const slot = candidate?.talismanSlot;
     if (!Number.isInteger(slot) || !Array.isArray(candidate.talismanLines) || !candidate.talismanLines.length) {
         throw new Error('That talisman row has no slot or lines. Analyze again.');
@@ -329,11 +420,12 @@ export function applyTalismanCandidate(dto, candidate) {
  * Budget conflict keys. The first is the worn slot (the group): two rows for one slot never go in one plan, which
  * covers a swap against a reroll of the talisman in it and two rerolls of one talisman. A swap also claims its
  * spare's line set: one spare cannot sit in two slots (two identical spares are one candidate, so the plan stays on
- * the safe side of that).
+ * the safe side of that). A tried belt claims the belt slot and every talisman slot, as a belt equipment row does.
  * @param {Object} candidate
  * @returns {string[]}
  */
 export function talismanConflictKeys(candidate) {
+    if (candidate.type === TALISMAN_BELT) return [`slot:${BELT_TYPE}`, ...beltRowTalismanKeys()];
     const keys = [`talisman_slot:${candidate.talismanSlot}`];
     if (candidate.type === TALISMAN_SWAP) keys.push(`talisman_spare:${candidate.talismanSpareSig}`);
     return keys;
@@ -354,6 +446,7 @@ export function beltRowTalismanKeys() {
  * @returns {string}
  */
 export function talismanAssignmentKey(candidate) {
+    if (candidate.type === TALISMAN_BELT) return `${candidate.type}:${candidate.upgradeHrid}`;
     return `${candidate.type}:${candidate.talismanSlot}:${candidate.replacesSig || ''}>${lineSignature(candidate.talismanLines)}`;
 }
 
@@ -365,6 +458,15 @@ export function talismanAssignmentKey(candidate) {
 export function talismanCostDetail(candidate) {
     if (candidate.type === TALISMAN_SWAP) {
         return { talisman: { kind: 'swap' }, note: 'A talisman you already own: nothing to buy.' };
+    }
+    if (candidate.type === TALISMAN_BELT) {
+        const { label, level, kind } = candidate.talismanBelt;
+        const why = kind === 'ironcow' ? 'an Iron Cow cannot buy it' : `no market listing at +${level}`;
+        return {
+            talisman: { kind: 'belt' },
+            note: talismanCostSentence(candidate, candidate.cost ?? null),
+            ...(candidate.cost == null ? { unpriced: [`${label} (${why})`] } : {}),
+        };
     }
     const orbs = candidate.talismanOrbs || {};
     const detail = {
@@ -381,13 +483,19 @@ export function talismanCostDetail(candidate) {
 }
 
 /**
- * The cost sentence for a talisman row, from its own data: what a swap or a reroll costs and on what basis.
+ * The cost sentence for a talisman row, from its own data: what it costs and on what basis.
  * @param {Object} candidate
  * @param {number|null} cost - The row's cost
  * @returns {string}
  */
 export function talismanCostSentence(candidate, cost) {
     if (candidate?.type === TALISMAN_SWAP) return 'A talisman you already own: nothing to buy.';
+    if (candidate?.type === TALISMAN_BELT) {
+        const { label, kind, costText } = candidate.talismanBelt;
+        // Priced when the row was made, refused since: the run's test-server rules have no live price for it
+        const text = cost == null && kind === 'priced' ? 'belt price not known' : costText;
+        return `${label}: ${text}. The talismans are yours already.`;
+    }
     return talismanDetailSentence(candidate?.talismanOrbs, cost);
 }
 
@@ -420,6 +528,16 @@ export function talismanRowNote(candidate) {
             title: `A talisman you already own, put in slot ${candidate.talismanSlot}. It replaces ${candidate.replacesText || 'what is there'}. Free: nothing to buy.`,
         };
     }
+    if (candidate?.type === TALISMAN_BELT) {
+        const { label, kind, costText, needs } = candidate.talismanBelt;
+        const held = kind === 'bag' || kind === 'worn';
+        return {
+            text: held ? 'belt not worn' : 'belt not owned',
+            title:
+                `Tried with ${label}, a belt ${held ? 'this build does not wear' : 'you do not own'} (${costText})${needs ? `; it ${needs}` : ''}. ` +
+                'The gain is over wearing no belt. Nothing on your character changes.',
+        };
+    }
     if (candidate?.type === TALISMAN_REROLL) {
         const orbs = candidate.talismanOrbs?.orbs;
         const orbText = Number.isFinite(orbs)
@@ -444,6 +562,7 @@ export function talismanRowNote(candidate) {
  */
 export function talismanRunNote(inputs, swapCount, rerollCount) {
     if (!inputs) return null;
+    if (inputs.rerollStatus === 'no_belt') return triedBeltRunNote(inputs);
     const parts = [];
     if (!swapCount) parts.push('No spare combat talismans to try in the belt.');
     if (!rerollCount) {
@@ -458,6 +577,37 @@ export function talismanRunNote(inputs, swapCount, rerollCount) {
         if (why) parts.push(why);
     }
     return parts.length ? parts.join(' ') : null;
+}
+
+/**
+ * What a run says for a build with no belt: which belt its rows try, what that costs and where to change it, or why
+ * there are no rows.
+ * @param {Object} inputs - `params.talismanInputs`
+ * @returns {string}
+ */
+function triedBeltRunNote(inputs) {
+    const belt = inputs.triedBelt;
+    const picker = inputs.beltPicker !== false;
+    if (!belt) {
+        return picker
+            ? 'You wear no Talisman Belt and none is picked. Pick one at "Try a belt" below to get rows with it.'
+            : 'You wear no Talisman Belt, and your level allows none to try.';
+    }
+    if (!inputs.owned?.length) {
+        return (
+            `You wear no Talisman Belt and hold no combat talisman to put in one, and a belt with no talisman does nothing.` +
+            (picker ? ' "Talisman lines" below ranks the lines to aim for.' : '')
+        );
+    }
+    return (
+        `You wear no Talisman Belt, so your talismans are tried with ${belt.label} (${belt.costText})${belt.needs ? `; it ${belt.needs}` : ''}. ` +
+        'Gains are over wearing no belt.' +
+        (inputs.owned.length > belt.slots
+            ? ` You hold ${inputs.owned.length} and it has ${belt.slots} slot${belt.slots === 1 ? '' : 's'}, so each is tried alone, plus the ones slotted together if there are two or more.`
+            : '') +
+        (picker ? ' Pick another belt at "Try a belt" below.' : '') +
+        ' Reroll rows need a belt you wear.'
+    );
 }
 
 /**
@@ -506,7 +656,8 @@ export function talismanResultNote({ inputs, isSelf, candidates }) {
  * @param {Object|null} args.solver - An orb solver (`makeOrbSolver`)
  * @param {Function} args.planImprovements - `planImprovements` of talisman-line-sets
  * @param {number} [args.linesPerTalisman]
- * @param {string} [args.rankingProblem] - Why `ranking` is null: 'no_ranking', 'stale' or 'other_player'
+ * @param {string} [args.rankingProblem] - Why `ranking` is null: 'no_ranking', 'stale' or 'other_player'. A build with
+ *   no belt answers 'no_belt' whatever the ranking: there is no worn talisman to reroll
  * @returns {Promise<{rerolls: Array<Object>|null, rerollStatus: string, limited: boolean}>}
  */
 export async function prepareTalismanRerolls({
@@ -519,6 +670,7 @@ export async function prepareTalismanRerolls({
     linesPerTalisman,
     rankingProblem = 'no_ranking',
 }) {
+    if (wearsNoBelt(playerDTO)) return { rerolls: null, rerollStatus: 'no_belt', limited: false };
     if (!ranking) return { rerolls: null, rerollStatus: rankingProblem, limited: false };
     if (!solver) return { rerolls: null, rerollStatus: 'no_orbs', limited: false };
     const built = buildSlots(playerDTO, gameData);
@@ -583,22 +735,32 @@ export async function prepareTalismanRerolls({
  * @param {Object|null} args.modifierDetailMap
  * @param {{rerolls: Array<Object>|null, rerollStatus: string}|null} [args.rerolls] - From {@link prepareTalismanRerolls}
  * @param {number} [args.rerollEstimate] - Up to this many rerolls, when the targets are not prepared
+ * @param {{triedBelt?: Object, beltPicker?: boolean}} [args.beltless] - For a build with no belt only: the belt its rows
+ *   try (`describeTriedBelt` with `costText`), and false when there is no picker to change it. Absent keys stay absent,
+ *   so a build that wears a belt has the inputs it always had
  * @returns {Object}
  */
-export function buildTalismanInputs({ ownedRecords, modifierDetailMap, rerolls = null, rerollEstimate = 0 }) {
+export function buildTalismanInputs({
+    ownedRecords,
+    modifierDetailMap,
+    rerolls = null,
+    rerollEstimate = 0,
+    beltless = null,
+}) {
     return {
         owned: ownedCombatTalismans(ownedRecords, modifierDetailMap),
         rerolls: rerolls?.rerolls ?? null,
         rerollStatus: rerolls?.rerollStatus || 'no_ranking',
         rerollEstimate: rerolls?.rerolls ? 0 : rerollEstimate,
         rerollLimited: Boolean(rerolls?.limited),
+        ...(beltless || {}),
     };
 }
 
 /**
  * The checkpoint fingerprint's view of the inputs: the lines only, never a price. A reroll's coin cost can move
  * between a run and its resume without changing which rows exist; the saved rows keep the price they were
- * measured at.
+ * measured at. The tried belt by item and level, only when one is tried.
  * @param {Object|null|undefined} inputs
  * @returns {Object|null}
  */
@@ -609,11 +771,12 @@ export function talismanInputsSignature(inputs) {
         rerolls: Array.isArray(inputs.rerolls)
             ? inputs.rerolls.map((r) => `${r.slot}:${r.fromSig}>${lineSignature(r.to)}`).sort()
             : null,
+        ...(inputs.triedBelt ? { triedBelt: `${inputs.triedBelt.hrid}@${inputs.triedBelt.level}` } : {}),
     };
 }
 
 /**
- * The prepared reroll targets as a checkpoint keeps them. The ranking they came from lives only in the panel, so a
+ * The prepared reroll targets (and the belt tried, for a build with none) as a checkpoint keeps them. The ranking they came from lives only in the panel, so a
  * resume after a reload reads them back with {@link savedRerollTargets}.
  * @param {Object} inputs - From {@link buildTalismanInputs}
  * @returns {{rerolls: Array<Object>|null, rerollStatus: string, limited: boolean}}
@@ -623,6 +786,8 @@ export function rerollTargetsToSave(inputs) {
         rerolls: inputs.rerolls ?? null,
         rerollStatus: inputs.rerollStatus,
         limited: Boolean(inputs.rerollLimited),
+        ...(inputs.triedBelt ? { triedBelt: inputs.triedBelt } : {}),
+        ...(inputs.beltPicker === false ? { beltPicker: false } : {}),
     };
 }
 
