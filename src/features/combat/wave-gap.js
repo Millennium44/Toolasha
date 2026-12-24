@@ -93,6 +93,32 @@ const MAX_GAP_MS = 15_000;
  */
 const STALL_MS = 300;
 
+/**
+ * When the server says a wave's monsters spawned.
+ * @param {Object} data - `new_battle` payload
+ * @returns {number|null} Epoch milliseconds, or null when none is stated
+ */
+function spawnedAt(data) {
+    const [monster] = Object.values(data?.monsters || {});
+    const time = Date.parse(monster?.spawnTime);
+    // An unset time is year 1, which parses to a negative number
+    return time > 0 ? time : null;
+}
+
+/**
+ * Whether a `new_battle` came late against the wave before it: its arrival less its
+ * spawn time grew. The clock offset is in both, so it cancels. A spawn time that did
+ * not move on says nothing.
+ * @param {Object} prev - The previous wave
+ * @param {number|null} spawn - The new wave's {@link spawnedAt}
+ * @param {number} at - Arrival time
+ * @returns {boolean}
+ */
+function cameLate(prev, spawn, at) {
+    if (prev.spawn === null || spawn === null || spawn <= prev.spawn) return false;
+    return at - spawn - (prev.at - prev.spawn) > STALL_MS;
+}
+
 /** Histogram resolution. Fine enough to show a 67 ms spread as several bars */
 export const HISTOGRAM_BIN_MS = 10;
 
@@ -515,9 +541,10 @@ export function createWaveGapWatch() {
      * Close the wave that just ended against the wave that just started.
      * @param {number} at - Arrival of the `new_battle`
      * @param {Object} context - The new wave's zone context
+     * @param {number|null} spawn - The new wave's {@link spawnedAt}
      * @returns {void}
      */
-    function close(at, context) {
+    function close(at, context, spawn) {
         if (!previous) return;
         const prev = previous;
         previous = null;
@@ -529,6 +556,8 @@ export function createWaveGapWatch() {
             return discards.push('zoneChanged');
         }
         if (prev.maxResidual > STALL_MS) return discards.push('streamHole');
+        // A stall between the last kill and here has no tick to show it, only a late `new_battle`
+        if (cameLate(prev, spawn, at)) return discards.push('streamHole');
 
         const gapMs = at - prev.deadAt;
         if (!(gapMs >= MIN_GAP_MS && gapMs <= MAX_GAP_MS)) return discards.push('outOfRange');
@@ -556,7 +585,8 @@ export function createWaveGapWatch() {
          * @returns {void}
          */
         newBattle(data, at, context = {}) {
-            close(at, context);
+            const spawn = spawnedAt(data);
+            close(at, context, spawn);
             calibration.reset();
 
             const monsters = data?.monsters;
@@ -572,6 +602,8 @@ export function createWaveGapWatch() {
                 sawRoster: slots.length > 0,
                 deadAt: null,
                 maxResidual: 0,
+                at,
+                spawn,
                 hidden: context.hidden === true,
             };
             previous = current;

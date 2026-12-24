@@ -74,6 +74,43 @@ describe('createWaveGapWatch', () => {
         expect(observations[0].waveTo).toBe(1);
     });
 
+    it('drops a gap whose new_battle arrived long after its monsters spawned', () => {
+        const spawned = (ms) => ({ monsters: { 0: { spawnTime: new Date(ms).toISOString() } } });
+        const t = Date.parse('2026-12-23T14:00:00Z');
+        const watch = createWaveGapWatch();
+        const kill = { mMap: { 0: { cHP: 0 } }, pMap: {} };
+
+        watch.newBattle(spawned(t), t + 35, OPEN);
+        watch.battleUpdated(kill, t + 4000, {});
+        // Spawned on time, delivered nine seconds late
+        watch.newBattle(spawned(t + 7000), t + 16_000, OPEN);
+        expect(watch.drain()).toMatchObject({ observations: [], discards: ['streamHole'] });
+
+        // The wave after the late one arrives on time and still counts
+        watch.battleUpdated(kill, t + 20_000, {});
+        watch.newBattle(spawned(t + 23_000), t + 23_035, OPEN);
+        expect(watch.drain()).toMatchObject({ observations: [{ gapMs: 3035 }], discards: [] });
+    });
+
+    it('reads an unset spawn time as none', () => {
+        const unset = { monsters: { 0: { spawnTime: '0001-01-01T00:00:00Z' } } };
+        const watch = createWaveGapWatch();
+        watch.newBattle(unset, 0, OPEN);
+        watch.battleUpdated({ mMap: { 0: { cHP: 0 } }, pMap: {} }, 4000, {});
+        watch.newBattle(unset, 7000, OPEN);
+        expect(watch.drain().observations).toHaveLength(1);
+    });
+
+    it('ignores a spawn time that did not move on with the wave', () => {
+        const restated = { monsters: { 0: { spawnTime: '2026-12-23T14:00:00Z' } } };
+        const t = Date.parse('2026-12-23T14:00:00Z');
+        const watch = createWaveGapWatch();
+        watch.newBattle(restated, t, OPEN);
+        watch.battleUpdated({ mMap: { 0: { cHP: 0 } }, pMap: {} }, t + 4000, {});
+        watch.newBattle(restated, t + 7000, OPEN);
+        expect(watch.drain().observations).toHaveLength(1);
+    });
+
     it('does not count a wipe as a wave gap', () => {
         const watch = createWaveGapWatch();
         watch.newBattle(wave(), 0, OPEN);
