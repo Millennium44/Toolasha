@@ -34,6 +34,8 @@
  */
 
 import { parseGameNumber, gameDigitsSource } from './number-parser.js';
+import { getIconHref } from './game-lookups.js';
+import dataManager from '../core/data-manager.js';
 
 const MONSTER_AREA = '[class*="BattlePanel_monstersArea"]';
 const UNIT_GRID = '[class*="BattlePanel_combatUnitGrid"]';
@@ -124,6 +126,20 @@ export function parseUnitTexts(texts) {
 }
 
 /**
+ * The game data's name for the monster a tile draws, from its icon. The tile's
+ * text is in the client's language; `new_battle` names monsters as the game data
+ * does, and the two have to land in the same row.
+ *
+ * @param {HTMLElement} tile - A unit tile
+ * @returns {string|null} Null with no monster icon or no game data
+ */
+function spriteName(tile) {
+    const slug = getIconHref(tile, 'combat_monsters_sprite')?.split('#')[1];
+    if (!slug) return null;
+    return dataManager.getInitClientData?.()?.combatMonsterDetailMap?.[`/monsters/${slug}`]?.name || null;
+}
+
+/**
  * One tile, read from the page.
  *
  * @param {HTMLElement} tile - A unit tile
@@ -131,7 +147,9 @@ export function parseUnitTexts(texts) {
  */
 export function parseUnit(tile) {
     const texts = leafTexts(tile);
-    return parseUnitTexts(texts.length ? texts : [tile?.textContent || '']);
+    const unit = parseUnitTexts(texts.length ? texts : [tile?.textContent || '']);
+    const name = unit && spriteName(tile);
+    return name ? { ...unit, name } : unit;
 }
 
 /**

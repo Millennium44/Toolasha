@@ -15,6 +15,7 @@
 import { describe, test, expect, afterEach } from 'vitest';
 import { parseUnitTexts, readMonsterUnits, matchMonsterNames, recoverMonsterNames } from './battle-panel-monsters.js';
 import { _resetGameNumberSeparators } from './number-parser.js';
+import dataManager from '../core/data-manager.js';
 
 /**
  * The battle panel, with one tile per monster.
@@ -34,6 +35,33 @@ function panel(monsters) {
     root.innerHTML = `<div class="BattlePanel_monstersArea__aB1"><div class="BattlePanel_combatUnitGrid__x9">${tiles}</div></div>`;
     return root;
 }
+
+describe('a client in another language', () => {
+    const tile = (label, slug) =>
+        `<div><div>${label}</div><div>100/200</div><div>50/50</div>` +
+        `<div><svg><use href="/static/media/combat_monsters_sprite.cf594018.svg#${slug}"></use></svg></div></div>`;
+
+    afterEach(() => {
+        dataManager.initClientData = null;
+    });
+
+    test('names the monster as new_battle would, from its icon', () => {
+        dataManager.initClientData = {
+            combatMonsterDetailMap: { '/monsters/magnetic_golem': { name: 'Magnetic Golem' } },
+        };
+        const root = document.createElement('div');
+        root.innerHTML = `<div class="BattlePanel_monstersArea__a">${tile('磁力魔像', 'magnetic_golem')}</div>`;
+
+        expect(recoverMonsterNames({ 0: { cHP: 100 } }, root)).toEqual({ 0: 'Magnetic Golem' });
+    });
+
+    test('keeps the text on screen for an icon the game data does not know', () => {
+        const root = document.createElement('div');
+        root.innerHTML = `<div class="BattlePanel_monstersArea__a">${tile('New Thing', 'new_thing')}</div>`;
+
+        expect(recoverMonsterNames({ 0: { cHP: 100 } }, root)).toEqual({ 0: 'New Thing' });
+    });
+});
 
 describe('reading one tile', () => {
     const TILE = ['Eyes', '2215/2215', '2215/2215', 'T2', 'Auto Attack', '0/s'];
