@@ -40,9 +40,11 @@ const storageMock = vi.hoisted(() => {
                 ? { found: true, value: structuredClone(map.get(key)) }
                 : { found: false, value: null };
         },
-        set: async (key, value, store = 'settings') => {
+        set: async (key, value, store = 'settings', _immediate = false, options = {}) => {
             if (storageMock.unavailable) return false;
-            storeFor(store).set(key, structuredClone(value));
+            // What a folding write puts down comes from what is stored when it lands, as in storage.js
+            const folded = options?.fold ? options.fold(storeFor(store).get(key), value) : undefined;
+            storeFor(store).set(key, structuredClone(folded === undefined ? value : folded));
             return true;
         },
         setJSON: async (key, value, store = 'settings') => {
@@ -239,6 +241,8 @@ describe('splitting the watchlist out of the panel prefs', () => {
     });
 
     test('saving writes the two halves to their two keys', async () => {
+        // As this character's page load does: a save goes to the list it was read from
+        await panel.loadPrefs();
         panel.prefs.x = 99;
         panel.watchlist = watched;
 

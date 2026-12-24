@@ -195,12 +195,22 @@ export const TAB_WATCH_CLASSES = ['MuiTabs-flexContainer', 'MuiTabs-root', 'Mark
  * and a removal sticks; before that a save folds the stored list under it by
  * item so nothing is lost. A read that cannot be made keeps the list in hand
  * rather than blanking it, and no write goes out over an unreadable store.
+ *
+ * Every save folds against the copy it was made from, pin by pin: a pin or target another tab saved stays, and
+ * a removal made here sticks. A pin merges field by field, so noting a reached target here (`life`) keeps the
+ * price another tab gave it; a target's side and price are one choice and never come from two tabs. An entry
+ * with no key is dropped on read, so it is not carried either.
  */
 const watchlistRecord = createCuratedRecord({
     base: WATCHLIST_BASE,
     store: 'settings',
     empty: () => [],
     merge: mergeById((entry) => entry?.key),
+    threeWay: {
+        idOf: (entry) => entry?.key,
+        unit: (path) => path.length === 1 && path[0] === 'target',
+        keepUnidentified: false,
+    },
     label: 'MarketHistory',
 });
 
@@ -580,9 +590,10 @@ class MarketHistoryPanel {
         try {
             const prefs = { ...this.prefs };
             delete prefs.watchlist;
-            await storage.setJSON(PREFS_KEY, prefs, 'settings');
+            // Both handed to storage before either is waited for: a write waits out its delay, and pins handed
+            // over only after it were lost with the page when it closed in between
             watchlistRecord.set(this.watchlist);
-            await watchlistRecord.save();
+            await Promise.all([watchlistRecord.save(), storage.setJSON(PREFS_KEY, prefs, 'settings')]);
         } catch (error) {
             console.error('[MarketHistory] Saving panel preferences failed:', error);
         }

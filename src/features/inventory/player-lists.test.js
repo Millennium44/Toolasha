@@ -105,7 +105,7 @@ const { watchlistPanel, flushWatchlistWrites, unwatchItem, default: watchlist } 
 const { equipmentSavingsPanel, watchTarget, cycleTargetNoSell, setRoutePin, resetEquipmentSavings } =
     await import('./equipment-savings-row.js');
 const { flushSavingsWrites } = await import('../../utils/equipment-savings.js');
-const { default: pricePanel } = await import('../market/mooket/index.js');
+const { default: pricePanel, noteWatchedTargetReached } = await import('../market/mooket/index.js');
 
 const stored = (base, id = game.characterId) => storageMock.kept.get(`settings:${base}_${id}`);
 const settle = async () => {
@@ -133,6 +133,7 @@ beforeEach(async () => {
     storageMock.gate = null;
     game.switching = false;
     game.settings.market_pooledHistory = true;
+    game.settings.watchlist = true;
     game.prices = { [SCALE]: { ask: 71000, bid: 65000, at: 5 } };
     await login();
 });
@@ -237,6 +238,57 @@ describe('price targets', () => {
         expect(lists.setPriceTarget(ME, SCALE, 0, 'ask', 5)).toEqual({ ok: false, why: 'price history is off' });
         expect(lists.read(ME)).toMatchObject({ ok: true, priceTargets: { ok: false }, watchlist: { ok: true } });
     });
+
+    describe('beside another tab', () => {
+        const pin = (hrid, side, price) => ({ key: `${hrid}:0`, ask: 1, bid: 1, at: 1, target: { side, price } });
+        const pins = () => Object.fromEntries(stored('mooketWatchlist').map((row) => [row.key, row.target]));
+        const otherTab = (list) => storageMock.kept.set(`settings:mooketWatchlist_${ME}`, structuredClone(list));
+
+        beforeEach(() => login(ME, { mooketWatchlist: [pin(SWORD, 'ask', 90), pin('/items/milk', 'bid', 5)] }));
+
+        test('a pin it saved stays, one it removed stays gone, and a removal here sticks', async () => {
+            otherTab([pin('/items/milk', 'bid', 5), pin('/items/log', 'ask', 3)]);
+            lists.setPriceTarget(ME, SCALE, 0, 'ask', 70);
+            await settle();
+            lists.removePriceTarget(ME, '/items/milk', 0, true);
+            await settle();
+            expect(pins()).toEqual({
+                [`${SCALE}:0`]: { side: 'ask', price: 70 },
+                '/items/log:0': { side: 'ask', price: 3 },
+            });
+        });
+
+        test('a target it set is kept when this one notes the old target as reached', async () => {
+            otherTab([pin(SWORD, 'ask', 50), pin('/items/milk', 'bid', 5)]);
+            noteWatchedTargetReached(`${SWORD}:0`, { at: 1000, price: { ask: 88, bid: 80 } });
+            await settle();
+            expect(pins()[`${SWORD}:0`]).toEqual({ side: 'ask', price: 50 });
+            expect(stored('mooketWatchlist')[0].life).toMatchObject([{ kind: 'reached' }]);
+        });
+
+        test("a target's side and price never come from two tabs", async () => {
+            otherTab([pin(SWORD, 'bid', 90), pin('/items/milk', 'bid', 5)]);
+            lists.setPriceTarget(ME, SWORD, 0, 'ask', 100);
+            await settle();
+            expect(pins()[`${SWORD}:0`]).toEqual({ side: 'ask', price: 100 });
+        });
+    });
+
+    test('is handed to storage at once, not after the panel settings have been written', async () => {
+        const setJSON = storageMock.setJSON;
+        storageMock.setJSON = () => new Promise(() => {});
+        lists.setPriceTarget(ME, SCALE, 0, 'ask', 70);
+        await settle();
+        storageMock.setJSON = setJSON;
+        expect(stored('mooketWatchlist')).toMatchObject([{ key: `${SCALE}:0`, target: { side: 'ask', price: 70 } }]);
+    });
+});
+
+test('the Watchlist is refused by name while its setting is off', () => {
+    game.settings.watchlist = false;
+    const off = { ok: false, why: 'the Watchlist is off' };
+    expect([lists.watch(ME, SCALE), lists.unwatch(ME, SCALE), lists.read(ME).watchlist]).toEqual([off, off, off]);
+    expect(lists.read(ME).savings.ok).toBe(true);
 });
 
 describe('the savings route', () => {

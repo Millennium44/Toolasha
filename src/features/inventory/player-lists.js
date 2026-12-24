@@ -3,7 +3,8 @@
  *
  * Published as `Toolasha.Market.playerLists`. It reads and edits the Watchlist, the price targets on the price
  * panel's pins, and the route an Equipment Watch target is pinned to. Every edit goes through the code the
- * panels' own buttons run, so an open panel redraws and the save merges with other tabs and devices as always.
+ * panels' own buttons run, so an open panel redraws, and the save folds into what another tab has stored since
+ * instead of replacing it. What another tab stored shows here only after a reload, as it does in the panels.
  *
  * - Every call names the character it is about. A list that is another character's, or not read back from
  *   storage yet, is refused as `not loaded`: an edit made then could stand in for what is stored.
@@ -82,6 +83,13 @@ function pinsRefusal(characterId) {
     return marketHistoryPanel.pinsReadyFor(characterId) ? null : NOT_LOADED;
 }
 
+/** Why the Watchlist cannot be used, or null */
+function watchlistRefusal(characterId) {
+    if (!isCurrent(characterId)) return NOT_LOADED;
+    if (!config.getSetting('watchlist')) return 'the Watchlist is off';
+    return watchlistLoadedFor(characterId) ? null : NOT_LOADED;
+}
+
 /** What the panels' own Track button does after an edit */
 function drawWatchlist() {
     inventoryBadgeManager.invalidateCache?.();
@@ -96,11 +104,10 @@ function drawWatchlist() {
 function read(characterId) {
     if (!isCurrent(characterId)) return no(NOT_LOADED);
     const pinsWhy = pinsRefusal(characterId);
+    const watchWhy = watchlistRefusal(characterId);
     return {
         ok: true,
-        watchlist: watchlistLoadedFor(characterId)
-            ? { ok: true, rows: watchlistEntries().map((entry) => ({ ...entry })) }
-            : no(NOT_LOADED),
+        watchlist: watchWhy ? no(watchWhy) : { ok: true, rows: watchlistEntries().map((entry) => ({ ...entry })) },
         savings: savingsLoadedFor(characterId) ? { ok: true, rows: savingsTargets() } : no(NOT_LOADED),
         priceTargets: pinsWhy ? no(pinsWhy) : { ok: true, rows: watchedPriceTargets() },
     };
@@ -114,7 +121,8 @@ function read(characterId) {
  * @returns {Object} `{ok, added, row}`
  */
 function watch(characterId, itemHrid, level = 0) {
-    if (!isCurrent(characterId) || !watchlistLoadedFor(characterId)) return no(NOT_LOADED);
+    const why = watchlistRefusal(characterId);
+    if (why) return no(why);
     if (!isItem(itemHrid, level)) return no('no such item');
     const held = watchRow(itemHrid, level);
     if (held) return { ok: true, added: false, row: { ...held } };
@@ -133,7 +141,8 @@ function watch(characterId, itemHrid, level = 0) {
  * @returns {Object} `{ok, removed, was}`
  */
 function unwatch(characterId, itemHrid, level = 0, addedAt = null) {
-    if (!isCurrent(characterId) || !watchlistLoadedFor(characterId)) return no(NOT_LOADED);
+    const why = watchlistRefusal(characterId);
+    if (why) return no(why);
     const held = watchRow(itemHrid, level);
     if (!held) return { ok: true, removed: false, was: null };
     if (addedAt !== null && (held.addedAt !== addedAt || held.source)) return no('changed');
