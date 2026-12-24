@@ -12909,7 +12909,9 @@ class CombatSimUI {
             return ['Running', progress, what ? `· ${what}` : ''].filter(Boolean).join(' ');
         }
         const entry = this._simHistory[this._simHistory.length - 1];
-        if (entry?.metrics && entry.simResult) {
+        // An All Zones table drawn since that run is what the Results view shows, and was the last thing run
+        const sweepShown = this._activeResultKind === 'allZones' && this._allZonesResults?.length;
+        if (!sweepShown && entry?.metrics && entry.simResult) {
             const parts = [];
             if (Number.isFinite(entry.metrics.dps)) parts.push(`${formatKMB(Math.round(entry.metrics.dps))} DPS`);
             if (Number.isFinite(entry.metrics.profitPerHr)) {

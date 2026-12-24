@@ -1278,6 +1278,18 @@ describe('folded header status line', () => {
         ui._simHistory = [];
     });
 
+    test('a sweep run after a single fight is what the line names, not the older fight', () => {
+        ui._simHistory = [{ hours: 10, metricsTab: 'player1', metrics: { dps: 1600 }, simResult: { deaths: {} } }];
+        ui._allZonesResults = [{}, {}];
+        ui._activeResultKind = 'allZones';
+        expect(ui._minimizedSummary()).toBe('Last: all zones, 2 results');
+        ui._activeResultKind = 'single';
+        expect(ui._minimizedSummary()).toContain('1.6K DPS');
+        ui._simHistory = [];
+        ui._allZonesResults = null;
+        ui._activeResultKind = null;
+    });
+
     test('an All Zones sweep is named, and a throwing read shows nothing', () => {
         ui._allZonesResults = [{}, {}];
         expect(ui._minimizedSummary()).toBe('Last: all zones, 2 results');
