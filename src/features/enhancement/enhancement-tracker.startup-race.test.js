@@ -58,6 +58,7 @@ vi.mock('../../utils/adoption-consent.js', () => ({
 vi.mock('../insights/enhancement-calibration.js', () => ({ default: { recordCompletion: async () => {} } }));
 vi.mock('./enhancement-xp.js', () => ({ calculateEnhancementPredictions: () => null }));
 
+import storage from '../../core/storage.js';
 import { createSession } from './enhancement-session.js';
 import { resetPendingSessionCache, flushSessionWrites } from './enhancement-storage.js';
 import tracker from './enhancement-tracker.js';
@@ -232,5 +233,20 @@ describe('enhancement startup owns its reads and current-session repair', () => 
         expect(tracker.currentSessionId).toBeNull();
         expect(state.disk.get(currentKey('alice'))).toBeNull();
         expect(Object.keys(tracker.sessions)).toEqual(['alice-run']);
+    });
+
+    test('the current session is read while the session list is still being read', async () => {
+        seed('alice');
+        const gate = block('tryGet', sessionsKey('alice'));
+        const asked = vi.spyOn(storage, 'get');
+        const starting = tracker.initialize();
+        await gate.entered.promise;
+        const keys = asked.mock.calls.map(([key]) => key);
+        gate.released.resolve();
+        await starting;
+        asked.mockRestore();
+
+        expect(keys).toContain(currentKey('alice'));
+        expect(tracker.getCurrentSession().id).toBe('alice-run');
     });
 });

@@ -82,10 +82,10 @@ class EnhancementTracker {
             // Keep both reads local until their owner is still current. A late
             // old ID must never be validated against the arriving session map:
             // the resulting repair would clear the arriving character's key.
-            const sessions = await loadSessions();
+            // Two separate records, read side by side: neither read waits on the other's answer.
+            const [sessions, storedSessionId] = await Promise.all([loadSessions(), loadCurrentSessionId()]);
             if (!isCurrent()) return;
-            let currentSessionId = await loadCurrentSessionId();
-            if (!isCurrent()) return;
+            let currentSessionId = storedSessionId;
 
             // Validate current session still exists — only against a list
             // actually read back; after a read that could not be made the
