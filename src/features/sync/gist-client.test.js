@@ -455,6 +455,57 @@ describe('error classification', () => {
         expect(error.message).toContain('too quickly');
     });
 
+    describe('when a rate limit lifts, on this device\u2019s clock', () => {
+        const MINUTE = 60 * 1000;
+        const seconds = (at) => String(Math.floor(at / 1000));
+        /** Minutes until the refusal says to come back, or null */
+        const waitOf = async (headers) => {
+            responses.push({ status: 403, headers, body: { message: 'API rate limit exceeded' } });
+            const { resetAt } = await findSyncGist('tok').catch((caught) => caught);
+            return resetAt ? Math.round((resetAt.getTime() - Date.now()) / MINUTE) : null;
+        };
+        const spent = (resetAt, more = {}) => ({
+            'X-RateLimit-Remaining': '0',
+            'X-RateLimit-Reset': seconds(resetAt),
+            ...more,
+        });
+
+        test('a device whose clock is off waits by GitHub\u2019s own time', async () => {
+            for (const off of [-3 * 60 * MINUTE, 3 * 60 * MINUTE]) {
+                const github = Date.now() + off;
+                expect(await waitOf(spent(github + 10 * MINUTE, { Date: new Date(github).toUTCString() }))).toBe(10);
+            }
+        });
+
+        test('with no time from GitHub, a clock running behind waits an hour at most', async () => {
+            expect(await waitOf(spent(Date.now() + 10 * MINUTE))).toBe(10);
+            expect(await waitOf(spent(Date.now() + 5 * 60 * MINUTE))).toBe(60);
+        });
+
+        test('a missing or past time names none', async () => {
+            expect(await waitOf({ 'X-RateLimit-Remaining': '0' })).toBeNull();
+            expect(await waitOf(spent(Date.now() - 10 * MINUTE))).toBeNull();
+        });
+
+        test('a throttle with quota left waits its Retry-After, not for the hourly quota to renew', async () => {
+            const headers = {
+                'X-RateLimit-Remaining': '4987',
+                'X-RateLimit-Reset': seconds(Date.now() + 50 * MINUTE),
+            };
+            expect(await waitOf({ ...headers, 'Retry-After': '120' })).toBe(2);
+            expect(await waitOf(headers)).toBeNull();
+        });
+
+        test('a push whose listing was refused still says when to come back', async () => {
+            responses.push({ status: 403, headers: spent(Date.now() + 10 * MINUTE), body: {} });
+            const error = await writeSyncGist('tok', 'abc', { chunks: 1 }, ['x'], 0, null, { unattended: true }).catch(
+                (caught) => caught
+            );
+            expect(error.kind).toBe('unlisted');
+            expect(error.resetAt).toBeInstanceOf(Date);
+        });
+    });
+
     test('403 with quota remaining and no rate-limit signal is a scope problem', async () => {
         responses.push({
             status: 403,

@@ -391,6 +391,34 @@ function githubDetail(text) {
     };
 }
 
+/** GitHub's quota window: no rate limit lifts later than this, whatever a clock says */
+const MAX_RATE_LIMIT_WAIT_MS = 60 * 60 * 1000;
+
+/**
+ * When a rate limit lifts, on this device's clock.
+ *
+ * `retry-after` is a wait, so no clock matters to it, and GitHub asks for it to be honored first.
+ * `x-ratelimit-reset` is a time on GitHub's clock: the wait is counted from the response's own `date` where it
+ * is readable, so a device whose clock is off still waits the right length. It describes the hourly quota, and
+ * says nothing about a refusal that came with quota left.
+ *
+ * @param {Record<string, string>} headers - Response headers, lower-cased
+ * @param {number|null} retryAfter - Seconds from `retry-after`, or null
+ * @returns {Date|null} Null when GitHub did not say, or named a time already past
+ */
+function rateLimitLift(headers, retryAfter) {
+    let wait = null;
+    if (retryAfter !== null) {
+        wait = retryAfter * 1000;
+    } else if (!(Number(headers['x-ratelimit-remaining']) > 0)) {
+        const resetSeconds = Number(headers['x-ratelimit-reset']);
+        const answeredAt = Date.parse(headers.date);
+        if (resetSeconds > 0) wait = resetSeconds * 1000 - (Number.isFinite(answeredAt) ? answeredAt : Date.now());
+    }
+    if (!Number.isFinite(wait) || wait === null || wait <= 0) return null;
+    return new Date(Date.now() + Math.min(wait, MAX_RATE_LIMIT_WAIT_MS));
+}
+
 /**
  * Is this refusal a rate limit, and when does it lift?
  *
@@ -435,12 +463,10 @@ function rateLimitInfo(status, headers, detail) {
     // A 429 is unambiguous whatever the headers say; a 403 needs a reason
     if (status !== 429 && !quotaSpent && !hasRetryAfter && !documented && !prose) return null;
 
-    const resetSeconds = Number(headers['x-ratelimit-reset']);
-    let resetAt = null;
-    if (Number.isFinite(resetSeconds) && resetSeconds > 0) resetAt = new Date(resetSeconds * 1000);
-    else if (hasRetryAfter) resetAt = new Date(Date.now() + retryAfter * 1000);
-
-    return { resetAt, secondary: !quotaSpent && (hasRetryAfter || /secondary/i.test(detail.documentationUrl)) };
+    return {
+        resetAt: rateLimitLift(headers, hasRetryAfter ? retryAfter : null),
+        secondary: !quotaSpent && (hasRetryAfter || /secondary/i.test(detail.documentationUrl)),
+    };
 }
 
 /** Validation-failure signals that mean the payload was too big for one gist */
@@ -1654,7 +1680,11 @@ export async function writeSyncGist(
         if (gistId) {
             // Only an automatic push takes a head check for its listing: it checks its write afterwards and
             // folds back a push it replaced (sync-manager `_recoverReplaced`); a pressed push does not
-            const fresh = await listGistFiles(token, gistId, listing, { headCheck: unattended });
+            let resetAt = null;
+            const fresh = await listGistFiles(token, gistId, listing, {
+                headCheck: unattended,
+                onRateLimit: (at) => (resetAt = at),
+            });
             // Fail closed, pressed push or not: with no listing the write cannot
             // see the counter or the encryption it would be writing over. A
             // device with a stale counter would write it below the gist's, and
@@ -1665,7 +1695,9 @@ export async function writeSyncGist(
                     'unlisted',
                     unattended
                         ? 'The sync gist could not be listed before writing it.'
-                        : "Couldn't read the gist's current state, so nothing was pushed. Try again."
+                        : "Couldn't read the gist's current state, so nothing was pushed. Try again.",
+                    // A listing refused by a rate limit still says when to come back
+                    { resetAt }
                 );
             }
             // A conflict means another device just wrote: the first attempt's listing predates it, so
@@ -2319,11 +2351,12 @@ function wrongServerError(gistServer, here = serverKind()) {
  *   Listing to revalidate
  * @param {Object} [options] - Options
  * @param {boolean} [options.headCheck=false] - Revalidate a listing recorded from this device's write by its head
+ * @param {((resetAt: Date|null) => void)|null} [options.onRateLimit=null] - Told when a rate limit is why it is null
  * @returns {Promise<{gistId: string, etag: string|null, files: Record<string, number>, syncSeq: number|null,
  *   encrypted: boolean|null}|null>} The listing, with what the gist's manifest says (null when unread, or kept
  *   from `previous` on a 304)
  */
-async function listGistFiles(token, gistId, previous, { headCheck = false } = {}) {
+async function listGistFiles(token, gistId, previous, { headCheck = false, onRateLimit = null } = {}) {
     try {
         if (
             headCheck &&
@@ -2380,6 +2413,7 @@ async function listGistFiles(token, gistId, previous, { headCheck = false } = {}
             : null;
     } catch (error) {
         console.warn('[GistClient] Could not list the gist before writing it:', error?.message || error);
+        if (error instanceof GistError && error.kind === 'rate-limit') onRateLimit?.(error.resetAt);
         return null;
     }
 }
