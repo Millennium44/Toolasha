@@ -23,7 +23,6 @@ const state = vi.hoisted(() => ({
     asks: {},
     buyPanel: null,
     settings: {},
-    settingHandlers: new Map(),
     coinifyResult: { successRate: 0.5, requirementCosts: [{ count: 1 }] },
 }));
 
@@ -33,14 +32,8 @@ vi.mock('../../core/config.js', () => ({
         getSettingValue: (key, fallback) => state.settings[key] ?? fallback,
         setSettingValue: (key, value) => {
             state.settings[key] = value;
-            [...(state.settingHandlers.get(key) || [])].forEach((fn) => fn(value));
         },
-        onSettingChange: (key, fn) => {
-            const set = state.settingHandlers.get(key) || new Set();
-            set.add(fn);
-            state.settingHandlers.set(key, set);
-            return () => set.delete(fn);
-        },
+        onSettingChange: () => () => {},
         Z_FLOATING_PANEL: 1100,
     },
 }));
@@ -184,6 +177,7 @@ const { showToast } = await import('../../utils/toast.js');
 const { selectCatalyst } = await import('./transmute-queue-game.js');
 const { navigateToMarketplace } = await import('../../utils/marketplace-tabs.js');
 const { navigateToAlchemyItem } = await import('../../utils/item-navigation.js');
+const { default: config } = await import('../../core/config.js');
 const { rankCatalystOptions } = await import('./alchemy-catalyst-mark.js');
 
 const INV = '/item_locations/inventory';
@@ -290,7 +284,6 @@ beforeEach(() => {
     state.asks = {};
     state.settings = {};
     state.answers = {};
-    state.settingHandlers = new Map();
     state.buyPanel = { startBuyWalk: vi.fn(() => true) };
     state.answer = priced(100, 200, 300);
     state.details = {
@@ -1681,6 +1674,40 @@ describe('the order of the walk', () => {
         expect(walk.buy).toBeNull();
         expect(text()).toContain('Step 1 of 2: Crystal Shard');
         expect(clickThroughReact).not.toHaveBeenCalled();
+    });
+
+    test('a setting changed elsewhere mid-walk moves nothing; the next walk uses it', async () => {
+        await startWalk([CRYSTAL, TIE, GEM]);
+        config.setSettingValue('inventoryTabs_alchemyQueueOrder', 'tab');
+        emitDm('items_updated');
+        expect(names()).toEqual(['Star Gem', 'Crystal Shard', 'Tie Ore']);
+        walk.reset();
+        await startWalk([CRYSTAL, TIE, GEM]);
+        expect(names()).toEqual(['Crystal Shard', 'Tie Ore', 'Star Gem']);
+    });
+
+    test('the control is off while the buy walk runs', async () => {
+        state.asks = { [PRIME]: 1000 };
+        state.inventory = state.inventory.filter((item) => item.itemHrid !== PRIME);
+        await startWalk([CRYSTAL, GEM]);
+        const select = () => walkPanel().querySelector('[data-role="order"]');
+        expect(select().disabled).toBe(false);
+        press('queue');
+        expect(walk.buy.phase).toBe('buying');
+        expect(select().disabled).toBe(true);
+    });
+
+    test('on a touch screen the control and the buttons are at least 28px tall', async () => {
+        vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(pointer: coarse)' }));
+        try {
+            await startWalk([CRYSTAL]);
+            for (const role of ['order', 'queue', 'skip', 'stop', 'collapse']) {
+                const height = parseFloat(walkPanel().querySelector(`[data-role="${role}"]`).style.minHeight);
+                expect(height).toBeGreaterThanOrEqual(28);
+            }
+        } finally {
+            vi.unstubAllGlobals();
+        }
     });
 
     test('the control is hidden when the panel is folded or the walk has ended', async () => {
