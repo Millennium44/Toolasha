@@ -407,6 +407,27 @@ function getMarketPrice(itemHrid, enhancementLevel, priceCache = null, creditRat
 }
 
 /**
+ * Whether this item is valued on its chest contents with the dungeon chest key not taken off, because nothing
+ * prices the key: the figure reads high by the key. Follows `priceWithPartial`'s path to the chest branch.
+ *
+ * @param {string} itemHrid - Item HRID
+ * @param {Map} [priceCache] - Optional price cache from getPricesBatch()
+ * @returns {boolean}
+ */
+function chestKeyLeftOut(itemHrid, priceCache = null) {
+    const chestKeyHrid = DUNGEON_CHEST_CHEST_KEYS[itemHrid];
+    if (!chestKeyHrid || !expectedValueCalculator.isInitialized) return false;
+    const pricingMode = config.getSettingValue('networth_pricingMode') || 'ask';
+    const prices = resolveNetworthPrices(itemHrid, 0, priceCache);
+    if ((typeof prices === 'number' ? prices : prices?.[pricingMode]) > 0) return false;
+    if (!dataManager.getItemDetails(itemHrid)?.isOpenable) return false;
+    const chest = describeChestValue(expectedValueCalculator.calculateExpectedValue(itemHrid), () =>
+        expectedValueCalculator.calculateFirmContainerValue(itemHrid)
+    );
+    return chest?.value > 0 && getKeyUnitCost(chestKeyHrid) === null;
+}
+
+/**
  * getMarketPrice, plus whether the figure is a partial bill: a crafting cost
  * with an input nothing can price, which counts the priced inputs and leaves the
  * rest at 0. The price still counts (the maintainer's call: a partial bill beats
@@ -1342,6 +1363,8 @@ export async function calculateNetworth() {
     // Items valued on a partial crafting bill (an input nothing can price), counted ones only: the
     // value stays in the total, and the display says it is a floor
     const partialItems = new Map();
+    // Counted chests whose unpriced key was not taken off: those figures, and the total, read high
+    const keyUnpricedItems = new Map();
 
     // A tradable item nothing could price (no book, no game value, no recipe, no shop line) is counted at 0. That
     // is not a worthless item: it is a missing price, and a total holding it is a floor. An untradable item at 0
@@ -1491,6 +1514,7 @@ export async function calculateNetworth() {
                     unpricedTradable(item.itemHrid, value, item.count ?? 0)),
             // Valued on a crafting bill with an unpriced input: counted, but a floor
             partial: inventoryPartial.has(i),
+            keyUnpriced: (item.count || 0) > 0 && chestKeyLeftOut(item.itemHrid, priceCache),
         };
 
         // Check if this is an ability book
@@ -1527,6 +1551,7 @@ export async function calculateNetworth() {
         if (itemData.partial || itemData.unpriced) {
             partialItems.set(`${item.itemHrid}:${item.enhancementLevel || 0}`, displayName);
         }
+        if (itemData.keyUnpriced) keyUnpricedItems.set(item.itemHrid, displayName);
 
         if (isAbilityBook && !booksAsInventory) {
             // Add to ability books (Fixed Assets)
@@ -1619,6 +1644,7 @@ export async function calculateNetworth() {
                 value: listingValue,
                 // Units yet to value: an ended listing with none left has no figure to be a floor of
                 partial: listingPartial && listingUnits > 0,
+                keyUnpriced: listingUnits > 0 && chestKeyLeftOut(listing.itemHrid, priceCache),
                 unpriced: unpricedTradable(listing.itemHrid, value, listingUnits),
             });
         } else {
@@ -1647,6 +1673,7 @@ export async function calculateNetworth() {
                 count: quantity,
                 value: listingValue,
                 partial: unclaimedPartial && (listing.unclaimedItemCount || 0) > 0,
+                keyUnpriced: (listing.unclaimedItemCount || 0) > 0 && chestKeyLeftOut(listing.itemHrid, priceCache),
                 unpriced: unpricedTradable(listing.itemHrid, unclaimedValue, listing.unclaimedItemCount || 0),
             });
         }
@@ -1664,6 +1691,7 @@ export async function calculateNetworth() {
         for (const listing of listingsBreakdown) {
             if (listing.partial || listing.unpriced)
                 partialItems.set(`${listing.itemHrid}:${listing.enhancementLevel || 0}`, listing.name);
+            if (listing.keyUnpriced) keyUnpricedItems.set(listing.itemHrid, listing.name);
         }
     }
 
@@ -1848,6 +1876,7 @@ export async function calculateNetworth() {
         // Counted items valued on a crafting bill with an input nothing can price: the total
         // includes the priced inputs' cost, so it is a floor by this much of the picture
         partial: { count: partialItems.size, names: [...partialItems.values()] },
+        keyUnpriced: { count: keyUnpricedItems.size, names: [...keyUnpricedItems.values()] },
         coins: coinCount,
         countedCoins,
         excluded: { total: excludedTotal, items: excludedItems },
@@ -1952,6 +1981,7 @@ function createEmptyNetworthData() {
         unavailable: true,
         totalNetworth: 0,
         partial: { count: 0, names: [] },
+        keyUnpriced: { count: 0, names: [] },
         coins: 0,
         countedCoins: 0,
         excluded: { total: 0, items: [] },

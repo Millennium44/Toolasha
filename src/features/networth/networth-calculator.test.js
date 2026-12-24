@@ -2968,3 +2968,28 @@ describe('the tax the held ability books would owe', () => {
         expect(on.marketTax - off.marketTax).toBeCloseTo(off.valuationFacts.bookTax, 8);
     });
 });
+
+describe('a chest whose key nothing prices', () => {
+    const CHEST = '/items/keyed_crate';
+    const KEY = '/items/crate_key';
+
+    test('keeps its figure and is named as reading high, until the key prices', async () => {
+        mocks.itemDetails[CHEST] = { name: 'Keyed Crate', isOpenable: true };
+        mocks.ev = { initialized: true, values: { [CHEST]: 4000 } };
+        mocks.combinedData = {
+            characterItems: [
+                { itemHrid: CHEST, itemLocationHrid: '/item_locations/inventory', count: 2, enhancementLevel: 0 },
+            ],
+            itemDetailMap: mocks.itemDetails,
+        };
+
+        const unpriced = await calculateNetworth();
+        expect(unpriced.currentAssets.inventory.breakdown[0]).toMatchObject({ value: 8000, keyUnpriced: true });
+        expect(unpriced.keyUnpriced).toEqual({ count: 1, names: ['Keyed Crate'] });
+
+        mocks.itemPrices[KEY] = { ask: 500, bid: 500 };
+        const priced = await calculateNetworth();
+        expect(priced.currentAssets.inventory.breakdown[0]).toMatchObject({ value: 7000, keyUnpriced: false });
+        expect(priced.keyUnpriced.count).toBe(0);
+    });
+});

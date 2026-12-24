@@ -18,7 +18,7 @@ import storage from '../../../core/storage.js';
 import { serverNow } from '../../../core/server-clock.js';
 import inventorySort from '../inventory-sort.js';
 import { totalValueKey } from '../inventory-badge-mode.js';
-import { summarizeTileValues, unpricedTitle, UNPRICED_MARK } from '../inventory-unpriced.js';
+import { summarizeTileValues, unpricedTitle, totalMark } from '../inventory-unpriced.js';
 import inventoryBadgeManager from '../inventory-badge-manager.js';
 // Lazy accessor: in production multi-bundle builds, the Market bundle can't statically import
 // from Combat (it loads first). Resolve at runtime through the bundle bridge, with a fallback
@@ -2856,7 +2856,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         // Per tile, not summed: two sections changing by opposite amounts leave the sums alone
         const values = tiles.map(
             ({ dataset }) =>
-                `${dataset.askValue ?? ''},${dataset.bidValue ?? ''},${dataset.expectPrice ? 'p' : ''}${dataset.partialValue ? 'c' : ''}`
+                `${dataset.askValue ?? ''},${dataset.bidValue ?? ''},${dataset.expectPrice ? 'p' : ''}${dataset.partialValue ? 'c' : ''}${dataset.keyUnpricedAsk || dataset.keyUnpricedBid ? 'k' : ''}`
         );
         return { tiles, items: items.join(';'), side: this._sectionTotalKey() ?? 'off', values };
     }
@@ -2917,7 +2917,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             if (alignRight) badge.style.marginLeft = 'auto';
             host.appendChild(badge);
         }
-        const text = `${unpriced.length > 0 ? UNPRICED_MARK : ''}${formatKMB(total, 2)}`;
+        const text = `${totalMark(unpriced)}${formatKMB(total, 2)}`;
         if (badge.textContent !== text) badge.textContent = text;
         const lines = [];
         if (!rollup) lines.push(tabValueTooltip(valueKey, tiles.length));

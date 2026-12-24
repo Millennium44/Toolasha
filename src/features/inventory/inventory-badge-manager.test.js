@@ -755,6 +755,19 @@ describe('high-enhancement equipment follows the net worth value source', () => 
             expect([d.askPrice, d.bidPrice]).toEqual(['3500', '3500']);
         });
 
+        test('a dungeon chest whose key has no price is flagged, and the flag clears when the key prices', async () => {
+            mocks.chestKeys[KEYED] = '/items/chimerical_chest_key';
+            mocks.keyCost = null;
+            mocks.ev = { [KEYED]: 5000 };
+            const d = await priceChest(KEYED);
+            expect([d.askPrice, d.keyUnpricedAsk, d.keyUnpricedBid]).toEqual(['5000', 'Chest', 'Chest']);
+
+            mocks.keyCost = 1500;
+            mocks.ev = { [KEYED]: 5000 };
+            const priced = await priceChest(KEYED);
+            expect(priced.keyUnpricedAsk).toBeUndefined();
+        });
+
         test('a dungeon chest with a market price ignores the key cost', async () => {
             mocks.chestKeys[KEYED] = '/items/chimerical_chest_key';
             mocks.keyCost = 1500;

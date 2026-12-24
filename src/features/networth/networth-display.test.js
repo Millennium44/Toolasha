@@ -588,3 +588,41 @@ describe('an expanded chest row explains the value its row counts', () => {
         expect(whole).not.toContain('\u2265');
     });
 });
+
+describe('a chest whose key has no price', () => {
+    const chestRow = {
+        itemHrid: '/items/pirate_chest',
+        name: 'Pirate Chest',
+        count: 3,
+        value: 3000,
+        keyUnpriced: true,
+    };
+
+    test('its row is marked and the breakdown says the key was not taken off', () => {
+        Object.assign(chests, {
+            ev: { expectedValue: 1000, estimatedCount: 0, isPartial: false, drops: [] },
+            key: null,
+        });
+        chests.ev.drops.push({ itemName: 'Gem', dropRate: 1, expectedValue: 1000, hasPriceData: true });
+        const host = document.createElement('div');
+        host.innerHTML = networthInventoryDisplay.renderOpenableItemRow(chestRow);
+        Object.assign(chests, { ev: null, firm: null, key: 0 });
+        const out = host.textContent.replace(/\s+/g, ' ');
+
+        expect(out).toContain('Pirate Chest x3: ~3.00K');
+        expect(out).toContain('no price, not taken off');
+        expect(out).toContain('Net: ~1.00K/chest');
+        expect(host.querySelector('[title]').title).toContain('has no price');
+    });
+
+    test('the total carries the mark and a visible note, and both clear once the key prices', () => {
+        const data = { ...networthData(), keyUnpriced: { count: 1, names: ['Pirate Chest'] } };
+        networthInventoryDisplay.update(data, { forceFull: true });
+        expect(panelText()).toContain('Net Worth: ~1.00M');
+        expect(panelText()).toContain('is not taken off Pirate Chest, so the total reads high');
+
+        networthInventoryDisplay.update({ ...data, keyUnpriced: { count: 0, names: [] } }, { forceFull: true });
+        expect(panelText()).toContain('Net Worth: 1.00M');
+        expect(panelText()).not.toContain('~');
+    });
+});

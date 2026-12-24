@@ -13,7 +13,7 @@ import dataManager from '../../core/data-manager.js';
 import marketAPI from '../../api/marketplace.js';
 import inventoryBadgeManager from './inventory-badge-manager.js';
 import inventorySort from './inventory-sort.js';
-import { summarizeTileValues, unpricedTitle, UNPRICED_MARK } from './inventory-unpriced.js';
+import { summarizeTileValues, unpricedTitle, totalMark } from './inventory-unpriced.js';
 import { BADGE_MODE_SETTING, totalValueKey, showsItemPriceBadges } from './inventory-badge-mode.js';
 import { formatKMB } from '../../utils/formatters.js';
 import * as dom from '../../utils/dom.js';
@@ -372,7 +372,7 @@ class InventoryCategoryTotals {
         }
 
         // Rewritten only when it changes: every badge pass reschedules this, mostly over unchanged totals
-        setTextIfChanged(span, `${unpriced.length > 0 ? UNPRICED_MARK : ''}${formatKMB(total)}`);
+        setTextIfChanged(span, `${totalMark(unpriced)}${formatKMB(total)}`);
         if (unpriced.length > 0) {
             const title = unpricedTitle(unpriced);
             if (span.title !== title) span.title = title;

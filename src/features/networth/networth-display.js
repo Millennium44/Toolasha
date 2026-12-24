@@ -36,6 +36,32 @@ function tokensLabel(tokens) {
 /** Marks a figure that counts a crafting bill with an input nothing can price */
 const PARTIAL_MARK = ' *';
 
+/** Leads a figure holding a dungeon chest whose unpriced key was not taken off: it reads high */
+const KEY_MARK = '~';
+const KEY_TITLE = 'The chest key has no price, so it is not taken off: the real value is lower than this.';
+
+/**
+ * The net worth total as its labels show it, with both marks.
+ * @param {Object} data - Net worth data from the calculator
+ * @returns {string}
+ */
+function totalLabel(data) {
+    const mark = data.keyUnpriced?.count > 0 ? KEY_MARK : '';
+    const partial = data.partial?.count > 0 ? PARTIAL_MARK : '';
+    return `${mark}${networthFormatter(Math.round(data.totalNetworth))}${partial}`;
+}
+
+/**
+ * The line that explains the "~" on the total and on the chest rows.
+ * @param {{count: number, names: string[]}} keyUnpriced - Summary from the calculator
+ * @returns {string} HTML
+ */
+function keyUnpricedNote(keyUnpriced) {
+    const shown = keyUnpriced.names.slice(0, 5).map(escapeHtml).join(', ');
+    const more = keyUnpriced.names.length > 5 ? `, +${keyUnpriced.names.length - 5} more` : '';
+    return `<div style="margin-top: 4px; font-size: 0.75rem; color: #999;">${KEY_MARK} A chest key with no price is not taken off ${shown}${more}, so the total reads high</div>`;
+}
+
 /**
  * The line that explains the asterisk: how many counted items rest on a partial crafting bill.
  * @param {{count: number, names: string[]}} partial - Partial summary from the calculator
@@ -366,8 +392,7 @@ class NetworthInventoryDisplay {
             this.renderedButtonsKey === buttonsKey
         ) {
             this.deferredData = networthData;
-            const partialMark = (networthData.partial?.count ?? 0) > 0 ? PARTIAL_MARK : '';
-            headerToggle.textContent = `+ Net Worth: ${networthFormatter(Math.round(networthData.totalNetworth))}${partialMark}`;
+            headerToggle.textContent = `+ Net Worth: ${totalLabel(networthData)}`;
             return;
         }
         this.deferredData = null;
@@ -418,7 +443,8 @@ class NetworthInventoryDisplay {
         });
 
         const partialCount = networthData.partial?.count ?? 0;
-        const totalNetworth = `${networthFormatter(Math.round(networthData.totalNetworth))}${partialCount > 0 ? PARTIAL_MARK : ''}`;
+        const totalNetworth = totalLabel(networthData);
+        const keyNote = networthData.keyUnpriced?.count > 0 ? keyUnpricedNote(networthData.keyUnpriced) : '';
         const partialNote = partialCount > 0 ? partialNetworthNote(networthData.partial) : '';
         const showChartBtn = config.getSetting('networth_historyChart');
         const showGoldSourcesBtn = config.getSetting('networth_goldSources');
@@ -483,6 +509,7 @@ class NetworthInventoryDisplay {
             </div>
             <div id="mwi-networth-details" style="display: none; margin-left: 20px;">
                 ${partialNote}
+                ${keyNote}
                 ${
                     showCurrentAssets
                         ? `
@@ -832,7 +859,9 @@ class NetworthInventoryDisplay {
         return breakdown
             .map((listing) => {
                 const typeLabel = listing.isSell ? 'Sell' : 'Buy';
-                return `${listing.name} (${typeLabel}): ${networthFormatter(Math.round(listing.value))}${listing.partial ? PARTIAL_MARK : ''}`;
+                const figure = `${networthFormatter(Math.round(listing.value))}${listing.partial ? PARTIAL_MARK : ''}`;
+                const marked = listing.keyUnpriced ? `<span title="${KEY_TITLE}">${KEY_MARK}${figure}</span>` : figure;
+                return `${listing.name} (${typeLabel}): ${marked}`;
             })
             .join('\n');
     }
@@ -916,7 +945,7 @@ class NetworthInventoryDisplay {
         this.setupToggle(
             'mwi-networth-toggle',
             'mwi-networth-details',
-            `Net Worth: ${networthFormatter(Math.round(networthData.totalNetworth))}${networthData.partial?.count > 0 ? PARTIAL_MARK : ''}`,
+            `Net Worth: ${totalLabel(networthData)}`,
             () => {
                 if (!this.deferredData) return false;
                 this.update(this.deferredData, { forceFull: true });
@@ -1018,7 +1047,7 @@ class NetworthInventoryDisplay {
                         this.setupToggle(
                             `mwi-chest-${slug}-toggle`,
                             `mwi-chest-${slug}-detail`,
-                            `${item.name} x${formatKMB(item.count)}: ${networthFormatter(Math.round(item.value))}`
+                            this.chestRowLabel(item)
                         );
                     }
                 }
@@ -1155,22 +1184,34 @@ class NetworthInventoryDisplay {
             let keyPrice = 0;
             let keyName = null;
             let keyEstimated = false;
+            let keyMissing = false;
             if (chestKeyHrid) {
                 const keyInfo = getKeyCostInfo(chestKeyHrid);
+                keyMissing = keyInfo.unitCost === null;
                 keyPrice = keyInfo.unitCost ?? 0;
                 keyEstimated = keyInfo.estimated;
                 keyName = dataManager.getItemDetails(chestKeyHrid)?.name;
             }
-            detailsHTML = this.buildChestDropsHTML(evData, keyPrice, keyName, keyEstimated, chest);
+            detailsHTML = this.buildChestDropsHTML(evData, keyPrice, keyName, keyEstimated, chest, keyMissing);
         }
 
         return `
-            <div id="${toggleId}" style="cursor: pointer; padding: 1px 0;">
-                + ${item.name} x${formatKMB(item.count)}: ${networthFormatter(Math.round(item.value))}
+            <div id="${toggleId}" style="cursor: pointer; padding: 1px 0;"${item.keyUnpriced ? ` title="${KEY_TITLE}"` : ''}>
+                + ${this.chestRowLabel(item)}
             </div>
             <div id="${detailId}" style="display: none; margin-left: 16px; color: #bbb; margin-bottom: 2px;">
                 ${detailsHTML}
             </div>`;
+    }
+
+    /**
+     * A chest row's text, kept in one place because opening the row rewrites it.
+     * @param {Object} item - Inventory breakdown row
+     * @returns {string}
+     */
+    chestRowLabel(item) {
+        const mark = item.keyUnpriced ? KEY_MARK : '';
+        return `${item.name} x${formatKMB(item.count)}: ${mark}${networthFormatter(Math.round(item.value))}`;
     }
 
     /**
@@ -1181,13 +1222,19 @@ class NetworthInventoryDisplay {
      * @param {boolean} [keyEstimated] - The key is costed from materials priced from the game's value map
      * @param {{value: number, minimum: boolean}|null} [chest] - What net worth counts the chest at before its key
      *   (`describeChestValue`); the plain expected value when absent
+     * @param {boolean} [keyMissing] - A dungeon chest whose key nothing prices
      * @returns {string} HTML string
      */
-    buildChestDropsHTML(evData, keyPrice, keyName, keyEstimated = false, chest = null) {
+    buildChestDropsHTML(evData, keyPrice, keyName, keyEstimated = false, chest = null, keyMissing = false) {
         const { value, minimum } = chest ?? { value: evData.expectedValue, minimum: false };
         const floor = minimum ? '\u2265 ' : '';
         const left = minimum && evData.estimatedCount > 0 ? ' (drops marked ~ not counted)' : '';
         let html = `<div>EV: ${floor}${networthFormatter(Math.round(value))}/chest${left}</div>`;
+        if (keyMissing) {
+            const label = keyName ? `Key (${keyName})` : 'Key Cost';
+            html += `<div>\u2212 ${label}: no price, not taken off</div>`;
+            html += `<div>Net: ${KEY_MARK}${networthFormatter(Math.round(value))}/chest</div>`;
+        }
         if (keyPrice > 0) {
             const label = keyName ? `Key (${keyName})` : 'Key Cost';
             const guess = keyEstimated ? '~' : '';

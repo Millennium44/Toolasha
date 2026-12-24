@@ -859,6 +859,9 @@ class InventoryBadgeManager {
             expectPrice = null;
             // A tile repriced from scratch loses a partial mark the last pass gave it
             if (itemElem.dataset.partialValue !== undefined) delete itemElem.dataset.partialValue;
+            // and the same for the unpriced chest key marks
+            if (itemElem.dataset.keyUnpricedAsk !== undefined) delete itemElem.dataset.keyUnpricedAsk;
+            if (itemElem.dataset.keyUnpricedBid !== undefined) delete itemElem.dataset.keyUnpricedBid;
             // Cooperative time-slicing: hand the thread back once a slice runs
             // long so the expensive enhancement-cost path below cannot freeze the
             // page in one contiguous macrotask (see RENDER_TIME_BUDGET_MS). Every
@@ -1014,6 +1017,7 @@ class InventoryBadgeManager {
 
                 let evNet = 0;
                 let evPartial = false;
+                let keyUnpriced = false;
                 if (marketAsk === 0 || marketBid === 0) {
                     // The figure net worth shows: real-priced contents only when one is an estimate, and a partial
                     // flag on the tile so the totals read "at least"
@@ -1024,7 +1028,11 @@ class InventoryBadgeManager {
                         evNet = chest.value;
                         evPartial = chest.minimum;
                         const chestKeyHrid = DUNGEON_CHEST_CHEST_KEYS[itemHrid];
-                        if (chestKeyHrid) evNet -= getKeyUnitCost(chestKeyHrid) ?? 0;
+                        if (chestKeyHrid) {
+                            const keyCost = getKeyUnitCost(chestKeyHrid);
+                            keyUnpriced = keyCost === null;
+                            evNet -= keyCost ?? 0;
+                        }
                     }
                 }
 
@@ -1047,6 +1055,10 @@ class InventoryBadgeManager {
                     } else if (itemElem.dataset.partialValue) {
                         delete itemElem.dataset.partialValue;
                     }
+                    // A side standing on the contents with the unpriced key not taken off reads high
+                    const name = itemDetails?.name || itemHrid;
+                    if (keyUnpriced && marketAsk === 0) itemElem.dataset.keyUnpricedAsk = name;
+                    if (keyUnpriced && marketBid === 0) itemElem.dataset.keyUnpricedBid = name;
                     continue;
                 }
             }

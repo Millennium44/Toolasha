@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import { summarizeTileValues, unpricedTitle } from './inventory-unpriced.js';
+import { summarizeTileValues, unpricedTitle, totalMark } from './inventory-unpriced.js';
 
 const tile = (dataset) => ({ dataset });
 
@@ -23,5 +23,27 @@ describe('summarizeTileValues with a partially priced tile', () => {
         expect(unpricedTitle(unpriced)).toBe(
             'Not included, no market price: Gem\nCounted on real-priced contents only: Chest'
         );
+    });
+});
+
+describe('a chest counted with its unpriced key not taken off', () => {
+    test('the total on that side reads "~", not "at least", and says why', () => {
+        const tiles = [
+            tile({ askValue: '3000', keyUnpricedAsk: 'Pirate Chest' }),
+            tile({ askValue: '0', expectPrice: 'Gem' }),
+        ];
+        const { total, unpriced } = summarizeTileValues(tiles, 'askValue');
+
+        expect(total).toBe(3000);
+        expect(totalMark(unpriced)).toBe('~');
+        expect(unpricedTitle(unpriced)).toBe(
+            'Not included, no market price: Gem\nChest key has no price and is not taken off: Pirate Chest'
+        );
+    });
+
+    test('the other side, and a list without one, keep their own marks', () => {
+        const chest = tile({ askValue: '3000', bidValue: '2000', keyUnpricedAsk: 'Pirate Chest' });
+        expect(totalMark(summarizeTileValues([chest], 'bidValue').unpriced)).toBe('');
+        expect(totalMark(['Gem'])).toBe('\u2265');
     });
 });
