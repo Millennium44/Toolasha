@@ -350,6 +350,13 @@ describe('two runs that are both on battle 1', () => {
         run('2026-12-22T12:00:00Z');
         fight('2026-12-22T12:00:01Z', 490, 10_000);
         expect(combatDPS.damage).toBe(20);
+
+        // The run ends, and the next one's first room is announced before its own update
+        hooks.labyrinth_updated({ labyrinth: { isActive: false, startedAt: '2026-12-22T12:00:00Z' } });
+        fight('2026-12-22T13:00:01Z', 100, 20_000);
+        run('2026-12-22T13:00:00Z');
+        fight('2026-12-22T13:01:00Z', 490, 22_000);
+        expect(combatDPS.damage).toBe(820);
         combatDPS.disable();
         expect(hooks.labyrinth_updated).toBeUndefined();
     });

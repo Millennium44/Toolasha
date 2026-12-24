@@ -151,7 +151,10 @@ class CombatDPS {
             const inLabyrinth = isLabyrinthFightActive();
             const run = (inLabyrinth ? this.labyrinth.key : data?.combatStartTime) || null;
             const moved = this.inLabyrinth !== null && this.inLabyrinth !== inLabyrinth;
-            if (moved || (run !== null && this.runKey !== null && run !== this.runKey)) this.reset();
+            // A labyrinth run that ended leaves no stamp, and the next one's first room can be announced before
+            // its own update arrives: that room already belongs to the new run
+            const ended = inLabyrinth && this.inLabyrinth === true && run === null && this.runKey !== null;
+            if (moved || ended || (run !== null && this.runKey !== null && run !== this.runKey)) this.reset();
             this.inLabyrinth = inLabyrinth;
             this.runKey = run ?? this.runKey;
             noteFightStart(this.clock, data, Date.now(), socket);
