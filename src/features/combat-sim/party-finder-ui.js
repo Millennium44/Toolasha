@@ -77,6 +77,7 @@ import { tuneTemplate, clearTunerCache } from './party-template-tuner.js';
 import { readHoursBox } from './sim-hours-input.js';
 import { BUTTON_LOOK, GAME_COLORS } from '../../utils/game-look.js';
 import { getItemDetailResolved } from '../../utils/talisman-belt-aliases.js';
+import { getBeltSlotCount, isRemovedTalismanLine } from '../../utils/talisman-bonuses.js';
 import { sharedProfileWarning } from '../../utils/shared-profile-status.js';
 import { PARTY_TEMPLATES, TEMPLATE_ROLE_GROUPS, templatesForGroup, templateTeammateName } from './party-templates.js';
 import {
@@ -391,6 +392,26 @@ export function unknownBuildParts(dto, gameData) {
         if (slot?.hrid && !abilities[slot.hrid]) unknown.push(slot.hrid);
     }
     return unknown;
+}
+
+/**
+ * Whether a build wears, in a slot its belt has, a talisman line the game has deleted. The sim gives such a line no
+ * effect, as the game does, so the player runs weaker than the build they were saved as reads.
+ * @param {Object} dto - Sim player DTO
+ * @param {Object|null} gameData
+ * @returns {boolean}
+ */
+function wearsRemovedTalismanLine(dto, gameData) {
+    const belt = dto?.equipment?.['/equipment_types/belt'];
+    const slots = getBeltSlotCount(belt?.hrid ? { itemHrid: belt.hrid } : null, gameData?.itemDetailMap || {});
+    return (Array.isArray(dto?.talismans) ? dto.talismans : []).some(
+        (talisman) =>
+            talisman?.slotIndex >= 1 &&
+            talisman.slotIndex <= slots &&
+            (talisman.modifiers || []).some((line) =>
+                isRemovedTalismanLine(line?.hrid, gameData?.talismanModifierDetailMap)
+            )
+    );
 }
 
 /** How long a shared profile is waited for before the Party tab stops looking */
@@ -2964,6 +2985,7 @@ export class PartyFinderTab {
             ...plan,
             settings,
             skipped,
+            weakened: roster.filter((e) => wearsRemovedTalismanLine(e.dto, gameData)).map((e) => e.name),
             rerunMax: rerunMax + rerunBaselines,
             grandTotal: plan.total + rerunMax + rerunBaselines,
         };
@@ -2990,6 +3012,9 @@ export class PartyFinderTab {
             if (zone.note) notes.push(`${zone.zone.name} T${zone.zone.difficultyTier}: ${zone.note}.`);
         }
         if (plan.skipped.length) notes.push(`Left out, not runnable here: ${plan.skipped.join('; ')}.`);
+        if (plan.weakened.length) {
+            notes.push(`Removed talisman line (no effect) on: ${plan.weakened.join(', ')}.`);
+        }
         for (const row of this._partyLock().rows) {
             if (row.status === 'missing') {
                 notes.push(`${row.name} is in your party but their profile is not loaded, so they are left out.`);

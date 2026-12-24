@@ -645,6 +645,32 @@ describe('every way a search can end', () => {
         await flush();
     });
 
+    test('a teammate wearing a removed talisman line is still searched, and the plan says so', async () => {
+        const belted = (modifier, slotIndex = 1) => {
+            const dto = build(80);
+            dto.equipment['/equipment_types/belt'] = { hrid: '/items/one_slot_belt', enhancementLevel: 0 };
+            dto.talismans = [{ slotIndex, modifiers: [{ hrid: modifier, grade: 1 }] }];
+            return dto;
+        };
+        state.gameData = {
+            ...state.gameData,
+            itemDetailMap: {
+                ...state.gameData.itemDetailMap,
+                '/items/one_slot_belt': { equipmentDetail: { combatStats: { talismanSlots: 1 } } },
+            },
+            talismanModifierDetailMap: { '/talisman_modifiers/kept': {} },
+        };
+        seedRoster([
+            ['a', 'Ann', belted('/talisman_modifiers/gone')],
+            ['b', 'Bob', belted('/talisman_modifiers/kept')],
+            // A slot her belt does not have: the sim reads none of it either way
+            ['c', 'Cat', belted('/talisman_modifiers/gone', 2)],
+        ]);
+        await mountTab();
+        expect(el('plan').textContent).toContain('Removed talisman line (no effect) on: Ann.');
+        expect(el('plan').textContent).not.toContain('Left out');
+    });
+
     test('a belt saved under its name from before or after the rename is known gear', () => {
         const wearing = (hrid) => ({
             equipment: { '/equipment_types/belt': { hrid, enhancementLevel: 5 } },
