@@ -167,6 +167,18 @@ describe('noteBossDebuffTick', () => {
         expect(state.monsters['0']?.stun).toBeUndefined();
     });
 
+    test('a second stun takes over the countdown once the first has run out and the boss is still stunned', () => {
+        const stunned = () => ({ 0: boss({ dmgCounter: 6, isStunned: true }) });
+        const state = fold({ 0: '/abilities/entangle' }, stunned());
+        // A second Entangle strikes during the first stun; whether it stunned is not yet known
+        fold({ 1: '/abilities/entangle' }, stunned(), { state, at: now + 1500 });
+        expect(state.monsters['0'].stun.expiresAt).toBe(now + 2000);
+
+        fold({}, { 0: boss({ isStunned: true }) }, { state, at: now + 2200 });
+        expect(state.monsters['0'].stun.expiresAt).toBe(now + 3500);
+        expect(activeBossDebuffs(state, now + 3000).get('0')[0].kind).toBe('stun');
+    });
+
     test('a stun with no landing cast in sight is drawn without a countdown', () => {
         const state = fold({}, { 0: boss({ isStunned: true }) });
         expect(state.monsters['0'].stun).toMatchObject({ name: 'Stunned', expiresAt: null });

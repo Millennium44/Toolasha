@@ -177,6 +177,23 @@ export function noteBossDebuffTick(debuffs, { pMap, mMap, attribution, now, abil
         // Restated every tick of the stun; the first statement set the countdown
         if (held) {
             held.seenAt = now;
+            // Another stun cast striking it may or may not have stunned (it is a chance), so it is only set
+            // aside: the stream still stating a stun after this countdown is what says it did
+            if (stunner && held.expiresAt !== null && hit.includes(slot)) {
+                const expiresAt = now + stunner.stunSeconds * 1000;
+                if (expiresAt > (held.next?.expiresAt ?? held.expiresAt)) {
+                    held.next = {
+                        abilityHrid: stunner.abilityHrid,
+                        slug: stunner.slug,
+                        name: `Stunned by ${stunner.name}`,
+                        expiresAt,
+                    };
+                }
+            }
+            if (held.next && now >= held.expiresAt) {
+                Object.assign(held, held.next);
+                delete held.next;
+            }
             continue;
         }
         (monsters[slot] ||= {})[STUN_KEY] = {
