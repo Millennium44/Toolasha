@@ -26,12 +26,11 @@
  * ## The two sides use their own arithmetic
  *
  * The predicted side is the snapshot row as saved — `revenue − consumables` per
- * hour, chests at expected value. The actual side is `calculatePlayerStats`,
- * the same function every combat panel displays, read as income minus
- * consumable costs. Dungeon key costs are left out of the actual side because
- * the sim never charges them on the predicted side; subtracting them from one
- * half only would manufacture a permanent "gap" that is really an accounting
- * difference.
+ * hour, chests at expected value, and in a dungeon less its entry and chest
+ * keys. The actual side is `calculatePlayerStats`, the same function every
+ * combat panel displays, read as income minus consumable and dungeon key costs.
+ * Keys come off both halves or neither: charged on one only they would make a
+ * permanent "gap" that is really an accounting difference.
  *
  * ## Staleness is carried, not hidden
  *
@@ -258,10 +257,11 @@ class CombatCalibration {
 
             const stats = calculatePlayerStats(player, durationSec);
 
-            // Income minus consumables, matching what the sim's netPerHour
-            // covers — key costs are deliberately on neither side (see header)
-            const actual = (stats.dailyIncome.ask - stats.dailyConsumableCosts) / 24;
-            const actualBid = (stats.dailyIncome.bid - stats.dailyConsumableCosts) / 24;
+            // Income minus consumables and dungeon keys, matching what the sim's
+            // netPerHour covers (see header)
+            const costs = stats.dailyConsumableCosts + (stats.dailyKeyCosts || 0);
+            const actual = (stats.dailyIncome.ask - costs) / 24;
+            const actualBid = (stats.dailyIncome.bid - costs) / 24;
             if (!Number.isFinite(actual)) return;
 
             await predictionCalibration.addRecord({

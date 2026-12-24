@@ -143,6 +143,22 @@ beforeEach(async () => {
     await calibration.initialize();
 });
 
+describe('dungeon keys', () => {
+    test('are charged on the actual side, as the forecast charges them', async () => {
+        game.stats = {
+            dailyIncome: { ask: 24000, bid: 12000 },
+            dailyConsumableCosts: 2400,
+            dailyKeyCosts: 4800,
+            expPerHour: 5000,
+        };
+        await send(battle('2026-08-04T10:00:00Z'));
+        game.archived = [archivedSession('2026-08-04T10:00:00Z')];
+        bump();
+        await send(battle('2026-08-04T11:00:00Z'));
+        expect(game.recorded[0]).toMatchObject({ actual: 700, actualBid: 200 });
+    });
+});
+
 describe('party fights', () => {
     test('a session with more than one player is not paired against the solo forecast', async () => {
         const party = ['Millennium44', 'Mate'];
