@@ -108,6 +108,11 @@ vi.mock('../../api/marketplace.js', () => ({
     default: { getPrice: (hrid) => (state.unpricedItems?.includes(hrid) ? null : { ask: 200, bid: 180 }) },
 }));
 
+vi.mock('../settings/custom-price-overrides.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    getCustomPrice: (hrid, _level, side) => (side === 'buy' ? (state.customBuy?.[hrid] ?? null) : null),
+}));
+
 vi.mock('../market/expected-value-calculator.js', () => ({
     default: {
         getCachedValue: (hrid) =>
@@ -542,6 +547,25 @@ describe('drawing', () => {
         const den0 = container.querySelector('.mwi-dt-roi-row');
         const cells = [...den0.children].map((td) => td.textContent);
         expect(cells[7]).toBe('200'); // 1200/hr ÷ 6 runs/hr, no "sim" mark
+    });
+
+    test.each([
+        [50, '50'],
+        [0, '0'],
+    ])('a custom buy price of %i prices the measured consumables, over the market ask', async (price, shown) => {
+        state.customBuy = { '/items/donut': price };
+        try {
+            state.runs = [run('Chimerical Den', 0, 600_000)];
+            state.sessions = [sessionWithConsumable(6)];
+            const board = new DungeonRoiBoardUI({ filterCharacter: 'mine' });
+            const container = panel();
+
+            await board.render(container);
+
+            expect(container.querySelector('.mwi-dt-roi-row').children[7].textContent).toBe(shown);
+        } finally {
+            state.customBuy = null;
+        }
     });
 
     test('an unpriced measured consumable is named as the reason, not "nothing measured"', async () => {

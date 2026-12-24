@@ -27,6 +27,7 @@ import { formatKMB } from '../../utils/formatters.js';
 import { patientTickPrice } from '../../utils/patient-tick.js';
 import { captureOwner, stillOurs } from '../../utils/init-ownership.js';
 import { ironCowBook } from '../../utils/ironcow-valuation.js';
+import { getItemPriceInfo } from '../../utils/market-data.js';
 
 /** The tokens the dungeon shops take, which the expected-value calculator also special-cases */
 const DUNGEON_TOKENS = new Set([
@@ -159,6 +160,8 @@ function currentDropQuantity() {
 /**
  * What a consumable costs to replace, in the user's buy-side pricing mode.
  *
+ * A custom buy price wins, as it does in the simulated food bill this column falls back to.
+ *
  * An Iron Cow character under 'vendor' or 'best' has no market book for
  * this item, so it takes the Iron Cow value outright — no patient tick,
  * same as `key-cost.js`'s `buyPriceFor`.
@@ -167,6 +170,9 @@ function currentDropQuantity() {
  * @returns {number|null}
  */
 function consumableBuyPrice(itemHrid) {
+    const configured = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy' });
+    if (configured.source === 'custom') return configured.price;
+
     const ironCow = ironCowBook(itemHrid);
     if (ironCow) return ironCow.ask;
 
