@@ -307,9 +307,6 @@ const KNOWN_SAFE = {
         '`registerCommand` replaces by name, and `show()` returns early when `this.panel` is already in ' +
         'the document — so the tail can leave at most the one panel `this.panel` points at, which ' +
         '`disable()` removes.',
-    'src/features/market/market-history-viewer.js#initialize':
-        'The tail calls `this.unsubscribeMarkers?.()` before resubscribing, which is a deliberate guard ' +
-        'against exactly this race and is documented as such at the call site.',
     'src/features/market/tooltip-consumables.js#initialize':
         '`setupObserver()` calls `tooltipObserver.subscribe("TooltipConsumables", …)`, which is a `Map` ' +
         'keyed by name (replace on resubscribe), and `addTooltipStyles()` returns early when its style ' +
