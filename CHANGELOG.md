@@ -43,6 +43,7 @@ With the game in another language, buttons that open a combat zone did nothing f
 
 - Sim Accuracy no longer re-reads the whole recording after every fight, a small stutter on long recordings.
 - The party's DPS waits for the first five seconds like each player's does, instead of flashing a wild number.
+- The Combat Sim's "Last" line no longer shows an older single fight's figures over an All Zones table.
 
 ### Labyrinth plans skip beacons that show nothing new
 
@@ -213,7 +214,12 @@ The Trade Ledger, Overbid table, Goal Planner and Market History now say they ar
 
 - When the browser fails to read a saved record, it is no longer overwritten: listing ages, trade history, price panel settings, listing order, saved profiles, game modes, net worth item changes, food and drink counts, Goal Planner loadout, reroll caps, and chest and dungeon panel settings.
 - All Off and presets stop, and say why, when the undo copy cannot be read or saved.
-- A sync problem that keeps happening is said once instead of every 15 minutes.
+
+### Sync tells you when something is wrong
+
+- The sync line in settings says when the last push and pull worked, what failed and why, and whether pushes are paused or waiting on a GitHub limit.
+- A problem that keeps happening is said once instead of every 15 minutes, and its message goes away when sync works again, unless you still need to reload.
+- After a GitHub limit, automatic sync waits until it lifts. The buttons still work.
 
 ### Iron Cow mode keeps your original settings
 
