@@ -1996,7 +1996,7 @@ describe('the idle plan pins across a character switch', () => {
             store.data.simConsumableRates_char1 = { scriptVersion: '9.9.8', perHour: { '/items/cheese': 5 } };
             store.data.simConsumableRatesByZone_char1 = {
                 'old|0': { scriptVersion: '9.9.8', perHour: { '/items/cheese': 5 } },
-                'now|0': { scriptVersion: '9.9.9', perHour: { '/items/cheese': 7 } },
+                'now|0': { scriptVersion: '9.9.9+patch', perHour: { '/items/cheese': 7 } },
             };
 
             bus.characterId = 'char1';
