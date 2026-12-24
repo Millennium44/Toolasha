@@ -1934,6 +1934,31 @@ describe('surviving a refresh', () => {
  * got a fresh watch at all: the first character's observations, history and
  * comparison kept being read as the second's, main and ironcow alts alike.
  */
+describe('a recording left in the recorder by another character', () => {
+    test('is not read into the arriving character’s sample, and is still read on its own', async () => {
+        const file = { ...runWithGains({ count: 5 }), recordingId: 'departing', segment: 0 };
+        combatRecorder.startRecording();
+        combatRecorder.stopRecording();
+        const held = vi.spyOn(combatRecorder, 'recordingFile').mockReturnValue(file);
+
+        game.characterId = 'char2';
+        emitCharacter('character_switching');
+        replayCheck.ensureWatching();
+        await settle();
+
+        expect(replayCheck.observations).toEqual([]);
+        expect(storedList('combatReplayCheck_observations_char2') ?? []).toEqual([]);
+
+        game.characterId = 'char1';
+        emitCharacter('character_switching');
+        replayCheck.ensureWatching();
+        await settle();
+
+        expect(replayCheck.observations).toHaveLength(1);
+        held.mockRestore();
+    });
+});
+
 describe('a sync pull', () => {
     test('brings the other device observations and checks in, keeping the ones held', async () => {
         const { announceSyncPullApplied } = await import('../../utils/sync-merge-registry.js');

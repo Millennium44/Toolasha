@@ -171,6 +171,8 @@ let startedAt = 0;
 let recordingStartedAt = 0;
 let recordingStoppedAt = null;
 let recordingId = null;
+/** The character the held recording belongs to; see `recordingOwner` */
+let recordingCharacterId = null;
 let onNewBattle = null;
 let onBattleUpdated = null;
 let onCharacterInit = null;
@@ -567,6 +569,7 @@ function clearSession() {
     recordingStartedAt = 0;
     recordingStoppedAt = null;
     recordingId = null;
+    recordingCharacterId = null;
     stoppedReason = null;
     loadout = null;
     combatZone = null;
@@ -594,6 +597,7 @@ export function startRecording({ seconds = 0, thenDownload = false, target: want
     recordingStartedAt = startedAt;
     recordingStoppedAt = null;
     recordingId = crypto.randomUUID();
+    recordingCharacterId = dataManager.getCurrentCharacterId?.() ?? null;
     recording = true;
     useContext(captureContext());
 
@@ -821,6 +825,14 @@ export function stopRecording(reason = 'manual') {
 }
 
 /**
+ * Who the held recording was made on. Kept beside the file rather than in it: the file names no character.
+ * @returns {string|number|null} Character id, or null when nothing has been recorded
+ */
+export function recordingOwner() {
+    return recordingCharacterId;
+}
+
+/**
  * The current segment, in the shape the replay script reads.
  *
  * A segment and not the whole recording: earlier segments have already been
@@ -961,6 +973,7 @@ export default {
     stopRecording,
     downloadRecording,
     recordingFile,
+    recordingOwner,
     sessionFile,
     onRecordingComplete,
     onRecordingCheckpoint,

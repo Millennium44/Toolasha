@@ -2404,6 +2404,16 @@ registerSyncMerge({
     liveSafe: true,
 });
 
+/**
+ * Whether the recorder's held session is this character's. It stays in memory across a character switch (it can
+ * still be downloaded), and must not be read into the arriving character's sample.
+ * @returns {boolean}
+ */
+function recorderHoldsOurs() {
+    const owner = combatRecorder.recordingOwner?.() ?? null;
+    return owner === null || owner === (dataManager.getCurrentCharacterId?.() ?? null);
+}
+
 class ReplayCheck {
     constructor() {
         this.observations = [];
@@ -2478,7 +2488,7 @@ class ReplayCheck {
             await this.recover();
             // A recording made before anyone looked at this is still sitting in
             // the recorder, and is the one most likely to be wanted
-            await this.ingest(combatRecorder.recordingFile());
+            if (recorderHoldsOurs()) await this.ingest(combatRecorder.recordingFile());
         } catch (error) {
             console.error('[ReplayCheck] Reading past observations failed:', error);
         }
@@ -2807,7 +2817,7 @@ class ReplayCheck {
      */
     exportFile() {
         const observed = this.observed();
-        const session = combatRecorder.sessionFile?.() ?? null;
+        const session = recorderHoldsOurs() ? (combatRecorder.sessionFile?.() ?? null) : null;
         const host = typeof location !== 'undefined' ? location.hostname || null : null;
 
         return {
@@ -3030,7 +3040,7 @@ class ReplayCheck {
      */
     decomposeIncoming() {
         if (!this.lastSimResult) return null;
-        const session = combatRecorder.sessionFile();
+        const session = recorderHoldsOurs() ? combatRecorder.sessionFile() : null;
         const segments = (session?.segments || []).filter((entry) => entry.ticksIncluded && entry.ticks?.length);
         if (!segments.length) return { empty: true };
 
