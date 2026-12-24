@@ -780,6 +780,7 @@ export const DOT_SOURCE = 'damageOverTime';
  * must not offer as one.
  */
 const THORN_SOURCES = new Set(['physicalThorns', 'elementalThorns']);
+const RETALIATION_SOURCE = 'retaliation';
 
 /**
  * Whether a tally source is one the monster's damage counter counted.
@@ -789,17 +790,18 @@ const THORN_SOURCES = new Set(['physicalThorns', 'elementalThorns']);
  * **rising**, a miss the same counter rising with the health unchanged, and
  * everything else (a bleed ticking, a reflect firing) an uncounted tick that
  * `foldEvents` banks under `dotTicks`, never under `hits`. So the sim's side
- * has to be read the same way: `autoAttack`, an ability, `parry` and
- * `retaliation` are attacks the game counts — and they are the only sources
- * the engine ever files a `'miss'` under, which is the tell, since a miss can
- * only exist as a counted attempt that dealt nothing. `damageOverTime` and the
- * thorn types are real damage with no counted attempt behind them.
+ * has to be read the same way: `autoAttack`, an ability and `parry` are attacks
+ * the game counts. `damageOverTime`, the thorn types and `retaliation` are real
+ * damage the recorded counts do not hold, though the engine does file misses
+ * under `retaliation`: over 52 recorded Mimic fights with a bulwark (2026-12-23)
+ * counting it gave 1.57 swings a second against 0.41 recorded and 261 damage a
+ * hit against 1,023, and leaving it out matched both.
  *
  * @param {string} source - A key of `attacks[player][monster]`
  * @returns {boolean}
  */
 function isCountedSource(source) {
-    return source !== DOT_SOURCE && !THORN_SOURCES.has(source);
+    return source !== DOT_SOURCE && source !== RETALIATION_SOURCE && !THORN_SOURCES.has(source);
 }
 
 /**

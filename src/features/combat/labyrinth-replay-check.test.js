@@ -872,6 +872,16 @@ describe('the two sides divide by the same thing', () => {
         expect(predicted.hitRate).toBeCloseTo(10 / 15, 5);
     });
 
+    test('retaliation is damage without a swing, hits and misses alike', () => {
+        const result = dotSim();
+        result.attacks.player1['/monsters/pyre_hunter'].retaliation = { miss: 6, 40: 12 };
+        const keys = { playerHrid: 'player1', monsterHrid: '/monsters/pyre_hunter' };
+        const tally = simDamageTally(result, keys);
+        expect([tally.swings, tally.swingMisses, tally.swingDamage]).toEqual([10, 5, 2000]);
+        expect(tally.totalDamage).toBe(3000 + 480);
+        expect(predictedFromSim(result, keys).hitRate).toBeCloseTo(10 / 15, 5);
+    });
+
     test('the sim damage-per-hit divides swing damage by swing hits', () => {
         const predicted = predictedFromSim(dotSim(), {
             playerHrid: 'player1',

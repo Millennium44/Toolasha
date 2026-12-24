@@ -140,6 +140,10 @@ Gathering profit, the loot log and the tea optimizer now count odd-numbered drop
 
 The Temple joins the dungeon badges and filters on combat tasks. Like the others, it starts off until you pick it.
 
+### Lab replay check counts swings the same way on both sides
+
+Comparing your lab fights with the sim no longer counts Retaliation as extra swings, which made bulwark builds look far off when they matched.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights
