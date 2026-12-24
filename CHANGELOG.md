@@ -201,10 +201,6 @@ It can add and remove Watchlist items and price targets, and set Equipment Watch
 
 When only item counts change, the tabs update the numbers without laying everything out again.
 
-### Faster startup
-
-More features load side by side, and chest values and chat history take less work, so the game is ready sooner.
-
 ### Panels opened early say they are still loading
 
 The Trade Ledger, Overbid table, Goal Planner and Market History now say they are reading, or that saved data could not be read, instead of claiming there is nothing. The "Last: Buy | Sell" box and "Where the gold came from" fill in once their data arrives.
