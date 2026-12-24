@@ -722,6 +722,59 @@ describe('Check a swap', () => {
         game.skipLevels = {};
     });
 
+    // Two chosen-or-not fights wear saved loadout 1; loadout 2 is another
+    test.each([
+        ['is sold when only an unchosen fight of the same loadout wears it', {}, 'removedItems'],
+        ['is kept when another saved loadout wears it too', { 2: 2 }, 'keptItems'],
+    ])('the piece a swap replaces %s', async (_name, other, field) => {
+        game.monsters = [
+            { hrid: '/monsters/mimic', name: 'Mimic' },
+            { hrid: '/monsters/eye_watcher', name: 'Eye Watcher' },
+            { hrid: '/monsters/zombie', name: 'Zombie' },
+        ];
+        game.skipLevels = { '/monsters/mimic': 130, '/monsters/eye_watcher': 150, '/monsters/zombie': 140 };
+        game.loadoutByMonster = {
+            '/monsters/mimic': 1,
+            '/monsters/eye_watcher': 1,
+            '/monsters/zombie': other[2] || 1,
+        };
+        game.loadoutNames = { 1: 'One', 2: 'Two' };
+        const OLD = '/items/old_cape';
+        game.itemDetailMap[OLD] = {
+            hrid: OLD,
+            name: 'Old Cape',
+            equipmentDetail: { type: BACK, combatStats: { slashDamage: 0.05 } },
+        };
+        game.loadoutEquipment = {
+            1: { [BACK]: { hrid: OLD, enhancementLevel: 5 } },
+            2: other[2] ? { [BACK]: { hrid: OLD, enhancementLevel: 5 } } : {},
+        };
+        ui.destroy();
+        ui.buildPanel();
+        await settle();
+        ui._switchTab('upgrade');
+        const scope = ui.panel.querySelector('#mwi-labsim-upgrade-scope');
+        scope.value = 'selected';
+        scope.dispatchEvent(new window.Event('change', { bubbles: true }));
+        for (const box of ui.panel.querySelectorAll('[data-lab-target]')) {
+            box.checked = box.getAttribute('data-lab-target') === '/monsters/mimic';
+            box.dispatchEvent(new window.Event('change', { bubbles: true }));
+        }
+        const allSpy = vi.spyOn(upgradeAdvisor, 'runLabyrinthAllFightsAnalysis');
+
+        type('combat', 'Sinister Cape', '7');
+        ui.panel.querySelector('#mwi-labsim-swap-add-combat').click();
+        await ui._onCheckSwapsCombat();
+
+        expect(allSpy.mock.calls[0][0].extraCandidates[0][field]).toEqual([{ hrid: OLD, enhancementLevel: 5 }]);
+        allSpy.mockRestore();
+        game.loadoutByMonster = {};
+        game.loadoutNames = {};
+        game.loadoutEquipment = {};
+        game.monsters = [];
+        game.skipLevels = {};
+    });
+
     describe('queued swaps ride along in every Upgrade run', () => {
         const tickOnly = (...keys) => {
             for (const b of ui.panel.querySelectorAll('[data-lab-upgrade-dimension]')) {

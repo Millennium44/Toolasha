@@ -5822,7 +5822,7 @@ class LabSimUI {
                 const everyFight = this._collectLabyrinthFights(useSkipLevels);
                 fights = everyFight.filter((fight) => chosen.has(fight.monsterHrid));
                 // What the character holds is every saved loadout, not only the chosen fights'
-                ownershipDtos = this._collectOwnedLoadouts(everyFight).map((entry) => entry.dto);
+                ownershipDtos = this._ownershipDTOs(this._collectOwnedLoadouts(everyFight), everyFight, fights);
                 claimLoadouts = this._collectOwnedLoadouts(everyFight);
             }
             if (!fights.length) {
@@ -6282,7 +6282,7 @@ class LabSimUI {
                               fights,
                               gameData,
                               true,
-                              claimLoadouts.map((entry) => entry.dto)
+                              this._ownershipDTOs(claimLoadouts, allFights, fights)
                           )
                         : null;
                     const rawResult = await runLabyrinthAllFightsAnalysis(
@@ -7704,6 +7704,26 @@ class LabSimUI {
             owned.push({ dto, loadoutName: snapshots[id]?.name || `Loadout #${loadoutId}`, loadoutId });
         }
         return owned;
+    }
+
+    /**
+     * The loadouts a queued swap reads "already owned" and "still worn elsewhere" from, for a run over some of the
+     * fights. A fight left out that wears the same saved loadout as a chosen one is that loadout again, not another
+     * place the old piece is worn.
+     *
+     * @private
+     * @param {Array<Object>} owned - From {@link _collectOwnedLoadouts} over every fight
+     * @param {Array<Object>} everyFight - Every fight
+     * @param {Array<Object>} fights - The chosen ones, out of `everyFight`
+     * @returns {Array<Object>} Player DTOs
+     */
+    _ownershipDTOs(owned, everyFight, fights) {
+        const chosen = new Set(fights);
+        const chosenLoadouts = new Set(fights.map((fight) => fight.loadoutId));
+        const repeated = new Set(
+            everyFight.filter((fight) => !chosen.has(fight) && chosenLoadouts.has(fight.loadoutId))
+        );
+        return owned.filter((entry) => !repeated.has(entry)).map((entry) => entry.dto);
     }
 
     /**
