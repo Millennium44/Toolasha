@@ -36,6 +36,8 @@ const game = vi.hoisted(() => ({
     // The Iron Cow valuation in force ('market' for a market character); 'vendor' prices every input at its
     // vendor price, as getItemPrice does for an Iron Cow character
     icMode: 'market',
+    // The side the profit pricing mode buys on
+    buyMode: 'ask',
 }));
 
 vi.mock('../core/data-manager.js', () => ({
@@ -77,6 +79,7 @@ vi.mock('./ironcow-valuation.js', async (importOriginal) => ({
 }));
 vi.mock('./market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
+    getPricingMode: () => game.buyMode,
     getItemPrices: (hrid, level = 0) => game.prices[`${hrid}:${level}`] || null,
     getItemPrice: (hrid, { mode = 'ask', side = 'sell' } = {}) =>
         game.customSides[hrid]?.[side] ??
@@ -113,6 +116,7 @@ beforeEach(() => {
     game.resolvedDrinks = undefined;
     game.noInit = false;
     game.icMode = 'market';
+    game.buyMode = 'ask';
     // Monotonic across tests, never reset: the memo maps are module state and
     // survive between tests, so rewinding the version would revive their entries
     game.buffVersion++;
@@ -600,6 +604,29 @@ describe('getProductionChainActions', () => {
         game.apiVersion++;
         expect(getProductionChainActions('/items/chain_x')).toEqual(['/actions/make_chain_x']);
         expect(getProductionChainTime('/items/chain_x')).toBe(10);
+    });
+
+    test('the chain takes the route the cost takes on the profit Buy side', () => {
+        chain();
+        // Crafting Y costs 500 at ask and 480 at bid; buying it costs 1,200 at ask and 300 at bid
+        game.prices['/items/chain_y:0'] = { ask: 1200, bid: 300 };
+        game.apiVersion++;
+
+        expect(getProductionCostDetailed('/items/chain_x', 'ask').cost).toBe(500); // Y crafted
+        expect(getProductionChainTime('/items/chain_x')).toBe(15);
+
+        // The mode is switched with no price update: the remembered ask answer must not be served
+        game.buyMode = 'bid';
+        expect(getProductionCostDetailed('/items/chain_x', 'bid').cost).toBe(300); // Y bought
+        expect(getProductionChainTime('/items/chain_x')).toBe(10);
+        expect(getProductionChainActions('/items/chain_x')).toEqual(['/actions/make_chain_x']);
+
+        // The reverse: cheaper to buy at ask, cheaper to craft at bid
+        game.prices['/items/chain_y:0'] = { ask: 495, bid: 490 };
+        game.apiVersion++;
+        expect(getProductionCostDetailed('/items/chain_x', 'bid').cost).toBe(480); // Y crafted
+        expect(getProductionChainTime('/items/chain_x')).toBe(15);
+        expect(getProductionChainActions('/items/chain_x')).toEqual(['/actions/make_chain_x', '/actions/make_chain_y']);
     });
 
     test('an item nothing produces has no chain', () => {

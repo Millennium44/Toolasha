@@ -35,6 +35,7 @@ vi.mock('../api/marketplace.js', () => ({ default: { on: () => {}, priceVersion:
 vi.mock('../features/settings/custom-price-overrides.js', () => ({ getCustomPriceVersion: () => 0 }));
 vi.mock('./market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
+    getPricingMode: () => 'ask',
     getItemPrices: () => null,
     getItemPrice: (hrid) => (hrid === '/items/iron_ore' ? 100 : hrid === '/items/iron_bar' ? 285 : 0),
 }));

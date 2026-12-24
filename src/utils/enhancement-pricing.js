@@ -29,7 +29,7 @@
 
 import dataManager from '../core/data-manager.js';
 import marketAPI from '../api/marketplace.js';
-import { getItemPrice, getItemPrices } from './market-data.js';
+import { getItemPrice, getItemPrices, getPricingMode } from './market-data.js';
 import { getArtisanBonus } from './artisan-bonus.js';
 import { ARTISAN_MATERIAL_MODE, artisanInputTotal } from './artisan-material-mode.js';
 import { findProducingAction } from './production-index.js';
@@ -434,18 +434,20 @@ function _computeProductionCost(itemHrid, mode = 'ask', context = 'profit', roun
 
 /**
  * Get total crafting chain time for an item's upgrade path (recursive).
- * Sums base action times through the upgrade item chain, stopping when market is cheaper.
+ * Sums base action times through the upgrade item chain, stopping when market is cheaper. Both prices are read on the
+ * profit Buy side, the side the profit calculator costs the same chain on, so the time and the cost take one route.
  * @param {string} itemHrid - Item HRID to get production chain time for
  * @param {string|null} [artisanMode=null] - ARTISAN_MATERIAL_MODE.WORST_CASE picks each craft-versus-buy step
  *   from per-craft rounded costs, the route getProductionCostDetailed takes with the same mode
  * @returns {number} Total chain time in seconds (base times, no speed bonuses applied)
  */
 export function getProductionChainTime(itemHrid, artisanMode = null) {
-    const modeKey = artisanMode === ARTISAN_MATERIAL_MODE.WORST_CASE ? 'whole' : 'avg';
+    const rounding = artisanMode === ARTISAN_MATERIAL_MODE.WORST_CASE ? 'whole' : 'avg';
+    const cacheKey = `${itemHrid}|${rounding}|${getPricingMode('profit', 'buy')}`;
     const feedVersion = _feedVersion();
     const buffVersion = _buffVersion();
     const customVersion = _customVersion();
-    const cached = _chainTimeCache.get(`${itemHrid}|${modeKey}`);
+    const cached = _chainTimeCache.get(cacheKey);
     if (
         cached &&
         cached.version === feedVersion &&
@@ -455,7 +457,7 @@ export function getProductionChainTime(itemHrid, artisanMode = null) {
         return cached.value;
     }
     const result = _computeProductionChainTime(itemHrid, artisanMode);
-    _chainTimeCache.set(`${itemHrid}|${modeKey}`, { version: feedVersion, buffVersion, customVersion, value: result });
+    _chainTimeCache.set(cacheKey, { version: feedVersion, buffVersion, customVersion, value: result });
     return result;
 }
 
@@ -482,12 +484,24 @@ export function getProductionChainActions(itemHrid, artisanMode = null) {
         if (!action || !action.baseTimeCost) break;
         actions.push(found.actionHrid);
         if (!action.upgradeItemHrid) break;
-        const marketPrice = getItemPrice(action.upgradeItemHrid, { mode: 'ask', side: 'buy' }) || 0;
-        const craftPrice = getProductionCostDetailed(action.upgradeItemHrid, 'ask', 'profit', artisanMode).cost;
-        if (!(craftPrice > 0 && (marketPrice === 0 || craftPrice < marketPrice))) break;
+        if (!isUpgradeItemCrafted(action.upgradeItemHrid, artisanMode)) break;
         current = action.upgradeItemHrid;
     }
     return actions;
+}
+
+/**
+ * Whether an upgrade item is crafted rather than bought: the choice getProductionCostDetailed makes for the same
+ * item on the profit Buy side.
+ * @param {string} upgradeItemHrid - The upgrade item
+ * @param {string|null} artisanMode - As for {@link getProductionChainTime}
+ * @returns {boolean}
+ */
+function isUpgradeItemCrafted(upgradeItemHrid, artisanMode) {
+    const mode = getPricingMode('profit', 'buy');
+    const marketPrice = getItemPrice(upgradeItemHrid, { mode, side: 'buy' }) || 0;
+    const craftPrice = getProductionCostDetailed(upgradeItemHrid, mode, 'profit', artisanMode).cost;
+    return craftPrice > 0 && (marketPrice === 0 || craftPrice < marketPrice);
 }
 
 function _computeProductionChainTime(itemHrid, artisanMode = null) {
@@ -504,9 +518,7 @@ function _computeProductionChainTime(itemHrid, artisanMode = null) {
     let totalTime = action.baseTimeCost / 1e9;
 
     if (action.upgradeItemHrid) {
-        const marketPrice = getItemPrice(action.upgradeItemHrid, { mode: 'ask', side: 'buy' }) || 0;
-        const craftPrice = getProductionCostDetailed(action.upgradeItemHrid, 'ask', 'profit', artisanMode).cost;
-        if (craftPrice > 0 && (marketPrice === 0 || craftPrice < marketPrice)) {
+        if (isUpgradeItemCrafted(action.upgradeItemHrid, artisanMode)) {
             totalTime += getProductionChainTime(action.upgradeItemHrid, artisanMode);
         }
     }
