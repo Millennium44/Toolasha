@@ -684,6 +684,12 @@ class CombatStatsDataCollector {
                 });
             }
             this._unreadRecords = new Set(batchBases.filter((base, index) => !batch.has(scopedKeys[index])));
+            // The three describe one run. Without the player's own record nothing says which run the others belong
+            // to, and a party's counts and the snapshots they are counted from are only right together
+            if (this._unreadRecords.has(CONSUMABLE_TRACKER_KEY)) this._unreadRecords = new Set(batchBases);
+            else if (this._unreadRecords.size > 0) {
+                this._unreadRecords = new Set([PARTY_TRACKERS_KEY, PARTY_SNAPSHOTS_KEY]);
+            }
             if (this._unreadRecords.size > 0) {
                 console.warn(
                     '[Combat Stats] Could not be read, so not saved until a new run or reload:',

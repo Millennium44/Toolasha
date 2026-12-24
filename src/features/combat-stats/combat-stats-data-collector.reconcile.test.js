@@ -266,6 +266,36 @@ describe('the first battle after load', () => {
         }
     });
 
+    test.each([
+        ['consumableTracker_char-self', ['consumableTracker', 'partyConsumableTrackers', 'partyConsumableSnapshots']],
+        ['partyConsumableTrackers_char-self', ['partyConsumableTrackers', 'partyConsumableSnapshots']],
+        ['partyConsumableSnapshots_char-self', ['partyConsumableTrackers', 'partyConsumableSnapshots']],
+    ])('with %s unread, the records that go with it are not saved either', async (damagedKey, unsaved) => {
+        await warmUp((battleId) => battle({ battleId, self: [slot(GUMMY, 1000)] }));
+        await collector.onConsumableUsed(used(GUMMY, 999));
+        for (const base of ['partyConsumableTrackers', 'partyConsumableSnapshots']) {
+            world.stored.set(`${base}_char-self`, { Mate: {} });
+        }
+        const before = structuredClone(world.stored);
+
+        collector.onCharacterSwitching();
+        world.damaged = new Set([damagedKey]);
+        try {
+            await collector.loadConsumableTracking();
+            collector.partyConsumableSnapshots = { Mate: { [GUMMY]: 4 } };
+            await collector.onConsumableUsed(used(GUMMY, 998));
+            await collector.saveConsumableTracking();
+            for (const base of ['consumableTracker', 'partyConsumableTrackers', 'partyConsumableSnapshots']) {
+                const key = `${base}_char-self`;
+                if (unsaved.includes(base)) expect(world.stored.get(key), key).toEqual(before.get(key));
+                else expect(world.stored.get(key), key).not.toEqual(before.get(key));
+            }
+        } finally {
+            world.damaged = null;
+            collector.onCharacterSwitching();
+        }
+    });
+
     test('a party entry that is not a tracker is passed over, and saving goes on', async () => {
         await warmUp((battleId) => battle({ battleId, self: [slot(GUMMY, 1000)] }));
         await collector.onConsumableUsed(used(GUMMY, 999));
