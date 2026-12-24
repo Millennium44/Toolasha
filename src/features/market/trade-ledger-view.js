@@ -346,7 +346,8 @@ class TradeLedgerView {
             if (generation !== this._fillTimesGeneration) return;
             const fills = tradeLedgerStore.getRecords();
             const sources = {
-                book: (itemHrid, level, isSell) => estimatedListingAge.cachedTopOfBook(itemHrid, level, isSell),
+                book: (itemHrid, level, isSell, ownId) =>
+                    estimatedListingAge.cachedTopOfBook(itemHrid, level, isSell, ownId),
                 sample: (itemHrid, level, isSell) => {
                     // The mooket store spells "no price" as -1, not null
                     const entry = marketPriceStore.get(itemHrid, level);

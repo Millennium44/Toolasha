@@ -432,3 +432,19 @@ describe('analyzeFillTimes', () => {
         expect(result.filled).toBe(0);
     });
 });
+
+describe('the listing being measured, still in the cached book', () => {
+    it('asks the book to leave it out', () => {
+        // Posted at 90 under a best ask of 100. The book cached while it was up has it on top
+        const rows = [
+            { listingId: 7, price: 90 },
+            { listingId: 8, price: 100 },
+        ];
+        const book = (hrid, level, isSell, excludeId) => rows.find((row) => row.listingId !== excludeId).price;
+
+        expect(referenceAsk({ id: 7, itemHrid: '/items/coal', isSell: true }, { book })).toEqual({
+            price: 100,
+            source: 'book',
+        });
+    });
+});

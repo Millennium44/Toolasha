@@ -1313,9 +1313,10 @@ class EstimatedListingAge {
      * @param {string} itemHrid - Item to look up
      * @param {number} [enhancementLevel=0] - Which level's book
      * @param {boolean} [isSell=true] - True for the top ask, false for the top bid
+     * @param {number} [excludeListingId] - A listing to skip, for a caller measuring that listing
      * @returns {number|null} Best price on that side, or null when the cache has no book
      */
-    cachedTopOfBook(itemHrid, enhancementLevel = 0, isSell = true) {
+    cachedTopOfBook(itemHrid, enhancementLevel = 0, isSell = true, excludeListingId) {
         const entry = this.orderBooksCache?.[itemHrid];
         if (!entry) return null;
         const orderBooks = (entry.data || entry)?.orderBooks;
@@ -1323,7 +1324,9 @@ class EstimatedListingAge {
 
         const book = Array.isArray(orderBooks) ? orderBooks[enhancementLevel] : orderBooks[String(enhancementLevel)];
         const rows = isSell ? book?.asks : book?.bids;
-        const price = rows?.[0]?.price;
+        const top =
+            excludeListingId === undefined ? rows?.[0] : rows?.find((row) => row?.listingId !== excludeListingId);
+        const price = top?.price;
         return typeof price === 'number' && price > 0 ? price : null;
     }
 

@@ -2369,3 +2369,30 @@ describe('checkForExpiredListings — which listing an Expired row is', () => {
         }
     });
 });
+
+describe('the top of a cached book, leaving one listing out', () => {
+    test('skips the listing named and answers the next price on that side', () => {
+        const previous = estimatedListingAge.orderBooksCache;
+        estimatedListingAge.orderBooksCache = {
+            '/items/coal': {
+                orderBooks: [
+                    {
+                        asks: [
+                            { listingId: 7, quantity: 1, price: 90 },
+                            { listingId: 8, quantity: 1, price: 100 },
+                        ],
+                        bids: [{ listingId: 9, quantity: 1, price: 80 }],
+                    },
+                ],
+            },
+        };
+        try {
+            expect(estimatedListingAge.cachedTopOfBook('/items/coal', 0, true, 7)).toBe(100);
+            expect(estimatedListingAge.cachedTopOfBook('/items/coal', 0, true)).toBe(90);
+            // Nobody else on that side is no reference
+            expect(estimatedListingAge.cachedTopOfBook('/items/coal', 0, false, 9)).toBeNull();
+        } finally {
+            estimatedListingAge.orderBooksCache = previous;
+        }
+    });
+});

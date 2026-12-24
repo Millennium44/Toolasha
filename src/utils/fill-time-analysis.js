@@ -134,16 +134,18 @@ export function fullFillTimestamp(listing, fills) {
  * real book for that exact enhancement level; the mooket store's entry may
  * have come from the periodic marketplace snapshot, which carries no depth.
  * Both are current, not historical — see the module doc.
- * @param {Object} listing - Listing-log entry `{itemHrid, enhancementLevel, isSell}`
+ * @param {Object} listing - Listing-log entry `{id, itemHrid, enhancementLevel, isSell}`
  * @param {Object} sources - Reference lookups, each `(itemHrid, enhancementLevel, isSell) => number|null`
- * @param {Function} [sources.book] - Top-of-book from the order-book cache
+ * @param {Function} [sources.book] - Top-of-book from the order-book cache; also handed the listing's id to skip
  * @param {Function} [sources.sample] - Fallback top-of-book from the nearest sample
  * @returns {{price: number, source: string}|null} Reference, or null when neither source knows the item
  */
 export function referenceAsk(listing, sources = {}) {
     const level = listing?.enhancementLevel || 0;
     const isSell = listing?.isSell !== false;
-    const fromBook = sources.book ? sources.book(listing?.itemHrid, level, isSell) : null;
+    // A book cached while this listing was up holds it, often at the top; measured against itself
+    // every listing reads as having undercut nothing
+    const fromBook = sources.book ? sources.book(listing?.itemHrid, level, isSell, listing?.id) : null;
     if (typeof fromBook === 'number' && fromBook > 0) {
         return { price: fromBook, source: 'book' };
     }
