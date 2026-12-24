@@ -2157,6 +2157,8 @@ function initialize() {
     }
 
     // Restore the log saved from an earlier session so the panel opens with it.
+    // Unread until it is: a monster clicked in the meantime waits for it instead of saving a log of one
+    panel._logUnread = true;
     panel._loadPersisted();
 
     // Offered only once something has been recorded: the panel has nothing

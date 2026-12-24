@@ -216,8 +216,9 @@ The Trade Ledger, Overbid table, Goal Planner and Market History now say they ar
 
 ### Saved data survives a failed read
 
-- When the browser fails to read a saved record, it is no longer overwritten: listing ages, trade history, price panel settings, listing order, saved profiles, game modes, net worth item changes, food and drink counts, Goal Planner loadout, reroll caps, and chest and dungeon panel settings.
+- When the browser fails to read a saved record, it is no longer overwritten: listing ages, trade history, price panel settings, listing order, saved profiles, game modes, net worth item changes, food and drink counts, Goal Planner loadout, reroll caps, monster stat checks, and chest and dungeon panel settings.
 - All Off and presets stop, and say why, when the undo copy cannot be read or saved.
+- A setting that changes your net worth is not counted as growth after a failed read.
 
 ### Sync tells you when something is wrong
 

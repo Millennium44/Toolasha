@@ -249,6 +249,18 @@ describe('restoring the persisted history', () => {
         expect(stored.value.entries).toEqual([old, snap({})]);
     });
 
+    test('a monster clicked before the first read is done does not replace the stored log', async () => {
+        const old = snap({ '/buff_uniques/precision': { typeHrid: '/buff_types/accuracy', ratioBoost: 0.5 } });
+        stored.value = { mode: 'all', entries: [old] };
+        monsterStatCheck.disable();
+        monsterStatCheck.initialize();
+
+        panel.last = snap({});
+        panel._record();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(stored.value.entries).toEqual([old, snap({})]);
+    });
+
     test('distinct buff states of one monster/level all survive a reload', async () => {
         const bare = snap({});
         const buffed = snap({ '/buff_uniques/fierce_aura': { typeHrid: '/buff_types/damage', ratioBoost: 0.2 } });
