@@ -1204,6 +1204,11 @@ class GuildTrialDamage {
          * kept so the two can be compared. Null until the stats message lands.
          */
         this.reported = null;
+        /**
+         * The game's totals for ids nothing could name, `{trial, entries}`, for the screen only: never
+         * stored, synced or paired. See {@link _unnamedOnScreen}.
+         */
+        this.screenUnnamed = null;
         /** A stats message that arrived while the saved live tally was being read: `{data, characterId}` */
         this.heldStats = null;
         /**
@@ -1804,6 +1809,7 @@ class GuildTrialDamage {
             }
 
             const grouped = {};
+            const unnamed = {};
             for (const entry of list) {
                 const trial = trialFromHrid(entry?.trialHrid);
                 if (!trial || trial.kind !== 'combat') continue;
@@ -1817,7 +1823,15 @@ class GuildTrialDamage {
                     name = this._knownName(characterId);
                     if (name) this.characterNames[characterId] = name;
                 }
-                if (!name) continue;
+                if (!name) {
+                    (unnamed[trial.key] || (unnamed[trial.key] = [])).push({
+                        id: characterId,
+                        damage: Number(entry?.damageDealt) || 0,
+                        healing: Number(entry?.healingDone) || 0,
+                        taken: Number(entry?.premitigatedDamageTaken) || 0,
+                    });
+                    continue;
+                }
                 const reported = grouped[trial.key] || (grouped[trial.key] = {});
                 const row = reported[name] || (reported[name] = { damage: 0, healing: 0, taken: 0 });
                 row.damage += Number(entry?.damageDealt) || 0;
@@ -1825,7 +1839,10 @@ class GuildTrialDamage {
                 row.taken += Number(entry?.premitigatedDamageTaken) || 0;
             }
             const encounters = Object.keys(grouped);
-            if (!encounters.length) return;
+            if (!encounters.length) {
+                this._holdUnnamed(null, grouped, unnamed);
+                return;
+            }
 
             // Which group is the trial this client watched. With no encounter
             // identified, a lone group is it — the message arrived, so a trial
@@ -1880,6 +1897,7 @@ class GuildTrialDamage {
                 this.reportedMeasured = pairedBefore ? this.reportedMeasured : this._measuredByName();
                 this._livePersist.note();
             }
+            this._holdUnnamed(own, grouped, unnamed);
 
             const at = Date.now();
             const entries = {};
@@ -1895,6 +1913,51 @@ class GuildTrialDamage {
         } catch (error) {
             console.error('[GuildTrialDamage] Reading the trial stats failed:', error);
         }
+    }
+
+    /**
+     * Keep, for the screen only, the unnamed rows of the open trial's totals.
+     *
+     * @param {string|null} own - The trial this message was paired with
+     * @param {Object} grouped - Trial → named rows
+     * @param {Object} unnamed - Trial → figures of the ids nothing could name
+     */
+    _holdUnnamed(own, grouped, unnamed) {
+        // A message naming nobody in the open trial still counts on screen, while nothing named is held
+        const nameless =
+            !own &&
+            !this.reported &&
+            this.encounter &&
+            unnamed[this.encounter] &&
+            !grouped[this.encounter] &&
+            this._reconcilable(Date.now());
+        const trial = own || (nameless ? this.encounter : null);
+        if (!trial) return;
+        this.screenUnnamed = unnamed[trial] ? { trial, entries: unnamed[trial] } : null;
+    }
+
+    /**
+     * The rows the screen adds to the game's totals: members unnamed when the message arrived, under
+     * their name if it is known by now, else together in the unnamed row. Read-only, nothing is written.
+     *
+     * @returns {Object|null} Name → `{damage, healing, taken}`
+     */
+    _unnamedOnScreen() {
+        const held = this.screenUnnamed;
+        if (!held || held.trial !== this.encounter) return null;
+        const rows = {};
+        const together = { damage: 0, healing: 0, taken: 0 };
+        let count = 0;
+        for (const { id, ...figures } of held.entries) {
+            const name = this.characterNames[id] || this._knownName(id);
+            const row = name ? (rows[name] ||= { damage: 0, healing: 0, taken: 0 }) : together;
+            if (!name) count += 1;
+            for (const key of Object.keys(figures)) row[key] += figures[key];
+        }
+        // With nobody named at all, the watched rows say more than one unnamed total
+        if (!this.reported && !Object.keys(rows).length) return null;
+        if (count) rows[unnamedRowName(count)] = together;
+        return rows;
     }
 
     /**
@@ -2660,6 +2723,7 @@ class GuildTrialDamage {
                 // weakening the over-attribution guard it exists to be.
                 this.reported = null;
                 this.reportedMeasured = null;
+                this.screenUnnamed = null;
                 this.bossSheets = {};
 
                 // The same carryover, one layer down: `_bankCurrentWave` (just
@@ -4296,6 +4360,8 @@ class GuildTrialDamage {
             // so it survives a refresh after the fight has ended.
             reported: this.reported ? { ...this.reported } : null,
             reportedMeasured: this.reportedMeasured ? { ...this.reportedMeasured } : null,
+            // Screen only: the scoreboard adds these to the game's rows. Nothing that stores reads it
+            reportedUnnamed: this._unnamedOnScreen(),
             storedStats: { ...this.storedStats },
             // Earlier fights this week whose game totals have not arrived, for the board to say so
             waitingFights: this._waitingSavedFights(),

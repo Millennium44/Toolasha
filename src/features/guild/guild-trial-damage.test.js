@@ -156,7 +156,7 @@ const { TRIAL_WIRE_DUMP: wireDump } = await import('./guild-trial-wire-dump.fixt
 const { END_GUILD_BATTLE, GUILD_BATTLE_TICKS, NEW_GUILD_BATTLE } = await import('./guild-trial-messages.fixture.js');
 
 /** The row every name-less slot folds into */
-const { UNNAMED_ROW_NAME } = await import('./guild-trial-units.js');
+const { UNNAMED_ROW_NAME, unnamedRowName } = await import('./guild-trial-units.js');
 
 /**
  * One player in a tick, with the counters attribution reads.
@@ -2438,6 +2438,85 @@ describe('the game’s own end-of-trial stats, saved for comparison', () => {
 
         const report = guildTrialDamage.breakdown();
         expect(report.reported.Cleric).toEqual({ damage: 250_000, healing: 5_000, taken: 1_000 });
+    });
+
+    describe('members nothing can name', () => {
+        afterEach(() => {
+            game.ownId = null;
+            game.guildMembers = {};
+            game.storedStats = null;
+            game.statsSaves = [];
+            guildTrialDamage.storedStats = {};
+        });
+        const line = (characterId, damageDealt) => ({
+            characterId,
+            trialHrid: '/guild_combat/badger',
+            damageDealt,
+            healingDone: 0,
+            premitigatedDamageTaken: 0,
+        });
+        // 900001 and 900002 are named by the battle's roster; 911103 and 911104 by nothing until later
+        const send = async (ids) => {
+            game.wsHandlers.guild_trial_stats_updated({ guildTrialStatList: ids.map((id) => line(id, id % 10)) });
+            await vi.advanceTimersByTimeAsync(1000);
+        };
+
+        /** Everything a message leaves behind that is stored, synced or read by the ledger */
+        const written = async (ids, { lateRoster = false } = {}) => {
+            vi.setSystemTime(at);
+            game.ownId = 111;
+            game.statsSaves = [];
+            game.storedStats = null;
+            guildTrialDamage.reset();
+            guildTrialDamage.storedStats = {};
+            game.guildMembers = {};
+            game.wsHandlers.new_guild_battle(NEW_GUILD_BATTLE);
+            guildTrialDamage.encounter = 'badger';
+            game.wsHandlers.end_guild_battle(END_GUILD_BATTLE);
+            await send(ids);
+            if (lateRoster) game.guildMembers = { 911103: 'Late', 911104: 'Later' };
+            const report = guildTrialDamage.breakdown();
+            await vi.advanceTimersByTimeAsync(1000);
+            const stored = JSON.stringify({
+                saves: game.statsSaves,
+                live: guildTrialDamage._serializeLive(),
+                names: guildTrialDamage.characterNames,
+                reported: report.reported,
+                measured: report.reportedMeasured,
+                storedStats: report.storedStats,
+            });
+            return { stored, report };
+        };
+
+        test('are written nowhere: the writes match a message without them', async () => {
+            const named = await written([900001, 900002]);
+            const mixed = await written([900001, 900002, 911103, 911104]);
+            const late = await written([900001, 900002, 911103, 911104], { lateRoster: true });
+            const nobody = await written([911103, 911104]);
+
+            expect(mixed.stored).toBe(named.stored);
+            expect(late.stored).toBe(named.stored);
+            expect(game.statsSaves).toHaveLength(0);
+            expect(nobody.report.reported).toBe(null);
+            // Only the screen rows differ
+            expect(mixed.report.reportedUnnamed).toEqual({
+                [unnamedRowName(2)]: { damage: 7, healing: 0, taken: 0 },
+            });
+            expect(late.report.reportedUnnamed).toEqual({
+                Late: { damage: 3, healing: 0, taken: 0 },
+                Later: { damage: 4, healing: 0, taken: 0 },
+            });
+            expect(nobody.report.reportedUnnamed).toBe(null);
+        });
+
+        test('a message naming nobody shows once the names arrive, and goes with the next fight', async () => {
+            const nobody = await written([911103, 911104], { lateRoster: true });
+            expect(Object.keys(nobody.report.reportedUnnamed)).toEqual(['Late', 'Later']);
+            expect(game.statsSaves).toHaveLength(0);
+
+            game.wsHandlers.new_guild_battle({ ...NEW_GUILD_BATTLE, battleId: 777 });
+            expect(guildTrialDamage.breakdown().reportedUnnamed).toBe(null);
+        });
     });
 
     test('a different trial’s stats do not land on this one', () => {

@@ -499,8 +499,18 @@ export function modalStatsForBreakdown(breakdown, modal = guildTrialStatsModal) 
     // modal opened and they survive a refresh, so they are preferred where
     // present. The scraped modal is the fallback for a build that has not seen
     // the message, or a trial watched before this feature existed.
-    const wire = breakdown.reported;
-    if (wire && typeof wire === 'object' && Object.keys(wire).length) {
+    const wire = { ...breakdown.reported };
+    for (const [name, stats] of Object.entries(breakdown.reportedUnnamed || {})) {
+        const held = wire[name];
+        wire[name] = held
+            ? {
+                  damage: (held.damage || 0) + stats.damage,
+                  healing: (held.healing || 0) + stats.healing,
+                  taken: (held.taken || 0) + stats.taken,
+              }
+            : stats;
+    }
+    if (Object.keys(wire).length) {
         return Object.entries(wire).map(([name, stats]) => ({
             name,
             damage: stats?.damage ?? null,

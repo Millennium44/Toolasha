@@ -189,6 +189,17 @@ describe('scoreboardRows', () => {
         expect(scoreboardRows(breakdown(), 'damage').rows.some((row) => row.name === 'Ada')).toBe(false);
     });
 
+    test('the unnamed members join the game rows on screen, and count in the total', () => {
+        const report = breakdown({
+            encounter: 'badger',
+            reported: { Tib: { damage: 500, healing: 0, taken: 0 } },
+            reportedUnnamed: { 'Unnamed — before names were known (2 players)': { damage: 700, healing: 0, taken: 0 } },
+        });
+        const { rows, total } = scoreboardRows(report, 'damage', modalStatsForBreakdown(report));
+        expect(rows.map((row) => row.name)).toEqual(['Unnamed — before names were known (2 players)', 'Tib']);
+        expect(total).toBe(1200);
+    });
+
     test('game-reported rows carry the measured delta, for the on-screen comparison', () => {
         // The game credited Tib 500k; the stream measured 600k — 20% over.
         const modalStats = [
