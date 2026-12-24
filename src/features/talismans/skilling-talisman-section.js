@@ -23,8 +23,16 @@ import {
     SKILLING_TALISMAN_TYPE,
     runSkillingLineRanking,
 } from '../../utils/talisman-line-sets.js';
-import { BELT_LOCATION, getBeltSlotCount, getTalismanPower, talismanBonusesOf } from '../../utils/talisman-bonuses.js';
+import {
+    BELT_LOCATION,
+    attachTalismanBonuses,
+    computeTalismanBonuses,
+    getBeltSlotCount,
+    getTalismanPower,
+    talismanBonusesOf,
+} from '../../utils/talisman-bonuses.js';
 import { beltCandidates, runSkillingBeltAdvisor } from './talisman-belt-advisor.js';
+import { triedBeltKey } from './try-belt.js';
 import {
     SELECT_STYLE,
     TalismanRankingSectionBase,
@@ -34,6 +42,10 @@ import {
     talismanRankingAvailableFor,
 } from './talisman-ranking-view.js';
 
+/** What the Belt advisor says with no belt worn: it compares belts against the one worn, so a tried one is not used */
+const NO_BELT_TO_COMPARE =
+    'Check belts compares belts against the one worn. Use Try a belt above to see what one would add.';
+
 const ACTION_TIP =
     'The action the lines are ranked for: the actions chosen in the Optimizer, with the gear the header names.';
 
@@ -41,6 +53,7 @@ const SECTION_HELP =
     'Ranks every skilling talisman line by what it adds to the chosen action, with the loadout ' +
     'picked in the Optimizer (its belt and talismans, its Equipment rows as shown; none picked: the loadout this ' +
     'skill equips, or while an action of this skill runs, the loadout it was started with), from the profit and experience math (exact, no sim), and builds the set your belt can hold. ' +
+    'With no belt on that gear, pick one to try: the figures are then over wearing no belt. ' +
     'Practical sets (the default) cap the grades; Budget sets fit an expected orb cost per talisman.';
 
 /**
@@ -121,6 +134,7 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
     _afterMount() {
         this._on(this._q('action'), 'change', (e) => {
             this._actionHrid = e.target.value || null;
+            this._syncTryBelt();
             this._refreshStale();
         });
         // Worn gear moves mid-run without the gear key moving (the key names the run's loadout), so a ranking
@@ -130,6 +144,10 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
         // come with an item update
         this._itemsHandler = () => {
             if (this._result?.gearFingerprint || this._belt?.inputs || this._core?.inputs) this._refreshStale();
+            // A belt put on or taken off (or bought) moves the picker, and the lines that say what a run will do
+            const before = this._tryHtml;
+            if (this._open) this._syncTryBelt();
+            if (this._tryHtml !== before) this._updateEstimate();
         };
         dataManager.on?.('items_updated', this._itemsHandler);
         dataManager.on?.('talismans_updated', this._itemsHandler);
@@ -150,12 +168,66 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
     }
 
     /**
-     * The context a run values, with the source it names, taken in one call (ranking and belt advisor alike).
+     * The context a run values, with the source it names, taken in one call. Gear with no belt gets the tried one.
      * @param {string} type - The action's type hrid
-     * @returns {{context: {equipment: Map, drinks: Array}, source: Object, talismans: Array<Object>|null}} The
-     *   talismans are the gear's own records (null when the host does not say), taken in the same call
+     * @returns {{context: {equipment: Map, drinks: Array}, source: Object, talismans: Array<Object>|null,
+     *   tried: Object|null, tryState: Object|null}} The talismans are the gear's own records (null when the host does not
+     *   say), taken in the same call
      */
     _gearContextFor(type) {
+        const real = this._wornGearContextFor(type);
+        const state = this._tryBeltNow(this._subjectOf(real));
+        const tried = state?.tried || null;
+        if (!tried) return { ...real, tryState: state, tried: null };
+        // The tried belt goes on a copy of the gear, with the bonuses the gear's own slotted talismans give on it
+        const items = this._tryBeltItems();
+        const gameData = dataManager.getInitClientData?.() || {};
+        const belt = { itemLocationHrid: BELT_LOCATION, itemHrid: tried.hrid, enhancementLevel: tried.level };
+        const equipment = new Map(real.context.equipment);
+        equipment.set(BELT_LOCATION, belt);
+        attachTalismanBonuses(
+            equipment,
+            computeTalismanBonuses({
+                talismans: real.talismans || [],
+                belt,
+                itemDetailMap: items,
+                modifierDetailMap: gameData.talismanModifierDetailMap,
+                enhancementTable: gameData.enhancementLevelTotalBonusMultiplierTable,
+            })
+        );
+        return { ...real, context: { ...real.context, equipment }, tryState: state, tried };
+    }
+
+    /**
+     * Whose gear a tried belt goes on: this character's, for the loadout (or worn gear) the header names, so a pick is
+     * not carried to another loadout. A tool or a tea changed in the rows keeps it.
+     * @param {{context: Object, source: Object}} real - From {@link _wornGearContextFor}
+     * @returns {{identity: string, isSelf: boolean}|null|undefined} null when that gear has a belt
+     */
+    _subjectOf({ context, source }) {
+        const equipment = context?.equipment;
+        if (!equipment?.get) return undefined;
+        const belt = equipment.get(BELT_LOCATION);
+        if (belt?.itemHrid && getBeltSlotCount(belt, this._tryBeltItems()) > 0) return null;
+        return {
+            identity: JSON.stringify([
+                dataManager.getCurrentCharacterId(),
+                source.own ? `own:${source.label}` : source.key,
+            ]),
+            isSelf: true,
+        };
+    }
+
+    _tryBeltSubject() {
+        const actionHrid = this._q('action')?.value || this._actionHrid;
+        const type = dataManager.getInitClientData?.()?.actionDetailMap?.[actionHrid]?.type;
+        // Only for an action the section can rank: the picker has nothing to say on the others
+        if (!type || !RANKABLE_SKILLING_TYPES.includes(type)) return undefined;
+        return this._subjectOf(this._wornGearContextFor(type));
+    }
+
+    /** {@link _gearContextFor} without a tried belt: the gear as it is */
+    _wornGearContextFor(type) {
         const source = this._gearSource(type);
         const context = source.own
             ? { equipment: source.own.equipment, drinks: source.own.drinks }
@@ -200,6 +272,7 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
     }
 
     _updateEstimate() {
+        this._syncTryBelt();
         this._updateBeltEstimate();
         const estimate = this._q('estimate');
         if (!estimate || this._running) return;
@@ -209,10 +282,13 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
         } else if (!RANKABLE_SKILLING_TYPES.includes(type)) {
             estimate.textContent = 'Only gathering and production actions are ranked (not Alchemy or Enhancing).';
         } else {
+            const state = this._tryBeltNow();
             estimate.textContent =
-                this._readControls().setMode === 'budget'
-                    ? 'No sims: exact figures, then orb-cost solves.'
-                    : 'No sims: exact figures from the skilling math.';
+                state && !state.tried
+                    ? 'The lines are measured on a belt: pick one to try.'
+                    : this._readControls().setMode === 'budget'
+                      ? 'No sims: exact figures, then orb-cost solves.'
+                      : 'No sims: exact figures from the skilling math.';
         }
     }
 
@@ -237,11 +313,17 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
                         (({ context, talismans }) => gearFingerprint(context, talismans))(
                             this._gearContextFor(gearType)
                         )));
+        // Of the gear's changes, the tried belt is named as itself: another one picked, or a real one put on
+        const triedNow = otherGear && result.triedBelt && gearType ? this._gearContextFor(gearType).tried : null;
+        const otherTried =
+            otherGear && result.triedBelt && triedBeltKey(triedNow) !== triedBeltKey(result.triedBelt);
         const stale = otherAction || otherGear || otherBudget;
         note.style.display = stale ? 'block' : 'none';
         note.textContent = otherAction
             ? 'These figures are for another action. Rank again.'
-            : otherGear
+            : otherTried
+              ? `These figures are for ${result.gearLabel} with a tried ${result.triedBelt.label}, not the belt it has now. Rank again.`
+              : otherGear
               ? `These figures are for ${result.gearLabel}, not the gear the Optimizer shows now. Rank again.`
               : otherBudget
                 ? 'These figures are for another budget. Rank again.'
@@ -275,9 +357,9 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
         const type = gameData?.actionDetailMap?.[actionHrid]?.type;
         if (!type) return 'No action selected: pick one in the Optimizer first.';
         if (!RANKABLE_SKILLING_TYPES.includes(type)) return 'Only gathering and production actions are valued.';
-        const { context, source } = this._gearContextFor(type);
+        const { context, source } = this._wornGearContextFor(type);
         const belt = context?.equipment?.get?.(BELT_LOCATION);
-        if (!belt?.itemHrid) return `${source.label} has no Talisman Belt.`;
+        if (!belt?.itemHrid) return `${source.label} has no Talisman Belt. ${NO_BELT_TO_COMPARE}`;
         const count = beltCandidates(
             { hrid: belt.itemHrid, enhancementLevel: belt.enhancementLevel || 0 },
             gameData.itemDetailMap,
@@ -346,7 +428,7 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
             {
                 getGameData: () => dataManager.getInitClientData(),
                 resolveContext: (type) => {
-                    const picked = this._gearContextFor(type);
+                    const picked = this._wornGearContextFor(type);
                     source = picked.source;
                     return picked.context;
                 },
@@ -362,9 +444,7 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
             result.gearKey = source.key;
             result.gearLabel = source.label;
             if (result.status === 'refused' && result.reason === 'no_belt') {
-                result.message = source.own
-                    ? `${source.label} has no Talisman Belt. Pick a loadout that wears one, or put a belt on it.`
-                    : `${source.label} has no Talisman Belt. Put one on first.`;
+                result.message = `${source.label} has no Talisman Belt. ${NO_BELT_TO_COMPARE}`;
             } else if (result.status === 'refused' && result.reason === 'no_talismans') {
                 result.message = `No skilling talisman is slotted in ${source.label}, so a belt changes nothing here.`;
             } else if (result.actionName) {
@@ -386,6 +466,9 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
         // gear the figures used
         let source = null;
         let fingerprint = null;
+        let tried = null;
+        let tryState = null;
+        let talismans = null;
         const result = await runSkillingLineRanking(
             { actionHrid, grade, metricKey, setMode, capGrade, budget },
             {
@@ -394,6 +477,9 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
                     const picked = this._gearContextFor(type);
                     source = picked.source;
                     fingerprint = gearFingerprint(picked.context, picked.talismans);
+                    tryState = picked.tryState;
+                    talismans = picked.talismans;
+                    tried = this._pinTriedBelt(tryState);
                     return picked.context;
                 },
                 evaluate: evaluateSkillingAction,
@@ -408,17 +494,31 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
             result.gearLabel = source.label;
             result.gearDetail = source.own?.detail || '';
             result.gearNote = source.own?.note || '';
+            if (tried) {
+                const slotted = (talismans || []).filter(
+                    (t) => Number.isInteger(t?.slotIndex) && t.slotIndex >= 1 && t.slotIndex <= tried.slots
+                );
+                result.triedBelt = { ...tried, slotted: slotted.length };
+            }
             if (result.status === 'refused' && result.reason === 'no_belt') {
-                result.message = source.own
-                    ? `${source.label} has no Talisman Belt. Pick a loadout that wears one, or put a belt on it.`
-                    : `${source.label} has no Talisman Belt. Put one on first.`;
+                result.message = this._noBeltMessage(
+                    source.own
+                        ? `${source.label} has no Talisman Belt. Pick a loadout that wears one, or put a belt on it.`
+                        : `${source.label} has no Talisman Belt. Put one on first.`,
+                    tryState
+                );
             }
         }
         return result;
     }
 
     _rankingContext(result) {
-        return { kind: 'action', actionHrid: result.actionHrid || null, actionName: result.actionName || '' };
+        return {
+            kind: 'action',
+            actionHrid: result.actionHrid || null,
+            actionName: result.actionName || '',
+            ...(result.triedBelt ? { triedBelt: result.triedBelt.label } : {}),
+        };
     }
 
     _headerParts(result, metric) {

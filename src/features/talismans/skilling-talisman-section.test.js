@@ -316,12 +316,14 @@ describe('the section ranks on the gear the Optimizer shows', () => {
         }
     });
 
-    test('a picked loadout without a belt is refused by name, never ranked on the live belt', async () => {
+    test('a picked loadout without a belt is ranked on one to try, by name, never on the live belt', async () => {
         gear = { key: 'k2', label: 'Smithing loadout', equipment: new Map(), drinks: [] };
         hostWith();
         await run();
-        expect(text()).toContain('Smithing loadout has no Talisman Belt');
-        expect(section._result.status).toBe('refused');
+        expect(text()).toContain('Smithing loadout: Small Talisman Belt +0');
+        expect(text()).toContain('Tried with Small Talisman Belt +0');
+        expect(q('belt-estimate').textContent).toContain('Smithing loadout has no Talisman Belt');
+        expect(text()).not.toContain('Large Talisman Belt +10');
     });
 
     test('no loadout picked: the skill loadout, named in the header', async () => {

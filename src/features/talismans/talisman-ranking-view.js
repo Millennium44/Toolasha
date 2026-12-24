@@ -22,6 +22,7 @@ import { escapeHtml } from '../../utils/html-escape.js';
 import { beltLabel } from '../../utils/talisman-belt-aliases.js';
 import { talismanBadgeHTML } from '../../utils/talisman-appearance.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
+import { hasCoarsePointer } from '../../utils/mobile.js';
 import { GATHERING_TYPES } from '../../utils/profit-constants.js';
 import {
     INVIGORATION_ACTION_TYPES,
@@ -59,6 +60,16 @@ import {
     sortBeltRows,
 } from './talisman-belt-advisor.js';
 import { CORE_BASIS, adviseCores, coreQuoteKey } from './talisman-core-advisor.js';
+import {
+    beltChoices,
+    defaultTriedBelt,
+    describeTriedBelt,
+    noUsableBeltText,
+    pickerNote,
+    readBeltFacts,
+    triedBeltLevels,
+    triedCostText,
+} from './try-belt.js';
 
 export const ACCENT = '#4a9eff';
 export const CHIP_BUTTON_STYLE =
@@ -131,6 +142,12 @@ const TIP_CORE_BEST = 'The best single outcome: the line and grade, its gain and
 const TIP_CORE_COST =
     'The cores the game asks for that line, at the market Buy price under your profit pricing mode (or your own price). "No price" means a core has no listing: it is never counted as free.';
 const TIP_CORE_RATIO = `Expected gain per ${COST_UNIT / 1e6}m coins of cores. Only for a priced row with a real, positive gain.`;
+const TIP_TRY_BELT =
+    'No Talisman Belt is worn here, so the lines are measured on this one instead and compared with wearing no belt. ' +
+    'It starts on a belt you already hold, else the cheapest your level allows at +0. Nothing on your character changes.';
+const TIP_TRY_LEVEL = 'The enhancement level of the belt to try. A higher level gives more Talisman Power.';
+const TIP_TRY_NOTE =
+    'What the belt costs: the market price at that level (Buy, as your profit pricing mode reads it), or nothing when you hold one. With no listing at that level the price is not known, never 0.';
 const TIP_HASH = 'Rank: the line with the biggest gain is 1.';
 const TIP_LINE = 'The talisman line. Hover the name for its value at the measured grade.';
 
@@ -526,6 +543,9 @@ export class TalismanRankingSectionBase {
         this._belt = null;
         /** The core advisor's last result (`{status, rows, inputs, ...}`), or null */
         this._core = null;
+        /** The belt picked to try, `{identity, hrid, level}` (this session only), or null while the default stands */
+        this._tried = null;
+        this._tryHtml = '';
         this._rankSeq = 0;
         this._sortBy = 'gain';
         this._listeners = [];
@@ -593,6 +613,7 @@ export class TalismanRankingSectionBase {
                     <button data-role="stop" style="${CHIP_BUTTON_STYLE} display:none; color:#f44336; border-color:rgba(244,67,54,0.4);" title="${escapeHtml(TIP_STOP)}">Stop</button>
                     <span data-role="estimate" style="color:${GAME_COLORS.textDim}; font-size:11px;"></span>
                 </div>
+                <div data-role="try-belt" style="display:none; flex-wrap:wrap; align-items:center; gap:6px 8px; margin-top:6px;"></div>
                 <div data-role="belt-controls" style="display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; margin-top:6px;">
                     <span style="color:${ACCENT}; font-weight:700; font-size:12px;" title="${escapeHtml(TIP_BELT_HEAD)}">Belt advisor</span>
                     <label style="color:#888; font-size:11px;" title="${escapeHtml(TIP_BELT_COST)}">Cost</label>
@@ -642,6 +663,7 @@ export class TalismanRankingSectionBase {
             this._updateEstimate();
             this._refreshBeltStale();
         });
+        this._on(this._q('try-belt'), 'change', (e) => this._onTryBelt(e.target?.dataset?.role));
         this._on(this._q('belt-run'), 'click', () => this._onBelts());
         this._on(this._q('belt-cost'), 'change', () => this._renderBelts());
         this._on(this._q('core-run'), 'click', () => this._onCores());
@@ -696,8 +718,206 @@ export class TalismanRankingSectionBase {
         this._improve = null;
         this._belt = null;
         this._core = null;
+        this._tried = null;
+        this._tryHtml = '';
         this._budgetTouched = false;
         this._budgetDefaultText = '';
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Try a belt: with no belt worn, the lines are measured on a belt the character does not wear. A subclass says
+    // whose build is measured (`_tryBeltSubject`) and puts the belt on its own copy of it. With a belt worn none of
+    // this reads anything.
+    // -----------------------------------------------------------------------------------------------------------
+
+    /**
+     * Whose build a tried belt would go on.
+     * @returns {{identity: string, isSelf: boolean}|null|undefined} null: a belt is worn (a pick is dropped);
+     *   undefined: no build to measure yet
+     */
+    _tryBeltSubject() {
+        return undefined;
+    }
+
+    /** @returns {Object} The item map the belts are listed from */
+    _tryBeltItems() {
+        return dataManager.getInitClientData?.()?.itemDetailMap || {};
+    }
+
+    /**
+     * The belt tried now for a build with none: the player's pick, else the default. A pick made for another
+     * character, player or loadout is dropped.
+     * @param {{identity: string, isSelf: boolean}|null|undefined} [subject]
+     * @returns {{subject: Object, choices: Array<Object>, facts: Object, tried: Object|null, items: Object}|null} null
+     *   with a belt worn, or nothing to list
+     */
+    _tryBeltNow(subject = this._tryBeltSubject()) {
+        if (subject === null) this._tried = null;
+        if (!subject) return null;
+        const items = this._tryBeltItems();
+        const facts = readBeltFacts(subject.isSelf, items);
+        const choices = beltChoices(items, facts);
+        if (!choices.length) return null;
+        if (this._tried && this._tried.identity !== subject.identity) this._tried = null;
+        const belt = this._tried || defaultTriedBelt(choices, facts);
+        const tried = belt ? { ...describeTriedBelt(belt, items, facts), ironCow: facts.ironCow } : null;
+        return { subject, choices, facts, tried, items };
+    }
+
+    /**
+     * The belt a run is made with. It stays picked from here on, so a price that moves the default does not put the
+     * result out of date.
+     * @param {Object|null} state - From {@link _tryBeltNow}
+     * @returns {Object|null}
+     */
+    _pinTriedBelt(state) {
+        if (!state?.tried) return null;
+        this._tried = { identity: state.subject.identity, hrid: state.tried.hrid, level: state.tried.level };
+        return state.tried;
+    }
+
+    /** Draw the picker, or take it away when a belt is worn */
+    _syncTryBelt() {
+        const box = this._q('try-belt');
+        if (!box) return;
+        let state = null;
+        try {
+            state = this._tryBeltNow();
+        } catch (error) {
+            console.error('[TalismanRanking] Listing the belts to try failed:', error);
+        }
+        const html = state ? this._tryBeltHtml(state) : '';
+        if (html === this._tryHtml) return;
+        this._tryHtml = html;
+        box.innerHTML = html;
+        box.style.display = html ? 'flex' : 'none';
+        if (!state) return;
+        // Set by value as well: a `selected` attribute in markup is not honored the same way by every DOM
+        this._q('try-belt-pick').value = state.tried?.hrid || '';
+        this._q('try-belt-level').value = String(state.tried?.level || 0);
+    }
+
+    _tryBeltHtml({ choices, facts, tried }) {
+        const touch = hasCoarsePointer() ? ' min-height:40px;' : '';
+        const option = (value, text, selected) =>
+            `<option value="${escapeHtml(String(value))}"${selected ? ' selected' : ''}>${escapeHtml(text)}</option>`;
+        const belts = choices.map((c) => {
+            const marks = [
+                `${c.slots} slot${c.slots === 1 ? '' : 's'}`,
+                c.held.length ? (c.held.some((h) => h.where === 'bag') ? 'in your bag' : 'worn now') : '',
+                c.usable === false ? 'level too low' : '',
+            ].filter(Boolean);
+            return option(c.hrid, `${c.name} (${marks.join(', ')})`, c.hrid === tried?.hrid);
+        });
+        const note = tried ? pickerNote(tried, choices, facts, tried) : noUsableBeltText(choices);
+        const plain = tried && !tried.needs && tried.cost.kind !== 'unpriced';
+        return (
+            `<label style="color:${ACCENT}; font-weight:700; font-size:12px;" title="${escapeHtml(TIP_TRY_BELT)}">Try a belt</label>` +
+            `<select data-role="try-belt-pick" class="toolasha-select" aria-label="Belt to try" style="${SELECT_STYLE} max-width:100%;${touch}" title="${escapeHtml(TIP_TRY_BELT)}">` +
+            `${tried ? '' : option('', 'Pick a belt', true)}${belts.join('')}</select>` +
+            `<select data-role="try-belt-level" class="toolasha-select" aria-label="Enhancement level of the belt to try" style="${SELECT_STYLE}${touch}" title="${escapeHtml(TIP_TRY_LEVEL)}"${tried ? '' : ' disabled'}>` +
+            `${triedBeltLevels()
+                .map((level) => option(level, `+${level}`, level === (tried?.level || 0)))
+                .join('')}</select>` +
+            `<span data-role="try-belt-note" style="color:${plain ? GAME_COLORS.textDim : '#ff9800'}; font-size:11px;" title="${escapeHtml(TIP_TRY_NOTE)}">${escapeHtml(note)}</span>`
+        );
+    }
+
+    /**
+     * The player picked a belt or a level.
+     * @param {string|undefined} role - Which select changed
+     */
+    _onTryBelt(role) {
+        const state = this._tryBeltNow();
+        const hrid = this._q('try-belt-pick')?.value;
+        const choice = state?.choices.find((c) => c.hrid === hrid);
+        if (choice) {
+            let level = parseInt(this._q('try-belt-level')?.value) || 0;
+            if (role === 'try-belt-pick' && !choice.held.some((h) => h.level === level)) {
+                // One held is taken at the level it is held at; leaving a held one goes back to +0, not to its level
+                const wasHeld = state.tried && ['bag', 'worn'].includes(state.tried.cost.kind);
+                if (choice.held.length) level = choice.held[0].level;
+                else if (wasHeld) level = 0;
+            }
+            this._tried = { identity: state.subject.identity, hrid, level };
+        }
+        this._updateEstimate();
+        this._updateBeltEstimate();
+        this._refreshStale?.();
+    }
+
+    /**
+     * Why a run with no belt was refused, in full: what the levels say when no belt was picked for the player.
+     * @param {string} message - The run's own words
+     * @param {Object|null} state - From {@link _tryBeltNow}
+     * @returns {string}
+     */
+    _noBeltMessage(message, state) {
+        return state && !state.tried ? `${message} ${noUsableBeltText(state.choices)}` : message;
+    }
+
+    /** The line that says a result is with a belt the build does not wear, and what the belt costs */
+    _triedHeaderHtml(result) {
+        const tried = result.triedBelt;
+        const held = ['bag', 'worn'].includes(tried.cost.kind);
+        const what = held
+            ? 'a belt this build does not wear'
+            : result.isSelf === false
+              ? 'a belt this player does not wear'
+              : 'a belt you do not own';
+        const text =
+            `Tried with ${tried.label}, ${what}: ${triedCostText(tried)}${tried.needs ? `; it ${tried.needs}` : ''}. ` +
+            'Every gain is over wearing no belt. Nothing on the character changed. The belt was priced when the ranking ran.';
+        return `<div data-role="tried-belt" style="color:#ff9800; font-size:11px; margin-bottom:4px;">${escapeHtml(text)}</div>`;
+    }
+
+    /**
+     * The gain of the belt and its set together, and what both cost. A part with no price is said, never counted as 0.
+     * @param {Object} result
+     * @param {Object} metric
+     * @returns {string} Plain text
+     */
+    _triedTotalText(result, metric) {
+        const alone = 'A belt with no talisman in it does nothing by itself.';
+        const { set, combined, triedBelt: tried } = result;
+        if (!set) return alone;
+        const value = combined ? combined.value : set.predicted;
+        let pct = combined?.valuePct;
+        if (this.exact && combined) {
+            const bare = metric.rate?.(result.bare || {});
+            pct = bare > 0 ? (combined.value / bare) * 100 : NaN;
+        }
+        const gain =
+            `${this._formatValue(value, metric)}${Number.isFinite(pct) && !metric.balanced ? ` (${signedPct(pct)})` : ''} ${metric.label}` +
+            (combined ? (combined.significant === false ? ', within noise' : '') : ', predicted');
+        const costs = set.talismans.map((t) => t.cost);
+        const costed = costs.every((c) => Number.isFinite(c?.orbs));
+        const orbs = costed ? costs.reduce((sum, c) => sum + c.orbs, 0) : null;
+        const most = costed && costs.some((c) => c.upperBound) ? '≤' : '';
+        // Coins only on a market scale: an item value is not what orbs cost. An Iron Cow buys neither belt nor orbs
+        const coinsPerOrb =
+            !tried.ironCow && this._orbs?.scale?.scale === 'market' ? this._orbs.reference?.weight || null : null;
+        const orbText = !costed
+            ? 'orb cost not worked out'
+            : coinsPerOrb
+              ? `orbs ~${most}${formatKMB(orbs * coinsPerOrb)}`
+              : `~${most}${orbsText(orbs)} orbs, not priced in coins`;
+        const { kind, price } = tried.cost;
+        const beltText = kind === 'priced' ? `belt ${formatKMB(price)}` : 'belt already yours';
+        let cost;
+        if (price === null) {
+            cost =
+                kind === 'ironcow'
+                    ? `with no market cost, as an Iron Cow cannot buy the belt (${orbText}; cores not counted)`
+                    : `total cost not known, as the belt price is not known (${orbText}; cores not counted)`;
+        } else if (costed && coinsPerOrb) {
+            cost = `for ~${most}${formatKMB(price + orbs * coinsPerOrb)} coins (${beltText}, ${orbText}; cores not counted)`;
+        } else {
+            cost =
+                (kind === 'priced' ? `for ${formatKMB(price)} coins for the belt` : 'with a belt already yours') +
+                `, plus the talismans (${orbText}; cores not counted)`;
+        }
+        return `Belt and recommended set together: ${gain} over no belt, ${cost}. ${alone}`;
     }
 
     _on(node, type, handler) {
@@ -1099,6 +1319,7 @@ export class TalismanRankingSectionBase {
         }
         const metric = rankingMetric(result.metricKey, this.metrics);
         const parts = [...this._headerParts(result, metric)];
+        if (result.triedBelt) parts.push(this._triedHeaderHtml(result));
         if (result.status === 'stopped') {
             const measured = result.rows?.length || 0;
             const why = result.cancelledElsewhere ? ' (another simulation cancelled this run)' : '';
@@ -1268,7 +1489,7 @@ export class TalismanRankingSectionBase {
             } else if (result.setReason === 'no_orbs') {
                 why = 'Budget needs the game data for talisman orbs, which has not loaded.';
             }
-            return `<div style="color:${GAME_COLORS.textDim}; font-size:12px; margin-top:6px;">${escapeHtml(why)}</div>${improveButton}`;
+            return `<div style="color:${GAME_COLORS.textDim}; font-size:12px; margin-top:6px;">${escapeHtml(result.triedBelt ? `${why} ${this._triedTotalText(result, metric)}` : why)}</div>${improveButton}`;
         }
         const gameData = dataManager.getInitClientData?.() || {};
         const nameOf = (hrid) => talismanLineName(hrid, gameData.talismanModifierDetailMap);
@@ -1311,9 +1532,10 @@ export class TalismanRankingSectionBase {
             );
         }
         lines.push(...this._setCheckLines(result, metric));
-        if (result.current) {
+        if (result.current && (!result.triedBelt || result.triedBelt.slotted > 0)) {
+            const whose = result.triedBelt ? 'Your slotted talismans on this belt' : 'Your talismans now';
             lines.push(
-                `Your talismans now: ${fmt(result.current.value)}${!this.exact && Number.isFinite(result.current.valuePct) ? ` (${signedPct(result.current.valuePct)})` : ''}.`
+                `${whose}: ${fmt(result.current.value)}${!this.exact && Number.isFinite(result.current.valuePct) ? ` (${signedPct(result.current.valuePct)})` : ''}.`
             );
         }
         if (!this.exact && set.withinNoise > 0) {
@@ -1341,6 +1563,9 @@ export class TalismanRankingSectionBase {
             `<div style="margin-top:8px; padding:6px 8px; border:1px solid #333; border-radius:4px;">` +
             `<div style="color:${ACCENT}; font-weight:700; font-size:12px; margin-bottom:2px;">Recommended set (${set.lineCount} line${set.lineCount === 1 ? '' : 's'}) · ${escapeHtml(modeText)}</div>` +
             `<div style="font-size:11px; color:#ddd;">${talismans}</div>` +
+            (result.triedBelt
+                ? `<div data-role="tried-total" style="font-size:12px; color:#ddd; font-weight:600; margin-top:4px;">${escapeHtml(this._triedTotalText(result, metric))}</div>`
+                : '') +
             `<div style="font-size:11px; color:#bbb; margin-top:4px;">${lines.join(' ')}</div>` +
             (orbNotes.filter(Boolean).length
                 ? `<div style="font-size:11px; color:#888; margin-top:4px;">${escapeHtml(orbNotes.filter(Boolean).join(' '))}</div>`
@@ -1372,6 +1597,11 @@ export class TalismanRankingSectionBase {
             `<div style="color:${ACCENT}; font-weight:700; font-size:12px; margin-top:6px;">Best next targets for your talismans</div>`,
         ];
         if (message) parts.push(`<div style="color:#ff9800; font-size:11px;">${escapeHtml(message)}</div>`);
+        if (this._result?.triedBelt && improve.options?.length) {
+            parts.push(
+                `<div style="color:#ff9800; font-size:11px;">${escapeHtml(`Gains are with the tried ${this._result.triedBelt.label}; its price is not in these orb costs.`)}</div>`
+            );
+        }
         if (improve.limited) {
             parts.push(
                 `<div style="color:#ff9800; font-size:11px;">The orb solve limit (${improve.maxSolves ?? 40}) was reached: some targets were not costed, so a better one may be missing.</div>`

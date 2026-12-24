@@ -24,7 +24,8 @@
  * @property {string} metricLabel
  * @property {number} grade - The grade a suggestion aims at (the recommended set's, else the simulated one)
  * @property {{kind: 'combat'|'action', zoneHrid?: string, zoneName?: string, tier?: number, hours?: number,
- *   actionHrid?: string, actionName?: string}} forWhat - What it was measured for
+ *   actionHrid?: string, actionName?: string, triedBelt?: string}} forWhat - What it was measured for; `triedBelt` names
+ *   a belt the build did not wear (a build that predates it ignores the field)
  * @property {Array<Object>} rows - Per line: `hrid`, `value`, `byGrade?`, `valuePct?`, `errPct?`, and the flags
  *   `special`, `noEffect`, `gainUnreal` when set. Exactly what `planAnyKTarget` reads.
  */
@@ -191,5 +192,6 @@ export function describeRecord(record) {
         w.kind === 'combat'
             ? `${w.zoneName || w.zoneHrid || 'a combat zone'}${Number.isFinite(w.tier) ? ` T${w.tier}` : ''}`
             : w.actionName || w.actionHrid || 'a skilling action';
-    return `${where}, ${record.metricLabel || record.metricKey}, G${record.grade}`;
+    const tried = w.triedBelt ? `, tried with ${w.triedBelt} (not worn)` : '';
+    return `${where}, ${record.metricLabel || record.metricKey}, G${record.grade}${tried}`;
 }

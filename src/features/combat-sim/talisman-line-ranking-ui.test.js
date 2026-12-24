@@ -311,12 +311,13 @@ describe('combat ranking', () => {
         expect(mocks.kept).toEqual([]);
     });
 
-    test('no belt: says so and simulates nothing', async () => {
+    test('no belt: ranked on one to try, and says so', async () => {
         mocks.roster[0].equipment = {};
         await run();
-        expect(text()).toContain('wears no Talisman Belt');
+        expect(text()).toContain('Tried with Small Talisman Belt +0');
         expect(text()).not.toMatch(/undefined|NaN/);
-        expect(mocks.simCalls).toBe(0);
+        // Read live (no editor), the run's own build is what the next check compares with
+        expect(q('stale').textContent).toBe('');
     });
 
     test('no zone: says so', async () => {

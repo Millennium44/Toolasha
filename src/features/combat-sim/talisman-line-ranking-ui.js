@@ -11,6 +11,7 @@
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { escapeHtml } from '../../utils/html-escape.js';
+import { getBeltSlotCount } from '../../utils/talisman-bonuses.js';
 import { beltLabel } from '../../utils/talisman-belt-aliases.js';
 import {
     CHIP_BUTTON_STYLE,
@@ -57,6 +58,11 @@ import {
 import { estimateBeltSims, runCombatBeltAdvisor } from './talisman-belt-run.js';
 import { prepareTalismanRerolls } from './talisman-upgrade-candidates.js';
 import { beltCandidates } from '../talismans/talisman-belt-advisor.js';
+import { SIM_BELT_SLOT, triedBeltKey, withTriedBelt } from '../talismans/try-belt.js';
+
+/** What the Belt advisor says with no belt worn: it compares belts against the one worn, so a tried one is not used */
+const NO_BELT_TO_COMPARE =
+    'Check belts compares belts against the one worn, and none is worn. Use Try a belt above to see what one would add.';
 
 /** The settings the Balanced weights are kept in */
 export const BALANCE_WEIGHT_SETTINGS = {
@@ -81,6 +87,7 @@ const SECTION_HELP =
     'Ranks every combat talisman line by what it adds to this build, and builds the set your belt ' +
     'can hold (up to 4 lines per talisman, no line twice on one talisman). One sim per line in the zone and tier ' +
     'chosen in Configure, against this build with its talismans off; the set is then checked with one combined sim. ' +
+    'With no belt on the build, pick one to try: the figures are then over wearing no belt. ' +
     'Practical sets (the default) hold at most one Special line per talisman and cap the grades; a second copy of the ' +
     'same Special adds nothing (measured), so a set never repeats one. Budget sets fit an ' +
     'expected orb cost per talisman.';
@@ -195,6 +202,8 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
             exact: false,
         });
         this.host = host;
+        /** Whose build the last run read live (no editor yet), for the Try a belt picker */
+        this._liveSubject = null;
     }
 
     _extraControlsHtml() {
@@ -310,6 +319,67 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         return this._payloadCache.value;
     }
 
+    _tryBeltItems() {
+        return this._payload()?.itemDetailMap || {};
+    }
+
+    /** @returns {Object|null} The measured player's build in Configure (null: no editor yet) */
+    _editedDTO() {
+        const dtos = this.host._editor?.getEditedDTOs?.();
+        return dtos ? Object.values(dtos)[this.host._upgradePlayerIndex()] || null : null;
+    }
+
+    /**
+     * Whose build a tried belt goes on: the measured player's, by character, seat, name and loadout, so a pick made for
+     * one is never carried to another. Before Configure has a build it is the live character's.
+     */
+    _tryBeltSubject() {
+        const dto = this._editedDTO();
+        if (dto) return this._subjectOf(dto, this.host._editor.getSelfHrid?.() ?? null);
+        if (this.host._editor?.getEditedDTOs?.()) return undefined;
+        // A run read live already says whose build it was; a teammate's is not in the gear worn here
+        const ran = this._liveSubject;
+        const known = ran && ran.characterId === dataManager.getCurrentCharacterId() ? ran.subject : null;
+        if (known && !known.isSelf) return known;
+        const live = dataManager.getEquipment?.();
+        if (!live) return known || undefined;
+        return live.get('/item_locations/belt')?.itemHrid ? null : { identity: this._liveIdentity(), isSelf: true };
+    }
+
+    _liveIdentity() {
+        return JSON.stringify([dataManager.getCurrentCharacterId(), 'live']);
+    }
+
+    /**
+     * @param {Object} dto - The measured player's build
+     * @param {string|null} selfHrid
+     * @returns {{identity: string, isSelf: boolean}|null} null when it wears a belt
+     */
+    _subjectOf(dto, selfHrid) {
+        const belt = dto.equipment?.[SIM_BELT_SLOT];
+        if (belt?.hrid && getBeltSlotCount({ itemHrid: belt.hrid }, this._tryBeltItems()) > 0) return null;
+        const editor = this.host._editor;
+        const isSelf = selfHrid != null && dto.hrid === selfHrid;
+        if (!editor?.getEditedDTOs?.() && isSelf) return { identity: this._liveIdentity(), isSelf };
+        const index = this.host._upgradePlayerIndex();
+        return {
+            identity: JSON.stringify([
+                dataManager.getCurrentCharacterId(),
+                index,
+                dto.hrid,
+                editor?.getPlayerInfo?.()?.[index]?.name || '',
+                editor?.getLoadoutIdFor?.(dto.hrid) || editor?.getLoadoutNameFor?.(dto.hrid) || '',
+            ]),
+            isSelf,
+        };
+    }
+
+    /** @returns {{triedBelt?: string}} The tried belt as an input; nothing at all with a belt worn */
+    _triedInput() {
+        const key = triedBeltKey(this._tryBeltNow()?.tried);
+        return key ? { triedBelt: key } : {};
+    }
+
     /**
      * What a result was ranked for, read off the controls now.
      * @returns {Object}
@@ -328,6 +398,7 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
             hours,
             build: dto ? JSON.stringify(dto) : null,
             buffs: this._buffsNow(),
+            ...this._triedInput(),
         };
     }
 
@@ -415,6 +486,14 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         const roster = this._rosterNow();
         if (result.buildFingerprint && roster && roster !== result.buildFingerprint && !changed.includes('build')) {
             changed.push('party');
+        }
+        // Another belt picked to try, or a real one put on. Another player's or character's pick is said as that
+        if (
+            (was.triedBelt || '') !== (now.triedBelt || '') &&
+            !changed.includes('character') &&
+            !changed.includes('player')
+        ) {
+            changed.push('tried belt');
         }
         const grade = this._readControls().grade;
         if (result.grade && grade > 0 && grade !== result.grade) changed.push('grade');
@@ -611,6 +690,10 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
     /** The Recommended set box's "Use in Configure" button */
     _setButtonsHtml(result) {
         if (!result.set) return '';
+        // The set was planned for a belt this build does not wear: there are no such slots to write it to
+        if (result.triedBelt) {
+            return `<span style="color:#888; font-size:11px;">${escapeHtml(`To use this set in Configure, put ${result.triedBelt.label} on there first, then Rank again.`)}</span> `;
+        }
         const who = result.playerName || 'this player';
         const title =
             `Writes this set into the Belt rows of ${who}'s seat in the Configure tab, replacing the talismans in every ` +
@@ -713,20 +796,24 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
 
     /** The cost line before a run: how many sims a combat ranking will take, or why it cannot run */
     _updateEstimate() {
+        this._syncTryBelt();
         const estimate = this._q('estimate');
         if (!estimate || this._running) return;
         try {
             const gameData = this._payload();
-            const dtos = this.host._editor?.getEditedDTOs?.();
-            const dto = dtos ? Object.values(dtos)[this.host._upgradePlayerIndex()] : null;
+            const dto = this._editedDTO();
             const { zoneHrid } = this.host._readUpgradeInputs();
             if (!dto) {
                 estimate.textContent = 'Uses the build in Configure.';
                 return;
             }
-            const ready = combatRankingReadiness({ gameData, playerDTO: dto, zoneHrid });
+            let ready = combatRankingReadiness({ gameData, playerDTO: dto, zoneHrid });
+            const tryState = ready.reason === 'no_belt' ? this._tryBeltNow() : null;
+            if (tryState?.tried) {
+                ready = combatRankingReadiness({ gameData, playerDTO: withTriedBelt(dto, tryState.tried), zoneHrid });
+            }
             if (!ready.ok) {
-                estimate.textContent = ready.message;
+                estimate.textContent = this._noBeltMessage(ready.message, tryState);
                 return;
             }
             const { grade, setMode } = this._readControls();
@@ -780,6 +867,7 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
             build: now.build,
             // No editor: the build is the live character's, so its gear and slotted talismans are the inputs
             ...(now.build === null ? { live: this._liveGear() } : {}),
+            ...(now.triedBelt ? { 'tried belt': now.triedBelt } : {}),
             // Every player of the roster: party members change the fight
             roster: this._rosterNow(),
             ...(this._q('metric')?.value === 'balanced' ? { 'Balanced weights': storedBalanceWeights() } : {}),
@@ -808,6 +896,7 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         if (!dto) return 'Uses the build in Configure.';
         const { zoneHrid } = this.host._readUpgradeInputs();
         const ready = combatRankingReadiness({ gameData, playerDTO: dto, zoneHrid });
+        if (ready.reason === 'no_belt') return NO_BELT_TO_COMPARE;
         if (!ready.ok) return ready.message;
         if (wornTalismans(dto.talismans, ready.slots).length === 0) return 'No talisman is slotted on this build.';
         const count = beltCandidates(
@@ -835,7 +924,10 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         const { zoneHrid } = this.host._readUpgradeInputs();
         const playerIndex = this.host._upgradePlayerIndex();
         const { playerDTOs, selfHrid } = await this._loadRoster();
-        const dto = playerDTOs?.[playerIndex] || null;
+        const real = playerDTOs?.[playerIndex] || null;
+        // The ranking's own tried belt: a different pick has already refused above
+        const tried = this._result?.triedBelt;
+        const dto = tried && real && this._subjectOf(real, selfHrid) ? withTriedBelt(real, tried) : real;
         const ready = combatRankingReadiness({ gameData: this._payload(), playerDTO: dto, zoneHrid });
         if (
             ready.ok &&
@@ -891,6 +983,7 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
             { abortSignal: () => this._aborted || !current() }
         );
         if (!current()) return null;
+        if (result.reason === 'no_belt') result.message += ` ${NO_BELT_TO_COMPARE}`;
         if (result.status !== 'refused') {
             const zone = buildGameDataPayload()?.actionDetailMap?.[zoneHrid];
             const playerName =
@@ -926,9 +1019,22 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         const { playerDTOs, selfHrid } = await this._loadRoster();
         if (!current()) return null;
         const buildNow = rosterFingerprint(playerDTOs);
+        // With no belt worn the measured player's build, and only theirs, wears the tried belt on a copy: the roster the
+        // fingerprints and stale checks read stays the real one
+        const measured = playerDTOs?.[playerIndex];
+        const subject = measured ? this._subjectOf(measured, selfHrid) : undefined;
+        if (!this.host._editor?.getEditedDTOs?.()) {
+            this._liveSubject = { characterId: dataManager.getCurrentCharacterId(), subject };
+        }
+        const tryState = this._tryBeltNow(subject);
+        const tried = this._pinTriedBelt(tryState);
+        if (tried) inputs.triedBelt = triedBeltKey(tried);
+        else delete inputs.triedBelt;
         const result = await runCombatLineRanking(
             {
-                playerDTOs,
+                playerDTOs: tried
+                    ? playerDTOs.map((dto, i) => (i === playerIndex ? withTriedBelt(dto, tried) : dto))
+                    : playerDTOs,
                 playerIndex,
                 selfHrid,
                 zoneHrid,
@@ -963,6 +1069,10 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
             { abortSignal: () => this._aborted || !current() }
         );
         if (!current()) return null;
+        if (result.reason === 'no_belt') result.message = this._noBeltMessage(result.message, tryState);
+        if (tried) {
+            result.triedBelt = { ...tried, slotted: wornTalismans(measured.talismans, tried.slots).length };
+        }
         if (result.status === 'done') this._etaRemember(result, hours);
         const gameData = buildGameDataPayload();
         result.zoneHrid = zoneHrid || null;
@@ -988,6 +1098,7 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
             zoneName: result.zoneName || '',
             tier: result.difficultyTier || 0,
             hours: result.hours || 0,
+            ...(result.triedBelt ? { triedBelt: result.triedBelt.label } : {}),
         };
     }
 
