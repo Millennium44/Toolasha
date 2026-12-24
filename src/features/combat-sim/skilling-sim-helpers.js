@@ -14,6 +14,8 @@ import {
     parseEquipmentChallengeSuccess,
     parseEquipmentChallengeDoubleProgress,
     parseEquipmentGatheringBonuses,
+    parseEquipmentSkillExperience,
+    parseEquipmentSkillingExperience,
 } from '../../utils/equipment-parser.js';
 import { challengeSuccessFromTotals, challengeDoubleProgressFromTotals } from '../../utils/skilling-success.js';
 
@@ -215,10 +217,16 @@ export function buildEquipmentBuffsForSkill(editorEquipment, actionTypeHrid, ite
     // Gathering quantity only: in the labyrinth it is the chance of double progress, not an amount gathered, so the
     // talisman Abundance line (triple the resources gathered) has nothing to triple here and is left out
     const talismanGathering = talisman.gatheringQuantity || 0;
-    // Wisdom: the editor kit's gear experience is not part of this forecast, so only the talismans' is added
+    // The kit's own experience (Philosopher's Necklace, charms, celestial tools) plus the talismans', combined as
+    // the live clear-rate reader's `getLoadoutEquipmentBuffs` combines them, so both pay a room the same
     const multiplies = multipliesActionExperience(actionTypeHrid);
-    const talismanSkillExperience = talisman[`${skillId}Experience`] || 0;
-    const talismanExperience = (multiplies ? 0 : talismanSkillExperience) + (talisman.skillingExperience || 0);
+    const skillExperience =
+        parseEquipmentSkillExperience(equipMap, actionTypeHrid, itemDetailMap) +
+        (talisman[`${skillId}Experience`] || 0);
+    const wisdom =
+        parseEquipmentSkillingExperience(equipMap, itemDetailMap) +
+        (talisman.skillingExperience || 0) +
+        (multiplies ? 0 : skillExperience);
 
     const speedBonus = parseEquipmentSpeedBonuses(equipMap, actionTypeHrid, itemDetailMap) + talismanSpeed;
     if (speedBonus > 0) {
@@ -262,13 +270,13 @@ export function buildEquipmentBuffsForSkill(editorEquipment, actionTypeHrid, ite
         buffs.push({ typeHrid: '/buff_types/gathering', flatBoost: gatheringBonus, ratioBoost: 0 });
     }
 
-    if (talismanExperience > 0) {
-        buffs.push({ typeHrid: '/buff_types/wisdom', flatBoost: talismanExperience, ratioBoost: 0 });
+    if (wisdom > 0) {
+        buffs.push({ typeHrid: '/buff_types/wisdom', flatBoost: wisdom, ratioBoost: 0 });
     }
 
-    // The skill's own talisman experience is its own Action Experience factor where the two multiply
-    if (multiplies && talismanSkillExperience > 0) {
-        buffs.push({ typeHrid: '/buff_types/action_experience', flatBoost: 0, ratioBoost: talismanSkillExperience });
+    // The skill's own experience is its own Action Experience factor where the two multiply
+    if (multiplies && skillExperience > 0) {
+        buffs.push({ typeHrid: '/buff_types/action_experience', flatBoost: 0, ratioBoost: skillExperience });
     }
 
     return buffs;
@@ -418,7 +426,10 @@ export function buildHouseBuffsForSkill(editorHouseRooms, actionTypeHrid, houseR
 
         if (Array.isArray(roomDetail.actionBuffs)) {
             for (const buff of roomDetail.actionBuffs) {
-                if (!buff?.usableInActionTypeMap?.[actionTypeHrid]) continue;
+                // The game scopes a room, not its buffs: without the room's map every skilling room's
+                // efficiency (and the Observatory's speed and success) was dropped
+                const scope = buff?.usableInActionTypeMap ?? roomDetail.usableInActionTypeMap;
+                if (!scope?.[actionTypeHrid]) continue;
                 const flatBoost = (buff.flatBoostLevelBonus || 0) * level;
                 const ratioBoost = (buff.ratioBoostLevelBonus || 0) * level;
                 if (flatBoost === 0 && ratioBoost === 0) continue;
