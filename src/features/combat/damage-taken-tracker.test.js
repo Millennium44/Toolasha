@@ -373,3 +373,26 @@ describe('what each slot is doing to the party this fight', () => {
         expect(fight.enemies['0'].dps).toBeNull();
     });
 });
+
+describe('name recovery after a reload', () => {
+    test('the panel is read until the slots are named and not again, with the same figures', () => {
+        // Three in the party against two of the same monster
+        drawPanel([
+            { name: 'Eye', hp: 2035, max: 2035 },
+            { name: 'Eye', hp: 2035, max: 2035 },
+        ]);
+        const reads = vi.spyOn(document, 'querySelector');
+        const panelReads = () => reads.mock.calls.filter(([selector]) => selector.includes('monstersArea')).length;
+        const party = (hp) => ({ 0: { hp, dmg: 0 }, 1: { hp: 1000, dmg: 0 }, 2: { hp: 1000, dmg: 0 } });
+
+        // Only the first monster is mentioned at first; the second arrives later and is still named
+        tick(party(1000), { 0: { hp: 2035 } });
+        tick(party(1000), { 0: { hp: 2035 } });
+        tick(party(1000), { 1: { hp: 2035 } });
+        for (let i = 0; i < 100; i += 1) tick(party(1000), { 0: { hp: 2000 }, 1: { hp: 2000 } });
+
+        expect(panelReads()).toBe(2);
+        expect(tracker.takenBreakdown().enemies.every((enemy) => enemy.name !== 'Unknown Enemy')).toBe(true);
+        reads.mockRestore();
+    });
+});

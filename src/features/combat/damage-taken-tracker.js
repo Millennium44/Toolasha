@@ -353,6 +353,9 @@ export function takenBreakdown() {
  * @param {Object} mMap - The tick's monsters
  */
 function recoverNames(mMap) {
+    // A page-wide search and a walk of every monster tile, and it never renames a slot: nothing to read
+    // it for once every slot this tick mentions has a name
+    if (Object.keys(mMap || {}).every((index) => monsters[index])) return;
     for (const [index, name] of Object.entries(recoverMonsterNames(mMap))) {
         // Never overwrite: an earlier tick's reading was taken when that monster
         // was actually on screen, and a later health match could be a coincidence
