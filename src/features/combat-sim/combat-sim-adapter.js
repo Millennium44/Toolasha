@@ -33,7 +33,6 @@ import {
     toSimTalismans,
 } from '../../utils/talisman-bonuses.js';
 import { resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
-import { isTestServer } from '../../utils/game-server.js';
 import { hasPatchGameData } from '../../utils/patch-gate.js';
 import { hasTalismanData } from '../../utils/patch-markers.js';
 import { maxEnhancementLevel, maxHouseRoomLevel, maxLevel } from '../../utils/game-maximums.js';
@@ -90,14 +89,11 @@ export function buildGameDataPayload(clientData = dataManager.getInitClientData(
         levelExperienceTable: clientData.levelExperienceTable,
         talismanModifierDetailMap: clientData.talismanModifierDetailMap,
         talismanInfo: clientData.talismanInfo,
-        // Talismans exist on the test server only. The engine runs in a worker, where the host is not visible, so
-        // it takes the answer from here: a build saved on the test server fights without talismans on the live one.
-        talismansEnabled: isTestServer() || hasTalismanData(clientData.talismanModifierDetailMap),
-        // The 2026-12-04 combat patch (tier stamina and experience, monsters' first ability use) rides with the
-        // 12-13 Constellation patch: the test server has it now, and live has it from the moment its game data
-        // carries the Constellation Temple. Same worker-cannot-see-the-host reason as above. Game data is read
-        // once per page load, so nothing cached across a session can straddle the switch.
-        dragonPlanetRules: isTestServer() || hasPatchGameData(clientData),
+        // The engine runs in a worker, so it takes these answers from here. Both are read off the game data:
+        // whether it carries talismans, and whether it carries the Constellation Temple, which marks the data of
+        // the 2026-12-04 combat patch (tier stamina and experience, monsters' first ability use)
+        talismansEnabled: hasTalismanData(clientData.talismanModifierDetailMap),
+        dragonPlanetRules: hasPatchGameData(clientData),
         // Present only on the Combat Sim's test-server rules overlay: what results, stamps and cache keys read to
         // tell a preview from live figures. Absent (not false) on live data, so a live payload is unchanged.
         ...(clientData.testRulesPreview ? { testRulesPreview: clientData.testRulesPreview } : {}),
@@ -431,7 +427,7 @@ export function buildPlayerDTO() {
         }
     }
 
-    // The slotted talismans' noncombat share (empty off the test server and without a belt): not in the
+    // The slotted talismans' noncombat share (empty without a belt): not in the
     // equipment entries above, so the skilling tiles read it from here
     // Unscaled (slot and lines): the editor can change the belt, so the scaling is done where it is used
     const slotted = dataManager.getSlottedTalismans?.() || [];

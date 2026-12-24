@@ -127,10 +127,9 @@ function wearBelt() {
 }
 
 describe('game data payload', () => {
-    test('says talismans exist on the test server and not elsewhere', () => {
+    test('says talismans exist when the game data carries them', () => {
         expect(buildGameDataPayload().talismansEnabled).toBe(true);
-        mocks.testServer = false;
-        mocks.clientData = { ...mocks.clientData, talismanModifierDetailMap: undefined }; // live, pre-patch
+        mocks.clientData = { ...mocks.clientData, talismanModifierDetailMap: undefined }; // data without the table
         expect(buildGameDataPayload().talismansEnabled).toBe(false);
     });
 });

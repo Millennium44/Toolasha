@@ -1,7 +1,6 @@
 /**
  * Which first-cast rule a run gets: the payload's dragonPlanetRules flag follows the game data (the Constellation
- * Temple marks the patched data), the test server always has the new rules, and the engine opens a monster's
- * abilities from it. Old data: Labyrinth and guild trials at exactly 50%, zones at 50-100%. New data: 30-70% everywhere.
+ * Temple marks the patched data), and the engine opens a monster's abilities from it. Old data: Labyrinth and guild trials at exactly 50%, zones at 50-100%. New data: 30-70% everywhere.
  */
 
 import { describe, test, expect, vi, beforeEach } from 'vitest';
@@ -59,10 +58,6 @@ describe('the patch flag follows the game data', () => {
     });
     test('data carrying the Constellation Temple on live: new rules', () => {
         mocks.clientData = { actionDetailMap: { [TEMPLE]: {} } };
-        expect(buildGameDataPayload().dragonPlanetRules).toBe(true);
-    });
-    test('the test server is always on the new rules', () => {
-        mocks.testServer = true;
         expect(buildGameDataPayload().dragonPlanetRules).toBe(true);
     });
 });
