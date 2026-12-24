@@ -21,6 +21,7 @@ const game = vi.hoisted(() => ({
     goals: [],
     plans: [],
     pricedAt: null,
+    reading: false,
     toggles: 0,
 }));
 
@@ -40,6 +41,9 @@ vi.mock('./goal-planner-ui.js', () => ({
         },
         get pricedAt() {
             return game.pricedAt;
+        },
+        get reading() {
+            return game.reading;
         },
         toggle: () => {
             game.toggles += 1;
@@ -87,6 +91,7 @@ describe('the next goal step tile', () => {
         game.goals = [];
         game.plans = [];
         game.pricedAt = null;
+        game.reading = false;
         game.toggles = 0;
     });
 
@@ -100,6 +105,11 @@ describe('the next goal step tile', () => {
 
         expect(container.textContent).toBe('No goals — click to plan');
         expect(container.title).toContain('Double-click to add a goal');
+    });
+
+    test('while the goals are being read it says so rather than that there are none', () => {
+        game.reading = true;
+        expect(draw().textContent).toBe('Reading your goals…');
     });
 
     test('the head of the ordered list is what it draws', () => {

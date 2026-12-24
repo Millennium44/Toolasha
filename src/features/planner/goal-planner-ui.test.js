@@ -374,6 +374,22 @@ describe('drawing a plan', () => {
 });
 
 describe('the character-switch boundary', () => {
+    test('opened while the goals are read, it says so and not that there are none', async () => {
+        const gate = Promise.withResolvers();
+        store.onGet = async (key) => {
+            if (key === 'goalPlannerSnapshot_char1') await gate.promise;
+        };
+        goalPlannerPanel.show();
+        expect(goalPlannerPanel.bodyEl.textContent).toContain('Reading your goals');
+        expect(goalPlannerPanel.bodyEl.textContent).not.toContain('No goals yet');
+
+        store.data.goalPlannerGoals_char1 = [];
+        gate.resolve();
+        await goalPlannerPanel.loaded;
+        expect(goalPlannerPanel.reading).toBe(false);
+        expect(goalPlannerPanel.bodyEl.textContent).not.toContain('Reading your goals');
+    });
+
     test('a late snapshot cannot replace the arriving character plans', async () => {
         const gate = Promise.withResolvers();
         const reading = Promise.withResolvers();

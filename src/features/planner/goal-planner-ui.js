@@ -385,6 +385,8 @@ class GoalPlannerPanel {
         /** Why the last press of Add did nothing (the list is full), shown under the form it was pressed in */
         this.addNotice = null;
         this.loaded = null;
+        /** The goals are being read, so an empty list says nothing yet; the Next Goal Step tile asks too */
+        this.reading = false;
         /**
          * Presses the store has not answered yet (`adding`), and goals removed this session (`removed`): every
          * list read from the store is shown with these applied, so the list follows the press, not the write
@@ -494,6 +496,7 @@ class GoalPlannerPanel {
         this.pendingReplan = false;
         this.pendingReprice = false;
         this.loaded = null;
+        this.reading = false;
         this.formType = null;
         this.addNotice = null;
         this.adding.clear();
@@ -518,6 +521,7 @@ class GoalPlannerPanel {
     async load() {
         const current = this._currentOperation();
         const edits = this.edits;
+        this.reading = true;
         // An edit from before the panel was last turned off may still be on its way to storage
         await this.writes.get(dataManager.getCurrentCharacterId() || null);
         if (!current()) return;
@@ -532,6 +536,7 @@ class GoalPlannerPanel {
         // against the old prices and saves again. Snapshots from before `pricedAt` was stored
         // only have the save time.
         this.pricedAt = snapshot ? (snapshot.pricedAt !== undefined ? snapshot.pricedAt : snapshot.computedAt) : null;
+        this.reading = false;
         this._render();
     }
 
@@ -956,10 +961,10 @@ class GoalPlannerPanel {
             accent: COLORS.text,
         });
 
-        this._render();
-        // A panel opened before the goals came back from storage would show an
-        // empty list and look like it had lost them
+        // A panel opened before the goals came back from storage would show an empty list and look like it had
+        // lost them. Asked for before the draw, which then says they are being read
         if (!this.loaded) this.loaded = this.load();
+        this._render();
     }
 
     _header() {
@@ -1094,11 +1099,16 @@ class GoalPlannerPanel {
 
         if (!this.goals.length) {
             this.bodyEl.appendChild(
-                span('No goals yet. Add one above and the planner will work out the order and the bill.', {
-                    display: 'block',
-                    color: COLORS.textDim,
-                    marginTop: '10px',
-                })
+                span(
+                    this.reading
+                        ? 'Reading your goals…'
+                        : 'No goals yet. Add one above and the planner will work out the order and the bill.',
+                    {
+                        display: 'block',
+                        color: COLORS.textDim,
+                        marginTop: '10px',
+                    }
+                )
             );
             return;
         }

@@ -71,6 +71,11 @@ registerRow({
         // the tile is the only place they would find out the planner exists —
         // so this is drawn rather than left to the empty-tile machinery, which
         // would give a dim strip saying nothing but the row's own name
+        if (!goals.length && goalPlannerPanel?.reading) {
+            row(container, [{ text: 'Reading your goals…', color: ROW_COLORS.dim, ellipsis: true }]);
+            container.title = '';
+            return;
+        }
         if (!goals.length) {
             row(container, [{ text: 'No goals — click to plan', color: ROW_COLORS.dim, ellipsis: true }]);
             container.title = 'The goal planner has nothing to plan.\nDouble-click to add a goal.';
