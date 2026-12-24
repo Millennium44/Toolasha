@@ -90,6 +90,18 @@ describe('the Net Worth tile', () => {
         expect(container.title).not.toContain('floor');
     });
 
+    test('leads the total with "~" while an unpriced chest key is not taken off, and drops it after', () => {
+        networthFeature.currentData = { totalNetworth: 1_234_567_890, keyUnpriced: { count: 1, names: ['Chest'] } };
+        const marked = game.rows.netWorth.version();
+        const container = draw();
+        expect(container.textContent).toContain('~1.23B');
+        expect(container.title).toContain('reads high');
+
+        networthFeature.currentData = { totalNetworth: 1_234_567_890, keyUnpriced: { count: 0, names: [] } };
+        expect(game.rows.netWorth.version()).not.toBe(marked);
+        expect(draw().textContent).not.toContain('~');
+    });
+
     test('opens the history chart when the tile is opened', async () => {
         expect(typeof game.rows.netWorth.onOpen).toBe('function');
 

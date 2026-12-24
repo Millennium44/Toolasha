@@ -74,6 +74,8 @@ vi.mock('../../core/config.js', () => ({
         onSettingsLoaded: () => () => {},
     },
 }));
+const market = vi.hoisted(() => ({ loaded: true }));
+vi.mock('../../api/marketplace.js', () => ({ default: { isLoaded: () => market.loaded, getPrice: () => null } }));
 vi.mock('../combat-stats/combat-stats-data-collector.js', () => ({
     default: { getLatestData: () => game.data },
 }));
@@ -1031,6 +1033,17 @@ describe('figures that leave something unpriced out say so', () => {
         game.data = { durationSeconds: 600, players: [{ ...gappy, incomeItems: [], consumableBreakdown: [] }, whole] };
         partyLootPanel.render();
         expect(text()).not.toContain('*');
+    });
+
+    test('before the market is downloaded it says so instead of counting unpriced items', () => {
+        market.loaded = false;
+        try {
+            open([gappy]);
+            expect(text()).toContain('Market prices are not loaded yet');
+            expect(text()).not.toContain('not fully priced');
+        } finally {
+            market.loaded = true;
+        }
     });
 
     test('the copied text and the exported rows say it too, the numbers staying plain', () => {

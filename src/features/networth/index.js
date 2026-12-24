@@ -3,6 +3,7 @@
  * Manages networth calculation and display updates
  */
 
+import { GUESS_MARK } from '../../utils/chest-value-minimum.js';
 import config from '../../core/config.js';
 import performanceMonitor from '../../utils/performance-monitor.js';
 import { runInBackground } from '../../utils/background-work.js';
@@ -540,17 +541,19 @@ registerRow({
     version: () => {
         const total = networthFeature.currentData?.totalNetworth;
         if (!(total > 0)) return 'blank';
-        return `${Math.round(total)}${networthFeature.currentData?.partial?.count > 0 ? '*' : ''}`;
+        const keyless = networthFeature.currentData?.keyUnpriced?.count > 0 ? GUESS_MARK : '';
+        return `${keyless}${Math.round(total)}${networthFeature.currentData?.partial?.count > 0 ? '*' : ''}`;
     },
     render: (container) => {
         const total = networthFeature.currentData?.totalNetworth;
         if (!(total > 0)) return blank(container);
 
         const partial = networthFeature.currentData?.partial?.count > 0;
+        const keyless = networthFeature.currentData?.keyUnpriced?.count > 0;
         row(container, [
             { text: 'Net Worth', color: ROW_COLORS.dim },
             {
-                text: `${formatLargeNumber(Math.round(total))}${partial ? ' *' : ''}`,
+                text: `${keyless ? GUESS_MARK : ''}${formatLargeNumber(Math.round(total))}${partial ? ' *' : ''}`,
                 color: ROW_COLORS.good,
                 bold: true,
                 push: true,
@@ -560,7 +563,8 @@ registerRow({
             'Everything you own, priced.\nDouble-click for the net worth history chart.' +
             (partial
                 ? '\n* Some items are valued without a full price (an unpriced item, input, ability book, currency or shrine cost counts as nothing), so the total is a floor.'
-                : '');
+                : '') +
+            (keyless ? `\n${GUESS_MARK} A chest key with no price is not taken off, so the total reads high.` : '');
     },
     onOpen: openHistoryChart,
 });

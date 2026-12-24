@@ -1319,6 +1319,7 @@ describe('a profit that leaves something unpriced out says so', () => {
     const boxOf = (title) =>
         [...profitPanel.panel.querySelectorAll('div')].find((el) => el.firstChild?.textContent.startsWith(title));
 
+    beforeEach(() => vi.spyOn(marketAPI, 'isLoaded').mockReturnValue(true));
     afterEach(() => vi.restoreAllMocks());
 
     test('a drop with no quote marks every figure, and the mark clears when the price appears', () => {
@@ -1334,6 +1335,16 @@ describe('a profit that leaves something unpriced out says so', () => {
         profitPanel.refresh();
         expect(text()).not.toContain('not fully priced');
         expect(text()).not.toContain(' *');
+    });
+
+    test('before the market is downloaded it says so instead of counting unpriced items', () => {
+        marketAPI.isLoaded.mockReturnValue(false);
+        vi.spyOn(marketAPI, 'getPrice').mockReturnValue(null);
+        state.stats.players[1].loot.b = { itemHrid: '/items/odd_thing', count: 3 };
+        profitPanel.show();
+
+        expect(text()).toContain('Market prices are not loaded yet');
+        expect(text()).not.toContain('not fully priced');
     });
 
     test('only the cases reading the empty side are marked', () => {
@@ -1356,8 +1367,9 @@ describe('a profit that leaves something unpriced out says so', () => {
         expect(text()).toContain('2 key types with no price');
 
         click('Costs On');
-        expect(text()).not.toContain('consumable with no market price');
-        expect(text()).not.toContain('key types with no price');
+        expect(boxOf('Lazy Profit').textContent).not.toContain('consumable with no market price');
+        // The Consumables/day line still shows the costs, so it keeps its mark
+        expect(text()).toMatch(/Consumables\/day[^*]*\*/);
         click('Costs Off');
     });
 });

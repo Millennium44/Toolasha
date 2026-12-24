@@ -26,6 +26,7 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
+import marketAPI from '../../api/marketplace.js';
 import storage from '../../core/storage.js';
 import combatStatsDataCollector from '../../features/combat-stats/combat-stats-data-collector.js';
 import { calculatePlayerStats } from '../../features/combat-stats/combat-stats-calculator.js';
@@ -2101,17 +2102,20 @@ function saveProfitView() {
  * @param {{revenue?: boolean, cost?: boolean}} [parts] - Which half of the figure is asked about
  * @returns {string}
  */
-function gapReason(scenario, { revenue = true, cost = true } = {}) {
+function gapReason(scenario, { revenue = true, cost = true, costsAlways = false } = {}) {
     const parts = [];
     const drops = revenue ? scenario.unpricedDrops : 0;
     if (drops) parts.push(`${drops} drop type${drops === 1 ? '' : 's'} not fully priced`);
-    if (cost && profitView.costsOn) {
+    if (cost && (profitView.costsOn || costsAlways)) {
         const food = scenario.unpricedConsumables;
         if (food) parts.push(`${food} consumable${food === 1 ? '' : 's'} with no market price`);
         const keys = scenario.unpricedKeys;
         if (keys) parts.push(`${keys} key type${keys === 1 ? '' : 's'} with no price`);
     }
-    return parts.length ? `Left out: ${parts.join(', ')}.` : '';
+    if (!parts.length) return '';
+    // Before the first market download every item reads as unpriced, which is not what is wrong with it
+    if (marketAPI.isLoaded?.() === false) return 'Market prices are not loaded yet, so these figures leave value out.';
+    return `Left out: ${parts.join(', ')}.`;
 }
 
 /** A figure that leaves something unpriced out carries the Combat Statistics popup's " *" */
@@ -2402,7 +2406,8 @@ export const profitPanel = new CombatPanel({
         const spread = card(body, 'Difference');
         // Each side's missing drops move the difference; the costs cancel out of it
         const patientGap = [gapReason(cases[2], { cost: false }), gapReason(cases[0], { cost: false })].find(Boolean);
-        const dailyCostGap = gapReason(cases[0], { revenue: false });
+        // This line shows the costs whatever the Costs switch says
+        const dailyCostGap = gapReason(cases[0], { revenue: false, costsAlways: true });
         // Patient against lazy: the tax is in both, so it cancels
         const best = cases[2].revenue - (profitView.costsOn ? cases[2].cost : 0);
         const worst = cases[0].revenue - (profitView.costsOn ? cases[0].cost : 0);

@@ -37,6 +37,7 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
+import marketAPI from '../../api/marketplace.js';
 import { registerCommand } from '../../utils/command-registry.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { itemIcon, linkToMarketplace, shortDuration, ROW_COLORS, GLYPHS } from '../../utils/overlay-format.js';
@@ -180,7 +181,16 @@ function gapsOf(stats) {
     const food = foodCount ? `${foodCount} consumable${foodCount === 1 ? '' : 's'} with no price` : '';
     const keys = keyCount ? `${keyCount} key type${keyCount === 1 ? '' : 's'} with no price` : '';
     const all = [drops, food, keys].filter(Boolean).join(', ');
-    return { drops, food, keys, all: all && `Left out: ${all}.` };
+    // Before the first market download every item reads as unpriced, which is not what is wrong with it
+    const loading = marketAPI.isLoaded?.() === false;
+    return {
+        drops,
+        food,
+        keys,
+        all:
+            all &&
+            (loading ? 'Market prices are not loaded yet, so these figures leave value out.' : `Left out: ${all}.`),
+    };
 }
 
 /** A figure that leaves something unpriced out carries the Combat Statistics popup's " *" */

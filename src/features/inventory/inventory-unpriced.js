@@ -7,6 +7,8 @@
  * `dataset.expectPrice`; a tile whose value on the summed side is still <= 0 is unpriced.
  */
 
+import { GUESS_MARK } from '../../utils/chest-value-minimum.js';
+
 /** Leading mark on a total that left something unpriced (the "at least" convention used across Toolasha). */
 export const UNPRICED_MARK = '≥';
 
@@ -56,7 +58,7 @@ export function summarizeTileValues(tiles, valueKey) {
  */
 export function totalMark(names) {
     if (!names || names.length === 0) return '';
-    return names.some((name) => name.startsWith(KEY_TAG)) ? '~' : UNPRICED_MARK;
+    return names.some((name) => name.startsWith(KEY_TAG)) ? GUESS_MARK : UNPRICED_MARK;
 }
 
 /**

@@ -674,19 +674,22 @@ describe('high-enhancement equipment follows the net worth value source', () => 
         const CHEST = '/items/chimerical_chest';
         const KEYED = '/items/chimerical_chest_dungeon';
 
-        async function priceChest(hrid, count = 2) {
+        async function priceChest(hrid, count = 2, tile = null) {
             mocks.initData = { itemDetailMap: { [hrid]: { name: 'Chest', isOpenable: true } } };
             mocks.inventory = [
                 { itemHrid: hrid, itemLocationHrid: '/item_locations/inventory', count, enhancementLevel: 0 },
             ];
             mocks.evReady = true;
-            const el = document.createElement('div');
-            el.className = 'Item_itemContainer';
-            el.appendChild(document.createElement('svg')).setAttribute('aria-label', 'Chest');
-            const countEl = document.createElement('div');
-            countEl.className = 'Item_count';
-            countEl.textContent = String(count);
-            el.appendChild(countEl);
+            const el = tile ?? document.createElement('div');
+            if (!tile) {
+                el.className = 'Item_itemContainer';
+                el.appendChild(document.createElement('svg')).setAttribute('aria-label', 'Chest');
+                const countEl = document.createElement('div');
+                countEl.className = 'Item_count';
+                countEl.textContent = String(count);
+                el.appendChild(countEl);
+            }
+            priceChest.tile = el;
             try {
                 await inventoryBadgeManager.calculateItemPrices(
                     [el],
@@ -764,8 +767,11 @@ describe('high-enhancement equipment follows the net worth value source', () => 
 
             mocks.keyCost = 1500;
             mocks.ev = { [KEYED]: 5000 };
-            const priced = await priceChest(KEYED);
-            expect(priced.keyUnpricedAsk).toBeUndefined();
+            // The same tile priced again, as a market update does
+            inventoryBadgeManager._pricedTiles = new WeakMap();
+            const priced = await priceChest(KEYED, 2, priceChest.tile);
+            expect(priced.askPrice).toBe('3500');
+            expect([priced.keyUnpricedAsk, priced.keyUnpricedBid]).toEqual([undefined, undefined]);
         });
 
         test('a dungeon chest with a market price ignores the key cost', async () => {

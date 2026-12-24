@@ -15,7 +15,7 @@ import goldSourcesPanel, { BUTTON_ID as GOLD_SOURCES_BUTTON_ID } from './gold-so
 import expectedValueCalculator from '../market/expected-value-calculator.js';
 import { DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
 import { getKeyCostInfo } from '../../utils/key-cost.js';
-import { describeChestValue } from '../../utils/chest-value-minimum.js';
+import { describeChestValue, GUESS_MARK } from '../../utils/chest-value-minimum.js';
 import networthExclusionPopup from './networth-exclusion-popup.js';
 import { removeExclusion } from './networth-exclusions.js';
 
@@ -37,7 +37,7 @@ function tokensLabel(tokens) {
 const PARTIAL_MARK = ' *';
 
 /** Leads a figure holding a dungeon chest whose unpriced key was not taken off: it reads high */
-const KEY_MARK = '~';
+const KEY_MARK = GUESS_MARK;
 const KEY_TITLE = 'The chest key has no price, so it is not taken off: the real value is lower than this.';
 
 /**
