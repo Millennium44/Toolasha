@@ -176,6 +176,28 @@ describe('appearing on a panel that is already open', () => {
         }
     });
 
+    test('a finished task waiting to be claimed is still on the board', () => {
+        const header = document.createElement('div');
+        header.className = 'TasksPanel_taskSlotCount__abc';
+        document.body.appendChild(header);
+        const task = (id, status) => ({
+            id,
+            category: '/quest_category/random_task',
+            status,
+            coinRerollCount: 1,
+            cowbellRerollCount: 0,
+        });
+        board.quests = [
+            task(11, '/quest_status/in_progress'),
+            task(12, '/quest_status/completed'),
+            task(13, '/quest_status/claimed'),
+        ];
+
+        taskRerollBadge.initialize();
+
+        expect(header.querySelector('.toolasha-reroll-spend-badge').textContent).toBe('Rerolls: 20.0K\u{1f4b0}');
+    });
+
     test('an unchanged spend leaves the badge’s text node alone', async () => {
         const { default: taskRerollTracker } = await import('./task-reroll-tracker.js');
         const header = document.createElement('div');

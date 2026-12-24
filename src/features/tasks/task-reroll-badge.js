@@ -4,7 +4,7 @@
  * The reroll tracker already prices every task's own rerolls onto its card
  * (`task-reroll-tracker.js`'s "Reroll spent: …" line), and the Statistics
  * popup totals it for the whole board — but only once you open it. This sums
- * the same figures across the tasks currently in progress and shows the total
+ * the same figures across the tasks on the board, finished ones awaiting their claim included, and shows the total
  * next to the task slot count, so the board's sunk reroll cost is visible at a
  * glance.
  */
@@ -13,11 +13,9 @@ import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import dataManager from '../../core/data-manager.js';
 import taskRerollTracker, { calculateGoldSpent, calculateCowbellSpent } from './task-reroll-tracker.js';
+import { isUnclaimedTask } from './task-slot-forecast.js';
 import { formatKMB } from '../../utils/formatters.js';
 import { GAME, TOOLASHA } from '../../utils/selectors.js';
-
-const TASK_CATEGORY = '/quest_category/random_task';
-const STATUS_IN_PROGRESS = '/quest_status/in_progress';
 
 /**
  * The random tasks currently on the board.
@@ -26,15 +24,15 @@ const STATUS_IN_PROGRESS = '/quest_status/in_progress';
  * server's own `coinRerollCount`/`cowbellRerollCount`, which is the fallback
  * `sumBoardRerollSpend` needs for a task the tracker has not loaded yet.
  *
- * @returns {Array<Object>} Active random-task quests
+ * @returns {Array<Object>} Random tasks in progress or waiting to be claimed
  */
-function activeTasks() {
+function boardTasks() {
     const quests = Array.isArray(dataManager.characterQuests) ? dataManager.characterQuests : [];
-    return quests.filter((quest) => quest?.category === TASK_CATEGORY && quest?.status === STATUS_IN_PROGRESS);
+    return quests.filter(isUnclaimedTask);
 }
 
 /**
- * Sum the reroll spend across the tasks currently in progress.
+ * Sum the reroll spend across the tasks on the board.
  *
  * Driven from the board rather than from the map: the map keeps a
  * just-retired task for a short grace window (see `task-reroll-tracker.js`),
@@ -56,7 +54,7 @@ function activeTasks() {
  *
  * @param {Map<number, {coinRerollCount?: number, cowbellRerollCount?: number}>} taskRerollData
  * @param {Array<{id: number, coinRerollCount?: number, cowbellRerollCount?: number}>} activeQuests -
- *     Random-task quests currently in progress
+ *     Random-task quests on the board
  * @returns {{gold: number, cowbells: number}}
  */
 export function sumBoardRerollSpend(taskRerollData, activeQuests) {
@@ -162,7 +160,7 @@ class TaskRerollBadge {
     _render() {
         if (!this.badge || !this.badge.isConnected) return;
 
-        const spend = sumBoardRerollSpend(taskRerollTracker.taskRerollData, activeTasks());
+        const spend = sumBoardRerollSpend(taskRerollTracker.taskRerollData, boardTasks());
         const text = formatRerollSpendBadge(spend);
         // Write-level diff: the observer fires for every task-list mutation —
         // progress counts ticking up during combat included — and rewriting an
