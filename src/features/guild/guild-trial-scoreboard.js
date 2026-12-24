@@ -79,7 +79,7 @@ import { BUTTON_LOOK, GAME_COLORS, GAME_FRAME, styleGameButton } from '../../uti
 import { resolveRosterColors } from '../../utils/player-colors.js';
 import { savedTrialGraphHTML, trialDpsGraphHTML, wireTrialDpsGraph } from './trial-dps-graph.js';
 import { flushTrialHistory } from './trial-history.js';
-import { UNNAMED_ROW_NAME } from './guild-trial-units.js';
+import { isUnnamedRowName, UNNAMED_ROW_NAME } from './guild-trial-units.js';
 import {
     cachedHistoryIndex,
     ensureHistoryLoaded,
@@ -1644,7 +1644,8 @@ class GuildTrialScoreboard {
             // Player color and class override — utils/player-menu.js
             color: playerRowColor(row.name, type ? TYPE_COLORS[type] : ACCENT),
             tagHTML:
-                playerMarkersHTML(row.name, classes?.[key] || null, classTagHTML) +
+                // The unnamed row is nobody: no color dot, class chip or player menu
+                (isUnnamedRowName(row.name) ? '' : playerMarkersHTML(row.name, classes?.[key] || null, classTagHTML)) +
                 manaMarkerHTML(manaByName?.get?.(key)) +
                 killsMarkerHTML(abilitySplit?.get?.(key)?.kills) +
                 caret,

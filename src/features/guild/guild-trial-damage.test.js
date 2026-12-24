@@ -2469,9 +2469,15 @@ describe('the game’s own end-of-trial stats, saved for comparison', () => {
             game.storedStats = null;
             guildTrialDamage.reset();
             guildTrialDamage.storedStats = {};
+            guildTrialDamage.statsScope = { guildName: 'Milky Way', characterId: 111 };
             game.guildMembers = {};
             game.wsHandlers.new_guild_battle(NEW_GUILD_BATTLE);
             guildTrialDamage.encounter = 'badger';
+            // A watched fight, so the live save and the measured snapshot have something in them
+            for (const tick of GUILD_BATTLE_TICKS.slice(0, 3)) {
+                game.wsHandlers[GUILD_BATTLE_MESSAGE](tick);
+                await vi.advanceTimersByTimeAsync(1000);
+            }
             game.wsHandlers.end_guild_battle(END_GUILD_BATTLE);
             await send(ids);
             if (lateRoster) game.guildMembers = { 911103: 'Late', 911104: 'Later' };
@@ -2491,12 +2497,16 @@ describe('the game’s own end-of-trial stats, saved for comparison', () => {
         test('are written nowhere: the writes match a message without them', async () => {
             const named = await written([900001, 900002]);
             const mixed = await written([900001, 900002, 911103, 911104]);
+            const { live, measured } = JSON.parse(named.stored);
+            expect(live).toBeTruthy();
+            expect(Object.keys(measured).length).toBeGreaterThan(0);
             const late = await written([900001, 900002, 911103, 911104], { lateRoster: true });
             const nobody = await written([911103, 911104]);
 
             expect(mixed.stored).toBe(named.stored);
             expect(late.stored).toBe(named.stored);
-            expect(game.statsSaves).toHaveLength(0);
+            // A message naming nobody leaves what no message at all leaves
+            expect(nobody.stored).toBe((await written([])).stored);
             expect(nobody.report.reported).toBe(null);
             // Only the screen rows differ
             expect(mixed.report.reportedUnnamed).toEqual({
@@ -2512,7 +2522,6 @@ describe('the game’s own end-of-trial stats, saved for comparison', () => {
         test('a message naming nobody shows once the names arrive, and goes with the next fight', async () => {
             const nobody = await written([911103, 911104], { lateRoster: true });
             expect(Object.keys(nobody.report.reportedUnnamed)).toEqual(['Late', 'Later']);
-            expect(game.statsSaves).toHaveLength(0);
 
             game.wsHandlers.new_guild_battle({ ...NEW_GUILD_BATTLE, battleId: 777 });
             expect(guildTrialDamage.breakdown().reportedUnnamed).toBe(null);

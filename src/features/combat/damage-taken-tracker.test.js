@@ -415,3 +415,23 @@ describe('a battle whose new_battle never arrived', () => {
         expect(run.waves.map((wave) => wave.damage ?? 0)).toEqual(run.waves.map(() => 0));
     });
 });
+
+describe('a battle whose new_battle never arrived, after rooms on one battle id', () => {
+    test('is named from the panel', () => {
+        const room = (name) =>
+            listeners.new_battle({
+                players: { 0: { name: 'You', currentHitpoints: 500 } },
+                monsters: { 0: { name, currentHitpoints: 2000 } },
+            });
+        for (const name of ['Eye', 'Fly']) {
+            room(name);
+            tick({ 0: { hp: 500, dmg: 0 } }, { 0: { hp: 2000 } }, 1);
+        }
+
+        drawPanel([{ name: 'Veyes', hp: 2395, max: 2395 }]);
+        tick({ 0: { hp: 500, dmg: 0 } }, { 0: { hp: 2395 } }, 2);
+        tick({ 0: { hp: 420, dmg: 1 } }, { 0: { hp: 2395 } }, 2);
+
+        expect(tracker.takenBreakdown().enemies.map((enemy) => enemy.name)).toEqual(['Veyes']);
+    });
+});
