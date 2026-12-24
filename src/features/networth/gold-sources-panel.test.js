@@ -6,13 +6,24 @@
  * screen, labelled, and separate from the sources.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import dataManager from '../../core/data-manager.js';
 
 vi.mock('../../core/config.js', () => ({
     default: { Z_FLOATING_PANEL: 1100, getSetting: () => true, getSettingValue: () => null },
 }));
 
 const collectGoldSourceInputs = vi.fn(async () => ({}));
+const ledger = vi.hoisted(() => ({ ready: true, listeners: new Set() }));
+vi.mock('../market/trade-ledger-store.js', () => ({
+    default: {
+        isReady: () => ledger.ready,
+        onReady: (listener) => {
+            ledger.listeners.add(listener);
+            return () => ledger.listeners.delete(listener);
+        },
+    },
+}));
 vi.mock('./gold-sources-collect.js', () => ({
     collectGoldSourceInputs: (...args) => collectGoldSourceInputs(...args),
     createPricer: () => () => null,
@@ -894,5 +905,53 @@ describe('rows short of an unpriced item', () => {
         expect(text).toContain('Not fully priced');
         expect(text).toContain('Ghost Relic, Sword +7');
         expect(formatAttributionAsText(attribution())).not.toContain('Not fully priced');
+    });
+});
+
+describe('opened before the trade ledger is ready', () => {
+    const finishLedger = () => {
+        ledger.ready = true;
+        for (const listener of [...ledger.listeners]) listener();
+    };
+
+    beforeEach(() => {
+        goldSourcesPanel.hide();
+        ledger.ready = false;
+        ledger.listeners.clear();
+        collectGoldSourceInputs.mockReset();
+        collectGoldSourceInputs.mockImplementation(async () => ({ tradesPending: !ledger.ready }));
+    });
+
+    afterEach(() => {
+        goldSourcesPanel.hide();
+        ledger.ready = true;
+        vi.restoreAllMocks();
+    });
+
+    test('reads again, once, when the ledger becomes ready', async () => {
+        await goldSourcesPanel.openModal();
+        expect(collectGoldSourceInputs).toHaveBeenCalledTimes(1);
+
+        finishLedger();
+        await goldSourcesPanel.openModal();
+
+        expect(collectGoldSourceInputs).toHaveBeenCalledTimes(2);
+        expect(ledger.listeners.size).toBe(0);
+    });
+
+    test('a closed panel stops waiting', async () => {
+        await goldSourcesPanel.openModal();
+        goldSourcesPanel.closeModal();
+        expect(ledger.listeners.size).toBe(0);
+    });
+
+    test('another character’s ledger does not redraw the old one’s answer', async () => {
+        const who = vi.spyOn(dataManager, 'getCurrentCharacterId').mockReturnValue('one');
+        await goldSourcesPanel.openModal();
+
+        who.mockReturnValue('two');
+        finishLedger();
+
+        expect(collectGoldSourceInputs).toHaveBeenCalledTimes(1);
     });
 });

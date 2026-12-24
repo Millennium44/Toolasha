@@ -2396,3 +2396,46 @@ describe('the top of a cached book, leaving one listing out', () => {
         }
     });
 });
+
+describe('an anchor pool that could not be read', () => {
+    const stored = [{ id: 5, timestamp: 1000 }];
+    let realTryGet;
+    let realGetJSON;
+
+    beforeEach(() => {
+        realTryGet = storageMock.tryGet.getMockImplementation();
+        realGetJSON = storageMock.getJSON.getMockImplementation();
+        storageMock.storeFor('marketListings').set(ANCHORS_KEY, structuredClone(stored));
+        estimatedListingAge._anchorsUnread = false;
+        // As the real database fails: `getJSON` answers the fallback, `tryGet` says it could not look
+        storageMock.tryGet.mockImplementation(async (key, store) =>
+            key === ANCHORS_KEY ? null : realTryGet(key, store)
+        );
+        storageMock.getJSON.mockImplementation(async (key, store, fallback) =>
+            key === ANCHORS_KEY ? fallback : realGetJSON(key, store, fallback)
+        );
+    });
+
+    afterEach(() => {
+        storageMock.tryGet.mockImplementation(realTryGet);
+        storageMock.getJSON.mockImplementation(realGetJSON);
+        estimatedListingAge._anchorsUnread = false;
+    });
+
+    test('is not written over with the seed, and the next point reads it and folds in', async () => {
+        const pool = () => storageMock.storeFor('marketListings').get(ANCHORS_KEY);
+
+        await estimatedListingAge.loadHistoricalData();
+
+        expect(pool()).toEqual(stored);
+        expect(estimatedListingAge.anchors.length).toBeGreaterThan(0);
+
+        storageMock.tryGet.mockImplementation(realTryGet);
+        await estimatedListingAge.addAnchors([{ id: 7, timestamp: 2000 }]);
+
+        const ids = pool().map((anchor) => anchor.id);
+        expect(ids).toEqual(expect.arrayContaining([5, 7]));
+        expect(estimatedListingAge.anchorsLoaded).toBe(true);
+        expect(estimatedListingAge.anchors.map((anchor) => anchor.id)).toEqual(expect.arrayContaining([5, 7]));
+    });
+});

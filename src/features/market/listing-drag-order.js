@@ -97,9 +97,11 @@ class ListingDragOrder {
 
         this.storageKey = `${STORAGE_KEY_PREFIX}_${characterId}`;
         const ticket = captureOwner(this);
-        const stored = await storage.get(this.storageKey, 'settings', []);
+        const probe = await storage.tryGet(this.storageKey, 'settings');
         if (!stillOurs(ticket)) return;
-        this.savedOrder = this._sanitizeOrder(stored);
+        // A failed read is not "no saved order": the next drag reads again before it writes
+        this._orderUnread = probe === null;
+        this.savedOrder = this._sanitizeOrder(probe?.value);
         this.isInitialized = true;
         addStyles(CSS, STYLE_ID);
 
@@ -604,6 +606,21 @@ class ListingDragOrder {
      * @param {HTMLElement|null} [moved] - The row the player just placed
      */
     async _saveOrder(table, moved = null) {
+        if (this._orderUnread) {
+            const key = this.storageKey;
+            const probe = await storage.tryGet(key, 'settings');
+            if (!this.isInitialized || key !== this.storageKey) return;
+            if (probe !== null) {
+                this._orderUnread = false;
+                const stored = this._sanitizeOrder(probe.value);
+                // The drag was made on a table without the saved order: bring that back rather than replace it
+                if (stored.length >= 2) {
+                    this.savedOrder = stored;
+                    this._applySavedOrder(table);
+                    return;
+                }
+            }
+        }
         const ids = this._orderToSave(Array.from(table.querySelectorAll('tbody tr[data-listing-id]')), moved);
         if (ids.length < 2) return;
 
@@ -614,6 +631,8 @@ class ListingDragOrder {
         const live = Array.isArray(listings) && listings.length ? new Set(listings.map((l) => String(l?.id))) : null;
         this.savedOrder = [...ids, ...this.savedOrder.filter((id) => !visible.has(id) && (!live || live.has(id)))];
         this._applySavedOrder(table);
+        // Still unread: the order holds for this page only
+        if (this._orderUnread) return;
         try {
             const saved = await storage.set(this.storageKey, this.savedOrder, 'settings');
             if (saved) return;

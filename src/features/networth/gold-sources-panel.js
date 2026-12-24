@@ -46,7 +46,9 @@ import {
     windowStart,
     localDayId,
 } from './gold-sources.js';
+import dataManager from '../../core/data-manager.js';
 import { collectGoldSourceInputs } from './gold-sources-collect.js';
+import tradeLedgerStore from '../market/trade-ledger-store.js';
 import { buildNetworthCalendar, CALENDAR_WEEKS } from './networth-calendar.js';
 
 export const MODAL_ID = 'toolasha-goldSources-panel';
@@ -1218,6 +1220,24 @@ let fetchToken = 0;
 /** The load in flight, if any — `openModal` awaits this so opening still means "opened and drawn" */
 let loadingPromise = null;
 
+/** Stops waiting for the trade ledger, while an answer drawn without it is on screen */
+let stopAwaitingTrades = null;
+
+/**
+ * Ask again once the trade ledger is ready: a panel reopened at page load reads before it is.
+ */
+function awaitTrades() {
+    const characterId = dataManager.getCurrentCharacterId?.() ?? null;
+    const reload = () => {
+        if ((dataManager.getCurrentCharacterId?.() ?? null) !== characterId) return;
+        invalidate();
+        goldSourcesPanel.render();
+    };
+    // It may have become ready while the other recordings were still being read
+    if (tradeLedgerStore.isReady()) reload();
+    else stopAwaitingTrades = tradeLedgerStore.onReady(reload);
+}
+
 /**
  * Drop whatever is on screen and cancel any load in flight for it.
  *
@@ -1232,6 +1252,8 @@ function invalidate() {
     loadFailed = false;
     fetchToken += 1;
     loadingPromise = null;
+    stopAwaitingTrades?.();
+    stopAwaitingTrades = null;
 }
 
 /**
@@ -1267,6 +1289,7 @@ function ensureLoaded() {
             if (token !== fetchToken) return;
             lastAttribution = attributeGoldSources({ ...inputs, from, to });
             lastSeries = Array.isArray(inputs?.series) ? inputs.series : [];
+            if (inputs?.tradesPending && goldSourcesPanel.isOpen()) awaitTrades();
         } catch (error) {
             if (token !== fetchToken) return;
             console.error('[GoldSources] The panel could not be drawn:', error);

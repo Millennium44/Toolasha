@@ -221,22 +221,36 @@ const watchlistRecord = createCuratedRecord({
  * adoption rules — the main character claims it, an iron cow starts clean —
  * to one implementation instead of a second copy of them here.
  * @param {Object|null} savedPrefs - The prefs object as read from storage
- * @returns {Promise<void>}
+ * @returns {Promise<boolean>} False when the list is still only in the prefs, which must not be written over
  */
 export async function splitLegacyWatchlist(savedPrefs) {
-    if (!savedPrefs || savedPrefs.watchlist === undefined) return;
+    if (!savedPrefs || savedPrefs.watchlist === undefined) return true;
 
     try {
-        const alreadySplit = await storage.get(WATCHLIST_BASE, 'settings', null);
-        if (alreadySplit === null) {
+        const alreadySplit = await storage.tryGet(WATCHLIST_BASE, 'settings');
+        if (alreadySplit === null) return false;
+        if (!alreadySplit.found) {
             await storage.setJSON(WATCHLIST_BASE, normaliseWatchlist(savedPrefs.watchlist), 'settings', true);
         }
         const remaining = { ...savedPrefs };
         delete remaining.watchlist;
         await storage.setJSON(PREFS_KEY, remaining, 'settings', true);
+        return true;
     } catch (error) {
         console.error('[MarketHistory] Splitting the panel watchlist out failed:', error);
+        return false;
     }
+}
+
+/**
+ * The stored panel prefs, telling "none saved" apart from "could not be read".
+ * @returns {Promise<{ok: boolean, saved: Object|null}>}
+ */
+async function readPrefs() {
+    const probe = await storage.tryGet(PREFS_KEY, 'settings');
+    if (probe === null) return { ok: false, saved: null };
+    const value = probe.found ? probe.value : null;
+    return { ok: true, saved: typeof value === 'string' ? storage.parseJSON(value, PREFS_KEY, null) : value };
 }
 
 /** Series colors, in the order the datasets are built */
@@ -311,6 +325,8 @@ class MarketHistoryPanel {
         this.pinResizeObserver = null;
         /** Stops the icon move watch `observeMove` set up, while one is set */
         this.stopPinMoveWatch = null;
+        /** The prefs in hand when the stored ones could not be read, or null; see {@link _recoverPrefs} */
+        this.prefsAtFailedRead = null;
         /** Pending animation frame that re-places the pin, so a burst of triggers costs one */
         this.pinFrame = null;
         // Starts hidden. A panel that appears over the marketplace the moment
@@ -555,7 +571,7 @@ class MarketHistoryPanel {
     async loadPrefs() {
         this.pinsLoadedFor = null;
         try {
-            const saved = await storage.getJSON(PREFS_KEY, 'settings', null);
+            const { ok, saved } = await readPrefs();
             if (saved) {
                 this.prefs = { ...this.prefs, ...saved };
                 delete this.prefs.watchlist;
@@ -565,7 +581,9 @@ class MarketHistoryPanel {
             if (!this.current && this.prefs.lastItem?.itemHrid) {
                 this.current = { ...this.prefs.lastItem };
             }
-            await splitLegacyWatchlist(saved);
+            const split = await splitLegacyWatchlist(saved);
+            // Unread prefs are not default prefs: until a read succeeds nothing is written over them
+            this.prefsAtFailedRead = ok && split ? null : { ...this.prefs };
             // Another character's list must not survive a switch, whether or
             // not this one's can be read; this one's, when it cannot be read,
             // is left as it is rather than blanked
@@ -586,14 +604,40 @@ class MarketHistoryPanel {
         }
     }
 
+    /**
+     * After a failed load, read the prefs again before anything is written: what is stored comes back, under
+     * whatever was changed on screen since.
+     * @returns {Promise<boolean>} Whether the prefs in hand may be written
+     */
+    async _recoverPrefs() {
+        if (!this.prefsAtFailedRead) return true;
+        const { ok, saved } = await readPrefs();
+        if (!ok || !(await splitLegacyWatchlist(saved))) return false;
+        const before = this.prefsAtFailedRead;
+        if (!before) return true;
+        const changed = Object.entries(this.prefs).filter(([key, value]) => value !== before[key]);
+        this.prefs = { ...this.prefs, ...saved, ...Object.fromEntries(changed) };
+        delete this.prefs.watchlist;
+        this.prefsAtFailedRead = null;
+        return true;
+    }
+
     async savePrefs() {
         try {
-            const prefs = { ...this.prefs };
-            delete prefs.watchlist;
+            const writePrefs = () => {
+                const prefs = { ...this.prefs };
+                delete prefs.watchlist;
+                return storage.setJSON(PREFS_KEY, prefs, 'settings');
+            };
             // Both handed to storage before either is waited for: a write waits out its delay, and pins handed
-            // over only after it were lost with the page when it closed in between
+            // over only after it were lost with the page when it closed in between. Only prefs whose read failed
+            // wait, to be read again first
             watchlistRecord.set(this.watchlist);
-            await Promise.all([watchlistRecord.save(), storage.setJSON(PREFS_KEY, prefs, 'settings')]);
+            const pins = watchlistRecord.save();
+            const prefs = this.prefsAtFailedRead
+                ? this._recoverPrefs().then((may) => (may ? writePrefs() : undefined))
+                : writePrefs();
+            await Promise.all([pins, prefs]);
         } catch (error) {
             console.error('[MarketHistory] Saving panel preferences failed:', error);
         }

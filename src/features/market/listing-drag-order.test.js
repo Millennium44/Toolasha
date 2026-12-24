@@ -37,7 +37,8 @@ vi.mock('../../core/dom-observer.js', () => ({
 }));
 vi.mock('../../core/storage.js', () => ({
     default: {
-        get: vi.fn(async () => game.stored),
+        get: vi.fn(async () => (game.unreadable ? [] : game.stored)),
+        tryGet: async () => (game.unreadable ? null : { found: true, value: game.stored }),
         set: (...args) => game.set(...args),
     },
 }));
@@ -74,6 +75,7 @@ beforeEach(() => {
     game.characterId = '30404';
     game.listings = [];
     game.stored = [];
+    game.unreadable = false;
     game.settingEnabled = true;
     game.set.mockClear();
 });
@@ -169,6 +171,23 @@ describe('saved manual order', () => {
         await listingDragOrder._saveOrder(table);
 
         expect(game.set).toHaveBeenCalledWith('marketListingDragOrder_30404', ['1', '2', '3'], 'settings');
+    });
+});
+
+describe('a saved order that could not be read', () => {
+    test('is brought back by the next drag instead of being written over', async () => {
+        game.stored = ['3', '1', '2'];
+        game.unreadable = true;
+        await listingDragOrder.initialize();
+        const table = buildTable([1, 2, 3]);
+
+        await listingDragOrder._saveOrder(table);
+        expect(game.set).not.toHaveBeenCalled();
+
+        game.unreadable = false;
+        await listingDragOrder._saveOrder(table);
+        expect(game.set).not.toHaveBeenCalled();
+        expect(rowIds(table)).toEqual(['3', '1', '2']);
     });
 });
 

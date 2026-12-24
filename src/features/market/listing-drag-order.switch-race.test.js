@@ -47,6 +47,10 @@ vi.mock('../../core/storage.js', () => ({
             if (world.gate) await world.gate;
             return [];
         },
+        tryGet: async () => {
+            if (world.gate) await world.gate;
+            return { found: false, value: null };
+        },
         set: async () => true,
     },
 }));

@@ -135,6 +135,8 @@ const {
 const { _resetAdoptionCache } = await import('../../../utils/character-key.js');
 
 const settings = () => storageMock.storeFor('settings');
+/** Some suites below stand a mock in for the save and leave it there */
+const realSavePrefs = panel.savePrefs;
 const PREFS_KEY = 'mooketPanelPrefs';
 const watched = [
     { key: '/items/cheese:0', ask: 120, bid: 100, at: 500 },
@@ -935,5 +937,34 @@ describe('the folded header status line', () => {
         expect(panel.minimizedSummary()).toBe('/items/holy_milk');
         panel.current = { itemHrid: '/items/holy_milk', enhancementLevel: 3 };
         expect(panel.minimizedSummary()).toBe('/items/holy_milk +3');
+    });
+});
+
+describe('panel prefs that could not be read', () => {
+    const PREFS = 'mooketPanelPrefs';
+    const stored = { x: 400, y: 30, w: 700, h: 500, days: 30, open: false, locked: true, mode: 'iconPrice' };
+
+    test('are not written over by the next item click, and come back under it', async () => {
+        panel.savePrefs = realSavePrefs;
+        const realGetJSON = storageMock.getJSON;
+        settings().set(PREFS, structuredClone(stored));
+        storageMock.unavailable = true;
+        storageMock.getJSON = async (key, store, fallback = null) => fallback;
+        try {
+            await panel.loadPrefs();
+        } finally {
+            storageMock.getJSON = realGetJSON;
+        }
+        panel.prefs.lastItem = { itemHrid: '/items/log', enhancementLevel: 0 };
+
+        await panel.savePrefs();
+        expect(settings().get(PREFS)).toEqual(stored);
+
+        storageMock.unavailable = false;
+        await panel.savePrefs();
+        expect(settings().get(PREFS)).toEqual({
+            ...stored,
+            lastItem: { itemHrid: '/items/log', enhancementLevel: 0 },
+        });
     });
 });

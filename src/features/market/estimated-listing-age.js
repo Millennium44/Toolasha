@@ -695,6 +695,8 @@ class EstimatedListingAge {
         this.listingGraves = { removed: {}, clearedThrough: 0 };
         this.anchors = []; // Shared {id, timestamp} calibration points, sorted by id
         this.anchorsLoaded = false;
+        /** The last read of the pool failed: the seed stands in memory and the read is tried again */
+        this._anchorsUnread = false;
         this.estimationPoints = []; // knownListings ∪ anchors, sorted by id
         this.orderBooksCache = {}; // Cache of order book data from WebSocket
         this.currentItemHrid = null; // Track current item from WebSocket
@@ -1004,30 +1006,52 @@ class EstimatedListingAge {
      * @returns {Promise<void>}
      */
     async loadAnchors() {
+        const byId = new Map();
+        const add = (entry) => {
+            if (!entry || typeof entry.id !== 'number' || typeof entry.timestamp !== 'number') return;
+            if (!byId.has(entry.id)) byId.set(entry.id, { id: entry.id, timestamp: entry.timestamp });
+        };
+        const sorted = () => [...byId.values()].sort((a, b) => a.id - b.id);
+        // Points already in the pool (seen while it was unread, or read by another call): a retry keeps them
+        const addHeld = () => {
+            if (this._anchorsUnread || this.anchorsLoaded) this.anchors.forEach(add);
+        };
+        const listIn = (probe, key) => {
+            if (!probe?.found) return [];
+            const value = typeof probe.value === 'string' ? storage.parseJSON(probe.value, key, []) : probe.value;
+            return Array.isArray(value) ? value : [];
+        };
         try {
-            const stored = (await storage.getJSON(this.anchorsKey, LISTINGS_STORE, [])) || [];
-            const legacy = await storage.getJSON(LISTINGS_BASE, LISTINGS_STORE, null);
+            // `tryGet`: a read that could not be made is not an empty pool, and must not be written back as one
+            const probe = await storage.tryGet(this.anchorsKey, LISTINGS_STORE);
+            const legacyProbe = await storage.tryGet(LISTINGS_BASE, LISTINGS_STORE);
 
-            const byId = new Map();
-            const add = (entry) => {
-                if (!entry || typeof entry.id !== 'number' || typeof entry.timestamp !== 'number') return;
-                if (!byId.has(entry.id)) byId.set(entry.id, { id: entry.id, timestamp: entry.timestamp });
-            };
-
+            const stored = listIn(probe, this.anchorsKey);
             stored.forEach(add);
             // The half of the legacy array that was never anybody's listing
-            if (Array.isArray(legacy)) legacy.filter((entry) => entry && !entry.itemHrid).forEach(add);
+            listIn(legacyProbe, LISTINGS_BASE)
+                .filter((entry) => entry && !entry.itemHrid)
+                .forEach(add);
+            addHeld();
             SEED_ANCHORS.forEach(add);
+            this.anchors = sorted();
 
-            this.anchors = [...byId.values()].sort((a, b) => a.id - b.id);
+            if (probe === null || legacyProbe === null) {
+                console.warn('[EstimatedListingAge] Listing anchors could not be read; nothing is written back');
+                this._anchorsUnread = true;
+                return;
+            }
+            this.anchorsLoaded = true;
+            this._anchorsUnread = false;
             if (this.anchors.length !== stored.length) {
-                await storage.setJSON(this.anchorsKey, this.anchors, LISTINGS_STORE, true);
+                await this._persistAnchors(true);
             }
         } catch (error) {
             console.error('[EstimatedListingAge] Failed to load listing anchors:', error);
-            this.anchors = [...SEED_ANCHORS];
-        } finally {
-            this.anchorsLoaded = true;
+            addHeld();
+            SEED_ANCHORS.forEach(add);
+            this.anchors = sorted();
+            this._anchorsUnread = true;
         }
     }
 
@@ -1067,6 +1091,11 @@ class EstimatedListingAge {
                 if (!this._stillOurs(owner)) return;
                 stored = (await readScoped(LISTINGS_BASE, LISTINGS_STORE, [], { migrate: 'adopt' })) || [];
                 if (!this._ownsMemory(owner)) return;
+                // Adoption deletes the legacy copy; with the pool still unread, its anchor half is kept from here
+                if (this._anchorsUnread) {
+                    await this.addAnchors(stored.filter((entry) => entry && !entry.itemHrid));
+                    if (!this._ownsMemory(owner)) return;
+                }
             }
 
             // Deletions, read beside the log: a pull unions the downloaded log
@@ -1181,6 +1210,11 @@ class EstimatedListingAge {
             return;
         }
 
+        if (this._anchorsUnread) {
+            await this.loadAnchors();
+            this.rebuildEstimationPoints();
+        }
+
         const byId = new Map();
         for (const anchor of this.anchors) byId.set(anchor.id, anchor);
 
@@ -1227,9 +1261,9 @@ class EstimatedListingAge {
      * the fold finds comes into memory too, for the estimates.
      * @returns {Promise<void>}
      */
-    async _persistAnchors() {
+    async _persistAnchors(immediate = false) {
         try {
-            await storage.setJSON(this.anchorsKey, this.anchors, LISTINGS_STORE, false, {
+            await storage.setJSON(this.anchorsKey, this.anchors, LISTINGS_STORE, immediate, {
                 fold: (stored, value) => {
                     if (!Array.isArray(stored) || !Array.isArray(value)) return value;
                     const merged = mergeAnchorPools(value, stored);
@@ -1248,7 +1282,7 @@ class EstimatedListingAge {
      * @returns {void}
      */
     _adoptAnchors(stored) {
-        if (!this.anchorsLoaded) return;
+        if (!this.anchorsLoaded && !this._anchorsUnread) return;
         const held = new Set(this.anchors.map((anchor) => anchor.id));
         if (!stored.some((anchor) => !held.has(anchor.id))) return;
         this.anchors = mergeAnchorPools(this.anchors, stored);

@@ -327,3 +327,10 @@ describe('the cost-basis pricer: untradable capes', () => {
         expect(createBasisPricer(() => 7)('/items/gatherer_cape', 0)).toBe(7);
     });
 });
+
+describe('a trade ledger still loading', () => {
+    test('is reported, so the panel can ask again', async () => {
+        const inputs = await collectGoldSourceInputs({ price: () => 0 });
+        expect(inputs.tradesPending).toBe(true);
+    });
+});

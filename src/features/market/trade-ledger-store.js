@@ -509,6 +509,8 @@ class TradeLedgerStore {
         this.states = {};
         this.isInitialized = false;
         this.isLoaded = false;
+        /** See {@link onReady} */
+        this._readyListeners = new Set();
         this.initHandler = null;
         this.updateHandler = null;
         this._recordsChain = null;
@@ -1128,6 +1130,15 @@ class TradeLedgerStore {
             this._repairOverRecorded();
         }
 
+        // After the snapshot pass, so a listener reads the offline fills too
+        for (const listener of [...this._readyListeners]) {
+            try {
+                listener();
+            } catch (error) {
+                console.error('[TradeLedger] A ready listener failed:', error);
+            }
+        }
+
         this.initHandler = (data) => {
             if (Array.isArray(data?.myMarketListings)) {
                 this.processListings(data.myMarketListings, true);
@@ -1541,8 +1552,10 @@ class TradeLedgerStore {
             const entries = {};
             for (const [bucket, records] of grouped) {
                 const key = recordKey(charId, bucket);
-                const existing = await storage.get(key, LEDGER_STORE, null);
-                entries[key] = Array.isArray(existing) ? mergeRecords(existing, records) : records;
+                // A day that cannot be read is not an empty day: writing over it would drop fills only it holds
+                const probe = await storage.tryGet(key, LEDGER_STORE);
+                if (probe === null) return false;
+                entries[key] = Array.isArray(probe.value) ? mergeRecords(probe.value, records) : records;
             }
             const written = await storage.putAll(LEDGER_STORE, entries);
             if (written !== grouped.size || storage.isQuotaExceeded()) {
@@ -1589,8 +1602,10 @@ class TradeLedgerStore {
         const entries = {};
         for (const [bucket, records] of grouped) {
             const key = recordKey(charId, bucket);
-            const existing = await storage.get(key, LEDGER_STORE, null);
-            entries[key] = Array.isArray(existing) ? mergeRecords(existing, records) : records;
+            // Unreadable: the single key stays where it is and the next load folds it
+            const probe = await storage.tryGet(key, LEDGER_STORE);
+            if (probe === null) return;
+            entries[key] = Array.isArray(probe.value) ? mergeRecords(probe.value, records) : records;
         }
         const written = grouped.size > 0 ? await storage.putAll(LEDGER_STORE, entries) : 0;
         if (written !== grouped.size) {
@@ -1988,6 +2003,16 @@ class TradeLedgerStore {
      */
     isReady() {
         return this.isLoaded;
+    }
+
+    /**
+     * Be told each time the ledger finishes loading (the first load, and each character's after a switch).
+     * @param {() => void} listener - Called once the offline fills are in
+     * @returns {() => void} Stops listening
+     */
+    onReady(listener) {
+        this._readyListeners.add(listener);
+        return () => this._readyListeners.delete(listener);
     }
 
     /**

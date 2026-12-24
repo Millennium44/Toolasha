@@ -2605,3 +2605,55 @@ describe('a listing the log has no count for is cut only with two or more rows',
         expect(quantities(9)).toEqual([5]);
     });
 });
+
+describe('a day record that cannot be read while the single key is folded into it', () => {
+    let realTryGet;
+    let realGet;
+
+    afterEach(() => {
+        storageMock.tryGet.mockImplementation(realTryGet);
+        storageMock.get.mockImplementation(realGet);
+    });
+
+    /** The day key fails to read, as the database does it: `get` answers the fallback, `tryGet` null */
+    const failDay = (key) => {
+        realTryGet = storageMock.tryGet.getMockImplementation();
+        realGet = storageMock.get.getMockImplementation();
+        storageMock.tryGet.mockImplementation(async (k, store) => (k === key ? null : realTryGet(k, store)));
+        storageMock.get.mockImplementation(async (k, store, fallback) =>
+            k === key ? fallback : realGet(k, store, fallback)
+        );
+    };
+
+    test.each([
+        ['a first split', false],
+        ['a single key that came back after the split', true],
+    ])('%s leaves the day and the single key as they were', async (_name, marked) => {
+        const held = [fill(1, DAY1)];
+        LEDGER().set(REC(DAY1), structuredClone(held));
+        LEDGER().set(RECORDS_KEY, [fill(2, DAY1)]);
+        if (marked) LEDGER().set(MARKER_KEY, { at: 1, records: 1 });
+        failDay(REC(DAY1));
+
+        await tradeLedgerStore.load();
+
+        expect(LEDGER().get(REC(DAY1))).toEqual(held);
+        expect(LEDGER().get(RECORDS_KEY)).toEqual([fill(2, DAY1)]);
+    });
+});
+
+describe('ready listeners', () => {
+    test('are told once the ledger has loaded, until they stop listening', async () => {
+        const listener = vi.fn(() => tradeLedgerStore.isReady());
+        const off = tradeLedgerStore.onReady(listener);
+
+        await tradeLedgerStore.initialize();
+        expect(listener).toHaveBeenCalledTimes(1);
+        expect(listener.mock.results[0].value).toBe(true);
+
+        off();
+        await tradeLedgerStore.handleCharacterSwitch();
+        expect(listener).toHaveBeenCalledTimes(1);
+        tradeLedgerStore.disable();
+    });
+});

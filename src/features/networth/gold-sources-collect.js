@@ -303,6 +303,8 @@ export async function collectGoldSourceInputs({ price = createPricer() } = {}) {
         attempt('the item flow recorder', () => itemFlowRecorder.load(), []),
     ]);
 
+    // Read at the same moment as the fills: a ledger still loading leaves them out of this answer
+    const tradesPending = !tradeLedgerStore.isReady?.();
     const tradeFills = await attempt(
         'the trade ledger',
         async () => (tradeLedgerStore.isReady?.() ? tradeLedgerStore.getRecords() : []),
@@ -352,6 +354,7 @@ export async function collectGoldSourceInputs({ price = createPricer() } = {}) {
         alchemySessions,
         enhancementSessions: Object.values(enhancementSessions || {}),
         tradeFills,
+        tradesPending,
         combatSessions,
         combatLootDays,
         itemFlowDays,
