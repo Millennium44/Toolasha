@@ -83,6 +83,7 @@ On the best valuation, enhancement and net worth costs now update when you level
 - Wave Gap no longer counts a connection delay as respawn time.
 - Party Finder says when a member is simulated with no gear because their profile shows none.
 - The notice about an upcoming reload reads as a proper sentence.
+- Teammate and saved build edits made on a device with a slow clock are no longer undone by the next sync.
 
 ### Combat figures leave a browser freeze out
 
