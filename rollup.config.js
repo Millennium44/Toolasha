@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import { dirname, join, normalize } from 'path';
 import { sliceForkChangelog } from './scripts/changelog-slice.js';
 import captureGlobalsPlugin from './scripts/capture-globals.js';
+import './scripts/yield-to-game.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);

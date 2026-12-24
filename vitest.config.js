@@ -1,6 +1,7 @@
 import { defineConfig } from 'vitest/config';
 import forksFiles from './vitest.forks-files.js';
 import { happyDomBundle } from './scripts/happy-dom-bundle.mjs';
+import './scripts/yield-to-game.mjs';
 
 // The production build injects the fork changelog and overview as virtual
 // modules (see changelogPlugin/overviewPlugin in rollup.config.js). Tests have
