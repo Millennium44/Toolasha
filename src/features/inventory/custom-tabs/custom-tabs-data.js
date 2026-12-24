@@ -5,6 +5,7 @@
  */
 
 import { serverNow } from '../../../core/server-clock.js';
+import storage from '../../../core/storage.js';
 import { stampAfter } from '../../../utils/deletion-tombstones.js';
 import { createCuratedRecord } from '../../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../../utils/sync-merge-registry.js';
@@ -1038,6 +1039,21 @@ function foldOverBaseline(stored, held, baseline) {
  * @type {Map<string, Object>}
  */
 const records = new Map();
+
+/**
+ * The tabs as stored right now, past what any page holds. A write still waiting out its debounce is not in them.
+ * @param {string} characterId - Whose tabs
+ * @returns {Promise<Array<Object>|null>} The tree (empty when nothing is stored), or null when it cannot be read
+ */
+export async function readStoredTabs(characterId) {
+    try {
+        const probed = await storage.tryGet(getStorageKey(characterId), STORE);
+        return probed ? normalizeTabs(probed.found ? probed.value?.tabs : []) : null;
+    } catch (error) {
+        console.error('[CustomTabs] Reading the stored tabs failed:', error);
+        return null;
+    }
+}
 
 /** The configs `loadConfig` handed out of a store it could read */
 const readConfigs = new WeakSet();

@@ -25,9 +25,12 @@ const storageMock = vi.hoisted(() => {
         reset() {
             kept.clear();
             mock.down = false;
+            mock.gate = null;
         },
         get: async (key, _store, fallback = null) => kept.get(key) ?? fallback,
+        gate: null,
         tryGet: async (key) => {
+            if (mock.gate) await mock.gate;
             if (mock.down) return null;
             return kept.has(key)
                 ? { found: true, value: structuredClone(kept.get(key)) }
@@ -161,6 +164,12 @@ async function start(config = layout()) {
 
 const read = () => api.read(ME);
 const apply = (operations, fingerprint = read().fingerprint) => api.apply(ME, fingerprint, operations);
+/** Another browser tab of this character writes the record */
+const elsewhere = (change) => {
+    const copy = structuredClone(stored());
+    change(copy);
+    storageMock.kept.set(KEY, copy);
+};
 const byId = (answer, id) => {
     const walk = (tabs) => tabs.flatMap((t) => [t, ...walk(t.children)]);
     return walk(answer.tabs).find((t) => t.id === id);
@@ -261,10 +270,10 @@ describe('read', () => {
 
     test('a belt held under its old name can be moved, removed and put back', async () => {
         await start({ version: 1, tabs: [tab('a', { items: ['/items/small_talisman_belt'] }), tab('b')] });
-        const answer = apply([{ op: 'removeItem', tabId: 'a', itemHrid: '/items/talisman_belt' }]);
+        const answer = await apply([{ op: 'removeItem', tabId: 'a', itemHrid: '/items/talisman_belt' }]);
         expect(answer.ok).toBe(true);
         await flush();
-        expect(api.apply(ME, answer.undo.fingerprint, answer.undo.operations).ok).toBe(true);
+        expect((await api.apply(ME, answer.undo.fingerprint, answer.undo.operations)).ok).toBe(true);
         expect(byId(read(), 'a').entries).toEqual([{ itemHrid: '/items/small_talisman_belt', level: 0 }]);
     });
 
@@ -279,7 +288,7 @@ describe('read', () => {
         storageMock.down = true;
         await start();
         expect(read()).toEqual({ ok: false, ready: false, why: 'the saved tabs could not be read' });
-        expect(api.apply(ME, 'x', [{ op: 'addTab', name: 'n' }])).toMatchObject({ ok: false, ready: false });
+        expect(await api.apply(ME, 'x', [{ op: 'addTab', name: 'n' }])).toMatchObject({ ok: false, ready: false });
         storageMock.down = false;
 
         feature.disable();
@@ -300,10 +309,10 @@ describe('read', () => {
         game.characterId = '999';
         await Promise.resolve();
 
-        expect(api.apply(ME, fingerprint, [{ op: 'renameTab', tabId: 'food', name: 'x' }])).toMatchObject({
+        expect(await api.apply(ME, fingerprint, [{ op: 'renameTab', tabId: 'food', name: 'x' }])).toMatchObject({
             ok: false,
         });
-        expect(api.apply('999', fingerprint, [{ op: 'renameTab', tabId: 'food', name: 'x' }])).toMatchObject({
+        expect(await api.apply('999', fingerprint, [{ op: 'renameTab', tabId: 'food', name: 'x' }])).toMatchObject({
             ok: false,
             why: 'not loaded',
         });
@@ -319,7 +328,7 @@ describe('apply', () => {
         const draw = vi.spyOn(ui, '_applyLayout').mockResolvedValue();
         storageMock.set.mockClear();
 
-        const answer = apply([
+        const answer = await apply([
             {
                 op: 'addTab',
                 ref: 'new',
@@ -361,7 +370,7 @@ describe('apply', () => {
     test('undo puts the arrangement back, and a removed empty tab returns under a new id', async () => {
         await start();
         const before = read();
-        const answer = apply([
+        const answer = await apply([
             { op: 'moveItem', fromTabId: 'food', toTabId: 'empty', itemHrid: PLUM },
             { op: 'removeItem', tabId: 'food', itemHrid: CHEESE },
             { op: 'renameTab', tabId: 'food', name: 'Larder' },
@@ -369,13 +378,13 @@ describe('apply', () => {
             { op: 'addTab', name: 'Temp', index: 1, items: [{ itemHrid: PLUM }, { itemHrid: CHEESE }] },
         ]);
         await flush();
-        const undone = api.apply(ME, answer.undo.fingerprint, answer.undo.operations);
+        const undone = await api.apply(ME, answer.undo.fingerprint, answer.undo.operations);
         expect(undone.ok).toBe(true);
         expect(read().fingerprint).toBe(before.fingerprint);
 
-        const removed = apply([{ op: 'removeTab', tabId: 'empty' }]);
+        const removed = await apply([{ op: 'removeTab', tabId: 'empty' }]);
         await flush();
-        const back = api.apply(ME, removed.undo.fingerprint, removed.undo.operations);
+        const back = await api.apply(ME, removed.undo.fingerprint, removed.undo.operations);
         await flush();
         expect(back.refs.empty).not.toBe('empty');
         expect(read().tabs[2]).toMatchObject({ id: back.refs.empty, name: 'empty', color: '#112233' });
@@ -384,24 +393,28 @@ describe('apply', () => {
 
     test('a removed parent and child come back nested', async () => {
         await start({ version: 1, tabs: [tab('p', { children: [tab('c')] })] });
-        const answer = apply([
+        const answer = await apply([
             { op: 'removeTab', tabId: 'c' },
             { op: 'removeTab', tabId: 'p' },
         ]);
         await flush();
-        const back = api.apply(ME, answer.undo.fingerprint, answer.undo.operations);
+        const back = await api.apply(ME, answer.undo.fingerprint, answer.undo.operations);
         expect(back.ok).toBe(true);
         expect(read().tabs[0].children.map((t) => t.name)).toEqual(['c']);
     });
 
     test('an undo is refused once the player has edited, and survives a collapse', async () => {
         await start();
-        const answer = apply([{ op: 'renameTab', tabId: 'food', name: 'Larder' }]);
+        const answer = await apply([{ op: 'renameTab', tabId: 'food', name: 'Larder' }]);
         const ui = customTabsPanel();
         ui._onToggleTabOpen('food', false);
-        expect(read().fingerprint).toBe(answer.fingerprint);
+        await flush();
+        expect(read().fingerprint).not.toBe(answer.fingerprint);
+        // A plan made from a read is refused by the collapse; the undo is not
+        expect(await apply([], answer.fingerprint)).toMatchObject({ ok: false, why: 'the layout has changed' });
+        expect((await apply([], answer.undo.fingerprint)).ok).toBe(true);
         ui._onDeleteTab('empty');
-        expect(api.apply(ME, answer.undo.fingerprint, answer.undo.operations)).toMatchObject({
+        expect(await api.apply(ME, answer.undo.fingerprint, answer.undo.operations)).toMatchObject({
             ok: false,
             why: 'the layout has changed',
         });
@@ -412,7 +425,7 @@ describe('apply', () => {
         storageMock.set.mockClear();
         const before = read();
 
-        const answer = apply([
+        const answer = await apply([
             { op: 'renameTab', tabId: 'food', name: 'Larder' },
             { op: 'renameTab', tabId: 'nope', name: 'x' },
             { op: 'addItem', tabId: 'food', itemHrid: '/items/nothing' },
@@ -452,16 +465,16 @@ describe('apply', () => {
     test('nothing to do saves nothing', async () => {
         await start();
         storageMock.set.mockClear();
-        const answer = apply([{ op: 'renameTab', tabId: 'food', name: 'food' }]);
+        const answer = await apply([{ op: 'renameTab', tabId: 'food', name: 'food' }]);
         expect(answer).toMatchObject({ ok: true, undo: { operations: [] } });
-        expect(apply([]).ok).toBe(true);
+        expect((await apply([])).ok).toBe(true);
         expect(storageMock.set).not.toHaveBeenCalled();
     });
 
     test('too many edits at once are refused', async () => {
         await start();
         const many = Array.from({ length: 201 }, () => ({ op: 'renameTab', tabId: 'food', name: 'x' }));
-        expect(apply(many)).toMatchObject({ ok: false, why: 'too many operations at once' });
+        expect(await apply(many)).toMatchObject({ ok: false, why: 'too many operations at once' });
     });
 
     test('an open editor refuses, a closed one does not', async () => {
@@ -472,23 +485,23 @@ describe('apply', () => {
         input.value = 'half typ';
         const op = [{ op: 'renameTab', tabId: 'food', name: 'x' }];
 
-        expect(apply(op)).toMatchObject({ ok: false, why: 'a tab editor is open' });
+        expect(await apply(op)).toMatchObject({ ok: false, why: 'a tab editor is open' });
         expect(input.value).toBe('half typ');
         document.querySelector('.toolasha-ct-close-btn').click();
-        expect(apply(op).ok).toBe(true);
+        expect((await apply(op)).ok).toBe(true);
     });
 
     test('a drag under way refuses', async () => {
         await start();
         customTabsPanel()._dragInProgress = true;
-        expect(apply([])).toMatchObject({ ok: false, why: 'the player is dragging' });
+        expect(await apply([])).toMatchObject({ ok: false, why: 'the player is dragging' });
     });
 });
 
 describe('the rest', () => {
     test('a first tab is added to a layout with none', async () => {
         await start(null);
-        const answer = apply([{ op: 'addTab', ref: 'a', name: 'First', items: [{ itemHrid: CHEESE }] }]);
+        const answer = await apply([{ op: 'addTab', ref: 'a', name: 'First', items: [{ itemHrid: CHEESE }] }]);
         expect(answer.ok).toBe(true);
         await flush();
         expect(stored().tabs.map((t) => [t.id, t.items])).toEqual([[answer.refs.a, [CHEESE]]]);
@@ -496,8 +509,10 @@ describe('the rest', () => {
 
     test('an empty string is no color, and a color must be a string', async () => {
         await start({ version: 1, tabs: [tab('a', { color: '' })] });
-        expect(apply([{ op: 'setColor', tabId: 'a', color: ['#aabbcc'] }]).problems[0].why).toBe('no such color');
-        expect(apply([{ op: 'setColor', tabId: 'a', color: '#aabbcc' }]).ok).toBe(true);
+        expect((await apply([{ op: 'setColor', tabId: 'a', color: ['#aabbcc'] }])).problems[0].why).toBe(
+            'no such color'
+        );
+        expect((await apply([{ op: 'setColor', tabId: 'a', color: '#aabbcc' }])).ok).toBe(true);
     });
 
     test('a call that would push an older removal out of memory is refused', async () => {
@@ -509,14 +524,14 @@ describe('the rest', () => {
             { op: 'removeItem', tabId: 'food', itemHrid: CHEESE },
             { op: 'removeItem', tabId: 'food', itemHrid: PLUM },
         ];
-        expect(apply(two)).toMatchObject({ ok: false, why: 'too many recent removals', removalRoom: 1 });
-        const one = apply(two.slice(0, 1));
+        expect(await apply(two)).toMatchObject({ ok: false, why: 'too many recent removals', removalRoom: 1 });
+        const one = await apply(two.slice(0, 1));
         expect(one.ok).toBe(true);
         // At the limit a move can still be taken back, but an add that could not be undone is refused
         await flush();
-        expect(api.apply(ME, one.undo.fingerprint, one.undo.operations).ok).toBe(true);
+        expect((await api.apply(ME, one.undo.fingerprint, one.undo.operations)).ok).toBe(true);
         expect(
-            apply([
+            await apply([
                 { op: 'addItem', tabId: 'empty', itemHrid: CHEESE },
                 { op: 'addItem', tabId: 'empty', itemHrid: PLUM },
             ])
@@ -527,15 +542,17 @@ describe('the rest', () => {
 describe('loadout bindings', () => {
     test('a bound item cannot be taken out, moved or added back in its tab, at any level', async () => {
         await start();
-        const answer = apply([
+        const answer = await apply([
             { op: 'removeItem', tabId: 'gear', itemHrid: BOOK },
             { op: 'moveItem', fromTabId: 'gear', toTabId: 'empty', itemHrid: BOOK },
             { op: 'addItem', tabId: 'gear', itemHrid: BOOK, level: 2 },
         ]);
         expect(answer.problems.map((p) => p.why)).toEqual(Array(3).fill('bound to loadout Boss in "gear"'));
-        expect(apply([{ op: 'moveItem', fromTabId: 'gear', toTabId: 'gear', itemHrid: BOOK, index: 0 }]).ok).toBe(true);
+        expect(
+            (await apply([{ op: 'moveItem', fromTabId: 'gear', toTabId: 'gear', itemHrid: BOOK, index: 0 }])).ok
+        ).toBe(true);
         // The same item in a tab without the binding is free
-        expect(apply([{ op: 'addItem', tabId: 'empty', itemHrid: BOOK }]).ok).toBe(true);
+        expect((await apply([{ op: 'addItem', tabId: 'empty', itemHrid: BOOK }])).ok).toBe(true);
     });
 
     test('what the refusal is for: a level change no longer follows a copy taken out by hand', async () => {
@@ -571,9 +588,9 @@ describe('sync', () => {
         const { fingerprint } = read();
         storageMock.kept.set(KEY, pulled());
         announceSyncPullApplied({ settings: [KEY] });
-        expect(apply([], fingerprint)).toMatchObject({ ok: false, why: 'a sync is being taken in' });
+        expect(await apply([], fingerprint)).toMatchObject({ ok: false, why: 'a sync is being taken in' });
         await vi.waitFor(() => expect(read().tabs).toHaveLength(4));
-        expect(apply([], fingerprint)).toMatchObject({ ok: false, why: 'the layout has changed' });
+        expect(await apply([], fingerprint)).toMatchObject({ ok: false, why: 'the layout has changed' });
     });
 
     /** A pull folds the other device's copy, made before the edit, into what is stored */
@@ -582,30 +599,169 @@ describe('sync', () => {
         const merge = mergeForKey('settings', KEY);
         storageMock.kept.set(KEY, merge.merge(stored(), structuredClone(copy)));
         announceSyncPullApplied({ settings: [KEY] });
-        await vi.waitFor(() => expect(apply([]).ok).toBe(true));
+        await vi.waitFor(async () => expect((await apply([])).ok).toBe(true));
     };
     const ids = () => read().tabs.map((t) => t.id);
 
     test('a removed tab stays gone, and after an undo only the new one is there', async () => {
         await start();
         const old = structuredClone(stored());
-        const removed = apply([{ op: 'removeTab', tabId: 'empty' }]);
+        const removed = await apply([{ op: 'removeTab', tabId: 'empty' }]);
         await flush();
         await pullStale(old);
         expect(ids()).toEqual(['food', 'gear']);
 
-        const back = api.apply(ME, read().fingerprint, removed.undo.operations);
+        const back = await api.apply(ME, read().fingerprint, removed.undo.operations);
         await flush();
         await pullStale(old);
         expect(ids()).toEqual(['food', 'gear', back.refs.empty]);
     });
 
-    test('a pull written but not taken in yet is kept under the edit', async () => {
+    test('a pull written but not taken in yet refuses the edit and is left alone', async () => {
         await start();
-        storageMock.kept.set(KEY, pulled());
-        expect(apply([{ op: 'removeItem', tabId: 'food', itemHrid: CHEESE }]).ok).toBe(true);
+        const other = pulled();
+        storageMock.kept.set(KEY, structuredClone(other));
+        expect(await apply([{ op: 'removeItem', tabId: 'food', itemHrid: CHEESE }])).toMatchObject({
+            ok: false,
+            why: 'the layout has changed',
+        });
         await flush();
-        expect(stored().tabs.map((t) => t.id)).toEqual(['food', 'gear', 'empty', 'theirs']);
-        expect(stored().tabs[0].items).toEqual([LB, PLUM]);
+        expect(stored()).toEqual(other);
+    });
+});
+
+describe('what another browser tab did', () => {
+    test('an undo does not take a tab the player filled elsewhere', async () => {
+        await start();
+        const added = await apply([{ op: 'addTab', ref: 'n', name: 'New', items: [{ itemHrid: CHEESE }] }]);
+        elsewhere((copy) => copy.tabs.at(-1).items.push(PLUM));
+        const undo = await api.apply(ME, added.undo.fingerprint, added.undo.operations);
+        await flush();
+        expect(undo).toMatchObject({ ok: false, why: 'the layout has changed' });
+        expect(stored().tabs.at(-1).items).toEqual([CHEESE, PLUM]);
+    });
+
+    test('an undo does not revert a rename made elsewhere', async () => {
+        await start();
+        const answer = await apply([{ op: 'renameTab', tabId: 'food', name: 'Larder' }]);
+        elsewhere((copy) => {
+            copy.tabs[0].name = 'Pantry';
+        });
+        const undo = await api.apply(ME, answer.undo.fingerprint, answer.undo.operations);
+        await flush();
+        expect(undo).toMatchObject({ ok: false, why: 'the layout has changed' });
+        expect(stored().tabs[0].name).toBe('Pantry');
+    });
+
+    test('a stored read that fails refuses', async () => {
+        await start();
+        storageMock.down = true;
+        expect(await apply([{ op: 'renameTab', tabId: 'food', name: 'x' }])).toMatchObject({
+            ok: false,
+            why: 'the saved tabs could not be read',
+        });
+        expect(customTabsPanel()._config.tabs[0].name).toBe('food');
+    });
+});
+
+describe('what moves during the stored read', () => {
+    /** Start an edit, do something while its read is out, then let the read answer */
+    async function during(meanwhile) {
+        await start();
+        let release;
+        storageMock.gate = new Promise((resolve) => (release = resolve));
+        const pending = apply([{ op: 'renameTab', tabId: 'food', name: 'x' }]);
+        storageMock.gate = null;
+        await meanwhile(customTabsPanel());
+        release();
+        return pending;
+    }
+
+    test.each([
+        ['a character switch', () => (game.characterId = '999'), 'not loaded'],
+        ['a reload of the same character', (ui) => ui._reloadGeneration++, 'not loaded'],
+        ['an editor opening', (ui) => ui._openEditor('gear'), 'a tab editor is open'],
+        ['a pull being taken in', (ui) => ui._pullsPending++, 'a sync is being taken in'],
+        ['a player edit', (ui) => ui._onDeleteTab('empty'), 'the layout has changed'],
+    ])('%s', async (_name, meanwhile, why) => {
+        expect(await during(meanwhile)).toMatchObject({ ok: false, why });
+        expect(customTabsPanel()._config.tabs[0].name).toBe('food');
+    });
+});
+
+describe('after the first review', () => {
+    test('a failed write is reported, and the edit stays held', async () => {
+        await start();
+        storageMock.set.mockResolvedValueOnce(false);
+        const answer = await apply([{ op: 'renameTab', tabId: 'food', name: 'x' }]);
+        expect(answer).toMatchObject({ ok: true, saved: false });
+        expect(byId(read(), 'food').name).toBe('x');
+    });
+
+    test('a name with quotes reaches the editor whole and adds no attribute', async () => {
+        await start();
+        const name = 'a" autofocus data-x="1';
+        expect(await apply([{ op: 'renameTab', tabId: 'food', name }])).toMatchObject({ ok: true, saved: true });
+        customTabsPanel()._openEditor('food');
+        const input = document.querySelector('.toolasha-ct-editor-name');
+        expect(input.value).toBe(name);
+        expect(input.hasAttribute('data-x')).toBe(false);
+    });
+
+    test('undoing an add or a removal inside a closed tab leaves it closed', async () => {
+        await start({ version: 1, tabs: [tab('p', { open: false }), tab('q', { open: false, children: [tab('c')] })] });
+        for (const operations of [
+            [
+                { op: 'addTab', name: 'one', parentId: 'p' },
+                { op: 'addTab', name: 'two', parentId: 'p' },
+            ],
+            [{ op: 'removeTab', tabId: 'c' }],
+        ]) {
+            const answer = await apply(operations);
+            expect((await api.apply(ME, answer.undo.fingerprint, answer.undo.operations)).ok).toBe(true);
+        }
+        expect(read().tabs.map((t) => t.open)).toEqual([false, false]);
+    });
+
+    test('the topmost-tab setting is part of what a plan was made against', async () => {
+        await start();
+        const { fingerprint } = read();
+        game.settings.inventoryTabs_topTabPriority = false;
+        expect(await apply([], fingerprint)).toMatchObject({ ok: false, why: 'the layout has changed' });
+    });
+
+    test('a dragged element that left the page does not hold the drag open', async () => {
+        await start();
+        const ui = customTabsPanel();
+        const tile = document.createElement('div');
+        document.body.appendChild(tile);
+        ui._getHridFromTile = () => CHEESE;
+        ui._setupTileDrag(tile);
+        const start_ = new Event('dragstart');
+        start_.dataTransfer = { setData: () => {} };
+        tile.dispatchEvent(start_);
+        expect(await apply([])).toMatchObject({ ok: false, why: 'the player is dragging' });
+        tile.remove();
+        expect((await apply([])).ok).toBe(true);
+    });
+
+    test('a pull given up after a switch does not mark the new layout unread', async () => {
+        await start();
+        const ui = customTabsPanel();
+        storageMock.down = true;
+        vi.useFakeTimers();
+        const taking = ui._takeInPull(ME);
+        await vi.advanceTimersByTimeAsync(400);
+        await vi.advanceTimersByTimeAsync(800);
+        let release;
+        storageMock.gate = new Promise((resolve) => (release = resolve));
+        await vi.advanceTimersByTimeAsync(1200);
+        // The last read is out: a reload lands before it fails
+        ui._reloadGeneration++;
+        release();
+        storageMock.gate = null;
+        await taking;
+        vi.useRealTimers();
+        expect(ui._configRead).toBe(true);
     });
 });

@@ -930,6 +930,7 @@ export default class CustomTabsUI {
         this._editorTabId = null;
         this._deleteConfirmId = null;
         this._dragInProgress = false; // Suppress click-toggles immediately after a drag-drop
+        this._dragSource = null; // The element the running drag started on
         this._inventoryTabEl = null; // Ref to native Inventory tab button (for restore on cleanup)
         this._expandedSearchHrids = null; // Set of base hrids expanded in the item picker
         this._isApplying = false; // Guard against concurrent _applyLayout calls
@@ -1271,7 +1272,8 @@ export default class CustomTabsUI {
         }
         if (!loaded) {
             console.error('[CustomTabs] Gave up reading the pulled tabs; the tabs in hand stay until a reload');
-            this._configRead = false;
+            // Only for the config the pull was about: a switch during the last read has loaded another
+            if (generation === this._reloadGeneration && this._configCharId === charId) this._configRead = false;
             return;
         }
         if (generation !== this._reloadGeneration || this._configCharId !== charId) return;
@@ -1284,7 +1286,7 @@ export default class CustomTabsUI {
         adoptConfigBaseline(charId, loaded);
         this._boundBaseHrids = null;
         if (!this._isActive) return;
-        if (this._dragInProgress || this._tileDragData) {
+        if (this._isDragging()) {
             this._relayoutAfterDrag = true;
             return;
         }
@@ -1313,7 +1315,7 @@ export default class CustomTabsUI {
         if (this._pullsPending > 0) return 'a sync is being taken in';
         // The editor holds what the player is typing; `_editorTabId` stays set after it closes, so ask the page
         if (document.querySelector('.toolasha-ct-modal-overlay')) return 'a tab editor is open';
-        if (this._dragInProgress || this._tileDragData) return 'the player is dragging';
+        if (this._isDragging()) return 'the player is dragging';
         return null;
     }
 
@@ -1333,9 +1335,25 @@ export default class CustomTabsUI {
         return saved;
     }
 
+    /**
+     * Whether a tile or a tab header is being dragged. A dragged element a redraw removed never fires `dragend`, so
+     * one that has left the page ends its drag here.
+     * @returns {boolean}
+     */
+    _isDragging() {
+        if (!this._dragInProgress && !this._tileDragData) return false;
+        if (this._dragSource && !this._dragSource.isConnected) {
+            this._dragSource = null;
+            this._dragInProgress = false;
+            this._tileDragData = null;
+            return false;
+        }
+        return true;
+    }
+
     /** Redraw a pulled config that arrived mid-drag, now the drag has ended. */
     _flushPullRelayout() {
-        if (!this._relayoutAfterDrag || this._dragInProgress || this._tileDragData) return;
+        if (!this._relayoutAfterDrag || this._isDragging()) return;
         this._relayoutAfterDrag = false;
         if (!this._isActive) return;
         this._removeInjectedEls();
@@ -3631,6 +3649,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         header.draggable = true;
         header.addEventListener('dragstart', (e) => {
             this._dragInProgress = true;
+            this._dragSource = header;
             e.dataTransfer.setData('text/plain', tab.id);
             e.dataTransfer.effectAllowed = 'move';
             header.style.opacity = '0.4';
@@ -3915,6 +3934,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             e.dataTransfer.effectAllowed = 'move';
             tile.classList.add('toolasha-ct-tile-dragging');
             this._tileDragData = { hrid, sourceTabId };
+            this._dragSource = tile;
         });
 
         tile.addEventListener('dragend', () => {
@@ -4220,7 +4240,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             <div class="toolasha-ct-modal-body">
                 <h3>Edit Tab</h3>
                 <label>Name</label>
-                <input type="text" class="toolasha-ct-editor-name" value="${this._escHtml(tab.name)}">
+                <input type="text" class="toolasha-ct-editor-name" >
 
                 <label>Color</label>
                 <div class="toolasha-ct-swatches"></div>
@@ -4259,6 +4279,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         document.body.appendChild(overlay);
 
         const nameInput = modal.querySelector('.toolasha-ct-editor-name');
+        // As a property, not markup: a name may hold quotes
+        nameInput.value = tab.name ?? '';
         nameInput.focus();
         nameInput.addEventListener('change', () => {
             this._config = renameTab(this._config, tabId, nameInput.value.trim() || 'Untitled');

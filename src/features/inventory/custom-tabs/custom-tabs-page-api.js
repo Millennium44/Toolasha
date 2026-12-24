@@ -7,19 +7,27 @@
  *
  * - Every call names the character it is about. Feature off, a layout not read back from storage, or another
  *   character: refused, `ready: false`.
- * - `apply` takes the fingerprint its operations were planned against. It checks every operation on a copy first and
- *   commits all of them or none, in one call with nothing awaited.
+ * - `apply` takes the fingerprint its operations were planned against. It reads the stored layout first and refuses
+ *   when that is not what this page holds (another browser tab has edited it, or a save here has not landed; reload
+ *   the page if it stays so), then checks every operation on a copy and commits all of them or none, with nothing
+ *   awaited between the checks and the edit.
  * - A tab never changes parent (the sync merge pairs tabs by place, so a moved one would come back at its old one),
  *   and only an empty tab can be removed.
  * - A loadout binding keeps its items: in the tab that holds the binding, an item the binding lists (at any level)
  *   cannot be added, removed or moved out. Reordering inside the tab is allowed.
  * - Only so many item removals are remembered for sync (`removalRoom` in `read`); a call that would push an older
  *   one out, or leave no room to undo itself, is refused, since a forgotten removal comes back from another device.
- * - An answer's `undo` is more operations for `apply`, planned against the new fingerprint, so it is refused once the
- *   layout has changed again. The stored layout is never put back wholesale: its old stamps would lose every sync.
+ * - An answer's `undo` is more operations for `apply`, planned against the new arrangement, so it is refused once
+ *   tabs or their entries have changed again (a collapse alone does not void it). The stored layout is never put back
+ *   wholesale: its old stamps would lose every sync.
  *
- * Answers are plain data: `{ok: true, ...}` or `{ok: false, why}`. An `ok` edit is in memory and its save is on the
- * way; it does not say that the save has landed.
+ * Known limits, which the stored read cannot see: an edit on a device not yet synced, or one another browser tab has
+ * not written yet (a few seconds). Removing a tab can take such an edit with it, as the panel's own delete does. And a
+ * sync brings back items this call removed when an out-of-date copy of that tab was edited afterwards: the merge
+ * keeps both lists then, for these removals as for the player's.
+ *
+ * Answers are plain data: `{ok: true, ...}` or `{ok: false, why}`. `saved: false` on an `ok` edit means the edit is
+ * held and drawn but its write failed; the panel's next save carries it.
  */
 
 import config from '../../../core/config.js';
@@ -38,6 +46,7 @@ import {
     insertItem,
     moveItem,
     moveTab,
+    readStoredTabs,
     removeItem,
     removeTab,
     renameTab,
@@ -111,9 +120,9 @@ function arrangement(tabs) {
     }));
 }
 
-/** @returns {string} A short text that changes when the arrangement does (two FNV-1a hashes of it) */
-function fingerprintOf(held) {
-    const text = stableStringify(arrangement(held.tabs));
+/** @returns {string} A short text that changes when the value does (two FNV-1a hashes of it) */
+function hashOf(value) {
+    const text = stableStringify(value);
     let a = 0x811c9dc5;
     let b = 0xcbf29ce4;
     for (let i = 0; i < text.length; i++) {
@@ -121,6 +130,20 @@ function fingerprintOf(held) {
         b = Math.imul(b ^ text.charCodeAt(text.length - 1 - i), 0x01000193) >>> 0;
     }
     return `${text.length.toString(36)}-${a.toString(36)}-${b.toString(36)}`;
+}
+
+/** @returns {string} The arrangement's mark: what an undo is planned against */
+const arrangementMark = (tabs) => hashOf(arrangement(tabs));
+
+/** @returns {boolean} The `inventoryTabs_topTabPriority` setting */
+const topmostOnly = () => Boolean(config.getSetting('inventoryTabs_topTabPriority'));
+
+/** The arrangement's mark, and one for what else decides where items are drawn: open tabs and the topmost setting */
+function fingerprintOf(held) {
+    const openTabs = flatten(held.tabs)
+        .filter(({ tab }) => tab.open === true)
+        .map(({ tab }) => tab.id);
+    return `${arrangementMark(held.tabs)}.${hashOf([openTabs, topmostOnly()])}`;
 }
 
 /** The names of the loadouts bound to a tab that list this item at any level */
@@ -231,7 +254,7 @@ function placement(held, topTabPriority) {
 function read(characterId) {
     const { held, why } = open(characterId);
     if (!held) return no(why);
-    const topTabPriority = Boolean(config.getSetting('inventoryTabs_topTabPriority'));
+    const topTabPriority = topmostOnly();
     return structuredClone({
         ok: true,
         ready: true,
@@ -319,7 +342,9 @@ const OPERATIONS = {
             inverse.unshift({ op: 'removeItem', tabId, itemHrid, level });
         }
         if (index < siblings.length) next = moveTab(next, tabId, index);
-        inverse.push({ op: 'removeTab', tabId });
+        // Adding opens the parent; an undo closes it again, or keeps it closed
+        if (parent && typeof op.parentOpen === 'boolean') next = setTabOpen(next, parent.id, op.parentOpen);
+        inverse.push({ op: 'removeTab', tabId, ...(parent && !parent.open ? { parentOpen: false } : {}) });
         return { next, inverse, created: tabId };
     },
 
@@ -420,8 +445,11 @@ const OPERATIONS = {
             color: tab.color || null,
             transmuteButton: tab.transmuteButton === true,
             open: tab.open === true,
+            ...(parent ? { parentOpen: parent.open === true } : {}),
         };
-        return { next: removeTab(scratch, tab.id), inverse: [again] };
+        let next = removeTab(scratch, tab.id);
+        if (parent && typeof op.parentOpen === 'boolean') next = setTabOpen(next, parent.id, op.parentOpen);
+        return { next, inverse: [again] };
     },
 };
 
@@ -458,18 +486,38 @@ const weight = (op) => 1 + (Array.isArray(op?.items) ? op.items.length : 0);
  * @param {string} characterId - Whose layout
  * @param {string} fingerprint - The `read` the operations were planned against
  * @param {Array<Object>} operations - In order
- * @returns {Object} `{ok, fingerprint, refs, undo: {fingerprint, operations}}`, or `{ok: false, why, problems?}`
- *   where `problems` is `[{index, why}]` by operation
+ * @returns {Promise<Object>} `{ok, saved, fingerprint, refs, undo: {fingerprint, operations}}`, or
+ *   `{ok: false, why, problems?}` where `problems` is `[{index, why}]` by operation
  */
-function apply(characterId, fingerprint, operations) {
-    const { panel, held, why } = open(characterId);
-    if (!held) return no(why);
-    const busy = panel.outsideEditRefusal();
+async function apply(characterId, fingerprint, operations) {
+    const asked = open(characterId);
+    if (!asked.held) return no(asked.why);
+    const { panel } = asked;
+    const generation = panel._reloadGeneration;
     const answer = (reason, extra) => ({ ok: false, ready: true, why: reason, ...extra });
-    if (busy) return answer(busy);
-    if (fingerprint !== fingerprintOf(held)) return answer('the layout has changed');
+    /** Why the layout in hand cannot take an edit planned against `fingerprint`, or null */
+    const stale = (layout) => {
+        const busy = panel.outsideEditRefusal();
+        if (busy) return busy;
+        // An undo is planned against the arrangement alone
+        const planned = [fingerprintOf(layout), arrangementMark(layout.tabs)];
+        return planned.includes(fingerprint) ? null : 'the layout has changed';
+    };
+    const early = stale(asked.held);
+    if (early) return answer(early);
     if (!Array.isArray(operations)) return answer('operations is not a list');
     if (operations.reduce((sum, op) => sum + weight(op), 0) > MAX_EDITS) return answer('too many operations at once');
+
+    const stored = await readStoredTabs(characterId);
+    // Everything may have moved during the read. Nothing is awaited from here until the edit is held and asked saved
+    const now = open(characterId);
+    if (!now.held) return no(now.why);
+    if (now.panel !== panel || panel._reloadGeneration !== generation) return no(NOT_LOADED);
+    const late = stale(now.held);
+    if (late) return answer(late);
+    if (!stored) return answer('the saved tabs could not be read');
+    const { held } = now;
+    if (arrangementMark(stored) !== arrangementMark(held.tabs)) return answer('the layout has changed');
 
     const refs = new Map();
     const problems = [];
@@ -502,18 +550,22 @@ function apply(characterId, fingerprint, operations) {
         return answer('too many recent removals', { removalRoom: MAX_ITEM_TOMBSTONES - removals(held).length });
     }
 
-    if (changed) {
-        panel.commitOutsideEdit(scratch)?.catch((error) => {
-            console.error('[CustomTabs] Failed to persist an edit from another script:', error);
-        });
-    }
-    const now = fingerprintOf(scratch);
-    return structuredClone({
+    const saving = changed ? panel.commitOutsideEdit(scratch) : Promise.resolve(true);
+    // Read off before the write is waited for: the layout may be edited again meanwhile
+    const done = structuredClone({
         ok: true,
-        fingerprint: now,
+        fingerprint: fingerprintOf(scratch),
         refs: Object.fromEntries(refs),
-        undo: { fingerprint: now, operations: undo },
+        undo: { fingerprint: arrangementMark(scratch.tabs), operations: undo },
     });
+    let saved = false;
+    try {
+        saved = (await saving) === true;
+    } catch (error) {
+        console.error('[CustomTabs] Failed to persist an edit from another script:', error);
+    }
+    // Not put back on a failed write: the player may have edited on top of it, and the next save carries both
+    return { ...done, saved };
 }
 
 export default {
