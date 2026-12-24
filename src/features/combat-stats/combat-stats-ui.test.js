@@ -84,8 +84,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getActionDetails: (hrid) => (hrid === '/actions/combat/chimerical_den' ? { name: 'Chimerical Den' } : null),
         getCurrentCharacterId: () => store.charId,
         getCurrentCharacterName: () => store.charName,
-        // The zone actually being fought, for chatContext to look up the
-        // difficulty tier `combatDropLuck.resultFor` needs
+        // What the queue says is being fought, which need not be the run on show
         getCurrentActions: () => mocks.currentActions,
         on: (event, cb) => {
             (dataListeners[event] ??= []).push(cb);
@@ -220,6 +219,7 @@ beforeEach(() => {
         combatStartTime: null,
         durationSeconds: 600,
         actionHrid: '/actions/combat/chimerical_den',
+        difficultyTier: 0,
         players: [player('LiveGuy', 5000, true)],
     };
     mocks.sessions = [ARCHIVED];
@@ -593,6 +593,30 @@ describe('the Chat button on the popup', () => {
     test('luck for the same zone but a different difficulty tier is also left out', async () => {
         const input = chatInput();
         mocks.luck = { percentile: 0.73, players: [], actionHrid: '/actions/combat/chimerical_den', difficultyTier: 3 };
+
+        await combatStatsUI.showPopup();
+        chatButton().click();
+        await flush();
+
+        expect(input.value).not.toContain('luck');
+    });
+
+    test('luck is read at the tier the run recorded, not the one queued since', async () => {
+        const input = chatInput();
+        mocks.live = { ...mocks.live, difficultyTier: 3 };
+        mocks.luck = { percentile: 0.73, players: [], actionHrid: '/actions/combat/chimerical_den', difficultyTier: 3 };
+
+        await combatStatsUI.showPopup();
+        chatButton().click();
+        await flush();
+
+        expect(input.value).toContain('73rd pct luck');
+    });
+
+    test('a run that recorded no tier carries no luck', async () => {
+        const input = chatInput();
+        delete mocks.live.difficultyTier;
+        mocks.luck = { percentile: 0.73, players: [], actionHrid: '/actions/combat/chimerical_den', difficultyTier: 0 };
 
         await combatStatsUI.showPopup();
         chatButton().click();

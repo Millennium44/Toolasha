@@ -35,7 +35,6 @@ import { shortDuration } from '../../utils/overlay-format.js';
 import { compareBurnToSim, formatBurnLine } from '../../utils/consumable-burn.js';
 import { readScoped, writeScoped } from '../../utils/character-key.js';
 import { fromCurrentBuild } from '../../utils/script-version.js';
-import { runningAction } from '../../utils/combat-actions.js';
 import { fillChatOrCopy, describeChatFill, chatBudgetBytes, utf8Length } from '../../utils/chat-fill.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 import { showToast } from '../../utils/toast.js';
@@ -445,13 +444,11 @@ class CombatStatsUI {
                 // for the zone this snapshot is actually of — otherwise a zone
                 // switch can share the previous zone's luck under the new one's
                 // name until a battle in the new zone has been analysed
-                // The running instance: the same zone can also sit queued at another tier
-                const live = runningAction(
-                    dataManager.getCurrentActions?.() || [],
-                    (action) => action.actionHrid === actionHrid
-                );
-                const difficultyTier = Number(live?.difficultyTier) || 0;
-                const luck = combatDropLuck?.resultFor?.({ actionHrid, difficultyTier });
+                // The tier the run itself recorded, never the queue's: an ended run is not what is being
+                // fought now. A run with none (an older build, or two tiers) matches no reading below
+                const difficultyTier = combatData?.difficultyTier;
+                const tierKnown = Number.isInteger(difficultyTier);
+                const luck = tierKnown ? combatDropLuck?.resultFor?.({ actionHrid, difficultyTier }) : null;
                 if (luck) {
                     const placed = luck.players?.find((player) => player.name === stats.name);
                     if (placed) luckPercentile = placed.percentile;
@@ -467,7 +464,9 @@ class CombatStatsUI {
                     // completion, not per monster. What it can be asked instead
                     // is how its chests are running, watched per character the
                     // same way the model's percentile is.
-                    const chest = combatDropLuck?.dungeonChestLuckFor?.({ actionHrid, difficultyTier });
+                    const chest = tierKnown
+                        ? combatDropLuck?.dungeonChestLuckFor?.({ actionHrid, difficultyTier })
+                        : null;
                     const player = chest?.players?.find((entry) => entry.name === stats.name);
                     const percentile = player?.luck?.percentile;
                     if (Number.isFinite(percentile)) {
