@@ -6,6 +6,8 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+<!-- shipped in 3.105.0 -->
+
 ### Right prices for items new to the market
 
 Items from the new patch such as Ancient Lumber, Ethereal Fabric and Dragon Scale Coffee were counted well above what they sell for, which made crafting them look far more profitable than it is. Prices now follow what players really pay.
@@ -10015,6 +10017,71 @@ The marketplace layout change gave the price row its own "Max" button and put it
 ### Combat sim nets the market sale tax off drop revenue
 
 The simulator valued every drop at its gross market price, so profit ignored the sale tax entirely — which is why the rise to 5% never moved it. Every drop-revenue path now nets the tax off each non-coin drop, cowbell bags at their own 18%: the Results summary, the Drops table's Gold columns, and the comparison and upgrade rows. Coin drops stay whole.
+
+## [3.105.0](https://github.com/Millennium44/Toolasha/compare/v3.104.0...v3.105.0) (2026-12-24)
+
+### Features
+
+- keep the running alchemy walk order until its own control changes it ([233b198](https://github.com/Millennium44/Toolasha/commit/233b198d14717ab7d3336169da874f5bde281c77))
+- list and price the talisman belts a build with none could try ([166837f](https://github.com/Millennium44/Toolasha/commit/166837f4a1a001d9077f5848e708ff946397e00b))
+- queue alchemy goes through a tab most profitable first ([4c093c6](https://github.com/Millennium44/Toolasha/commit/4c093c66d6026fee4f8b2b953d4ba691e435e947))
+- talisman lines can be ranked on a belt you do not wear ([92905bb](https://github.com/Millennium44/Toolasha/commit/92905bbbc77513665029b86a3078978ebb7c4c66))
+- the upgrade tab tries your talismans on a belt you do not wear ([aa93eaf](https://github.com/Millennium44/Toolasha/commit/aa93eafdfc7cc03eda9cafcee45360c3171d0266))
+
+### Bug Fixes
+
+- a build with no belt asks for no reroll rows in the upgrade tab ([6698578](https://github.com/Millennium44/Toolasha/commit/6698578d63b23dcd01ecfcff884be51f80fbb602))
+- a color put back to its default no longer counts as changed ([e5e8326](https://github.com/Millennium44/Toolasha/commit/e5e83261f7300c0db0ca0f1ec9d87741047b4749))
+- a few odd sales cannot stretch an item's price range ([d8f7b4b](https://github.com/Millennium44/Toolasha/commit/d8f7b4be117f23eba25d172db3961dce4b86770c))
+- a phone tab header with both sell buttons keeps its edit icons on screen ([9f607d2](https://github.com/Millennium44/Toolasha/commit/9f607d2064b604a3ccd03d8420d9dc065755379a))
+- a tried belt costs the lowest one for sale, not the best buy offer ([8977d37](https://github.com/Millennium44/Toolasha/commit/8977d37c8f993503ab86924206004558e9b0738f))
+- a tried belt goes only with talismans the player has ([ba87483](https://github.com/Millennium44/Toolasha/commit/ba8748368c46c15599274ee0427d19de0d8d5823))
+- achievement finisher resolves the belt, explorer gear and level 100 gather goals ([6a47282](https://github.com/Millennium44/Toolasha/commit/6a472822b1a074d73f667f578aec20599e586c17))
+- bigger small header buttons on touch screens ([49c900e](https://github.com/Millennium44/Toolasha/commit/49c900ed61b553f63d5f4b21b3875b40518256ae))
+- character select places server offline times on this device's clock ([80e1e2b](https://github.com/Millennium44/Toolasha/commit/80e1e2babfb588e27fd4ef99f588fd3d25391033))
+- charm panel marks an ask that came from the game's item value ([95ee41b](https://github.com/Millennium44/Toolasha/commit/95ee41b8217c31ffda03bc88af9d7e60cee29b85))
+- dungeon tracker background is opaque like the other panels ([f94c081](https://github.com/Millennium44/Toolasha/commit/f94c081753bf2b0edae2675fbbc4b8df58d0de3e))
+- enhancement tracker title is not clipped on a phone ([1e75c1d](https://github.com/Millennium44/Toolasha/commit/1e75c1d1b82f5029e17a8c2f2def8c4126fc336e))
+- enhancing rare find counts the guild shrine, seal and moopass ([7cb76a3](https://github.com/Millennium44/Toolasha/commit/7cb76a3b0beb7a1a2aa1a12d6962c0aa6bdae018))
+- eternal holy cow and ancient arcane tree cards show their own collection counts ([53e1c0f](https://github.com/Millennium44/Toolasha/commit/53e1c0fc894bd080c615c6c33b0e7de4f08add61))
+- items new to the market keep their real prices instead of an assumed range ([ee78a05](https://github.com/Millennium44/Toolasha/commit/ee78a0526aa443fc9a696b0769b992c9e8127705))
+- lab sim skilling rooms count house rooms and the gear's own experience ([1d30bf8](https://github.com/Millennium44/Toolasha/commit/1d30bf8944fb306ebc42f7dace82a3303b9a9c59))
+- market history opens from ctrl+k ([4ae632e](https://github.com/Millennium44/Toolasha/commit/4ae632ea46247c2dee93cbbde8ea74bd050cb920))
+- net worth counts task crystals at the task tokens they cost ([7fd40c9](https://github.com/Millennium44/Toolasha/commit/7fd40c90556317f9e425adb89b5957d0a204f5c6))
+- restore buttons show after first-time setup applies a preset ([62087fd](https://github.com/Millennium44/Toolasha/commit/62087fd42e6a1e4bef0950a8ad0fd52cd7f3e2b3))
+- the damage graph carries on after two quick refreshes in a fight ([dfe2c2b](https://github.com/Millennium44/Toolasha/commit/dfe2c2b14be1e579b68e400e32a5c9476d071801))
+- tick period keeps unit state current while the tab is hidden ([3e157c3](https://github.com/Millennium44/Toolasha/commit/3e157c39a909a03b8d29477a9f78259ddb7406e3))
+
+### Performance Improvements
+
+- the dps graph stops rewriting its saved series while nothing changes ([bd86a4a](https://github.com/Millennium44/Toolasha/commit/bd86a4a97579b2e656e440c8fa6723d0a0a9f4a9))
+- tick period clusters its intervals in one pass over the sorted sample ([80c3b58](https://github.com/Millennium44/Toolasha/commit/80c3b584d346a1bfd0e6e070e1bb59e252c3d188))
+
+### Documentation
+
+- changelog for bigger phone buttons and small panel fixes ([3d69fa2](https://github.com/Millennium44/Toolasha/commit/3d69fa24ceee22e70550401c876702c5f16a9eb4))
+- changelog for task crystals in net worth ([ad6c467](https://github.com/Millennium44/Toolasha/commit/ad6c46731e6b0eae44939d0cba01e2af9b605f6d))
+- changelog for the achievement goals and the old-code round ([f3a9331](https://github.com/Millennium44/Toolasha/commit/f3a93313285251839795e512a38153e753372cbd))
+- changelog for the lab sim skilling room fixes ([8add5e6](https://github.com/Millennium44/Toolasha/commit/8add5e69dfb52c5046da8af63b6dfba29f96a104))
+- changelog for the queue alchemy order ([259fe64](https://github.com/Millennium44/Toolasha/commit/259fe64fc7c240b182ab0c988e43b65b878c7e73))
+- changelog for the rare find line and character select status ([af2436d](https://github.com/Millennium44/Toolasha/commit/af2436d4b662e0279c3bb6bc75aadf48d6ed8271))
+- changelog for trying a belt, and what's new ordered by impact ([a1fcc59](https://github.com/Millennium44/Toolasha/commit/a1fcc597bc7b75e4e5664ed6ae3c39670586f8b2))
+- changelog line for the estimated charm price ([5586e4b](https://github.com/Millennium44/Toolasha/commit/5586e4bc1c7f01e520252218f5f8d1b4ccf6b2e9))
+- restore the blank line between two changelog entries ([3e64ddc](https://github.com/Millennium44/Toolasha/commit/3e64ddcd411d4963ae2cafcb455f3408fcacc77f))
+- restore the blank line the merge took from the changelog ([3c10b93](https://github.com/Millennium44/Toolasha/commit/3c10b933d65532a59d8d7db456d809a3a36c53ee))
+
+### Tests
+
+- enhanced experience gear reaches the lab sim at the game table's scale ([4a9ccfb](https://github.com/Millennium44/Toolasha/commit/4a9ccfb7f9d8826f0dd946193bde8e3d090d8fe6))
+- new market items keep their file prices through getPrice ([d13c83d](https://github.com/Millennium44/Toolasha/commit/d13c83d96916f32e042620590cd1922d61dc2922))
+- patch achievement fixtures use the live level requirements ([9ddc529](https://github.com/Millennium44/Toolasha/commit/9ddc52951728339ad7783d0d2d8c1df57b841596))
+
+### Miscellaneous Chores
+
+- format the belt picker files ([0399773](https://github.com/Millennium44/Toolasha/commit/0399773ed63305522cc38a4e1a0dd86a92f42b3d))
+- merge main into the lab sim branch ([d322e54](https://github.com/Millennium44/Toolasha/commit/d322e5485b3b735cf6ccc287b5adbced6fb7c4e4))
+- merge main into the task crystal branch ([56baf7d](https://github.com/Millennium44/Toolasha/commit/56baf7da1b967a3f7359945bce2ef344ada2f50a))
+- tests and builds run below normal priority on windows ([19818e2](https://github.com/Millennium44/Toolasha/commit/19818e2f5a48ff684bcf16b38da7ddcc6dca1ce0))
 
 ## [3.104.0](https://github.com/Millennium44/Toolasha/compare/v3.103.0...v3.104.0) (2026-12-24)
 
