@@ -526,7 +526,7 @@ vi.mock('./combat-sim-adapter.js', async () => {
         getCurrentCombatZone: () => null,
         getCommunityBuffs: () => ({}),
         calculateExpectedDrops: () => mocks.drops,
-        calculateDungeonKeyCosts: () => [],
+        calculateDungeonKeyCosts: (_dropMap, getKeyPrice) => mocks.dungeonKeys?.(getKeyPrice) ?? [],
         calculateSimRevenue: (simResult, gameData, playerHrid, _hours, options) => {
             mocks.revenueCalls.push(playerHrid);
             mocks.revenueOptions.push(options);
@@ -837,6 +837,13 @@ vi.mock('./upgrade-advisor.js', async (importOriginal) => {
         },
     };
 });
+
+// No dungeon key has a price here
+vi.mock('../../utils/key-cost.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    getKeyUnitCost: () => null,
+    getKeyCostInfo: () => ({ unitCost: null, estimated: false }),
+}));
 
 const { default: ui, profitGapMark, unpricedCostFloorMark } = await import('./combat-sim-ui.js');
 
@@ -1156,6 +1163,28 @@ describe('Results: a running cost nothing prices is marked, never counted as fre
         // The detail view of the unpriced run: its expenses are a floor, its profit a ceiling
         expect(results.querySelectorAll('[data-unpriced-cost]').length).toBeGreaterThan(0);
         expect(results.querySelectorAll('[data-unpriced-ceiling]').length).toBeGreaterThan(1);
+    });
+
+    test('every Total Key Costs figure carries the mark when a key has no price', () => {
+        const shown = ui._simHistory[1];
+        shown.simResult.isDungeon = true;
+        shown.simResult.dungeonsCompleted = 3;
+        shown.simResult.dungeonsFailed = 0;
+        mocks.dungeonKeys = (getKeyPrice) => {
+            const unitCost = getKeyPrice('/items/chimerical_chest_key');
+            return [{ itemHrid: '/items/chimerical_chest_key', name: 'Key', count: 3, unitCost, totalCost: 0 }];
+        };
+        try {
+            ui._displayResults(shown.simResult, shown.hours, shown.gameData);
+        } finally {
+            mocks.dungeonKeys = null;
+        }
+        const label = [...ui.panel.querySelectorAll('#mwi-csim-results span')].find(
+            (el) => el.textContent === 'Total Key Costs'
+        );
+        const figures = [...label.parentElement.children].filter((el) => /\d/.test(el.textContent));
+        expect(figures).toHaveLength(3);
+        for (const figure of figures) expect(figure.querySelector('[data-unpriced-cost]')).not.toBeNull();
     });
 
     test('a fully priced run shows no unpriced mark anywhere in its detail view', () => {

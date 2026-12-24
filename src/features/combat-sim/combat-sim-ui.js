@@ -11052,10 +11052,12 @@ class CombatSimUI {
             html += `<span style="color:#aaa; font-weight:700; flex:1;">Total Key Costs</span>`;
             html += `<span style="${colNum}"></span>`;
             html += `<span style="${colNum}"></span>`;
-            html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(keyCostPerHr)}>${unpricedCostFloorMark(keyUnpriced) || estimatedFigureMark(keyEstimated)}${formatKMB(Math.round(keyCostPerHr))}</span>`;
-            html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(keyCostPerHr * 24)}>${formatKMB(Math.round(keyCostPerHr * 24))}</span>`;
+            // All three figures carry the mark, as the Total Expenses row's do
+            const keyTotalMark = unpricedCostFloorMark(keyUnpriced) || estimatedFigureMark(keyEstimated);
+            html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(keyCostPerHr)}>${keyTotalMark}${formatKMB(Math.round(keyCostPerHr))}</span>`;
+            html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(keyCostPerHr * 24)}>${keyTotalMark}${formatKMB(Math.round(keyCostPerHr * 24))}</span>`;
             html += `<span style="${colNum}"></span>`;
-            html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(keyCostTotal)}>${formatKMB(Math.round(keyCostTotal))}</span>`;
+            html += `<span style="color:${costColor}; font-weight:700; ${colGold}"${exactTitleAttr(keyCostTotal)}>${keyTotalMark}${formatKMB(Math.round(keyCostTotal))}</span>`;
             html += '</div>';
             html += LOOT_SCROLL_CLOSE;
             html += '</div>';
