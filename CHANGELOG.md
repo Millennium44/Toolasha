@@ -218,7 +218,16 @@ The Trade Ledger, Overbid table, Goal Planner and Market History now say they ar
 
 - When the browser fails to read a saved record, it is no longer overwritten: listing ages, trade history, price panel settings, listing order, saved profiles, game modes, net worth item changes, food and drink counts, Goal Planner loadout, reroll caps, monster stat checks, and chest and dungeon panel settings.
 - All Off and presets stop, and say why, when the undo copy cannot be read or saved.
+- A guild trial recording from before a reload is joined to the new one instead of being lost.
 - A setting that changes your net worth is not counted as growth after a failed read.
+
+### Pasted parties, luck and the overbid table say what is missing
+
+- A damaged slot in a pasted party is named, and Party Finder says when a teammate wears a talisman line the game removed.
+- Two players with the same name in a saved party each keep their own pick.
+- The luck shared in chat is for the tier the run was fought at, and is left out when that is unknown.
+- The overbid table says when your hidden or silenced listings could not be read, and does not pop up until they are.
+- Leaving a guild clears its saved building levels.
 
 ### Sync tells you when something is wrong
 
