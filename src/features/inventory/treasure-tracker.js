@@ -88,7 +88,7 @@ import {
 import { findBestTaskShopValue, TASK_TOKEN_HRID } from '../../utils/task-shop-value.js';
 import { expectedValueCalculator } from '../../utils/bundle-bridge.js';
 import { COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
-import { readScoped, writeScoped } from '../../utils/character-key.js';
+import { readScoped, readScopedChecked, writeScoped } from '../../utils/character-key.js';
 import { createPersistedRecord } from '../../utils/persisted-record.js';
 import { toCsv, csvFilename, downloadCsv } from '../../utils/csv-export.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
@@ -703,6 +703,8 @@ class TreasureTracker {
         this.isInitialized = false;
         /** The character whose saved settings `this.settings` holds, once `initialize()` has read them */
         this.settingsLoadedFor = undefined;
+        /** The saved settings could not be read, so the defaults in hand must not be saved over them */
+        this.settingsUnread = false;
         /** The cowbell choice read on its own for a character whose tracker is off: `{ charId, value }` */
         this.cowbellPreference = null;
         /** The character a stand-alone cowbell read is under way for */
@@ -816,8 +818,9 @@ class TreasureTracker {
         this.tally = this.ledger.get();
         await this._purgeScrollRowsOnce(owner);
         if (!this._stillOurs(owner)) return;
-        const saved = await readScoped(SETTINGS_KEY, 'settings', null, ADOPT_LEGACY);
+        const { ok, value: saved } = await readScopedChecked(SETTINGS_KEY, 'settings', ADOPT_LEGACY);
         if (!this._stillOurs(owner)) return;
+        this.settingsUnread = !ok;
         if (saved) this.settings = { ...DEFAULT_SETTINGS, ...saved };
         this.settingsLoadedFor = owner.charId;
         // Reapplied every initialize, not just the first: a character switch
@@ -900,6 +903,7 @@ class TreasureTracker {
             // Those defaults are no character's saved choice: the alchemy lines' cowbell worth reads the saved one
             // again (on its own while the tracker is off) rather than taking "counted" from the reset
             this.settingsLoadedFor = undefined;
+            this.settingsUnread = false;
             this.cowbellPreference = null;
             this.isInitialized = false;
         } catch (error) {
@@ -1573,6 +1577,10 @@ class TreasureTracker {
     }
 
     _saveSettings() {
+        if (this.settingsUnread) {
+            console.warn('[TreasureTracker] Not saving: the saved settings could not be read. Reload to try again');
+            return;
+        }
         writeScoped(SETTINGS_KEY, this.settings, 'settings').catch((error) => {
             console.error('[TreasureTracker] Saving treasure settings failed:', error);
         });

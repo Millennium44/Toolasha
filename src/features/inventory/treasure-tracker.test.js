@@ -409,6 +409,34 @@ describe('the scroll-row purge, once per character', () => {
         expect(stored[SCROLL]).toMatchObject({ opened: 0, loot: {} });
     });
 
+    test('settings that could not be read are not replaced by the defaults on the next change', async () => {
+        config.getSetting.mockImplementation((id) => id === 'treasureTracker');
+        const saved = { valueCowbells: false, expandedChests: [CHEST] };
+        const settings = storageMock.storeFor('settings');
+        settings.set('treasureSettings_char-1', saved);
+        const { get, tryGet } = storageMock;
+        // As storage answers a failed read: the default, or null where the caller asks
+        storageMock.get = async (key, store, fallback = null) =>
+            key === 'treasureSettings_char-1' ? fallback : get(key, store, fallback);
+        storageMock.tryGet = async (key, store) => (key === 'treasureSettings_char-1' ? null : tryGet(key, store));
+        try {
+            await treasureTracker.initialize();
+        } finally {
+            Object.assign(storageMock, { get, tryGet });
+        }
+        treasureTracker._saveSettings();
+        await Promise.resolve();
+        expect(settings.get('treasureSettings_char-1')).toEqual(saved);
+
+        // A later start reads them, and saving works again
+        treasureTracker.disable();
+        await treasureTracker.initialize();
+        expect(treasureTracker.settings.valueCowbells).toBe(false);
+        treasureTracker.settings.valueCowbells = true;
+        treasureTracker._saveSettings();
+        await vi.waitFor(() => expect(settings.get('treasureSettings_char-1').valueCowbells).toBe(true));
+    });
+
     test('an hrid the game data cannot name is left alone', async () => {
         config.getSetting.mockImplementation((id) => id === 'treasureTracker');
         storageMock
