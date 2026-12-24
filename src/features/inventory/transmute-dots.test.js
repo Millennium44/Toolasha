@@ -242,6 +242,23 @@ describe('redraws', () => {
         expect(dotOf(a)).toBeNull();
     });
 
+    test('repainting a tile that already has its dot reads no computed style', () => {
+        world.gains['/items/gem'] = '2K';
+        const a = tile('gem');
+        grid(a);
+        dots.initialize();
+        vi.advanceTimersByTime(500);
+        const read = vi.spyOn(window, 'getComputedStyle');
+
+        world.gains['/items/gem'] = '9K';
+        world.priceListeners.forEach((cb) => cb());
+        vi.advanceTimersByTime(500);
+
+        expect(dotOf(a).title).toContain('+9K/hr');
+        expect(read).not.toHaveBeenCalled();
+        read.mockRestore();
+    });
+
     test('a burst of price changes shares one sweep, and an unchanged grid is worked out once per item', () => {
         world.gains['/items/gem'] = '2K';
         grid(tile('gem'), tile('gem'));

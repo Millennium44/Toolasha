@@ -298,7 +298,10 @@ function paint(itemElem, win, craft, hrid) {
         .join('\n');
     const dots = [...itemElem.querySelectorAll(`.${DOT_CLASS}`)];
     dots.splice(figures.length).forEach((dot) => dot.remove());
-    if (getComputedStyle(itemElem).position === 'static') itemElem.style.position = 'relative';
+    // Only a tile getting a new dot: the style read forces a recalculation, and a sweep repaints every dotted tile
+    if (dots.length < figures.length && getComputedStyle(itemElem).position === 'static') {
+        itemElem.style.position = 'relative';
+    }
     figures.forEach((figure, i) => {
         const dot = dots[i] ?? itemElem.appendChild(createDot(i));
         dot.title = title;
