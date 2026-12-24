@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
     settingEnabled: true,
     characterId: 'char-a',
     stored: null,
+    unreadable: false,
     writes: [],
 }));
 
@@ -23,7 +24,8 @@ vi.mock('../../core/config.js', () => ({
 
 vi.mock('../../core/storage.js', () => ({
     default: {
-        get: vi.fn(async () => state.stored),
+        get: vi.fn(async () => (state.unreadable ? null : state.stored)),
+        tryGet: vi.fn(async () => (state.unreadable ? null : { found: state.stored != null, value: state.stored })),
         set: vi.fn(async (key, value) => {
             state.writes.push({ key, value: structuredClone(value) });
             return true;
@@ -113,6 +115,7 @@ beforeEach(() => {
     state.settingEnabled = true;
     state.characterId = 'char-a';
     state.stored = null;
+    state.unreadable = false;
     state.writes = [];
 });
 
@@ -122,6 +125,32 @@ afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
     document.body.innerHTML = '';
+});
+
+describe('a failed read of the stored log', () => {
+    test('is not written over, and the session is added to it once a read works', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const earlier = { at: Date.now() - 60_000, actionTypeHrid: '/action_types/brewing', deadSeconds: 9 };
+        state.stored = { observed: 500, anomalies: [earlier] };
+        state.unreadable = true;
+        const bar = mountBar(3);
+        await feature.initialize();
+
+        fire(bar, 'animationstart');
+        runAction(bar, { animatedMs: 3000, deadMs: 25000 });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(state.writes).toEqual([]);
+
+        state.unreadable = false;
+        vi.advanceTimersByTime(60_000);
+        runAction(bar, { animatedMs: 3000, deadMs: 25000 });
+        await vi.advanceTimersByTimeAsync(0);
+
+        const written = state.writes.at(-1).value;
+        expect(written.observed).toBeGreaterThan(501);
+        expect(written.anomalies[0]).toEqual(earlier);
+        expect(written.anomalies.length).toBeGreaterThan(2);
+    });
 });
 
 describe('measuring the bar', () => {

@@ -160,7 +160,7 @@ class ActionTimingMonitor {
         if (!config.getSetting(SETTING_KEY)) return;
         this.initialized = true;
 
-        const generation = ++this.generation;
+        this.generation += 1;
         // Captured before the await below, and every key built from it. A
         // character switch landing inside the read would otherwise file the
         // departing character's log under the arriving character's key.
@@ -179,14 +179,36 @@ class ActionTimingMonitor {
             if (document.hidden) this.wentHidden = true;
         });
 
-        try {
-            const stored = await storage.get(recordKey(characterId), STORE_NAME, null);
-            if (this.generation !== generation) return;
-            this.observed = Number.isFinite(stored?.observed) ? stored.observed : 0;
-            this.anomalies = this._prune(Array.isArray(stored?.anomalies) ? stored.anomalies : []);
-        } catch (error) {
-            console.error('[Action Timing Monitor] Could not read the stored log:', error);
-        }
+        // Until the stored log is read, memory holds this session alone and must not be written
+        this.logRead = false;
+        this.reading = null;
+        await this._readStored();
+    }
+
+    /**
+     * Put this session's measurements on top of the stored log, once. A failed read leaves `logRead` false.
+     * @returns {Promise<void>}
+     */
+    _readStored() {
+        if (this.reading) return this.reading;
+        const generation = this.generation;
+        const characterId = this.characterId;
+        this.reading = (async () => {
+            try {
+                const probed = await storage.tryGet(recordKey(characterId), STORE_NAME);
+                if (!probed || this.generation !== generation || this.logRead) return;
+                const stored = probed.found ? probed.value : null;
+                this.observed += Number.isFinite(stored?.observed) ? stored.observed : 0;
+                const before = Array.isArray(stored?.anomalies) ? stored.anomalies : [];
+                this.anomalies = this._prune([...before, ...this.anomalies]);
+                this.logRead = true;
+            } catch (error) {
+                console.error('[Action Timing Monitor] Could not read the stored log:', error);
+            } finally {
+                if (this.generation === generation) this.reading = null;
+            }
+        })();
+        return this.reading;
     }
 
     /**
@@ -469,6 +491,10 @@ class ActionTimingMonitor {
         const characterId = this.characterId;
         if (!characterId) return;
         const generation = this.generation;
+        if (!this.logRead) {
+            await this._readStored();
+            if (!this.logRead || this.generation !== generation) return;
+        }
         const payload = { observed: this.observed, anomalies: this.anomalies };
         try {
             await storage.set(recordKey(characterId), payload, STORE_NAME);
