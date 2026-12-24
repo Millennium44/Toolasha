@@ -1467,11 +1467,12 @@ class TreasureTracker {
 
     /**
      * Whether a setting counts this untradable reward as nothing, which is the player's choice and not a
-     * missing price. Follows {@link _untradableValue}'s two 'zero' answers.
+     * missing price. Follows {@link _cowbellValue} and {@link _untradableValue}'s two 'zero' answers.
      * @param {string} itemHrid - The item
      * @returns {boolean}
      */
     _chosenZero(itemHrid) {
+        if (itemHrid === COWBELL_HRID) return !this.settings.valueCowbells;
         if (isScrollItem(itemHrid)) return this.settings.scrollValue === 'zero';
         return (
             this.settings.capeValue === 'zero' &&

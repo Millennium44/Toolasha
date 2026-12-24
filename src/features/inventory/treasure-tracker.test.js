@@ -1236,6 +1236,28 @@ describe('the ledger survives a read that cannot be made', async () => {
         expect(treasureTracker._chestRow(row).textContent).toContain('(10)');
     });
 
+    test('cowbells set to count as nothing do not make a chest a minimum, an unpriced bag does', () => {
+        const { tally, settings } = treasureTracker;
+        dm.dropTables = {
+            [CHEST]: [
+                { itemHrid: '/items/coin', dropRate: 1, minCount: 10, maxCount: 10 },
+                { itemHrid: '/items/cowbell', dropRate: 0.2, minCount: 1, maxCount: 1 },
+            ],
+        };
+        treasureTracker.tally = { [CHEST]: { opened: 4, loot: { '/items/coin': 40 } } };
+        const minimum = (valueCowbells) => {
+            treasureTracker.settings = { ...settings, valueCowbells };
+            return treasureTracker._summary().rows[0].perChestMinimum;
+        };
+        try {
+            expect(minimum(false)).toBe(false);
+            expect(minimum(true)).toBe(true);
+        } finally {
+            Object.assign(treasureTracker, { tally, settings });
+            dm.dropTables = {};
+        }
+    });
+
     describe('an import that adds', () => {
         const OTHER = '/items/other_chest';
         const hold = (opened) => {
