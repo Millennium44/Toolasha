@@ -20,8 +20,8 @@
  *   simulated hour, marked `sim`. With neither, nothing — per-run economics
  *   still show, the hourly ones do not.
  * - **Consumables and XP**: the combat stats session history, where a session
- *   in this dungeon has been archived (measured, per dungeon — sessions do not
- *   carry the tier); else the snapshot's simulated figures, marked `sim`.
+ *   in this dungeon has been archived (measured, at the row's tier where the
+ *   sessions recorded one); else the snapshot's simulated figures, marked `sim`.
  * - **Keys, tokens, chests**: always priced — these depend on the reward table
  *   and the market, not on having run the place.
  *
@@ -164,12 +164,16 @@ export function groupRunsByDungeonTier(runs) {
     return byName;
 }
 
+/** Sessions at a row's own tier stand alone from this many seconds; under it, sessions of unknown tier join in */
+const OWN_TIER_SECONDS = 3600;
+
 /**
  * What the session history measured for one dungeon: consumables and XP per
  * hour for the character, over every archived session in that zone.
  *
- * Sessions name the action but not the tier, so the figure is per dungeon. They
- * do carry the whole party, so with `partySize` only sessions run in a party of
+ * With `tier`, sessions known to be of another tier, or of two, are left out.
+ * Older sessions recorded no tier: they count until an hour of this tier's own
+ * is on record. Sessions carry the whole party, so with `partySize` only sessions run in a party of
  * that size count: a food bill per hour is divided by the row's clear pace, and
  * a solo session's bill over a party's pace (or the reverse) is the bill of no
  * real run.
@@ -178,23 +182,36 @@ export function groupRunsByDungeonTier(runs) {
  * @param {string} dungeonHrid - The dungeon action
  * @param {Function} consumablePrice - `(itemHrid) => number|null`
  * @param {number|null} [partySize] - Count only sessions with exactly this many players; null counts all
+ * @param {number|null} [tier] - The row's difficulty tier; null counts every tier
  * @returns {{hours: number, consumableCostPerHour: number|null, xpPerHour: number, sessions: number}|null}
  *   `consumableCostPerHour` is null when anything consumed has no price
  */
-export function measuredSessionRates(sessions, dungeonHrid, consumablePrice, partySize = null) {
+export function measuredSessionRates(sessions, dungeonHrid, consumablePrice, partySize = null, tier = null) {
     let seconds = 0;
     let cost = 0;
     let costKnown = true;
     let xp = 0;
     let count = 0;
 
-    for (const session of sessions || []) {
-        if (!session || session.actionHrid !== dungeonHrid) continue;
+    let counted = (sessions || []).filter(
+        (session) =>
+            session?.actionHrid === dungeonHrid &&
+            Number(session.durationSeconds) > 0 &&
+            (partySize === null || (Array.isArray(session.players) && session.players.length === partySize)) &&
+            ownPlayer(session.players)
+    );
+    if (tier !== null) {
+        const own = counted.filter((session) => session.difficultyTier === tier);
+        const ownSeconds = own.reduce((sum, session) => sum + Number(session.durationSeconds), 0);
+        counted =
+            ownSeconds >= OWN_TIER_SECONDS
+                ? own
+                : counted.filter((session) => session.difficultyTier === undefined || session.difficultyTier === tier);
+    }
+
+    for (const session of counted) {
         const duration = Number(session.durationSeconds);
-        if (!(duration > 0)) continue;
-        if (partySize !== null && (!Array.isArray(session.players) || session.players.length !== partySize)) continue;
         const me = ownPlayer(session.players);
-        if (!me) continue;
 
         seconds += duration;
         count += 1;
@@ -459,15 +476,16 @@ export function buildDungeonRoiRows(input) {
     for (const dungeon of dungeons) {
         if (!dungeon?.hrid) continue;
         const byTier = grouped.get(dungeon.name) || new Map();
-        const measuredByParty = new Map();
-        const measuredFor = (size) => {
-            if (!measuredByParty.has(size)) {
-                measuredByParty.set(
-                    size,
-                    measuredSessionRates(sessions, dungeon.hrid, pricing.consumablePrice || (() => null), size)
+        const measuredByRow = new Map();
+        const measuredFor = (size, tier) => {
+            const key = `${size}|${tier}`;
+            if (!measuredByRow.has(key)) {
+                measuredByRow.set(
+                    key,
+                    measuredSessionRates(sessions, dungeon.hrid, pricing.consumablePrice || (() => null), size, tier)
                 );
             }
-            return measuredByParty.get(size);
+            return measuredByRow.get(key);
         };
 
         const tiers = [];
@@ -518,7 +536,7 @@ export function buildDungeonRoiRows(input) {
             // Food and XP are per-hour figures of one party: sessions of this row's
             // party size, and a sim reading only when it simulated that size (an
             // unrecorded sim size is trusted only beside the sim's own clear time)
-            const measured = measuredFor(partySize);
+            const measured = measuredFor(partySize, tier);
             const simParty =
                 sim && (sim.partySize ? sim.partySize === partySize : clearSource !== 'measured') ? sim : null;
 

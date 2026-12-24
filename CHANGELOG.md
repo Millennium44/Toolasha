@@ -147,7 +147,7 @@ Comparing your lab fights with the sim no longer counts Retaliation as extra swi
 
 ### Sim Accuracy ignores breaks in combat
 
-Stopping combat and coming back to the same zone while recording no longer counts the break as fight time, which made your real DPS and XP rates read low. Consumables vs sim now compares a run at the difficulty it was fought at, and leaves out older runs that never recorded one.
+Stopping combat and coming back to the same zone while recording no longer counts the break as fight time, which made your real DPS and XP rates read low. Consumables vs sim now compares a run at the difficulty it was fought at, and leaves out older runs that never recorded one. The dungeon comparison table bills food and XP the same way.
 
 ### Ability cast times count your coffee correctly
 
@@ -155,7 +155,7 @@ Ability tooltips now include Attack Coffee's cast speed, and no longer count a c
 
 ### Talisman features no longer wait for the patch
 
-Talisman settings, advisors and window values are always there now, and no longer stay off for the whole session when the game's talisman data loads late. The old test-server combat rules are no longer downloaded, since live has them, which makes the download about 375 KB smaller.
+Talisman settings, advisors and window values are always there now, and no longer stay off for the whole session when the game's talisman data loads late. The download is about 375 KB smaller without the old test-server combat data, since live has those rules now.
 
 ### Labyrinth sim checks leave out fights from before a patch
 
@@ -204,7 +204,7 @@ When only item counts change, the tabs update the numbers without laying everyth
 
 ### Panels opened early say they are still loading
 
-The Trade Ledger, Overbid table, Goal Planner and Market History now say they are reading, or that saved data could not be read, instead of claiming there is nothing. The "Last: Buy | Sell" box and "Where the gold came from" fill in once their data arrives.
+The Trade Ledger, Overbid table, Goal Planner and Market History now say they are reading instead of claiming there is nothing, and all but the Overbid table say so when saved data could not be read. The "Last: Buy | Sell" box and "Where the gold came from" fill in once their data arrives.
 
 ### Saved data survives a failed read
 

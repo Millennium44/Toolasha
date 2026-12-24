@@ -42,6 +42,39 @@ const partySession = { actionHrid: DEN, durationSeconds: 3600, players: [player(
 const denRow = (rows) => rows.find((row) => row.key === `${DEN}::T0`);
 
 describe('food and XP come from the party the row prices', () => {
+    test("a row's food is its own tier's, never another tier's or a mixed run's", () => {
+        const at = (difficultyTier, consumed, durationSeconds = 3600) => ({
+            ...soloSession,
+            durationSeconds,
+            players: [player(consumed)],
+            difficultyTier,
+        });
+        const cost = (sessions, tier) =>
+            measuredSessionRates(sessions, DEN, () => 200, 1, tier)?.consumableCostPerHour ?? null;
+
+        // An hour at the row's tier stands alone; older runs without a tier and other tiers stay out
+        expect(cost([at(0, 10), at(2, 90), soloSession], 0)).toBeCloseTo(2_000);
+        // Under an hour of its own, runs of unknown tier join in (10 + 50 in an hour and a half)
+        expect(cost([at(0, 10, 1800), at(2, 90), soloSession], 0)).toBeCloseTo(8_000);
+        expect(cost([at(2, 90), at(null, 70)], 0)).toBeNull();
+        // The row for runs without a tier counts them all
+        expect(cost([at(0, 10), at(2, 90)], null)).toBeCloseTo(10_000);
+    });
+
+    test('each tier row of the board is billed at its own food', () => {
+        const rows = buildDungeonRoiRows({
+            dungeons: [{ hrid: DEN, name: 'Chimerical Den', maxDifficulty: 1 }],
+            runs: [run(1_800_000, ['Me']), { ...run(1_800_000, ['Me']), tier: 1 }],
+            sessions: [
+                { ...soloSession, difficultyTier: 0 },
+                { ...soloSession, difficultyTier: 1, players: [player(100)] },
+            ],
+            pricing,
+        });
+        const food = (tier) => rows.find((row) => row.key === `${DEN}::T${tier}`).consumableCostPerHour;
+        expect([food(0), food(1)]).toEqual([10_000, 20_000]);
+    });
+
     test('measuredSessionRates counts only sessions of the asked party size', () => {
         const sessions = [soloSession, partySession];
         expect(measuredSessionRates(sessions, DEN, () => 200).consumableCostPerHour).toBeCloseTo(6_000);
