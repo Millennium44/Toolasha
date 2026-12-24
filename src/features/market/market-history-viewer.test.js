@@ -103,7 +103,12 @@ vi.mock('../../core/config.js', () => ({
     },
 }));
 vi.mock('./estimated-listing-age.js', () => ({ default: estimatedListingAgeMock }));
-const ledgerMock = vi.hoisted(() => ({ getLastFillTimes: vi.fn(() => new Map()), isReady: vi.fn(() => true) }));
+const ledgerMock = vi.hoisted(() => ({
+    getLastFillTimes: vi.fn(() => new Map()),
+    isReady: vi.fn(() => true),
+    hasUnreadRecords: vi.fn(() => false),
+    onceLoaded: vi.fn(() => () => {}),
+}));
 vi.mock('./trade-ledger-store.js', () => ({ default: ledgerMock }));
 // Tab-bar wiring and DOM-observer plumbing — not what these tests are about,
 // and both pull in core/websocket.js if left real.

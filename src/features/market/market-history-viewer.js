@@ -746,6 +746,7 @@ class MarketHistoryViewer {
      * Close the modal
      */
     closeModal() {
+        this.redrawWhenLedgerLoaded(false);
         if (this.modal) {
             this.modal.style.display = 'none';
         }
@@ -1337,6 +1338,28 @@ class MarketHistoryViewer {
     }
 
     /**
+     * Draw the table once more when the Trade Ledger has been read, while it waits for fill dates. The page, the
+     * sort and the filters stay as the player left them.
+     * @param {boolean} waiting - Whether the table drawn now waits for them
+     */
+    redrawWhenLedgerLoaded(waiting) {
+        if (!waiting) {
+            this.offLedgerLoaded?.();
+            this.offLedgerLoaded = null;
+            return;
+        }
+        this.offLedgerLoaded ??= tradeLedgerStore.onceLoaded(() => {
+            this.offLedgerLoaded = null;
+            if (!this.modal || this.dateBasis !== 'fill') return;
+            const page = this.currentPage;
+            this.applyFilters();
+            const pages = Math.max(1, Math.ceil(this.filteredListings.length / this.rowsPerPage));
+            this.currentPage = Math.min(page, pages);
+            this.renderTable();
+        });
+    }
+
+    /**
      * Render table with listings
      */
     renderTable() {
@@ -1364,13 +1387,17 @@ class MarketHistoryViewer {
         }
 
         const ledgerOff = !config.getSetting('market_tradeLedger');
+        const ledgerLoading = !ledgerOff && !tradeLedgerStore.isReady();
+        this.redrawWhenLedgerLoaded(this.dateBasis === 'fill' && ledgerLoading);
         // Not loaded yet reads as "no fills": say so rather than show blank dates as if nothing traded
-        if (this.dateBasis === 'fill' && (ledgerOff || !tradeLedgerStore.isReady())) {
+        if (this.dateBasis === 'fill' && (ledgerOff || ledgerLoading || tradeLedgerStore.hasUnreadRecords())) {
             const note = document.createElement('div');
             note.className = 'mwi-market-history-ledger-note';
             note.textContent = ledgerOff
                 ? 'Fill dates come from the Trade Ledger, which is off — turn it on in settings to record them.'
-                : 'The Trade Ledger is still loading — fill dates are blank until it has; change a filter or reopen to refresh.';
+                : ledgerLoading
+                  ? 'The Trade Ledger is still loading — fill dates are blank until it has.'
+                  : 'Some Trade Ledger fills could not be read, so fill dates may be missing or old. Reload the page to try again.';
             note.style.cssText = `
                 padding: 6px 10px;
                 margin-bottom: 6px;
@@ -3195,6 +3222,7 @@ class MarketHistoryViewer {
                 this.popupCloseHandler = null;
             }
 
+            this.redrawWhenLedgerLoaded(false);
             this.timerRegistry.clearAll();
 
             // Remove modal and all its event listeners

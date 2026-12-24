@@ -509,8 +509,10 @@ class TradeLedgerStore {
         this.states = {};
         this.isInitialized = false;
         this.isLoaded = false;
-        /** See {@link onReady} */
-        this._readyListeners = new Set();
+        /** The last load could not read every stored record, so what is held may be short of what is stored */
+        this.loadFailed = false;
+        /** One-shot callbacks waiting for the load to end (see {@link onceLoaded}) */
+        this._loadWaiters = new Set();
         this.initHandler = null;
         this.updateHandler = null;
         this._recordsChain = null;
@@ -1116,7 +1118,11 @@ class TradeLedgerStore {
         await this.load();
         // Ahead of the snapshot pass, not merely ahead of the registrations:
         // the snapshot writes, and a torn-down store must not write.
-        if (!stillOurs(ticket)) return;
+        if (!stillOurs(ticket)) {
+            // Turned off while it was read: what was read stands, so nobody is left waiting for it
+            if (this.isLoaded) this._announceLoaded();
+            return;
+        }
 
         // Diff the listings we already have against the stored baselines: fills
         // that landed while the script was not running surface here. Snapshot
@@ -1130,14 +1136,8 @@ class TradeLedgerStore {
             this._repairOverRecorded();
         }
 
-        // After the snapshot pass, so a listener reads the offline fills too
-        for (const listener of [...this._readyListeners]) {
-            try {
-                listener();
-            } catch (error) {
-                console.error('[TradeLedger] A ready listener failed:', error);
-            }
-        }
+        // After the snapshot pass, so whoever waited reads the offline fills too
+        this._announceLoaded();
 
         this.initHandler = (data) => {
             if (Array.isArray(data?.myMarketListings)) {
@@ -1181,16 +1181,20 @@ class TradeLedgerStore {
         /** Whether this load still speaks for the character it began under. */
         const current = () => this._generation === started && ledgerCharId() === charId;
         const capsEpoch = this._capsEpoch;
+        let unreadable = false;
         try {
             const markerProbe = await storage.tryGet(charKey(SPLIT_MARKER_BASE, charId), LEDGER_STORE);
             if (!current()) return;
             if (markerProbe === null) {
+                unreadable = true;
                 console.warn('[TradeLedger] Records could not be read; keeping the in-memory copy');
             } else if (markerProbe.found) {
                 this._legacy = false;
-                let stored = await this._readBuckets(charId);
+                const buckets = await this._readBuckets(charId);
+                let stored = buckets.records;
                 const legacyProbe = await storage.tryGet(charKey(RECORDS_BASE, charId), LEDGER_STORE);
                 if (!current()) return;
+                unreadable = !buckets.readable || legacyProbe === null;
                 if (legacyProbe?.found && Array.isArray(legacyProbe.value)) {
                     stored = mergeRecords(stored, legacyProbe.value);
                     await withTimeout(this._absorbLegacy(charId, legacyProbe.value), MIGRATION_TIMEOUT_MS, undefined);
@@ -1201,6 +1205,7 @@ class TradeLedgerStore {
                 const recordsProbe = await storage.tryGet(charKey(RECORDS_BASE, charId), LEDGER_STORE);
                 if (!current()) return;
                 if (recordsProbe === null) {
+                    unreadable = true;
                     console.warn('[TradeLedger] Records could not be read; keeping the in-memory copy');
                 } else {
                     const stored = recordsProbe.found
@@ -1232,6 +1237,7 @@ class TradeLedgerStore {
                 this.states = mergeStates(stored, this.states);
             }
         } catch (error) {
+            unreadable = true;
             console.error('[TradeLedger] Failed to load ledger:', error);
             // Keep whatever is in memory; an empty ledger here would be written
             // back over the stored one by the next fill
@@ -1246,12 +1252,47 @@ class TradeLedgerStore {
             );
         }
         this.isLoaded = true;
+        this.loadFailed = unreadable;
         this._loadedFor = charId;
         // A ledger at its cap evicts, and records its floor for sync, on the
         // load too: day records a pull wrote back before the floor was recorded
         // would otherwise wait for this character's next fill to go
         if (!this._legacy && this.records.length >= LEDGER_RECORD_CAP) this.saveRecords(new Set());
         this._repairOverRecorded(null, capsEpoch);
+    }
+
+    /**
+     * Call back once, when the load now running (or the next one) ends, whether or not every record could be
+     * read (see {@link hasUnreadRecords}). For a view opened while the ledger is still being read, which has
+     * nothing to draw yet. A load overtaken by a character switch does not count: the arriving character's does.
+     * @param {() => void} callback - Called with nothing
+     * @returns {() => void} Stops waiting
+     */
+    onceLoaded(callback) {
+        const waiter = { callback };
+        this._loadWaiters.add(waiter);
+        return () => this._loadWaiters.delete(waiter);
+    }
+
+    /** Tell everyone waiting that the load has ended, each one once. @private */
+    _announceLoaded() {
+        const waiters = [...this._loadWaiters];
+        this._loadWaiters.clear();
+        for (const { callback } of waiters) {
+            try {
+                callback();
+            } catch (error) {
+                console.error('[TradeLedger] A reader failed after the load:', error);
+            }
+        }
+    }
+
+    /**
+     * Whether the last load failed to read some stored records, so an empty or short ledger is not the whole one.
+     * @returns {boolean}
+     */
+    hasUnreadRecords() {
+        return this.loadFailed;
     }
 
     /**
@@ -1520,17 +1561,21 @@ class TradeLedgerStore {
      * One key at a time rather than a whole-store read: the store holds the
      * other market trackers too.
      * @param {string} charId - Whose records
-     * @returns {Promise<Array<Object>>} Oldest first, capped
+     * @returns {Promise<{records: Array<Object>, readable: boolean}>} The records oldest first, capped, and
+     *   false when the keys could not be listed or a day could not be read
      * @private
      */
     async _readBuckets(charId) {
-        const keys = await storage.getAllKeys(LEDGER_STORE);
+        const keys = await storage.tryGetAllKeys(LEDGER_STORE);
         const records = [];
-        for (const key of recordKeysFor(keys, RECORD_PREFIX, charId)) {
-            const bucket = await storage.get(key, LEDGER_STORE, null);
-            if (Array.isArray(bucket)) records.push(...bucket);
+        let readable = keys !== null;
+        for (const key of recordKeysFor(keys || [], RECORD_PREFIX, charId)) {
+            const bucket = await storage.tryGet(key, LEDGER_STORE);
+            if (bucket === null) readable = false;
+            else if (Array.isArray(bucket.value)) records.push(...bucket.value);
         }
-        return mergeRecords([], records);
+        if (!readable) console.warn('[TradeLedger] Some stored fills could not be read');
+        return { records: mergeRecords([], records), readable };
     }
 
     /**
@@ -2006,16 +2051,6 @@ class TradeLedgerStore {
     }
 
     /**
-     * Be told each time the ledger finishes loading (the first load, and each character's after a switch).
-     * @param {() => void} listener - Called once the offline fills are in
-     * @returns {() => void} Stops listening
-     */
-    onReady(listener) {
-        this._readyListeners.add(listener);
-        return () => this._readyListeners.delete(listener);
-    }
-
-    /**
      * Stop recording (keeps stored data)
      */
     disable() {
@@ -2056,6 +2091,7 @@ class TradeLedgerStore {
         this.records = [];
         this.states = {};
         this.isLoaded = false;
+        this.loadFailed = false;
         this._loadedFor = null;
         this._legacy = false;
         await this.initialize();

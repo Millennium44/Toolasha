@@ -36,7 +36,9 @@ vi.mock('../../core/config.js', () => ({
     default: { getSetting: () => false, getSettingValue: (k, f) => f, onSettingChange: () => {}, Z_MODAL: 1000 },
 }));
 vi.mock('./estimated-listing-age.js', () => ({ default: {} }));
-vi.mock('./trade-ledger-store.js', () => ({ default: { isReady: () => true, getLastFillTimes: () => new Map() } }));
+vi.mock('./trade-ledger-store.js', () => ({
+    default: { isReady: () => true, hasUnreadRecords: () => false, getLastFillTimes: () => new Map() },
+}));
 vi.mock('../../utils/marketplace-tabs.js', () => ({
     navigateToMarketplace: vi.fn(),
     visibleTabsContainer: tabs.visible,

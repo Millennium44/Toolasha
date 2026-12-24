@@ -1235,7 +1235,7 @@ function awaitTrades() {
     };
     // It may have become ready while the other recordings were still being read
     if (tradeLedgerStore.isReady()) reload();
-    else stopAwaitingTrades = tradeLedgerStore.onReady(reload);
+    else stopAwaitingTrades = tradeLedgerStore.onceLoaded(reload);
 }
 
 /**

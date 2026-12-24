@@ -1172,8 +1172,8 @@ function registerFeatures() {
             category: 'Market',
             module: Market.tradeLedgerStore,
             async: false,
-            // Waits only on its own ledger, whose saves fold into what is stored. Nothing later in the list reads
-            // it while starting: the views and tables over it read it when they are opened.
+            // Waits only on its own ledger, whose saves fold into what is stored. The Trade Ledger and Market History
+            // tables can be opened before it is read: each says it is loading and draws again through `onceLoaded`.
             concurrent: true,
         },
         {

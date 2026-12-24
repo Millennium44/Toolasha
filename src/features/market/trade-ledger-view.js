@@ -294,13 +294,64 @@ class TradeLedgerView {
     }
 
     /**
+     * Read the ledger into {@link aggregates}; nothing while it is still being read, since what is there may be a part
+     */
+    readLedger() {
+        this.aggregates = aggregateLedger(
+            tradeLedgerStore.isReady() ? tradeLedgerStore.getRecords() : [],
+            dataManager.getInitClientData?.()?.itemDetailMap
+        );
+    }
+
+    /**
+     * Draw the open modal once more when the ledger has been read, or has failed to be. The ledger loads beside
+     * the features after it, so the tab and the command are there before the fills are. Nothing the player has
+     * set is touched: the filter box, the fold and the scroll stay as they are.
+     */
+    redrawWhenLoaded() {
+        this.stopWaiting();
+        if (tradeLedgerStore.isReady()) return;
+        this.offLedgerLoaded = tradeLedgerStore.onceLoaded(() => {
+            this.offLedgerLoaded = null;
+            if (!this.modal) return;
+            const scrolls = ['.mwi-trade-ledger-content', '.mwi-trade-ledger-table-container'].map((selector) => {
+                const element = this.modal.querySelector(selector);
+                return { element, top: element?.scrollTop, left: element?.scrollLeft };
+            });
+            this.readLedger();
+            this.renderContent();
+            this.minimizeCtl?.refreshSummary();
+            for (const { element, top, left } of scrolls) {
+                if (element) Object.assign(element, { scrollTop: top, scrollLeft: left });
+            }
+            this.loadFillTimes();
+        });
+    }
+
+    /** Stop waiting for the ledger to be read */
+    stopWaiting() {
+        this.offLedgerLoaded?.();
+        this.offLedgerLoaded = null;
+    }
+
+    /**
+     * What stands in for the fills while they are not all here, or null when they are. "Not read" is never drawn
+     * as "nothing traded".
+     * @returns {string|null}
+     */
+    ledgerNotice() {
+        if (!tradeLedgerStore.isReady()) return 'Reading your trade ledger…';
+        if (!tradeLedgerStore.hasUnreadRecords()) return null;
+        return this.aggregates?.items.length
+            ? 'Some recorded fills could not be read, so these figures are incomplete. Reload the page to try again.'
+            : 'Your recorded fills could not be read. They are not lost; reload the page to try again.';
+    }
+
+    /**
      * Open the ledger modal with fresh aggregates
      */
     openModal() {
-        this.aggregates = aggregateLedger(
-            tradeLedgerStore.getRecords(),
-            dataManager.getInitClientData?.()?.itemDetailMap
-        );
+        this.readLedger();
 
         if (!this.modal) {
             this.createModal();
@@ -326,6 +377,7 @@ class TradeLedgerView {
         // not need it, so the fill-time section fills itself in when it
         // arrives rather than holding the whole modal open on a read
         this.loadFillTimes();
+        this.redrawWhenLoaded();
     }
 
     /**
@@ -344,6 +396,8 @@ class TradeLedgerView {
         try {
             const listings = await estimatedListingAge.personalListings();
             if (generation !== this._fillTimesGeneration) return;
+            // Still being read: the section keeps its "Reading" line until redrawWhenLoaded asks again
+            if (!tradeLedgerStore.isReady()) return;
             const fills = tradeLedgerStore.getRecords();
             const sources = {
                 book: (itemHrid, level, isSell, ownId) =>
@@ -374,6 +428,7 @@ class TradeLedgerView {
      * Close the modal
      */
     closeModal() {
+        this.stopWaiting();
         if (this.modal) {
             this.modal.style.display = 'none';
         }
@@ -542,8 +597,9 @@ class TradeLedgerView {
      * @returns {string|null}
      */
     minimizedSummary() {
+        const notice = this.ledgerNotice();
         const week = this.aggregates?.weeks?.[0];
-        if (!week) return 'No trades yet';
+        if (!week) return notice || 'No trades yet';
         const parts = [`Latest week: sold ${this.formatCoins(week.soldCoinsNet)} net`];
         // The same qualifiers the week lines carry: a realized figure covers only the sales whose cost is known
         if (week.realizedProfit !== null) {
@@ -594,6 +650,11 @@ class TradeLedgerView {
         }
         if (this.fillTimes.error) {
             container.appendChild(this.buildFillTimeNote('This section could not be drawn; see the console.'));
+            return;
+        }
+
+        if (tradeLedgerStore.hasUnreadRecords()) {
+            container.appendChild(this.buildFillTimeNote('Not shown: your recorded fills could not all be read.'));
             return;
         }
 
@@ -723,6 +784,16 @@ class TradeLedgerView {
             container.removeChild(container.firstChild);
         }
 
+        // With no fills to total, the table below says it instead
+        const notice = this.aggregates.items.length ? this.ledgerNotice() : null;
+        if (notice) {
+            const line = document.createElement('div');
+            line.className = 'mwi-trade-ledger-notice';
+            line.textContent = notice;
+            line.style.color = '#f0b429';
+            container.appendChild(line);
+        }
+
         const weeks = this.aggregates.weeks.slice(0, WEEKS_SHOWN);
         if (weeks.length === 0) {
             return;
@@ -824,8 +895,9 @@ class TradeLedgerView {
             const empty = document.createElement('div');
             empty.textContent =
                 allItems.length === 0
-                    ? 'No fills recorded yet. The ledger records fills on your own listings as they happen — ' +
-                      'place or watch some orders and come back.'
+                    ? this.ledgerNotice() ||
+                      'No fills recorded yet. The ledger records fills on your own listings as they happen — ' +
+                          'place or watch some orders and come back.'
                     : `No item names match "${this.filterText.trim()}".`;
             empty.style.cssText = `
                 padding: 20px;
@@ -946,6 +1018,12 @@ class TradeLedgerView {
      * on screen rather than silently exporting more than was visible.
      */
     exportCSV() {
+        // A file missing fills without saying so would pass for the whole ledger
+        const notice = this.ledgerNotice();
+        if (notice) {
+            alert(`${notice} Nothing was exported.`);
+            return;
+        }
         const columns = [
             { key: 'item', label: 'Item' },
             { key: 'enhancementLevel', label: 'Enhancement' },
@@ -977,6 +1055,7 @@ class TradeLedgerView {
     disable() {
         try {
             unregisterCommand('Trade Ledger');
+            this.stopWaiting();
             if (this.tabCleanupObserver) {
                 this.tabCleanupObserver();
                 this.tabCleanupObserver = null;

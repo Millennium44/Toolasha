@@ -41,7 +41,9 @@ vi.mock('../../core/config.js', () => ({
     },
 }));
 vi.mock('./estimated-listing-age.js', () => ({ default: {} }));
-vi.mock('./trade-ledger-store.js', () => ({ default: { getLastFillTimes: () => new Map(), isReady: () => true } }));
+vi.mock('./trade-ledger-store.js', () => ({
+    default: { getLastFillTimes: () => new Map(), isReady: () => true, hasUnreadRecords: () => false },
+}));
 
 const { default: view } = await import('./market-history-viewer.js');
 

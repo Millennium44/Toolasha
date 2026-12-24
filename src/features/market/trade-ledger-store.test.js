@@ -1026,10 +1026,10 @@ describe('a character switch landing inside a load or a save', () => {
     test('a load that began under one character does not adopt their fills into the arriving one', async () => {
         seedSplit([fill(1, DAY1)]);
 
-        const getAllKeys = storageMock.getAllKeys.getMockImplementation();
-        storageMock.getAllKeys.mockImplementationOnce(async (store) => {
+        const listKeys = storageMock.tryGetAllKeys.getMockImplementation();
+        storageMock.tryGetAllKeys.mockImplementationOnce(async (store) => {
             dataManagerMock.characterId = IRON;
-            return getAllKeys(store);
+            return listKeys(store);
         });
 
         await tradeLedgerStore.load();
@@ -2642,18 +2642,35 @@ describe('a day record that cannot be read while the single key is folded into i
     });
 });
 
-describe('ready listeners', () => {
-    test('are told once the ledger has loaded, until they stop listening', async () => {
-        const listener = vi.fn(() => tradeLedgerStore.isReady());
-        const off = tradeLedgerStore.onReady(listener);
-
+describe('waiting for the load', () => {
+    test('is told once, with the fills made while the script was not running already in', async () => {
+        dataManagerMock.characterData = {};
+        dataManagerMock.listings = [listing(1, 10)];
         await tradeLedgerStore.initialize();
-        expect(listener).toHaveBeenCalledTimes(1);
-        expect(listener.mock.results[0].value).toBe(true);
-
-        off();
-        await tradeLedgerStore.handleCharacterSwitch();
-        expect(listener).toHaveBeenCalledTimes(1);
+        await tradeLedgerStore._recordsChain;
         tradeLedgerStore.disable();
+        const before = tradeLedgerStore.getRecords().length;
+
+        dataManagerMock.listings = [listing(1, 25)];
+        const seen = vi.fn(() => tradeLedgerStore.getRecords().length);
+        tradeLedgerStore.onceLoaded(seen);
+        await tradeLedgerStore.initialize();
+        expect(seen).toHaveBeenCalledTimes(1);
+        expect(seen.mock.results[0].value).toBe(before + 1);
+
+        await tradeLedgerStore.handleCharacterSwitch();
+        expect(seen).toHaveBeenCalledTimes(1);
+        tradeLedgerStore.disable();
+    });
+
+    test('ends when the ledger is turned off while it is read, and not once the wait is dropped', async () => {
+        const [seen, dropped] = [vi.fn(), vi.fn()];
+        tradeLedgerStore.onceLoaded(seen);
+        tradeLedgerStore.onceLoaded(dropped)();
+        const started = tradeLedgerStore.initialize();
+        tradeLedgerStore.disable();
+        await started;
+        expect(seen).toHaveBeenCalledTimes(1);
+        expect(dropped).not.toHaveBeenCalled();
     });
 });

@@ -43,7 +43,9 @@ vi.mock('../../utils/panel-geometry.js', () => ({
     wasCollapsed: async () => false,
     savedSize: async () => null,
 }));
-vi.mock('./trade-ledger-store.js', () => ({ default: { getRecords: () => [] } }));
+vi.mock('./trade-ledger-store.js', () => ({
+    default: { getRecords: () => [], isReady: () => true, hasUnreadRecords: () => false, onceLoaded: () => () => {} },
+}));
 vi.mock('./estimated-listing-age.js', () => ({
     default: { personalListings: async () => [], cachedTopOfBook: () => null },
 }));

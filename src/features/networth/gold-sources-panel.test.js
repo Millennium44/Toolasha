@@ -18,7 +18,7 @@ const ledger = vi.hoisted(() => ({ ready: true, listeners: new Set() }));
 vi.mock('../market/trade-ledger-store.js', () => ({
     default: {
         isReady: () => ledger.ready,
-        onReady: (listener) => {
+        onceLoaded: (listener) => {
             ledger.listeners.add(listener);
             return () => ledger.listeners.delete(listener);
         },
