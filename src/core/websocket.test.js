@@ -19,8 +19,23 @@ vi.mock('./storage.js', () => ({
     default: {
         getJSON: vi.fn(async () => []),
         setJSON: vi.fn(async () => {}),
+        // The read and write of the two mocks above as one step, or null when the record cannot be read
+        update: vi.fn(async (key, mutate, storeName) => {
+            const current = await storage.getJSON(key, storeName, null);
+            if (current === UNREADABLE) return null;
+            const value = mutate(current ?? undefined, current != null);
+            await storage.setJSON(key, value, storeName, true);
+            return { written: true, value };
+        }),
+        tryGet: vi.fn(async (key, storeName) => {
+            const value = await storage.getJSON(key, storeName, null);
+            return value === UNREADABLE ? null : { found: value != null, value };
+        }),
+        parseJSON: (raw, _key, fallback = null) => raw ?? fallback,
     },
 }));
+
+const UNREADABLE = Symbol('unreadable');
 
 const { default: webSocketHook } = await import('./websocket.js');
 const { setCurrentProfile, evidenceFromSharedProfile, noteSharedClassEvidence } = await import('./profile-manager.js');
@@ -791,6 +806,41 @@ describe('saveCombatSimData side effects', () => {
         await webSocketHook._profileChain;
 
         expect(onDisk.map((p) => p.characterID).sort()).toEqual(['char-1', 'char-2']);
+    });
+
+    test('a list that cannot be read keeps the saved profiles, here and in the external copy', async () => {
+        globalThis.GM_setValue = vi.fn();
+        try {
+            storage.getJSON.mockImplementation(async (key) => (key === 'profile_list' ? UNREADABLE : null));
+            webSocketHook.processMessage(
+                msg('profile_shared', { profile: { sharableCharacter: { id: 'char-9', name: 'Nine' } } })
+            );
+            await webSocketHook._profileChain;
+
+            expect(storage.setJSON).not.toHaveBeenCalled();
+            expect(globalThis.GM_setValue.mock.calls.filter(([key]) => key.startsWith('toolasha_profile'))).toEqual([]);
+            // The profile is still the one in view
+            expect(setCurrentProfile).toHaveBeenCalled();
+        } finally {
+            delete globalThis.GM_setValue;
+        }
+    });
+
+    test('a write refused until the reload after a pull still reaches the external copy, beside the others', async () => {
+        globalThis.GM_setValue = vi.fn();
+        try {
+            storage.getJSON.mockImplementation(async () => [{ characterID: 'char-1' }]);
+            storage.update.mockImplementationOnce(async () => null);
+            webSocketHook.processMessage(
+                msg('profile_shared', { profile: { sharableCharacter: { id: 'char-9', name: 'Nine' } } })
+            );
+            await webSocketHook._profileChain;
+
+            const [, copy] = globalThis.GM_setValue.mock.calls.find(([key]) => key === 'toolasha_profile_list');
+            expect(JSON.parse(copy).map((profile) => profile.characterID)).toEqual(['char-9', 'char-1']);
+        } finally {
+            delete globalThis.GM_setValue;
+        }
     });
 
     test('a stored profile list that is not an array is treated as empty, not thrown on', async () => {

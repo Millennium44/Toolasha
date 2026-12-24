@@ -1409,28 +1409,31 @@ class WebSocketHook {
      * @private
      */
     async persistSharedProfile(parsed, hasGM) {
-        // Re-read the stored list on every share rather than caching it on the
-        // hook: two game tabs are a supported setup, and a tab that held its own
-        // copy overwrote whatever the other tab had shared in the meantime. One
-        // getJSON per profile click is cheap next to that.
-        const raw = await storage.getJSON('profile_list', 'combatExport', null);
-        // A corrupted or hand-edited record can be an object or a string; treating a
-        // non-array as an empty list beats throwing away the write on `.filter`.
-        const stored = Array.isArray(raw) ? raw : [];
-
-        // Newest first, one entry per character
-        let profileList = [parsed, ...stored.filter((p) => p?.characterID !== parsed.characterID)];
-
-        // Keep only last 20 profiles
-        if (profileList.length > MAX_STORED_PROFILES) {
-            profileList = profileList.slice(0, MAX_STORED_PROFILES);
+        // Read and written in one transaction on every share, never from a copy held on
+        // the hook: two game tabs are a supported setup, and each must join its profile to
+        // whatever the other shared in the meantime.
+        const joined = (current) => {
+            const raw = storage.parseJSON(current ?? null, 'profile_list', null);
+            // A corrupted or hand-edited record can be an object or a string; treating a
+            // non-array as an empty list beats throwing away the write on `.filter`.
+            const stored = Array.isArray(raw) ? raw : [];
+            // Newest first, one entry per character, and only the last 20
+            return [parsed, ...stored.filter((p) => p?.characterID !== parsed.characterID)].slice(
+                0,
+                MAX_STORED_PROFILES
+            );
+        };
+        const outcome = await storage.update('profile_list', joined, 'combatExport');
+        let profileList = outcome?.value;
+        if (!outcome) {
+            // Refused (a sync pull replaced the list and the page has not reloaded) or unreadable. The copy an
+            // external page reads still takes this profile when the list can be read; a list that cannot is
+            // not an empty one, and this profile alone would drop every other from that copy too.
+            const read = await storage.tryGet('profile_list', 'combatExport');
+            console.warn('[WebSocket] A shared profile was not saved: the saved profiles could not be updated');
+            if (!read) return;
+            profileList = joined(read.value);
         }
-
-        // Save updated profile list to IndexedDB (cross-session) and GM storage
-        // (cross-domain for Shykai). Immediate: the GM copy an external page reads
-        // is written right after, and a debounced write would leave the two
-        // disagreeing for the length of the debounce.
-        await storage.setJSON('profile_list', profileList, 'combatExport', true);
         if (hasGM) {
             try {
                 gmSetValue('toolasha_profile_list', JSON.stringify(profileList));
