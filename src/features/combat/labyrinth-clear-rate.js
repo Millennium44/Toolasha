@@ -6,6 +6,7 @@
 import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
 import dataManager from '../../core/data-manager.js';
+import { clockOffsetMs, localTimeOf } from '../../core/server-clock.js';
 import {
     createPathStepper,
     findLabyrinthPanel,
@@ -48,7 +49,12 @@ import { registerCommand, unregisterCommand } from '../../utils/command-registry
 import labyrinthRoomLogs from './labyrinth-room-logs.js';
 import { isFromActiveSocket, isLabyrinthFightActive } from './labyrinth-activity.js';
 import { getAnnotationContainer, pruneEmptyAnnotationContainers } from './labyrinth-annotations.js';
-import { estimateLiveClearChance, FIGHT_TIMEOUT_SECONDS, MIN_ELAPSED_SECONDS } from './labyrinth-live-combat.js';
+import {
+    estimateLiveClearChance,
+    fightStartedAt,
+    FIGHT_TIMEOUT_SECONDS,
+    MIN_ELAPSED_SECONDS,
+} from './labyrinth-live-combat.js';
 import { isFreshLabyrinthFight } from './labyrinth-fight-log.js';
 
 import { compareToPrediction } from './labyrinth-outcome-log.js';
@@ -121,7 +127,6 @@ import { labyrinthCratesInForce, labyrinthRunStamp } from '../../utils/labyrinth
 import { readScopedChecked } from '../../utils/character-key.js';
 import { getLiveFloor, isLedgerRecording } from './labyrinth-live-floor.js';
 import { judgeSkip, SKIP_BEACONS_MAX_DEFAULT } from './labyrinth-skip-beacons.js';
-import { localTimeOf } from '../../core/server-clock.js';
 
 /**
  * Re-exported from the modules they now live in, so importers that have always
@@ -187,6 +192,8 @@ const LIVE_COMBAT_CSS =
 const LIVE_PROGRESS_CSS = 'color:#fff; font-size:0.875rem;';
 /** Combat ticks arrive ~3/s, so this only expires once the fight is over */
 const LIVE_COMBAT_STALE_MS = 5000;
+/** A player past this many swings was fighting before the first tick seen */
+const OPENING_SWINGS = 2;
 /** Ticks are far faster than anyone reads; the readout is drawn at this rate */
 const LIVE_COMBAT_REDRAW_MS = 1000;
 /** Replays per conditional estimate — each is only the seconds the fight has left */
@@ -2533,18 +2540,7 @@ class LabyrinthClearRate {
         });
 
         if (isNewFight) {
-            this._fight = {
-                battleId: data.battleId ?? fight?.battleId,
-                monsterMaxHp: monster.mHP,
-                startedAt: Date.now(),
-                // Rates are measured from here, wherever "here" is. Only a fight
-                // seen from full health also has a knowable clock: join one in
-                // progress and the time already spent is invisible, so the timer
-                // drops out rather than being guessed at.
-                caughtStart: monster.cHP >= monster.mHP,
-                firstMonsterFraction: monster.cHP / monster.mHP,
-                firstPlayerFraction: player.cHP / player.mHP,
-            };
+            this._fight = this._openFight(data.battleId ?? fight?.battleId, player, monster, !fight);
         }
         this._fight.lastPlayer = player;
         this._fight.lastMonster = monster;
@@ -2592,18 +2588,21 @@ class LabyrinthClearRate {
         started.band = display.band;
         started.smoothed = display.smoothed;
         const text = display.text;
-        this.maybeReplayFight(started, {
-            monsterHpFraction,
-            playerHpFraction,
-            // Guarded on the denominator it divides by, not on health: `player`
-            // is a sparse battle_updated delta merged over the last one, so a
-            // field the server has never sent is undefined. mHP is validated
-            // above for exactly that reason; mMP has to be too, or a fight whose
-            // mana was never carried hands the replay Infinity or NaN.
-            playerMpFraction: player.mMP > 0 && Number.isFinite(player.cMP) ? player.cMP / player.mMP : 1,
-            observedSeconds,
-            elapsedSeconds: started.caughtStart ? observedSeconds : 0,
-        });
+        // Without its clock the replay would be given a full timer, and read high
+        if (started.caughtStart) {
+            this.maybeReplayFight(started, {
+                monsterHpFraction,
+                playerHpFraction,
+                // Guarded on the denominator it divides by, not on health: `player`
+                // is a sparse battle_updated delta merged over the last one, so a
+                // field the server has never sent is undefined. mHP is validated
+                // above for exactly that reason; mMP has to be too, or a fight whose
+                // mana was never carried hands the replay Infinity or NaN.
+                playerMpFraction: player.mMP > 0 && Number.isFinite(player.cMP) ? player.cMP / player.mMP : 1,
+                observedSeconds,
+                elapsedSeconds: observedSeconds,
+            });
+        }
 
         // battle_updated stops arriving the moment the fight ends, and nothing
         // else would take the readout down — so it expires itself. Refreshed
@@ -2661,7 +2660,7 @@ class LabyrinthClearRate {
                     : '',
                 estimate?.timerKnown
                     ? `${Math.round(estimate.remainingSeconds)}s left on the room timer`
-                    : 'Joined this fight in progress, so the room timer is unknown and left out',
+                    : 'Joined this fight in progress, so the room timer is unknown: too little time left even at the most it could be',
                 fresh
                     ? 'Approximate: the replay restores health, mana and the clock, but cooldowns, buffs and DoTs start fresh — so it reads a fight with spent cooldowns slightly high'
                     : 'Extrapolated from the health lost so far; abilities and procs are not modelled',
@@ -2777,11 +2776,6 @@ class LabyrinthClearRate {
     maybeReplayFight(fight, state) {
         if (!config.getSetting('labyrinthLiveCombatSim')) return;
         if (this._replayRunning) return;
-        // Gated on how long the fight has been *watched*, not on its own clock.
-        // Those are the same number for a fight seen from full health and very
-        // different for one joined in progress, where the clock is unknown and
-        // passed as 0 — which meant a reload mid-fight never replayed at all,
-        // and so never got off the extrapolation.
         if (state.observedSeconds < MIN_ELAPSED_SECONDS) return;
         if (
             this._replay?.fightStartedAt === fight.startedAt &&
@@ -2829,21 +2823,82 @@ class LabyrinthClearRate {
         const monsters = Array.isArray(data?.monsters) ? data.monsters : Object.values(data?.monsters || {});
         const monsterMaxHp = Number(monsters[0]?.maxHitpoints ?? monsters[0]?.combatDetails?.maxHitpoints);
         if (!(monsterMaxHp > 0)) return; // the first tick opens the fight instead
-        const monsterHp = Number(monsters[0]?.currentHitpoints ?? monsters[0]?.combatDetails?.currentHitpoints);
-        const players = Array.isArray(data?.players) ? data.players : Object.values(data?.players || {});
-        const playerMaxHp = Number(players[0]?.maxHitpoints ?? players[0]?.combatDetails?.maxHitpoints);
-        const playerHp = Number(players[0]?.currentHitpoints ?? players[0]?.combatDetails?.currentHitpoints);
+        this._fight = this._fightFromBattle(data, Date.now());
+    }
 
-        this._fight = {
+    /**
+     * A fight record from a `new_battle`, whether it opens the fight or repeats one under way.
+     * @param {Object} data - new_battle payload
+     * @param {number} arrivedAt - When it was received, ms
+     * @returns {Object}
+     */
+    _fightFromBattle(data, arrivedAt) {
+        const monster = Object.values(data?.monsters || {})[0];
+        const player = Object.values(data?.players || {})[0];
+        const share = (unit) => {
+            const max = Number(unit?.maxHitpoints ?? unit?.combatDetails?.maxHitpoints);
+            const hp = Number(unit?.currentHitpoints ?? unit?.combatDetails?.currentHitpoints);
+            return max > 0 && hp > 0 ? Math.min(1, hp / max) : 1;
+        };
+        const monsterMaxHp = Number(monster?.maxHitpoints ?? monster?.combatDetails?.maxHitpoints);
+        // Both sides open on their first swing with nothing landed
+        const underway =
+            share(monster) < 1 ||
+            monster?.damageSplatCounter > 0 ||
+            player?.damageSplatCounter > 0 ||
+            player?.attackAttemptCounter > 1;
+        const startedAt = fightStartedAt({
+            arrivedAt,
+            spawnTime: monster?.spawnTime,
+            loginTime: dataManager.characterData?.currentTimestamp,
+            clockOffset: clockOffsetMs(),
+            underway,
+        });
+        // With the start known the whole fight is measured, and both sides enter a room at full health
+        const whole = underway && startedAt !== null;
+        return {
             battleId: data?.battleId,
-            monsterHrid: monsters[0]?.hrid || null,
+            monsterHrid: monster?.hrid || null,
             monsterMaxHp,
-            startedAt: Date.now(),
-            caughtStart: true,
-            firstMonsterFraction: monsterHp > 0 ? Math.min(1, monsterHp / monsterMaxHp) : 1,
-            firstPlayerFraction: playerMaxHp > 0 && playerHp > 0 ? Math.min(1, playerHp / playerMaxHp) : 1,
-            lastMonsterHp: monsterHp > 0 ? monsterHp : monsterMaxHp,
+            startedAt: startedAt ?? arrivedAt,
+            caughtStart: startedAt !== null,
+            firstMonsterFraction: whole ? 1 : share(monster),
+            firstPlayerFraction: whole ? 1 : share(player),
+            lastMonsterHp: share(monster) * monsterMaxHp,
             lastAtkCounter: 0,
+        };
+    }
+
+    /**
+     * A fight record from a tick, when no `new_battle` opened one here. The battle dataManager
+     * holds supplies the start when it is this one: the readout may be wired after it arrived.
+     * @param {*} battleId - The tick's battle
+     * @param {Object} player - Merged player unit
+     * @param {Object} monster - Merged monster unit
+     * @param {boolean} first - Nothing was being watched, so the held battle has not been used up by an earlier fight
+     * @returns {Object}
+     */
+    _openFight(battleId, player, monster, first) {
+        const held = first ? dataManager.battleData : null;
+        const receivedAt = dataManager.battleDataReceivedAt;
+        if (receivedAt > 0 && Object.values(held?.monsters || {})[0]?.maxHitpoints === monster.mHP) {
+            const fight = this._fightFromBattle(held, receivedAt);
+            const age = Date.now() - fight.startedAt;
+            if (fight.caughtStart && age <= FIGHT_TIMEOUT_SECONDS * 1000) return { ...fight, battleId };
+        }
+        return {
+            battleId,
+            monsterMaxHp: monster.mHP,
+            startedAt: Date.now(),
+            // Full health alone does not say the fight just began: a monster can go a whole
+            // room without being hit. Both sides' counters open at one swing and no blows.
+            caughtStart:
+                monster.cHP >= monster.mHP &&
+                !(monster.dmgCounter > 0) &&
+                !(player.dmgCounter > 0) &&
+                !(player.atkCounter > OPENING_SWINGS),
+            firstMonsterFraction: monster.cHP / monster.mHP,
+            firstPlayerFraction: player.cHP / player.mHP,
         };
     }
 

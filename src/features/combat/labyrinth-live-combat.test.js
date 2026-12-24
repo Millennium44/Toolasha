@@ -1,6 +1,7 @@
 import { describe, test, expect } from 'vitest';
 import {
     estimateLiveClearChance,
+    fightStartedAt,
     formatLiveClearChance,
     normalCdf,
     FIGHT_TIMEOUT_SECONDS,
@@ -231,5 +232,40 @@ describe('what the measured rates support', () => {
         expect(tight.killSeconds).toBeLessThan(25);
         expect(tight.clearChance).toBeGreaterThan(0.5);
         expect(tight.clearChance).toBeLessThan(0.85);
+    });
+});
+
+describe('fightStartedAt', () => {
+    const SERVER = Date.parse('2026-12-23T15:00:00Z');
+    const iso = (ms) => new Date(ms).toISOString();
+    const reload = { spawnTime: iso(SERVER), loginTime: iso(SERVER + 50_000), underway: true };
+
+    test('a battle older than the login is aged on the server clock, whatever the device says', () => {
+        for (const skew of [0, -45_000, 3_600_000]) {
+            const arrivedAt = SERVER + 50_200 + skew;
+            expect(arrivedAt - fightStartedAt({ ...reload, arrivedAt })).toBe(50_000);
+        }
+    });
+
+    test('a learned device offset is used, and never puts the start after the arrival', () => {
+        expect(fightStartedAt({ ...reload, arrivedAt: SERVER + 51_000, clockOffset: 100 })).toBe(SERVER + 100);
+        const fresh = { spawnTime: iso(SERVER), arrivedAt: SERVER + 80, clockOffset: 5000 };
+        expect(fightStartedAt(fresh)).toBe(SERVER + 80);
+    });
+
+    test('a fresh battle begins when it arrives; one under way with nothing to date it is unknown', () => {
+        const arrivedAt = SERVER + 100;
+        expect(fightStartedAt({ arrivedAt, spawnTime: iso(SERVER), loginTime: iso(SERVER - 60_000) })).toBe(arrivedAt);
+        expect(fightStartedAt({ arrivedAt, spawnTime: iso(SERVER), underway: true })).toBeNull();
+        // The year-1 stamp of an unset time, and one that never came
+        for (const spawnTime of ['0001-01-01T00:00:00Z', undefined, 'x']) {
+            expect(fightStartedAt({ ...reload, arrivedAt, spawnTime, clockOffset: 0 })).toBeNull();
+        }
+    });
+
+    test('an age past the room timer is a wrong clock, not a fight', () => {
+        const old = { ...reload, loginTime: iso(SERVER + 126_000), arrivedAt: SERVER + 126_000 };
+        expect(fightStartedAt(old)).toBeNull();
+        expect(fightStartedAt({ ...old, underway: false })).toBe(old.arrivedAt);
     });
 });

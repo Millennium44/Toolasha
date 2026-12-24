@@ -50,6 +50,9 @@ const CHANCE_FLOOR = 0.02;
 /** A chance beyond these is shown as "under" or "over", never as 0% or 100%, while the fight is running */
 const SHOWN_FLOOR = 0.05;
 
+/** A battle older than the room timer by more than this was timed by a wrong clock */
+const CLOCK_SLACK_SECONDS = 5;
+
 /**
  * Standard normal CDF, Abramowitz & Stegun 26.2.17. Accurate to ~7.5e-8, which
  * is far past what a rate measured off two health bars deserves.
@@ -100,6 +103,37 @@ function weighIn(measured, prior, seen) {
         return Math.log(p / (1 - p));
     };
     return 1 / (1 + Math.exp(-(seen * logit(measured) + (1 - seen) * logit(prior))));
+}
+
+/**
+ * When a labyrinth fight began, on this device's clock.
+ *
+ * A `new_battle` usually arrives as its fight starts, but not after a page reload (it
+ * is sent again mid-fight, with its original `spawnTime`) nor out of a frozen tab (it is
+ * handled late). Taking its arrival for the start handed such a fight a fresh 120 s.
+ *
+ * @param {Object} args
+ * @param {number} args.arrivedAt - When the battle was received, ms
+ * @param {string} [args.spawnTime] - The monster's, server clock
+ * @param {string} [args.loginTime] - `init_character_data.currentTimestamp`, server clock. A battle older
+ *   than the login was sent again right behind it, so the two stamps give its age on one clock
+ * @param {number|null} [args.clockOffset] - Device clock minus server's, when it has been learned
+ * @param {boolean} [args.underway] - The battle already shows blows or swings
+ * @returns {number|null} Milliseconds, or null when the start cannot be known
+ */
+export function fightStartedAt({ arrivedAt, spawnTime, loginTime, clockOffset = null, underway = false }) {
+    // An unset time is year 1, which parses to a negative number
+    const spawn = Date.parse(spawnTime ?? '');
+    const login = Date.parse(loginTime ?? '');
+    let start = null;
+    if (spawn > 0) {
+        if (clockOffset !== null) start = spawn + clockOffset;
+        else if (login > spawn) start = arrivedAt - (login - spawn);
+    }
+    if (start !== null && arrivedAt - start <= (FIGHT_TIMEOUT_SECONDS + CLOCK_SLACK_SECONDS) * 1000) {
+        return Math.min(arrivedAt, start);
+    }
+    return underway ? null : arrivedAt;
 }
 
 /**

@@ -2,11 +2,12 @@
 
 /**
  * The live clear chance over whole recorded labyrinth fights, fed through the module's own
- * `new_battle` / `battle_updated` handlers.
+ * `new_battle` / `battle_updated` handlers, and over the ways a fight can be joined late.
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import recorded from '../../utils/__fixtures__/labyrinth-live-fights.json';
+import { resetServerClock, learnServerClock } from '../../core/server-clock.js';
 
 const settings = vi.hoisted(() => ({ labyrinthLiveCombatSim: false }));
 
@@ -77,6 +78,17 @@ function play(fight, { from = -1, to = Infinity, marks = [] } = {}) {
     return read;
 }
 
+/** The state a fight had reached, as a repeated `new_battle` states it */
+function stateAt(fight, ms) {
+    const state = { player: [fight.playerMaxHp, 1, 0], monster: [fight.monsterMaxHp, 1, 0] };
+    for (const [at, player, monster] of fight.ticks) {
+        if (at > ms) break;
+        if (player) state.player = player;
+        if (monster) state.monster = monster;
+    }
+    return state;
+}
+
 function start(fight) {
     vi.setSystemTime(fight.receivedAt);
     labyrinthClearRate.onNewBattle(battleMessage(fight));
@@ -106,6 +118,7 @@ afterEach(() => {
     labyrinthClearRate._fight = null;
     labyrinthClearRate._replay = null;
     Object.assign(dataManager, { characterData: null, battleData: null, battleDataReceivedAt: null });
+    resetServerClock();
     vi.restoreAllMocks();
     vi.useRealTimers();
 });
@@ -204,5 +217,78 @@ describe('recorded fights', () => {
         start(mimic);
         play(mimic, { to: 12_000 });
         expect(shown()).toMatch(/\d+–\d+%\?/);
+    });
+});
+
+describe('a fight joined in progress', () => {
+    const JOIN = 70_000;
+    const secondsLeft = () => Number(/(\d+)s left/.exec(shown())?.[1]);
+    const login = (fight, ms) => new Date(Date.parse(fight.spawnTime) + ms).toISOString();
+
+    test('the battle sent again after a reload keeps the time already spent', () => {
+        dataManager.characterData = { currentTimestamp: login(dryad, JOIN - 300) };
+        vi.setSystemTime(dryad.receivedAt + JOIN);
+        labyrinthClearRate.onNewBattle(battleMessage(dryad, stateAt(dryad, JOIN)));
+        play(dryad, { from: JOIN, to: JOIN + 10_000 });
+        // 80 s in: 40 left, where a fresh timer would say 110
+        expect(secondsLeft()).toBeGreaterThanOrEqual(39);
+        expect(secondsLeft()).toBeLessThanOrEqual(42);
+        // The whole fight is measured, not the ten seconds since the reload
+        expect(document.querySelector('.mwi-labyrinth-live-combat').title).toMatch(/Kill in ~[12]\d\ds/);
+    });
+
+    test('a readout wired after that battle arrived reads its start from the one dataManager holds', () => {
+        Object.assign(dataManager, {
+            characterData: { currentTimestamp: login(dryad, JOIN - 300) },
+            battleData: battleMessage(dryad, stateAt(dryad, JOIN)),
+            battleDataReceivedAt: dryad.receivedAt + JOIN,
+        });
+        play(dryad, { from: JOIN + 2000, to: JOIN + 10_000 });
+        expect(secondsLeft()).toBeGreaterThanOrEqual(39);
+        expect(secondsLeft()).toBeLessThanOrEqual(42);
+    });
+
+    test('with the start unknown no chance and no timer are quoted, and no replay runs', () => {
+        settings.labyrinthLiveCombatSim = true;
+        const replay = vi.spyOn(labyrinthClearRate, 'simulateFromHere').mockResolvedValue(null);
+        simulated(0.9);
+        vi.setSystemTime(mimic.receivedAt + 9000);
+        labyrinthClearRate.onNewBattle(battleMessage(mimic, stateAt(mimic, 9000)));
+        play(mimic, { from: 9000, to: 24_000 });
+        expect(shown()).toBe('[Clear …]');
+        expect(document.querySelector('.mwi-labyrinth-live-combat').title).toContain('room timer is unknown');
+        expect(replay).not.toHaveBeenCalled();
+    });
+
+    test('with the start unknown, a monster not touched since is no verdict either', () => {
+        vi.setSystemTime(siren.receivedAt + 60_000);
+        labyrinthClearRate.onNewBattle(battleMessage(siren, stateAt(siren, 60_000)));
+        play(siren, { from: 60_000 });
+        expect(shown()).toBe('[Clear …]');
+    });
+
+    test('a monster at full health is not a fight that just began', () => {
+        play(siren, { from: 60_000, to: 70_000 });
+        expect(secondsLeft()).toBeNaN();
+    });
+
+    test('a fight whose start sat in a frozen tab is timed from when it spawned', () => {
+        // The device clock was learned from an earlier room: 80 ms of trip
+        const spawned = Date.parse(mimic.spawnTime);
+        learnServerClock(spawned - 60_000, spawned - 60_000 + 80);
+        vi.setSystemTime(mimic.receivedAt + 15_000);
+        labyrinthClearRate.onNewBattle(battleMessage(mimic));
+        play(mimic, { from: 15_000, to: 20_000 });
+        expect(secondsLeft()).toBeGreaterThanOrEqual(99);
+        expect(secondsLeft()).toBeLessThanOrEqual(102);
+    });
+
+    test('a device clock far off the server leaves a fresh fight its full timer', () => {
+        const skew = 40_000;
+        vi.setSystemTime(mimic.receivedAt + skew);
+        labyrinthClearRate.onNewBattle(battleMessage(mimic));
+        vi.setSystemTime(mimic.receivedAt + skew + 7000);
+        labyrinthClearRate.onBattleUpdated(tickMessage(mimic, [0, [1200, 5, 2], [1100, 3, 2]]));
+        expect(secondsLeft()).toBe(113);
     });
 });
