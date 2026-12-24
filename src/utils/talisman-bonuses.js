@@ -14,7 +14,7 @@
  * Everything here returns an empty result on a live server and whenever there is no belt or no talisman.
  */
 
-import { talismansEnabledFor } from './patch-markers.js';
+import { hasTalismanData } from './patch-markers.js';
 import { enhancementSteps } from './enhancement-steps.js';
 import { getItemDetailResolved } from './talisman-belt-aliases.js';
 
@@ -382,9 +382,9 @@ export function talismanStatName(key) {
  */
 export function computeTalismanBonuses({ talismans, belt, itemDetailMap, modifierDetailMap, enhancementTable }) {
     const result = emptyTalismanBonuses();
-    if (!talismansEnabledFor(modifierDetailMap)) return result;
+    if (!hasTalismanData(modifierDetailMap)) return result;
     if (!belt?.itemHrid || !Array.isArray(talismans) || talismans.length === 0) return result;
-    if (!itemDetailMap || !modifierDetailMap) return result;
+    if (!itemDetailMap) return result;
 
     const slots = getBeltSlotCount(belt, itemDetailMap);
     if (slots === 0) return result;
@@ -492,8 +492,7 @@ export function describeScaledLine(scaled) {
  * @returns {Array<{slotIndex: number, lines: string[]}>}
  */
 export function describeSimTalismans(talismans, belt, itemDetailMap, modifierDetailMap, enhancementTable) {
-    if (!talismansEnabledFor(modifierDetailMap) || !belt?.itemHrid || !Array.isArray(talismans) || !modifierDetailMap)
-        return [];
+    if (!hasTalismanData(modifierDetailMap) || !belt?.itemHrid || !Array.isArray(talismans)) return [];
     const slots = getBeltSlotCount(belt, itemDetailMap);
     const power = getTalismanPower(belt, itemDetailMap, enhancementTable);
     const out = [];

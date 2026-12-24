@@ -25,9 +25,8 @@ export const TALISMAN_MECHANICS = Object.freeze(['echo', 'smite', 'shatter', 'fo
  * name the same stat add up, except copies of one Special line (echo, fortify, overkill, shatter, smite): those
  * count once, at the highest grade. Measured 2026-11-13: Fortify G2 at power 0.15 is 0.01725 with one copy or two. A slot the belt does not have is ignored, and so is a second record in one slot.
  *
- * Applied only when the game data payload says talismans exist (`gameData.talismansEnabled`, which the main
- * thread sets from the host): the engine runs in a worker, where the host is not visible, and a build saved on
- * the test server must not carry talismans onto the live one.
+ * Applied only when the game data payload carries the talisman table (`gameData.talismansEnabled`, set by the main
+ * thread from the data the payload was built from): an older payload without one adds nothing.
  *
  * @param {Object} params
  * @param {Array<{slotIndex: number, modifiers: Array<{hrid: string, grade: number}>}>|null} params.talismans

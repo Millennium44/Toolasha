@@ -18,7 +18,7 @@
  * Stateless: everything a run needs is passed in or read live on each call.
  */
 
-import { talismansActive } from '../../utils/patch-gate.js';
+import { hasTalismanData } from '../../utils/patch-markers.js';
 import { getItemPriceInfo } from '../../utils/market-data.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import { testerShopEnabled } from '../../utils/tester-shop.js';
@@ -356,10 +356,10 @@ export function scaleBonuses(bonuses, fromPower, toPower) {
 export async function runSkillingBeltAdvisor(params, deps, options = {}) {
     const { actionHrid, metricKey } = params;
     const stopped = () => Boolean(options.abortSignal?.());
-    if (!talismansActive()) {
+    const gameData = deps.getGameData();
+    if (!hasTalismanData(gameData?.talismanModifierDetailMap)) {
         return { status: 'refused', reason: 'live', message: 'Talisman data has not loaded.' };
     }
-    const gameData = deps.getGameData();
     const action = gameData?.actionDetailMap?.[actionHrid];
     if (!action) return { status: 'refused', reason: 'no_action', message: 'Pick an action.' };
     if (!RANKABLE_SKILLING_TYPES.includes(action.type)) {

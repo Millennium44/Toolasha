@@ -351,9 +351,8 @@ export function proveTestRulesPatch(live, test, patch) {
 /**
  * Why the patch must not be laid over this data, or null when it may.
  *
- * Refused when the data already carries talismans (live has caught up, or this is the test server's own data),
- * when its `versionTimestamp` is not the one the patch was built against, or when any covered map hashes
- * differently from the base.
+ * Refused when its `versionTimestamp` is not the one the patch was built against, or when any covered map hashes
+ * differently from the base (live has moved on or caught up, or this is the test server's own data).
  *
  * @param {Object|null} clientData - The data about to be overlaid
  * @param {Object|null} patch
@@ -366,12 +365,6 @@ export function testRulesBaseMismatch(clientData, patch, { hashes = baseMapHashe
         return { code: 'no-patch', message: 'The test-server rules data did not load.' };
     }
     if (!clientData) return { code: 'no-data', message: 'Game data has not loaded yet.' };
-    if (clientData.talismanModifierDetailMap) {
-        return {
-            code: 'already-patched',
-            message: 'This game data already has talismans: the test-server changes are already here.',
-        };
-    }
     if ((clientData.versionTimestamp ?? null) !== patch.base?.versionTimestamp) {
         return {
             code: 'base-changed',

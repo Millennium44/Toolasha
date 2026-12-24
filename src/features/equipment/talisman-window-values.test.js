@@ -195,11 +195,18 @@ describe('the window', () => {
 });
 
 describe('where it does not run', () => {
-    test('off the test server initialize does nothing at all', () => {
+    test('before the talisman table has loaded no value is added; once it arrives the next redraw adds it', () => {
         game.server = false;
         feature.initialize();
-        expect(game.onClass).toBeNull();
-        expect(game.handlers.size).toBe(0);
+        const modal = openModal();
+        const speed = row(modal, '/talisman_modifiers/milking_speed', 2, '+4.5%');
+        game.onClass(modal);
+        vi.advanceTimersByTime(100);
+        expect(speed.querySelector('.toolasha-talisman-scaled')).toBeNull();
+        game.server = true;
+        game.onClass(modal);
+        vi.advanceTimersByTime(100);
+        expect(speed.querySelector('.toolasha-talisman-scaled').textContent).toBe('→ +5.66%');
     });
 
     test('with the setting off it registers nothing', () => {

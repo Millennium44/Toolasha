@@ -254,9 +254,9 @@ describe('combatRankingReadiness', () => {
         );
     });
 
-    test('live server refuses', () => {
-        server.test = false;
-        expect(combatRankingReadiness({ gameData: gameData(), playerDTO: dto(LARGE_10), zoneHrid: zone }).reason).toBe(
+    test('refuses before the talisman table has loaded', () => {
+        const data = gameData({ talismansEnabled: false });
+        expect(combatRankingReadiness({ gameData: data, playerDTO: dto(LARGE_10), zoneHrid: zone }).reason).toBe(
             'live'
         );
     });
@@ -480,12 +480,12 @@ describe('runCombatLineRanking', () => {
         expect(calls).toHaveLength(0);
     });
 
-    test('no zone and the live server: refused, nothing simulated', async () => {
+    test('no zone and no talisman table: refused, nothing simulated', async () => {
         const data = gameData();
         const { calls, deps } = fakeDeps(data, { gains });
         expect((await runCombatLineRanking(params(data, { zoneHrid: null }), null, deps)).reason).toBe('no_zone');
-        server.test = false;
-        expect((await runCombatLineRanking(params(data), null, deps)).reason).toBe('live');
+        const unloaded = { ...deps, buildGameDataPayload: () => ({ ...data, talismansEnabled: false }) };
+        expect((await runCombatLineRanking(params(data), null, unloaded)).reason).toBe('live');
         expect(calls).toHaveLength(0);
     });
 

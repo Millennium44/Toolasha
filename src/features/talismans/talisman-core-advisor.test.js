@@ -343,9 +343,12 @@ describe('adviseCores: every other ending', () => {
         expect(run({ ranking: ranking([row('b', 1)], { power: 0.4 }) })).toMatchObject({ reason: 'other_belt' });
     });
 
-    test('off the test server nothing is valued', () => {
-        mocks.test = false;
-        expect(run()).toMatchObject({ status: 'refused', reason: 'live' });
+    test('nothing is valued before the talisman table has loaded', () => {
+        expect(run({ gameData: { ...GAME, talismanModifierDetailMap: undefined } })).toMatchObject({
+            status: 'refused',
+            reason: 'live',
+            message: 'Talisman data has not loaded.',
+        });
     });
 
     test('a ranking row with a missing output price makes every row that uses it a floor', () => {

@@ -20715,15 +20715,15 @@ describe('the Talisman lines section follows its setting and the server', () => 
     });
     const drawn = () => ui.panel.querySelector('.mwi-csim-talisman-rank-test');
 
-    test('the empty rank box exists with talisman data', () => {
-        mocks.testServer = true;
+    test('the empty rank box exists before the talisman data does, so the section can be drawn once it loads', () => {
+        mocks.testServer = false;
+        mocks.talismanAvailable = false;
         ui.buildPanel();
         expect(ui.panel.querySelector('#mwi-csim-talisman-rank-box')).not.toBeNull();
-        ui.destroy();
-        mocks.testServer = false;
-        ui.buildPanel();
-        expect(ui.panel.querySelector('#mwi-csim-talisman-rank-box')).toBeNull();
         expect(ui._talismanRanking).toBeNull();
+        mocks.talismanAvailable = true;
+        ui._switchTab('upgrade');
+        expect(drawn()).not.toBeNull();
     });
 
     test('live server (no talisman tables): nothing is drawn', () => {

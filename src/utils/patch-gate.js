@@ -1,16 +1,9 @@
 /**
  * What the game data carries of the 2026-12 patches.
  *
- * The patch is on both servers, so main-thread code applies its rules without asking. What is left here: the
- * data marker a sim payload's `dragonPlanetRules` is filled from, and whether talismans are there to read.
- *
- * Read through the bundle bridge, not an import: importing the data manager would copy it into the sim
- * bundle. Main thread only: a sim worker cannot see the host or the data manager.
+ * The patches are on both servers, so main-thread code applies their rules without asking. What is left here is the
+ * data marker a sim payload's `dragonPlanetRules` is filled from, for a payload built from older data.
  */
-
-import { dataManager } from './bundle-bridge.js';
-import { isTestServer } from './game-server.js';
-import { hasTalismanData } from './patch-markers.js';
 
 const PATCH_MARKER_ACTION = '/actions/combat/constellation_temple';
 
@@ -21,12 +14,4 @@ const PATCH_MARKER_ACTION = '/actions/combat/constellation_temple';
  */
 export function hasPatchGameData(clientData) {
     return Boolean(clientData?.actionDetailMap?.[PATCH_MARKER_ACTION]);
-}
-
-/**
- * Whether talismans and belts exist: the test server, or live game data carrying the talisman line table.
- * @returns {boolean}
- */
-export function talismansActive() {
-    return isTestServer() || hasTalismanData(dataManager()?.getInitClientData?.()?.talismanModifierDetailMap);
 }

@@ -11,11 +11,6 @@ const mocks = vi.hoisted(() => ({ clientData: null, testServer: false, setting: 
 vi.mock('../../core/data-manager.js', () => ({
     default: { getInitClientData: () => mocks.clientData },
 }));
-// patch-gate.js reads the page's data through the bridge, not the import
-vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
-    ...(await importOriginal()),
-    dataManager: () => ({ getInitClientData: () => mocks.clientData }),
-}));
 vi.mock('../../core/storage.js', () => ({ default: { getJSON: async () => [] } }));
 vi.mock('../../core/config.js', () => ({
     default: {
@@ -49,6 +44,13 @@ const { buildTestRulesPatch } = await import('./test-rules-patch.js');
 const { buildGameDataPayload, getCombatZones } = await import('./combat-sim-adapter.js');
 const { setGameData } = await import('./engine/game-data.js');
 const { dragonPlanetRules } = await import('./engine/patch-rules.js');
+const { TEST_RULES_PATCH_JSON, TEST_RULES_ONLY_HRIDS } = await import('./test-rules-patch.data.js');
+const { settingsGroups } = await import('../../core/settings-schema.js');
+
+const settingsRow = () =>
+    Object.values(settingsGroups)
+        .map((group) => group.settings.combatSim_testServerRules)
+        .find(Boolean);
 
 const TEMPLE = '/actions/combat/constellation_temple';
 
@@ -115,50 +117,64 @@ describe('when the Combat Sim sees test-server rules', () => {
         expect(rules.testRulesState().clientData).toBe(state.clientData);
     });
 
-    test('the library did not load: refused, saying so', () => {
+    test('the library did not load: not offered; asking for it outright says why', () => {
         mocks.setting = true;
         delete window.Toolasha;
-        const state = rules.testRulesState();
+        expect(rules.testRulesState()).toEqual({ on: false });
+        const state = rules.testRulesState({ requested: true });
         expect(state).toMatchObject({ on: true, ok: false, code: 'no-patch' });
         expect(state.message).toContain('did not load');
         expect(rules.simClientData(state)).toBeNull();
     });
 
-    test('live data that moved since the patch was built: refused', () => {
+    test.each([
+        ['the shipped module', () => ({ patchJson: TEST_RULES_PATCH_JSON, onlyHrids: TEST_RULES_ONLY_HRIDS })],
+        ['a patch with no changes', () => ({ patchJson: JSON.stringify(buildTestRulesPatch(liveData(), liveData())) })],
+    ])('%s: nothing offered, and a stored "on" does nothing', (_name, library) => {
+        mocks.setting = true;
+        window.Toolasha = { Testrules: library() };
+        expect(rules.testRulesOffered()).toBe(false);
+        expect(rules.testRulesState()).toEqual({ on: false });
+        expect(rules.simClientData()).toBe(mocks.clientData);
+        rules.setTestRulesDebugBase(liveData());
+        expect(rules.testRulesOffered()).toBe(false);
+    });
+
+    test('live data that moved since the patch was built: not offered, a stored "on" is ignored', () => {
         mocks.setting = true;
         mocks.clientData = { ...liveData(), versionTimestamp: '2026-12-20T00:00:00Z' };
-        expect(rules.testRulesState()).toMatchObject({ on: true, ok: false, code: 'base-changed' });
+        expect(rules.testRulesOffered()).toBe(false);
+        expect(rules.testRulesState()).toEqual({ on: false });
+        expect(rules.testRulesState({ requested: true })).toMatchObject({ ok: false, code: 'base-changed' });
         const moved = liveData();
         moved.itemDetailMap['/items/sword'].name = 'Longsword';
         mocks.clientData = moved;
-        expect(rules.testRulesState()).toMatchObject({ ok: false, code: 'base-changed', maps: ['itemDetailMap'] });
-    });
-
-    test('live that has the patch: not offered, and a stored "on" is ignored rather than refusing every run', () => {
-        mocks.setting = true;
-        mocks.clientData = testData();
         expect(rules.testRulesOffered()).toBe(false);
-        expect(rules.testRulesRequested()).toBe(false);
-        expect(rules.testRulesState()).toEqual({ on: false });
-        // Live without it is still offered the preview
+        expect(rules.testRulesState({ requested: true })).toMatchObject({
+            code: 'base-changed',
+            maps: ['itemDetailMap'],
+        });
+        // Live as it was is offered again
         mocks.clientData = liveData();
-        expect(rules.testRulesOffered()).toBe(true);
+        expect(rules.testRulesRequested()).toBe(true);
     });
 
-    test('data that already has talismans is never patched twice', () => {
-        expect(rules.testRulesState({ requested: true, base: testData() })).toMatchObject({
-            ok: false,
-            code: 'already-patched',
-        });
+    test('live data that already has talismans is patched when it is the base (the next test patch)', () => {
+        const base = { ...liveData(), talismanModifierDetailMap: { '/talisman_modifiers/armor': {} } };
+        publish(buildTestRulesPatch(base, testData(), MAPS));
+        mocks.clientData = base;
+        mocks.setting = true;
+        expect(rules.testRulesState()).toMatchObject({ on: true, ok: true });
     });
 
     test('on the test server the setting is not offered, whatever it holds; a debug base offers it', () => {
         mocks.testServer = true;
         mocks.setting = true;
+        // The test server's own data is not the base the patch was built from
+        mocks.clientData = testData();
         expect(rules.testRulesOffered()).toBe(false);
         expect(rules.testRulesState()).toEqual({ on: false });
         // The debug base stands in for live data in a test-server tab
-        mocks.clientData = testData();
         rules.setTestRulesDebugBase(liveData());
         expect(rules.testRulesOffered()).toBe(true);
         const state = rules.testRulesState();
@@ -166,8 +182,20 @@ describe('when the Combat Sim sees test-server rules', () => {
         expect(state.clientData.actionDetailMap[TEMPLE]).toBeDefined();
     });
 
+    test('the settings row shows exactly when the setting is offered', () => {
+        // Before the sim library has attached its answer, the row stays hidden
+        expect(settingsRow().hidden).toBe(true);
+        expect(rules.exposeTestRulesDebug()).toBe(true);
+        expect(rules.testRulesOffered()).toBe(true);
+        expect(settingsRow().hidden).toBe(false);
+        mocks.clientData = testData();
+        expect(rules.testRulesOffered()).toBe(false);
+        expect(settingsRow().hidden).toBe(true);
+    });
+
     test('the debug hook hangs off Toolasha.debug and sets and clears the base', () => {
         mocks.testServer = true;
+        mocks.clientData = testData();
         expect(rules.exposeTestRulesDebug()).toBe(true);
         expect(window.Toolasha.debug.testRulesBase(JSON.stringify(liveData()))).toMatchObject({ ok: true });
         expect(rules.testRulesOffered()).toBe(true);
@@ -179,6 +207,7 @@ describe('when the Combat Sim sees test-server rules', () => {
         const seen = [];
         const off = rules.onTestRulesDebugBaseChange(() => seen.push(rules.testRulesOffered()));
         mocks.testServer = true;
+        mocks.clientData = testData();
         rules.setTestRulesDebugBase(liveData());
         rules.setTestRulesDebugBase(null);
         off();

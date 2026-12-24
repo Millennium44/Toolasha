@@ -17,8 +17,6 @@ import {
     testRulesBaseMismatch,
     withoutSortIndex,
 } from './test-rules-patch.js';
-import { TEST_RULES_PATCH_JSON } from './test-rules-patch.data.js';
-import { getCombatZones } from './combat-sim-adapter.js';
 
 const MAPS = ['itemDetailMap', 'abilityDetailMap', 'actionDetailMap', 'talismanInfo', 'levelExperienceTable', 'oldMap'];
 
@@ -141,44 +139,6 @@ describe('building and applying the patch', () => {
         expect(proveTestRulesPatch(live, testData, patch)).toEqual(['actionDetailMap']);
     });
 
-    test('the shipped patch lists the zones in test-server order: Dragon Planet before the dungeons', () => {
-        // Live's own numbering (the 2026-11-28 capture), with only the fields the zone list reads
-        const zone = (id, name, sortIndex, isDungeon = false) => ({
-            hrid: `/actions/combat/${id}`,
-            name,
-            type: '/action_types/combat',
-            sortIndex,
-            combatZoneInfo: { isDungeon },
-        });
-        const live = {
-            actionDetailMap: Object.fromEntries(
-                [
-                    zone('fly', 'Fly', 1),
-                    zone('infernal_abyss', 'Infernal Abyss', 55),
-                    zone('chimerical_den', 'Chimerical Den', 56, true),
-                    zone('sinister_circus', 'Sinister Circus', 57, true),
-                    zone('enchanted_fortress', 'Enchanted Fortress', 58, true),
-                    zone('pirate_cove', 'Pirate Cove', 59, true),
-                ].map((entry) => [entry.hrid, entry])
-            ),
-        };
-        const patch = JSON.parse(TEST_RULES_PATCH_JSON);
-        const overlaid = applyTestRulesPatch(live, { ...patch, maps: { actionDetailMap: patch.maps.actionDetailMap } });
-        const order = getCombatZones(overlaid)
-            .map((z) => z.hrid.split('/').pop())
-            .filter((id) => id !== 'fly' && !id.endsWith('_dragon'));
-        expect(order.slice(-7)).toEqual([
-            'infernal_abyss',
-            'dragon_planet',
-            'chimerical_den',
-            'sinister_circus',
-            'enchanted_fortress',
-            'pirate_cove',
-            'constellation_temple',
-        ]);
-        expect(getCombatZones(live).map((z) => z.hrid.split('/').pop())[0]).toBe('fly');
-    });
-
     test('the proof names a map the patch gets wrong', () => {
         const { live, test: testData } = fixture();
         const patch = buildTestRulesPatch(live, testData, MAPS);
@@ -218,12 +178,6 @@ describe('refusing data the patch was not built against', () => {
     test('no patch (the library did not load) is refused', () => {
         expect(testRulesBaseMismatch({}, null).code).toBe('no-patch');
         expect(testRulesBaseMismatch({}, { format: 999 }).code).toBe('no-patch');
-    });
-
-    test('data that already has talismans is refused', () => {
-        const { live, patch } = built();
-        const refused = testRulesBaseMismatch({ ...live, talismanModifierDetailMap: {} }, patch);
-        expect(refused.code).toBe('already-patched');
     });
 
     test('a different versionTimestamp is refused', () => {
@@ -348,38 +302,5 @@ describe('costDivergentHrids: what costs something else on the test server', () 
             test.levelExperienceTable = [0, 90];
         });
         expect(out).toEqual(new Set(['/house_rooms/forge', '/abilities/dragonbreath', '*ability-levels']));
-    });
-});
-
-describe('costDivergentHrids on the shipped patch', () => {
-    // The patch's own merge targets stand in for the live base: every entry it changes exists there, bare
-    const shipped = () => {
-        const patch = JSON.parse(TEST_RULES_PATCH_JSON);
-        const base = { versionTimestamp: patch.base.versionTimestamp };
-        for (const map of ['itemDetailMap', 'actionDetailMap', 'abilityDetailMap']) {
-            base[map] = Object.fromEntries(
-                Object.keys(patch.maps[map]?.merge || {}).map((hrid) => [hrid, { hrid, name: hrid }])
-            );
-        }
-        const divergent = costDivergentHrids(base, applyTestRulesPatch(base, patch));
-        return { patch, base, divergent };
-    };
-
-    test('the gear the test server adds is unpriced; items whose stats alone changed are not', () => {
-        const { patch, divergent } = shipped();
-        for (const hrid of ['/items/taurus_slasher', '/items/orions_shield', '/items/taurus_horn']) {
-            expect(divergent.has(hrid)).toBe(true);
-        }
-        const statOnly = Object.entries(patch.maps.itemDetailMap.merge)
-            .filter(([, entry]) => Object.keys(entry.set || {}).every((key) => key === 'equipmentDetail'))
-            .map(([hrid]) => hrid);
-        expect(statOnly.length).toBeGreaterThan(100);
-        // Only a piece a changed or new recipe makes may be in the set
-        const made = new Set(
-            Object.values(patch.maps.actionDetailMap.set || {}).flatMap((action) =>
-                (action.outputItems || []).map((output) => output.itemHrid)
-            )
-        );
-        for (const hrid of statOnly) if (!made.has(hrid)) expect(divergent.has(hrid)).toBe(false);
     });
 });

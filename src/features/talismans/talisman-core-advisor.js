@@ -24,7 +24,7 @@
  * Stateless: everything is passed in.
  */
 
-import { talismansActive } from '../../utils/patch-gate.js';
+import { hasTalismanData } from '../../utils/patch-markers.js';
 import { talismanLineName } from '../../utils/talisman-bonuses.js';
 import { getItemPriceInfo } from '../../utils/market-data.js';
 import { MEASURED_ODDS, gradeOdds } from '../../utils/talisman-reroll-solver.js';
@@ -178,7 +178,7 @@ function valueNextLine({ talisman, others, rowsByHrid, pool, odds, slots }) {
  * @returns {Object} `{status: 'done'|'refused', reason?, message?, rows, ...}`
  */
 export function adviseCores({ talismans, ranking, power, typeHrid, gameData, priceInfo = getItemPriceInfo }) {
-    if (!talismansActive()) {
+    if (!hasTalismanData(gameData?.talismanModifierDetailMap)) {
         return { status: 'refused', reason: 'live', message: 'Talisman data has not loaded.', rows: [] };
     }
     const detailMap = gameData?.talismanModifierDetailMap || {};

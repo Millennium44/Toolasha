@@ -153,7 +153,7 @@ class SkillingSimulatorUI {
         this._resultsArea = null;
         this._picker = null;
         this._pickerCleanup = null;
-        // The Talismans section (test server, `skillingOptimizer_talismans`): kept across panel rebuilds
+        // The Talismans section (`skillingOptimizer_talismans`): kept across panel rebuilds
         this._talismanSection = null;
     }
 
@@ -659,7 +659,7 @@ class SkillingSimulatorUI {
     }
 
     /**
-     * Put the Talismans section under the panel, or take it away: test server, talisman tables, and the
+     * Put the Talismans section under the panel, or take it away: the talisman tables and the
      * `skillingOptimizer_talismans` setting. The section (and a result it holds) survives a rebuild of the panel;
      * its action list follows the Optimizer's skill and selection.
      * @param {HTMLElement} panel

@@ -458,11 +458,11 @@ export const LEFT_OUT = {
     market_bulkSellVendorCheck: 'child of the default-off Bulk Sell Assistant',
     market_bulkSellHoldFavorites: 'child of the default-off Bulk Sell Assistant',
     market_bulkSellTransmuteHint: 'child of the default-off Bulk Sell Assistant',
-    skillingOptimizer_talismans: 'hidden test-server feature; a preset must not decide it',
-    combatSim_talismanLineRanking: 'hidden test-server feature; a preset must not decide it',
-    talismanWindowValues: 'hidden test-server feature; a preset must not decide it',
-    talismanRerollAdvisor: 'hidden test-server feature; a preset must not decide it',
-    loadoutTalismanCheck: 'hidden test-server feature; a preset must not decide it',
+    skillingOptimizer_talismans: 'needs talismans the player may not have; a preset leaves it as it is',
+    combatSim_talismanLineRanking: 'needs talismans the player may not have; a preset leaves it as it is',
+    talismanWindowValues: 'needs talismans the player may not have; a preset leaves it as it is',
+    talismanRerollAdvisor: 'needs talismans the player may not have; a preset leaves it as it is',
+    loadoutTalismanCheck: 'needs talismans the player may not have; a preset leaves it as it is',
 };
 
 /** Presets that can be ticked together. Essentials is always the base of a combined apply. */

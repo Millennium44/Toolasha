@@ -1218,7 +1218,7 @@ describe('Simulate with test-server rules', () => {
         try {
             expect(ui.panel.querySelector('#mwi-csim-test-rules-row').style.display).toBe('block');
             expect(toggle().checked).toBe(false);
-            expect(text()).toContain('preview talismans and the new zones');
+            expect(text()).toContain('preview the next changes');
 
             toggle().checked = true;
             toggle().dispatchEvent(new Event('change'));

@@ -17,7 +17,6 @@
  */
 
 import dataManager from '../../core/data-manager.js';
-import { talismansActive } from '../../utils/patch-gate.js';
 import { formatKMB } from '../../utils/formatters.js';
 import { escapeHtml } from '../../utils/html-escape.js';
 import { beltLabel } from '../../utils/talisman-belt-aliases.js';
@@ -298,12 +297,11 @@ async function evaluateSkillingOutcome(actionHrid, actionContext) {
 }
 
 /**
- * Whether a section belongs on the page: the test server, and the game data's talisman lines of this type.
+ * Whether a section belongs on the page: the game data's talisman lines of this type have loaded.
  * @param {string} typeHrid
  * @returns {boolean}
  */
 export function talismanRankingAvailableFor(typeHrid) {
-    if (!talismansActive()) return false;
     const map = dataManager.getInitClientData?.()?.talismanModifierDetailMap;
     return talismanLines(map, typeHrid).length > 0;
 }

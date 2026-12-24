@@ -95,11 +95,6 @@ describe('checkLoadoutTalismans', () => {
         expect(codes(small)).toEqual(['deleted1', 'slot2', 'type2', 'slot3']);
     });
 
-    test('live server: nothing', () => {
-        game.server = false;
-        expect(run(loadout({ talismanIdMap: { 1: 99 } }))).toEqual([]);
-    });
-
     test('commonWarnings keeps only what every namesake agrees on', () => {
         const a = run(loadout({ talismanIdMap: { 1: 99 } }));
         const b = run(loadout({ talismanIdMap: { 1: 11 } }));

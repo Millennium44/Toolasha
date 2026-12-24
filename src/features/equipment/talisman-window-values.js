@@ -14,7 +14,6 @@
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
-import { talismansActive } from '../../utils/patch-gate.js';
 import { fiberFor } from '../../utils/react-click.js';
 import { BELT_LOCATION, getTalismanPower, scaleTalismanModifier } from '../../utils/talisman-bonuses.js';
 
@@ -128,7 +127,6 @@ class TalismanWindowValues {
 
     initialize() {
         if (this.initialized) return;
-        if (!talismansActive()) return;
         if (!config.getSetting('talismanWindowValues')) return;
 
         this._handlers = {

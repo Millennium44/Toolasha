@@ -8,7 +8,6 @@ import marketAPI from '../../api/marketplace.js';
 import dataManager from '../../core/data-manager.js';
 import { runInBackground } from '../../utils/background-work.js';
 import { getItemPrice, isPriceEstimated } from '../../utils/market-data.js';
-import { talismansActive } from '../../utils/patch-gate.js';
 import {
     missingMaterialsButton,
     dungeonTrackerStorage,
@@ -4781,7 +4780,7 @@ class CombatSimUI {
         // Party tab (`party-finder-ui.js`): built while `combatSim_partyFinder` is on
         this._partyFinder = null;
         this._unsubscribePartyFinderSetting = null;
-        // Upgrade tab's Talisman lines section (`talisman-line-ranking-ui.js`): test server, behind its setting
+        // Upgrade tab's Talisman lines section (`talisman-line-ranking-ui.js`), behind its setting
         this._talismanRanking = null;
         this._unsubscribeTalismanRankingSetting = null;
         // Upgrade results as cards (`upgrade-cards.js`): the player's pick per form factor, what is open, which
@@ -5426,12 +5425,10 @@ class CombatSimUI {
 
         upgradeContent.appendChild(triggerBar);
         // The Talisman lines section (filled while its setting is on): see `_syncTalismanRanking`
-        if (talismansActive()) {
-            const talismanRankBox = document.createElement('div');
-            talismanRankBox.id = 'mwi-csim-talisman-rank-box';
-            talismanRankBox.style.cssText = 'flex-shrink:0;';
-            upgradeContent.appendChild(talismanRankBox);
-        }
+        const talismanRankBox = document.createElement('div');
+        talismanRankBox.id = 'mwi-csim-talisman-rank-box';
+        talismanRankBox.style.cssText = 'flex-shrink:0;';
+        upgradeContent.appendChild(talismanRankBox);
         const analysisNote = document.createElement('div');
         analysisNote.id = 'mwi-csim-analysis-note';
         analysisNote.style.cssText = 'display:none; flex-shrink:0; padding:6px 14px 0; color:#ff9800; font-size:12px;';
@@ -6011,7 +6008,7 @@ class CombatSimUI {
 
     /**
      * The test-server rules checkbox above the zone picker: the setting itself, shown wherever the setting is
-     * offered (live, or the test server with a debug base). Ticked and applying, it says what it does in yellow;
+     * offered (a shipped patch that fits the data, or a debug base). Ticked and applying, it says what it does in yellow;
      * ticked but unable to apply, a line under it says why; unticked, it says in grey what it would do.
      * @private
      */
@@ -6035,7 +6032,7 @@ class CombatSimUI {
             text.style.color = on ? '#c9a227' : '#888';
             text.textContent = on
                 ? `${TEST_RULES_LABEL}: runs use the test server's game data (Simulate, All Zones and Upgrade analysis).`
-                : `${TEST_RULES_LABEL}: preview talismans and the new zones with the test server's data`;
+                : `${TEST_RULES_LABEL}: preview the next changes with the test server's data`;
         }
         if (on && !state.ok) {
             banner.style.display = 'block';
@@ -9128,8 +9125,8 @@ class CombatSimUI {
     }
 
     /**
-     * Show the Talismans chip only where talismans exist (the test server, or live game data carrying the talisman
-     * tables). Hidden, it is also unchecked, so a remembered tick cannot add rows on a server that has none.
+     * Show the Talismans chip only once the talisman tables have loaded. Hidden, it is also unchecked, so a
+     * remembered tick cannot add rows that cannot be worked out.
      * @private
      */
     _syncTalismanChip() {

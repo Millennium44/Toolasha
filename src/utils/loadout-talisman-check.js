@@ -16,7 +16,6 @@
  * without a slot count, a talisman type this code does not know) reports nothing rather than a false warning.
  */
 
-import { talismansActive } from './patch-gate.js';
 import { parseWearable } from './loadout-equipment.js';
 import { BELT_LOCATION, deadSpecialLines } from './talisman-bonuses.js';
 import { getItemDetailResolved } from './talisman-belt-aliases.js';
@@ -40,10 +39,9 @@ const TYPE_SKILLING = '/talisman_types/skilling';
  * @param {Array<Object>|null} params.ownedTalismans - `characterData.characterTalismans`; null when not delivered
  * @param {Object} params.itemDetailMap - Item details from init_client_data
  * @param {Object} [params.modifierDetailMap] - `talismanModifierDetailMap`; without it duplicate Special lines are not checked
- * @returns {LoadoutTalismanWarning[]} Empty without talisman data and when all is well
+ * @returns {LoadoutTalismanWarning[]} Empty without the owned talisman list and when all is well
  */
 export function checkLoadoutTalismans({ loadout, ownedTalismans, itemDetailMap, modifierDetailMap }) {
-    if (!talismansActive()) return [];
     const idMap = loadout?.talismanIdMap;
     if (!idMap || typeof idMap !== 'object' || !Array.isArray(ownedTalismans)) return [];
 

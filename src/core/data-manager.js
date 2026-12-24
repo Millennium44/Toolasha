@@ -27,7 +27,6 @@ import {
     mapSize,
 } from './guild-shrine-store.js';
 import { mergeMarketListings } from '../utils/market-listings.js';
-import { talismansEnabledFor } from '../utils/patch-markers.js';
 import { taskSpeedParts } from '../utils/enhancement-steps.js';
 import { SCROLL_BUFF_VALUES } from '../utils/scroll-buff-values.js';
 import { BELT_LOCATION, computeTalismanBonuses, attachTalismanBonuses } from '../utils/talisman-bonuses.js';
@@ -3311,15 +3310,13 @@ class DataManager {
         const initData = this.initClientData;
         const list = this.characterData?.characterTalismans;
         const belt = this.characterEquipment.get(BELT_LOCATION) || null;
-        const host = talismansEnabledFor(initData?.talismanModifierDetailMap);
         const memo = this._liveTalismanMemo;
         if (
             memo &&
             memo.version === this.buffStateVersion &&
             memo.initData === initData &&
             memo.list === list &&
-            memo.belt === belt &&
-            memo.host === host
+            memo.belt === belt
         ) {
             return memo.value;
         }
@@ -3330,7 +3327,7 @@ class DataManager {
             modifierDetailMap: initData?.talismanModifierDetailMap,
             enhancementTable: initData?.enhancementLevelTotalBonusMultiplierTable,
         });
-        this._liveTalismanMemo = { version: this.buffStateVersion, initData, list, belt, host, value };
+        this._liveTalismanMemo = { version: this.buffStateVersion, initData, list, belt, value };
         return value;
     }
 

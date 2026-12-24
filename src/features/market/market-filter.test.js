@@ -189,16 +189,9 @@ describe('the Belt slot option', () => {
         game.testServer = true;
     });
 
-    test('is offered on the test server', () => {
-        game.testServer = true;
+    test.each([true, false])('is offered whatever the server (test server: %s)', (testServer) => {
+        game.testServer = testServer;
         openMarketplace(['cheese']);
         expect(options()).toContain('belt');
-    });
-
-    test('is not offered on live', () => {
-        game.testServer = false;
-        openMarketplace(['cheese']);
-        expect(options()).not.toContain('belt');
-        expect(options()).toContain('neck');
     });
 });

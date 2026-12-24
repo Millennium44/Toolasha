@@ -205,7 +205,7 @@ describe('the simui library shares the Sim namespace', () => {
             ['src/utils/patch-gate.js', 'Toolasha.Sim.patchGate'],
             ['src/features/combat-sim/ability-order.js', 'Toolasha.Sim.abilityOrder'],
         ]);
-        const root = { Sim: { patchGate: { talismansActive() {} } } };
+        const root = { Sim: { patchGate: { hasPatchGameData() {} } } };
         expect(simCrossingFailures(root, crossing)).toEqual([
             'Toolasha.Sim.abilityOrder is not published, but the simui library reads ' +
                 'src/features/combat-sim/ability-order.js through it',

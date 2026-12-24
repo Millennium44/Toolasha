@@ -12,7 +12,6 @@ import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import webSocketHook from '../../core/websocket.js';
 import { webSocketHook as sharedWebSocketHook } from '../../utils/bundle-bridge.js';
-import { talismansActive } from '../../utils/patch-gate.js';
 import { checkLoadoutTalismans, commonWarnings } from '../../utils/loadout-talisman-check.js';
 
 const SETTING = 'loadoutTalismanCheck';
@@ -56,7 +55,7 @@ function removeMarkers() {
  * Draw (or clear) the marker for the selected loadout. Idempotent.
  */
 export function annotate() {
-    if (!talismansActive() || !config.getSetting(SETTING)) {
+    if (!config.getSetting(SETTING)) {
         removeMarkers();
         return;
     }
@@ -141,7 +140,6 @@ function cleanup() {
 
 function initialize() {
     cleanup();
-    if (!talismansActive()) return;
 
     unregisterObserver = domObserver.onClass('LoadoutTalismanCheck', ['LoadoutsPanel_'], () => annotate(), {
         debounce: true,

@@ -149,13 +149,13 @@ describe('loadout talisman marker', () => {
         expect(marker()).toBeNull();
     });
 
-    test('live server: nothing drawn and nothing wired', () => {
+    test('live server: wired and drawn like the test server', () => {
         game.server = false;
         game.loadouts = { 1: make({ talismanIdMap: { 1: 99 } }) };
         mod.default.initialize();
         annotate();
-        expect(marker()).toBeNull();
-        expect(game.handlers.talismans_updated || []).toHaveLength(0);
+        expect(marker()).not.toBeNull();
+        expect(game.handlers.talismans_updated).toHaveLength(1);
     });
 
     test('setting off clears an existing marker', () => {

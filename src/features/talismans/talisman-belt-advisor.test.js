@@ -658,11 +658,16 @@ describe('runSkillingBeltAdvisor', () => {
         expect(result.rows.map((r) => r.level)).toEqual([19, 20]);
     });
 
-    test('refuses: live server, no action, a type it cannot value, no belt, no slotted talisman', async () => {
+    test('refuses: no talisman table, no action, a type it cannot value, no belt, no slotted talisman', async () => {
         const context = contextFor(MEDIUM, 4);
-        mocks.test = false;
-        expect((await runSkillingBeltAdvisor({ actionHrid: ACTION }, makeDeps(context))).reason).toBe('live');
-        mocks.test = true;
+        const bareTable = {
+            ...makeDeps(context),
+            getGameData: () => ({ ...gameData, talismanModifierDetailMap: undefined }),
+        };
+        expect(await runSkillingBeltAdvisor({ actionHrid: ACTION }, bareTable)).toMatchObject({
+            reason: 'live',
+            message: 'Talisman data has not loaded.',
+        });
         expect((await runSkillingBeltAdvisor({ actionHrid: '/actions/nope' }, makeDeps(context))).reason).toBe(
             'no_action'
         );

@@ -146,13 +146,13 @@ const ALLOWLIST = new Map([
     ],
     [
         'src/utils/patch-gate.js',
-        // Every feature gated on the 12-04 patch rules or on talismans (drops, xp, skilling success, advisors, settings)
-        'Pure predicates over the host and the init data; no module state to share.',
+        // The payload's patch marker
+        'A pure predicate over its argument; no module state to share.',
     ],
     [
         'src/utils/patch-markers.js',
-        // The pure half of patch-gate.js, imported by the sim worker's talisman maths
-        'Pure predicates over their arguments and the host; no module state to share.',
+        // Imported by the sim worker's talisman maths as well as the main thread
+        'A pure predicate over its argument; no module state to share.',
     ],
     [
         'src/utils/talisman-belt-aliases.js',

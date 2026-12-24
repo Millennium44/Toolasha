@@ -115,11 +115,14 @@ afterEach(() => {
 });
 
 describe('where it runs', () => {
-    test('on the live server nothing is registered or drawn', () => {
+    test('before the talisman table has loaded nothing is drawn; once it arrives the next redraw draws it', () => {
         game.server = false;
         openWindow(talismanRow(1, [line('armor', 2)]));
-        expect(game.onClass).toBeNull();
         expect(panel()).toBeNull();
+        game.server = true;
+        game.onClass(document.body.firstElementChild);
+        vi.advanceTimersByTime(200);
+        expect(panel()).not.toBeNull();
     });
 
     test('with the setting off nothing is drawn', () => {

@@ -10,7 +10,6 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
-import { talismansActive } from '../../utils/patch-gate.js';
 import { escapeHtml } from '../../utils/html-escape.js';
 import { beltLabel } from '../../utils/talisman-belt-aliases.js';
 import {
@@ -79,7 +78,7 @@ const WEIGHT_TIPS = {
 };
 
 const SECTION_HELP =
-    'Needs talismans. Ranks every combat talisman line by what it adds to this build, and builds the set your belt ' +
+    'Ranks every combat talisman line by what it adds to this build, and builds the set your belt ' +
     'can hold (up to 4 lines per talisman, no line twice on one talisman). One sim per line in the zone and tier ' +
     'chosen in Configure, against this build with its talismans off; the set is then checked with one combined sim. ' +
     'Practical sets (the default) hold at most one Special line per talisman and cap the grades; a second copy of the ' +
@@ -87,7 +86,7 @@ const SECTION_HELP =
     'expected orb cost per talisman.';
 
 /**
- * Whether the section belongs on the page: the test server, the game data's combat talisman lines.
+ * Whether the section belongs on the page: the game data's combat talisman lines have loaded.
  * @returns {boolean}
  */
 export function talismanRankingAvailable() {
@@ -300,14 +299,13 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
     }
 
     /**
-     * The game-data payload, built once per init data (and server): the estimate runs on every tab show.
+     * The game-data payload, built once per init data: the estimate runs on every tab show.
      * @returns {Object|null}
      */
     _payload() {
         const init = dataManager.getInitClientData?.() || null;
-        const host = talismansActive();
-        if (!this._payloadCache || this._payloadCache.init !== init || this._payloadCache.host !== host) {
-            this._payloadCache = { init, host, value: buildGameDataPayload() };
+        if (!this._payloadCache || this._payloadCache.init !== init) {
+            this._payloadCache = { init, value: buildGameDataPayload() };
         }
         return this._payloadCache.value;
     }

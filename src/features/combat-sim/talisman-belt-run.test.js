@@ -222,7 +222,7 @@ describe('runCombatBeltAdvisor', () => {
         expect(sims).toHaveLength(0);
     });
 
-    test('refuses with no belt, no talismans, only skilling lines, a live server, no zone', async () => {
+    test('refuses with no belt, no talismans, only skilling lines, no talisman table, no zone', async () => {
         const deps = () => makeDeps([]);
         const noBelt = await runCombatBeltAdvisor(params([dtoWith(null, talismans)]), vi.fn(), deps());
         expect(noBelt).toMatchObject({ status: 'refused', reason: 'no_belt' });
@@ -247,9 +247,9 @@ describe('runCombatBeltAdvisor', () => {
             deps()
         );
         expect(noZone.status).toBe('refused');
-        mocks.test = false;
-        const live = await runCombatBeltAdvisor(params([dtoWith(medium4, talismans)]), vi.fn(), deps());
-        expect(live).toMatchObject({ status: 'refused', reason: 'live' });
+        const bareTable = { ...deps(), buildGameDataPayload: () => ({ ...data, talismansEnabled: false }) };
+        const unloaded = await runCombatBeltAdvisor(params([dtoWith(medium4, talismans)]), vi.fn(), bareTable);
+        expect(unloaded).toMatchObject({ status: 'refused', reason: 'live' });
     });
 
     test('Stop keeps the belts already valued and never runs the rest', async () => {

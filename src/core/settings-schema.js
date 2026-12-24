@@ -5,7 +5,6 @@
 
 import { loadoutSnapshot } from '../utils/bundle-bridge.js';
 import { isTestServer } from '../utils/game-server.js';
-import { talismansActive } from '../utils/patch-gate.js';
 
 /**
  * `needsPrices: true` on a setting means the feature shows market prices or is not worth having without a price
@@ -3273,11 +3272,8 @@ export const settingsGroups = {
                 label: 'Skilling Simulator/Optimizer: Talismans section',
                 type: 'checkbox',
                 default: true,
-                get hidden() {
-                    return !talismansActive();
-                },
                 help:
-                    'Needs talismans. Adds a Talismans section to the Optimizer tab: ranks every skilling talisman line ' +
+                    'Adds a Talismans section to the Optimizer tab: ranks every skilling talisman line ' +
                     'for an action, recommends a set (Practical, Ideal or within an orb budget), and finds the best next ' +
                     'target for talismans you own. Off: the section is not drawn.',
             },
@@ -4113,30 +4109,27 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 requires: 'combatSim',
-                // On the test server, and on live once its data carries the patch, the sim already runs on these rules
+                // Shown only while a test patch is shipped and fits (test-rules.js publishes the answer on the page)
                 get hidden() {
-                    return talismansActive();
+                    const root =
+                        (typeof unsafeWindow !== 'undefined' && unsafeWindow?.Toolasha) ||
+                        (typeof window !== 'undefined' && window?.Toolasha);
+                    return !root?.testRulesOffered?.();
                 },
-                help: "Live servers only. Simulate, All Zones and Upgrade analysis run on the test server's game data (talismans, changed items and abilities, the new zones), and their results are marked; the rest stays on live rules. Prices stay live: new items are unpriced. Also a checkbox on the Configure tab.",
+                help: "Live servers only. Simulate, All Zones and Upgrade analysis run on the test server's game data (an upcoming patch), and their results are marked; the rest stays on live rules. Prices stay live: new items are unpriced. Also a checkbox on the Configure tab.",
             },
             combatSim_talismanLineRanking: {
                 id: 'combatSim_talismanLineRanking',
                 label: 'Combat Simulator: Talisman lines ranking',
                 type: 'checkbox',
                 default: true,
-                get hidden() {
-                    return !talismansActive();
-                },
-                help: 'Needs talismans. Adds a Talisman lines section to the Upgrade tab: ranks every combat talisman line by what it adds to your build (by sim in the chosen zone) and recommends a set (Practical, Ideal or within an orb budget). Off: section hidden.',
+                help: 'Adds a Talisman lines section to the Upgrade tab: ranks every combat talisman line by what it adds to your build (by sim in the chosen zone) and recommends a set (Practical, Ideal or within an orb budget). Off: section hidden.',
             },
             combatSim_talismanBalanceXp: {
                 id: 'combatSim_talismanBalanceXp',
                 label: 'Combat Simulator: Talisman lines Balanced weight, EXP/hr',
                 type: 'number',
                 default: 1,
-                get hidden() {
-                    return !talismansActive();
-                },
                 min: 0,
                 help: 'How much the EXP/hr % gain counts in the Talisman lines "Balanced" ranking.',
             },
@@ -4145,9 +4138,6 @@ export const settingsGroups = {
                 label: 'Combat Simulator: Talisman lines Balanced weight, Profit/hr',
                 type: 'number',
                 default: 1,
-                get hidden() {
-                    return !talismansActive();
-                },
                 min: 0,
                 help: 'How much the Profit/hr % gain counts in the Talisman lines "Balanced" ranking.',
             },
@@ -4156,9 +4146,6 @@ export const settingsGroups = {
                 label: 'Combat Simulator: Talisman lines Balanced weight, DPS',
                 type: 'number',
                 default: 1,
-                get hidden() {
-                    return !talismansActive();
-                },
                 min: 0,
                 help: 'How much the DPS % gain counts in the Talisman lines "Balanced" ranking.',
             },
@@ -4167,9 +4154,6 @@ export const settingsGroups = {
                 label: 'Combat Simulator: Talisman lines Balanced weight, Encounters/hr',
                 type: 'number',
                 default: 0,
-                get hidden() {
-                    return !talismansActive();
-                },
                 min: 0,
                 help: 'How much the Encounters/hr % gain counts in the Talisman lines "Balanced" ranking. 0 leaves it out.',
             },
@@ -4178,9 +4162,6 @@ export const settingsGroups = {
                 label: 'Combat Simulator: Talisman lines Balanced weight, Deaths/hr',
                 type: 'number',
                 default: 0,
-                get hidden() {
-                    return !talismansActive();
-                },
                 min: 0,
                 help: 'How much the Deaths/hr % change counts against a line in the Talisman lines "Balanced" ranking (a rise lowers its score). 0 leaves it out and keeps the automatic penalty for a clear rise in deaths; above 0 this replaces that penalty.',
             },
@@ -4798,21 +4779,15 @@ export const settingsGroups = {
                 label: 'Talisman window: Show values scaled by your belt',
                 type: 'checkbox',
                 default: true,
-                get hidden() {
-                    return !talismansActive();
-                },
-                help: 'Needs talismans. Beside each modifier line in the talisman window, the value your worn Talisman Belt turns it into (Talisman Power included), for example +4.5% → +5.66%',
+                help: 'Beside each modifier line in the talisman window, the value your worn Talisman Belt turns it into (Talisman Power included), for example +4.5% → +5.66%',
             },
             talismanRerollAdvisor: {
                 id: 'talismanRerollAdvisor',
                 label: 'Talisman window: Reroll advisor',
                 type: 'checkbox',
                 default: true,
-                get hidden() {
-                    return !talismansActive();
-                },
                 help:
-                    'Needs talismans. Pick up to ten lines, how many you need and which are required. Shows the next ' +
+                    'Pick up to ten lines, how many you need and which are required. Shows the next ' +
                     'move (which orb, when to lock a line, or a new roll), the average orbs spent and a coin cost ' +
                     'only when every orb has a price. Do next step presses the advised button, one action per click.',
             },
@@ -5051,11 +5026,8 @@ export const settingsGroups = {
                 label: 'Loadout panel: Warn when loadout talismans will not work',
                 type: 'checkbox',
                 default: true,
-                get hidden() {
-                    return !talismansActive();
-                },
                 help:
-                    'Needs talismans. Marks the selected loadout in the Loadouts panel when it names a talisman that ' +
+                    'Marks the selected loadout in the Loadouts panel when it names a talisman that ' +
                     'no longer exists, puts one in a slot its belt lacks, mixes combat and skilling talismans, or ' +
                     'carries the same Special line in two slots. Such talismans do nothing when the loadout is ' +
                     're-equipped.',

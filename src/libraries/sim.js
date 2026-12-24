@@ -37,6 +37,7 @@ import { buildGuidePlan } from '../features/combat-sim/build-guide.js';
 // Modules the simui library shares with this one (simUiCrossingGlobals in rollup.config.js). Each name here must be
 // the global that map gives it, or the simui library reads undefined.
 import * as patchGate from '../utils/patch-gate.js';
+import * as patchMarkers from '../utils/patch-markers.js';
 import * as mirrorRoute from '../utils/mirror-route.js';
 import * as abilityLevelStep from '../utils/ability-level-step.js';
 import * as achievementCombatBuffs from '../utils/achievement-combat-buffs.js';
@@ -94,6 +95,7 @@ toolashaRoot.Sim = {
     monster: Monster,
     // Shared with the simui library (simUiCrossingGlobals in rollup.config.js)
     patchGate,
+    patchMarkers,
     mirrorRoute,
     abilityLevelStep,
     achievementCombatBuffs,

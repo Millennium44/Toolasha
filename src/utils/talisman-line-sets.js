@@ -17,7 +17,7 @@
  * belt, so the belt's power is never a separate input.
  */
 
-import { talismansEnabledFor } from './patch-markers.js';
+import { hasTalismanData } from './patch-markers.js';
 import {
     BELT_LOCATION,
     INVIGORATION_ACTION_TYPES,
@@ -1054,7 +1054,7 @@ export async function runSkillingLineRanking(params, deps, options = {}) {
     } = params;
     const stopped = () => Boolean(options.abortSignal?.());
     const gameData = deps.getGameData();
-    if (!talismansEnabledFor(gameData?.talismanModifierDetailMap))
+    if (!hasTalismanData(gameData?.talismanModifierDetailMap))
         return { status: 'refused', reason: 'live', message: 'Talisman data has not loaded.' };
     const modifierDetailMap = gameData?.talismanModifierDetailMap;
     const lines = talismanLines(modifierDetailMap, SKILLING_TALISMAN_TYPE);

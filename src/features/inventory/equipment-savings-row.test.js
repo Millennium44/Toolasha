@@ -856,12 +856,11 @@ describe('the slot layout', () => {
         expect(text()).toContain('Large Talisman Belt +2');
     });
 
-    test('off the test server there is no Belt section', () => {
+    test('a live server has the Belt section too', () => {
         game.testServer = false;
         unlock();
 
-        expect(text()).not.toContain('Belt:');
-        expect(text()).toContain('Charm:');
+        expect(text()).toContain('Belt:');
     });
 
     test('a two-handed weapon gets its own section, with what is worn in it', () => {

@@ -1,7 +1,7 @@
 /**
  * Talisman reroll advisor
  *
- * Runs wherever the game data has talismans (`talismansActive()`). In the game's talisman window the player picks a target — up to ten wanted lines, each a
+ * In the game's talisman window the player picks a target — up to ten wanted lines, each a
  * modifier type and a minimum grade, and how many of them are needed (all, or any K) — and the advisor shows the
  * next move (which orb, whether to lock a line with a Binding Orb, or whether to keep or use a pending roll) and how many of each orb the best strategy spends on
  * average from here. The strategy itself comes from utils/talisman-reroll-solver.js, which states its method and
@@ -39,7 +39,6 @@ import {
     scanControls,
 } from './talisman-step-controls.js';
 import { onProfitPriceInputsChange } from '../../utils/market-data.js';
-import { talismansActive } from '../../utils/patch-gate.js';
 import { runningAction } from '../../utils/combat-actions.js';
 import { planAnyKTarget } from '../../utils/talisman-line-sets.js';
 import { ageText, describeRecord, loadRankingRecord, OLD_AFTER_MS } from '../../utils/talisman-ranking-record.js';
@@ -499,7 +498,6 @@ class TalismanRerollAdvisor {
 
     initialize() {
         if (this.initialized) return;
-        if (!talismansActive()) return;
         if (!config.getSetting('talismanRerollAdvisor')) return;
 
         this._handlers = {
@@ -739,7 +737,7 @@ class TalismanRerollAdvisor {
             const component = findWindowComponent(modal);
             const talisman = component.talisman;
             const initData = dataManager.getInitClientData?.();
-            if (!talisman || !initData?.talismanInfo) {
+            if (!talisman || !initData?.talismanInfo || !initData.talismanModifierDetailMap) {
                 this.panel?.remove();
                 clearMarks();
                 return;

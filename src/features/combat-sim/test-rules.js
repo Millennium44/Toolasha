@@ -3,9 +3,11 @@
  *
  * When the setting is on (live servers only), the Combat Sim, and only the Combat Sim, runs on a copy of the game
  * data with the test-minus-live patch laid over it (test-rules-patch.js; the patch rides in the `testrules` @require
- * library). Nothing else sees the copy: the data manager keeps the live data, `isTestServer()` and patch-gate.js
- * answer as before, and the Lab, guild trial and labyrinth sims keep calling `buildGameDataPayload()` with no
+ * library). Nothing else sees the copy: the data manager keeps the live data, `isTestServer()` answers as before, and the Lab, guild trial and labyrinth sims keep calling `buildGameDataPayload()` with no
  * argument, which is the live data.
+ *
+ * Between test patches the library ships no data (`scripts/build-test-rules-patch.mjs --none`): nothing is offered
+ * and a stored "on" does nothing.
  *
  * The decision is read once per run, by the caller, and carried with what it produced: a run started with the
  * setting on stays a test-rules run if the setting is turned off before it ends, and is marked so.
@@ -16,7 +18,6 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
-import { talismansActive } from '../../utils/patch-gate.js';
 import { applyTestRulesPatch, baseMapHashes, costDivergentHrids, testRulesBaseMismatch } from './test-rules-patch.js';
 
 /** The setting's id */
@@ -30,6 +31,9 @@ let parsed = { json: null, patch: null, error: null };
 
 /** Overlays by base object: {patch, overlay, mismatch} */
 const overlays = new WeakMap();
+
+/** Why a base does not fit, by base object: {patch, mismatch}. Hashing every covered map is done once */
+const mismatches = new WeakMap();
 
 /** A decoded live initClientData standing in for the base (Toolasha.debug.testRulesBase); null normally */
 let debugBase = null;
@@ -114,13 +118,18 @@ export function testRulesAddedEntry(mapName, hrid) {
 }
 
 /**
- * Whether the setting can show at all: not on the test server, where the sim already runs on the test rules, nor
- * once live has caught up (its data carries talismans), where a stored "on" would refuse every run. A
- * debug base (see {@link setTestRulesDebugBase}) shows it on the test server too, for checking the wiring there.
+ * Whether the setting can show at all: a patch is shipped (not the empty one) and it fits the data it would be laid
+ * over. Not offered otherwise, so a stored "on" is ignored rather than refusing every run: between test patches,
+ * once live has moved past the patch's base, and on the test server, whose data is not that base. A debug base
+ * (see {@link setTestRulesDebugBase}) offers any shipped patch, for checking the wiring and its refusals.
  * @returns {boolean}
  */
 export function testRulesOffered() {
-    return debugBase !== null || !talismansActive();
+    const patch = loadTestRulesPatch();
+    if (!patch || !Object.keys(patch.maps || {}).length) return false;
+    if (debugBase !== null) return true;
+    const base = dataManager.getInitClientData?.();
+    return Boolean(base) && !mismatchFor(base, patch);
 }
 
 /**
@@ -129,6 +138,21 @@ export function testRulesOffered() {
  */
 export function testRulesRequested() {
     return testRulesOffered() && Boolean(config.getSetting?.(TEST_RULES_SETTING));
+}
+
+/**
+ * Whether the patch fits this base, without building the overlay: asked on every banner and settings redraw,
+ * including by players who have the setting off.
+ * @param {Object} base - The live initClientData
+ * @param {Object} patch
+ * @returns {Object|null} {@link testRulesBaseMismatch}
+ */
+function mismatchFor(base, patch) {
+    const hit = mismatches.get(base);
+    if (hit && hit.patch === patch) return hit.mismatch;
+    const mismatch = testRulesBaseMismatch(base, patch);
+    mismatches.set(base, { patch, mismatch });
+    return mismatch;
 }
 
 /**
@@ -141,7 +165,7 @@ export function overlayFor(base, patch) {
     if (!base || typeof base !== 'object') return { overlay: null, mismatch: testRulesBaseMismatch(base, patch) };
     const hit = overlays.get(base);
     if (hit && hit.patch === patch) return hit;
-    const mismatch = testRulesBaseMismatch(base, patch);
+    const mismatch = mismatchFor(base, patch);
     const entry = { patch, mismatch, overlay: null };
     if (!mismatch) {
         const overlay = applyTestRulesPatch(base, patch);
@@ -167,8 +191,8 @@ export function overlayFor(base, patch) {
  *
  * - `{on: false}`: live rules (the setting is off, or not offered here);
  * - `{on: true, ok: true, clientData}`: test rules, on this overlaid copy;
- * - `{on: true, ok: false, code, message}`: asked for but refused (the patch did not load, live data moved since
- *   it was built, or the data already has talismans). The caller says so and runs nothing.
+ * - `{on: true, ok: false, code, message}`: asked for but refused (the patch did not load, or the data is not the
+ *   one it was built from). The caller says so and runs nothing.
  *
  * @param {Object} [options]
  * @param {boolean} [options.requested] - Override the setting (tests)
@@ -322,6 +346,8 @@ export function exposeTestRulesDebug() {
         const target = toolashaRoot();
         if (!target) return false;
         if (!target.debug) target.debug = {};
+        // The settings panel's row asks through the page: the schema sits in the core library and cannot import this
+        target.testRulesOffered = testRulesOffered;
         const report = () => {
             const state = testRulesState({ requested: true });
             const result = state.ok
