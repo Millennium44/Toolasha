@@ -152,6 +152,10 @@ Stopping combat and coming back to the same zone while recording no longer count
 
 Ability tooltips now include Attack Coffee's cast speed, and no longer count a combat coffee you have run out of.
 
+### Talisman features no longer wait for the patch
+
+Talisman settings, advisors and window values are always there now, and no longer stay off for the whole session when the game's talisman data loads late. The old test-server combat rules are no longer downloaded, since live has them, which makes the download about 375 KB smaller.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights
