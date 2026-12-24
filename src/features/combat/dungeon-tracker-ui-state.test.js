@@ -314,6 +314,14 @@ describe('panel width', () => {
         dungeonTrackerUIState.isCollapsed = false;
     });
 
+    // Text behind a see-through panel showed through it
+    test('the panel background is opaque, like the other floating panels', () => {
+        dungeonTrackerUIState.position = null;
+        const container = { style: { cssText: '' } };
+        dungeonTrackerUIState.updatePosition(container);
+        expect(container.style.cssText).toContain('background: rgb(19, 20, 25);');
+    });
+
     // Reported on the same phone: the header wrapped to 97px while the content was capped at the
     // screen less 80px, so the panel ran 20px past the bottom and its last rows could not be reached
     test('the panel is never taller than the screen below its top, the content scrolling inside', () => {
