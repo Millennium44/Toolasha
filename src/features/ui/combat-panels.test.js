@@ -1369,7 +1369,10 @@ describe('a profit that leaves something unpriced out says so', () => {
         click('Costs On');
         expect(boxOf('Lazy Profit').textContent).not.toContain('consumable with no market price');
         // The Consumables/day line still shows the costs, so it keeps its mark
-        expect(text()).toMatch(/Consumables\/day[^*]*\*/);
+        const daily = [...profitPanel.panel.querySelectorAll('span')].find(
+            (el) => el.textContent === 'Consumables/day'
+        );
+        expect(daily.nextSibling.textContent).toMatch(/ \*$/);
         click('Costs Off');
     });
 });
