@@ -16,8 +16,7 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
-import { isTestServer } from '../../utils/game-server.js';
-import { hasTalismanData } from '../../utils/patch-markers.js';
+import { talismansActive } from '../../utils/patch-gate.js';
 import { applyTestRulesPatch, baseMapHashes, costDivergentHrids, testRulesBaseMismatch } from './test-rules-patch.js';
 
 /** The setting's id */
@@ -121,8 +120,7 @@ export function testRulesAddedEntry(mapName, hrid) {
  * @returns {boolean}
  */
 export function testRulesOffered() {
-    if (debugBase !== null) return true;
-    return !isTestServer() && !hasTalismanData(dataManager.getInitClientData?.()?.talismanModifierDetailMap);
+    return debugBase !== null || !talismansActive();
 }
 
 /**

@@ -11,6 +11,11 @@ const mocks = vi.hoisted(() => ({ clientData: null, testServer: false, setting: 
 vi.mock('../../core/data-manager.js', () => ({
     default: { getInitClientData: () => mocks.clientData },
 }));
+// patch-gate.js reads the page's data through the bridge, not the import
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    dataManager: () => ({ getInitClientData: () => mocks.clientData }),
+}));
 vi.mock('../../core/storage.js', () => ({ default: { getJSON: async () => [] } }));
 vi.mock('../../core/config.js', () => ({
     default: {
