@@ -216,12 +216,13 @@ describe('filter counts', () => {
         const panel = document.createElement('div');
         panel.appendChild(card('chimerical_den', 'sinister_circus'));
         panel.appendChild(card('sinister_circus'));
+        panel.appendChild(card('constellation_temple'));
         panel.appendChild(card());
         // Task cards are found by the game's own class, which the shared selector names
         panel.querySelectorAll(':scope > div').forEach((el) => el.setAttribute('class', 'RandomTask_randomTask__x'));
 
         taskIconFilters.filterIcons.clear();
-        for (const id of ['battle', 'chimerical_den', 'sinister_circus']) {
+        for (const id of ['battle', 'chimerical_den', 'sinister_circus', 'constellation_temple']) {
             const icon = document.createElement('div');
             icon.innerHTML = '<span data-count-badge="true"></span>';
             taskIconFilters.filterIcons.set(id, icon);
@@ -229,9 +230,10 @@ describe('filter counts', () => {
 
         taskIconFilters.updateCounts(panel);
 
-        expect(taskIconFilters.currentCounts.get('battle')).toBe(3);
+        expect(taskIconFilters.currentCounts.get('battle')).toBe(4);
         expect(taskIconFilters.currentCounts.get('chimerical_den')).toBe(1);
         expect(taskIconFilters.currentCounts.get('sinister_circus')).toBe(2);
+        expect(taskIconFilters.currentCounts.get('constellation_temple')).toBe(1);
         taskIconFilters.filterIcons.clear();
     });
 });

@@ -524,13 +524,8 @@ class TaskIconFilters {
         const taskItems = panel.querySelectorAll(GAME.TASK_CARD);
 
         // Count tasks for each filter
-        const counts = {
-            battle: 0,
-            chimerical_den: 0,
-            sinister_circus: 0,
-            enchanted_fortress: 0,
-            pirate_cove: 0,
-        };
+        const counts = { battle: 0 };
+        for (const dungeon of Object.values(this.dungeonConfig)) counts[dungeon.id] = 0;
 
         taskItems.forEach((taskItem) => {
             // Check if this is a combat task
