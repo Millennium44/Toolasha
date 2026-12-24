@@ -223,6 +223,7 @@ import {
     reflectingFor,
     REFLECT_ABILITIES,
 } from '../../utils/reflect-state.js';
+import { battleOpening, battleSpan } from '../../utils/fight-clock.js';
 import { newTakenState, attributeIncoming, foldTaken } from '../../utils/damage-taken.js';
 import { registerRow } from '../../utils/overlay-rows.js';
 import { createPanel, panelCard, panelLine, panelNote } from '../../utils/simple-panel.js';
@@ -917,6 +918,8 @@ function createReplay() {
     const fights = [];
 
     let current = null;
+    /** The opening of the fight in progress, for its length */
+    let opening = null;
     let monsters = {};
     let closedSegments = 0;
     // The running experience and loot totals as they stood at the battle that
@@ -931,10 +934,14 @@ function createReplay() {
             // An opening message that came late reads as an earlier start, so the latest start is the true one
             if (Number.isFinite(spawnedAt)) recordedFrom = Math.max(recordedFrom, localTimeOf(spawnedAt) - tick.at);
             const totals = runningTotals(tick.payload?.players);
+            const next = battleOpening(tick.payload, tick.at);
 
             if (current) {
-                current.endAt = tick.at;
-                current.seconds = Math.max(0, (tick.at - current.startAt) / 1000);
+                // By the game's own spawn times when the page was behind: messages it handled late put time
+                // from one fight into another, and a fight queued behind a freeze would take none
+                const ms = battleSpan(opening, next);
+                current.endAt = current.startAt + ms;
+                current.seconds = ms / 1000;
                 current.gains = {};
                 for (const index of Object.keys(totals)) {
                     const gained = fightGains(openedWith[index], totals[index]);
@@ -964,6 +971,7 @@ function createReplay() {
                 }
                 fights.push(current);
             }
+            opening = next;
             openedWith = totals;
             closedSegments = 0;
 
@@ -993,7 +1001,7 @@ function createReplay() {
             noteReflectBuffs(reflect, tick.payload?.players, abilityDetailMap);
 
             current = {
-                startAt: tick.at,
+                startAt: opening.at,
                 endAt: null,
                 seconds: 0,
                 partySize: Object.keys(tick.payload?.players || {}).length,

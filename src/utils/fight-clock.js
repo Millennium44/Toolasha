@@ -351,3 +351,53 @@ export function advanceFightClock(clock, data, now, socket) {
     }
     return settled;
 }
+
+/** Arrival and the game's own spawn times agree to milliseconds; past this the page was behind */
+const LATE_BATTLE_MS = 2000;
+
+/**
+ * When a battle opened: when its `new_battle` arrived, and when the game says its monsters spawned.
+ *
+ * The spawn is null where it does not say when this message was sent: no usable stamp, or a battle
+ * already under way (a reload or reconnect restates it with its old stamp), told by a monster that is hurt.
+ *
+ * @param {Object} data - `new_battle` payload
+ * @param {number} arrivedAt - When it arrived, ms
+ * @returns {{arrivedAt: number, at: number, spawnAt: number|null}} `at` is the opening on the arrival
+ *   clock; {@link battleSpan} moves it back when the message came late
+ */
+export function battleOpening(data, arrivedAt) {
+    const monsters = Object.values(data?.monsters || {});
+    const spawnAt = Date.parse(monsters[0]?.spawnTime ?? '');
+    const underWay = monsters.some((monster) => {
+        const health = Number(monster?.currentHitpoints);
+        const max = Number(monster?.maxHitpoints);
+        return health < max || Number(monster?.damageSplatCounter) > 0;
+    });
+    // An unset stamp is the year 1, a finite time
+    return { arrivedAt, at: arrivedAt, spawnAt: spawnAt > 0 && !underWay ? spawnAt : null };
+}
+
+/**
+ * How long a battle ran, from its opening to the next one's.
+ *
+ * By arrival, which is right to milliseconds while the page keeps up, unless the two spawn times disagree
+ * with it: then the page was behind and the game's own times are the answer. `closed.at` is set to where
+ * the battle really ended, so that the ones after a late message are not measured from its arrival.
+ *
+ * @param {Object} opened - The battle's own opening, from {@link battleOpening}
+ * @param {Object} closed - The next battle's, `at` and `spawnAt` mutated
+ * @returns {number} Milliseconds, never negative
+ */
+export function battleSpan(opened, closed) {
+    if (opened.spawnAt === null || closed.spawnAt === null || closed.spawnAt <= opened.spawnAt) {
+        // The same battle stated twice: what follows began before this message
+        if (closed.spawnAt !== null && closed.spawnAt === opened.spawnAt) closed.spawnAt = null;
+        return Math.max(0, closed.arrivedAt - opened.arrivedAt);
+    }
+    const spawned = closed.spawnAt - opened.spawnAt;
+    const arrived = closed.arrivedAt - opened.at;
+    if (Math.abs(spawned - arrived) <= LATE_BATTLE_MS) return Math.max(0, arrived);
+    closed.at = opened.at + spawned;
+    return spawned;
+}
