@@ -230,6 +230,17 @@ describe('per-zone parties and streamed results', () => {
         await expect(run).resolves.toEqual([]);
     });
 
+    test("the coordinator's failed zones reach the caller as a count", async () => {
+        const run = runAllZonesSimulation({
+            gameData: {},
+            playerDTOs: [],
+            zones: [{ zoneHrid: '/actions/combat/a', difficultyTier: 0 }],
+            hours: 1,
+        });
+        workers[0].onmessage({ data: { type: 'all_zones_result', results: [null], failedIndexes: [0] } });
+        expect((await run).failedCount).toBe(1);
+    });
+
     test('results streamed before a cancel stay with the caller', async () => {
         const seen = [];
         const run = runAllZonesSimulation({
