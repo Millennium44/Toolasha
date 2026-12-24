@@ -52,6 +52,7 @@ vi.mock('../../core/data-manager.js', () => ({
 // — a lot to stand up realistically). This mock only matters for the cache
 // tests below, which need to control what a re-read returns.
 vi.mock('../../utils/efficiency.js', () => ({
+    gourmetBonusFor: () => 0,
     getActionEfficiencyContext: vi.fn(),
 }));
 

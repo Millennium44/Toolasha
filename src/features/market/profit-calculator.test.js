@@ -43,7 +43,10 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => null } }));
-vi.mock('../../utils/efficiency.js', () => ({ getActionEfficiencyContext: () => mocks.efficiencyContext }));
+vi.mock('../../utils/efficiency.js', () => ({
+    gourmetBonusFor: () => 0,
+    getActionEfficiencyContext: () => mocks.efficiencyContext,
+}));
 vi.mock('../../utils/bonus-revenue-calculator.js', () => ({
     calculateBonusRevenue: (_a, _b, _c, _d, options) => {
         mocks.bonusOptions.push(options);

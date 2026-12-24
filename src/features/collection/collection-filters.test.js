@@ -74,6 +74,7 @@ vi.mock('../../api/marketplace.js', () => ({
     },
 }));
 vi.mock('../../utils/efficiency.js', () => ({
+    gourmetBonusFor: () => 0,
     getActionEfficiencyContext: (_details, options) => {
         mockEfficiency.calls.push(options);
         return mockEfficiency.context;

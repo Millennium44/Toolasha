@@ -74,7 +74,10 @@ vi.mock('../market/mooket/market-history-api.js', () => ({
         },
     },
 }));
-vi.mock('../crafting-plan/crafting-plan-calculator.js', () => ({ computeBestCraftingPlan: () => null }));
+vi.mock('../crafting-plan/crafting-plan-calculator.js', () => ({
+    getGourmetBonus: () => 0,
+    computeBestCraftingPlan: () => null,
+}));
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({
     calculateEnhancementPath: () => null,
     getProductionChainTime: () => 0,

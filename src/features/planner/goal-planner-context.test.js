@@ -135,6 +135,7 @@ const mockBounded = (rates) => ({
 });
 const craft = vi.hoisted(() => ({ plan: null, calls: [] }));
 vi.mock('../crafting-plan/crafting-plan-calculator.js', () => ({
+    getGourmetBonus: () => 0,
     computeBestCraftingPlan: (...args) => {
         craft.calls.push(args);
         return craft.plan;

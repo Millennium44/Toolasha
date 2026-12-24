@@ -23,7 +23,7 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
 vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => null } }));
-vi.mock('../../utils/efficiency.js', () => ({ getActionEfficiencyContext: () => ({}) }));
+vi.mock('../../utils/efficiency.js', () => ({ gourmetBonusFor: () => 0, getActionEfficiencyContext: () => ({}) }));
 vi.mock('../../utils/adoption-consent.js', () => ({
     getAdoptionTargetId: async () => 'market123',
     requestAdoptionConsent: () => Promise.resolve(null),

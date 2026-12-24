@@ -52,6 +52,7 @@ vi.mock('../../utils/market-data.js', () => ({
 }));
 
 vi.mock('../../utils/efficiency.js', () => ({
+    gourmetBonusFor: () => 0,
     getActionEfficiencyContext: () => buffs.context,
 }));
 

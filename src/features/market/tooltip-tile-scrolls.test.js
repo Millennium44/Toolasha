@@ -73,6 +73,7 @@ vi.mock('../../utils/action-context.js', () => ({
     resolveActionContext: () => ({ equipment: new Map(), drinks: [] }),
 }));
 vi.mock('../../utils/efficiency.js', () => ({
+    gourmetBonusFor: () => 0,
     getActionEfficiencyContext: () => {
         const armed = mocks.simulation[TYPE];
         mocks.armedDuringCalc.push(armed ? [...armed] : []);

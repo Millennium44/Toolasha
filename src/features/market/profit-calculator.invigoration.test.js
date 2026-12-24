@@ -34,6 +34,7 @@ vi.mock('../../utils/action-context.js', () => ({
     resolveActionContext: () => mocks.context ?? { equipment: new Map(), drinks: [] },
 }));
 vi.mock('../../utils/efficiency.js', () => ({
+    gourmetBonusFor: () => 0,
     getActionEfficiencyContext: (_action, options) => mocks.efficiencyContext(options.actionContext?.drinkOutcome),
 }));
 vi.mock('../../utils/bonus-revenue-calculator.js', () => ({

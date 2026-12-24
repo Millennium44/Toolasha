@@ -117,7 +117,10 @@ vi.mock('../../utils/house-cost-calculator.js', () => ({
     },
     getItemName: (hrid) => hrid,
 }));
-vi.mock('../crafting-plan/crafting-plan-calculator.js', () => ({ computeBestCraftingPlan: () => null }));
+vi.mock('../crafting-plan/crafting-plan-calculator.js', () => ({
+    getGourmetBonus: () => 0,
+    computeBestCraftingPlan: () => null,
+}));
 vi.mock('../../utils/experience-calculator.js', () => ({
     calculateExpPerHour: (hrid) => ({
         expPerHour: 1000 + game.actionDetailMap[hrid].fixture.price,

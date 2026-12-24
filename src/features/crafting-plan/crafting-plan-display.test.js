@@ -93,6 +93,7 @@ vi.mock('../../core/config.js', () => ({
 vi.mock('./crafting-plan-calculator.js', async () => {
     const actual = await vi.importActual('./crafting-plan-calculator.js');
     return {
+        getGourmetBonus: () => 0,
         // `planFor`, when a test sets it, builds a plan from the quantity the
         // display actually asked for — the seam the count-scaling tests need.
         // Every other test leaves it unset and gets the fixed `state.plan`, as before.
@@ -150,7 +151,7 @@ vi.mock('../../utils/action-calculator.js', () => ({
         return { actionTime: (action.actionTime || 0) * slow, totalEfficiency: 0 };
     },
 }));
-vi.mock('../../utils/efficiency.js', () => ({ calculateEfficiencyMultiplier: () => 1 }));
+vi.mock('../../utils/efficiency.js', () => ({ gourmetBonusFor: () => 0, calculateEfficiencyMultiplier: () => 1 }));
 // This suite's concern is the reservation ledger and the guided walk, not the
 // artisan-tea-runs-dry warning (drink-calculator.test.js owns that arithmetic).
 vi.mock('../../utils/drink-calculator.js', () => ({ artisanTeaShortfall: () => [] }));

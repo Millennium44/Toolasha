@@ -108,14 +108,17 @@ vi.mock('../../utils/equipment-parser.js', () => ({
     parseRareFindBonus: () => 0,
 }));
 vi.mock('../../utils/action-calculator.js', () => ({ calculateActionStats: () => buffs.actionStats }));
-vi.mock('../../utils/house-efficiency.js', () => ({ calculateHouseRareFind: () => 0 }));
+vi.mock('../../utils/house-efficiency.js', () => ({ gourmetBonusFor: () => 0, calculateHouseRareFind: () => 0 }));
 vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => null, on: () => () => {} } }));
 vi.mock('../market/expected-value-calculator.js', () => ({
     default: { getCachedValue: () => null, calculateSingleContainer: () => null, isInitialized: false },
 }));
 
 // --- what the gathering calculator stands on -----------------------------
-vi.mock('../../utils/efficiency.js', () => ({ getActionEfficiencyContext: () => buffs.gatheringContext }));
+vi.mock('../../utils/efficiency.js', () => ({
+    gourmetBonusFor: () => 0,
+    getActionEfficiencyContext: () => buffs.gatheringContext,
+}));
 vi.mock('../../utils/bonus-revenue-calculator.js', () => ({ calculateBonusRevenue: () => buffs.bonusRevenue }));
 
 const {

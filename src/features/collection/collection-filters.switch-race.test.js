@@ -67,6 +67,7 @@ vi.mock('../../core/dom-observer.js', () => ({
 }));
 vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => null } }));
 vi.mock('../../utils/efficiency.js', () => ({
+    gourmetBonusFor: () => 0,
     getActionEfficiencyContext: () => ({ actionTime: 10, efficiencyMultiplier: 1, totalGathering: 0 }),
 }));
 vi.mock('../../utils/adoption-consent.js', () => ({

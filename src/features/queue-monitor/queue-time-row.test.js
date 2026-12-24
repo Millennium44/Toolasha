@@ -68,6 +68,7 @@ vi.mock('../../utils/action-context.js', () => ({
 }));
 
 vi.mock('../../utils/efficiency.js', () => ({
+    gourmetBonusFor: () => 0,
     calculateEfficiencyMultiplier: (percent) => 1 + percent / 100,
 }));
 
