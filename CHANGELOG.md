@@ -128,6 +128,18 @@ Cooking and brewing costs in the best crafting plan now include Gourmet's free c
 
 A loadout set to your best gear kept counting the level it was saved with after you sold or used up that copy. The simulators, Labyrinth chances and tooltips now use the best copy you still have.
 
+### Combat Sim runs again if you had test-server rules on
+
+The live patch brought those rules to live, so the leftover setting made Simulate, All Zones and Upgrade refuse to run. It is now hidden and ignored on live.
+
+### Processing matches the live patch
+
+Gathering profit, the loot log and the tea optimizer now count odd-numbered drops as converting too, and a simulated Scroll of Processing gives 16% instead of 20%.
+
+### Constellation Temple badge on task cards
+
+The Temple joins the dungeon badges and filters on combat tasks. Like the others, it starts off until you pick it.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights
