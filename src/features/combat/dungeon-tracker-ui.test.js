@@ -533,6 +533,15 @@ describe('the ROI board redraws on a pricing change made elsewhere', () => {
 
         for (const cb of configListeners.profitCalc_ironCowValuation || []) cb();
         expect(ui.roiBoard.render).toHaveBeenCalledTimes(4);
+
+        for (const cb of configListeners.profitCalc_keyPricingMode || []) cb();
+        expect(ui.roiBoard.render).toHaveBeenCalledTimes(5);
+
+        for (const cb of dataListeners.expected_value_initialized || []) cb();
+        expect(ui.roiBoard.render).toHaveBeenCalledTimes(6);
+        // The next recompute is a market price move's: a half-typed what-if box is left alone
+        for (const cb of dataListeners.expected_value_initialized || []) cb();
+        expect(ui.roiBoard.render).toHaveBeenCalledTimes(6);
     });
 
     test('the same change is a no-op while the section is collapsed', () => {
@@ -551,6 +560,8 @@ describe('the ROI board redraws on a pricing change made elsewhere', () => {
         expect(configListeners.profitCalc_patientTickBuy).toHaveLength(0);
         expect(configListeners.profitCalc_patientTickSell).toHaveLength(0);
         expect(configListeners.profitCalc_ironCowValuation).toHaveLength(0);
+        expect(configListeners.profitCalc_keyPricingMode).toHaveLength(0);
+        expect(dataListeners.expected_value_initialized).toHaveLength(0);
     });
 });
 

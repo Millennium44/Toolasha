@@ -51,6 +51,7 @@ vi.mock('./combat-stats-data-collector.js', () => ({
 }));
 vi.mock('./combat-session-history.js', () => ({ loadSessions: async () => [] }));
 vi.mock('../../utils/key-cost.js', () => ({
+    KEY_PRICING_SETTING: 'profitCalc_keyPricingMode',
     formatKeyCostNote: () => '',
     describeKeyCost: () => ({ unitCost: null }),
     getKeyPricingMode: () => 'ask',

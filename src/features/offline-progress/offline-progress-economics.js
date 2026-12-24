@@ -30,6 +30,7 @@ import { formatKMB } from '../../utils/formatters.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
+import { KEY_PRICING_SETTING } from '../../utils/key-cost.js';
 import { parseItemCount } from '../../utils/number-parser.js';
 
 const UI_ID = 'mwi-offline-economics';
@@ -225,11 +226,25 @@ class OfflineProgressEconomics {
             return false;
         }
 
-        this.pricingModeChangeHandler = () => this.recompute();
+        // Every one but the key mode also has the chest values recomputed a moment later
+        this.pricingModeChangeHandler = () => {
+            this.awaitingValues = true;
+            this.recompute();
+        };
+        this.keyModeChangeHandler = () => this.recompute();
         config.onSettingChange('profitCalc_pricingMode', this.pricingModeChangeHandler);
         for (const key of [...PATIENT_TICK_SETTING_KEYS, IRONCOW_VALUATION_SETTING]) {
             config.onSettingChange(key, this.pricingModeChangeHandler);
         }
+        config.onSettingChange(KEY_PRICING_SETTING, this.keyModeChangeHandler);
+        // Read them again then, and only then: a market price move recomputes them too, and a complete block
+        // keeps its figures
+        this.valuesRecomputedHandler = () => {
+            if (!this.awaitingValues) return;
+            this.awaitingValues = false;
+            this.recompute();
+        };
+        dataManager.on?.('expected_value_initialized', this.valuesRecomputedHandler);
 
         // The modal is on screen from the first moment of login, which is before the startup market
         // fetch has necessarily landed: items priced from nothing are reported "no price data" and
@@ -368,6 +383,9 @@ class OfflineProgressEconomics {
             for (const key of [...PATIENT_TICK_SETTING_KEYS, IRONCOW_VALUATION_SETTING]) {
                 config.offSettingChange(key, this.pricingModeChangeHandler);
             }
+            config.offSettingChange(KEY_PRICING_SETTING, this.keyModeChangeHandler);
+            dataManager.off?.('expected_value_initialized', this.valuesRecomputedHandler);
+            this.awaitingValues = false;
             this.pricingModeChangeHandler = null;
         }
         if (this.marketUpdateHandler) {

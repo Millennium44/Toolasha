@@ -56,6 +56,7 @@ vi.mock('../../core/settings-schema.js', () => ({
 // Real subscribe/unsubscribe bookkeeping, unlike a no-op stub, so a test can
 // prove a cleanup+initialize cycle does not accumulate listeners.
 const settingListeners = vi.hoisted(() => ({}));
+const dataListeners = vi.hoisted(() => ({}));
 
 vi.mock('../../core/config.js', () => ({
     default: {
@@ -86,6 +87,12 @@ vi.mock('../../core/data-manager.js', () => ({
         // The zone actually being fought, for chatContext to look up the
         // difficulty tier `combatDropLuck.resultFor` needs
         getCurrentActions: () => mocks.currentActions,
+        on: (event, cb) => {
+            (dataListeners[event] ??= []).push(cb);
+        },
+        off: (event, cb) => {
+            dataListeners[event] = (dataListeners[event] || []).filter((c) => c !== cb);
+        },
     },
 }));
 vi.mock('../../utils/character-key.js', () => ({
@@ -146,6 +153,7 @@ vi.mock('./combat-session-history.js', () => ({
     loadSessions: async () => mocks.sessions,
 }));
 vi.mock('../../utils/key-cost.js', () => ({
+    KEY_PRICING_SETTING: 'profitCalc_keyPricingMode',
     formatKeyCostNote: () => '',
     describeKeyCost: () => ({ unitCost: null }),
     getKeyPricingMode: () => mocks.keySide,
@@ -221,6 +229,7 @@ beforeEach(() => {
 
 afterEach(() => {
     combatStatsUI.closePopup();
+    combatStatsUI.awaitingValues = false;
     combatStatsUI.viewing = 'live';
     combatStatsUI.chatFields = null;
     combatStatsUI.chatUseCheckboxes = false;
@@ -258,6 +267,57 @@ describe('naming an archived run in the picker', () => {
         const label = archivedSessionLabel({ durationSeconds: 60, players: [player('A', 1)] });
         expect(label).toContain('Unknown date');
         expect(label).toContain('solo');
+    });
+});
+
+describe('the popup follows the pricing mode', () => {
+    const fire = (key) => {
+        for (const cb of [...(settingListeners[key] || [])]) cb();
+    };
+
+    test.each(['profitCalc_pricingMode', 'profitCalc_keyPricingMode'])('%s redraws it, once', async (key) => {
+        await combatStatsUI.showPopup();
+        const before = popup();
+
+        fire(key);
+        await flush();
+
+        expect(popup()).not.toBe(before);
+        expect(document.querySelectorAll('.toolasha-combat-stats-popup')).toHaveLength(1);
+        expect(settingListeners[key]).toHaveLength(1);
+    });
+
+    test('recomputed chest values redraw it only after a pricing change asked for them', async () => {
+        const recomputed = () => {
+            for (const cb of [...(dataListeners.expected_value_initialized || [])]) cb();
+        };
+        await combatStatsUI.showPopup();
+        const opened = popup();
+
+        recomputed();
+        await flush();
+        expect(popup()).toBe(opened);
+
+        fire('profitCalc_pricingMode');
+        await flush();
+        const switched = popup();
+        recomputed();
+        await flush();
+
+        expect(popup()).not.toBe(switched);
+        expect(dataListeners.expected_value_initialized).toHaveLength(1);
+    });
+
+    test('closing it drops the listeners, and a redraw in flight does not reopen it', async () => {
+        await combatStatsUI.showPopup();
+
+        fire('profitCalc_pricingMode');
+        combatStatsUI.closePopup();
+        await flush();
+
+        expect(popup()).toBeNull();
+        expect(settingListeners.profitCalc_pricingMode).toHaveLength(0);
+        expect(settingListeners.profitCalc_keyPricingMode).toHaveLength(0);
     });
 });
 

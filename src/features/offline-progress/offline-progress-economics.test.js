@@ -326,6 +326,40 @@ describe('offline-progress-economics', () => {
         expect(document.querySelector('#mwi-offline-economics').textContent).toContain('999');
     });
 
+    test('a key pricing change recomputes the open block, and not after it closes', () => {
+        offlineProgressEconomics.initialize();
+        triggerCharacterInitialized();
+        const modalNode = buildModalNode();
+        mockOnClass.mock.calls[0][2](modalNode);
+        const fire = () => {
+            for (const cb of settingChangeCallbacks.get('profitCalc_keyPricingMode') || []) cb('bid');
+        };
+
+        fire();
+        expect(mockCalculateOfflineEconomics).toHaveBeenCalledTimes(2);
+
+        modalNode.remove();
+        capturedCleanupCallback();
+        fire();
+        expect(mockCalculateOfflineEconomics).toHaveBeenCalledTimes(2);
+    });
+
+    test('recomputed chest values redraw the block only after a pricing change asked for them', () => {
+        offlineProgressEconomics.initialize();
+        triggerCharacterInitialized();
+        mockOnClass.mock.calls[0][2](buildModalNode());
+
+        // A market price move recomputes them too: a complete block keeps its figures
+        fakeDataManager.emit('expected_value_initialized');
+        expect(mockCalculateOfflineEconomics).toHaveBeenCalledTimes(1);
+
+        for (const cb of settingChangeCallbacks.get('profitCalc_pricingMode')) cb('optimistic');
+        fakeDataManager.emit('expected_value_initialized');
+        expect(mockCalculateOfflineEconomics).toHaveBeenCalledTimes(3);
+        fakeDataManager.emit('expected_value_initialized');
+        expect(mockCalculateOfflineEconomics).toHaveBeenCalledTimes(3);
+    });
+
     test('a reconnect cannot reprice an existing modal using the next offline snapshot', () => {
         offlineProgressEconomics.initialize();
         triggerCharacterInitialized();

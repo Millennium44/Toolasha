@@ -40,6 +40,7 @@ import { onSyncPullApplied } from '../../utils/sync-merge-registry.js';
 import { isClearRun, runLengthMs, summarizeAttempts, runsForDungeonTier } from '../../utils/dungeon-run-result.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
+import { KEY_PRICING_SETTING } from '../../utils/key-cost.js';
 import { timeReadable } from '../../utils/formatters.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { registerFloatingPanel, unregisterFloatingPanel } from '../../utils/panel-z-index.js';
@@ -54,6 +55,7 @@ const ROI_PRICING_SETTING_KEYS = Object.freeze([
     'profitCalc_pricingMode',
     ...PATIENT_TICK_SETTING_KEYS,
     IRONCOW_VALUATION_SETTING,
+    KEY_PRICING_SETTING,
 ]);
 
 class DungeonTrackerUI {
@@ -125,8 +127,24 @@ class DungeonTrackerUI {
         // updateRoiBoard() already no-ops while the section is collapsed, so
         // this only redraws when there is something on screen to go stale.
         for (const key of ROI_PRICING_SETTING_KEYS) {
-            this.pricingChangeUnregisters.push(config.onSettingChange(key, () => this.updateRoiBoard()));
+            this.pricingChangeUnregisters.push(
+                config.onSettingChange(key, () => {
+                    // Every one but the key mode also has the chest values recomputed a moment later
+                    if (key !== KEY_PRICING_SETTING) this.awaitingValues = true;
+                    return this.updateRoiBoard();
+                })
+            );
         }
+
+        // Chest and token values are recomputed a moment after a pricing change: draw again when that is done
+        // (only the recompute a setting change asked for: market price moves recompute them too)
+        const onValuesRecomputed = () => {
+            if (!this.awaitingValues) return undefined;
+            this.awaitingValues = false;
+            return this.updateRoiBoard();
+        };
+        dataManager.on('expected_value_initialized', onValuesRecomputed);
+        this.pricingChangeUnregisters.push(() => dataManager.off('expected_value_initialized', onValuesRecomputed));
 
         // The key runway averages the same clears as the header, so a changed
         // average window has to rebuild its cached clears, not wait for a completion.

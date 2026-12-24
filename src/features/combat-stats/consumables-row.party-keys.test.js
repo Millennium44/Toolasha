@@ -43,6 +43,7 @@ vi.mock('../../utils/market-data.js', () => ({
     getItemPrices: (hrid) => game.prices[hrid] || {},
 }));
 vi.mock('../../utils/key-cost.js', () => ({
+    KEY_PRICING_SETTING: 'profitCalc_keyPricingMode',
     describeKeyCost: () => null,
     resolveKeyPricing: () => ({ setting: 'ask', priceSide: 'ask', basis: 'market' }),
 }));

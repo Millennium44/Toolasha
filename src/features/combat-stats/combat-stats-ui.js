@@ -27,7 +27,9 @@ import {
     formatPercentage,
     isAbbreviationEnabled,
 } from '../../utils/formatters.js';
-import { formatKeyCostNote, getKeyPricingMode, resolveKeyPricing } from '../../utils/key-cost.js';
+import { formatKeyCostNote, getKeyPricingMode, KEY_PRICING_SETTING, resolveKeyPricing } from '../../utils/key-cost.js';
+import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
+import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
 import { getPricingMode } from '../../utils/market-data.js';
 import { shortDuration } from '../../utils/overlay-format.js';
 import { compareBurnToSim, formatBurnLine } from '../../utils/consumable-burn.js';
@@ -627,7 +629,7 @@ class CombatStatsUI {
      * same calculator the live view uses, with the archived duration, and
      * switching back to Live restores the run in progress.
      */
-    async showPopup() {
+    async showPopup({ redraw = null } = {}) {
         // Captured before the first await. A character switch's teardown
         // closes the popup and clears `chatFields`, but cannot stop this from
         // resuming afterwards and drawing the departing character's run — with
@@ -640,7 +642,8 @@ class CombatStatsUI {
             const marketData = await marketAPI.fetch();
             if (!marketData) {
                 console.error('[Combat Stats] Market data not available');
-                alert('Market data not available. Please try again.');
+                // A background redraw says nothing: the popup already open stays as it is
+                if (redraw === null) alert('Market data not available. Please try again.');
                 return;
             }
         }
@@ -684,7 +687,7 @@ class CombatStatsUI {
             if (!combatData || !combatData.players || combatData.players.length === 0) {
                 // With archived runs on file there is still something to show
                 if (this.sessions.length === 0) {
-                    alert('No combat data available. Start a combat run first.');
+                    if (redraw === null) alert('No combat data available. Start a combat run first.');
                     return;
                 }
                 combatData = null;
@@ -705,6 +708,8 @@ class CombatStatsUI {
         const burnContext = await this.loadBurnContext(combatData);
 
         if ((dataManager.getCurrentCharacterId?.() ?? null) !== characterId) return;
+        // A redraw that was overtaken, or whose popup was closed, must not draw
+        if (redraw !== null && (redraw !== this.redrawCount || !this.popup)) return;
         this.chatFields = chatFields;
         this.chatUseCheckboxes = chatUseCheckboxes;
         this.burnContext = burnContext;
@@ -1069,6 +1074,32 @@ class CombatStatsUI {
         };
 
         this.popup = overlay;
+        this.watchPricing();
+    }
+
+    /** Redraw the open popup when what its figures are priced from changes */
+    watchPricing() {
+        const redraw = () => {
+            if (this.popup) return this.showPopup({ redraw: (this.redrawCount = (this.redrawCount || 0) + 1) });
+            return undefined;
+        };
+        // The settings the expected-value calculator recomputes chest values for, a moment later
+        const valueKeys = ['profitCalc_pricingMode', ...PATIENT_TICK_SETTING_KEYS, IRONCOW_VALUATION_SETTING];
+        const onValueSetting = () => {
+            this.awaitingValues = true;
+            return redraw();
+        };
+        const unwatch = valueKeys.map((key) => config.onSettingChange(key, onValueSetting));
+        unwatch.push(config.onSettingChange(KEY_PRICING_SETTING, redraw));
+        // Only the recompute a setting change asked for: market price moves recompute the values too
+        const onValues = () => {
+            if (!this.awaitingValues) return undefined;
+            this.awaitingValues = false;
+            return redraw();
+        };
+        dataManager.on?.('expected_value_initialized', onValues);
+        unwatch.push(() => dataManager.off?.('expected_value_initialized', onValues));
+        this.pricingUnwatchers = unwatch;
     }
 
     /**
@@ -2087,6 +2118,8 @@ class CombatStatsUI {
      * Close the popup
      */
     closePopup() {
+        for (const unwatch of this.pricingUnwatchers || []) unwatch?.();
+        this.pricingUnwatchers = null;
         this.hideChestTooltip();
         this.closeChatPopover();
         if (this.popup) {
