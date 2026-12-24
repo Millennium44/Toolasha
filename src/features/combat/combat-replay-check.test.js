@@ -355,6 +355,43 @@ describe('replay reads target width from the game data', () => {
     });
 });
 
+describe('a break in combat inside one recording', () => {
+    const battle = (at, combatStartTime) => ({
+        at,
+        type: 'new_battle',
+        payload: { combatStartTime, players: { 0: {} }, monsters: {} },
+    });
+
+    test('the battle left unfinished is not measured across the break', () => {
+        const first = '2026-12-23T10:00:00Z';
+        const second = '2026-12-23T11:00:00Z';
+        const fights = replayFights([
+            battle(0, first),
+            battle(20_000, first),
+            battle(3_600_000, second),
+            battle(3_630_000, second),
+        ]);
+        expect(fights.map((fight) => fight.seconds)).toEqual([20, 30]);
+    });
+
+    test('no gap between waves is read across the break', () => {
+        const wave = (at, combatStartTime) => ({
+            at,
+            type: 'new_battle',
+            payload: { combatStartTime, wave: 1, monsters: { 0: {} } },
+        });
+        const timing = waveTimingFromRecording({
+            ticks: [wave(0, 'a'), wave(10_000, 'a'), wave(3_600_000, 'b')],
+        });
+        expect(timing.map((entry) => entry.newBattleToNextMs)).toEqual([10_000, null, null]);
+    });
+
+    test('recordings with no run stamp close every battle as before', () => {
+        const fights = replayFights([battle(0), battle(20_000), battle(50_000)]);
+        expect(fights.map((fight) => fight.seconds)).toEqual([20, 30]);
+    });
+});
+
 describe('the opening swing of every fight, which used to be invisible', () => {
     test('a party member’s first tick is compared with the counters in the opening snapshot', () => {
         // Reduced from Pirate Cove: slot 0 is unchanged while slot 2 first

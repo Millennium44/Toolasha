@@ -920,6 +920,8 @@ function createReplay() {
     let current = null;
     /** The opening of the fight in progress, for its length */
     let opening = null;
+    /** Its `combatStartTime`: the start of the combat run it belongs to */
+    let openedRun = null;
     let monsters = {};
     let closedSegments = 0;
     // The running experience and loot totals as they stood at the battle that
@@ -936,7 +938,12 @@ function createReplay() {
             const totals = runningTotals(tick.payload?.players);
             const next = battleOpening(tick.payload, tick.at);
 
-            if (current) {
+            // A battle from another combat run means combat was stopped in between, so the one in hand never ended
+            const run = tick.payload?.combatStartTime || null;
+            const stopped = Boolean(run && openedRun && run !== openedRun);
+            openedRun = run ?? openedRun;
+
+            if (current && !stopped) {
                 // By the game's own spawn times when the page was behind: messages it handled late put time
                 // from one fight into another, and a fight queued behind a freeze would take none
                 const ms = battleSpan(opening, next);
@@ -4023,10 +4030,15 @@ export function waveTimingFromRecording(recording) {
 
     const waves = [];
     let current = null;
+    let openedRun = null;
     for (const tick of ticks) {
         if (tick?.type === 'new_battle') {
+            // Another combat run: the wait for it was a break, not the game's gap between waves
+            const run = tick.payload?.combatStartTime || null;
+            const stopped = Boolean(run && openedRun && run !== openedRun);
+            openedRun = run ?? openedRun;
             if (current) {
-                current.nextNewBattleAt = tick.at;
+                current.nextNewBattleAt = stopped ? null : tick.at;
                 waves.push(current);
             }
             const wave = tick.payload?.wave;
