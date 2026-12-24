@@ -152,6 +152,18 @@ function offlinePartialLine(count) {
     return `${SOURCE_META.offline.label}: ${plural(count, 'Welcome Back session')} had an item with no price that counted as nothing, so this row is only an estimate`;
 }
 
+/**
+ * @param {Object} attribution - The attribution on screen
+ * @returns {string|null} What the marketplace row is missing because the trade ledger could not be read whole
+ */
+function unreadTradesLine(attribution) {
+    if (!attribution?.tradesUnread) return null;
+    return (
+        `${attribution.tradesUnread} could not be read, so those trades are in the residual rather than the ` +
+        `${SOURCE_META.marketplace.label} row. Reload the page to try again.`
+    );
+}
+
 const RESIDUAL_NOTE =
     'Everything the recordings cannot account for: market movement repricing what you already own, ' +
     'activity older than a recorder’s window, and activity nothing records (quests, task rewards, ' +
@@ -334,6 +346,11 @@ export function formatAttributionAsText(attribution) {
                 : '—'
         }`
     );
+    const unreadTrades = unreadTradesLine(attribution);
+    if (unreadTrades) {
+        lines.push('');
+        lines.push(unreadTrades);
+    }
     const unpricedLines = unpricedSourceLines(attribution);
     if (unpricedLines.length > 0) {
         lines.push('');
@@ -832,6 +849,15 @@ export function buildPanelBody(attribution, { series = null, now = undefined, on
         'above rather than being one of them, so it is not added to anything.';
     body.appendChild(movement);
 
+    const unreadTrades = unreadTradesLine(attribution);
+    if (unreadTrades) {
+        const warning = document.createElement('div');
+        warning.className = 'mwi-gold-sources-unread-trades';
+        warning.style.cssText = 'font-size: 10px; color: #fbbf24; margin-top: 6px;';
+        warning.textContent = unreadTrades;
+        body.appendChild(warning);
+    }
+
     const unpricedAlchemy = attribution?.unpricedAlchemySessions || 0;
     if (unpricedAlchemy > 0) {
         const warning = document.createElement('div');
@@ -1287,7 +1313,10 @@ function ensureLoaded() {
             // Superseded by a newer window/day/character while this was in
             // flight — its answer is about a question nobody is asking anymore
             if (token !== fetchToken) return;
-            lastAttribution = attributeGoldSources({ ...inputs, from, to });
+            lastAttribution = {
+                ...attributeGoldSources({ ...inputs, from, to }),
+                tradesUnread: inputs?.tradesUnread || null,
+            };
             lastSeries = Array.isArray(inputs?.series) ? inputs.series : [];
             if (inputs?.tradesPending && goldSourcesPanel.isOpen()) awaitTrades();
         } catch (error) {

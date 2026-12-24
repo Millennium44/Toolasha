@@ -35,7 +35,7 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../market/trade-ledger-store.js', () => ({
-    default: { isReady: () => false, getRecords: () => [] },
+    default: { isReady: () => game.ledgerReady === true, getRecords: () => [], unreadText: () => game.unread ?? null },
 }));
 vi.mock('../combat-stats/combat-session-history.js', () => ({
     loadSessions: async () => game.archived,
@@ -332,5 +332,16 @@ describe('a trade ledger still loading', () => {
     test('is reported, so the panel can ask again', async () => {
         const inputs = await collectGoldSourceInputs({ price: () => 0 });
         expect(inputs.tradesPending).toBe(true);
+    });
+
+    test('one read only in part is named', async () => {
+        Object.assign(game, { ledgerReady: true, unread: 'Some recorded fills' });
+        try {
+            const inputs = await collectGoldSourceInputs({ price: () => 0 });
+            expect(inputs.tradesPending).toBe(false);
+            expect(inputs.tradesUnread).toBe('Some recorded fills');
+        } finally {
+            Object.assign(game, { ledgerReady: false, unread: null });
+        }
     });
 });

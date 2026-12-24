@@ -311,6 +311,9 @@ export async function collectGoldSourceInputs({ price = createPricer() } = {}) {
         []
     );
 
+    // Some of it could not be read: the fills in hand are only a part
+    const tradesUnread = tradeLedgerStore.unreadText?.() || null;
+
     // The run in progress. A session is only archived when the NEXT one starts,
     // so a character deep in one long fight has today's whole loot in no
     // archived session at all — the combat row read 0 while the residual
@@ -355,6 +358,7 @@ export async function collectGoldSourceInputs({ price = createPricer() } = {}) {
         enhancementSessions: Object.values(enhancementSessions || {}),
         tradeFills,
         tradesPending,
+        tradesUnread,
         combatSessions,
         combatLootDays,
         itemFlowDays,

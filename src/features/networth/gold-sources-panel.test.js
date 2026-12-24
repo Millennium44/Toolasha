@@ -957,3 +957,22 @@ describe('opened before the trade ledger is ready', () => {
         expect(collectGoldSourceInputs).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('a trade ledger read only in part', () => {
+    afterEach(() => goldSourcesPanel.hide());
+
+    test('is named beside the marketplace row, in the panel and in the copied text', async () => {
+        goldSourcesPanel.hide();
+        collectGoldSourceInputs.mockReset();
+        collectGoldSourceInputs.mockImplementation(async () => ({
+            tradesUnread: 'The fills recorded on 2026-01-01 (UTC)',
+        }));
+        await goldSourcesPanel.openModal();
+        const warning = document.querySelector('.mwi-gold-sources-unread-trades');
+        expect(warning.textContent).toContain('2026-01-01');
+        expect(warning.textContent).toContain('could not be read');
+        const text = formatAttributionAsText({ tradesUnread: 'The fills recorded on 2026-01-01 (UTC)' });
+        expect(text).toContain('2026-01-01');
+        expect(formatAttributionAsText({})).not.toContain('could not be read');
+    });
+});
