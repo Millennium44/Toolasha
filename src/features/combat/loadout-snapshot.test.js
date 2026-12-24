@@ -122,6 +122,14 @@ describe('what one slot ends up at', () => {
         expect(level).toBe(14);
     });
 
+    test('and drops to the best copy still owned once the saved one is gone', () => {
+        const sold = { itemHrid: CAPE, enhancementLevel: 12 };
+
+        expect(resolveEnhancementLevel({ useExactEnhancement: false }, sold, new Map([[CAPE, 10]]))).toBe(10);
+        expect(resolveEnhancementLevel({ useExactEnhancement: false }, sold, new Map([[CAPE, 0]]))).toBe(0);
+        expect(resolveEnhancementLevel({ useExactEnhancement: true }, sold, new Map([[CAPE, 10]]))).toBe(12);
+    });
+
     test('but a pinned loadout wears exactly what it says', () => {
         const pinned = { itemHrid: CAPE, enhancementLevel: 3 };
         const level = resolveEnhancementLevel({ useExactEnhancement: true }, pinned, new Map([[CAPE, 14]]));
