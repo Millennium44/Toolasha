@@ -315,6 +315,25 @@ describe('iron cow mode never loses the original settings to a failed read or sa
         expect(world.store.get(KEY)).toEqual(theirs);
     });
 
+    test('...not even one holding the same values', async () => {
+        world.enabled = false;
+        expect(await ironCowMode.enable()).toBe(true);
+        const first = world.store.get(KEY);
+        expect(first.invWorth).toBeDefined();
+        // While this tab waits for its save, another turns the mode on with the settings as they were put back.
+        // This one has not heard: its own copy of the switch still says off
+        let theirs;
+        const theyTurnItOn = async () => {
+            expect(await ironCowMode.enable()).toBe(true);
+            theirs = world.store.get(KEY);
+            world.enabled = false;
+        };
+        world.saveGate = { then: (done, fail) => theyTurnItOn().then(done, fail) };
+        await ironCowMode.disable();
+        expect(theirs.invWorth).toEqual(first.invWorth);
+        expect(world.store.get(KEY)).toEqual(theirs);
+    });
+
     test('settings emptied for a switch whose id has not moved: turning off changes nothing', async () => {
         world.store.set(KEY, originals);
         world.onRead = () => {

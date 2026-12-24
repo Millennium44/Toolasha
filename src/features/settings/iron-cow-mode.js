@@ -21,6 +21,12 @@ import { PRICING_MODE_SETTING } from '../../utils/pricing-side-select.js';
 export const IRON_COW_ENABLED_SETTING = 'ironCow_enabled';
 
 /**
+ * Snapshot entry naming the turn-on that took it, so clearing a restored snapshot cannot take one another tab has
+ * since stored with the same values. Not a setting id: every reader, older builds included, passes over it.
+ */
+const TAKEN_BY = '_takenBy';
+
+/**
  * The complete set of setting IDs that are force-disabled in Iron Cow mode.
  */
 export const IRON_COW_SETTINGS = new Set([
@@ -336,6 +342,7 @@ class IronCowMode {
             }
             let saved = false;
             const found = { unrestored: null };
+            const takenBy = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
             // The settings stay editable until the mode is on, so one changed while the snapshot was being
             // written is taken in by another
             for (let attempt = 0; attempt < 5 && !saved; attempt += 1) {
@@ -345,7 +352,7 @@ class IronCowMode {
                     (raw) => {
                         // Decided from the snapshot found there, not from the one the first pass wrote
                         found.unrestored ??= this._unrestoredOriginals(current, raw);
-                        const snapshot = { ...current };
+                        const snapshot = { ...current, [TAKEN_BY]: takenBy };
                         for (const [id, original] of Object.entries(found.unrestored)) {
                             if (current[id]?.value === getIronCowDisabledValue(id)) snapshot[id] = original;
                         }
