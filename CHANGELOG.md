@@ -156,6 +156,14 @@ Ability tooltips now include Attack Coffee's cast speed, and no longer count a c
 
 Talisman settings, advisors and window values are always there now, and no longer stay off for the whole session when the game's talisman data loads late. The old test-server combat rules are no longer downloaded, since live has them, which makes the download about 375 KB smaller.
 
+### Labyrinth sim checks leave out fights from before a patch
+
+The replay check, reliability card, accuracy record, tile tooltip and rush-floor verdict now compare only fights fought under the current game rules, and say how many older ones were left out. Nothing is deleted: older fights stay in the pool, and the Accuracy tab can show them on their own.
+
+### Labyrinth fights after an accuracy Reset survive a sync
+
+Syncing with a device that still held the record from before a Reset could erase the labyrinth fights counted since. They are now kept.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights
