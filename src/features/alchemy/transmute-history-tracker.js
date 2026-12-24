@@ -26,7 +26,7 @@ import { parseItemHash } from '../../utils/item-hash.js';
 import { getItemPrice } from '../../utils/market-data.js';
 import { createAlchemySessionStore, NO_CHARACTER } from './alchemy-session-store.js';
 import { dropStampOnCatalystChange, predictedSuccessStamp } from './alchemy-success-stamp.js';
-import { createItemCountLedger, deltasByItem, seedLedgerFromInventory } from './alchemy-item-deltas.js';
+import { createItemCountLedger, deltasByItem, gainedOf, seedLedgerFromInventory } from './alchemy-item-deltas.js';
 import { recordCatalystUse } from './alchemy-catalyst-use.js';
 import { recordInputCost, recordCatalystCost } from './alchemy-session-cost.js';
 import { resolveBulk, dropItemCount } from './alchemy-cost-record.js';
@@ -475,6 +475,14 @@ class TransmuteHistoryTracker {
         // Summed per item, not per stack; see the self-return arithmetic below
         const deltaByHrid = deltasByItem(outputRows, this.seededHrids);
 
+        // The slotted catalyst can itself be what comes out. Its stack is then both spent from and added to,
+        // so its net change hides the output; the steps between the message's rows do not
+        const catalystHrid = this.extractItemHrid(action.secondaryItemHash);
+        const catalystsBack = validOutputHrids.has(catalystHrid) ? gainedOf(noted, catalystHrid) : 0;
+        if (deltaByHrid.has(catalystHrid) && catalystHrid !== inputItemHrid) {
+            deltaByHrid.set(catalystHrid, catalystsBack);
+        }
+
         // Derive actual attempt count from currentCount delta (handles batched
         // efficiency procs). A count left by another action says nothing about this one.
         const currentCount = action.currentCount || 0;
@@ -538,6 +546,9 @@ class TransmuteHistoryTracker {
                 // A self-return row with no baseline is indistinguishable from
                 // the plain consumption of the input, so it is not counted.
                 actions = isSelfReturn ? 0 : 1;
+            } else if (isSelfReturn && catalystHrid === inputItemHrid) {
+                // One stack is input, catalyst and output at once: only its steps up are returns
+                actions = Math.round(catalystsBack / perAction);
             } else if (isSelfReturn) {
                 actions = Math.round((delta + attemptCount * bulkMultiplier) / perAction);
             } else {
@@ -629,7 +640,10 @@ class TransmuteHistoryTracker {
             units: Math.max(0, attemptCount * resolveBulk(session, itemDetailsForBulk) - selfReturned),
         });
 
-        this.recordCatalystUse(session, action, noted, successCount, attemptCount);
+        this.recordCatalystUse(session, action, noted, successCount, attemptCount, {
+            inputSpent: catalystHrid === inputItemHrid ? attemptCount * bulkMultiplier : 0,
+            cameBack: catalystsBack,
+        });
 
         // Where the next message — or the gap a reload leaves — is measured from
         session.resumePoint = captureResumePoint(
@@ -659,9 +673,10 @@ class TransmuteHistoryTracker {
      * @param {Array<{row: Object, delta: number|null}>} noted - The folded ledger entries
      * @param {number} successCount - Successes this message covered
      * @param {number} attemptCount - Attempts this message covered
+     * @param {{inputSpent: number, cameBack: number}} shared - What else moved the catalyst's stack
      * @returns {void}
      */
-    recordCatalystUse(session, action, noted, successCount, attemptCount) {
+    recordCatalystUse(session, action, noted, successCount, attemptCount, shared) {
         const catalystHrid = this.extractItemHrid(action.secondaryItemHash);
         // Another catalyst than the session was predicted with: no one rate describes it any more
         dropStampOnCatalystChange(session, catalystHrid);
@@ -670,6 +685,7 @@ class TransmuteHistoryTracker {
             noted,
             successCount,
             attemptCount,
+            ...shared,
             stackKnown: this.seededHrids.has(catalystHrid),
         });
         recordCatalystCost(session, catalystHrid, consumed);

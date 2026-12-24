@@ -86,11 +86,23 @@ export function createItemCountLedger() {
          * a caller gets one entry — and one delta — per stack however many
          * snapshots the message carried.
          *
+         * `gained` is what the snapshots rose by between them. A stack both spent
+         * from and added to nets out in `delta` and shows only here: measured live,
+         * a slotted catalyst that was also the output came as 9993 → 9992 → 9993.
+         *
          * @param {Array<Object>} rows - `endCharacterItems` rows
-         * @returns {Array<{row: Object, delta: number|null}>} One entry per changed stack
+         * @returns {Array<{row: Object, delta: number|null, gained: number}>} One entry per changed stack
          */
         noteEach(rows) {
             const seen = [];
+            const steps = new Map();
+            for (const row of rows || []) {
+                const id = stackKey(row);
+                const count = Number(row?.count);
+                if (id === undefined || id === null || !Number.isFinite(count)) continue;
+                const { last, gained } = steps.get(id) ?? { last: counts.get(id) ?? count, gained: 0 };
+                steps.set(id, { last: count, gained: gained + Math.max(0, count - last) });
+            }
 
             for (const row of foldStackRows(rows)) {
                 const id = stackKey(row);
@@ -99,7 +111,8 @@ export function createItemCountLedger() {
                 if (!Number.isFinite(count)) continue;
 
                 const previous = counts.get(id);
-                seen.push({ row, delta: previous === undefined ? null : count - previous });
+                const delta = previous === undefined ? null : count - previous;
+                seen.push({ row, delta, gained: steps.get(id).gained });
                 counts.set(id, count);
             }
 
@@ -161,6 +174,20 @@ export function seedLedgerFromInventory(ledger, inventory, itemHrids) {
     }
     ledger.noteEach(inventory.filter((row) => hrids.has(row?.itemHrid)));
     return hrids;
+}
+
+/**
+ * How far an item's stacks rose, step by step, across a message's rows: what came back onto a stack that was
+ * also spent from.
+ *
+ * @param {Array<{row: Object, gained: number}>} entries - From `noteEach`
+ * @param {string} itemHrid - The item
+ * @returns {number} Items added, 0 when no step rose
+ */
+export function gainedOf(entries, itemHrid) {
+    let total = 0;
+    for (const { row, gained } of entries || []) if (row.itemHrid === itemHrid) total += gained;
+    return total;
 }
 
 /**

@@ -45,6 +45,9 @@
  *   read as one success per item and capped at one item per attempt. A
  *   decompose table that lists one item twice (charms) is read as the sum, and
  *   Enhancing Essence as what arrived when the table and the level both give it.
+ * - 7 — the slotted catalyst as an output. A transmute that makes the catalyst in its own slot, or takes that
+ *   catalyst as its input, is read from the steps between a message's rows; before, the item spent and the
+ *   item made cancelled out, and the success was recorded as a failure.
  *
  * The stamp is carried through a JSON backup and import untouched. A read-time
  * reload merge keeps it only when every part carries it, at the lowest
@@ -52,7 +55,7 @@
  */
 
 /** The version the trackers stamp on every session they start now. */
-export const ALCHEMY_TRACKER_VERSION = 6;
+export const ALCHEMY_TRACKER_VERSION = 7;
 
 /** The first version whose sessions count a run's first message correctly. */
 export const FIRST_MESSAGE_FIX_VERSION = 2;

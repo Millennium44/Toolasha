@@ -524,6 +524,11 @@ class CoinifyHistoryTracker {
             successCount,
             attemptCount,
             legacyFields: LEGACY_CATALYST_FIELDS,
+            // A catalyst can be the input too: its stack then falls by both
+            inputSpent:
+                catalystHrid === session.inputItemHrid
+                    ? attemptCount * resolveBulk(session, dataManager.getItemDetails(session.inputItemHrid))
+                    : 0,
             stackKnown: this.seededHrids.has(catalystHrid),
         });
         recordCatalystCost(session, catalystHrid, consumed);
