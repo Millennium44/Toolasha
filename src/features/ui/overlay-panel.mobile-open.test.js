@@ -104,3 +104,16 @@ describe('reopening after a reload', () => {
         expect(overlayPanel.isOpen).toBe(false);
     });
 });
+
+describe('header controls under a finger', () => {
+    test('fold, lock, gear and close are each at least 28px each way', () => {
+        vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(pointer: coarse)' }));
+        mobile.mode = 'on';
+        overlayPanel.settings = { locked: true };
+        const header = overlayPanel._createHeader();
+        const buttons = [...header.querySelectorAll('button')];
+        expect(buttons).toHaveLength(4);
+        for (const button of buttons) expect([button.style.minWidth, button.style.minHeight]).toEqual(['28px', '28px']);
+        vi.unstubAllGlobals();
+    });
+});

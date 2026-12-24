@@ -2531,3 +2531,13 @@ describe('folded header status line', () => {
         errors.mockRestore();
     });
 });
+
+describe('the header gear under a finger', () => {
+    test('is at least 28px each way', () => {
+        vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(pointer: coarse)' }));
+        consumablesPanel._header();
+        const gear = consumablesPanel.buySettingsButton;
+        expect([gear.style.minWidth, gear.style.minHeight]).toEqual(['28px', '28px']);
+        vi.unstubAllGlobals();
+    });
+});

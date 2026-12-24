@@ -660,6 +660,11 @@ class EnhancementUI {
 
         header.appendChild(topRow);
         header.appendChild(sessionCounter);
+        // At phone width the 28px close button left the title too little room and it was cut off
+        if (hasCoarsePointer()) {
+            header.style.padding = '10px 8px';
+            topRow.style.gap = '4px';
+        }
 
         return header;
     }

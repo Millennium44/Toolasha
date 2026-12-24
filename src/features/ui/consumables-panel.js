@@ -43,6 +43,7 @@
 
 import config from '../../core/config.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
+import { applyTouchTarget } from '../../utils/touch-target.js';
 import dataManager from '../../core/data-manager.js';
 import performanceMonitor from '../../utils/performance-monitor.js';
 import { formatLargeNumber, formatWithSeparator } from '../../utils/formatters.js';
@@ -3391,6 +3392,7 @@ class ConsumablesPanel {
             padding: '2px 4px',
         });
         this.buySettingsButton.title = 'Buy settings';
+        applyTouchTarget(this.buySettingsButton);
         this.buySettingsButton.addEventListener('click', (event) => {
             event.stopPropagation();
             if (this.minimizeCtl?.collapsed) this.minimizeCtl.setCollapsed(false);

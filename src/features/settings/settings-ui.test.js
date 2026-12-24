@@ -341,6 +341,7 @@ vi.mock('../../core/config.js', () => ({
         },
         getSetting: (id) => mocks.settingsMap[id]?.isTrue ?? false,
         saveSettings: async () => true,
+        getKnownCharacterCount: async () => 1,
         readDeviceLivePrices: async () => mocks.deviceLivePrices,
         getSettingValue: (id, fallback = null) => mocks.settingsMap[id]?.value ?? fallback,
         setSetting: (id, value) => {
@@ -1002,6 +1003,22 @@ describe('presets combine', () => {
         expect(mocks.settingsMap.combatSim.isTrue).toBe(true);
         expect(presetRestore.style.display).toBe('none');
         expect(settingsUI.restoreButton.style.display).toBe('none');
+    });
+
+    test('a preset applied by First-time setup reveals both Restore buttons on the open panel', async () => {
+        mocks.settingsMap.combatSim.isTrue = true;
+        mocks.choiceAnswer = 'essentials';
+        drawPanel();
+        const presetRestore = document.querySelector('.toolasha-preset-restore');
+        await settle();
+        expect(presetRestore.style.display).toBe('none');
+
+        [...document.querySelectorAll('button')].find((b) => b.textContent === 'First-time setup').click();
+        await settle();
+
+        expect(mocks.settingsMap.combatSim.isTrue).toBe(false);
+        expect(presetRestore.style.display).toBe('');
+        expect(settingsUI.restoreButton.style.display).toBe('');
     });
 
     test('Apply ticked with nothing ticked applies Essentials only', async () => {

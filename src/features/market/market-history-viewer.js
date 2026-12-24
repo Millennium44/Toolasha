@@ -13,6 +13,7 @@ import storage from '../../core/storage.js';
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { formatWithSeparator, formatKMB, formatDateTime } from '../../utils/formatters.js';
+import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
@@ -204,6 +205,13 @@ class MarketHistoryViewer {
 
         // Add marketplace tab
         this.addMarketplaceTab();
+
+        // The window opens from anywhere, so Ctrl+K offers it too
+        registerCommand({
+            name: 'Market History',
+            hint: 'Every market listing you have had, to view and export',
+            run: () => this.openModal(),
+        });
     }
 
     /**
@@ -3195,6 +3203,7 @@ class MarketHistoryViewer {
     disable() {
         noteTeardown(this);
         try {
+            unregisterCommand('Market History');
             if (this.unsubscribeMarkers) {
                 this.unsubscribeMarkers();
                 this.unsubscribeMarkers = null;

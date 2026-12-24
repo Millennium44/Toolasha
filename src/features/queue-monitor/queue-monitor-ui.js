@@ -8,6 +8,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import { formatRelativeTime, timeReadable } from '../../utils/formatters.js';
+import { applyTouchTarget } from '../../utils/touch-target.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { registerFloatingPanel, unregisterFloatingPanel, bringPanelToFront } from '../../utils/panel-z-index.js';
 import { makeResizable } from '../../utils/floating-panel.js';
@@ -188,6 +189,7 @@ class QueueMonitorUI {
                     cursor:pointer; padding:0; line-height:1;">✕</button>
             </span>
         `;
+        applyTouchTarget(header.querySelector('#toolasha-qm-toggle'), header.querySelector('#toolasha-qm-close'));
         this._setupDrag(header);
 
         // Body

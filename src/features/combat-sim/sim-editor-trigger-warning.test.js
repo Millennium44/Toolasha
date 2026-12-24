@@ -126,3 +126,36 @@ describe('slot pickers on a small screen', () => {
         expect(popup.style.maxHeight).toBe('min(400px, calc(100vh - 16px))');
     });
 });
+
+describe('small controls under a finger', () => {
+    const size = (el) => [el.style.minWidth, el.style.minHeight];
+    afterEach(() => vi.unstubAllGlobals());
+
+    test.each([
+        ['#mwi-csim-picker-close', (editor, dto) => editor._openConsumablePicker('food', 0, dto, gameData)],
+        [
+            '#mwi-csim-equip-picker-close',
+            (editor, dto) => editor._openEquipmentPicker('/equipment_types/main_hand', dto, gameData),
+        ],
+        ['#mwi-csim-ability-picker-close', (editor, dto) => editor._openAbilityPicker(0, dto, gameData)],
+    ])('%s is at least 28px each way', (selector, open) => {
+        vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(pointer: coarse)' }));
+        const editor = new SimEditor({ editorEl: document.createElement('div') });
+        open(editor, { abilities: [], food: [], drinks: [], equipment: {} });
+        expect(size(document.querySelector(selector))).toEqual(['28px', '28px']);
+    });
+
+    test('the trigger editor close and each row remove are at least 28px each way', () => {
+        vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(pointer: coarse)' }));
+        const editor = new SimEditor({ editorEl: document.createElement('div') });
+        const dto = { abilities: [{ hrid: QUICK_AID, triggers: [row(LTE, 50), row(LTE, 60)] }], food: [], drinks: [] };
+        editor._openTriggerEditor('abilities', 0, dto, gameData);
+
+        const controls = [
+            document.getElementById('mwi-csim-trigger-close'),
+            ...document.querySelectorAll('[data-trig-remove]'),
+        ];
+        expect(controls).toHaveLength(3);
+        for (const control of controls) expect(size(control)).toEqual(['28px', '28px']);
+    });
+});

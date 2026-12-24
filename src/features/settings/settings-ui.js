@@ -2656,7 +2656,12 @@ class SettingsUI {
         setupBtn.className = 'toolasha-utility-button';
         setupBtn.title =
             'Re-open the welcome setup for this character — pick a preset or copy settings from another character';
-        setupBtn.addEventListener('click', () => whatsNew.promptSetup());
+        setupBtn.addEventListener('click', async () => {
+            await whatsNew.promptSetup();
+            // A preset picked there leaves an undo snapshot, and the Restore buttons on screen have not seen it
+            const buttons = [this.restoreButton, this.presetRestoreButton];
+            await Promise.all(buttons.filter(Boolean).map((button) => this._showRestoreIfSnapshot(button)));
+        });
 
         // Reopen the after-update popup — the changelog and the update's new
         // settings — which is one-shot and easily dismissed by a stray click.

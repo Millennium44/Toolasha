@@ -4,6 +4,7 @@
  */
 
 import config from '../../core/config.js';
+import { GAME_COLORS } from '../../utils/game-look.js';
 import dataManager from '../../core/data-manager.js';
 import { readScopedChecked, writeScoped } from '../../utils/character-key.js';
 
@@ -282,7 +283,7 @@ class DungeonTrackerUIState {
         const baseStyle = `
             position: fixed;
             z-index: ${zIndex};
-            background: rgba(0, 0, 0, 0.85);
+            background: ${GAME_COLORS.background};
             border: 2px solid #4a9eff;
             border-radius: 8px;
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;

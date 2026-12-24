@@ -89,7 +89,6 @@ const NOT_A_PALETTE_PANEL = {
     'crafting-plan/crafting-plan-walk.js': 'walk widget that follows a plan in progress, started from the plan itself',
     'alchemy/transmute-queue-walk.js': 'walk widget started from a custom inventory tab header, not a standing panel',
     'guild/guild-trial-input-capture.js': 'checklist inside the Trial Simulator’s setup, reached through its command',
-    'market/market-history-viewer.js': 'the marketplace Market History tab: opens only from its tab on that page',
     'networth/networth-exclusion-popup.js': 'opened from the net worth settings and tile menu that it edits',
     'profile/combat-score.js': 'the combat-score breakdown, opened from the profile card it explains',
     'settings/whats-new.js': 'shown once per update on its own and from the settings tab, not a standing panel',

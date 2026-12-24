@@ -69,3 +69,15 @@ describe('queue monitor close button', () => {
         expect(document.getElementById('toolasha-qm-toggle').textContent).toBe('−');
     });
 });
+
+describe('queue monitor header under a finger', () => {
+    test('minimize and close are at least 28px each way', async () => {
+        vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(pointer: coarse)' }));
+        await ui.initialize();
+        for (const id of ['toolasha-qm-toggle', 'toolasha-qm-close']) {
+            const button = document.getElementById(id);
+            expect([button.style.minWidth, button.style.minHeight]).toEqual(['28px', '28px']);
+        }
+        vi.unstubAllGlobals();
+    });
+});
