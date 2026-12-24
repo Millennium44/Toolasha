@@ -2403,6 +2403,7 @@ class LabSimUI {
         });
         // What the player changes while a record's first read is out (see the restore of each)
         this._triggerBase = this._tokenBase = this._swapsBase = null;
+        this._swapsLastRead = null;
         this._swapsUnread = null;
         this._swapsRetry = null;
         this._clearSwapRetryTimer();
@@ -5604,7 +5605,9 @@ class LabSimUI {
             // what the player changes until then
             this._swapsUnread = ownerId;
             this._swapsLoaded = false;
-            this._swapsBase ||= before;
+            // What the last read that worked held, not what is in memory: an edit since then may still be waiting
+            // to be written, and a re-read without it must not read that edit as undone elsewhere
+            this._swapsBase ||= this._swapsLastRead || before;
             this._onSwapsUnread();
             return;
         }
@@ -5629,6 +5632,7 @@ class LabSimUI {
             return;
         }
         const restored = sanitizeSwapQueues(saved);
+        this._swapsLastRead = { combat: [...restored.combat], skilling: [...restored.skilling] };
         const previous = this._swapOptions;
         this._swapOptions = sanitizeSwapOptions(saved?.options);
         // Options toggled before the read came back win over the stored ones
@@ -13750,6 +13754,7 @@ class LabSimUI {
         this._swapOptions = sanitizeSwapOptions(null);
         this._swapsLoaded = false;
         this._swapsBase = null;
+        this._swapsLastRead = null;
         this._swapsUnread = null;
         this._swapsRetry = null;
         this._clearSwapRetryTimer();

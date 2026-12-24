@@ -669,6 +669,28 @@ describe('Check a swap', () => {
         expect(note()).toBe('');
     });
 
+    // The mock's reads never see its writes, as a read inside the save debounce does not
+    test.each([
+        ['an added', () => add(7), ['Sinister Cape +5', 'Sinister Cape +6', 'Sinister Cape +7']],
+        ['a removed', () => ui.panel.querySelectorAll('[data-swap-remove]')[1].click(), ['Sinister Cape +5']],
+    ])('%s swap not yet written survives a pulled read that fails and is retried', async (_name, edit, expected) => {
+        const key = 'labSimCheckedSwaps_me';
+        storage.values[key] = capes(5, 6);
+        ui.destroy();
+        ui.buildPanel();
+        await settle();
+        edit();
+        await settle();
+        storage.pending[key] = 'read failed';
+        await ui._adoptPulledSettings({ settings: [key] });
+        delete storage.pending[key];
+
+        await ui._onCheckSwapsCombat();
+        await settle();
+
+        expect(chips('combat')).toEqual(expected);
+    });
+
     test('a swap added while the queue was unread is kept past the limit, and what gave way is said', async () => {
         storage.values['labSimCheckedSwaps_me'] = capes(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12);
         await buildUnread();
