@@ -390,6 +390,7 @@ function noteToggle(id, label, text, options) {
  * @param {Object[]} [options.probableRows] - Listings beaten by a figure older than the freshness bar, drawn
  *   in a second group with the figure's age
  * @param {Object[]} [options.unknownRows] - The listings counted in `unknown`, named in the note
+ * @param {boolean} [options.loading] - The hidden and silenced rows have not been read, so nothing is judged yet
  * @param {boolean} [options.showHidden] - Draw the hidden rows (dimmed) too
  * @param {(row: Object) => void} [options.onHide] - Called with a row whose hide control was pressed
  * @param {(row: Object) => void} [options.onUnhide] - Called with a hidden row whose unhide control was pressed
@@ -439,7 +440,13 @@ export function drawOverbidTable(body, rows, unknown = 0, options = {}) {
     const drawnProbable = [...probableRows, ...hiddenProbable];
     if (!drawn.length && !drawnProbable.length) {
         body.appendChild(
-            panelNote(hiddenRows.length ? 'All overbid items are hidden.' : 'Nothing is undercut or outbid right now.')
+            panelNote(
+                options.loading
+                    ? 'Checking your listings…'
+                    : hiddenRows.length
+                      ? 'All overbid items are hidden.'
+                      : 'Nothing is undercut or outbid right now.'
+            )
         );
         return;
     }
@@ -656,6 +663,7 @@ class OverbidPanel {
                 drawOverbidTable(body, this.rows, this.unknown, {
                     hiddenRows: this.hiddenRows,
                     probableRows: this.probableRows,
+                    loading: this.silencedLoadedFor !== currentOwner(),
                     unknownRows: this.unknownRows,
                     showHidden: this.showHidden,
                     onHide: (row) => this.setHidden(row, true),

@@ -1536,6 +1536,21 @@ describe('panel', () => {
             expect(root()).not.toBeNull();
         });
 
+        it('opened before the hidden and silenced rows are read, it says it is checking, then answers', async () => {
+            const container = strip();
+            overbidPanel.disable();
+            let release;
+            const read = new Promise((resolve) => (release = resolve));
+            hoisted.storageGet = () => read;
+            const starting = overbidPanel.initialize();
+            tab(container).click();
+            expect(root().textContent).toContain('Checking your listings');
+            expect(root().textContent).not.toContain('Nothing is undercut');
+            release(null);
+            await starting;
+            expect(root().textContent).toContain('Nothing is undercut or outbid right now');
+        });
+
         it('toggles: a second click closes it as a dismissal, a minimized panel is expanded instead', async () => {
             const container = strip();
             overbidPanel.disable();
