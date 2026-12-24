@@ -1847,31 +1847,18 @@ describe('a chest sold per copy: the game floors the tax on each unit', () => {
         return expectedValueCalculator.calculateContainerValue(ONLY, mocks.initData).expectedValue;
     };
 
-    const worker = async (price, count = 1) => {
-        const { WORKER_SCRIPT } = await vi.importActual('../../utils/ev-worker-manager.js');
-        const posted = [];
-        const scope = { postMessage: (m) => posted.push(m) };
-        new Function('self', `${WORKER_SCRIPT}`)(scope);
-        scope.onmessage({
-            data: {
-                taskId: 1,
-                data: {
-                    action: 'calculateBatch',
-                    params: {
-                        containers: [
-                            {
-                                containerHrid: ONLY,
-                                dropTable: [{ itemHrid: GEM_HRID, dropRate: 1, minCount: count, maxCount: count }],
-                                priceMap: { [GEM_HRID]: { price, canBeSold: true } },
-                                COIN_HRID: '/items/coin',
-                                MARKET_TAX: MARKET_TAX,
-                            },
-                        ],
-                    },
-                },
+    const batch = async (price, count = 1) => {
+        const { calculateEVBatch } = await vi.importActual('../../utils/ev-worker-manager.js');
+        const [result] = await calculateEVBatch([
+            {
+                containerHrid: ONLY,
+                dropTable: [{ itemHrid: GEM_HRID, dropRate: 1, minCount: count, maxCount: count }],
+                priceMap: { [GEM_HRID]: { price, canBeSold: true } },
+                COIN_HRID: '/items/coin',
+                MARKET_TAX: MARKET_TAX,
             },
-        });
-        return posted[0].result[0].ev;
+        ]);
+        return result.ev;
     };
 
     test('a drop that lists at 10 nets 9 per copy, not 9.6', () => {
@@ -1879,9 +1866,9 @@ describe('a chest sold per copy: the game floors the tax on each unit', () => {
         expect(mainThread(10, 3)).toBe(27);
     });
 
-    test('the worker pool agrees with the main thread on the same fixture', async () => {
+    test('the startup batch agrees with the calculation of one container', async () => {
         for (const price of [10, 25, 99, 1000, 1_000_000]) {
-            expect(await worker(price, 2)).toBe(mainThread(price, 2));
+            expect(await batch(price, 2)).toBe(mainThread(price, 2));
         }
     });
 

@@ -1,38 +1,11 @@
 /**
- * Expected Value Calculator Worker Manager
- * Manages a worker pool for parallel EV container calculations
+ * Expected value of a batch of openable containers.
+ *
+ * This was a pool of Web Workers. The work is under 300 drops a pass, far less than starting four workers and
+ * copying the price map to each, and startup waited for all of it; it runs here now, on the same arithmetic.
  */
 
-import WorkerPool, { createIdlePoolReaper } from './worker-pool.js';
-
-// Worker pool instance
-let workerPool = null;
-const idleReaper = createIdlePoolReaper(
-    () => terminateEVWorkerPool(),
-    undefined,
-    () => Boolean(workerPool) && (workerPool.getStats().busyWorkers > 0 || workerPool.getStats().queuedTasks > 0)
-);
-
-// Worker script as inline string
-export const WORKER_SCRIPT = `
-// Cache for EV calculation results
-const evCache = new Map();
-
-/**
- * What the seller keeps of one unit listed at \`price\`: the game floors it per unit. Mirrors floorPriceAfterTax in
- * profit-constants (a worker cannot import it): integer basis points, so 25 at 4% is 24, never 23.999...
- */
-function floorUnitAfterTax(price, taxRate) {
-    const keep = 1 - taxRate;
-    if (!(price > 0)) return price * keep;
-    const keepBp = Math.round(keep * 10000);
-    if (Number.isInteger(price) && Math.abs(keepBp - keep * 10000) < 1e-6) {
-        const scaled = price * keepBp;
-        if (Number.isSafeInteger(scaled)) return (scaled - (scaled % 10000)) / 10000;
-    }
-    const exact = price * keep;
-    return Math.floor(exact + exact * 1e-12);
-}
+import { floorPriceAfterTax } from './profit-constants.js';
 
 /**
  * Calculate expected value for a single container
@@ -77,7 +50,7 @@ function calculateContainerEV(data) {
         const dropValue = isCoin
             ? avgCount * dropRate * price
             : canBeSold
-              ? avgCount * dropRate * floorUnitAfterTax(price, MARKET_TAX)
+              ? avgCount * dropRate * floorPriceAfterTax(price, MARKET_TAX)
               : avgCount * dropRate * price;
 
         totalExpectedValue += dropValue;
@@ -87,124 +60,10 @@ function calculateContainerEV(data) {
 }
 
 /**
- * Calculate EV for a batch of containers
- * @param {Array} containers - Array of container data objects
- * @returns {Array} Array of {containerHrid, ev} results
- */
-function calculateBatchEV(containers) {
-    const results = [];
-
-    for (const container of containers) {
-        const result = calculateContainerEV(container);
-        if (result.ev !== null) {
-            evCache.set(result.containerHrid, result.ev);
-        }
-        results.push(result);
-    }
-
-    return results;
-}
-
-self.onmessage = function (e) {
-    const { taskId, data } = e.data;
-    try {
-        const { action, params } = data;
-
-        if (action === 'calculateBatch') {
-            const results = calculateBatchEV(params.containers);
-            self.postMessage({ taskId, result: results });
-        } else if (action === 'clearCache') {
-            evCache.clear();
-            self.postMessage({ taskId, result: { success: true, message: 'Cache cleared' } });
-        } else {
-            throw new Error(\`Unknown action: \${action}\`);
-        }
-    } catch (error) {
-        self.postMessage({ taskId, error: error.message || String(error) });
-    }
-};
-`;
-
-/**
- * Get or create the worker pool instance
- */
-async function getWorkerPool() {
-    idleReaper.touch();
-
-    if (workerPool) {
-        return workerPool;
-    }
-
-    try {
-        // Create worker blob from inline script
-        const blob = new Blob([WORKER_SCRIPT], { type: 'application/javascript' });
-
-        // Initialize worker pool with 2-4 workers
-        workerPool = new WorkerPool(blob);
-        await workerPool.initialize();
-
-        return workerPool;
-    } catch (error) {
-        throw error;
-    }
-}
-
-/**
- * Calculate EV for multiple containers in parallel
+ * Calculate EV for multiple containers
  * @param {Array} containers - Array of container data objects
  * @returns {Promise<Array>} Array of {containerHrid, ev} results
  */
 export async function calculateEVBatch(containers) {
-    const pool = await getWorkerPool();
-
-    // Split containers into chunks for parallel processing
-    const chunkSize = Math.ceil(containers.length / pool.getStats().poolSize);
-    const chunks = [];
-
-    for (let i = 0; i < containers.length; i += chunkSize) {
-        chunks.push(containers.slice(i, i + chunkSize));
-    }
-
-    // Process chunks in parallel
-    const tasks = chunks.map((chunk) => ({
-        action: 'calculateBatch',
-        params: { containers: chunk },
-    }));
-
-    const results = await pool.executeAll(tasks);
-
-    // Flatten results
-    return results.flat();
-}
-
-/**
- * Clear the worker cache
- */
-export async function clearEVCache() {
-    if (!workerPool) {
-        return;
-    }
-
-    const pool = await getWorkerPool();
-    return pool.execute({
-        action: 'clearCache',
-    });
-}
-
-/**
- * Get worker pool statistics
- */
-export function getEVWorkerStats() {
-    return workerPool ? workerPool.getStats() : null;
-}
-
-/**
- * Terminate the worker pool
- */
-export function terminateEVWorkerPool() {
-    idleReaper.cancel();
-    if (workerPool) {
-        workerPool.terminate();
-        workerPool = null;
-    }
+    return containers.map(calculateContainerEV);
 }

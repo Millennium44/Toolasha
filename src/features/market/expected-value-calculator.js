@@ -23,7 +23,7 @@ import {
 import { getItemPrice, getItemPriceInfo } from '../../utils/market-data.js';
 import { getCustomPrice } from '../settings/custom-price-overrides.js';
 import { calculatePriceAfterTax, calculateValueAfterTax } from '../../utils/profit-helpers.js';
-import { calculateEVBatch, terminateEVWorkerPool } from '../../utils/ev-worker-manager.js';
+import { calculateEVBatch } from '../../utils/ev-worker-manager.js';
 import { MARKET_TAX, COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 import { IRONCOW_VALUATION_SETTING, isIronCowCharacter } from '../../utils/ironcow-valuation.js';
@@ -257,7 +257,7 @@ class ExpectedValueCalculator {
         const generation = this.generation;
         this._valuedAlchemyLevel = baseAlchemyLevel();
 
-        // Calculate all containers with 4-iteration convergence for nesting (now async with workers)
+        // Calculate all containers with 4-iteration convergence for nesting
         await this.calculateNestedContainers(generation);
 
         if (generation !== this.generation) {
@@ -276,7 +276,7 @@ class ExpectedValueCalculator {
     }
 
     /**
-     * Calculate all containers with nested convergence using workers
+     * Calculate all containers with nested convergence
      * Iterates 4 times to resolve nested container values
      * @param {number} generation - This pass's generation (see initialize()); the
      *   loop aborts, without writing anything further, once invalidateCache() has
@@ -302,7 +302,7 @@ class ExpectedValueCalculator {
             // Build price map for all items (includes cached container EVs from previous iterations)
             const priceMap = this.buildPriceMap(containerHrids, initData);
 
-            // Prepare container data for workers
+            // Prepare container data for the batch
             const containerData = containerHrids.map((containerHrid) => ({
                 containerHrid,
                 dropTable: initData.openableLootDropMap[containerHrid],
@@ -311,7 +311,6 @@ class ExpectedValueCalculator {
                 MARKET_TAX: this.MARKET_TAX,
             }));
 
-            // Calculate all containers in parallel using workers
             try {
                 const results = await calculateEVBatch(containerData);
 
@@ -325,7 +324,7 @@ class ExpectedValueCalculator {
                 for (const result of results) {
                     if (result.ev !== null) {
                         this.containerCache.set(result.containerHrid, result.ev);
-                        // The worker only returns a number, so the "how much of this
+                        // The batch only returns a number, so the "how much of this
                         // is missing" half is recounted here against the same price
                         // map it was handed — otherwise a cache hit would report a
                         // partially priced container as a firm figure.
@@ -348,8 +347,8 @@ class ExpectedValueCalculator {
                     }
                 }
             } catch (error) {
-                // Worker failed, fall back to main thread calculation
-                console.warn('[ExpectedValueCalculator] Worker failed, falling back to main thread:', error);
+                // Batch failed: value each container on its own
+                console.warn('[ExpectedValueCalculator] Batch failed, valuing containers one by one:', error);
 
                 if (generation !== this.generation) {
                     return;
@@ -445,7 +444,7 @@ class ExpectedValueCalculator {
                 if (processedItems.has(itemHrid)) continue;
                 processedItems.add(itemHrid);
 
-                // The worker's canBeSold flag controls tax. Nested contents and
+                // The batch's canBeSold flag controls tax. Nested contents and
                 // special currencies already resolve to net values, not new sales.
                 const resolved = this.resolveDropValue(itemHrid);
                 const price = resolved?.value ?? null;
@@ -458,7 +457,7 @@ class ExpectedValueCalculator {
                     // Keep nested partiality beside the recursively resolved
                     // value. A cycle-truncated container deliberately has no
                     // cache entry, so its missing count may not be available in
-                    // containerMissingCounts when the worker batch is recorded.
+                    // containerMissingCounts when the batch is recorded.
                     missingCount: resolved?.missingCount || 0,
                     estimated: Boolean(resolved?.estimated),
                     estimatedCount: resolved?.estimatedCount || 0,
@@ -1283,10 +1282,6 @@ class ExpectedValueCalculator {
         this.containerMissingCounts.clear();
         this.containerEstimatedCounts.clear();
         this.isInitialized = false;
-
-        // The pool recreates itself on the next batch; idle workers should not
-        // outlive the feature that spawned them
-        terminateEVWorkerPool();
     }
 
     disable() {
