@@ -301,11 +301,37 @@ describe('watchlistTotals', () => {
             { totalAsk: 100, totalBid: 80, quantity: 5 },
             { totalAsk: 50, totalBid: 40, quantity: 0 },
         ];
-        expect(watchlistTotals(rows)).toEqual({ ask: 150, bid: 120, items: 2, held: 1 });
+        expect(watchlistTotals(rows)).toEqual({
+            ask: 150,
+            bid: 120,
+            items: 2,
+            held: 1,
+            askMinimum: false,
+            bidMinimum: false,
+        });
+    });
+
+    test('a held item with no price on a side makes that total a minimum; an unheld one does not', () => {
+        const rows = [
+            { totalAsk: 100, totalBid: 0, quantity: 3 },
+            { totalAsk: 0, totalBid: 0, quantity: 0 },
+        ];
+        expect(watchlistTotals(rows)).toMatchObject({ ask: 100, askMinimum: false, bidMinimum: true });
+        expect(watchlistTotals([{ totalAsk: 0, totalBid: 5, quantity: 1 }])).toMatchObject({
+            askMinimum: true,
+            bidMinimum: false,
+        });
     });
 
     test('an empty list is zero, not nothing', () => {
-        expect(watchlistTotals([])).toEqual({ ask: 0, bid: 0, items: 0, held: 0 });
+        expect(watchlistTotals([])).toEqual({
+            ask: 0,
+            bid: 0,
+            items: 0,
+            held: 0,
+            askMinimum: false,
+            bidMinimum: false,
+        });
     });
 });
 

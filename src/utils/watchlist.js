@@ -493,7 +493,8 @@ export function valueWatchlist(entries, { quantityOf, pricesFor, vendorOf, liste
 /**
  * What the whole list is worth.
  * @param {Array<Object>} rows - From `valueWatchlist`
- * @returns {{ask: number, bid: number, items: number, held: number}}
+ * @returns {{ask: number, bid: number, items: number, held: number, askMinimum: boolean, bidMinimum: boolean}}
+ *   A side is a minimum when something you hold has no price on it, so it added nothing
  */
 export function watchlistTotals(rows) {
     return (rows || []).reduce(
@@ -504,8 +505,10 @@ export function watchlistTotals(rows) {
             // How many of the tracked items you actually hold any of, which is
             // the "12 / 30" a collection checklist is for
             held: totals.held + (row.quantity > 0 ? 1 : 0),
+            askMinimum: totals.askMinimum || (row.quantity > 0 && !(row.totalAsk > 0)),
+            bidMinimum: totals.bidMinimum || (row.quantity > 0 && !(row.totalBid > 0)),
         }),
-        { ask: 0, bid: 0, items: 0, held: 0 }
+        { ask: 0, bid: 0, items: 0, held: 0, askMinimum: false, bidMinimum: false }
     );
 }
 

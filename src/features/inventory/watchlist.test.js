@@ -326,6 +326,18 @@ describe('the panel renders', () => {
     });
 });
 
+describe('a held item with no ask', () => {
+    test('marks the header ask total a minimum, and not the bid the vendor still pays', () => {
+        watchItem('/items/cheese');
+        game.prices['/items/cheese'] = null;
+        watchlistPanel.show();
+        watchlistPanel._render();
+
+        const total = watchlistPanel.headerTotal.textContent;
+        expect(total).toMatch(/^≥ .* ask · [^≥]* bid$/);
+    });
+});
+
 describe('ticking a zone', () => {
     test('adds everything it drops, coins excluded', () => {
         watchlistPanel.show();

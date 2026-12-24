@@ -45,6 +45,7 @@ import { getItemPrices } from '../../utils/market-data.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX } from '../../utils/profit-constants.js';
 import { formatWithSeparator, formatKMB } from '../../utils/formatters.js';
+import { MINIMUM_MARK } from '../../utils/chest-value-minimum.js';
 import { toCsv, csvFilename, downloadCsv } from '../../utils/csv-export.js';
 import { registerFloatingPanel, unregisterFloatingPanel, bringPanelToFront } from '../../utils/panel-z-index.js';
 import { makeDraggable, makeResizable, panelHeightCap } from '../../utils/floating-panel.js';
@@ -782,7 +783,10 @@ class WatchlistPanel {
 
         this.headerCount.textContent = `${totals.held} / ${totals.items}`;
         this.headerCount.title = 'How many of the tracked items you hold any of.';
-        this.headerTotal.textContent = `${formatKMB(totals.ask)} ask · ${formatKMB(totals.bid)} bid`;
+        const askMark = totals.askMinimum ? MINIMUM_MARK : '';
+        const bidMark = totals.bidMinimum ? MINIMUM_MARK : '';
+        this.headerTotal.textContent = `${askMark}${formatKMB(totals.ask)} ask · ${bidMark}${formatKMB(totals.bid)} bid`;
+        this.headerTotal.title = askMark || bidMark ? 'A held item with no price is left out of a total marked ≥.' : '';
         this._paintToggles();
 
         if (this.exportBtn) {
@@ -1380,17 +1384,18 @@ registerRow({
 
         const totals = watchlistTotals(rows);
         const flagged = rows.filter((item) => item.flag === 'below-vendor').length;
+        const floor = totals.askMinimum ? MINIMUM_MARK : '';
 
         row(container, [
             { text: 'Watch', color: ROW_COLORS.dim },
             { text: `${totals.held}/${totals.items}`, color: COLORS.text, bold: true },
-            { text: formatKMB(totals.ask), color: ROW_COLORS.gold, push: true },
+            { text: `${floor}${formatKMB(totals.ask)}`, color: ROW_COLORS.gold, push: true },
             // The one thing on this list that is a call to action rather than a
             // figure, so it earns the space when there is any
             flagged ? { text: `⚠ ${flagged}`, color: ROW_COLORS.bad } : null,
         ]);
         container.title =
-            `${totals.held} of ${totals.items} tracked items held, worth ${formatWithSeparator(Math.round(totals.ask))} at ask.` +
+            `${totals.held} of ${totals.items} tracked items held, worth ${floor}${formatWithSeparator(Math.round(totals.ask))} at ask.` +
             (flagged ? `\n${flagged} would sell for more to the vendor than to the market.` : '');
     },
     onOpen: () => watchlistPanel.toggle(),
