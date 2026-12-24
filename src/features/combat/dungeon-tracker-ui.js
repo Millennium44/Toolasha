@@ -1260,10 +1260,16 @@ class DungeonTrackerUI {
             // and read +50% at wave 10; it stays as the fallback until history
             // holds per-wave times (chat-backfilled runs never will).
             const profile = historyCumulativeProfile(mine, identity);
-            let percent = splitPacePercent(run.waveTimes, profile);
+            let percent = splitPacePercent(run.waveTimes, profile, run.wavesCompleted);
             if (percent === null) {
                 const history = historyAvgWaveMs(mine, identity);
-                percent = pacePercent(run.avgWaveTime, history, run.wavesCompleted);
+                // Over the waves cleared, not the entries timed: a missed completion runs two
+                // waves into one entry, and `run.avgWaveTime` would read slow for the whole run
+                const timed = run.waveTimes?.length && run.wavesCompleted > 0;
+                const liveAvg = timed
+                    ? run.waveTimes.reduce((sum, t) => sum + t, 0) / run.wavesCompleted
+                    : run.avgWaveTime;
+                percent = pacePercent(liveAvg, history, run.wavesCompleted);
             }
             chip = paceChip(percent);
         }

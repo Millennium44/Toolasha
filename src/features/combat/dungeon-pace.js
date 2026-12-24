@@ -274,12 +274,14 @@ export function historyCumulativeProfile(runs, { dungeonName, tier, maxWaves, wi
  *
  * @param {Array<number>|null} liveWaveTimes - The live run's completed wave times
  * @param {Array<number>|null} profile - From `historyCumulativeProfile`
+ * @param {number} [wavesCompleted] - The wave the run has cleared. Higher than the number of times
+ *   when a reload or dropped connection ran several waves into one entry; the sum still covers them
  * @returns {number|null} Whole percent, or null without a profile, with too
  *   few waves to judge, or past the profile's last wave
  */
-export function splitPacePercent(liveWaveTimes, profile) {
-    if (!Array.isArray(liveWaveTimes) || !Array.isArray(profile)) return null;
-    const n = liveWaveTimes.length;
+export function splitPacePercent(liveWaveTimes, profile, wavesCompleted) {
+    if (!Array.isArray(liveWaveTimes) || !liveWaveTimes.length || !Array.isArray(profile)) return null;
+    const n = Number.isInteger(wavesCompleted) ? wavesCompleted : liveWaveTimes.length;
     if (n < MIN_WAVES_FOR_PACE || n >= profile.length) return null;
 
     const live = liveWaveTimes.reduce((sum, t) => sum + t, 0);
