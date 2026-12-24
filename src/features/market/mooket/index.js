@@ -230,7 +230,8 @@ export async function splitLegacyWatchlist(savedPrefs) {
         const alreadySplit = await storage.tryGet(WATCHLIST_BASE, 'settings');
         if (alreadySplit === null) return false;
         if (!alreadySplit.found) {
-            await storage.setJSON(WATCHLIST_BASE, normaliseWatchlist(savedPrefs.watchlist), 'settings', true);
+            const list = normaliseWatchlist(savedPrefs.watchlist);
+            if ((await storage.setJSON(WATCHLIST_BASE, list, 'settings', true)) === false) return false;
         }
         const remaining = { ...savedPrefs };
         delete remaining.watchlist;

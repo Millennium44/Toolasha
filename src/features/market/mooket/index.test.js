@@ -287,6 +287,17 @@ describe('splitting the watchlist out of the panel prefs', () => {
         expect(panel.watchlist).toEqual([]);
     });
 
+    test('a list that could not be written to its own key stays in the prefs', async () => {
+        const saved = { x: 1, watchlist: watched };
+        settings().set(PREFS_KEY, saved);
+        const write = vi.spyOn(storageMock, 'setJSON').mockResolvedValueOnce(false);
+
+        expect(await splitLegacyWatchlist(saved)).toBe(false);
+
+        expect(settings().get(PREFS_KEY)).toEqual(saved);
+        write.mockRestore();
+    });
+
     test('splitting twice does not clobber a list already moved', async () => {
         settings().set('mooketWatchlist', [{ key: '/items/already:0' }]);
 
