@@ -236,3 +236,31 @@ describe('the folded ledger dialog', () => {
         expect(line.textContent).toBe('Latest week: sold 500.0K net \u00b7 realized \u2014 (no ledger-known cost)');
     });
 });
+
+describe('time-to-fill reads the book without the listing being measured', () => {
+    test('the listing’s id reaches the cached book', async () => {
+        const { default: listingAge } = await import('./estimated-listing-age.js');
+        const { default: ledgerStore } = await import('./trade-ledger-store.js');
+        const listing = {
+            id: 7,
+            itemHrid: '/items/holy_cheese',
+            enhancementLevel: 0,
+            isSell: true,
+            price: 90,
+            orderQuantity: 1,
+            status: 'filled',
+            timestamp: 1000,
+        };
+        const listings = vi.spyOn(listingAge, 'personalListings').mockResolvedValue([listing]);
+        const book = vi.spyOn(listingAge, 'cachedTopOfBook').mockReturnValue(100);
+        const fills = vi.spyOn(ledgerStore, 'getRecords').mockReturnValue([{ t: 2000, listingId: 7, quantity: 1 }]);
+        try {
+            await tradeLedgerView.loadFillTimes();
+            expect(book).toHaveBeenCalledWith('/items/holy_cheese', 0, true, 7);
+        } finally {
+            listings.mockRestore();
+            book.mockRestore();
+            fills.mockRestore();
+        }
+    });
+});
