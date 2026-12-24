@@ -9,6 +9,7 @@ import houseCostDisplay from './house-cost-display.js';
 import * as houseCostCalculator from '../../utils/house-cost-calculator.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
+import { fiberFor } from '../../utils/react-click.js';
 
 class HousePanelObserver {
     constructor() {
@@ -16,6 +17,7 @@ class HousePanelObserver {
         this.cleanupRegistry = createCleanupRegistry();
         this.processedCards = new WeakSet();
         this.modalObserver = null; // Unwatch function for the current modal's mutation watcher
+        this.translatedRooms = new Map(); // Translated modal header text to room hrid
     }
 
     /**
@@ -114,6 +116,18 @@ class HousePanelObserver {
         // Match against room names in game data
         for (const [hrid, roomData] of Object.entries(initData.houseRoomDetailMap)) {
             if (roomData.name === roomName) {
+                return hrid;
+            }
+        }
+
+        // A translated header matches no English name. The modal draws no icon, so ask the House panel which
+        // room it has open. Kept per header text: this runs on every mutation and the lookup walks the React tree
+        const cached = this.translatedRooms.get(roomName);
+        if (cached) return cached;
+        for (let fiber = fiberFor(header); fiber; fiber = fiber.return) {
+            const hrid = fiber.stateNode?.state?.selectedHouseRoomHrid;
+            if (hrid && initData.houseRoomDetailMap[hrid]) {
+                this.translatedRooms.set(roomName, hrid);
                 return hrid;
             }
         }
@@ -234,6 +248,7 @@ class HousePanelObserver {
         this.cleanupRegistry.cleanupAll();
         this.cleanupRegistry = createCleanupRegistry();
         this.processedCards = new WeakSet();
+        this.translatedRooms.clear();
         this.isActive = false;
     }
 }
