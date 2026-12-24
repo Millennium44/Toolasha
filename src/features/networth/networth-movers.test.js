@@ -1,10 +1,20 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
 
-const disk = vi.hoisted(() => ({ map: new Map(), failSet: false, failGetMany: false, failDelete: false }));
+const disk = vi.hoisted(() => ({
+    map: new Map(),
+    failSet: false,
+    failGetMany: false,
+    failDelete: false,
+    /** Keys whose read fails, and whether the listing does: storage answers its defaults, never a throw */
+    unread: new Set(),
+    unlisted: false,
+}));
 
 vi.mock('../../core/storage.js', () => ({
     default: {
-        get: vi.fn(async (key, store, fallback) => (disk.map.has(key) ? disk.map.get(key) : fallback)),
+        get: vi.fn(async (key, store, fallback) =>
+            disk.map.has(key) && !disk.unread.has(key) ? disk.map.get(key) : fallback
+        ),
         set: vi.fn(async (key, value) => {
             if (disk.failSet) throw new Error('quota');
             disk.map.set(key, structuredClone(value));
@@ -15,9 +25,10 @@ vi.mock('../../core/storage.js', () => ({
         }),
         getMany: vi.fn(async (keys) => {
             if (disk.failGetMany) throw new Error('read failed');
-            return new Map(keys.map((key) => [key, disk.map.get(key)]));
+            return new Map(keys.map((key) => [key, disk.unread.has(key) ? null : (disk.map.get(key) ?? null)]));
         }),
-        getAllKeys: vi.fn(async () => [...disk.map.keys()]),
+        getAllKeys: vi.fn(async () => (disk.unlisted ? [] : [...disk.map.keys()])),
+        tryGetAllKeys: vi.fn(async () => (disk.unlisted ? null : [...disk.map.keys()])),
     },
 }));
 vi.mock('../../core/config.js', () => ({
@@ -287,6 +298,8 @@ describe('the store', () => {
         disk.failSet = false;
         disk.failGetMany = false;
         disk.failDelete = false;
+        disk.unread.clear();
+        disk.unlisted = false;
         movers.reset();
         await movers.load('c1');
     });
@@ -379,6 +392,52 @@ describe('the store', () => {
         disk.map.delete('networthMoversIndex_c1');
         await movers.load('c1');
         expect(movers.index.map((e) => e.t)).toEqual([1000]);
+    });
+
+    describe('a load that cannot read', () => {
+        const mapKeys = () => [...disk.map.keys()].filter((key) => key.startsWith('networthMovers_c1_'));
+        beforeEach(() => {
+            for (const t of [1000, 2000, 3000])
+                movers.record({ characterId: 'c1', snapshot: snap(t, 1000 + t), data: d(t) });
+        });
+        /** The next session: every read works again, and the feature takes a reading */
+        const recover = async () => {
+            disk.unread.clear();
+            disk.unlisted = false;
+            await movers.load('c1');
+        };
+
+        test('index and maps unread: no map is deleted, and the next reading writes no short index', async () => {
+            disk.unread = new Set(disk.map.keys());
+            await movers.load('c1');
+            movers.record({ characterId: 'c1', snapshot: snap(4000, 9000), data: d(1) });
+            await recover();
+            expect(mapKeys()).toHaveLength(3);
+            expect(movers.index.map((entry) => entry.t)).toEqual([1000, 2000, 3000]);
+        });
+
+        test('index and one map unread: that map is kept', async () => {
+            disk.unread = new Set(['networthMoversIndex_c1', 'networthMovers_c1_2000']);
+            await movers.load('c1');
+            await recover();
+            expect(movers.index.map((entry) => entry.t)).toEqual([1000, 2000, 3000]);
+        });
+
+        test('listing unread: the next reading does not leave an index the following load prunes by', async () => {
+            disk.unlisted = true;
+            await movers.load('c1');
+            movers.record({ characterId: 'c1', snapshot: snap(4000, 9000), data: d(1) });
+            await recover();
+            expect(mapKeys()).toHaveLength(3);
+            expect(movers.hasMap(1000)).toBe(true);
+        });
+
+        test('only the index unread: rebuilt from the maps, and recording goes on', async () => {
+            disk.unread = new Set(['networthMoversIndex_c1']);
+            await movers.load('c1');
+            movers.record({ characterId: 'c1', snapshot: snap(4000, 9000), data: d(1) });
+            expect(movers.index.map((entry) => entry.t)).toEqual([1000, 2000, 3000, 4000]);
+        });
     });
 
     test('the first reading after a character switch has no previous', async () => {

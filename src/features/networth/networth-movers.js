@@ -363,6 +363,10 @@ class NetworthMovers {
 
     /**
      * Read this character's index and drop what disagrees with the records on disk.
+     *
+     * A listing or a record that could not be read is not an absent one: maps are deleted here and the index is
+     * rewritten by the next reading, so either would lose every kept map. Then nothing is deleted and `ready`
+     * stays false, which keeps {@link record} from writing until a later load can read.
      * @param {string} characterId - Whose maps
      * @returns {Promise<void>}
      */
@@ -377,10 +381,13 @@ class NetworthMovers {
         try {
             const stored = await storage.get(this._indexKey(characterId), STORE_NAME, null);
             const prefix = `${MOVERS_PREFIX}_${characterId}_`;
-            const keys = (await storage.getAllKeys(STORE_NAME)).filter(
-                (key) => typeof key === 'string' && key.startsWith(prefix)
-            );
+            const listed = await storage.tryGetAllKeys(STORE_NAME);
             if (this._generation !== generation || this.characterId !== characterId) return;
+            if (listed === null) {
+                console.warn('[NetworthMovers] The saved item maps could not be listed; keeping them as they are');
+                return;
+            }
+            const keys = listed.filter((key) => typeof key === 'string' && key.startsWith(prefix));
 
             const onDisk = new Set(keys);
             const index = Array.isArray(stored)
@@ -399,7 +406,12 @@ class NetworthMovers {
                 if (this._generation !== generation || this.characterId !== characterId) return;
                 for (const key of keys) {
                     const rec = records.get(key);
-                    if (rec && Number.isFinite(rec.t) && Number.isFinite(rec.total)) {
+                    // The listing named it, so no value is a read that failed, not a map that is gone
+                    if (rec === null || rec === undefined) {
+                        console.warn('[NetworthMovers] A saved item map could not be read; keeping them as they are');
+                        return;
+                    }
+                    if (Number.isFinite(rec.t) && Number.isFinite(rec.total)) {
                         index.push({ t: rec.t, prevT: rec.prevT ?? null, jump: rec.jump === true, total: rec.total });
                     }
                 }
@@ -425,7 +437,7 @@ class NetworthMovers {
             console.error('[NetworthMovers] Loading failed:', error);
             if (this._generation === generation) {
                 this.index = [];
-                this.ready = true;
+                this.ready = false;
             }
         }
     }
