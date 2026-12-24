@@ -392,6 +392,7 @@ function noteToggle(id, label, text, options) {
  * @param {Object[]} [options.unknownRows] - The listings counted in `unknown`, named in the note
  * @param {boolean} [options.loading] - The hidden and silenced rows have not been read, so nothing is judged yet
  * @param {boolean} [options.showHidden] - Draw the hidden rows (dimmed) too
+ * @param {boolean} [options.unread] - The hidden or silenced rows could not be read, which the table says
  * @param {(row: Object) => void} [options.onHide] - Called with a row whose hide control was pressed
  * @param {(row: Object) => void} [options.onUnhide] - Called with a hidden row whose unhide control was pressed
  * @param {() => void} [options.onToggleHidden] - Called when the show/hide-hidden line is pressed
@@ -433,6 +434,13 @@ export function drawOverbidTable(body, rows, unknown = 0, options = {}) {
         unknownNote = note;
     }
     if (line.childElementCount) body.appendChild(line);
+    if (options.unread) {
+        const note = panelNote(
+            'Your hidden and silenced rows could not be read, so some may be listed here. Nothing pops up until they are.'
+        );
+        note.dataset.overbidUnread = 'true';
+        body.appendChild(note);
+    }
     if (unknownNote) body.appendChild(unknownNote);
     const hiddenFresh = showHidden ? hiddenRows.filter((row) => !row.probable) : [];
     const hiddenProbable = showHidden ? hiddenRows.filter((row) => row.probable) : [];
@@ -597,8 +605,14 @@ class OverbidPanel {
         this.silenced = new Map();
         /** Whose silences are in memory; null until loaded or set */
         this.silencedOwner = null;
-        /** The character whose silences have been read from storage, so the table never draws before that */
+        /** The character whose silences have been read from storage; a failed read leaves it unset */
         this.silencedLoadedFor = null;
+        /** The character whose silence read has answered, well or not, so the table never draws before that */
+        this.silencedTriedFor = null;
+        /** The character whose hidden keys have been read from storage; a failed read leaves it unset */
+        this.hiddenReadFor = null;
+        /** Set while a failed read is being tried again */
+        this.rereading = false;
         /** Listing ids the player closed the panel on, so they are not announced again until resolved */
         this.dismissed = new Set();
         /** Whether the panel is open because this module (or the button) opened it and has not seen it close */
@@ -663,7 +677,8 @@ class OverbidPanel {
                 drawOverbidTable(body, this.rows, this.unknown, {
                     hiddenRows: this.hiddenRows,
                     probableRows: this.probableRows,
-                    loading: this.silencedLoadedFor !== currentOwner(),
+                    loading: this.silencedTriedFor !== currentOwner(),
+                    unread: this.silencedTriedFor === currentOwner() && !this.rowStateRead(),
                     unknownRows: this.unknownRows,
                     showHidden: this.showHidden,
                     onHide: (row) => this.setHidden(row, true),
@@ -755,8 +770,10 @@ class OverbidPanel {
         const generation = this.generation;
         this.touchedKeys.clear();
         try {
-            const saved = await storage.get(hiddenStorageKey(owner), HIDDEN_STORE, []);
+            const probed = await storage.tryGet(hiddenStorageKey(owner), HIDDEN_STORE);
+            if (!probed) throw new Error('the read failed');
             if (generation !== this.generation || owner !== currentOwner()) return [];
+            const saved = probed.found ? probed.value : [];
             const keys = Array.isArray(saved) ? saved.filter((key) => typeof key === 'string') : [];
             // Anything hidden while the read was in flight is kept
             const merged = new Set([...keys, ...(this.hiddenOwner === owner ? this.hidden : [])]);
@@ -767,10 +784,11 @@ class OverbidPanel {
             }
             this.hidden = new Set([...merged].slice(-MAX_HIDDEN));
             this.hiddenOwner = owner;
+            this.hiddenReadFor = owner;
             return keys.filter((key) => !this.touchedKeys.has(key));
         } catch (error) {
             console.error('[OverbidPanel] Loading hidden items failed:', error);
-            // Without a stored set the table still works; nothing is hidden
+            // The table still works without the stored set, but says so and pops up for nothing
             if (generation === this.generation && owner === currentOwner() && this.hiddenOwner !== owner) {
                 this.hidden = new Set();
                 this.hiddenOwner = owner;
@@ -789,8 +807,13 @@ class OverbidPanel {
         const owner = currentOwner();
         const generation = this.generation;
         let loaded = new Map();
+        let read = false;
         try {
-            loaded = readSilenced(await storage.get(silencedStorageKey(owner), SILENCED_STORE, {}));
+            const probed = await storage.tryGet(silencedStorageKey(owner), SILENCED_STORE);
+            if (probed) {
+                read = true;
+                if (probed.found) loaded = readSilenced(probed.value);
+            }
         } catch (error) {
             console.error('[OverbidPanel] Loading silenced listings failed:', error);
         }
@@ -798,7 +821,45 @@ class OverbidPanel {
         const inMemory = this.silencedOwner === owner ? this.silenced : new Map();
         this.silenced = new Map([...loaded, ...inMemory]);
         this.silencedOwner = owner;
-        this.silencedLoadedFor = owner;
+        this.silencedTriedFor = owner;
+        if (read) this.silencedLoadedFor = owner;
+    }
+
+    /**
+     * Whether both the hidden rows and the silences of this character have been read.
+     * @returns {boolean}
+     */
+    rowStateRead() {
+        const owner = currentOwner();
+        return this.hiddenReadFor === owner && this.silencedLoadedFor === owner;
+    }
+
+    /**
+     * Read again whichever of the two could not be read, and redraw once both have been.
+     * @returns {Promise<void>}
+     */
+    async rereadRowState() {
+        if (this.rereading) return;
+        this.rereading = true;
+        const generation = this.generation;
+        try {
+            if (this.hiddenReadFor !== currentOwner()) await this.loadHidden();
+            if (generation !== this.generation) return;
+            if (this.silencedLoadedFor !== currentOwner()) await this.loadSilenced();
+            if (generation !== this.generation) return;
+            if (this.rowStateRead()) this.update();
+        } finally {
+            this.rereading = false;
+        }
+    }
+
+    /**
+     * Whether {@link isListingSilenced} can answer for this character: false while the silences have not been
+     * read, when a "not silenced" answer says nothing.
+     * @returns {boolean}
+     */
+    silencesLoaded() {
+        return this.silencedLoadedFor === currentOwner();
     }
 
     /**
@@ -1160,7 +1221,10 @@ class OverbidPanel {
         // Until this character's hidden set is loaded nothing can be told apart from what the player hid
         if (!this.isInitialized || !this.panel || this.hiddenOwner !== currentOwner()) return;
         // Nor can a silenced listing be told apart from a beaten one before its silences are read
-        if (this.silencedLoadedFor !== currentOwner()) return;
+        if (this.silencedTriedFor !== currentOwner()) return;
+        // A read that failed is tried again, and until it works nothing pops up
+        const known = this.rowStateRead();
+        if (!known) this.rereadRowState();
         const shownRows = this.rows;
         let classification;
         try {
@@ -1232,7 +1296,7 @@ class OverbidPanel {
 
         if (this.panel.isOpen()) {
             this.panel.render();
-        } else if (fresh) {
+        } else if (fresh && known) {
             this.panel.show({ remember: false });
             this.wasOpen = true;
         }
@@ -1338,6 +1402,9 @@ class OverbidPanel {
         this.silenced = new Map();
         this.silencedOwner = null;
         this.silencedLoadedFor = null;
+        this.silencedTriedFor = null;
+        this.hiddenReadFor = null;
+        this.rereading = false;
         this.touchedKeys = new Set();
         this.showHidden = false;
         this.openNotes.clear();

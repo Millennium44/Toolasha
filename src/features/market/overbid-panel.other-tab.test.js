@@ -15,6 +15,12 @@ vi.mock('../../core/storage.js', () => ({
             if (world.unreadable) throw new Error('read failed');
             return world.disk.has(key) ? structuredClone(world.disk.get(key)) : fallback;
         },
+        tryGet: async (key) => {
+            if (world.unreadable) return null;
+            return world.disk.has(key)
+                ? { found: true, value: structuredClone(world.disk.get(key)) }
+                : { found: false, value: null };
+        },
         set: async (key, value, _store, _immediate, options = {}) => {
             if (world.refuse) return false;
             const next = options.fold ? options.fold(structuredClone(world.disk.get(key)), value) : value;

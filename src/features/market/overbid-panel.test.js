@@ -26,6 +26,10 @@ vi.mock('../../core/storage.js', () => ({
     default: {
         get: async (key, _store, fallback) =>
             hoisted.storageGet ? hoisted.storageGet(key) : (hoisted.store[key] ?? fallback),
+        tryGet: async (key) => {
+            const value = hoisted.storageGet ? await hoisted.storageGet(key) : hoisted.store[key];
+            return value === undefined ? { found: false, value: null } : { found: true, value };
+        },
         // A read-modify-write: `mutate` is handed what is stored (undefined when nothing is)
         update: async (key, mutate) => {
             const stored = key in hoisted.store ? structuredClone(hoisted.store[key]) : undefined;
@@ -977,6 +981,39 @@ describe('panel', () => {
             expect(overbidPanel.hidden.size).toBe(200);
             expect(overbidPanel.hidden.has('/items/i0:0:sell')).toBe(false);
             expect(overbidPanel.hidden.has('/items/i204:0:sell')).toBe(true);
+        });
+    });
+
+    describe('hidden and silenced rows that cannot be read', () => {
+        async function startUnreadable() {
+            overbidPanel.disable();
+            hoisted.listings = [listing({ id: 11, price: 100 })];
+            hoisted.observations[`${CHEESE}:0:sell`] = fresh(90);
+            hoisted.storageGet = () => {
+                throw new Error('read failed');
+            };
+            await overbidPanel.initialize();
+        }
+
+        it('pops up for nothing, says so when opened, and answers that the silences are not loaded', async () => {
+            await startUnreadable();
+            expect(root()?.style.display ?? 'none').toBe('none');
+            expect(overbidPanel.silencesLoaded()).toBe(false);
+
+            overbidPanel.openNow();
+            expect(root().querySelector('[data-overbid-unread]')).not.toBeNull();
+            expect(root().querySelectorAll('tbody tr')).toHaveLength(1);
+        });
+
+        it('is read again, and then alerts on what is not silenced', async () => {
+            await startUnreadable();
+            hoisted.storageGet = null;
+
+            await vi.advanceTimersByTimeAsync(5000);
+
+            expect(overbidPanel.silencesLoaded()).toBe(true);
+            expect(root().style.display).not.toBe('none');
+            expect(root().querySelector('[data-overbid-unread]')).toBeNull();
         });
     });
 
