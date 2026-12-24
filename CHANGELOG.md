@@ -99,6 +99,7 @@ On the best valuation, enhancement and net worth costs now update when you level
 - The crafting plan's gold per hour box keeps what you are typing.
 - Transmuting for books shows the time and gold for the whole order.
 - House costs, ability links and timing, and the dictionary's View Action button work in every game language.
+- The sidebar combat level hover updates when you gain a whole level, and a shrine message during startup no longer clears your saved shrine building levels.
 
 ### Better wave countdown and fill times
 
@@ -166,7 +167,7 @@ Syncing with a device that still held the record from before a Reset could erase
 
 ### Sim Accuracy no longer counts fights from before a game patch
 
-Recorded fights and past checks now note the game rules they were made under, and others are listed apart, not deleted. Recordings from before this update are not counted, so record again for a fresh reading.
+Recorded fights and past checks now note the game rules they were made under, and others are listed apart, not deleted. Recordings from before this update are not counted, so record again for a fresh reading. Another character's combat recording is no longer counted either.
 
 ### DPS figures start clean and keep all the damage
 
@@ -187,7 +188,7 @@ Damage from trial members whose names have not arrived yet now shows as one "Unn
 
 ### Damage taken and DPS follow the right fight
 
-Damage taken no longer files a new fight under the last fight's monsters when the game skips the usual start message, and the DPS tile keeps the first room of a new labyrinth run.
+Damage taken no longer files a new fight under the last fight's monsters when the game skips the usual start message, and the DPS tile keeps the first room of a new labyrinth run. A monster dying just after a page reload is no longer counted under another monster's name.
 
 ### Price panel pins survive a second tab
 
