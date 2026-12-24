@@ -34,10 +34,11 @@ function buildMenu(slug, { name = 'Some Item', withNative = true } = {}) {
 function buildTabs(containerClass, count, selected = 0) {
     const container = document.createElement('div');
     container.className = containerClass;
-    container.innerHTML = Array.from(
+    // The game's bar is a MUI tab list inside the container
+    container.innerHTML = `<div role="tablist">${Array.from(
         { length: count },
         (_, i) => `<button role="tab" aria-selected="${i === selected}">tab ${i}</button>`
-    ).join('');
+    ).join('')}</div>`;
     document.body.appendChild(container);
     return [...container.querySelectorAll('button')];
 }
@@ -73,9 +74,9 @@ describe('getShopDestination', () => {
         ['/items/constellation_token', 'shop', 1],
         ['/items/labyrinth_token', 'labyrinth', 3],
         ['/items/task_token', 'tasks', 1],
-        ['/items/guild_token', 'guild', 4],
-        ['/items/blue_guild_credit', 'guild', 4],
-        ['/items/white_guild_credit', 'guild', 4],
+        ['/items/guild_token', 'guild', -2],
+        ['/items/blue_guild_credit', 'guild', -2],
+        ['/items/white_guild_credit', 'guild', -2],
     ])('%s opens %s tab index %i', (hrid, navTarget, tabIndex) => {
         const destination = getShopDestination(hrid);
         expect(destination.navTarget).toBe(navTarget);
@@ -142,6 +143,28 @@ describe('pressing the button', () => {
         const click = vi.spyOn(tabs[4], 'click');
         vi.advanceTimersByTime(100);
         expect(click).toHaveBeenCalledTimes(1);
+    });
+
+    // The bar is overview, members, [applications], trials, [in progress], buildings, shop, icon
+    test.each([
+        ['a member', 6],
+        ['an officer, or a member during a trial', 7],
+        ['an officer during a trial', 8],
+    ])('the guild Shop tab is found for %s (%i tabs)', (_who, count) => {
+        const tabs = buildTabs('GuildPanel_tabsComponentContainer__z', count);
+        // A tab list inside the selected tab's content is not the page's bar
+        tabs[0]
+            .closest('[role="tablist"]')
+            .parentElement.insertAdjacentHTML(
+                'beforeend',
+                '<div role="tablist"><button role="tab">a</button><button role="tab">b</button></div>'
+            );
+        const clicks = tabs.map((tab) => vi.spyOn(tab, 'click'));
+        const menu = buildMenu('guild_token');
+        observer(menu);
+        menu.querySelector('.mwi-token-shop-button').click();
+        vi.advanceTimersByTime(100);
+        expect(clicks.map((c) => c.mock.calls.length)).toEqual(tabs.map((_, i) => (i === count - 2 ? 1 : 0)));
     });
 
     test('an already-selected tab is not clicked again', () => {

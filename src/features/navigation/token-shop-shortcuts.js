@@ -16,10 +16,11 @@ const TAB_POLL_ATTEMPTS = 40;
 /**
  * Where each shop lives: the game's top-level nav target, plus the tab inside that page.
  *
- * NEEDS A LIVE CHECK. `tabIndex` is a position within the page's own tab bar (labels are localized,
- * so they cannot be matched), ported from upstream and not yet confirmed against this client:
- * dungeon 1, labyrinth 3, task 1, guild 4. A wrong index lands on a neighboring tab; a missing tab
- * leaves the player on the shop page's default tab. Every index lives here and nowhere else.
+ * `tabIndex` is a position in the page's own tab bar (labels are localized, so they cannot be matched);
+ * a negative one counts from the end. Read off the test client bundle, not confirmed in game:
+ * dungeon 1, labyrinth 3, task 1. The guild bar varies: an Applications tab (for members who can review
+ * them) and an In Progress tab (during a trial) come before Shop, which is always second to last (only
+ * Icon follows). Every index lives here and nowhere else.
  */
 const DESTINATIONS = {
     dungeon: {
@@ -44,7 +45,9 @@ const DESTINATIONS = {
         label: 'View Guild Shop',
         navTarget: 'guild',
         tabContainerClass: 'GuildPanel_tabsComponentContainer',
-        tabIndex: 4,
+        tabIndex: -2,
+        // Fewer than this is not the full member bar
+        minTabs: 6,
     },
 };
 
@@ -134,7 +137,7 @@ class TokenShopShortcuts {
      * Navigate to the shop's page, then select its tab once the page's tab bar has mounted.
      * If the tab never appears (or the nav method is gone) the player is left on the shop page's
      * default tab, or where they were.
-     * @param {{navTarget: string, tabContainerClass: string, tabIndex: number}} destination
+     * @param {{navTarget: string, tabContainerClass: string, tabIndex: number, minTabs?: number}} destination
      */
     goToShop(destination) {
         const game = getGameObject();
@@ -149,8 +152,10 @@ class TokenShopShortcuts {
         let attempts = 0;
         const interval = setInterval(() => {
             attempts++;
-            const tabs = document.querySelectorAll(`[class*="${destination.tabContainerClass}"] button[role="tab"]`);
-            const tab = tabs[destination.tabIndex];
+            // The page's own bar is the first tab list in the container; a selected tab may hold more
+            const bar = document.querySelector(`[class*="${destination.tabContainerClass}"] [role="tablist"]`);
+            const tabs = [...(bar?.querySelectorAll('button[role="tab"]') ?? [])];
+            const tab = tabs.length >= (destination.minTabs ?? 0) ? tabs.at(destination.tabIndex) : undefined;
             if (tab) {
                 clearInterval(interval);
                 if (this.tabPoll === interval) this.tabPoll = null;
