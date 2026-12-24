@@ -117,9 +117,10 @@ export function resetCharmSort() {
  * @param {string} itemHrid - The charm
  * @param {number} enhancementLevel - How enhanced
  * @param {number} price - Its ask, or 0 when nobody is selling it
+ * @param {boolean} [estimated] - Whether the ask came from the game's item value rather than a listing
  * @returns {Object|null} Null when it is not a charm this knows
  */
-function charmRow(itemHrid, enhancementLevel, price) {
+function charmRow(itemHrid, enhancementLevel, price, estimated = false) {
     const tier = charmTier(itemHrid);
     const base = CHARM_TIER_EXPERIENCE[tier];
     if (!(base > 0)) return null;
@@ -132,6 +133,7 @@ function charmRow(itemHrid, enhancementLevel, price) {
         enhancementLevel,
         experience,
         price,
+        estimated,
         experiencePerMillion: experiencePerMillion(experience, price),
         name: charmDisplayName(itemHrid),
     };
@@ -168,10 +170,11 @@ export function familyRows() {
     for (const itemHrid of family) {
         let sold = false;
         for (let level = 0; level <= maxEnhancementLevel(); level++) {
-            const ask = getItemPrices(itemHrid, level)?.ask;
+            const prices = getItemPrices(itemHrid, level);
+            const ask = prices?.ask;
             if (!(ask > 0)) continue;
 
-            const built = charmRow(itemHrid, level, ask);
+            const built = charmRow(itemHrid, level, ask, prices.askEstimated === true);
             if (built) {
                 rows.push(built);
                 sold = true;
@@ -230,6 +233,18 @@ function section(body, { id, title, defaultOpen = true }) {
 
     card.append(header, content);
     return content;
+}
+
+/** Said wherever a `~` ask is shown */
+const ESTIMATE_TITLE = "~ marks an ask estimated from the game's item value, not read off a live listing";
+
+/**
+ * A row's ask as shown: `~` when nobody is selling and the figure is the game's item value.
+ * @param {Object} charm - From `charmRow`, priced
+ * @returns {string}
+ */
+function askText(charm) {
+    return `${charm.estimated ? '~' : ''}${formatKMB(charm.price)}`;
 }
 
 /**
@@ -337,7 +352,10 @@ function charmLine(charm, worn) {
     const gain = worn ? upgradeValue(charm, worn).gain : 0;
     line.title =
         `${charm.name} +${charm.enhancementLevel}: +${charm.experience.toFixed(2)}% experience` +
-        (charm.price > 0 ? ` for ${formatWithSeparator(Math.round(charm.price))}.` : ', nobody selling.') +
+        (charm.price > 0
+            ? ` for ${charm.estimated ? '~' : ''}${formatWithSeparator(Math.round(charm.price))}.`
+            : ', nobody selling.') +
+        (charm.estimated ? `\n${ESTIMATE_TITLE}.` : '') +
         (isWorn
             ? '\nThis is the one you are wearing.'
             : worn
@@ -349,7 +367,7 @@ function charmLine(charm, worn) {
         name,
         cell(String(charm.enhancementLevel)),
         cell(`${charm.experience.toFixed(2)}%`, ROW_COLORS.good),
-        cell(charm.price > 0 ? formatKMB(charm.price) : 'no data', charm.price > 0 ? ROW_COLORS.gold : ROW_COLORS.dim),
+        cell(charm.price > 0 ? askText(charm) : 'no data', charm.price > 0 ? ROW_COLORS.gold : ROW_COLORS.dim),
         cell(
             charm.experiencePerMillion === null ? '—' : perMillionText(charm.experiencePerMillion),
             charm.experiencePerMillion === null ? ROW_COLORS.dim : ROW_COLORS.accent
@@ -500,11 +518,12 @@ registerRow({
             { icon: best.itemHrid, size: 18 },
             { text: best.name, color: ROW_COLORS.dim, ellipsis: true },
             { text: `+${best.experience.toFixed(1)}%`, color: ROW_COLORS.good },
-            { text: formatKMB(best.price), color: ROW_COLORS.gold },
+            { text: askText(best), color: ROW_COLORS.gold },
         ]);
         container.title =
             `${best.name} +${best.enhancementLevel} is the best experience per coin in your charm family: ` +
-            `+${best.experience.toFixed(2)}% for ${formatWithSeparator(Math.round(best.price))}.` +
+            `+${best.experience.toFixed(2)}% for ${best.estimated ? '~' : ''}${formatWithSeparator(Math.round(best.price))}.` +
+            (best.estimated ? `\n${ESTIMATE_TITLE}.` : '') +
             (worn
                 ? upgrade.gain > 0
                     ? `\nOver your ${worn.name} +${worn.enhancementLevel} that is +${upgrade.gain.toFixed(2)}% gained.`

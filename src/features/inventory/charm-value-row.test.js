@@ -287,3 +287,35 @@ describe('the Next Charm tile summarises its own inputs', () => {
         expect(version()).toBe(version());
     });
 });
+
+describe('an ask estimated from the item value', () => {
+    // The shape getItemPrices returns when nobody is selling and the value map filled the side
+    const estimate = { ask: 240_000_000, bid: 240_000_000, askEstimated: true, bidEstimated: true };
+    const estimateLine = () =>
+        [...charmPanel.panel.querySelectorAll('div[title]')].find((line) => line.title.startsWith('Melee (Master) +3'));
+
+    test('is marked in the table and its hover, and a listed one is not', () => {
+        game.prices['/items/master_melee_charm:3'] = estimate;
+        charmPanel.show();
+        // The Downgrades fold starts closed but is drawn, so every row is in the tree
+        expect(estimateLine().textContent).toContain('~240');
+        expect(estimateLine().title).toContain('estimated');
+        const listed = [...charmPanel.panel.querySelectorAll('div[title]')].find((line) =>
+            line.title.startsWith('Melee (Grandmaster) +5')
+        );
+        expect(listed.textContent).not.toContain('~');
+        expect(listed.title).not.toContain('estimated');
+    });
+
+    test('is marked on the Next Charm tile', () => {
+        game.equipment.set('/item_locations/charm', {
+            itemHrid: '/items/expert_melee_charm',
+            enhancementLevel: 0,
+        });
+        game.prices = { '/items/master_melee_charm:3': estimate };
+        const container = document.createElement('div');
+        game.rows.charmValue.render(container);
+        expect(container.textContent).toContain('~240');
+        expect(container.title).toContain('estimated');
+    });
+});
