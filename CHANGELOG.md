@@ -83,6 +83,23 @@ On the best valuation, enhancement and net worth costs now update when you level
 - Party Finder says when a member is simulated with no gear because their profile shows none.
 - The notice about an upcoming reload reads as a proper sentence.
 
+### Combat figures leave a browser freeze out
+
+- Sim Accuracy's margin, the boss countdown and the DPS panel's Rotation tab (uptime, mana per minute, starved share) no longer jump after the tab was frozen.
+- Solo dungeon calibration charges keys on the recorded run too, not only on the forecast.
+
+### Build score counts pouches, belts and more charms
+
+- Pouches, belts, and Stamina and Intelligence charms were left out of the build score, so scores with them go up.
+- Gear a player hides reads "hidden" instead of 0.0.
+
+### Smaller fixes for skills, books and plans
+
+- XP per hour works when your device's clock is wrong, and the ability book rate no longer counts the time before your first gain.
+- The crafting plan's gold per hour box keeps what you are typing.
+- Transmuting for books shows the time and gold for the whole order.
+- House costs, ability links and timing, and the dictionary's View Action button work in every game language.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights
