@@ -495,11 +495,22 @@ async function liftLegacyOpenFlags() {
     }
     if (!found) return;
 
-    // An earlier character may have lifted a set already and not been allowed to
-    // adopt it; that copy is the newer one and wins
-    const waiting = await storage.get(OPEN_KEY, 'settings', null);
-    await storage.set(OPEN_KEY, { ...flags, ...(waiting || {}) }, 'settings', true);
-    await storage.setJSON(STORAGE_KEY, all, 'settings');
+    // Both as changes to what is stored, for the reason `changeRecord` gives. An earlier character may have lifted a
+    // set already and not been allowed to adopt it; that copy is the newer one and wins
+    const lifted = await storage.update(OPEN_KEY, (waiting) => ({ ...flags, ...(waiting || {}) }), 'settings');
+    // Not written: the flags stay where they were, for the next load to lift
+    if (!lifted) return;
+    await changeStored(
+        STORAGE_KEY,
+        (map) => {
+            for (const [panelKey, geometry] of Object.entries(map)) {
+                if (!geometry || typeof geometry !== 'object' || !('open' in geometry)) continue;
+                const { open: _open, ...rest } = geometry;
+                map[panelKey] = rest;
+            }
+        },
+        all
+    );
 }
 
 /**

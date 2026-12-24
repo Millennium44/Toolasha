@@ -496,6 +496,22 @@ describe('open flags left in the old shared record', () => {
         partyLoot: { left: 10, top: 10, width: 200, height: 200, open: false },
     });
 
+    test('lifting them keeps a panel another tab moved, and a flag it set, since this one read the record', async () => {
+        store.settings.panelGeometry = legacyRecord();
+        await allGeometry();
+        // The other tab closed before this one could hear of its last writes
+        store.settings.panelGeometry = { ...legacyRecord(), theirs: { left: 7, top: 9 } };
+        store.settings.panelOpenState = { theirs: true };
+
+        await wasOpen('dps');
+
+        expect(store.settings.panelGeometry.theirs).toEqual({ left: 7, top: 9 });
+        expect(Object.values(store.settings.panelGeometry).some((geometry) => 'open' in geometry)).toBe(false);
+        expect(store.settings.panelOpenState ?? store.settings.panelOpenState_market123).toMatchObject({
+            theirs: true,
+        });
+    });
+
     test('the main character adopts them', async () => {
         store.settings.panelGeometry = legacyRecord();
 
