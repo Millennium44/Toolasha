@@ -158,8 +158,22 @@ function inputsOf(action) {
     return inputs;
 }
 
+/**
+ * `gather_level_<N>_resource` ("Gather an Eternal Milk, Ancient Log, or Ethereal Fiber") names no one item:
+ * any gathering action at that level counts.
+ */
+function resolveLevelGather(level, data) {
+    const candidates = Object.entries(data.actionDetailMap || {})
+        .filter(([, action]) => GATHERING_TYPES.has(action?.type) && action.levelRequirement?.level === level)
+        .map(([actionHrid, action]) => candidateOf(actionHrid, action));
+    if (candidates.length === 0) return null;
+    return { kind: 'production', anyOf: true, candidates: candidates.sort(byAction) };
+}
+
 function resolveProduction(parsed, data) {
     const gather = parsed.verb === 'gather';
+    const levelled = gather ? /^level_(\d+)_resource$/.exec(parsed.slug) : null;
+    if (levelled) return resolveLevelGather(Number(levelled[1]), data);
     const skills = gather ? GATHERING_SKILLS : [VERB_SKILLS[parsed.verb]];
     const typeHrids = new Set(skills.map((skill) => `/action_types/${skill}`));
     const actions = data.actionDetailMap || {};
@@ -453,7 +467,7 @@ function resolveEquip(parsed, data) {
         );
     } else {
         const one = findOne(items, parsed.slug, (item) => Boolean(item?.equipmentDetail));
-        candidates = one ? [one] : [];
+        candidates = one ? [one] : equipGroup(items, parsed.slug);
     }
     if (candidates.length === 0) return null;
     return {
@@ -463,6 +477,19 @@ function resolveEquip(parsed, data) {
             candidates.map((hrid) => [hrid, items[hrid].equipmentDetail?.levelRequirements || []])
         ),
     };
+}
+
+/**
+ * "Equip any belt" names a slot; "Equip any Explorer's equipment" (`explorers_equipment`) a set of pieces
+ * sharing a slug prefix.
+ */
+function equipGroup(items, slug) {
+    const set = /^(.+)_equipment$/.exec(slug);
+    return Object.keys(items).filter((hrid) => {
+        const equipment = items[hrid]?.equipmentDetail;
+        if (!equipment) return false;
+        return set ? slugOf(hrid).startsWith(`${set[1]}_`) : equipment.type === `/equipment_types/${slug}`;
+    });
 }
 
 const positiveTarget = (detail, fallback) => {
@@ -1188,8 +1215,9 @@ function candidateReadiness(res, ctx, out) {
         }
         const ready = actionReadiness({ ...cand, kind: 'production' }, ctx, emptyReadiness());
         // Any-of production on a market character: the player crafts it and sells it back
+        // Gathering candidates carry no `outputs`: there is nothing crafted to sell back
         const market =
-            !rare && !ctx.ironCow && typeof ctx.sellPrice === 'function'
+            !rare && cand.outputs && !ctx.ironCow && typeof ctx.sellPrice === 'function'
                 ? resaleOf(cand, ctx, ready.levelMet === true)
                 : null;
         return { cand, ready, market };
