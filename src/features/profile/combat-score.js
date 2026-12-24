@@ -85,6 +85,17 @@ function displayedProfileName() {
 }
 
 /**
+ * The equipment row's figure: a hidden section is unknown, not worth nothing.
+ * @param {Object} scoreData - Score data
+ * @param {number} value - Combat or skiller equipment score
+ * @returns {string}
+ */
+function equipmentFigure(scoreData, value) {
+    if (scoreData.equipmentHidden && !scoreData.hasEquipmentData) return 'hidden';
+    return numberFormatter(value.toFixed(1));
+}
+
+/**
  * Whether the open profile modal shows this player.
  * @param {string|null} profileName - From {@link profileDisplayName}
  * @returns {boolean|null} null when it cannot be told (no name on either side)
@@ -618,7 +629,7 @@ class CombatScore {
                 </div>
 
                 <div style="cursor: pointer; margin-bottom: 4px;" id="mwi-equipment-toggle">
-                    + Equipment: ${numberFormatter(scoreData.equipment.toFixed(1))}
+                    + Equipment: ${equipmentFigure(scoreData, scoreData.equipment)}
                 </div>
                 <div id="mwi-equipment-breakdown" style="display: none;">
                     ${equipmentBreakdownHTML}
@@ -631,7 +642,7 @@ class CombatScore {
             </div>
             <div id="mwi-skiller-score-details" style="display: none; margin-left: 10px; color: ${config.COLOR_TEXT_PRIMARY};">
                 <div style="cursor: pointer; margin-bottom: 4px;" id="mwi-skiller-equipment-toggle">
-                    + Equipment: ${numberFormatter(scoreData.skillerEquipment.toFixed(1))}
+                    + Equipment: ${equipmentFigure(scoreData, scoreData.skillerEquipment)}
                 </div>
                 <div id="mwi-skiller-equipment-breakdown" style="display: none;">
                     ${skillerEquipmentBreakdownHTML}
@@ -946,7 +957,7 @@ class CombatScore {
                 const isCollapsed = equipmentBreakdown.style.display === 'none';
                 equipmentBreakdown.style.display = isCollapsed ? 'block' : 'none';
                 equipmentToggle.textContent =
-                    (isCollapsed ? '- ' : '+ ') + `Equipment: ${numberFormatter(scoreData.equipment.toFixed(1))}`;
+                    (isCollapsed ? '- ' : '+ ') + `Equipment: ${equipmentFigure(scoreData, scoreData.equipment)}`;
             });
         }
 
@@ -972,7 +983,7 @@ class CombatScore {
                 skillerEquipmentBreakdown.style.display = isCollapsed ? 'block' : 'none';
                 skillerEquipmentToggle.textContent =
                     (isCollapsed ? '- ' : '+ ') +
-                    `Equipment: ${numberFormatter(scoreData.skillerEquipment.toFixed(1))}`;
+                    `Equipment: ${equipmentFigure(scoreData, scoreData.skillerEquipment)}`;
             });
         }
 

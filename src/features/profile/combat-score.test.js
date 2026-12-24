@@ -476,6 +476,24 @@ describe('the breakdown link', () => {
         expect(toggle.textContent).toContain('(Equipment hidden)');
     });
 
+    test('a hidden equipment row says so rather than reading 0.0, folded and unfolded', () => {
+        const { profileData, scoreData } = profile(8);
+        Object.assign(scoreData, {
+            equipmentHidden: true,
+            hasEquipmentData: false,
+            equipment: 0,
+            skillerEquipment: 0,
+        });
+        combatScore.showScorePanel(profileData, scoreData, document.createElement('div'));
+
+        for (const id of ['#mwi-equipment-toggle', '#mwi-skiller-equipment-toggle']) {
+            const row = document.querySelector(id);
+            expect(row.textContent.trim()).toBe('+ Equipment: hidden');
+            row.click();
+            expect(row.textContent.trim()).toBe('- Equipment: hidden');
+        }
+    });
+
     test('your own profile offers a way through to the breakdown', () => {
         const { profileData, scoreData } = profile(7);
         combatScore.showScorePanel(profileData, scoreData, document.createElement('div'));
