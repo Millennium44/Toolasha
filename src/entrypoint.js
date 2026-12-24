@@ -1074,6 +1074,9 @@ function registerFeatures() {
             // Its module only does anything while this is on; the gate lets a live switch-on start it
             setting: 'market_showHistoryViewer',
             liveStop: true,
+            // Waits only on its own table settings and filters. Its market tab takes its place from the fixed
+            // tab order (`insertTabInOrder`), whichever tab is added first, and the subscription it adds is its own.
+            concurrent: true,
         },
         {
             key: 'listingRefreshNavigator',
@@ -1139,6 +1142,9 @@ function registerFeatures() {
             // Its module only does anything while this is on; the gate lets a live switch-on start it
             setting: 'market_bulkSellAssistant',
             liveStop: true,
+            // Waits only on where its panel was left. Its market tab takes its place from the fixed tab order,
+            // and its order book and sell window handlers do nothing until a run is started from that panel.
+            concurrent: true,
         },
         {
             key: 'philoCalculator',
@@ -1150,13 +1156,25 @@ function registerFeatures() {
             setting: 'market_showPhiloCalculator',
             liveStop: true,
         },
-        { key: 'tradeHistory', name: 'Trade History', category: 'Market', module: Market.tradeHistory, async: false },
+        {
+            key: 'tradeHistory',
+            name: 'Trade History',
+            category: 'Market',
+            module: Market.tradeHistory,
+            async: false,
+            // Waits only on its own prices. The one later feature that needs them, Trade History Display, waits
+            // for this same start when an order book is already open.
+            concurrent: true,
+        },
         {
             key: 'tradeLedgerStore',
             name: 'Trade Ledger',
             category: 'Market',
             module: Market.tradeLedgerStore,
             async: false,
+            // Waits only on its own ledger, whose saves fold into what is stored. Nothing later in the list reads
+            // it while starting: the views and tables over it read it when they are opened.
+            concurrent: true,
         },
         {
             key: 'tradeLedgerView',
@@ -1182,6 +1200,9 @@ function registerFeatures() {
             // it as started even when the setting is off
             setting: 'market_overbidPanel',
             liveStop: true,
+            // Its panel, command and listeners are all in place before the wait, which is for its own hidden and
+            // silenced rows. Nothing else reads those two records.
+            concurrent: true,
         },
         {
             key: 'tradeHistoryDisplay',
@@ -1665,6 +1686,9 @@ function registerFeatures() {
             module: Actions.goalPlanner,
             async: true,
             liveStop: true,
+            // Waits only on its own goals and last plans; Ctrl+K lists its command by name, so when it is
+            // registered does not show.
+            concurrent: true,
         },
     ];
 
@@ -2780,6 +2804,9 @@ function registerFeatures() {
             // settings say. Unregistered from 2026-08-30 until now, which left
             // that line blank for everyone.
             customCheck: () => true,
+            // Every listener is on before the wait, which is today's reading going into its own record; the
+            // tooltip reads that record on hover.
+            concurrent: true,
         },
         {
             key: 'abilityCheckpoints',
@@ -2981,6 +3008,10 @@ function registerFeatures() {
             category: 'Guild',
             module: Guild.guildTrialLedgerView,
             async: true,
+            // Its row, command and guild listener are on before the wait, which reads what the ledger table shows for
+            // its own panel alone. Reading the trial record may heal it, a write that folds in whatever was stored
+            // since; the only other writer is Guild Trials, which this already ran beside.
+            concurrent: true,
         },
         {
             key: 'guildTrialSim',
@@ -3127,6 +3158,8 @@ function registerFeatures() {
             // Clearing the setting must take the combat handlers down: left installed they keep
             // crediting kills while check() returns early, and re-enabling announces an old crossing.
             liveStop: true,
+            // Every listener is on before the wait, which is for its own two records; nothing else reads them.
+            concurrent: true,
         },
         {
             key: 'marketUndercutAlerts',

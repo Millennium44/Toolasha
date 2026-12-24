@@ -1389,6 +1389,29 @@ describe('the registry entries the entrypoint hands over', () => {
         expect(registered.filter((entry) => entry.concurrent).length).toBeGreaterThan(1);
     });
 
+    test('a feature whose place or guard depends on starting in turn is not marked concurrent', () => {
+        // Each registers something after its wait that a feature beside it also registers, so its place would
+        // follow whose read finished first; the reasons:
+        const inTurn = {
+            estimatedListingAge: 'order book columns shared with the queue estimate; writes the listing log',
+            networth: 'inventory summary, on the same inventory watcher as the sort controls',
+            inventorySort: 'sort controls, same watcher',
+            scrollPlanner: 'a button in the item menu other features add buttons to',
+            inventoryTabs: 'a tab in the character panel strip',
+            loadoutSnapshot: 'later features read its loadouts while starting',
+            taskRerollProtection: 'the guard on a reroll click has to be on before the reroll walk',
+            taskAutoReroll: 'same task cards',
+            alchemy_actionProtection: 'the guard on an alchemy click',
+            enhancementFeature: 'the arrival briefing reads the running session',
+            leaderboardXPTracker: 'the board display reads it inside the same message',
+        };
+        for (const [key, why] of Object.entries(inTurn)) {
+            const entry = registered.find((feature) => feature.key === key);
+            expect(entry, `${key} is no longer registered`).toBeTruthy();
+            expect(Boolean(entry.concurrent), `${key}: ${why}`).toBe(false);
+        }
+    });
+
     test('Guild Trials starts near the front, after the XP tracker whose guild data it reads', () => {
         // It used to start behind ~22 serial async features, five seconds after the game's own
         // trial view was up. The tracker stays ahead of it: both listen to the same guild socket

@@ -1246,6 +1246,27 @@ describe('whether the panel was open', () => {
     });
 });
 
+describe('starting beside the other features', () => {
+    test('turned off while its goals are read, it leaves no command and no panel', async () => {
+        const { registeredCommands } = await import('../../utils/command-registry.js');
+        const gate = Promise.withResolvers();
+        const reading = Promise.withResolvers();
+        store.onGet = async (key) => {
+            if (key !== 'goalPlannerSnapshot_char1') return;
+            reading.resolve();
+            await gate.promise;
+        };
+        const starting = goalPlannerPanel.initialize();
+        await reading.promise;
+        goalPlannerPanel.disable();
+        gate.resolve();
+        await starting;
+
+        expect(registeredCommands().some((command) => command.name === 'Goal Planner')).toBe(false);
+        expect(goalPlannerPanel.panel).toBeNull();
+    });
+});
+
 describe('when the saved plans were priced', () => {
     test('adding a goal re-saves the plans without restamping old prices as fresh', async () => {
         // The save time moves on every replan, but a replan after adding a goal reuses the
