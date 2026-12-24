@@ -144,6 +144,14 @@ The Temple joins the dungeon badges and filters on combat tasks. Like the others
 
 Comparing your lab fights with the sim no longer counts Retaliation as extra swings, which made bulwark builds look far off when they matched.
 
+### Sim Accuracy ignores breaks in combat
+
+Stopping combat and coming back to the same zone while recording no longer counts the break as fight time, which made your real DPS and XP rates read low.
+
+### Ability cast times count your coffee correctly
+
+Ability tooltips now include Attack Coffee's cast speed, and no longer count a combat coffee you have run out of.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights
