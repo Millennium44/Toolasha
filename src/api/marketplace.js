@@ -30,6 +30,11 @@ export const LIVE_PRICES_MIRROR_KEY = 'Toolasha_marketAPI_livePrices';
 /** Appended to every cache key while the data comes from the live server, so the two never mix */
 const LIVE_KEY_SUFFIX = '_live';
 
+/** Fewer sales than this in the market file are not evidence of what an item trades at */
+const MIN_TRADES_FOR_AVERAGE = 5;
+/** A market file older than this no longer says what an item trades at now */
+const TRADED_AVERAGE_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+
 /** Thrown inside _fetchInner to route a deferred (skipped) fetch to the cache fallback */
 class DeferredFetch extends Error {}
 
@@ -722,14 +727,16 @@ class MarketAPI {
     }
 
     /**
-     * The average price really paid for an item in the market file's last period.
+     * The average price really paid for an item in the market file's last period, when it says enough to be
+     * evidence: at least {@link MIN_TRADES_FOR_AVERAGE} sold, in a recent file of this page's own server.
      * @param {string} itemHrid - Item
      * @param {number} [enhancementLevel] - Enhancement level
-     * @returns {number|null} Null when nothing traded, or the file does not say
+     * @returns {number|null} Null when the file does not say
      */
     getTradedAverage(itemHrid, enhancementLevel = 0) {
+        if (this.liveSourced || Date.now() - this.lastFetchTimestamp > TRADED_AVERAGE_MAX_AGE_MS) return null;
         const entry = this.marketData?.[itemHrid]?.[enhancementLevel];
-        return entry && entry.v > 0 && entry.p > 0 ? entry.p : null;
+        return entry && entry.v >= MIN_TRADES_FOR_AVERAGE && entry.p > 0 ? entry.p : null;
     }
 
     /**

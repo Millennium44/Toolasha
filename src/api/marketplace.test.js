@@ -557,9 +557,11 @@ describe('MarketAPI getPrice bands', () => {
         };
         const { default: marketAPI } = await import('./marketplace.js');
         // One live row as the file sends it (p = average paid, v = how many)
+        marketAPI.lastFetchTimestamp = Date.now();
         marketAPI.marketData = {
             '/items/ancient_lumber': { 0: { a: 216000, b: 215200, p: 216206, v: 10365 }, 3: { a: 5, b: 4 } },
             '/items/untraded': { 0: { a: 216000, b: 215200, p: 216206, v: 0 } },
+            '/items/one_odd_sale': { 0: { a: 216000, b: 215200, p: 9000000, v: 1 } },
         };
         marketAPI.getPrice('/items/ancient_lumber', 0);
 
@@ -567,6 +569,13 @@ describe('MarketAPI getPrice bands', () => {
         expect(paidFor('/items/ancient_lumber', 3)).toBeNull();
         expect(paidFor('/items/untraded', 0)).toBeNull();
         expect(paidFor('/items/unknown', 0)).toBeNull();
+        expect(paidFor('/items/one_odd_sale', 0)).toBeNull();
+
+        marketAPI.liveSourced = true; // the live server's trades say nothing about this server's range
+        expect(paidFor('/items/ancient_lumber', 0)).toBeNull();
+        marketAPI.liveSourced = false;
+        marketAPI.lastFetchTimestamp = Date.now() - 7 * 3_600_000;
+        expect(paidFor('/items/ancient_lumber', 0)).toBeNull();
     });
 
     test('patched (write-through) prices are banded the same way', async () => {

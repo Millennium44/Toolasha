@@ -732,15 +732,39 @@ describe('a computed band that real trades contradict', () => {
     });
 
     test('an item selling far above its value keeps its real prices', () => {
-        load(900_000);
-        expect(clampToBand(880_000, LUMBER)).toBe(880_000);
+        load(650_000);
+        expect(clampToBand(640_000, LUMBER)).toBe(640_000);
     });
 
     test('an absurd listing is still clamped on such an item', () => {
         load(217_742);
         const clamped = clampToBand(50_000_000, LUMBER);
+        expect(clamped).toBeGreaterThan(420_000);
+        expect(clamped).toBeLessThan(435_000);
+    });
+
+    test('only the side the trades went past is widened', () => {
+        load(650_000);
+        expect(clampToBand(216_000, LUMBER)).toBeGreaterThan(345_000);
+    });
+
+    test('a wild average opens the range no further than the width measured', () => {
+        load(19_000_000);
+        const clamped = clampToBand(19_000_000, LUMBER);
         expect(clamped).toBeGreaterThan(680_000);
         expect(clamped).toBeLessThan(710_000);
+    });
+
+    test('a missing side is estimated from what is really paid, not from the value', () => {
+        load(217_742);
+        expect(reconcileBook(null, 216_000, LUMBER)).toEqual({
+            ask: 217_742,
+            bid: 216_000,
+            askSource: 'value',
+            bidSource: 'book',
+        });
+        load(390_000);
+        expect(reconcileBook(null, 380_000, LUMBER).ask).toBeCloseTo(386613.835, 2);
     });
 
     test.each([[undefined], [null], [0], [390_000]])('trades of %s leave the usual band', (paid) => {

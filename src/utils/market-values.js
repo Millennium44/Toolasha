@@ -359,29 +359,41 @@ let tradedAverageOf = null;
  * cannot be imported here.
  *
  * Nothing trades outside the game's band, so an average price paid outside the computed one proves the real
- * band is wider, and the computed one is widened to {@link WIDE_BAND_FACTOR}, or further when the trades reach further. A lone listing at an odd price proves nothing and
- * is still clamped.
+ * band reaches further on that side. A lone listing at an odd price proves nothing and is still clamped.
  * @param {((itemHrid: string, enhancementLevel: number) => number|null)|null} source - The average price paid in
- *   the file's last period, or null when nothing traded
+ *   a recent file, or null when too little traded to say
  */
 export function setTradedAverageSource(source) {
     tradedAverageOf = typeof source === 'function' ? source : null;
 }
 
 /**
- * A computed band, widened when the average price really paid falls outside it.
+ * The average price paid, when it falls outside a computed band.
+ * @param {{min:number, max:number}|null} band - The computed band
+ * @param {string} itemHrid - Item HRID
+ * @param {number} enhancementLevel - Enhancement level
+ * @returns {number|null} Null when the trades agree with the band, or say nothing
+ */
+function contradictingAverage(band, itemHrid, enhancementLevel) {
+    const paid = band && tradedAverageOf ? tradedAverageOf(itemHrid, enhancementLevel) : null;
+    return paid > 0 && (paid < band.min || paid > band.max) ? paid : null;
+}
+
+/**
+ * A computed band, with the side real trades went past moved out to the measured width. The other side stays,
+ * since those trades say nothing about it, and the width is capped so a few odd trades cannot open the range.
  * @param {{min:number, max:number}|null} band - The computed band
  * @param {string} itemHrid - Item HRID
  * @param {number} enhancementLevel - Enhancement level
  * @returns {{min:number, max:number}|null}
  */
 function widenedToTrades(band, itemHrid, enhancementLevel) {
-    const paid = band && tradedAverageOf ? tradedAverageOf(itemHrid, enhancementLevel) : null;
-    if (!(paid > 0) || (paid >= band.min && paid <= band.max)) return band;
+    const paid = contradictingAverage(band, itemHrid, enhancementLevel);
+    if (paid === null) return band;
     const value = marketValueFor(itemHrid, enhancementLevel);
-    if (!(value > 0)) return band;
-    const factor = Math.max(WIDE_BAND_FACTOR, paid / value, value / paid);
-    return bandFromValue(value, enhancementLevel, vendorPriceOf(itemHrid), factor);
+    const wide = bandFromValue(value, enhancementLevel, vendorPriceOf(itemHrid), WIDE_BAND_FACTOR);
+    if (!wide) return band;
+    return paid < band.min ? { min: wide.min, max: band.max } : { min: band.min, max: wide.max };
 }
 
 /**
@@ -395,8 +407,19 @@ function widenedToTrades(band, itemHrid, enhancementLevel) {
  */
 function bandFor(itemHrid, enhancementLevel, options = {}) {
     if (options?.foreign) return null;
-    const wire = wireBandFor(itemHrid, enhancementLevel);
-    if (wire) return wire;
+    return (
+        wireBandFor(itemHrid, enhancementLevel) ??
+        widenedToTrades(computedBand(itemHrid, enhancementLevel), itemHrid, enhancementLevel)
+    );
+}
+
+/**
+ * The usual band around an item's value, memoised per value map.
+ * @param {string} itemHrid - Item HRID
+ * @param {number} enhancementLevel - Enhancement level
+ * @returns {{min:number, max:number}|null}
+ */
+function computedBand(itemHrid, enhancementLevel) {
     let perLevel = bandCache.get(itemHrid);
     if (perLevel === undefined) {
         perLevel = [];
@@ -407,7 +430,7 @@ function bandFor(itemHrid, enhancementLevel, options = {}) {
         band = bandFromValue(marketValueFor(itemHrid, enhancementLevel), enhancementLevel, vendorPriceOf(itemHrid));
         perLevel[enhancementLevel] = band;
     }
-    return widenedToTrades(band, itemHrid, enhancementLevel);
+    return band;
 }
 
 /**
@@ -474,6 +497,9 @@ export function reconcileBook(ask, bid, itemHrid, enhancementLevel = 0, options 
     const sourceOf = (x) => (typeof x === 'number' && x > 0 ? 'book' : null);
     const value = marketValueFor(itemHrid, enhancementLevel, options);
     const band = bandFor(itemHrid, enhancementLevel, options);
+    // What an empty side is estimated at: the value, unless real trades sit outside the usual range around it
+    const usual = options?.foreign ? null : computedBand(itemHrid, enhancementLevel);
+    const estimate = contradictingAverage(usual, itemHrid, enhancementLevel) ?? value;
     if (!band) return { ask, bid, askSource: sourceOf(ask), bidSource: sourceOf(bid) };
     const clamp = (x) => (typeof x === 'number' && x > 0 ? Math.min(Math.max(x, band.min), band.max) : null);
     const askIsBook = typeof ask === 'number' && ask > 0;
@@ -482,8 +508,8 @@ export function reconcileBook(ask, bid, itemHrid, enhancementLevel = 0, options 
     // the book has, but there is nothing to fill a missing side with
     const sourceFor = (isBook) => (isBook ? 'book' : value === null ? null : 'value');
     return {
-        ask: askIsBook ? clamp(ask) : value,
-        bid: bidIsBook ? clamp(bid) : value,
+        ask: askIsBook ? clamp(ask) : estimate,
+        bid: bidIsBook ? clamp(bid) : estimate,
         askSource: sourceFor(askIsBook),
         bidSource: sourceFor(bidIsBook),
     };
