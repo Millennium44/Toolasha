@@ -22,6 +22,10 @@ Eternal Holy Cow and Ancient Arcane Tree showed the previous tier's collection c
 
 Refreshing twice in a row during a fight started the damage graph over. It now carries on, and it no longer saves every 10 seconds while nothing changes.
 
+### Achievement finisher helps with the new patch goals
+
+The goals for equipping any belt or Explorer's piece, and for gathering one of the new top-tier resources, now show the cheapest way to do them with a Go button.
+
 ### Bigger buttons on phones
 
 On a touch screen the small header buttons on the Overlay, Queue Monitor, Dungeon Tracker, Consumables, What's New, custom inventory tabs and the Combat Sim's pickers are now big enough to press. The Enhancement Tracker's title is no longer cut off on a phone.
@@ -32,6 +36,8 @@ On a touch screen the small header buttons on the Overlay, Queue Monitor, Dungeo
 - Both Restore buttons appear right after First-time setup applies a preset, without reopening Settings.
 - Text behind the Dungeon Tracker no longer shows through it.
 - Charms and Next Charm mark an estimated price with ~ when nobody is selling that charm.
+- Tick Period no longer counts a health drop that never happened after its tab was in the background, and its tile does far less work.
+- "Remaining XP Text" leaves the "Changed only" list in Settings once it is back to white.
 
 <!-- shipped in 3.104.0 -->
 
