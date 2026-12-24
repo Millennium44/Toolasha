@@ -706,21 +706,10 @@ describe('equipment experience reaches a labyrinth room', () => {
         for (const key of Object.keys(gear.snapshots)) delete gear.snapshots[key];
     });
 
-    test('on the test server the skill charm is its own Action Experience buff, Wisdom keeps only the universal', () => {
+    test('the skill charm is its own Action Experience buff, Wisdom keeps only the universal', () => {
         const buffs = labyrinthClearRate.getLoadoutEquipmentBuffs(3, 'milking');
         expect(buffs.find((b) => b.typeHrid === '/buff_types/wisdom').flatBoost).toBeCloseTo(0.1, 10);
         expect(buffs.find((b) => b.typeHrid === '/buff_types/action_experience').ratioBoost).toBeCloseTo(0.05, 10);
-    });
-
-    test('on live the skill charm stays in the one additive wisdom buff', () => {
-        server.test = false;
-        try {
-            const buffs = labyrinthClearRate.getLoadoutEquipmentBuffs(3, 'milking');
-            expect(buffs.find((b) => b.typeHrid === '/buff_types/wisdom').flatBoost).toBeCloseTo(0.15, 10);
-            expect(buffs.some((b) => b.typeHrid === '/buff_types/action_experience')).toBe(false);
-        } finally {
-            server.test = true;
-        }
     });
 
     test('applyBuff routes both to the metrics, so xpPerRoom sees them', () => {
@@ -1133,44 +1122,37 @@ describe('official labyrinth skilling formulas', () => {
     const clear = (over, baseLevel, roomLevel) =>
         labyrinthClearRate.computeSkillingClearWithParams(metrics(over), baseLevel, roomLevel);
 
-    describe('SkillingSuccessRate = MAX(5%, 0.80 × (1 + LevelBonus + Buffs))', () => {
-        // The 0.8 base is the live server's; the test server's 0.7 is pinned in its own describe below
-        beforeEach(() => {
-            server.test = false;
-        });
-        afterEach(() => {
-            server.test = true;
-        });
-        test('at the room level it is the flat 80%', () => {
-            expect(clear({}, 100, 100).successChance).toBeCloseTo(0.8, 10);
+    describe('SkillingSuccessRate = MAX(5%, 0.70 × (1 + LevelBonus + Buffs))', () => {
+        test('at the room level it is the flat 70%', () => {
+            expect(clear({}, 100, 100).successChance).toBeCloseTo(0.7, 10);
         });
 
         test('every level above the room is worth +0.5%, not +1%', () => {
-            // 20 over: 0.80 × (1 + 20 × 0.005) = 0.88
-            expect(clear({}, 120, 100).successChance).toBeCloseTo(0.88, 10);
+            // 20 over: 0.70 × (1 + 20 × 0.005) = 0.77
+            expect(clear({}, 120, 100).successChance).toBeCloseTo(0.77, 10);
         });
 
         test('every level below the room costs −1%, twice what a level above pays', () => {
-            // 20 under: 0.80 × (1 − 20 × 0.01) = 0.64
-            expect(clear({}, 80, 100).successChance).toBeCloseTo(0.64, 10);
+            // 20 under: 0.70 × (1 − 20 × 0.01) = 0.56
+            expect(clear({}, 80, 100).successChance).toBeCloseTo(0.56, 10);
         });
 
         test('buffs add inside the bracket alongside the level bonus', () => {
-            // 0.80 × (1 + 20 × 0.005 + 0.25) = 1.08 → capped at 100%
-            expect(clear({ successBonus: 0.25 }, 120, 100).successChance).toBeCloseTo(1, 10);
-            // 0.80 × (1 − 20 × 0.01 + 0.25) = 0.84
-            expect(clear({ successBonus: 0.25 }, 80, 100).successChance).toBeCloseTo(0.84, 10);
+            // 0.70 × (1 + 20 × 0.005 + 0.4) = 1.05 → capped at 100%
+            expect(clear({ successBonus: 0.4 }, 120, 100).successChance).toBeCloseTo(1, 10);
+            // 0.70 × (1 − 20 × 0.01 + 0.25) = 0.735
+            expect(clear({ successBonus: 0.25 }, 80, 100).successChance).toBeCloseTo(0.735, 10);
         });
 
         test('the 5% floor holds however far under the room you are', () => {
-            // 0.80 × (1 − 200 × 0.01) = −0.80, which is not what the game does
+            // 0.70 × (1 − 200 × 0.01) = −0.70, which is not what the game does
             expect(clear({}, 1, 201).successChance).toBeCloseTo(0.05, 10);
             expect(clear({}, 50, 500).successChance).toBeCloseTo(0.05, 10);
         });
 
         test('a level bonus that lands just above the floor is not raised to it', () => {
-            // 0.80 × (1 − 93 × 0.01) = 0.056, above the 5% floor and left alone
-            expect(clear({}, 7, 100).successChance).toBeCloseTo(0.056, 10);
+            // 0.70 × (1 − 92 × 0.01) = 0.056, above the 5% floor and left alone
+            expect(clear({}, 8, 100).successChance).toBeCloseTo(0.056, 10);
         });
     });
 
@@ -4475,19 +4457,13 @@ describe('re-planning a route after shrouds have been spent', () => {
  * efficiency so work power clears 206 and the room needs 10 units: 15.3%.
  */
 describe('a skilling tile badge and the Path quote one clear chance', () => {
-    // The 0.8 base is the live server's; the test server's 0.7 is pinned in its own describe below
-    beforeEach(() => {
-        server.test = false;
-    });
-    afterEach(() => {
-        server.test = true;
-    });
     const WOODCUTTING = '/skills/woodcutting';
     const metricsAt = (efficiencyBonus) => ({
         skillLevelBonus: 0,
         efficiencyBonus,
         actionSpeedBonus: 1.358,
-        successBonus: 0,
+        // Holds the success chance at 20% this far under the room: 0.7 × (0.25 + 1/28)
+        successBonus: 1 / 28,
         doubleProgressBonus: 0.2,
         gatheringBonus: 0,
         experienceBonus: 0,
@@ -4659,19 +4635,13 @@ describe('a skilling tile badge and the Path quote one clear chance', () => {
  * the badge kept the figure of the pass that drew it.
  */
 describe('a buff change re-runs the auto pass for the tiles it affects', () => {
-    // The 0.8 base is the live server's; the test server's 0.7 is pinned in its own describe below
-    beforeEach(() => {
-        server.test = false;
-    });
-    afterEach(() => {
-        server.test = true;
-    });
     const WOODCUTTING = '/skills/woodcutting';
     const metricsAt = (efficiencyBonus) => ({
         skillLevelBonus: 0,
         efficiencyBonus,
         actionSpeedBonus: 1.358,
-        successBonus: 0,
+        // Holds the success chance at 20% this far under the room: 0.7 × (0.25 + 1/28)
+        successBonus: 1 / 28,
         doubleProgressBonus: 0.2,
         gatheringBonus: 0,
         experienceBonus: 0,
@@ -6087,13 +6057,6 @@ describe('recommend badge at the search ceiling', () => {
 });
 
 describe('formulas across the widened ±1000 threshold range', () => {
-    // The 0.8 base is the live server's; the test server's 0.7 is pinned in its own describe below
-    beforeEach(() => {
-        server.test = false;
-    });
-    afterEach(() => {
-        server.test = true;
-    });
     const zeroMetrics = () => ({
         skillLevelBonus: 0,
         efficiencyBonus: 0,
@@ -6184,9 +6147,9 @@ describe('formulas across the widened ±1000 threshold range', () => {
         dataManagerMock.getSkills.mockImplementation(() => [{ skillHrid: '/skills/enhancing', level: 100 }]);
         const base = labyrinthClearRate.computeEnhancingClear(100);
         const crafted = (over) => ({ ...base, ...over });
-        // 0.8 x (1 + 0.1 + 0.2) = 1.04, held to 100%
+        // 0.7 x (1 + 0.1 + 0.35) = 1.015, held to 100%
         vi.spyOn(labyrinthClearRate, 'computeEnhancingClear').mockReturnValue(
-            crafted({ levelBonus: 0.1, successBonus: 0.2, successChance: 1 })
+            crafted({ levelBonus: 0.1, successBonus: 0.35, successChance: 1 })
         );
         const tip = labyrinthClearRate._recommendationTooltip(
             '/skills/enhancing',
@@ -6195,18 +6158,14 @@ describe('formulas across the widened ±1000 threshold range', () => {
             'note',
             'time'
         );
-        expect(tip).toContain('Success = 0.8 × (1 + 10.0% + 20.0% gear) = 100.0% (limited to 5%–100%)');
+        expect(tip).toContain('Success = 0.7 × (1 + 10.0% + 35.0% gear) = 100.0% (limited to 5%–100%)');
     });
 
     test.each([
-        ['above the character', 21, 0.7, true],
-        ['far below, held to 100%', -80, 0.8, false],
-    ])('the skilling tooltip prints the terms its success chance was built with: %s', (_, threshold, base, onTest) => {
-        server.test = onTest;
-        onTestFinished(() => {
-            server.test = true;
-            metrics.mockRestore();
-        });
+        ['above the character', 21],
+        ['far below, held to 100%', -80],
+    ])('the skilling tooltip prints the terms its success chance was built with: %s', (_, threshold) => {
+        onTestFinished(() => metrics.mockRestore());
         dataManagerMock.getSkills.mockImplementation(() => [{ skillHrid: '/skills/milking', level: 100 }]);
         const metrics = vi.spyOn(labyrinthClearRate, 'getSkillingMetrics').mockImplementation(() => ({
             ...zeroMetrics(),
@@ -6216,13 +6175,13 @@ describe('formulas across the widened ±1000 threshold range', () => {
         const room = Math.floor(labyrinthClearRate.getEffectiveLevel('/skills/milking') + threshold - 1);
         const gap = 103 - room;
         const level = gap * (gap >= 0 ? 0.005 : 0.01);
-        const raw = base * (1 + level + 0.05);
+        const raw = 0.7 * (1 + level + 0.05);
 
         const tip = labyrinthClearRate._recommendationTooltip('/skills/milking', { threshold }, 0, 'note', 'time');
 
         expect(tip).toContain('Effective level 103 = base 100 + 3 buffs');
         expect(tip).toContain(
-            `Success = ${base} × (1 ${level >= 0 ? '+' : '−'} ${Math.abs(level * 100).toFixed(1)}% + 5.0% gear) = ` +
+            `Success = 0.7 × (1 ${level >= 0 ? '+' : '−'} ${Math.abs(level * 100).toFixed(1)}% + 5.0% gear) = ` +
                 `${(Math.min(1, raw) * 100).toFixed(1)}%${raw > 1 ? ' (limited to 5%–100%)' : ''}\n`
         );
     });
@@ -6231,7 +6190,7 @@ describe('formulas across the widened ±1000 threshold range', () => {
         const r = labyrinthClearRate.computeEnhancingClear(50);
         expect(Number.isFinite(r.levelBonus)).toBe(true);
         expect(r.successChance).toBeCloseTo(
-            Math.min(1, Math.max(0.05, 0.8 * (1 + r.levelBonus + (Number(r.successBonus) || 0)))),
+            Math.min(1, Math.max(0.05, 0.7 * (1 + r.levelBonus + (Number(r.successBonus) || 0)))),
             10
         );
     });
@@ -11582,7 +11541,7 @@ describe('the labyrinth_updated path does its DOM work once per message', () => 
     });
 });
 
-describe('Challenge Success and the 0.7 base on the test server (patch of 2026-12-04)', () => {
+describe('Challenge Success and the 0.7 base (patch of 2026-12-04)', () => {
     const metrics = (over = {}) => ({
         skillLevelBonus: 0,
         efficiencyBonus: 0,
@@ -11596,26 +11555,20 @@ describe('Challenge Success and the 0.7 base on the test server (patch of 2026-1
     const clear = (over) => labyrinthClearRate.computeSkillingClearWithParams(metrics(over), 100, 100);
 
     afterEach(() => {
-        server.test = true;
         dataManagerMock.getInitClientData.mockReturnValue(null);
         for (const key of Object.keys(gear.snapshots)) delete gear.snapshots[key];
     });
 
-    test('the room-level success is 70% on the test server and 80% on live', () => {
-        server.test = true;
+    test('the room-level success is 70%', () => {
         expect(clear({}).successChance).toBeCloseTo(0.7, 10);
         expect(clear({}).successBase).toBe(0.7);
-        server.test = false;
-        expect(clear({}).successChance).toBeCloseTo(0.8, 10);
-        expect(clear({}).successBase).toBe(0.8);
     });
 
     test('a success bonus (gear Challenge Success included) multiplies the 0.7 base', () => {
-        server.test = true;
         expect(clear({ successBonus: 0.07 }).successChance).toBeCloseTo(0.7 * 1.07, 10);
     });
 
-    test("a loadout's gear Challenge Success reaches the success buff, enhancement-scaled, on test only", () => {
+    test("a loadout's gear Challenge Success reaches the success buff, enhancement-scaled", () => {
         gear.snapshots[3] = {
             equipment: [
                 { itemHrid: '/items/artificer_cape', itemLocationHrid: '/item_locations/back', enhancementLevel: 2 },
@@ -11639,15 +11592,10 @@ describe('Challenge Success and the 0.7 base on the test server (patch of 2026-1
                 .getLoadoutEquipmentBuffs(3, skill)
                 .find((b) => b.typeHrid === `/buff_types/${skill}_success`)?.ratioBoost;
 
-        server.test = true;
         // 0.02 + 0.001 x 4 on the cape, 0.05 on the top
         expect(success('cheesesmithing')).toBeCloseTo(0.074, 10);
         expect(success('crafting')).toBeCloseTo(0.07, 10);
         expect(success('milking')).toBeCloseTo(0.05, 10);
-
-        server.test = false;
-        expect(success('cheesesmithing')).toBeUndefined();
-        expect(success('milking')).toBeUndefined();
     });
 
     // Explorer's Watch as the game sends it. Measured 2026-12-19: a +10 one made an enhancing room 0.0258 and a
@@ -11667,7 +11615,7 @@ describe('Challenge Success and the 0.7 base on the test server (patch of 2026-1
         enhancementLevelTotalBonusMultiplierTable: { 10: 14.5 },
     };
 
-    test("a loadout's Challenge Double Progress reaches every skill's room, on test only", () => {
+    test("a loadout's Challenge Double Progress reaches every skill's room", () => {
         gear.snapshots[3] = {
             equipment: [
                 {
@@ -11683,34 +11631,28 @@ describe('Challenge Success and the 0.7 base on the test server (patch of 2026-1
                 .getLoadoutEquipmentBuffs(3, skill)
                 .filter((b) => b.typeHrid === '/buff_types/labyrinth_double_progress')
                 .map((b) => b.flatBoost);
-        server.test = true;
         for (const skill of ['crafting', 'foraging', 'enhancing']) {
             expect(double(skill)).toHaveLength(1);
             expect(double(skill)[0]).toBeCloseTo(0.0258, 10);
         }
-        server.test = false;
-        expect(double('crafting')).toEqual([]);
     });
 
-    test('worn Challenge Double Progress adds to the room chance once, on test only', () => {
+    test('worn Challenge Double Progress adds to the room chance once', () => {
         dataManagerMock.characterData = { characterSetting: {} };
         worn.map.set('/item_locations/off_hand', { itemHrid: '/items/explorers_watch', enhancementLevel: 10 });
         dataManagerMock.getInitClientData.mockReturnValue(EXPLORERS);
         const double = (skill) =>
             labyrinthClearRate.getSkillingMetrics(skill, `/action_types/${skill}`).doubleProgressBonus;
         try {
-            server.test = true;
             expect(double('enhancing')).toBeCloseTo(0.0258, 10);
             expect(double('foraging')).toBeCloseTo(0.0258, 10);
-            server.test = false;
-            expect(double('enhancing')).toBe(0);
         } finally {
             dataManagerMock.characterData = null;
             worn.map.clear();
         }
     });
 
-    test('worn gear with no loadout adds Challenge Success to the room metrics on test only', () => {
+    test('worn gear with no loadout adds Challenge Success to the room metrics', () => {
         dataManagerMock.characterData = { characterSetting: {} };
         worn.map.set('/item_locations/back', { itemHrid: '/items/artificer_cape', enhancementLevel: 0 });
         dataManagerMock.getInitClientData.mockReturnValue({
@@ -11722,7 +11664,6 @@ describe('Challenge Success and the 0.7 base on the test server (patch of 2026-1
             enhancementLevelTotalBonusMultiplierTable: {},
         });
         try {
-            server.test = true;
             expect(
                 labyrinthClearRate.getSkillingMetrics('cheesesmithing', '/action_types/cheesesmithing').successBonus
             ).toBeCloseTo(0.02, 10);
@@ -11730,10 +11671,6 @@ describe('Challenge Success and the 0.7 base on the test server (patch of 2026-1
                 0,
                 10
             );
-            server.test = false;
-            expect(
-                labyrinthClearRate.getSkillingMetrics('cheesesmithing', '/action_types/cheesesmithing').successBonus
-            ).toBeCloseTo(0, 10);
         } finally {
             dataManagerMock.characterData = null;
             worn.map.clear();

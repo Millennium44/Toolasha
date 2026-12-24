@@ -28,13 +28,14 @@ describe('trial inputs from the game', () => {
         expect(baseWorkFromSkillingReading(GUILD_SKILLING_UPDATED)).toBeCloseTo(40000);
     });
     test('anchors the game curve on a single reading and flags a capped one as a lower bound', () => {
-        const below = memberFromSkillingReading({ ...GUILD_SKILLING_UPDATED, tier: 1, successRate: 0.828 });
+        const below = memberFromSkillingReading({ ...GUILD_SKILLING_UPDATED, tier: 1, successRate: 0.7245 });
         expect(below.effectiveLevel).toBeCloseTo(107);
         expect(below.successBonus).toBe(0);
         expect(below.successLowerBound).toBe(false);
         expect(below.source).toContain('anchored on this reading');
         const capped = memberFromSkillingReading({ ...GUILD_SKILLING_UPDATED, tier: 2, successRate: 1 });
-        expect(capped.effectiveLevel).toBe(160);
+        // Challenge Success gear can carry any skill to 100%, so a capped reading takes the steepest decline
+        expect(capped.effectiveLevel).toBe(110);
         expect(capped.successLowerBound).toBe(true);
         expect(capped.source).toContain('lower bound');
         const enhancing = memberFromSkillingReading({
@@ -43,7 +44,8 @@ describe('trial inputs from the game', () => {
             tier: 2,
             successRate: 1,
         });
-        expect(enhancing).toMatchObject({ effectiveLevel: 110, successBonus: 0.25, successLowerBound: true });
+        expect(enhancing).toMatchObject({ effectiveLevel: 110, successLowerBound: true });
+        expect(enhancing.successBonus).toBeCloseTo(1 / 0.7 - 1, 10);
         expect(enhancing.source).toContain('steepest decline');
     });
     test('does not infer a pool without the full participant count', () => {

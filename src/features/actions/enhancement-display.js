@@ -1693,7 +1693,7 @@ function formatEnhancementDisplay(
         const communityWisdom = params.communityWisdomBonus || 0;
         const achievementWisdom = params.achievementWisdomBonus || 0;
         const otherWisdom = params.otherWisdomBonus || 0;
-        // Test server: Wisdom and the skill's own experience multiply, so the header total is not their sum;
+        // Wisdom and the skill's own experience multiply, so the header total is not their sum;
         // the equipment line then counts Wisdom items only and the skill's experience gets a line of its own
         const multiplies = multipliesActionExperience('/action_types/enhancing');
         const skillExperience = multiplies ? params.skillExperienceBonus || 0 : 0;

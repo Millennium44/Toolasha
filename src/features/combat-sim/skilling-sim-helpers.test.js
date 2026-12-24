@@ -13,7 +13,7 @@
  * reads as a considered verdict rather than a question nobody asked.
  */
 
-import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, vi } from 'vitest';
 
 const game = vi.hoisted(() => ({ initData: null }));
 
@@ -252,7 +252,7 @@ describe('the equipment side, which the community buffs sit beside', () => {
         },
     };
 
-    describe('Challenge Success (test server, patch of 2026-12-04)', () => {
+    describe('Challenge Success (patch of 2026-12-04)', () => {
         const CAPE = {
             '/items/artificer_cape': {
                 equipmentDetail: {
@@ -264,12 +264,7 @@ describe('the equipment side, which the community buffs sit beside', () => {
         const kit = { '/equipment_types/back': { hrid: '/items/artificer_cape', enhancementLevel: 0 } };
         const success = (buffs) => buffs.find((b) => b.typeHrid === '/buff_types/crafting_success')?.ratioBoost;
 
-        afterEach(() => {
-            server.test = true;
-        });
-
-        test('gear and the kit talismans raise the skill success term on the test server', () => {
-            server.test = true;
+        test('gear and the kit talismans raise the skill success term', () => {
             expect(success(buildEquipmentBuffsForSkill(kit, '/action_types/crafting', CAPE))).toBeCloseTo(0.02, 10);
             expect(
                 success(
@@ -281,16 +276,7 @@ describe('the equipment side, which the community buffs sit beside', () => {
             ).toBeCloseTo(0.035, 10);
         });
 
-        test('nothing changes on live', () => {
-            server.test = false;
-            expect(
-                success(
-                    buildEquipmentBuffsForSkill(kit, '/action_types/crafting', CAPE, { craftingChallengeSuccess: 0.01 })
-                )
-            ).toBeUndefined();
-        });
-
-        test("the Explorer gear's double progress reaches any skill's room on the test server only", () => {
+        test("the Explorer gear's double progress reaches any skill's room", () => {
             const HAT = {
                 '/items/explorers_hat': {
                     equipmentDetail: {
@@ -304,11 +290,8 @@ describe('the equipment side, which the community buffs sit beside', () => {
                 buildEquipmentBuffsForSkill(hat, `/action_types/${skill}`, HAT).find(
                     (b) => b.typeHrid === '/buff_types/labyrinth_double_progress'
                 )?.flatBoost;
-            server.test = true;
             expect(double('cooking')).toBeCloseTo(0.02, 10);
             expect(double('milking')).toBeCloseTo(0.02, 10);
-            server.test = false;
-            expect(double('cooking')).toBeUndefined();
         });
     });
 
@@ -459,7 +442,7 @@ describe('the kit talismans reach the room like the labyrinth loadout reader sum
         expect(byType(without)['/buff_types/action_speed'].flatBoost).toBeCloseTo(0.2, 10);
     });
 
-    test('on the test server the skill own line is its own Action Experience buff, Skilling Experience stays wisdom', () => {
+    test('the skill own line is its own Action Experience buff, Skilling Experience stays wisdom', () => {
         server.test = true;
         const buffs = byType(
             buildEquipmentBuffsForSkill(kit, '/action_types/woodcutting', ITEMS, {
@@ -470,23 +453,6 @@ describe('the kit talismans reach the room like the labyrinth loadout reader sum
         );
         expect(buffs['/buff_types/wisdom'].flatBoost).toBeCloseTo(0.0126, 10);
         expect(buffs['/buff_types/action_experience'].ratioBoost).toBeCloseTo(0.03, 10);
-    });
-
-    test('experience (Skilling Experience and the skill own line) is one additive wisdom buff on live', () => {
-        server.test = false;
-        const buffs = byType(
-            buildEquipmentBuffsForSkill(kit, '/action_types/woodcutting', ITEMS, {
-                skillingExperience: 0.0126,
-                woodcuttingExperience: 0.03,
-                milkingExperience: 0.5,
-            })
-        );
-        server.test = true;
-        expect(buffs['/buff_types/wisdom'].flatBoost).toBeCloseTo(0.0426, 10);
-        expect(buffs['/buff_types/action_experience']).toBeUndefined();
-        expect(byType(buildEquipmentBuffsForSkill(kit, '/action_types/woodcutting', ITEMS))['/buff_types/wisdom']).toBe(
-            undefined
-        );
     });
 
     describe('scaled at use from the belt the editor has on', () => {

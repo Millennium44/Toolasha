@@ -3,10 +3,9 @@
  * Parses wisdom and experience bonuses from all sources
  *
  * Experience Formula (Skilling):
- * Live:  Final XP = Base XP × (1 + Wisdom + Charm Experience), the two ADDITIVE
- * Test server (2026-12-04 patch): Final XP = Base XP × (1 + Wisdom) × (1 + Action Experience), where Action
+ * Final XP = Base XP × (1 + Wisdom) × (1 + Action Experience) (2026-12-04 patch), where Action
  * Experience is the per-skill gear experience (charms, capes, talisman lines) and any action_experience buff.
- * See action-experience.js, which owns the choice between the two.
+ * See action-experience.js, which owns the combination.
  */
 
 import dataManager from '../core/data-manager.js';
@@ -133,7 +132,7 @@ const ACTION_EXPERIENCE_BUFF_MAPS = [
 ];
 
 /**
- * Action Experience from buffs other than gear (test server only): the sum of the ratio boost of every
+ * Action Experience from buffs other than gear: the sum of the ratio boost of every
  * `/buff_types/action_experience` entry the character's buff maps carry for this action type. None is known to
  * exist yet, so this reads 0 until the game sends one.
  * @param {string} actionTypeHrid - Action type HRID
@@ -318,7 +317,7 @@ export function calculateExperienceMultiplier(skillHrid, actionTypeHrid, actionC
     if (buffActionExperience > 0) {
         charmData.breakdown.push({ name: 'Buffs', value: buffActionExperience, enhancementLevel: 0 });
     }
-    // The buff-sourced part (test server only) joins gear's skill experience as one Action Experience bonus
+    // The buff-sourced part joins gear's skill experience as one Action Experience bonus
     const charmExperience = charmData.total + buffActionExperience;
 
     // Epiphany (talisman Special line): a chance to double the XP of a skilling action, so (1 + chance) times the

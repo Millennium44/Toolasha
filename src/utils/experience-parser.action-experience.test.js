@@ -1,10 +1,10 @@
 /**
- * Wisdom and a skill's own experience on the two servers.
+ * Wisdom and a skill's own experience.
  *
- * Live adds them (1 + Wisdom + skill XP). The test server's 2026-12-04 patch made the per-skill gear experience
- * a separate Action Experience bonus that multiplies with Wisdom, `(1 + Wisdom) * (1 + skill XP)`.
+ * The 2026-12-04 patch made the per-skill gear experience a separate Action Experience bonus that multiplies with
+ * Wisdom, `(1 + Wisdom) * (1 + skill XP)`. Combat experience still adds.
  */
-import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach } from 'vitest';
 
 const state = vi.hoisted(() => ({
     gameData: { itemDetailMap: {} },
@@ -40,8 +40,6 @@ const { calculateExperienceMultiplier } = await import('./experience-parser.js')
 const { describeExperienceFactors, experienceBonusPercent, experienceMultiplier } =
     await import('./action-experience.js');
 
-const onTestServer = () => vi.stubGlobal('location', { hostname: 'test.milkywayidle.com' });
-
 beforeEach(() => {
     // 10% Wisdom from a necklace, 3% crafting experience from an Artificer Cape
     state.gameData = {
@@ -69,19 +67,8 @@ beforeEach(() => {
     state.personalMap = {};
 });
 
-afterEach(() => vi.unstubAllGlobals());
-
 describe('calculateExperienceMultiplier', () => {
-    test('live: Wisdom and crafting experience add (1.13)', () => {
-        const result = calculateExperienceMultiplier('/skills/crafting', '/action_types/crafting');
-        expect(result.totalMultiplier).toBeCloseTo(1.13, 9);
-        expect(result.bonusPercent).toBeCloseTo(13, 9);
-        expect(result.multiplies).toBe(false);
-        expect(describeExperienceFactors(result)).toBe('');
-    });
-
-    test('test server: they multiply (1.133)', () => {
-        onTestServer();
+    test('they multiply (1.133)', () => {
         const result = calculateExperienceMultiplier('/skills/crafting', '/action_types/crafting');
         expect(result.totalMultiplier).toBeCloseTo(1.133, 9);
         expect(result.bonusPercent).toBeCloseTo(13.3, 9);
@@ -91,8 +78,7 @@ describe('calculateExperienceMultiplier', () => {
         expect(result.charmExperience).toBeCloseTo(3, 9);
     });
 
-    test('combat experience stays additive on the test server', () => {
-        onTestServer();
+    test('combat experience stays additive', () => {
         state.gameData.itemDetailMap['/items/melee_charm'] = {
             name: 'Melee Charm',
             equipmentDetail: { type: '/equipment_types/charm', combatStats: { meleeExperience: 0.03 } },
@@ -103,17 +89,12 @@ describe('calculateExperienceMultiplier', () => {
         expect(result.multiplies).toBe(false);
     });
 
-    test('test server: an action_experience buff joins the gear part; live ignores it', () => {
+    test('an action_experience buff joins the gear part', () => {
         state.characterData = {
             guildActionTypeBuffsMap: {
                 '/action_types/crafting': [{ typeHrid: '/buff_types/action_experience', ratioBoost: 0.02 }],
             },
         };
-        expect(calculateExperienceMultiplier('/skills/crafting', '/action_types/crafting').totalMultiplier).toBeCloseTo(
-            1.13,
-            9
-        );
-        onTestServer();
         const result = calculateExperienceMultiplier('/skills/crafting', '/action_types/crafting');
         expect(result.totalMultiplier).toBeCloseTo(1.1 * 1.05, 9);
         expect(result.charmBreakdown.map((entry) => entry.name)).toContain('Buffs');
@@ -121,10 +102,9 @@ describe('calculateExperienceMultiplier', () => {
 });
 
 describe('experienceMultiplier / experienceBonusPercent', () => {
-    test('both servers, with zero parts', () => {
+    test('with zero parts', () => {
         expect(experienceMultiplier(0, 0, '/action_types/milking')).toBe(1);
         expect(experienceBonusPercent(0, 0, '/action_types/milking')).toBe(0);
-        onTestServer();
         expect(experienceMultiplier(0, 0, '/action_types/milking')).toBe(1);
         expect(experienceMultiplier(20, 0, '/action_types/milking')).toBeCloseTo(1.2, 12);
         expect(experienceBonusPercent(10, 3, '/action_types/milking')).toBeCloseTo(13.3, 9);

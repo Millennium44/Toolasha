@@ -20,6 +20,8 @@ const member = {
     actionSeconds: 1,
     doubleChance: 0,
 };
+// Footers recorded before the 2026-12-04 patch, under a 0.8 base: the model takes the base as a parameter
+const RECORDED_BASE = 0.8;
 const scenario = (overrides = {}) => ({
     kind: 'skilling',
     trialHrid: '/guild_skilling/crafting',
@@ -120,7 +122,12 @@ describe('guild work pool simulation', () => {
         );
     });
     test.each(RECORDED_SKILLING_CURVES)('matches $skill success and work pools recorded on $recordedOn', (curve) => {
-        const m = { ...member, effectiveLevel: curve.effectiveLevel, successBonus: curve.successBonus };
+        const m = {
+            ...member,
+            effectiveLevel: curve.effectiveLevel,
+            successBonus: curve.successBonus,
+            baseRate: RECORDED_BASE,
+        };
         for (const reading of curve.readings) {
             expect(skillingSuccessAtTier(m, reading.tier)).toBeCloseTo(reading.successRate, 10);
             expect(
@@ -129,7 +136,7 @@ describe('guild work pool simulation', () => {
         }
     });
     test.each(RECORDED_SKILLING_CURVES)('recovers the $skill curve only from the recorded success bend', (recorded) => {
-        const curve = fitSkillingSuccessCurve(recorded.readings);
+        const curve = fitSkillingSuccessCurve(recorded.readings, RECORDED_BASE);
         expect(curve.effectiveLevel).toBeCloseTo(recorded.effectiveLevel, 8);
         expect(curve.successBonus).toBeCloseTo(recorded.successBonus, 8);
     });
@@ -137,10 +144,10 @@ describe('guild work pool simulation', () => {
         'one uncapped $skill reading ($recordedOn) anchors the two-slope game curve, not a flat decline',
         (recorded) => {
             for (const reading of recorded.readings.filter((r) => r.successRate > 0.05 && r.successRate < 1)) {
-                const curve = anchorSkillingSuccessCurve(reading);
+                const curve = anchorSkillingSuccessCurve(reading, 0, RECORDED_BASE);
                 expect(curve.effectiveLevel).toBeCloseTo(recorded.effectiveLevel, 8);
                 expect(curve.successLowerBound).toBe(false);
-                const m = { ...member, ...curve };
+                const m = { ...member, ...curve, baseRate: RECORDED_BASE };
                 for (const other of recorded.readings)
                     expect(skillingSuccessAtTier(m, other.tier)).toBeCloseTo(other.successRate, 10);
             }
@@ -149,16 +156,21 @@ describe('guild work pool simulation', () => {
     test('a reading below the effective level declines 4 points a tier until the bend, then 8', () => {
         // Alchemy, effective level 107: tier 1 (level 100) reads 82.8%.
         const m = validateTrialScenario(
-            scenario({ members: [{ ...member, ...anchorSkillingSuccessCurve({ tier: 1, successRate: 0.828 }) }] })
+            scenario({
+                skillingBaseRate: RECORDED_BASE,
+                members: [
+                    { ...member, ...anchorSkillingSuccessCurve({ tier: 1, successRate: 0.828 }, 0, RECORDED_BASE) },
+                ],
+            })
         ).members[0];
         expect(m.effectiveLevel).toBeCloseTo(107);
         expect(skillingSuccessAtTier(m, 2)).toBeCloseTo(0.776, 10); // flat -8 would give 0.748
         expect(skillingSuccessAtTier(m, 3)).toBeCloseTo(0.696, 10);
     });
     test('a capped reading anchors the least consistent level and marks results as a lower bound', () => {
-        const curve = anchorSkillingSuccessCurve({ tier: 3, successRate: 1 });
+        const curve = anchorSkillingSuccessCurve({ tier: 3, successRate: 1 }, 0, RECORDED_BASE);
         expect(curve).toEqual({ effectiveLevel: 170, successBonus: 0, successLowerBound: true });
-        const m = { ...member, ...curve };
+        const m = { ...member, ...curve, baseRate: RECORDED_BASE };
         expect(skillingSuccessAtTier(m, 3)).toBe(1);
         expect(skillingSuccessAtTier(m, 4)).toBeCloseTo(0.96, 10); // -4 per tier up to level 170
         expect(skillingSuccessAtTier(m, 8)).toBeCloseTo(0.8, 10);
@@ -169,15 +181,22 @@ describe('guild work pool simulation', () => {
     });
     test('a capped Enhancing reading stays a lower bound under the success bonus Enhancing carries', () => {
         // Recorded Enhancing bonus 0.045; level 141 is the least that caps tier 1 with it.
-        const truth = { effectiveLevel: 141, successBonus: 0.045 };
+        const truth = { effectiveLevel: 141, successBonus: 0.045, baseRate: RECORDED_BASE };
         expect(skillingSuccessAtTier(truth, 1)).toBe(1);
-        const curve = anchorSkillingSuccessCurve({ trialHrid: '/guild_skilling/enhancing', tier: 1, successRate: 1 });
+        const curve = anchorSkillingSuccessCurve(
+            { trialHrid: '/guild_skilling/enhancing', tier: 1, successRate: 1 },
+            0,
+            RECORDED_BASE
+        );
         expect(curve.successLowerBound).toBe(true);
         for (let tier = 1; tier <= 21; tier++) {
-            expect(skillingSuccessAtTier(curve, tier)).toBeLessThanOrEqual(skillingSuccessAtTier(truth, tier) + 1e-12);
+            expect(skillingSuccessAtTier({ ...curve, baseRate: RECORDED_BASE }, tier)).toBeLessThanOrEqual(
+                skillingSuccessAtTier(truth, tier) + 1e-12
+            );
         }
         // A skill with no recorded bonus keeps the gentler no-bonus bound.
-        expect(anchorSkillingSuccessCurve({ trialHrid: '/guild_skilling/milking', tier: 1, successRate: 1 })).toEqual({
+        const milking = { trialHrid: '/guild_skilling/milking', tier: 1, successRate: 1 };
+        expect(anchorSkillingSuccessCurve(milking, 0, RECORDED_BASE)).toEqual({
             effectiveLevel: 150,
             successBonus: 0,
             successLowerBound: true,

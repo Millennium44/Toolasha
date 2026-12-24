@@ -848,8 +848,8 @@ describe('calculateSkillPerformance — candidate gear XP', () => {
             new Set([actionHrid])
         );
 
-        // 3600 / 6.75 seconds × 8 base XP × (1 + 5% charm + 12% tea) × 1.9 efficiency.
-        expect(result.xpPerHour).toBeCloseTo(9484.8, 6);
+        // 3600 / 6.75 seconds × 8 base XP × (1 + 12% tea) × (1 + 5% charm) × 1.9 efficiency.
+        expect(result.xpPerHour).toBeCloseTo(9533.44, 6);
         expect(state.experienceContexts.at(-1)[2]).toEqual({ equipment: candidateEquipment, drinks: [] });
     });
 });
@@ -2231,7 +2231,7 @@ describe('scoreEquipmentSetup — actions only a skill tea unlocks', () => {
     });
 });
 
-describe('scoreEquipmentSetup — Wisdom and skill experience on the test server', () => {
+describe('scoreEquipmentSetup — Wisdom and skill experience', () => {
     const wisdomItems = {
         '/items/wisdom_necklace': {
             equipmentDetail: { type: '/equipment_types/neck', noncombatStats: { skillingExperience: 0.1 } },
@@ -2272,22 +2272,13 @@ describe('scoreEquipmentSetup — Wisdom and skill experience on the test server
         calculateSkillPerformance('cheesesmithing', equipment, teas, 55, only).xpPerHour /
         calculateSkillPerformance('cheesesmithing', new Map(), [], 55, only).xpPerHour;
 
-    test('live: Wisdom (10% + tea 12%) and the cape (3%) add', () => {
-        expect(gainOverBareSetup(gear, ['/items/wisdom_tea'])).toBeCloseTo(1 + 0.1 + 0.12 + 0.03, 9);
-    });
-
-    test('test server: they multiply, so Wisdom tea is worth more than its additive share', () => {
-        vi.stubGlobal('location', { hostname: 'test.milkywayidle.com' });
-        try {
-            expect(gainOverBareSetup(gear, ['/items/wisdom_tea'])).toBeCloseTo((1 + 0.1 + 0.12) * 1.03, 9);
-            expect(gainOverBareSetup(gear, [])).toBeCloseTo(1.1 * 1.03, 9);
-            // The equipment-only ranking (no tea) uses the same rule
-            expect(
-                scoreEquipmentSetup('cheesesmithing', 'xp', gear, 55, only, []) /
-                    scoreEquipmentSetup('cheesesmithing', 'xp', new Map(), 55, only, [])
-            ).toBeCloseTo(1.1 * 1.03, 9);
-        } finally {
-            vi.unstubAllGlobals();
-        }
+    test('they multiply, so Wisdom tea is worth more than its additive share', () => {
+        expect(gainOverBareSetup(gear, ['/items/wisdom_tea'])).toBeCloseTo((1 + 0.1 + 0.12) * 1.03, 9);
+        expect(gainOverBareSetup(gear, [])).toBeCloseTo(1.1 * 1.03, 9);
+        // The equipment-only ranking (no tea) uses the same rule
+        expect(
+            scoreEquipmentSetup('cheesesmithing', 'xp', gear, 55, only, []) /
+                scoreEquipmentSetup('cheesesmithing', 'xp', new Map(), 55, only, [])
+        ).toBeCloseTo(1.1 * 1.03, 9);
     });
 });

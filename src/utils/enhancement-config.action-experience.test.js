@@ -1,11 +1,11 @@
 /**
- * The enhancing "Experience" figure on the two servers.
+ * The enhancing "Experience" figure.
  *
- * Every XP formula downstream reads `1 + experienceBonus / 100`, so on the test server (2026-12-04 patch: the
- * per-skill gear experience multiplies with Wisdom) the figure is the product's excess over 1, not the sum.
+ * Every XP formula downstream reads `1 + experienceBonus / 100`, and the per-skill gear experience multiplies
+ * with Wisdom (2026-12-04 patch), so the figure is the product's excess over 1, not the sum.
  */
 
-import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, vi } from 'vitest';
 
 const character = vi.hoisted(() => ({
     equipment: new Map(),
@@ -67,8 +67,6 @@ vi.mock('./action-context.js', () => {
 const { getAutoDetectedParams, getEnhancingParams, resetDetectedSettingsCache } =
     await import('./enhancement-config.js');
 
-const onTestServer = () => vi.stubGlobal('location', { hostname: 'test.milkywayidle.com' });
-
 beforeEach(() => {
     resetDetectedSettingsCache();
     character.settings = { enhanceSim_autoDetect: true };
@@ -79,18 +77,8 @@ beforeEach(() => {
     ]);
 });
 
-afterEach(() => vi.unstubAllGlobals());
-
 describe('detected enhancing experience', () => {
-    test('live: 10% Wisdom and 3% enhancing experience add to 13', () => {
-        const params = getAutoDetectedParams();
-        expect(params.experienceBonus).toBeCloseTo(13, 9);
-        expect(params.skillExperienceBonus).toBeCloseTo(3, 9);
-        expect(params.wisdomExperienceBonus).toBeCloseTo(10, 9);
-    });
-
-    test('test server: they multiply, 1.1 x 1.03 = 1.133', () => {
-        onTestServer();
+    test('they multiply, 1.1 x 1.03 = 1.133', () => {
         const params = getAutoDetectedParams();
         expect(params.experienceBonus).toBeCloseTo(13.3, 9);
         expect(params.skillExperienceBonus).toBeCloseTo(3, 9);
@@ -100,15 +88,14 @@ describe('detected enhancing experience', () => {
         expect(cape.skillExperience).toBeCloseTo(3, 9);
     });
 
-    test('test server: a character with no skill experience is unchanged', () => {
-        onTestServer();
+    test('a character with no skill experience is unchanged', () => {
         character.equipment = new Map([
             ['/item_locations/neck', { itemHrid: '/items/wisdom_necklace', enhancementLevel: 0 }],
         ]);
         expect(getAutoDetectedParams().experienceBonus).toBeCloseTo(10, 9);
     });
 
-    test('an action_experience buff and MooPass Wisdom: counted on the test server, ignored on live', () => {
+    test('an action_experience buff and MooPass Wisdom are counted', () => {
         character.characterData = {
             mooPassActionTypeBuffsMap: {
                 '/action_types/enhancing': [{ typeHrid: '/buff_types/wisdom', flatBoost: 0.05 }],
@@ -117,17 +104,12 @@ describe('detected enhancing experience', () => {
                 '/action_types/enhancing': [{ typeHrid: '/buff_types/action_experience', ratioBoost: 0.02 }],
             },
         };
-        // Live: 10 + 3 + 5 added
-        expect(getAutoDetectedParams().experienceBonus).toBeCloseTo(18, 9);
-        resetDetectedSettingsCache();
-        onTestServer();
-        // Test: Wisdom 15% x (cape 3% + buff 2%)
+        // Wisdom 15% x (cape 3% + buff 2%)
         expect(getAutoDetectedParams().experienceBonus).toBeCloseTo((1.15 * 1.05 - 1) * 100, 9);
     });
 
     test('the manual bench follows the same rule', () => {
         character.settings = { enhanceSim_autoDetect: false };
-        onTestServer();
         const params = getEnhancingParams();
         expect(params.experienceBonus).toBeCloseTo(
             ((1 + params.wisdomExperienceBonus / 100) * (1 + params.skillExperienceBonus / 100) - 1) * 100,

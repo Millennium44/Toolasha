@@ -101,7 +101,7 @@ function getWisdomBuff() {
         // Every source the game sums, the MooPass and a Scroll of Wisdom included
         const totalFlatBoost = sumEnhancingBuff(charData, '/buff_types/wisdom').flatBoost;
 
-        // Test server: Action Experience (the per-skill gear experience, a ratio boost) multiplies with Wisdom, so
+        // Action Experience (the per-skill gear experience, a ratio boost) multiplies with Wisdom, so
         // fold it into the one decimal every XP formula below takes as `1 + wisdom`
         if (multipliesActionExperience(ENHANCING_ACTION_TYPE)) {
             const actionExperience = sumEnhancingBuff(charData, '/buff_types/action_experience').ratioBoost;

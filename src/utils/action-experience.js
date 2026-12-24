@@ -1,16 +1,12 @@
 /**
  * How Wisdom and a skill's own experience bonus combine into one XP multiplier.
  *
- * Live: additive, `1 + Wisdom + skill XP`. Test server (patch of 2026-12-04): the per-skill experience on gear
- * (charms, capes, bottoms, celestial tools, talisman lines) became its own Action Experience bonus that
- * multiplies with Wisdom, `(1 + Wisdom) * (1 + skill XP)`, the game's `calcActionExperienceMultiplier`.
- * Combat experience keeps its own rule and stays additive here.
+ * Skilling: the per-skill experience on gear (charms, capes, bottoms, celestial tools, talisman lines) is its
+ * own Action Experience bonus that multiplies with Wisdom, `(1 + Wisdom) * (1 + skill XP)`, the game's
+ * `calcActionExperienceMultiplier` (patch of 2026-12-04). Combat experience keeps its own rule and is additive.
  *
- * Every reader that turns the two percentages into a number goes through this module, so the gate is read in
- * one place. When the patch reaches the live server, delete the gate and the additive branch together.
+ * Every reader that turns the two percentages into a number goes through this module.
  */
-
-import { patchRulesActive } from './patch-gate.js';
 
 const COMBAT_ACTION_TYPE = '/action_types/combat';
 
@@ -20,7 +16,7 @@ const COMBAT_ACTION_TYPE = '/action_types/combat';
  * @returns {boolean}
  */
 export function multipliesActionExperience(actionTypeHrid) {
-    return patchRulesActive() && actionTypeHrid !== COMBAT_ACTION_TYPE;
+    return actionTypeHrid !== COMBAT_ACTION_TYPE;
 }
 
 /**
@@ -37,7 +33,7 @@ export function experienceMultiplier(wisdomPct, skillPct, actionTypeHrid) {
 
 /**
  * The single "total bonus" percentage the two make, for readers that only take one number
- * (live: the sum; test: the product's excess over 1).
+ * (combat: the sum; skilling: the product's excess over 1).
  * @param {number} wisdomPct - Wisdom as a percentage
  * @param {number} skillPct - Skill-specific experience as a percentage
  * @param {string} [actionTypeHrid] - Action type HRID
@@ -49,8 +45,8 @@ export function experienceBonusPercent(wisdomPct, skillPct, actionTypeHrid) {
 }
 
 /**
- * The two factors behind a total, for a breakdown line on the test server ("Wisdom x1.100 x Skill XP x1.030");
- * empty on live, where the total is just the sum of the lines below it.
+ * The two factors behind a total, for a breakdown line ("Wisdom x1.100 x Skill XP x1.030");
+ * empty where the two add, since the total is just the sum of the lines below it.
  * @param {{multiplies?: boolean, totalWisdom: number, charmExperience: number}} xpData - From calculateExperienceMultiplier
  * @returns {string}
  */

@@ -36,7 +36,6 @@
  * back at +0.00% after a full simulation each.
  */
 
-import { patchRulesActive } from '../../utils/patch-gate.js';
 import {
     CHALLENGE_DOUBLE_PROGRESS_FIELD,
     GENERIC_CHALLENGE_SUCCESS_FIELD,
@@ -150,14 +149,12 @@ export function relevantStats(skill) {
     const fields = new Set(['skillingSpeed', 'skillingEfficiency']);
     if (SPEED_SKILLS.has(key)) fields.add(`${key}Speed`);
     if (EFFICIENCY_SKILLS.has(key)) fields.add(`${key}Efficiency`);
-    // 2026-12-04 test-server patch: Challenge Success raises a labyrinth room's success rate, so a piece carrying
-    // only that stat (an Artificer Cape) is skilling gear for the room. Live has no such stat.
-    if (patchRulesActive()) {
-        fields.add(GENERIC_CHALLENGE_SUCCESS_FIELD);
-        fields.add(challengeSuccessField(key));
-        // 2026-12-19: the Explorer gear's double-progress chance counts in every skill's room
-        fields.add(CHALLENGE_DOUBLE_PROGRESS_FIELD);
-    }
+    // Challenge Success raises a labyrinth room's success rate, so a piece carrying only that stat (an
+    // Artificer Cape) is skilling gear for the room
+    fields.add(GENERIC_CHALLENGE_SUCCESS_FIELD);
+    fields.add(challengeSuccessField(key));
+    // The Explorer gear's double-progress chance counts in every skill's room
+    fields.add(CHALLENGE_DOUBLE_PROGRESS_FIELD);
     return fields;
 }
 

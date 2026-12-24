@@ -471,20 +471,22 @@ describe('trial simulator controls and ownership', () => {
     });
     test('keeps the actual per-member reading precision and observed pool', () => {
         feature.kind = 'skilling';
-        harness.ws.guild_skilling_updated(GUILD_SKILLING_TICKS[0]);
+        // The recorded footer (8% at tier 10) was read under a 0.8 base; 7% is the same level under 0.7
+        const reading = { ...GUILD_SKILLING_TICKS[0], successRate: 0.07 };
+        harness.ws.guild_skilling_updated(reading);
         feature.addReading();
         expect(feature.settings.startTier).toBe(10);
         expect(feature.settings.baseWork).toBeCloseTo(40000);
         expect(feature.skillingMembers[0].actionSeconds).toBe(4.464);
         expect(feature.notice).toContain('17 participants');
         feature.panel.render();
-        // 8% at tier 10 (level 190) anchors the game curve at effective level 100, no bonus.
+        // 7% at tier 10 (level 190) anchors the game curve at effective level 100, no bonus.
         const level = Array.from(document.querySelectorAll('label')).find((label) =>
             label.textContent.includes('Effective skill level')
         );
         expect(level.querySelector('input').value).toBe('100');
         expect(feature.skillingMembers[0].successBonus).toBe(0);
-        expect(feature.skillingMembers[0].successRate).toBe(GUILD_SKILLING_TICKS[0].successRate);
+        expect(feature.skillingMembers[0].successRate).toBe(reading.successRate);
     });
     test('scales skilling work by the reading’s signups, editable beside the roster', () => {
         feature.kind = 'skilling';
@@ -523,7 +525,7 @@ describe('trial simulator controls and ownership', () => {
             {
                 name: 'Linear',
                 referenceTier: 1,
-                successRate: 0.828,
+                successRate: 0.7245,
                 successLossPerTier: 0.08,
                 workPower: 100,
                 actionSeconds: 5,
@@ -668,8 +670,8 @@ describe('trial simulator controls and ownership', () => {
     test('uses multiple recorded tiers to calibrate the success bend, and forgets it for the next run', () => {
         feature.kind = 'skilling';
         for (const [tier, successRate] of [
-            [1, 0.828],
-            [2, 0.776],
+            [1, 0.7245],
+            [2, 0.679],
         ]) {
             harness.ws.guild_skilling_updated({ ...GUILD_SKILLING_TICKS[0], tier, successRate });
         }
@@ -678,7 +680,7 @@ describe('trial simulator controls and ownership', () => {
         expect(feature.skillingMembers[0].successBonus).toBeCloseTo(0);
         feature.panel.render();
         expect(text()).toContain('Effective skill level');
-        harness.ws.guild_skilling_updated({ ...GUILD_SKILLING_TICKS[0], tier: 1, successRate: 0.84 });
+        harness.ws.guild_skilling_updated({ ...GUILD_SKILLING_TICKS[0], tier: 1, successRate: 0.735 });
         feature.addReading();
         // The lower tier starts a new run: only its own reading anchors the curve.
         expect(feature.skillingMembers[0].effectiveLevel).toBeCloseTo(110);
@@ -689,13 +691,13 @@ describe('trial simulator controls and ownership', () => {
         harness.ws.guild_skilling_updated({
             ...GUILD_SKILLING_TICKS[0],
             tier: 1,
-            successRate: 0.828,
+            successRate: 0.7245,
             timeoutAt: '2026-08-21T16:00:00.000Z',
         });
         harness.ws.guild_skilling_updated({
             ...GUILD_SKILLING_TICKS[0],
             tier: 2,
-            successRate: 0.768,
+            successRate: 0.672,
             timeoutAt: '2026-08-28T16:00:00.000Z',
         });
 

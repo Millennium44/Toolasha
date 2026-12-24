@@ -23,10 +23,10 @@ import { parseBuffActionExperience } from './experience-parser.js';
 const ENHANCING_ACTION_TYPE = '/action_types/enhancing';
 
 /**
- * The enhancing "Experience" figure the whole simulator reads as `1 + bonus / 100`. Live: Wisdom and the skill's own
- * experience added. Test server: Wisdom times Action Experience, folded back into one percentage, so every reader
- * of `experienceBonus` gets the right XP without knowing about the split.
- * @param {number} summed - The live (additive) total, percent
+ * The enhancing "Experience" figure the whole simulator reads as `1 + bonus / 100`: Wisdom times Action Experience
+ * (the skill's own experience), folded back into one percentage, so every reader of `experienceBonus` gets the right
+ * XP without knowing about the split.
+ * @param {number} summed - The additive total, percent
  * @param {number} wisdom - Wisdom alone, percent
  * @param {number} skill - Skill-specific experience alone, percent
  * @returns {number} Percent
@@ -379,7 +379,7 @@ export function getAutoDetectedParams(actionContext = null) {
         communityWisdomBonus +
         achievementWisdomBonus +
         live.wisdom;
-    // Test server: the gear's skill-specific part (and any action_experience buff) multiplies with the rest
+    // The gear's skill-specific part (and any action_experience buff) multiplies with the rest
     const skillExperienceBonus = gear.skillExperienceBonus + parseBuffActionExperience(ENHANCING_ACTION_TYPE);
     const wisdomExperienceBonus = totalExperienceBonus - gear.skillExperienceBonus;
 
@@ -393,12 +393,12 @@ export function getAutoDetectedParams(actionContext = null) {
         toolBonus: totalSuccessBonus, // Tool + house combined
         speedBonus: totalSpeedBonus, // Speed + house + community + tea combined
         rareFindBonus: gear.rareFindBonus + houseRareFindBonus + achievementRareFindBonus, // Rare find (equipment + house rooms + achievements)
-        experienceBonus: enhancingExperienceBonus(totalExperienceBonus, wisdomExperienceBonus, skillExperienceBonus), // Experience (equipment + house + tea + community wisdom; test server: Wisdom x skill XP)
+        experienceBonus: enhancingExperienceBonus(totalExperienceBonus, wisdomExperienceBonus, skillExperienceBonus), // Experience (equipment + house + tea + community wisdom; Wisdom x skill XP)
         wisdomExperienceBonus: wisdomExperienceBonus, // For display: Wisdom alone
-        skillExperienceBonus: skillExperienceBonus, // For display: the skill's own experience (multiplies on the test server)
+        skillExperienceBonus: skillExperienceBonus, // For display: the skill's own experience (multiplies with Wisdom)
         guzzlingBonus: guzzlingBonus, // Drink concentration multiplier for blessed tea
         blessedTeaBonus: getBlessedTeaBonus(itemDetailMap), // Double-jump chance from item data
-        // Talisman Specials (test server): the share of this gear's talisman lines, as decimals
+        // Talisman Specials: the share of this gear's talisman lines, as decimals
         conservation: talismanStat(equipment, SKILLING_SPECIAL_STATS.conservation),
         epiphany: talismanStat(equipment, SKILLING_SPECIAL_STATS.epiphany),
         teas: teas,
@@ -1009,7 +1009,7 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
         communityWisdomBonus +
         achievementWisdomBonus +
         live.wisdom;
-    // Test server: the kit's skill-specific part multiplies with the rest (see the auto-detect path)
+    // The kit's skill-specific part multiplies with the rest (see the auto-detect path)
     const wisdomExperienceBonus = totalExperienceBonus - equipmentSkillExperience;
     const skillExperienceBonus =
         equipmentSkillExperience + (useShippedDefaults ? 0 : parseBuffActionExperience(ENHANCING_ACTION_TYPE));

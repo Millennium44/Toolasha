@@ -8,7 +8,7 @@ import {
     partialTierCredit,
     trialBankedBasePoints,
 } from '../guild/guild-trials-math.js';
-import { skillingChallengeBaseRate } from '../../utils/skilling-success.js';
+import { SKILLING_CHALLENGE_BASE_RATE } from '../../utils/skilling-success.js';
 
 export const MAX_TRIAL_MEMBERS = 100;
 export const MAX_TRIAL_RUNS = 200;
@@ -58,10 +58,11 @@ export function validateTrialScenario(input) {
         result[key] = validateBuffs(input[key] ?? [], key);
     }
     if (input.kind === 'skilling') {
-        // One base factor for the whole roster, decided here on the main thread (the workers cannot read the
-        // page's hostname) and carried on every member. A saved roster never holds it: it is stamped on the
-        // validated copy only, so a roster edited on one server and opened on the other follows the server.
-        const baseRate = Number.isFinite(input.skillingBaseRate) ? input.skillingBaseRate : skillingChallengeBaseRate();
+        // One base factor for the whole roster, carried on every member. A saved roster never holds it: it is
+        // stamped on the validated copy only.
+        const baseRate = Number.isFinite(input.skillingBaseRate)
+            ? input.skillingBaseRate
+            : SKILLING_CHALLENGE_BASE_RATE;
         result.skillingBaseRate = baseRate;
         if (!TRIAL_SKILLS.some((skill) => input.trialHrid === `/guild_skilling/${skill}`))
             throw new Error('Choose a skilling trial.');
@@ -160,9 +161,8 @@ export function validateTrialScenario(input) {
 export function skillingSuccessAtTier(member, tier) {
     if (member.effectiveLevel != null) {
         const gap = member.effectiveLevel - levelFromTier(tier);
-        // The base factor a scenario was validated with travels on its members: the trial workers cannot read the
-        // page's hostname, so the main thread decides it once (0.8 on live, 0.7 on the test server)
-        const base = member.baseRate ?? skillingChallengeBaseRate();
+        // The base factor a scenario was validated with travels on its members
+        const base = member.baseRate ?? SKILLING_CHALLENGE_BASE_RATE;
         return Math.max(0.05, Math.min(1, base * (1 + gap * (gap >= 0 ? 0.005 : 0.01) + (member.successBonus ?? 0))));
     }
     return Math.max(0.05, Math.min(1, member.successRate - (tier - member.referenceTier) * member.successLossPerTier));
@@ -171,20 +171,19 @@ export function skillingSuccessAtTier(member, tier) {
 /** Skilling trials whose recorded success curve carries a success bonus. */
 const SUCCESS_BONUS_TRIALS = ['/guild_skilling/enhancing'];
 
-/** The base factor live still runs; a lower one is the 2026-12-04 test-server patch. */
-const LIVE_SKILLING_BASE_RATE = 0.8;
+/** The base factor before the 2026-12-04 patch, which readings recorded before it were taken under. */
+const PRE_PATCH_SKILLING_BASE_RATE = 0.8;
 
 /**
- * Whether a reading from this trial, on the server whose base factor is `base`, can carry a success bonus.
- * Enhancing always could. Since the 2026-12-04 test-server patch every skill can, through Challenge Success
- * gear. The base is the server fact the reading travels with (a trial worker cannot see the host), and the
+ * Whether a reading from this trial, taken under the base factor `base`, can carry a success bonus.
+ * Enhancing always could. Since the 2026-12-04 patch every skill can, through Challenge Success gear, and the
  * patched base (0.7) only exists where Challenge Success does.
  * @param {string|undefined} trialHrid - The reading's trial
- * @param {number} base - The server's base factor
+ * @param {number} base - The base factor the reading was taken under
  * @returns {boolean}
  */
 function readingMayCarryBonus(trialHrid, base) {
-    return SUCCESS_BONUS_TRIALS.includes(trialHrid) || base < LIVE_SKILLING_BASE_RATE;
+    return SUCCESS_BONUS_TRIALS.includes(trialHrid) || base < PRE_PATCH_SKILLING_BASE_RATE;
 }
 
 /**
@@ -205,10 +204,10 @@ function readingMayCarryBonus(trialHrid, base) {
  *
  * @param {{tier: number, successRate: number, trialHrid?: string}} reading - The reading to anchor on
  * @param {number} [successBonus] - Assumed success bonus
- * @param {number} [base] - The server's base factor (0.8 live, 0.7 test); the reading came from that server
+ * @param {number} [base] - The base factor the reading was taken under (0.8 before the 2026-12-04 patch)
  * @returns {{effectiveLevel: number, successBonus: number, successLowerBound: boolean}|null} The curve
  */
-export function anchorSkillingSuccessCurve(reading, successBonus = 0, base = skillingChallengeBaseRate()) {
+export function anchorSkillingSuccessCurve(reading, successBonus = 0, base = SKILLING_CHALLENGE_BASE_RATE) {
     const tier = reading?.tier;
     const rate = reading?.successRate;
     if (!Number.isInteger(tier) || tier < 1 || tier > TRIAL_MAX_TIER) return null;
@@ -225,7 +224,7 @@ export function anchorSkillingSuccessCurve(reading, successBonus = 0, base = ski
 }
 
 /** Infer level and success bonus only when uncapped readings identify the curve's bend. */
-export function fitSkillingSuccessCurve(readings, base = skillingChallengeBaseRate()) {
+export function fitSkillingSuccessCurve(readings, base = SKILLING_CHALLENGE_BASE_RATE) {
     const rows = [
         ...new Map(
             (readings || [])

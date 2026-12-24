@@ -78,7 +78,7 @@ describe('calculateSuccessXP', () => {
     });
 });
 
-describe('calculateSuccessXP on the test server (Action Experience multiplies with Wisdom)', () => {
+describe('calculateSuccessXP (Action Experience multiplies with Wisdom)', () => {
     const wire = () => {
         state.characterData.equipmentActionTypeBuffsMap = enhancing([
             { typeHrid: '/buff_types/wisdom', flatBoost: 0.1, ratioBoost: 0 },
@@ -86,19 +86,9 @@ describe('calculateSuccessXP on the test server (Action Experience multiplies wi
         ]);
     };
 
-    test('live ignores the action_experience buff', () => {
+    test('(1 + wisdom) x (1 + action experience)', () => {
         wire();
-        expect(calculateSuccessXP(0, '/items/test_sword')).toBe(Math.floor(1.4 * 1.1 * 60));
-    });
-
-    test('test server: (1 + wisdom) x (1 + action experience)', () => {
-        wire();
-        vi.stubGlobal('location', { hostname: 'test.milkywayidle.com' });
-        try {
-            expect(calculateSuccessXP(0, '/items/test_sword')).toBe(Math.floor(1.4 * 1.1 * 1.03 * 60));
-        } finally {
-            vi.unstubAllGlobals();
-        }
+        expect(calculateSuccessXP(0, '/items/test_sword')).toBe(Math.floor(1.4 * 1.1 * 1.03 * 60));
     });
 });
 

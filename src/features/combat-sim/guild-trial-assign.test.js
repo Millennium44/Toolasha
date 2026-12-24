@@ -43,7 +43,8 @@ describe('the rate model against the recorded reading', () => {
         const reading = GUILD_SKILLING_TICKS[0];
         const input = rateInputFromLevel(100, { ...assumed, efficiency: reading.efficiency });
         expect(Math.floor(input.workPower)).toBe(reading.progressPerAction);
-        expect(skillingSuccessAtTier(input, reading.tier)).toBeCloseTo(reading.successRate, 12);
+        // The footer was recorded before the 2026-12-04 patch, under a 0.8 base
+        expect(skillingSuccessAtTier({ ...input, baseRate: 0.8 }, reading.tier)).toBeCloseTo(reading.successRate, 12);
         // Neither neighbor reproduces both
         expect(Math.floor(rateInputFromLevel(99, { efficiency: reading.efficiency }).workPower)).not.toBe(161);
         expect(Math.floor(rateInputFromLevel(101, { efficiency: reading.efficiency }).workPower)).not.toBe(161);
@@ -51,8 +52,8 @@ describe('the rate model against the recorded reading', () => {
 
     test('work per second is floor(work power) × success × (1 + double) / action time', () => {
         const rates = memberTierRates({ ...rateInputFromLevel(100, assumed), doubleChance: 0.1 });
-        expect(rates[10]).toBeCloseTo((161 * 0.08 * 1.1) / 4.464, 10);
-        expect(rates[1]).toBeCloseTo((161 * 0.8 * 1.1) / 4.464, 10);
+        expect(rates[10]).toBeCloseTo((161 * 0.07 * 1.1) / 4.464, 10);
+        expect(rates[1]).toBeCloseTo((161 * 0.7 * 1.1) / 4.464, 10);
     });
 
     test('unusable inputs contribute nothing', () => {

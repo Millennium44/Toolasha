@@ -255,7 +255,7 @@ describe('the success-rate breakdown', () => {
     });
 });
 
-describe('the Experience breakdown on the two servers', () => {
+describe('the Experience breakdown', () => {
     // 10% Wisdom (a 2% necklace, 8% tea) and 3% enhancing experience from a cape
     const params = {
         experienceBonus: 13,
@@ -279,26 +279,13 @@ describe('the Experience breakdown on the two servers', () => {
         return panel.querySelector('#mwi-enh-experience')?.textContent ?? '';
     }
 
-    test('live: the total is the sum and the cape sits under Equipment', async () => {
-        state.paramsExtra = { ...params };
+    test('the cape is its own multiplying factor and the total is the product', async () => {
+        state.paramsExtra = { ...params, experienceBonus: 13.3 };
         const text = await experienceText();
-        expect(text).toContain('Equipment: +5.0%');
-        expect(text).toContain('Enhancer Cape: +3.0%');
-        expect(text).not.toContain('Action Experience');
-    });
-
-    test('test server: the cape is its own multiplying factor and the total is the product', async () => {
-        vi.stubGlobal('location', { hostname: 'test.milkywayidle.com' });
-        try {
-            state.paramsExtra = { ...params, experienceBonus: 13.3 };
-            const text = await experienceText();
-            expect(text).toContain('Wisdom x1.100');
-            expect(text).toContain('Action Experience x1.030');
-            expect(text).toContain('Equipment: +2.0%');
-            expect(text).toContain('Action Experience (enhancing): +3.0%');
-            expect(text).not.toContain('Equipment: +5.0%');
-        } finally {
-            vi.unstubAllGlobals();
-        }
+        expect(text).toContain('Wisdom x1.100');
+        expect(text).toContain('Action Experience x1.030');
+        expect(text).toContain('Equipment: +2.0%');
+        expect(text).toContain('Action Experience (enhancing): +3.0%');
+        expect(text).not.toContain('Equipment: +5.0%');
     });
 });

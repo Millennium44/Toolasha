@@ -14,7 +14,6 @@
  */
 
 import { enhancementBonusAt } from './enhancement-multipliers.js';
-import { patchRulesActive } from './patch-gate.js';
 import { CHALLENGE_DOUBLE_PROGRESS_FIELD } from './skilling-success.js';
 import { talismanStat, talismanBuff, talismanBonusesOf } from './talisman-bonuses.js';
 
@@ -328,8 +327,7 @@ const VALID_CHALLENGE_SUCCESS_FIELDS = [
 
 /**
  * Parse equipment Challenge Success for a skill, as a raw ratio, scaled by enhancement like every other
- * noncombat stat here and with the slotted talismans' lines added. Zero on the live server, where the stat
- * does not exist.
+ * noncombat stat here and with the slotted talismans' lines added.
  *
  * @param {Map} characterEquipment - Equipment map
  * @param {string} actionTypeHrid - e.g. "/action_types/cheesesmithing"
@@ -337,7 +335,6 @@ const VALID_CHALLENGE_SUCCESS_FIELDS = [
  * @returns {number} Fraction (0.02 for +2%)
  */
 export function parseEquipmentChallengeSuccess(characterEquipment, actionTypeHrid, itemDetailMap) {
-    if (!patchRulesActive()) return 0;
     return parseEquipmentStat(characterEquipment, itemDetailMap, {
         skillSpecificField: getFieldForActionType(actionTypeHrid, 'ChallengeSuccess', VALID_CHALLENGE_SUCCESS_FIELDS),
         genericField: 'skillingChallengeSuccess',
@@ -347,14 +344,12 @@ export function parseEquipmentChallengeSuccess(characterEquipment, actionTypeHri
 
 /**
  * Parse equipment Challenge Double Progress (the Explorer gear), as a raw ratio. One stat covers every skill.
- * Zero on the live server, where it does not exist.
  *
  * @param {Map} characterEquipment - Equipment map
  * @param {Object} itemDetailMap - Item details
  * @returns {number} Fraction (0.0258 for a +10 piece)
  */
 export function parseEquipmentChallengeDoubleProgress(characterEquipment, itemDetailMap) {
-    if (!patchRulesActive()) return 0;
     return parseEquipmentStat(characterEquipment, itemDetailMap, {
         skillSpecificField: null,
         genericField: CHALLENGE_DOUBLE_PROGRESS_FIELD,

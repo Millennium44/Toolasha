@@ -340,7 +340,8 @@ describe('cycle inputs', () => {
     });
 
     test('members without a reading take the player’s own reading of the trial, level bonus included', () => {
-        const reading = { ...GUILD_SKILLING_TICKS[0], at: 1 };
+        // The recorded footer (8% at tier 10) was read under a 0.8 base; 7% is the same level under 0.7
+        const reading = { ...GUILD_SKILLING_TICKS[0], successRate: 0.07, at: 1 };
         const assumed = defaultAssumptions(
             [CRAFTING, MILKING],
             { [CRAFTING]: reading },

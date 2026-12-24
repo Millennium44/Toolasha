@@ -241,7 +241,7 @@ export function buildEquipmentBuffsForSkill(editorEquipment, actionTypeHrid, ite
         buffs.push({ typeHrid: `/buff_types/${skillId}_success`, flatBoost: 0, ratioBoost: successBonus });
     }
 
-    // Challenge Success (test server): gear by enhancement, plus the kit's slotted talismans, which are not on the
+    // Challenge Success: gear by enhancement, plus the kit's slotted talismans, which are not on the
     // Map built from the editor's equipment. Added to the same `_success` term, as the labyrinth formula does.
     const challengeBonus =
         parseEquipmentChallengeSuccess(equipMap, actionTypeHrid, itemDetailMap) +

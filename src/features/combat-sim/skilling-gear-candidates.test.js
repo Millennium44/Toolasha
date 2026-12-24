@@ -7,7 +7,7 @@
  * rather than on the character, so neither was ever a candidate.
  */
 
-import { describe, test, expect, afterEach, vi } from 'vitest';
+import { describe, test, expect } from 'vitest';
 import {
     relevantStats,
     skillScore,
@@ -80,7 +80,15 @@ describe('what counts as being for a skill', () => {
         // full room evaluation per piece to prove +0.00%
         const stats = relevantStats('milking');
 
-        expect([...stats].sort()).toEqual(['milkingEfficiency', 'milkingSpeed', 'skillingEfficiency', 'skillingSpeed']);
+        expect([...stats].sort()).toEqual([
+            'milkingChallengeSuccess',
+            'milkingEfficiency',
+            'milkingSpeed',
+            'skillingChallengeDoubleProgress',
+            'skillingChallengeSuccess',
+            'skillingEfficiency',
+            'skillingSpeed',
+        ]);
     });
 
     test('enhancing has a speed stat and no efficiency one, which is the game’s own shape', () => {
@@ -356,8 +364,7 @@ describe('what a skilling swap is allowed to sell', () => {
     });
 });
 
-describe('Challenge Success on the test server (2026-12-04 patch)', () => {
-    afterEach(() => vi.unstubAllGlobals());
+describe('Challenge Success (2026-12-04 patch)', () => {
     const cape = gear(
         '/equipment_types/back',
         { craftingChallengeSuccess: 0.02, tailoringChallengeSuccess: 0.02 },
@@ -366,19 +373,12 @@ describe('Challenge Success on the test server (2026-12-04 patch)', () => {
     const MAP = { '/items/artificer_cape': cape };
     const worn = { '/item_locations/back': { hrid: '/items/artificer_cape', enhancementLevel: 0 } };
 
-    test('a piece carrying only Challenge Success stays in the kit for its skill on the test server', () => {
-        vi.stubGlobal('location', { hostname: 'test.milkywayidle.com' });
+    test('a piece carrying only Challenge Success stays in the kit for its skill', () => {
         expect(relevantStats('crafting').has('craftingChallengeSuccess')).toBe(true);
         expect(relevantStats('crafting').has('skillingChallengeSuccess')).toBe(true);
         expect(relevantStats('milking').has('skillingChallengeDoubleProgress')).toBe(true);
         expect(affectsSkill(cape, 'crafting')).toBe(true);
         expect(scopeEquipmentToSkill(worn, 'crafting', MAP)).toEqual(worn);
         expect(scopeEquipmentToSkill(worn, 'milking', MAP)).toEqual({});
-    });
-
-    test('live has no such stat, so nothing changes there', () => {
-        vi.stubGlobal('location', { hostname: 'www.milkywayidle.com' });
-        expect(relevantStats('crafting').has('craftingChallengeSuccess')).toBe(false);
-        expect(relevantStats('crafting').has('skillingChallengeDoubleProgress')).toBe(false);
     });
 });
