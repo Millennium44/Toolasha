@@ -50,8 +50,8 @@ describe('the refinement chest rate', () => {
         expect(refinementRewardRate(zone, 0)).toBeNull();
     });
 
-    test('T1 is a third', () => {
-        expect(refinementRewardRate(zone, 1).rate).toBeCloseTo(0.33, 6);
+    test('T1 is 36%', () => {
+        expect(refinementRewardRate(zone, 1).rate).toBeCloseTo(0.36, 6);
     });
 
     test('T2 and beyond cap at certainty', () => {

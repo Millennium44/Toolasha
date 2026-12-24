@@ -175,15 +175,15 @@ describe('tiered rare-drop rewards', () => {
             },
         };
         const drops = calculateExpectedDrops(zoneResult({ difficultyTier: 2 }), tieredData);
-        expect(drops.get(COMMON)).toBeCloseTo(100 * (0.2 + 2 * 0.05) * 1.2);
+        expect(drops.get(COMMON)).toBeCloseTo(100 * (0.2 + 2 * 0.05) * 1.4);
         expect(drops.get(RARE)).toBeCloseTo(100 * 0.2);
     });
 });
 
 describe('dungeon reward tier scaling', () => {
-    test('a refinement chest step is raised by the tenth-per-tier multiplier too', () => {
+    test('a refinement chest step is raised by the fifth-per-tier multiplier too', () => {
         // Regression for the dungeon reward path having applied only the flat
-        // per-tier step and missing the client's `(1 + 0.1 * tier)` factor
+        // per-tier step and missing the client's `(1 + 0.2 * tier)` factor
         // (`getScaledDropRate`) that both the monster tooltip and the dungeon
         // reward display apply.
         const step = 0.1;
@@ -211,7 +211,7 @@ describe('dungeon reward tier scaling', () => {
             dungeonResult({ dungeonsCompleted: 1, difficultyTier: 2 }),
             tieredDungeonData
         );
-        expect(drops.get('/items/chimerical_refinement_chest')).toBeCloseTo(1.2 * 2 * step);
+        expect(drops.get('/items/chimerical_refinement_chest')).toBeCloseTo(1.4 * 2 * step);
     });
 });
 

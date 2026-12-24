@@ -43,8 +43,8 @@ describe('effectiveDropRate', () => {
     });
 
     test('difficulty raises the rate twice over', () => {
-        // A flat per-tier step the drop carries, and a tenth of the base per tier
-        expect(effectiveDropRate({ dropRate: 0.2, dropRatePerDifficultyTier: 0.05 }, 2)).toBeCloseTo(0.36, 12);
+        // A flat per-tier step the drop carries, and a fifth of the base per tier
+        expect(effectiveDropRate({ dropRate: 0.2, dropRatePerDifficultyTier: 0.05 }, 2)).toBeCloseTo(0.42, 12);
     });
 
     test('a common drop answers to drop rate and a rare one to rare find', () => {

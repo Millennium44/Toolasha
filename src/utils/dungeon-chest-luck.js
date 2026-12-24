@@ -76,7 +76,7 @@ export function isDungeonChest(itemHrid) {
  *
  * @param {Object} actionDetail - The zone's action detail
  * @param {number} difficultyTier - Which raises some reward rates
- * @param {boolean} [patchRules] - The run's rules (a sim payload's `dragonPlanetRules`); this client's when left out
+ * @param {boolean} [patchRules] - The run's rules (a sim payload's `dragonPlanetRules`); current rules when left out
  * @returns {Set<string>} Item hrids
  */
 export function dungeonChestItems(actionDetail, difficultyTier = 0, patchRules) {
@@ -149,7 +149,7 @@ export function countRefinementChests(lootMap) {
  *
  * @param {Object} actionDetail - The zone's action detail
  * @param {number} [difficultyTier] - Tier fought
- * @param {boolean} [patchRules] - The run's rules (a sim payload's `dragonPlanetRules`); this client's when left out
+ * @param {boolean} [patchRules] - The run's rules (a sim payload's `dragonPlanetRules`); current rules when left out
  * @returns {{itemHrid: string, rate: number, avgCount: number}|null} Null when the
  *   zone has no refinement entry or its rate is zero at this tier (not "0 expected")
  */
