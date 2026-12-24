@@ -79,6 +79,7 @@ export const SESSION_HISTORY_COLUMNS = [
     { key: 'bankedTotal', label: 'Banked Total' },
     { key: 'perPlayerBanked', label: 'Per-Player Banked' },
     { key: 'perPlayerDaily', label: 'Per-Player Daily' },
+    { key: 'unpriced', label: 'Left Out (no price)' },
 ];
 
 /**
@@ -123,6 +124,11 @@ export function buildSessionHistoryRows(sessionList, statsFor = calculatePlayerS
                 perPlayerDaily: stats
                     .map((playerStats) => `${playerStats.name || '?'}: ${Math.round(playerStats.dailyProfit.value)}`)
                     .join('; '),
+                // Said in words beside the figures, which stay plain numbers
+                unpriced: stats
+                    .filter((playerStats) => gapsOf(playerStats).all)
+                    .map((playerStats) => `${playerStats.name || '?'}: ${gapsOf(playerStats).all}`)
+                    .join('; '),
             };
         });
 }
@@ -160,6 +166,27 @@ function guessMark(stats) {
 }
 
 /**
+ * What a character's figures leave out for want of a price, as one phrase each. Read on the same side the figures
+ * are (`.value`): drops at the sell side, food at the buy side, keys by the key pricing setting.
+ * @param {Object} stats - From `calculatePlayerStats`
+ * @returns {{drops: string, food: string, keys: string, all: string}} '' where nothing is left out
+ */
+function gapsOf(stats) {
+    const count = (list, keep) => (list || []).filter(keep).length;
+    const dropCount = count(stats?.incomeItems, (item) => item.unpriced?.value);
+    const foodCount = count(stats?.consumableBreakdown, (item) => item.priceValue === null);
+    const keyCount = stats?.unpricedKeys?.length || 0;
+    const drops = dropCount ? `${dropCount} drop type${dropCount === 1 ? '' : 's'} not fully priced` : '';
+    const food = foodCount ? `${foodCount} consumable${foodCount === 1 ? '' : 's'} with no price` : '';
+    const keys = keyCount ? `${keyCount} key type${keyCount === 1 ? '' : 's'} with no price` : '';
+    const all = [drops, food, keys].filter(Boolean).join(', ');
+    return { drops, food, keys, all: all && `Left out: ${all}.` };
+}
+
+/** A figure that leaves something unpriced out carries the Combat Statistics popup's " *" */
+const gapMarked = (text, gap) => (gap ? `${text} *` : text);
+
+/**
  * The view on screen right now, as plain text for pasting into chat.
  *
  * The same figures the cards show — banked and daily rate per player, then
@@ -179,11 +206,16 @@ export function buildSummaryText(party, label) {
     const lines = [`Party Loot — ${label}`];
     for (const stats of party) {
         const banked = stats.income.value - (stats.consumableCosts?.value || 0) - (stats.keyCosts?.value || 0);
+        const gap = gapsOf(stats).all;
         lines.push(
             '',
-            `${stats.name || '?'}: ${guessMark(stats)}${formatWithSeparator(Math.round(banked))} coins ` +
-                `(${formatWithSeparator(Math.round(stats.dailyProfit.value))}/day)`
+            gapMarked(
+                `${stats.name || '?'}: ${guessMark(stats)}${formatWithSeparator(Math.round(banked))} coins ` +
+                    `(${formatWithSeparator(Math.round(stats.dailyProfit.value))}/day)`,
+                gap
+            )
         );
+        if (gap) lines.push(`  * ${gap}`);
 
         const items = configuredLootList(stats);
         if (!items.length) {
@@ -560,27 +592,46 @@ function playerBreakdown(stats, banked) {
         };
         for (const item of entryKeys) wrap.appendChild(keyRow(item));
         for (const item of chestKeys) wrap.appendChild(keyRow(item));
-    } else {
-        wrap.appendChild(panelNote('None spent.'));
     }
+    const unpricedKeys = stats.unpricedKeys || [];
+    for (const keyHrid of unpricedKeys) {
+        const name = dataManager.getItemDetails(keyHrid)?.name || keyHrid;
+        wrap.appendChild(breakdownRow(`${name} (no price)`, '', '—', '—', ROW_COLORS.bad));
+    }
+    if (!keyItems.length && !unpricedKeys.length) wrap.appendChild(panelNote('None spent.'));
 
     // Summary: the same subtraction the card's coin line does, spelled out —
     // `banked` is that exact figure, not recomputed, so the two can never
     // read differently
     wrap.appendChild(breakdownHeading('Summary'));
-    wrap.appendChild(breakdownRow('Loot total', '', '', formatKMB(stats.income.value), ROW_COLORS.gold));
+    const gaps = gapsOf(stats);
     wrap.appendChild(
-        breakdownRow('− Consumables', '', '', formatKMB(stats.consumableCosts?.value || 0), ROW_COLORS.bad)
+        breakdownRow('Loot total', '', '', gapMarked(formatKMB(stats.income.value), gaps.drops), ROW_COLORS.gold)
     );
     wrap.appendChild(
-        breakdownRow('− Keys', '', '', `${guessMark(stats)}${formatKMB(stats.keyCosts?.value || 0)}`, ROW_COLORS.bad)
+        breakdownRow(
+            '− Consumables',
+            '',
+            '',
+            gapMarked(formatKMB(stats.consumableCosts?.value || 0), gaps.food),
+            ROW_COLORS.bad
+        )
+    );
+    wrap.appendChild(
+        breakdownRow(
+            '− Keys',
+            '',
+            '',
+            gapMarked(`${guessMark(stats)}${formatKMB(stats.keyCosts?.value || 0)}`, gaps.keys),
+            ROW_COLORS.bad
+        )
     );
     wrap.appendChild(
         breakdownRow(
             '= Net',
             '',
             '',
-            `${guessMark(stats)}${formatKMB(banked)}`,
+            gapMarked(`${guessMark(stats)}${formatKMB(banked)}`, gaps.all),
             banked >= 0 ? ROW_COLORS.good : ROW_COLORS.bad
         )
     );
@@ -588,7 +639,7 @@ function playerBreakdown(stats, banked) {
     const rateLine = document.createElement('div');
     Object.assign(rateLine.style, { fontSize: '11px', color: ROW_COLORS.dim, marginTop: '2px' });
     const sessionLength = Number.isFinite(stats.duration) && stats.duration > 0 ? shortDuration(stats.duration) : '—';
-    rateLine.textContent = `${formatKMB(Math.round(stats.dailyProfit.value))}/day over ${sessionLength}`;
+    rateLine.textContent = `${gapMarked(`${formatKMB(Math.round(stats.dailyProfit.value))}/day`, gaps.all)} over ${sessionLength}`;
     wrap.appendChild(rateLine);
 
     return wrap;
@@ -666,11 +717,12 @@ function drawPlayer(body, stats) {
     });
 
     const coin = document.createElement('span');
-    coin.textContent = `${GLYPHS.coin} ${guessMark(stats)}${formatKMB(banked)}`;
+    const gap = gapsOf(stats).all;
+    coin.textContent = gapMarked(`${GLYPHS.coin} ${guessMark(stats)}${formatKMB(banked)}`, gap);
     coin.style.color = banked >= 0 ? ROW_COLORS.good : ROW_COLORS.bad;
 
     const rate = document.createElement('span');
-    rate.textContent = `${formatKMB(Math.round(stats.dailyProfit.value))}/day`;
+    rate.textContent = gapMarked(`${formatKMB(Math.round(stats.dailyProfit.value))}/day`, gap);
     rate.style.color = ROW_COLORS.dim;
 
     summary.append(coin, rate);
@@ -695,7 +747,10 @@ function drawPlayer(body, stats) {
             .map((entry) => entry.itemName)
             .join(', ')}.`;
     }
+    if (gap) summary.title += `\n* ${gap}`;
     card.appendChild(summary);
+    // Said on the card as well as on hover, which a phone does not have
+    if (gap) card.appendChild(panelNote(`* ${gap}`));
 
     if (expanded) card.appendChild(playerBreakdown(stats, banked));
 
@@ -945,16 +1000,24 @@ export const partyLootPanel = createPanel({
             Object.assign(line.style, { display: 'flex', justifyContent: 'space-between', gap: '8px' });
 
             const banked = document.createElement('span');
-            banked.textContent = `${GLYPHS.coin} ${party.some((stats) => stats.keyCosts?.estimated) ? '~' : ''}${formatKMB(total)}`;
+            const gap = party.some((stats) => gapsOf(stats).all);
+            banked.textContent = gapMarked(
+                `${GLYPHS.coin} ${party.some((stats) => stats.keyCosts?.estimated) ? '~' : ''}${formatKMB(total)}`,
+                gap
+            );
             banked.style.color = total >= 0 ? ROW_COLORS.good : ROW_COLORS.bad;
             banked.style.fontWeight = 'bold';
 
             const rate = document.createElement('span');
-            rate.textContent = `${formatKMB(Math.round(perDay))}/day`;
+            rate.textContent = gapMarked(`${formatKMB(Math.round(perDay))}/day`, gap);
             rate.style.color = ROW_COLORS.dim;
 
             line.append(banked, rate);
             card.appendChild(line);
+            if (gap) {
+                line.title = 'Includes a character whose figures leave something unpriced out; see the cards below.';
+                card.appendChild(panelNote(`* ${line.title}`));
+            }
         }
 
         for (const stats of party) drawPlayer(body, stats);

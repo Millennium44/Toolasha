@@ -791,3 +791,22 @@ describe('drops the income leaves out', () => {
         expect(stats.unpricedDrops).toEqual({ ask: 1, bid: 2 });
     });
 });
+
+describe('calculateIncomeItems marks a drop the configured side cannot price', () => {
+    test('a quoted book with no configured price is short on value only, and coin never is', () => {
+        market.prices['/items/odd'] = { ask: 10, bid: 9 };
+        configured.price = () => null;
+        const loot = {
+            a: { itemHrid: '/items/odd', count: 2 },
+            b: { itemHrid: '/items/coin', count: 5 },
+        };
+
+        const byHrid = (items) => Object.fromEntries(items.map((item) => [item.itemHrid, item.unpriced]));
+        expect(byHrid(calculateIncomeItems(loot))['/items/odd']).toEqual({ ask: false, bid: false, value: true });
+        expect(byHrid(calculateIncomeItems(loot))['/items/coin'].value).toBe(false);
+
+        configured.price = () => 9;
+        expect(byHrid(calculateIncomeItems(loot))['/items/odd'].value).toBe(false);
+        configured.price = () => null;
+    });
+});

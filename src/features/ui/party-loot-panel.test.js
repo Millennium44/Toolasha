@@ -644,6 +644,7 @@ describe('the session-history CSV rows', () => {
                 bankedTotal: 8_000_000 - 1500 + (3_000_000 - 1500),
                 perPlayerBanked: 'Briggsy99: 7998500; Millennium44: 2998500',
                 perPlayerDaily: 'Briggsy99: 80000000; Millennium44: 30000000',
+                unpriced: '',
             },
         ]);
     });
@@ -990,5 +991,64 @@ describe('the per-character breakdown', () => {
         expect(text()).toContain('≈4');
         expect(text()).not.toContain('3.676');
         expect(text()).toContain('610');
+    });
+});
+
+describe('figures that leave something unpriced out say so', () => {
+    const gappy = {
+        name: 'You',
+        isCurrentPlayer: true,
+        income: 5_000_000,
+        incomeItems: [{ itemHrid: '/items/odd', unpriced: { ask: false, bid: false, value: true } }],
+        consumableBreakdown: [{ itemName: 'Odd Food', priceValue: null, pricePerItem: 5, count: 1 }],
+        unpricedKeys: ['/items/odd_key'],
+    };
+    const whole = { name: 'Ally', income: 1_000_000 };
+
+    // The stubbed calculator passes through only what it lists, so the keys are added after it
+    const withKeys = (player) => ({
+        name: player.name,
+        income: { value: player.income },
+        dailyProfit: { value: player.income * 10 },
+        incomeItems: player.incomeItems || [],
+        consumableBreakdown: player.consumableBreakdown || [],
+        unpricedKeys: player.unpricedKeys || [],
+        lootList: [],
+    });
+
+    const open = (players) => {
+        game.data = { durationSeconds: 600, players };
+        partyLootPanel.show();
+    };
+    const text = () => document.querySelector('#toolasha-partyLoot-panel, [id*="partyLoot"]').textContent;
+
+    test('the card, breakdown and party total carry the mark with its reason, and it clears', () => {
+        open([gappy, whole]);
+        expect(text()).toContain('* Left out: 1 drop type not fully priced, 1 consumable with no price.');
+        expect(text()).toContain('/day *');
+        expect(text()).toContain('see the cards below');
+
+        game.data = { durationSeconds: 600, players: [{ ...gappy, incomeItems: [], consumableBreakdown: [] }, whole] };
+        partyLootPanel.render();
+        expect(text()).not.toContain('*');
+    });
+
+    test('the copied text and the exported rows say it too, the numbers staying plain', () => {
+        const stats = withKeys(gappy);
+        const copied = buildSummaryText([stats], 'Live Session');
+        expect(copied).toContain('/day) *');
+        expect(copied).toContain(
+            '  * Left out: 1 drop type not fully priced, 1 consumable with no price, 1 key type with no price.'
+        );
+        expect(buildSummaryText([withKeys(whole)], 'Live Session')).not.toContain('*');
+
+        const [row] = buildSessionHistoryRows(
+            [{ combatStartTime: '2026-08-02T22:00:00Z', durationSeconds: 60, players: [gappy, whole] }],
+            withKeys
+        );
+        expect(row.bankedTotal).toBe(6_000_000);
+        expect(row.unpriced).toBe(
+            'You: Left out: 1 drop type not fully priced, 1 consumable with no price, 1 key type with no price.'
+        );
     });
 });

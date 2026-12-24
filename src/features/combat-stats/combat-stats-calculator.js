@@ -183,7 +183,7 @@ export function calculateIncome(lootMap) {
  *
  * @param {Object} lootMap - totalLootMap from player data
  * @returns {Array<Object>} `{itemHrid, itemName, count, isOpenable,
- *   unitValue: {ask, bid, value}, totalValue: {ask, bid, value}, unpriced: {ask, bid}}`, where `unpriced` says a
+ *   unitValue: {ask, bid, value}, totalValue: {ask, bid, value}, unpriced: {ask, bid, value}}`, where `unpriced` says a
  *   side of the total leaves some or all of this drop out for want of a price
  */
 export function calculateIncomeItems(lootMap) {
@@ -214,6 +214,7 @@ export function calculateIncomeItems(lootMap) {
             unpriced: {
                 ask: Boolean(isDrop && (partial || !(totalValue.ask > 0))),
                 bid: Boolean(isDrop && (partial || !(totalValue.bid > 0))),
+                value: Boolean(isDrop && (partial || !(totalValue.value > 0))),
             },
         });
     }
