@@ -695,21 +695,27 @@ class CollectionFilters {
         this.characterInitHandler = async () => {
             await this._load();
             // Re-apply flags to any currently visible Collections panel
-            const panelEl = document.querySelector(
-                '.TabPanel_tabPanel__tXMJF:not(.TabPanel_hidden__26UM3)' +
-                    ' .AchievementsPanel_collections__qA6CY .AchievementsPanel_controls__3bGFT'
-            );
-            if (panelEl) {
-                this._rerenderPanel(panelEl);
-            }
+            this._rerenderOpenPanel();
         };
         dataManager.on('character_initialized', this.characterInitHandler);
+
+        this.collectionsHandler = () => this._onCollectionsUpdated();
+        dataManager.on('collections_updated', this.collectionsHandler);
 
         // The gold-cost sort prices on the player's Buy side: moving the Buy/Sell dropdowns (or a
         // patient tick) moves the order
         for (const key of ['profitCalc_pricingMode', ...PATIENT_TICK_SETTING_KEYS]) {
             this.unregisterHandlers.push(config.onSettingChange(key, () => this._resortByGoldCost()));
         }
+    }
+
+    /** Scan and redraw the Collections panel, when it is the one on screen */
+    _rerenderOpenPanel() {
+        const panelEl = document.querySelector(
+            '.TabPanel_tabPanel__tXMJF:not(.TabPanel_hidden__26UM3)' +
+                ' .AchievementsPanel_collections__qA6CY .AchievementsPanel_controls__3bGFT'
+        );
+        if (panelEl) this._rerenderPanel(panelEl);
     }
 
     /**
@@ -729,6 +735,10 @@ class CollectionFilters {
             if (this.characterInitHandler) {
                 dataManager.off('character_initialized', this.characterInitHandler);
                 this.characterInitHandler = null;
+            }
+            if (this.collectionsHandler) {
+                dataManager.off('collections_updated', this.collectionsHandler);
+                this.collectionsHandler = null;
             }
             this.unregisterHandlers.forEach((fn) => fn());
             this.unregisterHandlers = [];
@@ -972,6 +982,8 @@ class CollectionFilters {
         if (favoritesRead) this.favorites = this._favoritesEnabled ? records.favorites.get() : {};
         if (collectionsRead) this.collections = records.collections.get();
         this.collectionsLastUpdated = savedTimestamp;
+        // Counts that arrived while this was reading are newer than what was stored
+        if (this._takeHeldCounts()) this.collectionsLastUpdated = Date.now();
         this.showUncollected = savedShowUncollected;
         this._migrationBlockedFor = null;
     }
@@ -1012,6 +1024,51 @@ class CollectionFilters {
 
     async _saveFavorites() {
         return await this._saveRecord('favorites', this.favorites);
+    }
+
+    /**
+     * The counts the game has sent this session, by the item id its icon carries.
+     * @returns {Map<string, number>|null} Null until the Collections tab has loaded them
+     */
+    _heldCounts() {
+        const rows = dataManager.getCharacterCollections?.();
+        if (!Array.isArray(rows)) return null;
+        const counts = new Map();
+        for (const row of rows) {
+            const itemId = row?.itemHrid?.split('/').pop();
+            if (itemId) counts.set(itemId, Number(row.count) || 0);
+        }
+        return counts;
+    }
+
+    /** Take the counts the game has sent into the ones in hand. They only ever grow, so a 0 replaces nothing */
+    _takeHeldCounts() {
+        const held = this._heldCounts();
+        if (!held) return false;
+        for (const [itemId, count] of held) {
+            if (count > 0) this.collections[itemId] = count;
+        }
+        return true;
+    }
+
+    /** The game sent its counts: keep them, and redraw what shows them */
+    _onCollectionsUpdated() {
+        // Until the load is done the counts in hand may be another character's; the load takes these itself
+        if (this._loadedFor !== (dataManager.getCurrentCharacterId() || null)) return;
+        if (!this._takeHeldCounts()) return;
+        this._saveCounts();
+        this._refreshSkillingBadges();
+        // The game draws the counts from this same message, after this listener has returned
+        setTimeout(() => {
+            if (this.isInitialized) this._rerenderOpenPanel();
+        }, 0);
+    }
+
+    /** Save the counts in hand as of now */
+    _saveCounts() {
+        this._saveCollections();
+        this.collectionsLastUpdated = Date.now();
+        storage.set(this._charKey('collectionsUpdatedAt'), this.collectionsLastUpdated, 'collections');
     }
 
     async _saveCollections() {
@@ -1090,6 +1147,8 @@ class CollectionFilters {
 
         // --- Scan all collection tiles ---
         let tileCount = 0;
+        let anyShown = false;
+        const held = this._heldCounts();
         catsEl.querySelectorAll('.Collection_collectionContainer__3ZlUO').forEach((el) => {
             tileCount++;
             const useEl = el.querySelector('use');
@@ -1099,7 +1158,11 @@ class CollectionFilters {
             if (!itemId) return;
 
             const countText = el.querySelector('[class*="Collection_count"]')?.textContent ?? '0';
-            const n = unformatNumber(countText);
+            const shown = unformatNumber(countText);
+            if (shown > 0) anyShown = true;
+            // The game draws every tile at 0 until its counts arrive, so a 0 on the page is only taken
+            // when no count is known; the exact count comes from the game's message (`_takeCounts`)
+            const n = held?.get(itemId) || shown || this.collections[itemId] || 0;
 
             // Update cached counts
             this.collections[itemId] = n;
@@ -1149,10 +1212,9 @@ class CollectionFilters {
             }
         });
 
-        // Persist the scanned counts and update timestamp
-        this._saveCollections();
-        this.collectionsLastUpdated = Date.now();
-        storage.set(this._charKey('collectionsUpdatedAt'), this.collectionsLastUpdated, 'collections');
+        // Persist the scanned counts and update timestamp. A page with nothing on it but zeros has not
+        // been filled in yet: saving that would replace the real counts and call them fresh
+        if (anyShown || held) this._saveCounts();
 
         // Badges alone only need the counts scanned above. The checkboxes, the sort row, the saved
         // sort order and the remembered "show uncollected" belong to filters and favorites, and
@@ -1611,6 +1673,14 @@ class CollectionFilters {
         const age = Date.now() - this.collectionsLastUpdated;
         const relativeTime = formatRelativeTime(age);
         return `${formatCount(count)} collected \u2014 updated ${relativeTime} ago`;
+    }
+
+    /** Redraw the badges on every skilling grid on the page */
+    _refreshSkillingBadges() {
+        if (!config.getSetting('collectionFilters_skillingBadges')) return;
+        document
+            .querySelectorAll('.SkillActionGrid_skillActionGrid__1tJFk')
+            .forEach((grid) => this._addSkillingBadges(grid));
     }
 
     /**

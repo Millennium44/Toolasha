@@ -2054,3 +2054,96 @@ describe('items per hour for a produced item', () => {
         expect(produce({ actionTime: 2, efficiencyMultiplier: 1 })).toBeCloseTo(1200, 9);
     });
 });
+
+describe('a page drawn before the game has sent its counts', () => {
+    const handlers = new Map();
+    const ZEROS = [
+        { itemId: 'milk', count: '0' },
+        { itemId: 'log', count: '0' },
+    ];
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+    /** The game's message, as the data manager passes it on */
+    const send = (rows) => {
+        mockDataManager.getCharacterCollections = () => rows;
+        for (const handler of handlers.get('collections_updated') ?? []) handler({ collections: rows });
+    };
+
+    beforeEach(async () => {
+        handlers.clear();
+        mockDataManager.on = (event, handler) => handlers.set(event, [...(handlers.get(event) ?? []), handler]);
+        mockDataManager.off = (event, handler) =>
+            handlers.set(
+                event,
+                (handlers.get(event) ?? []).filter((h) => h !== handler)
+            );
+        store.collections = { collections_market123: { milk: 100 }, collectionsUpdatedAt_market123: 1000 };
+        collectionFilters.isInitialized = false;
+        await collectionFilters.initialize();
+        store.transactions = [];
+    });
+
+    afterEach(() => {
+        collectionFilters.disable();
+        mockDataManager.on = () => {};
+        mockDataManager.off = () => {};
+        delete mockDataManager.getCharacterCollections;
+    });
+
+    test('its zeros replace no known count and are not called fresh', async () => {
+        const { panelEl, catsEl } = buildPanel(ZEROS);
+
+        collectionFilters._rerenderPanel(panelEl);
+        await settle();
+
+        expect(collectionFilters.collections.milk).toBe(100);
+        expect(tileFor(catsEl, 'milk').classList.contains('cf-c100-799')).toBe(true);
+        expect(store.collections.collections_market123).toEqual({ milk: 100 });
+        expect(store.collections.collectionsUpdatedAt_market123).toBe(1000);
+    });
+
+    test('the exact counts are taken from the message, saved, and drawn on a skilling grid already open', async () => {
+        const { panelEl } = buildPanel(ZEROS);
+        collectionFilters._rerenderPanel(panelEl);
+        const grid = document.createElement('div');
+        grid.className = 'SkillActionGrid_skillActionGrid__1tJFk';
+        grid.innerHTML =
+            '<div class="SkillAction_skillAction__1esCp"><svg><use href="/s.svg#cow"></use></svg>' +
+            '<div class="SkillAction_name__2VPXa">Cow</div></div>';
+        document.body.appendChild(grid);
+
+        send([
+            { itemHrid: '/items/milk', count: 565_924, enhancementData: '{}' },
+            { itemHrid: '/items/log', count: 0, enhancementData: '{"1":3}' },
+        ]);
+        await settle();
+
+        expect(grid.querySelector('.collection-badge').textContent).toBe('565.9K');
+        expect(store.collections.collections_market123.milk).toBe(565_924);
+        expect(store.collections.collectionsUpdatedAt_market123).toBeGreaterThan(1000);
+    });
+
+    test('the open page is filtered again by the counts that arrived', async () => {
+        const { panelEl, catsEl } = buildPanel(ZEROS);
+        const tab = document.createElement('div');
+        tab.className = 'TabPanel_tabPanel__tXMJF';
+        const page = panelEl.closest('.AchievementsPanel_collections__qA6CY') ?? panelEl.parentElement;
+        page.classList.add('AchievementsPanel_collections__qA6CY');
+        page.replaceWith(tab);
+        tab.appendChild(page);
+        collectionFilters._rerenderPanel(panelEl);
+
+        send([{ itemHrid: '/items/log', count: 5, enhancementData: '{}' }]);
+        await settle();
+
+        expect(tileFor(catsEl, 'log').classList.contains('cf-c1-9')).toBe(true);
+    });
+
+    test('switched off, a later message changes nothing', async () => {
+        collectionFilters.disable();
+        send([{ itemHrid: '/items/milk', count: 900, enhancementData: '{}' }]);
+        await settle();
+
+        expect(store.collections.collections_market123).toEqual({ milk: 100 });
+    });
+});

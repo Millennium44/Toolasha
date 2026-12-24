@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Collection counts on action cards no longer read 0
+
+With "Show Uncollected Items" on, opening Collections could save every count as 0. The badges now use the exact counts the game sends, so opening Collections once puts them right.
+
 ### Very large enhancing costs no longer freeze the page
 
 The enhancing tooltip and the New Buy Listing form could lock the page for good when an item's expected enhancing cost was enormous, such as high-level gear at a low Enhancing level. They now stop searching and show the estimate.
