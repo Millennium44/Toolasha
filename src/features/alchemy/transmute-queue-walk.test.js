@@ -1249,6 +1249,16 @@ describe('the walk', () => {
             expect(walk.currentStep().catalyst.buyHrid).toBeNull();
         });
 
+        test('a total that leaves out a catalyst with no seller is marked a minimum', async () => {
+            heldTypeOnly();
+            state.asks[PRIME] = 1000;
+            await startWalk();
+            expect(text()).not.toContain('≥');
+            walk.buy.items.push({ hrid: TYPE, count: 2, ask: null, cost: null });
+            walk._render();
+            expect(walkPanel().querySelector('[data-role="buy-total"]').textContent).toContain('≥ ~');
+        });
+
         test('nothing short goes straight to step 1, and so does a catalyst with no seller', async () => {
             heldTypeOnly();
             await startWalk();

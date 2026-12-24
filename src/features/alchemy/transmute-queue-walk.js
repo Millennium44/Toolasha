@@ -1255,7 +1255,9 @@ class TransmuteQueueWalk {
                 line(`${name} ×${formatWithSeparator(item.count)} — ${price}`, 'buy-item');
             }
             const sum = this.buy.items.reduce((acc, item) => acc + (item.cost || 0), 0);
-            if (sum > 0) line(`Total ~${formatKMB(sum)} coins`, 'buy-total');
+            // A catalyst with no seller adds nothing, so the total is only what the listed ones cost
+            const floor = this.buy.items.some((item) => item.cost === null) ? '≥ ' : '';
+            if (sum > 0) line(`Total ${floor}~${formatKMB(sum)} coins`, 'buy-total');
             if (this.buy.leftOut > 0) {
                 const steps = this.buy.leftOut === 1 ? '1 step' : `${this.buy.leftOut} steps`;
                 const rows = this.buy.free === 1 ? '1 queue row is' : `${this.buy.free} queue rows are`;
