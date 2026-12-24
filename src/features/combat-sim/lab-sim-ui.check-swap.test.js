@@ -941,7 +941,7 @@ describe('Check a swap', () => {
             game.editedDTOs = null;
         });
 
-        test('an Upgrade run reads an unread queue first, and runs nothing while it cannot', async () => {
+        test('an Upgrade run reads an unread queue first, and says it left the saved swaps out while it cannot', async () => {
             storage.values['labSimCheckedSwaps_me'] = { combat: [{ hrid: CAPE, level: 7 }], skilling: [] };
             storage.unreadable = true;
             await twoFights(5, 5);
@@ -949,12 +949,13 @@ describe('Check a swap', () => {
             tickOnly('combat_level');
 
             await ui._onUpgradeAnalyze();
-            expect(allSpy).not.toHaveBeenCalled();
-            expect(status()).toContain('could not be read yet');
+            expect(allSpy).toHaveBeenCalledTimes(1);
+            expect(allSpy.mock.calls[0][0].extraCandidates || []).toHaveLength(0);
+            expect(ui.panel.querySelector('#mwi-labsim-swap-note-combat').textContent).toContain('leaves them out');
 
             storage.unreadable = false;
             await ui._onUpgradeAnalyze();
-            expect(allSpy.mock.calls[0][0].extraCandidates).toHaveLength(1);
+            expect(allSpy.mock.calls[1][0].extraCandidates).toHaveLength(1);
         });
 
         test('an all-fights run hands the queued candidates to the analysis and draws and saves their row', async () => {

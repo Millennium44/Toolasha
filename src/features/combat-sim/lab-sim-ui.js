@@ -280,6 +280,7 @@ const CHECKED_SWAPS_KEY = 'labSimCheckedSwaps';
 const SWAP_RETRY_DELAYS_MS = [2000, 5000, 15000, 30000];
 const SWAPS_UNREAD_NOTE = 'Your saved swaps could not be read yet.';
 const SWAPS_UNREAD_RUN_NOTE = 'Your saved swaps could not be read yet, so nothing was run. Try again.';
+const SWAPS_UNREAD_UPGRADE_NOTE = 'Your saved swaps could not be read yet, so this Upgrade run leaves them out.';
 /** The Tune triggers section's choices (open, include, precision, unticked loadouts), per character */
 const TRIGGER_CHOICES_KEY = 'labSimTriggerChoices';
 
@@ -6147,15 +6148,11 @@ class LabSimUI {
         const isAllFights = plan.kind === 'allFights';
 
         // The queued swaps ride along, so an unread queue is read first, as Check does (an ability-order-only run
-        // has no table for them)
+        // has no table for them). They are extra to it, so it still runs without them, and says so
         if (this._swapsUnread && !plan.orderOnly) {
             const read = await this._readSwapsForRun();
             if (!isCurrent()) return release();
-            if (!read) {
-                this._setSwapNote('combat', SWAPS_UNREAD_RUN_NOTE, true);
-                this._setStatus(SWAPS_UNREAD_RUN_NOTE);
-                return release();
-            }
+            if (!read) this._setSwapNote('combat', SWAPS_UNREAD_UPGRADE_NOTE, true);
         }
 
         const crates = this.getSelectedCrates();
