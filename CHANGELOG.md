@@ -100,6 +100,12 @@ On the best valuation, enhancement and net worth costs now update when you level
 - Transmuting for books shows the time and gold for the whole order.
 - House costs, ability links and timing, and the dictionary's View Action button work in every game language.
 
+### Better wave countdown and fill times
+
+- "Wave ~" counts the damage already spent on dead monsters, so it no longer reads far too long late in a wave.
+- Time-to-fill no longer compares your listing with itself.
+- The reroll spend badge includes finished tasks you have not claimed yet.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights
