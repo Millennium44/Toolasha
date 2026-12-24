@@ -2638,6 +2638,23 @@ describe('saved parties', () => {
         expect(lockLabels()).toEqual(['My party', 'Saved: Raid', 'Nobody']);
     });
 
+    test('two members of the same name in a locked party each keep their own pick', async () => {
+        state.savedDb = savedRecord([
+            savedParty('sp-1', 'Twins', [
+                savedMember('Ann', 100, { choice: 'try' }),
+                savedMember('Ann', 101, { choice: 'never' }),
+            ]),
+        ]);
+        editorWith(['Ann', 'Ann']);
+        await mountTab();
+        await choose('saved:sp-1');
+        el('party-name').value = 'Copy';
+        el('save-party').click();
+        await flush();
+        const copy = state.savedDb.parties.find((p) => p.name === 'Copy');
+        expect(copy.members.map((m) => m.choice)).toEqual(['try', 'never']);
+    });
+
     test('every way a save can end: nobody loaded, only you, empty name, duplicate name, write failure, cap', async () => {
         await mountTab();
         host._editor.players = [];

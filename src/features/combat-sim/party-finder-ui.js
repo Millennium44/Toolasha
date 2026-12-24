@@ -2042,7 +2042,7 @@ export class PartyFinderTab {
 
     /**
      * The players the editor holds besides you, as saved-party members with the picks this tab holds for any that
-     * is also a row in the party locked in (matched by name).
+     * is also a row in the party locked in (matched by name, in order: a saved party can hold a name twice).
      * @returns {{members: Array<Object>, count: number}}
      * @private
      */
@@ -2053,9 +2053,10 @@ export class PartyFinderTab {
         const picked = this._el('self')?.value || '';
         if (!selfHrid && picked.startsWith('editor:')) selfHrid = picked.slice('editor:'.length);
         const others = players.filter((p) => p.hrid !== selfHrid);
-        const rows = this._partyLock().rows;
+        const rows = [...this._partyLock().rows];
         const members = others.map((player) => {
-            const row = rows.find((r) => sameDisplayName(r.name, player.name));
+            const at = rows.findIndex((r) => sameDisplayName(r.name, player.name));
+            const row = at < 0 ? null : rows.splice(at, 1)[0];
             const picks = row ? this._partyAuras.get(row.id) : null;
             return {
                 name: player.name,
