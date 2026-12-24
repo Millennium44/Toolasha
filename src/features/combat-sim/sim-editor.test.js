@@ -2440,6 +2440,25 @@ describe('Fetch a party loadout', () => {
         expect(el.querySelector(FETCH_BTN)).not.toBeNull();
     });
 
+    test('a damaged slot in a pasted party is named after Replace party and after Replace one player', async () => {
+        // As `parseShykaiImport` answers a paste whose slot 1 is damaged
+        game.parseImport = () => ({
+            players: [emptyDTO('player2')],
+            names: ['Pal'],
+            skipped: [],
+            notes: [{ slot: 1, damaged: true, text: 'Slot 1 could not be read and was left out' }],
+        });
+
+        for (const button of ['#mwi-csim-import-replace-party', '#mwi-csim-import-replace']) {
+            const el = document.createElement('div');
+            const editor = new SimEditor({ editorEl: el });
+            await editor.initEditor();
+            el.querySelector('#mwi-csim-import-text').value = 'whatever';
+            el.querySelector(button).click();
+            expect(el.textContent).toContain('Slot 1 could not be read and was left out');
+        }
+    });
+
     test('stays after Replace party when the paste is the party you are in now (an older export of it)', async () => {
         viewLoadout.available = true;
         viewLoadout.captured = {};

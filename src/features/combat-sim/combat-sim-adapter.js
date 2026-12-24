@@ -745,6 +745,8 @@ function decodeShykaiImport(jsonString, clientData) {
     // - Multi-slot: {"1": "{...}", "2": "{...}", ...}
     // - Single-player: {"player": {...}, "food": {...}, ...}
     let slotEntries;
+    // Slots of a multi-slot paste that hold something unreadable
+    const damaged = [];
 
     if (typeof parsed === 'object' && parsed !== null && ['1', '2', '3', '4', '5'].some((k) => parsed[k])) {
         // Multi-slot format
@@ -754,9 +756,10 @@ function decodeShykaiImport(jsonString, clientData) {
             if (!slotStr) continue;
             try {
                 const slotData = typeof slotStr === 'string' ? JSON.parse(slotStr) : slotStr;
-                slotEntries.push({ slot: i, data: slotData });
+                if (slotData && typeof slotData === 'object') slotEntries.push({ slot: i, data: slotData });
+                else damaged.push(i);
             } catch {
-                // Skip unparseable slots
+                damaged.push(i);
             }
         }
     } else if (typeof parsed === 'object' && parsed !== null && parsed.player) {
@@ -780,6 +783,9 @@ function decodeShykaiImport(jsonString, clientData) {
     // What the import changed to fit the game's limits, one line per player, shown on the import result so a
     // clamped level or a cut list is not silent. Each carries the pasted slot, like `skipped`.
     const notes = [];
+    for (const slot of damaged) {
+        notes.push({ slot, damaged: true, text: `Slot ${slot} could not be read and was left out` });
+    }
 
     for (const { slot, data: slotData } of slotEntries) {
         const p = slotData.player;

@@ -1574,8 +1574,9 @@ export class SimEditor {
         this._profileStatus = [];
         this._importSkipped = taggedSkipped;
         this._importNotes = (Array.isArray(notes) ? notes : [])
-            .filter((entry) => pastedSlotToHrid[entry.slot])
-            .map((entry) => ({ text: entry.text, hrid: pastedSlotToHrid[entry.slot] }));
+            // A slot that could not be read has no player to hang on, and is said all the same
+            .filter((entry) => entry.damaged || pastedSlotToHrid[entry.slot])
+            .map((entry) => ({ text: entry.text, hrid: pastedSlotToHrid[entry.slot] ?? null }));
         this._externalNote = note || '';
         this._loadoutFetchNote = '';
         this._partyKeyAtLoad = null;
@@ -5736,7 +5737,7 @@ export class SimEditor {
                     ? result.skipped.filter((entry) => entry.slot === usedSlot)
                     : [];
                 const notesForUsed = Array.isArray(result.notes)
-                    ? result.notes.filter((entry) => entry.slot === usedSlot)
+                    ? result.notes.filter((entry) => entry.damaged || entry.slot === usedSlot)
                     : [];
                 this.replacePlayer(
                     this._activeEditPlayer,

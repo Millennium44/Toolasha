@@ -1192,6 +1192,17 @@ describe('a gearless player with any raised combat level is not treated as blank
         expect(parseShykaiImport(payload)).toBeNull();
     });
 
+    test('a multi-slot paste names each damaged slot and keeps the others', () => {
+        const slot = JSON.stringify({ player: { name: 'Pal', staminaLevel: 50 } });
+        const result = parseShykaiImport(JSON.stringify({ 1: '{"player":', 2: slot, 3: 'null' }));
+
+        expect(result.names).toEqual(['Pal']);
+        expect(result.notes.map((note) => [note.slot, note.damaged, note.text])).toEqual([
+            [1, true, 'Slot 1 could not be read and was left out'],
+            [3, true, 'Slot 3 could not be read and was left out'],
+        ]);
+    });
+
     test('a multi-slot paste keeps a gearless, magic-only player alongside a normal one', () => {
         const payload = JSON.stringify({
             1: JSON.stringify({ player: { attackLevel: 80, equipment: [] } }),
