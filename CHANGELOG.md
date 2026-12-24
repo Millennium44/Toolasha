@@ -19,6 +19,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - Combat Statistics says when a key has no price instead of quietly leaving it out of the profit.
 - The philo calculator's Instant column no longer counts essences at the higher asking price, and marks a missing Philosopher's Stone price.
 
+### Profits say when something has no price
+
+The Combat Profit panel and Party Loot now put a * on a figure that leaves out a drop, food or key with no price, and say what is missing. A chest whose key has no price shows ~ in net worth and the inventory, since it reads too high without the key's cost.
+
 <!-- shipped in 3.105.0 -->
 
 ### Right prices for items new to the market
