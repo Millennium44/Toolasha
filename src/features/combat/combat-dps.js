@@ -92,7 +92,13 @@ class CombatDPS {
         this.newBattleHandler = (data, context) => this._onNewBattle(data, context?.socket);
         webSocketHook.on('battle_updated', this.battleHandler);
         webSocketHook.on('new_battle', this.newBattleHandler);
-        this.labyrinthHandler = (data) => noteLabyrinthUpdate(this.labyrinth, data);
+        this.labyrinthHandler = (data) => {
+            try {
+                noteLabyrinthUpdate(this.labyrinth, data);
+            } catch (error) {
+                console.error('[CombatDPS] Reading a labyrinth update failed:', error);
+            }
+        };
         webSocketHook.on('labyrinth_updated', this.labyrinthHandler);
     }
 

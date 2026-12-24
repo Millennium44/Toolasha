@@ -30,7 +30,10 @@ vi.mock('../../core/config.js', () => ({
         getSettingValue: () => 'full',
     },
 }));
-vi.mock('../../core/websocket.js', () => ({ default: { on: () => {}, off: () => {} } }));
+const hooks = vi.hoisted(() => ({}));
+vi.mock('../../core/websocket.js', () => ({
+    default: { on: (type, handler) => (hooks[type] = handler), off: (type) => delete hooks[type] },
+}));
 vi.mock('../../utils/overlay-rows.js', () => ({
     registerRow: (definition) => {
         registered.row = definition;
@@ -38,7 +41,6 @@ vi.mock('../../utils/overlay-rows.js', () => ({
 }));
 
 const combatDPS = (await import('./combat-dps.js')).default;
-const { noteLabyrinthUpdate } = await import('../../utils/labyrinth-session.js');
 
 /** Draw the tile and hand back what it says */
 function draw() {
@@ -339,7 +341,8 @@ describe('two runs that are both on battle 1', () => {
 
     test('a second labyrinth run starts its own total, its rooms do not', () => {
         place.labyrinth = true;
-        const run = (startedAt) => noteLabyrinthUpdate(combatDPS.labyrinth, { labyrinth: { startedAt } });
+        combatDPS.initialize();
+        const run = (startedAt) => hooks.labyrinth_updated({ labyrinth: { startedAt } });
         run('2026-12-22T10:00:00Z');
         fight('2026-12-22T10:00:01Z', 100, 0);
         fight('2026-12-22T10:01:00Z', 100, 2000);
@@ -347,5 +350,7 @@ describe('two runs that are both on battle 1', () => {
         run('2026-12-22T12:00:00Z');
         fight('2026-12-22T12:00:01Z', 490, 10_000);
         expect(combatDPS.damage).toBe(20);
+        combatDPS.disable();
+        expect(hooks.labyrinth_updated).toBeUndefined();
     });
 });
