@@ -157,11 +157,19 @@ describe('transmuting catalysts', () => {
         expect(made(session)).toEqual({ [TRANSMUTATION]: 1 });
     });
 
+    test('the last catalyst returned beside a failure is one spent, not two', async () => {
+        const rows = [[2, 'T0 Tb1 P8']];
+        const session = await play(PRIME, TRANSMUTATION, 'P10 T1 C0 D0 S0', rows, [PRIME, TRANSMUTATION]);
+        expect(session.totalSuccesses).toBe(1);
+        expect(session.catalystsUsed).toEqual({ [TRANSMUTATION]: 1 });
+    });
+
     test('a catalyst made after the slot ran dry is a success', async () => {
         const rows = [[1, 'Tb1 P9']];
         const session = await play(PRIME, TRANSMUTATION, 'P10 C0 D0 S0', rows, [PRIME, TRANSMUTATION]);
         expect(session.totalSuccesses).toBe(1);
         expect(made(session)).toEqual({ [TRANSMUTATION]: 1 });
+        expect(session.catalystsUsed).toEqual({ [TRANSMUTATION]: 0 });
     });
 
     test('a catalyst stack never counted before is not read as made', async () => {

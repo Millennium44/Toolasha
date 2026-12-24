@@ -45,7 +45,7 @@
  * @param {number} options.attemptCount - Attempts this message covered
  * @param {Object} [options.legacyFields] - hrid → session field name to keep populated
  * @param {number} [options.inputSpent] - Items of the catalyst's own kind the action took as its input
- * @param {number} [options.cameBack] - Catalysts of that kind the action produced, onto the same stack
+ * @param {number} [options.cameBack] - Catalysts of that kind the action produced, on any of its stacks
  * @param {boolean} [options.stackKnown] - The ledger holds a baseline for every
  *   stack of this catalyst, so a message with no row for it spent none
  * @returns {number} How many catalysts were recorded as spent
@@ -60,19 +60,25 @@ export function recordCatalystUse(
         session.catalystsUsed = {};
     }
 
-    // A spend outside [0, attempts] is not this action's doing — the player
-    // bought or sold catalysts while the run was going — and the successes are
-    // the honest answer for that message
-    let observed = null;
+    // Summed over the item's stacks: the last catalyst can leave one stack and come back as a new one, which
+    // rose from zero when every stack was known beforehand
+    let net = null;
     let rowSeen = false;
     for (const { row, delta } of noted || []) {
         if (row?.itemHrid !== catalystHrid) continue;
         rowSeen = true;
-        if (delta === null) continue;
-        // A stack that is also the input or the output moved by those as well
-        const spent = cameBack - inputSpent - delta;
-        if (spent < 0 || spent > attemptCount) continue;
-        observed = (observed ?? 0) + spent;
+        const change = delta ?? (stackKnown ? Number(row.count) : null);
+        if (change !== null) net = (net ?? 0) + change;
+    }
+
+    // A spend outside [0, attempts] is not this action's doing — the player
+    // bought or sold catalysts while the run was going — and the successes are
+    // the honest answer for that message
+    let observed = null;
+    if (net !== null) {
+        // The input and the output moved the item as well, when they are the same kind
+        const spent = cameBack - inputSpent - net;
+        if (spent >= 0 && spent <= attemptCount) observed = spent;
     }
     // Every consumption moves the stack, so a known stack that did not move
     // was not spent from — the slot still names a catalyst whose stack ran out
