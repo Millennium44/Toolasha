@@ -7,7 +7,14 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ store: {}, failReads: 0, breakdown: null, damaged: [] }));
+const game = vi.hoisted(() => ({
+    store: {},
+    failReads: 0,
+    breakdown: null,
+    damaged: [],
+    failWrites: 0,
+    beforeWrite: null,
+}));
 
 vi.mock('../../utils/game-server.js', () => ({ isTestServer: () => false, liveGameOrigin: (o) => o }));
 vi.mock('../../core/config.js', () => ({
@@ -36,8 +43,27 @@ vi.mock('../../core/storage.js', () => ({
         },
         damagedRecords: () => game.damaged,
         set: async (key, value) => {
-            game.store[key] = value;
+            if (game.failWrites > 0) {
+                game.failWrites -= 1;
+                return false;
+            }
+            game.beforeWrite?.();
+            // A copy, as the database keeps
+            game.store[key] = structuredClone(value);
             return true;
+        },
+        // The real one reads and writes in one transaction, and answers null when either fails
+        update: async (key, mutate) => {
+            if (game.failReads > 0) return null;
+            if (game.failWrites > 0) {
+                game.failWrites -= 1;
+                return null;
+            }
+            game.beforeWrite?.();
+            const next = mutate(structuredClone(game.store[key]), key in game.store);
+            if (next === undefined) return { written: false, value: game.store[key] };
+            game.store[key] = structuredClone(next);
+            return { written: true, value: next };
         },
     },
 }));
@@ -83,6 +109,8 @@ beforeEach(() => {
     game.store = { [key]: stored() };
     game.failReads = 0;
     game.damaged = [];
+    game.failWrites = 0;
+    game.beforeWrite = null;
     game.breakdown = breakdown(200);
 });
 
@@ -200,6 +228,51 @@ describe('a recording that could not be written yet', () => {
 
         expect(damages()).toEqual([100, 200]);
         expect(game.store[key].session.endedBy).toBe('character switched');
+    });
+
+    test('is kept and tried again when its write is refused', async () => {
+        await switchAway();
+        game.failReads = 0;
+        game.failWrites = 1;
+        await run(SNAPSHOT_MS / 2);
+        await run(SNAPSHOT_MS / 2);
+        expect(damages()).toEqual([100]);
+
+        await run(SNAPSHOT_MS);
+        expect(damages()).toEqual([100, 200]);
+    });
+
+    test('is kept when the last save of a session that could be read is refused', async () => {
+        guildTrialRecorder.initialize('Milky Way');
+        await run(SNAPSHOT_MS);
+        const saved = damages().length;
+        game.breakdown = breakdown(300);
+        game.failWrites = Infinity;
+        guildTrialRecorder._snapshot(Date.now() + 1);
+        guildTrialRecorder.forget();
+        game.breakdown = { ...breakdown(300), active: false };
+        await run(0);
+        expect(damages()).toHaveLength(saved);
+
+        game.failWrites = 0;
+        await run(SNAPSHOT_MS);
+        expect(damages().at(-1)).toBe(300);
+        expect(game.store[key].session.endedBy).toBe('character switched');
+    });
+
+    test('does not replace a newer recording another tab saves between the read and the write', async () => {
+        await switchAway();
+        game.beforeWrite = () => {
+            game.beforeWrite = null;
+            const newer = stored();
+            newer.session = { ...newer.session, startedAt: now + 3_600_000, encounter: 'swarm' };
+            game.store[key] = newer;
+        };
+        game.failReads = 0;
+        await run(SNAPSHOT_MS * 2);
+
+        expect(game.store[key].session.encounter).toBe('swarm');
+        expect(damages()).toEqual([100]);
     });
 
     test('does not replace a newer recording of another trial', async () => {

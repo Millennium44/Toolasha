@@ -1447,7 +1447,7 @@ class GuildTrialRecorder {
                 try {
                     let read = await this._readStoredSession(guildName, characterId);
                     if (!read && this._isDamaged(guildName, characterId)) read = { value: null };
-                    return read && { value: await this._settleUnwritten(key, characterId, read.value) };
+                    return read && (await this._settleUnwritten(key, characterId, read.value));
                 } catch (error) {
                     console.error('[GuildTrialRecorder] Reading the stored session failed:', error);
                     return null;
@@ -1500,13 +1500,14 @@ class GuildTrialRecorder {
     }
 
     /**
-     * Put the recordings held for a key together with what has now been read from it. A newer recording is never
-     * written over: an older held one of the same trial gives it its series, and one of another trial is dropped.
+     * Put the recordings held for a key together with what it holds. A newer recording is never written over: an
+     * older held one of the same trial gives it its series, and one of another trial is dropped. Decided inside the
+     * write, since another tab can save a newer one after the read; and held until the write is on disk.
      *
      * @param {string} key - The key just read
      * @param {string|number|null} characterId - Whose key it is
-     * @param {*} value - What it holds, or null
-     * @returns {Promise<*>} What the key holds now
+     * @param {*} value - What the read answered, or null
+     * @returns {Promise<{value: *}|null>} What the key holds now, or null when the write did not land
      * @private
      */
     async _settleUnwritten(key, characterId, value) {
@@ -1514,17 +1515,46 @@ class GuildTrialRecorder {
         const due = this._unwritten.filter(
             (entry) => entry.key === key && !(this.initialized && entry.session === this.session)
         );
-        if (!due.length) return value;
-        this._unwritten = this._unwritten.filter((entry) => !due.includes(entry));
+        if (!due.length) return { value };
 
         const live = trialSessionStorageKey(this.guildName, this.characterId) === key ? this.session : null;
+        const older = due.filter(({ session }) => live && live !== session && live.startedAt >= session.startedAt);
+        for (const { session } of older) if (this._sameTrial(live, session)) this._mergeSeries(live, session);
+        const release = (entries) => {
+            this._unwritten = this._unwritten.filter((entry) => !entries.includes(entry));
+        };
+        release(older);
+
+        const rest = due.filter((entry) => !older.includes(entry));
+        if (!rest.length) return { value };
+        // Nothing stored under the character's own key: `value` can still be the guild's old shared record
+        const settle = (current) => this._settledRecord(rest, characterId, current ?? value);
+        // A damaged record cannot be read inside the write either, and is written over
+        const damaged = (storage.damagedRecords?.() || []).some((e) => e.store === STORE_NAME && e.key === key);
+        let settled;
+        if (damaged) {
+            const record = settle(null);
+            settled = (await storage.set(key, record, STORE_NAME, true)) ? { value: record } : null;
+        } else {
+            const result = await storage.update(key, settle, STORE_NAME);
+            settled = result && { value: result.value ?? value };
+        }
+        if (settled) release(rest);
+        return settled;
+    }
+
+    /**
+     * What a key should hold once held recordings are put with its record.
+     * @param {Array<{session: Object, pending: Object|null}>} entries - The held recordings
+     * @param {string|number|null} characterId - Whose key it is
+     * @param {*} value - What it holds
+     * @returns {Object|undefined} Undefined when what it holds stays as it is
+     * @private
+     */
+    _settledRecord(entries, characterId, value) {
         let record = this._unwrap(value);
         let changed = false;
-        for (const { session, pending } of due) {
-            if (live && live !== session && live.startedAt >= session.startedAt) {
-                if (this._sameTrial(live, session)) this._mergeSeries(live, session);
-                continue;
-            }
+        for (const { session, pending } of entries) {
             const owner = record.session?.characterId ?? null;
             const stored = owner === null || String(owner) === String(characterId) ? record.session : null;
             if (stored && stored.startedAt > session.startedAt) {
@@ -1537,9 +1567,7 @@ class GuildTrialRecorder {
             }
             changed = true;
         }
-        if (!changed) return value;
-        await storage.set(key, record, STORE_NAME);
-        return record;
+        return changed ? record : undefined;
     }
 
     /**
@@ -1606,8 +1634,10 @@ class GuildTrialRecorder {
                 if (current && this.session) pending = this._pendingForStorage();
             }
 
-            this._release(key, session);
-            await storage.set(key, { session, pendingReconcile: pending }, STORE_NAME);
+            const saved = await storage.set(key, { session, pendingReconcile: pending }, STORE_NAME);
+            // Refused: kept, since the session may be gone from here by the next tick
+            if (saved === false) this._hold({ key, session, pending, guildName, characterId });
+            else this._release(key, session);
         } catch (error) {
             console.error('[GuildTrialRecorder] Saving the session failed:', error);
         }
