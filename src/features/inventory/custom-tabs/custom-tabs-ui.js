@@ -916,6 +916,13 @@ export default class CustomTabsUI {
         // from another script on the page is refused without the first or during the second
         this._configRead = false;
         this._pullsPending = 0;
+        // Whether the last save asked for has yet to land (waiting out its debounce, or failed)
+        this._saveAsks = 0;
+        this._unwritten = false;
+        // How often the player has opened or closed tabs, so an undo does not close one they have since chosen
+        this._openEpoch = Math.random().toString(36).slice(2);
+        this._openToggles = new Map();
+        this._openAllToggles = 0;
         // Bumped by every `_reloadForCurrentCharacter`; only the newest reload
         // is allowed to set `_configCharId`, and it always does
         this._reloadGeneration = 0;
@@ -1308,6 +1315,29 @@ export default class CustomTabsUI {
     }
 
     /**
+     * @returns {boolean} Whether the layout in hand holds a save that has not landed
+     */
+    hasUnwrittenSave() {
+        return this._unwritten;
+    }
+
+    /**
+     * @param {string} tabId
+     * @returns {string} A mark that changes when the player opens or closes this tab, or all of them
+     */
+    openStamp(tabId) {
+        return `${this._openEpoch}:${this._openAllToggles}:${this._openToggles.get(tabId) || 0}`;
+    }
+
+    /**
+     * Write the layout in hand now, for a caller that needs the stored copy to match it.
+     * @returns {Promise<boolean|undefined>} The save
+     */
+    saveHeld() {
+        return this._save();
+    }
+
+    /**
      * Why the layout cannot be edited from outside the panel right now.
      * @returns {string|null}
      */
@@ -1424,6 +1454,7 @@ export default class CustomTabsUI {
         if (generation !== this._reloadGeneration) return;
 
         this._config = loaded;
+        this._unwritten = false;
         adoptConfigBaseline(charId, loaded);
         this._configRead = configWasRead(loaded);
         this._configCharId = charId;
@@ -5228,6 +5259,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     }
 
     _onToggleTabOpen(tabId, open) {
+        this._openToggles.set(tabId, (this._openToggles.get(tabId) || 0) + 1);
         this._config = setTabOpen(this._config, tabId, open);
         this._save();
         this._removeInjectedEls();
@@ -5235,6 +5267,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     }
 
     _onSetAllTabsOpen(open) {
+        this._openAllToggles++;
         this._config = setAllTabsOpen(this._config, open);
         this._removeInjectedEls();
         this._applyLayout();
@@ -5322,7 +5355,11 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             );
             return;
         }
-        return saveConfig(this._configCharId, this._config);
+        const ask = ++this._saveAsks;
+        this._unwritten = true;
+        const written = await saveConfig(this._configCharId, this._config);
+        if (written === true && ask === this._saveAsks) this._unwritten = false;
+        return written;
     }
 
     // -----------------------------------------------------------------------

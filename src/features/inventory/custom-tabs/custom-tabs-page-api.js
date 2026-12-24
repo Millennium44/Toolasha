@@ -7,9 +7,9 @@
  *
  * - Every call names the character it is about. Feature off, a layout not read back from storage, or another
  *   character: refused, `ready: false`.
- * - `apply` takes the fingerprint its operations were planned against. It reads the stored layout first and refuses
- *   when that is not what this page holds (another browser tab has edited it, or a save here has not landed; reload
- *   the page if it stays so), then checks every operation on a copy and commits all of them or none, with nothing
+ * - `apply` takes the fingerprint its operations were planned against. It first writes any save still waiting here,
+ *   reads the stored layout and refuses when that is not what this page holds (another browser tab has edited it:
+ *   reload the page), then checks every operation on a copy and commits all of them or none, with nothing
  *   awaited between the checks and the edit.
  * - A tab never changes parent (the sync merge pairs tabs by place, so a moved one would come back at its old one),
  *   and only an empty tab can be removed.
@@ -27,7 +27,8 @@
  * keeps both lists then, for these removals as for the player's.
  *
  * Answers are plain data: `{ok: true, ...}` or `{ok: false, why}`. `saved: false` on an `ok` edit means the edit is
- * held and drawn but its write failed; the panel's next save carries it.
+ * held and drawn but its write failed; the panel's next save carries it (the next `apply` tries one). A page reload
+ * before that save lands, or a restore that latched the key, can lose it.
  */
 
 import config from '../../../core/config.js';
@@ -59,6 +60,8 @@ import {
 import { customTabsPanel } from './custom-tabs-feature.js';
 
 const NOT_LOADED = 'not loaded';
+const NOT_SAVED = 'the last edit is not saved yet';
+const ELSEWHERE = 'the saved tabs were changed elsewhere; reload the page';
 /** The most edits one call takes (an added tab's items count one each): deletions are remembered only so many at once */
 const MAX_EDITS = 200;
 const MAX_NAME = 100;
@@ -318,10 +321,11 @@ function unbound(tab, itemHrid) {
  * @param {Object} scratch - The layout as the earlier operations left it
  * @param {Object} op - One operation
  * @param {function(*): {tab: Object, parent: Object|null}} find - The tab an id or ref names, or refuse
+ * @param {function(string): string} openStamp - The panel's mark of the player's opening and closing of a tab
  * @returns {{next: Object, inverse: Array<Object>, created?: string}}
  */
 const OPERATIONS = {
-    addTab(scratch, op, find) {
+    addTab(scratch, op, find, openStamp) {
         const parent = op.parentId == null ? null : find(op.parentId).tab;
         const siblings = parent ? parent.children : scratch.tabs;
         const name = nameOf(op.name);
@@ -342,9 +346,10 @@ const OPERATIONS = {
             inverse.unshift({ op: 'removeItem', tabId, itemHrid, level });
         }
         if (index < siblings.length) next = moveTab(next, tabId, index);
-        // Adding opens the parent; an undo closes it again, or keeps it closed
-        if (parent && typeof op.parentOpen === 'boolean') next = setTabOpen(next, parent.id, op.parentOpen);
-        inverse.push({ op: 'removeTab', tabId, ...(parent && !parent.open ? { parentOpen: false } : {}) });
+        // Adding opens the parent. Taking back a removal does not; taking back this add closes it again
+        if (parent && op.keepParent === true) next = setTabOpen(next, parent.id, parent.open === true);
+        const opened = parent && !parent.open && op.keepParent !== true;
+        inverse.push({ op: 'removeTab', tabId, ...(opened ? { closeParent: openStamp(parent.id) } : {}) });
         return { next, inverse, created: tabId };
     },
 
@@ -426,7 +431,7 @@ const OPERATIONS = {
         return { next: moveItem(scratch, source.id, target.id, stored, index), inverse: [back] };
     },
 
-    removeTab(scratch, op, find) {
+    removeTab(scratch, op, find, openStamp) {
         const { tab, parent } = find(op.tabId);
         if (tab.items.length || tab.children.length || Object.keys(tab.loadoutBindings ?? {}).length) {
             refuse('the tab is not empty');
@@ -445,10 +450,11 @@ const OPERATIONS = {
             color: tab.color || null,
             transmuteButton: tab.transmuteButton === true,
             open: tab.open === true,
-            ...(parent ? { parentOpen: parent.open === true } : {}),
+            ...(parent ? { keepParent: true } : {}),
         };
         let next = removeTab(scratch, tab.id);
-        if (parent && typeof op.parentOpen === 'boolean') next = setTabOpen(next, parent.id, op.parentOpen);
+        // Only while the player has not opened or closed it since the add that opened it
+        if (parent && op.closeParent === openStamp(parent.id)) next = setTabOpen(next, parent.id, false);
         return { next, inverse: [again] };
     },
 };
@@ -508,6 +514,14 @@ async function apply(characterId, fingerprint, operations) {
     if (!Array.isArray(operations)) return answer('operations is not a list');
     if (operations.reduce((sum, op) => sum + weight(op), 0) > MAX_EDITS) return answer('too many operations at once');
 
+    // A save still waiting (a hand edit inside its debounce, or one that failed) is written first
+    if (panel.hasUnwrittenSave()) {
+        try {
+            await panel.saveHeld();
+        } catch (error) {
+            console.error('[CustomTabs] Failed to persist the tabs before an edit from another script:', error);
+        }
+    }
     const stored = await readStoredTabs(characterId);
     // Everything may have moved during the read. Nothing is awaited from here until the edit is held and asked saved
     const now = open(characterId);
@@ -517,7 +531,9 @@ async function apply(characterId, fingerprint, operations) {
     if (late) return answer(late);
     if (!stored) return answer('the saved tabs could not be read');
     const { held } = now;
-    if (arrangementMark(stored) !== arrangementMark(held.tabs)) return answer('the layout has changed');
+    if (arrangementMark(stored) !== arrangementMark(held.tabs)) {
+        return answer(panel.hasUnwrittenSave() ? NOT_SAVED : ELSEWHERE);
+    }
 
     const refs = new Map();
     const problems = [];
@@ -533,7 +549,7 @@ async function apply(characterId, fingerprint, operations) {
                 refuse('no such ref');
             }
             if (op.ref !== undefined && (refs.has(op.ref) || findTab(scratch, op.ref))) refuse('that ref is taken');
-            const { next, inverse, created } = OPERATIONS[op.op](scratch, op, find);
+            const { next, inverse, created } = OPERATIONS[op.op](scratch, op, find, (id) => panel.openStamp(id));
             if (op.ref !== undefined) refs.set(op.ref, created);
             scratch = next;
             if (inverse.length) changed = true;

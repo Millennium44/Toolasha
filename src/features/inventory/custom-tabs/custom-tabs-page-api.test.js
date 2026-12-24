@@ -116,6 +116,7 @@ const { flushConfigWrites, _resetConfigRecords, removeItem } = await import('./c
 const { announceSyncPullApplied } = await import('../../../utils/sync-merge-registry.js');
 
 const KEY = `${ME}_inventoryTabs_config`;
+const ELSEWHERE = 'the saved tabs were changed elsewhere; reload the page';
 const tab = (id, more = {}) => ({
     id,
     name: id,
@@ -623,7 +624,7 @@ describe('sync', () => {
         storageMock.kept.set(KEY, structuredClone(other));
         expect(await apply([{ op: 'removeItem', tabId: 'food', itemHrid: CHEESE }])).toMatchObject({
             ok: false,
-            why: 'the layout has changed',
+            why: ELSEWHERE,
         });
         await flush();
         expect(stored()).toEqual(other);
@@ -637,7 +638,7 @@ describe('what another browser tab did', () => {
         elsewhere((copy) => copy.tabs.at(-1).items.push(PLUM));
         const undo = await api.apply(ME, added.undo.fingerprint, added.undo.operations);
         await flush();
-        expect(undo).toMatchObject({ ok: false, why: 'the layout has changed' });
+        expect(undo).toMatchObject({ ok: false, why: ELSEWHERE });
         expect(stored().tabs.at(-1).items).toEqual([CHEESE, PLUM]);
     });
 
@@ -649,7 +650,7 @@ describe('what another browser tab did', () => {
         });
         const undo = await api.apply(ME, answer.undo.fingerprint, answer.undo.operations);
         await flush();
-        expect(undo).toMatchObject({ ok: false, why: 'the layout has changed' });
+        expect(undo).toMatchObject({ ok: false, why: ELSEWHERE });
         expect(stored().tabs[0].name).toBe('Pantry');
     });
 
@@ -763,5 +764,62 @@ describe('after the first review', () => {
         await taking;
         vi.useRealTimers();
         expect(ui._configRead).toBe(true);
+    });
+});
+
+describe('a save that has not landed', () => {
+    const rename = (name) => [{ op: 'renameTab', tabId: 'food', name }];
+
+    test('after a failed write the next apply, an undo too, writes it first', async () => {
+        await start();
+        storageMock.set.mockResolvedValueOnce(false);
+        const answer = await apply(rename('x'));
+        expect(answer.saved).toBe(false);
+        const undo = await api.apply(ME, answer.undo.fingerprint, answer.undo.operations);
+        expect(undo).toMatchObject({ ok: true, saved: true });
+        expect(stored().tabs[0].name).toBe('food');
+    });
+
+    test('while it keeps failing the refusal says the edit is not saved', async () => {
+        await start();
+        storageMock.set.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+        await apply(rename('x'));
+        expect(await apply(rename('y'))).toMatchObject({ ok: false, why: 'the last edit is not saved yet' });
+        expect((await apply(rename('y'))).ok).toBe(true);
+    });
+
+    test('a hand edit still waiting out its debounce is written and then built on', async () => {
+        await start();
+        held.on = true;
+        customTabsPanel()._onDeleteTab('empty');
+        const pending = apply(rename('x'));
+        await vi.waitFor(() => expect(held.queue.length).toBeGreaterThan(0));
+        await flush();
+        expect(await pending).toMatchObject({ ok: true, saved: true });
+        expect(stored().tabs.map((t) => t.name)).toEqual(['x', 'gear']);
+    });
+});
+
+describe('a parent an add opened', () => {
+    const closedParent = () => ({ version: 1, tabs: [tab('p', { open: false })] });
+    const add = [{ op: 'addTab', name: 'one', parentId: 'p' }];
+
+    test.each([
+        ['closed and opened it again', (ui) => [false, true].forEach((open) => ui._onToggleTabOpen('p', open))],
+        ['opened all tabs', (ui) => ui._onSetAllTabsOpen(true)],
+    ])('stays open on undo once the player has %s', async (_name, player) => {
+        await start(closedParent());
+        const answer = await apply(add);
+        player(customTabsPanel());
+        expect((await api.apply(ME, answer.undo.fingerprint, answer.undo.operations)).ok).toBe(true);
+        expect(read().tabs[0].open).toBe(true);
+    });
+
+    test('keeps the state the player gave it when a removal inside it is undone', async () => {
+        await start({ version: 1, tabs: [tab('p', { children: [tab('c')] })] });
+        const answer = await apply([{ op: 'removeTab', tabId: 'c' }]);
+        customTabsPanel()._onToggleTabOpen('p', false);
+        expect((await api.apply(ME, answer.undo.fingerprint, answer.undo.operations)).ok).toBe(true);
+        expect(read().tabs[0].open).toBe(false);
     });
 });
