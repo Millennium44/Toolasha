@@ -744,3 +744,39 @@ describe('build score pricing rules', () => {
         });
     });
 });
+
+describe('pieces gated by total level, stamina or intelligence', () => {
+    // Level requirements as test-server game data carries them (2026-12-22)
+    const piece = (name, skillHrid, level) => ({
+        name,
+        itemLevel: level,
+        equipmentDetail: { levelRequirements: [{ skillHrid, level }] },
+    });
+
+    test('a pouch and a belt count in both scores, a stamina or intelligence charm in the combat one', async () => {
+        mocks.clientData.itemDetailMap = {
+            '/items/guzzling_pouch': piece('Guzzling Pouch', '/skills/total_level', 1250),
+            '/items/orions_belt': piece("Orion's Belt", '/skills/total_level', 1500),
+            '/items/master_stamina_charm': piece('Master Stamina Charm', '/skills/stamina', 100),
+            '/items/master_intelligence_charm': piece('Master Intelligence Charm', '/skills/intelligence', 100),
+        };
+        mocks.askPrices = {
+            '/items/guzzling_pouch': 100_000_000,
+            '/items/orions_belt': 200_000_000,
+            '/items/master_stamina_charm': 40_000_000,
+            '/items/master_intelligence_charm': 30_000_000,
+        };
+        const wearableItemMap = {
+            '/item_locations/pouch': { itemHrid: '/items/guzzling_pouch' },
+            '/item_locations/belt': { itemHrid: '/items/orions_belt' },
+            '/item_locations/charm': { itemHrid: '/items/master_stamina_charm' },
+            // A second charm cannot be worn; the slot name only has to be a non-tool one for the category
+            '/item_locations/ring': { itemHrid: '/items/master_intelligence_charm' },
+        };
+
+        const score = await calculateCombatScore({ profile: { wearableItemMap } });
+
+        expect(score.equipment).toBeCloseTo(370);
+        expect(score.skillerEquipment).toBeCloseTo(300);
+    });
+});

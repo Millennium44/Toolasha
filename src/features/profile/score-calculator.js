@@ -81,7 +81,7 @@ const CAPE_ITEM_TOKEN_DATA = {
 /**
  * Skill classification for equipment categorization
  */
-const COMBAT_SKILLS = ['attack', 'melee', 'defense', 'ranged', 'magic', 'prayer'];
+const COMBAT_SKILLS = ['stamina', 'intelligence', 'attack', 'melee', 'defense', 'ranged', 'magic', 'prayer'];
 const SKILLING_SKILLS = [
     'milking',
     'foraging',
@@ -107,7 +107,10 @@ function categorizeEquipmentItem(slot, equipmentDetail) {
         return { combat: false, skiller: true };
     }
 
-    const requirements = equipmentDetail?.levelRequirements || [];
+    // A total level gate (pouches, belts) says nothing about what the piece is for
+    const requirements = (equipmentDetail?.levelRequirements || []).filter(
+        (req) => req.skillHrid !== '/skills/total_level'
+    );
 
     // No requirements → both scores
     if (requirements.length === 0) {
