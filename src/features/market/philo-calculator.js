@@ -957,18 +957,19 @@ class PhiloCalculator {
      * rather than being re-derived here; a row whose input has no market data
      * there simply contributes no bonus revenue.
      * @param {string} itemHrid - Item being transmuted
+     * @param {string} [sellType] - 'bid' or 'ask'; defaults to the active mode's sell side
      * @returns {number} Coins per action, after market tax
      */
-    getBonusRevenuePerAction(itemHrid) {
-        if (this._bonusRevenueCache.has(itemHrid)) {
-            return this._bonusRevenueCache.get(itemHrid);
+    getBonusRevenuePerAction(itemHrid, sellType = this.getPriceType('sell')) {
+        const cacheKey = `${itemHrid}|${sellType}`;
+        if (this._bonusRevenueCache.has(cacheKey)) {
+            return this._bonusRevenueCache.get(cacheKey);
         }
 
         let total = 0;
         try {
             const transmute = alchemyProfitCalculator.calculateTransmuteProfit(itemHrid);
             const itemDetailMap = dataManager.getInitClientData()?.itemDetailMap || {};
-            const sellType = this.getPriceType('sell');
             for (const drop of transmute?.dropRevenues || []) {
                 if (!drop?.isEssence && !drop?.isRare) continue;
                 // The canonical calculator prices a listed drop on the global mode (and its
@@ -994,7 +995,7 @@ class PhiloCalculator {
             total = 0;
         }
 
-        this._bonusRevenueCache.set(itemHrid, total);
+        this._bonusRevenueCache.set(cacheKey, total);
         return total;
     }
 
@@ -1282,7 +1283,9 @@ class PhiloCalculator {
         const { actionTime, efficiency, estimated, conservation = 0, drinks = [] } = this.getActionStats(itemLevel);
         const actionsPerHour = calculateActionsPerHour(actionTime) * (1 + efficiency);
 
-        const bonusRevenuePerAction = this.getBonusRevenuePerAction(itemHrid);
+        // Each liquidation speed sells the essences on its own side of the book, like every other drop
+        const bonusRevenueInstant = this.getBonusRevenuePerAction(itemHrid, 'bid');
+        const bonusRevenuePatient = this.getBonusRevenuePerAction(itemHrid, 'ask');
 
         // Everything below the setup is the same whichever catalyst and tea the row uses: the value of one
         // successful transmute's drops on each book side. Only the success rate scales it.
@@ -1297,6 +1300,8 @@ class PhiloCalculator {
                 } else if (drop.itemHrid === PHILO_HRID) {
                     // Kept, not sold: the full price, no market tax taken off.
                     const philoPrice = this.getPhiloPrice(sellType);
+                    // No quote on this side and none typed in: the row leaves the stone out, so it is a floor
+                    if (!(philoPrice > 0) && !this._manualPhiloPrice) unpricedBySide[sellType].add(PHILO_HRID);
                     dropValue = this.keepPhilo ? philoPrice : calculatePriceAfterTax(philoPrice);
                 } else {
                     const book = ironCowBook(drop.itemHrid) ?? marketAPI.getPrice(drop.itemHrid, 0);
@@ -1328,6 +1333,7 @@ class PhiloCalculator {
         const valuePerSuccessInstant = valuePerSuccessFor('bid');
         const valuePerSuccessPatient = valuePerSuccessFor('ask');
         const sellsInstant = this.getPriceType('sell') === 'bid';
+        const bonusRevenuePerAction = sellsInstant ? bonusRevenueInstant : bonusRevenuePatient;
 
         // Net items consumed per action (input minus expected self-returns), both sides at bulk scale
         const selfDrop = alchemy.transmuteDropTable.find((d) => d.itemHrid === itemHrid);
@@ -1391,8 +1397,8 @@ class PhiloCalculator {
             // Total cost per transmute action
             const totalCostPerAction = itemCost * bulkMultiplier + catalystCostPerAction + coinCost + teaCostPerAction;
 
-            const evInstant = successRate * valuePerSuccessInstant + bonusRevenuePerAction;
-            const evPatient = successRate * valuePerSuccessPatient + bonusRevenuePerAction;
+            const evInstant = successRate * valuePerSuccessInstant + bonusRevenueInstant;
+            const evPatient = successRate * valuePerSuccessPatient + bonusRevenuePatient;
             const evPerAction = sellsInstant ? evInstant : evPatient;
 
             // Profit per action (EV now includes philo value)

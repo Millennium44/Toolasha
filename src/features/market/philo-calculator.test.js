@@ -857,6 +857,39 @@ describe('pricing mode', () => {
         );
     });
 
+    test('a stone with no quote on a side is named there, not counted as worth nothing', () => {
+        mocks.prices[`${PHILO_HRID}+0`] = { ask: 5_000_000, bid: null };
+        calc.loadDefaultPrices();
+
+        const row = calc.calculateRow(WIDGET_HRID, widget());
+        expect(row.unpricedOutputsInstant).toContain(PHILO_HRID);
+        expect(row.unpricedOutputsPatient).not.toContain(PHILO_HRID);
+
+        // A typed price stands on both sides, so nothing is missing
+        calc.philoPrice = 1_000_000;
+        calc._manualPhiloPrice = true;
+        expect(calc.calculateRow(WIDGET_HRID, widget()).unpricedOutputsInstant).not.toContain(PHILO_HRID);
+    });
+
+    test.each(['conservative', 'optimistic'])('essences sell on each column own side of the book (%s)', (mode) => {
+        const ESSENCE = '/items/alchemy_essence';
+        calc.pricingMode = mode;
+        calc.loadDefaultPrices();
+        const without = calc.calculateRow(WIDGET_HRID, widget());
+
+        mocks.prices[`${ESSENCE}+0`] = { ask: 300, bid: 200 };
+        mocks.bonusDrops = [{ itemHrid: ESSENCE, isEssence: true, dropRate: 0.1, revenuePerAttempt: 30 }];
+        calc._bonusRevenueCache.clear();
+        const row = calc.calculateRow(WIDGET_HRID, widget());
+
+        expect(row.evInstant - without.evInstant).toBeCloseTo(0.1 * 200 * (1 - MARKET_TAX), 6);
+        expect(row.evPatient - without.evPatient).toBeCloseTo(0.1 * 300 * (1 - MARKET_TAX), 6);
+        expect(row.bonusRevenuePerAction).toBeCloseTo(
+            0.1 * (mode === 'conservative' ? 200 : 300) * (1 - MARKET_TAX),
+            6
+        );
+    });
+
     test('a pinned philo price wins over both sides of the book', () => {
         calc.philoPrice = 1_000_000;
         calc._manualPhiloPrice = true;
