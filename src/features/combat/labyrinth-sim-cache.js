@@ -33,6 +33,7 @@ import { abilitiesPart } from './labyrinth-fingerprint.js';
 import labFightRecorder from './labyrinth-fight-recorder.js';
 import { setSimConfigSource } from './labyrinth-accuracy-export.js';
 import { predictedFromSim, compareLab, MIN_LAB_FIGHTS } from './labyrinth-replay-check.js';
+import { labyrinthRulesNow, leftOutText } from './labyrinth-rules.js';
 import { roomXpPerHour } from './labyrinth-formulas.js';
 import { DISCARD_LEGACY } from './labyrinth-outcomes.js';
 import { readScoped, writeScoped } from '../../utils/character-key.js';
@@ -946,7 +947,8 @@ export const simCacheMethods = {
         if (!stillCurrent()) return null;
         if (loaded === null) throw new Error('The recorded fight pool could not be loaded');
         const fingerprint = this._snapshotContentFingerprint();
-        const { candidates } = replayCandidates(labFightRecorder.recordedAttempts(), fingerprint);
+        const rules = labyrinthRulesNow(dataManager.getInitClientData?.());
+        const { candidates, excluded } = replayCandidates(labFightRecorder.recordedAttempts(), fingerprint, rules);
         const itemDetailMap = buildGameDataPayload()?.itemDetailMap;
         const stored = await readReplayCohortSelection();
         if (!stillCurrent()) return null;
@@ -955,6 +957,7 @@ export const simCacheMethods = {
             cohorts: describeReplayCohorts(candidates, itemDetailMap),
             selected: selection.applied ? stored : [],
             max: MAX_REPLAY_GROUPS,
+            leftOut: leftOutText({ older: excluded.olderRules, unknown: excluded.unknownRules }, rules),
         };
     },
 
@@ -990,7 +993,8 @@ export const simCacheMethods = {
         if (loaded === null) throw new Error('The recorded fight pool could not be loaded');
         const fingerprint = this._snapshotContentFingerprint();
         const attempts = labFightRecorder.recordedAttempts();
-        const { candidates, excluded } = replayCandidates(attempts, fingerprint);
+        const rules = labyrinthRulesNow(dataManager.getInitClientData?.());
+        const { candidates, excluded } = replayCandidates(attempts, fingerprint, rules);
         // One payload for the whole replay: every cohort is then simulated and
         // labelled against the same game data. It is a fresh wrapper over the
         // same shared `initClientData` maps on every call and the worker only
@@ -1001,6 +1005,8 @@ export const simCacheMethods = {
         const { chosen: worth, selection } = applyReplayCohortSelection(candidates, stored);
         const diagnostics = {
             excluded,
+            // Fights from other game rules, which the sims below cannot be held against
+            leftOut: leftOutText({ older: excluded.olderRules, unknown: excluded.unknownRules }, rules),
             eligibleGroups: candidates.length,
             failedGroups: 0,
             // Honest either way: with a selection in force this is every

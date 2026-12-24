@@ -1,6 +1,7 @@
 /** Saved room inputs, independent of unrelated loadouts and the current build. */
 import { deriveObserved, MIN_LAB_FIGHTS } from './labyrinth-replay-check.js';
 import { FINGERPRINT_VERSION } from './labyrinth-fingerprint.js';
+import { splitByRules } from './labyrinth-rules.js';
 
 /**
  * A recorded cohort needs at least this many fights before a replay is worth a sim.
@@ -184,13 +185,26 @@ export function replayBuildSummary(inputs, itemDetailMap = {}) {
  * @param {Array<Object>} attempts - Recorded attempts, newest last
  * @param {string|null} [fingerprint] - The current build's fingerprint, which is
  *   what a record with no saved inputs has to match to be replayable at all
+ * @param {Object} [rules] - `labyrinthRulesNow()`. The simulator plays by the rules now loaded, so a fight from
+ *   other rules is counted into `excluded` and never compared. Every reader in the app passes it
  * @returns {{candidates: Array<{group: Object, inputs: Object|null, exploratory: boolean}>,
  *   excluded: Object}}
  */
-export function replayCandidates(attempts, fingerprint) {
+export function replayCandidates(attempts, fingerprint, rules) {
     const cohorts = new Map();
-    const excluded = { build: 0, invalidSnapshot: 0, incomplete: 0, wounded: 0, unknown: 0, legacy: 0, tooFew: 0 };
-    for (const attempt of attempts) {
+    const byRules = rules ? splitByRules(attempts, rules) : { current: attempts, older: [], unknown: [] };
+    const excluded = {
+        olderRules: byRules.older.length,
+        unknownRules: byRules.unknown.length,
+        build: 0,
+        invalidSnapshot: 0,
+        incomplete: 0,
+        wounded: 0,
+        unknown: 0,
+        legacy: 0,
+        tooFew: 0,
+    };
+    for (const attempt of byRules.current) {
         const inputs = copyReplayInputs(attempt.replayInputs);
         if (attempt.replayInputs && !inputs) {
             excluded.invalidSnapshot++;

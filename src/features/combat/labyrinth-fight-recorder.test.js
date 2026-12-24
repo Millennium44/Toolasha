@@ -1204,3 +1204,37 @@ describe('a Reset made here, against a stored pool carrying a far-future clear e
         expect(recorder.recordingStatus().total).toBe(1);
     });
 });
+
+describe('the rules a fight was stamped with', () => {
+    const rules = { server: 'live', era: 'constellation', gameVersion: 'v1.20261223.0', dataVersion: 'd1' };
+    const row = (id, over = {}) => ({
+        recordId: id,
+        monsterHrid: '/monsters/cyclops',
+        roomLevel: 200,
+        seconds: 40,
+        battleStartedAt: 1_000,
+        resolvedAt: 41_000,
+        outcome: 'clear',
+        fingerprint: 'gearA',
+        ...over,
+    });
+
+    test.each([
+        ['a recorded id', 'a'],
+        ['none, as the first builds wrote', undefined],
+    ])('survive a merge with a copy that lacks them, whichever side it is on, with %s', (_name, id) => {
+        for (const [mine, theirs] of [
+            [[row(id, { rules })], [row(id)]],
+            [[row(id)], [row(id, { rules })]],
+        ]) {
+            const { entries } = mergeAttempts(mine, theirs);
+            expect(entries).toHaveLength(1);
+            expect(entries[0].rules).toEqual(rules);
+        }
+    });
+
+    test('are not given to a fight neither copy stamped', () => {
+        const { entries } = mergeAttempts([row('a', { rules }), row('b', { battleStartedAt: 2_000 })], [row('a')]);
+        expect(entries.map((entry) => entry.rules)).toEqual([rules, undefined]);
+    });
+});

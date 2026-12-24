@@ -1,6 +1,7 @@
 /** @vitest-environment happy-dom */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { afterPatchData, stampFor } from '../../__fixtures__/labyrinth-rules.js';
 
 vi.mock('../../core/config.js', () => ({
     default: { getSetting: () => false, getSettingValue: (_k, d) => d, Z_FLOATING_PANEL: 1100 },
@@ -76,6 +77,7 @@ vi.mock('../../core/storage.js', () => ({ default: storageMock }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getSkills: () => null,
+        getInitClientData: () => afterPatchData(),
         getCurrentCharacterId: () => 'char1',
         getCurrentCharacterGameMode: () => 'standard',
     },
@@ -538,7 +540,7 @@ describe('the sim accuracy list opens a room type at a time', () => {
         labyrinthRoomLogs.sinceBaseline = true;
         try {
             [...cards()][1].click();
-            await vi.waitFor(() => expect(accuracy).toHaveBeenCalledWith({ since: true }));
+            await vi.waitFor(() => expect(accuracy).toHaveBeenCalledWith({ since: true, earlier: false }));
         } finally {
             labyrinthRoomLogs.sinceBaseline = false;
         }
@@ -872,6 +874,7 @@ describe('the accuracy view keeps sim-model cohorts apart', () => {
         playerHpStart: 500,
         playerHpEnd: cleared ? 200 : 0,
         predicted,
+        rules: stampFor(afterPatchData()),
     });
 
     test('recorded fights with stored predictions draw the reliability bands', async () => {
@@ -1037,11 +1040,11 @@ describe('marking a point to measure from', () => {
 
     test('the view asks for the period it is showing', async () => {
         await setup(snapshot({ baselineAt: Date.now() }));
-        expect(asked.at(-1)).toEqual({ since: false });
+        expect(asked.at(-1)).toEqual({ since: false, earlier: false });
 
         labyrinthRoomLogs.sinceBaseline = true;
         await labyrinthRoomLogs.renderAccuracy();
-        expect(asked.at(-1)).toEqual({ since: true });
+        expect(asked.at(-1)).toEqual({ since: true, earlier: false });
     });
 
     test('both views are reachable from either', async () => {
@@ -1205,7 +1208,7 @@ describe('the fight recorder path measures whole fights', () => {
         const boss = (cHP, dmgCounter) => ({ ...m(cHP, dmgCounter), atkCounter: 1 });
 
         afterEach(() => {
-            delete dataManager.getInitClientData;
+            dataManager.getInitClientData = () => afterPatchData();
         });
 
         test('an Echo counts as a hit of the cast that landed, whatever is cast next', () => {
@@ -1525,6 +1528,7 @@ describe('the pool tab browses what the recorder holds', () => {
             playerDamageTaken: 500,
             complete: true,
             fingerprint: 'fp-now',
+            rules: stampFor(afterPatchData()),
         };
         for (let i = 0; i < 4; i++) labFightRecorder.noteAttempt({ ...base, monsterHrid: '/monsters/cyclops' });
         labFightRecorder.noteAttempt({
@@ -1576,6 +1580,7 @@ describe('the pool tab browses what the recorder holds', () => {
             playerHpEnd: 0,
             complete: true,
             fingerprint: 'fp-now',
+            rules: stampFor(afterPatchData()),
         });
 
         labyrinthRoomLogs.render(false);
@@ -1622,7 +1627,7 @@ describe('the pool tab browses what the recorder holds', () => {
     });
 
     test('expanding a group lists its recent attempts', () => {
-        labyrinthRoomLogs.expandedPoolGroups.add('/monsters/cyclops:200');
+        labyrinthRoomLogs.expandedPoolGroups.add('/monsters/cyclops:200:current');
         labyrinthRoomLogs.render(false);
         expect(listText()).toContain('lvl 200 · 50s');
     });
@@ -2128,4 +2133,16 @@ describe('Clear survives a sync pull', () => {
         expect(starts(merged)).toEqual([2000, 1000]);
         expect(merged.clearedAt).toBeUndefined();
     });
+});
+
+test('a room one device stamped with its rules and another did not is one room after a merge', () => {
+    const { merge } = mergeForKey('settings', 'labyrinthRoomLogs_char1');
+    const stamped = room({ rules: stampFor(afterPatchData()), rulesSighting: 'x' });
+    for (const [mine, theirs] of [
+        [stamped, room()],
+        [room(), stamped],
+    ]) {
+        const merged = merge({ sessions: [mine] }, { sessions: [theirs] });
+        expect(merged.sessions).toHaveLength(1);
+    }
 });

@@ -5,6 +5,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { afterPatchData, stampFor } from '../../__fixtures__/labyrinth-rules.js';
 
 /** Backing store for the mocked config's settings */
 const settings = vi.hoisted(() => ({ map: new Map() }));
@@ -23,7 +24,7 @@ vi.mock('../../core/data-manager.js', () => ({
     default: {
         getSkills: () => null,
         characterData: null,
-        getInitClientData: () => null,
+        getInitClientData: () => afterPatchData(),
         getCurrentCharacterId: () => 'me',
     },
 }));
@@ -160,6 +161,7 @@ test('replay uses historical room inputs after the current build changes and rep
             cleared: true,
             playerMaxHp: 100,
             playerHpStart: 100,
+            rules: stampFor(afterPatchData()),
             fingerprintVersion: FINGERPRINT_VERSION,
             fingerprint: 'old',
             replayInputs: inputs,
@@ -204,6 +206,7 @@ test('replay exports a distinct named build reference for each historical build'
         cleared: true,
         playerMaxHp: 100,
         playerHpStart: 100,
+        rules: stampFor(afterPatchData()),
         replayInputs: {
             version: 1,
             playerDTO: {
@@ -247,6 +250,7 @@ test('task progress does not fragment a replay build or consume its three-group 
         cleared: true,
         playerMaxHp: 100,
         playerHpStart: 100,
+        rules: stampFor(afterPatchData()),
         replayInputs: {
             version: 1,
             playerDTO: {
@@ -315,6 +319,7 @@ describe('choosing which recorded cohorts a replay runs', () => {
                 cleared: true,
                 playerMaxHp: 100,
                 playerHpStart: 100,
+                rules: stampFor(afterPatchData()),
                 replayInputs: {
                     version: 1,
                     playerDTO: { hrid: 'player1', attackLevel: 10 + cohort },
@@ -1154,7 +1159,7 @@ describe('a 0% result is cached only when its inputs were complete', () => {
 
     afterEach(() => {
         dataManager.characterData = null;
-        dataManager.getInitClientData = () => null;
+        dataManager.getInitClientData = () => afterPatchData();
         delete dataManager.characterEquipment;
         loadoutSnapshot.snapshotsReady = wasReady;
         loadoutSnapshot.snapshots = wasSnapshots;

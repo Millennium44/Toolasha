@@ -51,7 +51,14 @@ describe('splitModelCohorts', () => {
     });
 
     test('handles an empty pool', () => {
-        const empty = { current: [], legacy: [], legacyModel: [], legacyFingerprint: [] };
+        const empty = {
+            current: [],
+            legacy: [],
+            legacyModel: [],
+            legacyFingerprint: [],
+            olderRules: [],
+            unknownRules: [],
+        };
         expect(splitModelCohorts([])).toEqual(empty);
         expect(splitModelCohorts(null)).toEqual(empty);
     });

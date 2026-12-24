@@ -23,11 +23,15 @@ import {
     accuracySummary,
     accuracyBySubject,
     totalsSince,
+    totalsUnderRules,
+    totalsBesides,
+    entriesLeftOut,
     foldRoomResult,
     floorScope,
     supplySighting,
     onlyShroudSpent,
 } from './labyrinth-outcome-log.js';
+import { labyrinthRulesNow, countingRules, countedBeforePatch, leftOutText, rulesServer } from './labyrinth-rules.js';
 import { createPersistedRecord } from '../../utils/persisted-record.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
@@ -64,6 +68,10 @@ export const DISCARD_LEGACY = { migrate: 'discard' };
  * `baselineClearedAt`, unioned as a max, so a fold cannot restore a mark the
  * user took away.
  *
+ * The counts a bucket keeps per set of game rules (`byRules`) are merged one by one, each by the same rule, and
+ * not with the bucket: the fuller copy may come from a device whose build does not keep them, and taking it whole
+ * would forget which fights were fought under the current rules.
+ *
  * A stored document of another version is not merged at all: the version bump
  * exists to drop it, and that drop is the one intentional overwrite here.
  *
@@ -91,7 +99,11 @@ export function mergeOutcomeDocuments(stored, memory) {
     const totals = { ...(stored.totals || {}) };
     for (const [key, bucket] of Object.entries(mine.totals || {})) {
         const theirs = totals[key];
-        totals[key] = theirs && bucketWeight(theirs) > bucketWeight(bucket) ? theirs : bucket;
+        totals[key] = withRulesOf(
+            theirs && bucketWeight(theirs) > bucketWeight(bucket) ? theirs : bucket,
+            theirs,
+            bucket
+        );
     }
 
     const ourClear = Number(stored.clearedAt) || 0;
@@ -149,10 +161,38 @@ export function mergeOutcomeDocuments(stored, memory) {
 function dropClearedBuckets(totals, clearedAt) {
     if (!(clearedAt > 0)) return totals;
     const kept = {};
+    const outlived = (counted) => (Number(counted?.updatedAt) || 0) > clearedAt;
     for (const [key, bucket] of Object.entries(totals)) {
-        if ((Number(bucket?.updatedAt) || 0) > clearedAt) kept[key] = bucket;
+        if (!outlived(bucket)) continue;
+        // The merge may have brought these over from a copy the reset threw away
+        const byRules = Object.entries(bucket.byRules || {});
+        kept[key] = byRules.every(([, counted]) => outlived(counted))
+            ? bucket
+            : { ...bucket, byRules: Object.fromEntries(byRules.filter(([, counted]) => outlived(counted))) };
     }
     return kept;
+}
+
+/**
+ * The copy of a bucket a merge kept, with what both copies knew of the rules its fights were fought under.
+ * @param {Object} winner - The fuller copy
+ * @param {Object|undefined} a - One copy
+ * @param {Object|undefined} b - The other
+ * @returns {Object} `winner` itself when it lacks nothing
+ */
+function withRulesOf(winner, a, b) {
+    const other = winner === a ? b : a;
+    if (!other) return winner;
+    let out = winner;
+    if (!winner.attemptsBeforePatch && other.attemptsBeforePatch) {
+        out = { ...out, attemptsBeforePatch: other.attemptsBeforePatch };
+    }
+    for (const [id, counted] of Object.entries(other.byRules || {})) {
+        const held = out.byRules?.[id];
+        if (held && bucketWeight(held) >= bucketWeight(counted)) continue;
+        out = { ...out, byRules: { ...out.byRules, [id]: counted } };
+    }
+    return out;
 }
 
 /**
@@ -164,13 +204,31 @@ function dropClearedBuckets(totals, clearedAt) {
  *
  * @param {Object} before - The totals as they were
  * @param {Object} after - The totals as the fold left them
+ * The first change since the patch also writes down how many entries the bucket held from before it
+ * (`attemptsBeforePatch`): the clock that says so is the one being overwritten.
+ *
  * @param {number} [now] - The stamp to write; injectable for tests
  * @returns {Object} `after`, with the changed buckets stamped
  */
 export function stampOutcomeUpdates(before, after, now = Date.now()) {
+    const at = Number(now) || 0;
+    const server = rulesServer();
     const stamped = {};
     for (const [key, bucket] of Object.entries(after || {})) {
-        stamped[key] = (before || {})[key] === bucket ? bucket : { ...bucket, updatedAt: Number(now) || 0 };
+        const was = (before || {})[key];
+        if (was === bucket) {
+            stamped[key] = bucket;
+            continue;
+        }
+        stamped[key] = { ...bucket, updatedAt: at };
+        if (was?.attempts > 0 && countedBeforePatch(was.updatedAt, server) && !countedBeforePatch(at, server)) {
+            stamped[key].attemptsBeforePatch = was.attempts;
+        }
+        if (!bucket.byRules) continue;
+        stamped[key].byRules = {};
+        for (const [id, counted] of Object.entries(bucket.byRules)) {
+            stamped[key].byRules[id] = was?.byRules?.[id] === counted ? counted : { ...counted, updatedAt: at };
+        }
     }
     return stamped;
 }
@@ -425,18 +483,22 @@ export const outcomeMethods = {
     /**
      * Fold one finished room — its duration, experience and action outcomes —
      * into the record the accuracy view reads.
-     * @param {Object} result - See foldRoomResult
+     * @param {Object} result - See foldRoomResult; `rulesSighting` is `rulesSighting()` as the room was entered
      */
     async recordRoomResult(result) {
         if (!result?.subjectHrid) return;
         const started = this._outcomeGeneration || 0;
+        // Before the await, with the room: data swapped in while the record loads is not what it was fought under
+        const rules = countingRules(this.labyrinthRules());
+        const rulesKey =
+            rules && result.rulesSighting === rules.sighting ? rules.keyFor(String(result.subjectHrid)) : null;
         await this.loadOutcomes();
         // The room was finished by the character this call started under. A
         // switch during the load means the totals now in memory are somebody
         // else's, and folding into them files one character's room under the
         // other's record.
         if ((this._outcomeGeneration || 0) !== started) return;
-        this._outcomes = stampOutcomeUpdates(this._outcomes, foldRoomResult(this._outcomes, result));
+        this._outcomes = stampOutcomeUpdates(this._outcomes, foldRoomResult(this._outcomes, result, rulesKey));
         await this.saveOutcomes();
     },
 
@@ -464,6 +526,7 @@ export const outcomeMethods = {
         const supplies = supplySighting(labyrinth);
         const shroudOnly = onlyShroudSpent(this._outcomeSupplies, supplies);
         this._outcomeSupplies = supplies;
+        const rules = countingRules(this.labyrinthRules());
         await this.loadOutcomes();
         // This grid is the departing character's floor if a switch landed in
         // the load — `forgetOutcomes()` emptied the totals for the arriving
@@ -474,6 +537,7 @@ export const outcomeMethods = {
         const folded = foldFloorOutcomes(this._outcomes, this._outcomesSeen, readFloorRooms(roomData), {
             scope,
             shroudOnly,
+            rules,
             predictedFor: (hrid, level, kind) => this.predictedClearChance(hrid, level, kind),
         });
         this._outcomes = stampOutcomeUpdates(this._outcomes, folded.totals);
@@ -483,9 +547,30 @@ export const outcomeMethods = {
         await this.saveOutcomes();
     },
 
-    /** What was actually observed for a monster at a level, if anything */
+    /** The game rules now loaded, which every reading here is held to */
+    labyrinthRules() {
+        return labyrinthRulesNow(dataManager.getInitClientData?.());
+    },
+
+    /** The exact game data in use, for a room to be entered with and compared again when it is finished */
+    rulesSighting() {
+        return countingRules(this.labyrinthRules())?.sighting ?? null;
+    },
+
+    /**
+     * What was actually observed for a monster at a level under the current game rules, if anything.
+     * @returns {{attempts: number, clears: number, leftOut: {older: number, unknown: number, text: string}}|null}
+     *   `leftOut` counts the fights not included
+     */
     observedOutcome(monsterHrid, roomLevel) {
-        return this._outcomes[outcomeKey(monsterHrid, roomLevel)] || null;
+        const key = outcomeKey(monsterHrid, roomLevel);
+        const bucket = this._outcomes[key];
+        if (!bucket) return null;
+        const now = this.labyrinthRules();
+        const rules = countingRules(now);
+        const current = totalsUnderRules({ [key]: bucket }, rules);
+        const left = entriesLeftOut({ [key]: bucket }, current, rules, (at) => countedBeforePatch(at, now.server));
+        return { attempts: 0, clears: 0, ...current[key], leftOut: { ...left, text: leftOutText(left, now) } };
     },
 
     /**
@@ -533,10 +618,17 @@ export const outcomeMethods = {
     },
 
     /**
-     * The whole record, judged, for anything that wants to show it.
-     * @returns {Promise<{rows: Array<Object>, summary: Object}>}
+     * The record judged, for anything that wants to show it.
+     *
+     * The rows, summary and groups cover the fights counted under the game's current rules. `leftOut` counts the
+     * ones they do not cover. With `earlier` it is the other way round: everything besides the current rules'
+     * share, judged only by what was predicted at the time and never by today's sims.
+     *
+     * @param {{since?: boolean, earlier?: boolean}} [options]
+     * @returns {Promise<{rows: Array<Object>, summary: Object, earlier: boolean,
+     *   leftOut: {older: number, unknown: number, text: string}}>}
      */
-    async accuracySnapshot({ since = false } = {}) {
+    async accuracySnapshot({ since = false, earlier = false } = {}) {
         await this.loadOutcomes();
         const generation = this._outcomeGeneration || 0;
         // Sorting compares two rooms at a time and asks each for its place in
@@ -547,16 +639,32 @@ export const outcomeMethods = {
             if (!order.has(hrid)) order.set(hrid, this.subjectSortIndex(hrid));
             return order.get(hrid);
         };
-        const totals = since && this._baseline ? totalsSince(this._outcomes, this._baseline.totals) : this._outcomes;
+        const now = this.labyrinthRules();
+        const rules = countingRules(now);
+        const all = since && this._baseline ? totalsSince(this._outcomes, this._baseline.totals) : this._outcomes;
+        let current = totalsUnderRules(this._outcomes, rules);
+        if (since && this._baseline) {
+            current = totalsSince(current, totalsUnderRules(this._baseline.totals, rules));
+        }
+        const leftOutOf = (record) =>
+            entriesLeftOut(record, totalsUnderRules(record, rules), rules, (at) => countedBeforePatch(at, now.server));
+        const left = leftOutOf(this._outcomes);
+        if (since && this._baseline) {
+            // What was left out by the mark already is no part of the period
+            const marked = leftOutOf(this._baseline.totals);
+            left.older = Math.max(0, left.older - marked.older);
+            left.unknown = Math.max(0, left.unknown - marked.unknown);
+        }
+        const totals = earlier ? totalsBesides(all, current) : current;
 
         // Every room in the record is scored against the sim — thousands of
         // them — and on a live record that was over a second of one frame.
         // The rows are built a slice at a time with the browser handed a frame
         // between slices, then sorted exactly as a single pass sorts them.
-        const rows = await this._accuracyRowsSliced(totals, orderOf);
+        const rows = await this._accuracyRowsSliced(totals, orderOf, !earlier);
         // A character switch landed while the slices yielded: the totals in
         // hand are the departing character's. Start over on the arriving one's.
-        if ((this._outcomeGeneration || 0) !== generation) return this.accuracySnapshot({ since });
+        if ((this._outcomeGeneration || 0) !== generation) return this.accuracySnapshot({ since, earlier });
 
         return {
             rows,
@@ -564,6 +672,8 @@ export const outcomeMethods = {
             bySubject: accuracyBySubject(rows, wilsonInterval, orderOf),
             baselineAt: this._baseline?.at || null,
             since: !!(since && this._baseline),
+            earlier,
+            leftOut: { ...left, text: leftOutText(left, now) },
         };
     },
 
@@ -585,15 +695,17 @@ export const outcomeMethods = {
      * @private
      * @param {Object} totals - The record
      * @param {Function} orderOf - (subjectHrid) => sort key
+     * @param {boolean} [live=true] - Judge by today's predictions; false keeps to the ones stored with the record
      * @returns {Promise<Array<Object>>}
      */
-    async _accuracyRowsSliced(totals, orderOf) {
+    async _accuracyRowsSliced(totals, orderOf, live = true) {
         if (!this._skillPredictionCache || this._skillPredictionCache.size > 20000) {
             this._skillPredictionCache = new Map();
         }
         const cache = this._skillPredictionCache;
         let signatureOf = null;
         const predictedFor = (hrid, level, kind) => {
+            if (!live) return null;
             if (kind !== 'skilling' && !String(hrid).startsWith('/skills/')) {
                 return this.predictedClearChance(hrid, level, kind);
             }
@@ -603,7 +715,7 @@ export const outcomeMethods = {
             return cache.get(signature);
         };
 
-        const trialsFor = (hrid, level, kind) => this.roomForecast(hrid, level, kind)?.trials ?? null;
+        const trialsFor = (hrid, level, kind) => (live ? (this.roomForecast(hrid, level, kind)?.trials ?? null) : null);
 
         const rows = [];
         let sliceStart = performance.now();
@@ -691,7 +803,7 @@ export const outcomeMethods = {
      * @returns {Promise<Array<Object>>} One row per monster and level seen
      */
     async labAccuracy() {
-        const { rows, summary } = await this.accuracySnapshot();
+        const { rows, summary, leftOut } = await this.accuracySnapshot();
         const pct = (v, places = 1) => (Number.isFinite(v) ? `${(v * 100).toFixed(places)}%` : '');
 
         console.log(
@@ -702,7 +814,8 @@ export const outcomeMethods = {
                       `${summary.expected.toFixed(1)} clears and you got ${summary.judgedClears}.`) +
                 `\n"likelihood" is how often the sim's own rate would produce a record this lopsided — a small number ` +
                 'means the sim is being contradicted. Rows reading "not simmed" have no prediction on record and none ' +
-                'cached; calculate their tile once and the next fights will be judged.'
+                'cached; calculate their tile once and the next fights will be judged.' +
+                (leftOut.text ? `\n${leftOut.text}.` : '')
         );
         console.table(
             rows.map((row) => ({

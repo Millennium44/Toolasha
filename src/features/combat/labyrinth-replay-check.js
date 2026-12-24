@@ -499,10 +499,14 @@ export function deriveObserved(attempts) {
  * predates the current fingerprint, so nothing reads a mixed rate as a verdict
  * without being told.
  *
+ * Fights from other game rules get rows of their own, so no row's rate mixes the game before a patch with the
+ * game after it.
+ *
  * @param {Array<Object>} attempts - From the recorder
- * @returns {Array<Object>} One summary per monster+level bucket, most-fought first
+ * @param {function(Object): string} [rulesOf] - `poolRulesReader()`: `current`, `older` or `unknown` for a fight
+ * @returns {Array<Object>} One summary per monster+level bucket and set of rules, most-fought first
  */
-export function summarizePool(attempts) {
+export function summarizePool(attempts, rulesOf) {
     const groups = new Map();
 
     for (const attempt of attempts || []) {
@@ -511,13 +515,15 @@ export function summarizePool(attempts) {
 
         const level = Math.max(0, Math.floor(Number(attempt.roomLevel) || 0));
         const bucket = Math.round(level / LEVEL_BUCKET) * LEVEL_BUCKET;
-        const key = `${attempt.monsterHrid}:${bucket}`;
+        const rules = rulesOf ? rulesOf(attempt) : null;
+        const key = `${attempt.monsterHrid}:${bucket}:${rules}`;
         let group = groups.get(key);
         if (!group) {
             group = {
                 monsterHrid: attempt.monsterHrid,
                 monsterName: attempt.monsterName || null,
                 bucket,
+                rules,
                 levels: [],
                 fights: 0,
                 clears: 0,
@@ -573,6 +579,7 @@ export function summarizePool(attempts) {
         monsterHrid: group.monsterHrid,
         monsterName: group.monsterName,
         bucket: group.bucket,
+        ...(group.rules ? { rules: group.rules } : {}),
         roomLevel: median(group.levels),
         levelLow: Math.min(...group.levels),
         levelHigh: Math.max(...group.levels),

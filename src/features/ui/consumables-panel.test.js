@@ -7,6 +7,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { afterPatchData, beforePatchData, stampFor } from '../../__fixtures__/labyrinth-rules.js';
 
 const store = vi.hoisted(() => ({ data: {} }));
 
@@ -2305,7 +2306,9 @@ describe('the labyrinth burn trend', () => {
                 monsterMaxHp: 100,
                 monsterHpEnd: 8,
                 fingerprint: 'gear-a',
+                rules: stampFor(afterPatchData()),
             }));
+            game.clientData = { ...game.clientData, ...afterPatchData() };
             // All but six are from before a level-up
             consumablesPanel._labFightAttempts.forEach((attempt, i) => {
                 attempt.fingerprint = i < 6 ? 'gear-a' : 'gear-old';
@@ -2320,6 +2323,40 @@ describe('the labyrinth burn trend', () => {
 
             expect(fingerprint).toHaveBeenCalled();
             expect(text).toContain('lowering the rush floor is supported');
+        } finally {
+            if (previousBridge === undefined) delete window.Toolasha;
+            else window.Toolasha = previousBridge;
+        }
+    });
+
+    test('the rush-floor verdict leaves out losses from before a patch, and says so', async () => {
+        const previousBridge = window.Toolasha;
+        window.Toolasha = {
+            Combat: {
+                loadoutSnapshot: { snapshotsReady: true },
+                labyrinthClearRate: { _snapshotContentFingerprint: () => 'gear-a' },
+            },
+        };
+        try {
+            game.clientData = { ...game.clientData, ...afterPatchData() };
+            consumablesPanel._labFightAttempts = Array.from({ length: 14 }, () => ({
+                outcome: 'death',
+                complete: true,
+                monsterMaxHp: 100,
+                monsterHpEnd: 8,
+                fingerprint: 'gear-a',
+                rules: stampFor(beforePatchData()),
+            }));
+            consumablesPanel._labFightAttemptsOwner = 'char1';
+
+            const text = await draw([
+                ledgerRun({ key: 'a', torch: 20 }),
+                ledgerRun({ key: 'b', torch: 20 }),
+                ledgerRun({ key: 'c', torch: 20 }),
+            ]);
+
+            expect(text).not.toContain('lowering the rush floor is supported');
+            expect(text).toContain('14 fights from before the patch not counted');
         } finally {
             if (previousBridge === undefined) delete window.Toolasha;
             else window.Toolasha = previousBridge;

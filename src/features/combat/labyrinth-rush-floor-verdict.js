@@ -54,6 +54,7 @@
  */
 
 import { nearMissRemainder, MIN_LAB_FIGHTS } from './labyrinth-replay-check.js';
+import { splitByRules, leftOutText } from './labyrinth-rules.js';
 import { burnSummary } from './labyrinth-run-ledger-math.js';
 
 /**
@@ -96,31 +97,35 @@ function remainderPercent(fraction) {
  * @param {string|null} [input.currentFingerprint] - The build in use now, when known
  * @param {boolean} [input.snapshotsReady] - Whether loadout snapshots have landed;
  *   false means there is no current fingerprint worth comparing against
+ * @param {Object} [input.rules] - `labyrinthRulesNow()`: losses from before a patch do not say how close today's
+ *   fights are. The panel always passes it
  * @param {Object} [options] - Rules, all injectable for tests
  * @param {number} [options.minLosses] - Usable losses a median needs
  * @param {number} [options.minRuns] - Trusted runs a supply average needs
  * @param {number} [options.closeMedian] - At or under this, the losses are close
  * @returns {{verdict: 'supported'|'not-close'|'no-headroom'|'refused',
  *   reason: string|null, text: string, nearMiss: Object, burn: Object|null,
- *   headroom: number|null}}
+ *   headroom: number|null, otherRules: string}} `otherRules` says how many fights the rules left out, or is empty
  */
 export function rushFloorVerdict(
-    { attempts, runs, torchCap, currentFingerprint = null, snapshotsReady = false } = {},
+    { attempts, runs, torchCap, currentFingerprint = null, snapshotsReady = false, rules } = {},
     { minLosses = MIN_LAB_FIGHTS, minRuns = MIN_TRUSTED_RUNS, closeMedian = CLOSE_MEDIAN } = {}
 ) {
     const sourceAttempts = Array.isArray(attempts) ? attempts : [];
     const buildKnown = Boolean(snapshotsReady && currentFingerprint);
     // Only fights stamped with the current fingerprint can describe today's near misses
+    const byRules = rules ? splitByRules(sourceAttempts, rules) : { current: sourceAttempts, older: [], unknown: [] };
     const current = buildKnown
-        ? sourceAttempts.filter((attempt) => String(attempt?.fingerprint || '') === String(currentFingerprint))
+        ? byRules.current.filter((attempt) => String(attempt?.fingerprint || '') === String(currentFingerprint))
         : [];
-    const otherBuilds = sourceAttempts.length - current.length;
+    const otherBuilds = byRules.current.length - current.length;
+    const otherRules = leftOutText({ older: byRules.older.length, unknown: byRules.unknown.length }, rules);
     const nearMiss = nearMissRemainder(current, minLosses);
     const burn = burnSummary(runs, 'torch');
     const cap = Number(torchCap) || 0;
     const headroom = burn && cap > 0 ? cap - burn.average : null;
 
-    const refuse = (reason, text) => ({ verdict: 'refused', reason, text, nearMiss, burn, headroom });
+    const refuse = (reason, text) => ({ verdict: 'refused', reason, text, nearMiss, burn, headroom, otherRules });
 
     if (sourceAttempts.length && !buildKnown) {
         return refuse(
@@ -131,10 +136,11 @@ export function rushFloorVerdict(
     }
 
     if (nearMiss.median === null) {
-        const setAside = otherBuilds
-            ? ` (${otherBuilds} fight${otherBuilds === 1 ? '' : 's'} from other builds ${otherBuilds === 1 ? 'is' : 'are'} ` +
-              'kept but not counted)'
-            : '';
+        const setAside =
+            (otherBuilds
+                ? ` (${otherBuilds} fight${otherBuilds === 1 ? '' : 's'} from other builds ` +
+                  `${otherBuilds === 1 ? 'is' : 'are'} kept but not counted)`
+                : '') + (otherRules ? ` (${otherRules})` : '');
         if (!current.length) {
             return refuse(
                 'no-build-fights',
@@ -168,6 +174,7 @@ export function rushFloorVerdict(
             nearMiss,
             burn,
             headroom,
+            otherRules,
         };
     }
 
@@ -182,6 +189,7 @@ export function rushFloorVerdict(
             nearMiss,
             burn,
             headroom,
+            otherRules,
         };
     }
 
@@ -194,6 +202,7 @@ export function rushFloorVerdict(
         nearMiss,
         burn,
         headroom,
+        otherRules,
     };
 }
 

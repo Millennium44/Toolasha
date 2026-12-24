@@ -1,0 +1,379 @@
+/**
+ * @vitest-environment happy-dom
+ *
+ * Every reader of recorded labyrinth fights, across the patch the live server took on 2026-12-24.
+ *
+ * Each is reached the way the panel reaches it, on a pool that holds fights from before the patch, from after it and
+ * from the minute of the restart: none may count the first or the last toward a reading of the simulator, and each
+ * has to say how many it left out.
+ */
+
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterPatchData, beforePatchData, stampFor } from '../../__fixtures__/labyrinth-rules.js';
+
+const world = vi.hoisted(() => ({
+    clientData: null,
+    character: 'char1',
+    records: new Map(),
+    runs: [],
+}));
+vi.mock('../../core/config.js', () => ({
+    default: { getSetting: () => false, getSettingValue: (_key, fallback) => fallback, Z_FLOATING_PANEL: 1100 },
+}));
+vi.mock('../../core/data-manager.js', () => ({
+    default: {
+        getCurrentCharacterId: () => world.character,
+        getCurrentCharacterName: () => `Name ${world.character}`,
+        getCurrentCharacterGameMode: () => 'standard',
+        getSkills: () => null,
+        getInitClientData: () => world.clientData,
+        characterData: null,
+    },
+}));
+vi.mock('../../core/websocket.js', () => ({ default: { on: () => {}, off: () => {} } }));
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        get: async (key, _store, fallback = null) => world.records.get(key) ?? fallback,
+        getJSON: async () => null,
+        setJSON: async () => true,
+        tryGet: async (key) => {
+            const value = structuredClone(world.records.get(key));
+            return value === undefined ? { found: false, value: null } : { found: true, value };
+        },
+        set: async (key, value) => {
+            world.records.set(key, structuredClone(value));
+            return true;
+        },
+        delete: async (key) => world.records.delete(key),
+        getAllKeys: async () => [...world.records.keys()],
+    },
+}));
+vi.mock('../../utils/adoption-consent.js', () => ({
+    getAdoptionTargetId: async () => 'char1',
+    requestAdoptionConsent: async () => null,
+}));
+vi.mock('./labyrinth-tick-capture.js', () => ({
+    default: {
+        captureStatus: () => ({ capturing: false, ticks: 0 }),
+        isCapturing: () => false,
+        heldTickCount: () => 0,
+        stopCapture: () => {},
+        forgetForCharacterSwitch: () => {},
+    },
+}));
+vi.mock('../combat-sim/combat-sim-adapter.js', () => ({
+    seedSimPriceCache: (cache) => cache,
+    buildGameDataPayload: () => ({}),
+    buildPlayerDTO: () => ({ hrid: 'player1' }),
+    getLabyrinthMonsters: () => [],
+    getCommunityBuffs: () => ({}),
+}));
+vi.mock('../combat-sim/combat-sim-runner.js', () => ({
+    getMaxWorkers: vi.fn(() => 1),
+    runLabyrinthSimulation: async (options) => {
+        world.runs.push(options);
+        return { simulatedTime: 20e9, labyAttemptCount: 1, encounters: 1 };
+    },
+    runBlindBuffProbe: async () => [],
+    runPlayerStatProbe: async () => null,
+    cancelSimulation: () => {},
+}));
+
+import recorder from './labyrinth-fight-recorder.js';
+import { labyrinthRoomLogs as logs } from './labyrinth-room-logs.js';
+import { simCacheMethods } from './labyrinth-sim-cache.js';
+import { FINGERPRINT_VERSION } from './labyrinth-fingerprint.js';
+
+const PATCH = Date.parse('2026-12-24T02:15:00Z');
+const NOW = PATCH + 7_200_000;
+const KEY = 'labyrinthFightRecorder_char1';
+const OLDER = (count) => `${count} fight${count === 1 ? '' : 's'} from before the patch not counted`;
+
+const build = {
+    version: 1,
+    playerDTO: { hrid: 'player1', attackLevel: 23 },
+    crates: [],
+    communityBuffs: {},
+    labyrinthCombatBuffs: [],
+    fullAbilities: true,
+};
+/** Fights as the recorder stored them before it stamped the rules */
+const fights = (count, startedAt, over = {}) =>
+    Array.from({ length: count }, (_, index) => ({
+        recordId: `${startedAt}-${index}`,
+        monsterHrid: '/monsters/cyclops',
+        monsterName: 'Cyclops',
+        roomLevel: 200,
+        seconds: 20,
+        battleStartedAt: startedAt + index * 30_000,
+        resolvedAt: startedAt + index * 30_000 + 20_000,
+        outcome: 'clear',
+        complete: true,
+        cleared: true,
+        monsterMaxHp: 1000,
+        monsterHpEnd: 0,
+        playerMaxHp: 100,
+        playerHpStart: 100,
+        playerHpEnd: 50,
+        predicted: 0.8,
+        model: { fullKit: true, version: '3.103.0' },
+        fingerprintVersion: FINGERPRINT_VERSION,
+        fingerprint: 'gear',
+        replayInputs: build,
+        ...over,
+    }));
+const before = (count, over) => fights(count, PATCH - 86_400_000, over);
+const spanning = () => fights(1, PATCH - 10_000);
+const after = (count, over) => fights(count, PATCH + 60_000, over);
+
+const snapshot = (over = {}) => ({
+    rows: [
+        {
+            subjectHrid: '/monsters/cyclops',
+            kind: 'combat',
+            monster: 'cyclops',
+            level: 200,
+            attempts: 4,
+            clears: 1,
+            predicted: 0.5,
+            observed: 0.25,
+            low: 0,
+            high: 0.6,
+            likelihood: 0.3,
+            verdict: 'consistent',
+        },
+    ],
+    summary: { buckets: 1, attempts: 4, clears: 1, judged: 4, judgedClears: 1, expected: 2, sd: 1, sigma: -1 },
+    bySubject: [],
+    baselineAt: null,
+    since: false,
+    earlier: false,
+    leftOut: { older: 212, unknown: 0, text: OLDER(212) },
+    ...over,
+});
+
+let context;
+let accuracy;
+let downloads;
+
+const load = async (entries) => {
+    world.records.set(KEY, { clearedAt: 0, entries });
+    recorder.forget();
+    await recorder.load();
+};
+const listText = () => logs.panel.querySelector('.mwi-lab-logs-list').textContent;
+
+beforeEach(async () => {
+    window.happyDOM.setURL('https://www.milkywayidle.com/game');
+    vi.setSystemTime(NOW);
+    world.clientData = afterPatchData();
+    world.records.clear();
+    world.runs = [];
+    downloads = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+        downloads.push(blob);
+        return 'blob:test';
+    });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    context = {
+        ...simCacheMethods,
+        _snapshotContentFingerprint: () => 'gear',
+        getSimHours: () => 1,
+        getSimStopRule: () => ({ maxTrials: 10 }),
+    };
+    accuracy = vi.fn(async (options = {}) => snapshot({ earlier: !!options.earlier }));
+    logs.useSimSource({
+        fingerprint: () => 'gear',
+        accuracy,
+        replay: () => context.replayRecordedFights(),
+        replayCohorts: () => context.replayCohortOptions(),
+    });
+    logs.poolAllGear = false;
+    logs.ensurePanel();
+});
+afterEach(async () => {
+    await logs.disable();
+    for (const timer of logs._buttonFlashes?.values() || []) clearTimeout(timer);
+    logs._buttonFlashes?.clear();
+    document.body.textContent = '';
+    window.happyDOM.setURL('about:blank');
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+});
+
+describe('a fight is stamped as it opens', () => {
+    const open = () =>
+        logs.openFight(
+            {
+                roomKey: 'a',
+                monsterHrid: '/monsters/cyclops',
+                monsterName: 'Cyclops',
+                roomLevel: 200,
+                startedAt: NOW,
+                actions: [],
+            },
+            { caughtStart: true, playerMaxHp: 100, playerHp: 100, monsterMaxHp: 100, monsterHp: 100 }
+        );
+
+    test('with the rules loaded then, though the data is swapped before it ends', async () => {
+        await load([]);
+        world.clientData = beforePatchData();
+        open();
+        world.clientData = afterPatchData();
+        logs.fight.playerHpFraction = 0;
+        logs.fight.lastTickAt = logs.fight.battleStartedAt + 20_000;
+        logs.resolveFight('stale');
+
+        const [recorded] = recorder.recordedAttempts();
+        expect(recorded.rules).toMatchObject({
+            server: 'live',
+            era: 'before',
+            gameVersion: 'v1.20260927.0',
+            dataVersion: '2026-11-28T19:47:26Z',
+        });
+        expect(recorded.rules.room).toMatch(/^1:/);
+    });
+
+    test('with nothing while no game data is loaded, so its time has to place it', async () => {
+        await load([]);
+        world.clientData = null;
+        open();
+        logs.fight.playerHpFraction = 0;
+        logs.fight.lastTickAt = logs.fight.battleStartedAt + 20_000;
+        logs.resolveFight('stale');
+        expect(recorder.recordedAttempts()[0]).not.toHaveProperty('rules');
+    });
+});
+
+describe('the replay check', () => {
+    test('simulates only the fights under the current rules, and says how many it left out', async () => {
+        await load([...before(9), ...spanning(), ...after(3)]);
+        const result = await context.replayRecordedFights();
+
+        expect(result.groups.map((group) => group.fights)).toEqual([3]);
+        expect(result.diagnostics.excluded).toMatchObject({ olderRules: 9, unknownRules: 1 });
+        const text = logs.renderReplayResult(result).textContent;
+        expect(text).toContain(OLDER(9));
+        expect(text).toContain('1 fight not counted');
+    });
+
+    test('with too few since the patch it says so and offers the old results under their own name', async () => {
+        await load([...before(9), ...after(1)]);
+        const result = await context.replayRecordedFights();
+
+        expect(world.runs).toHaveLength(0);
+        const text = logs.renderReplayResult(result).textContent;
+        expect(text).toContain('Too few fights under the current game rules');
+        expect(text).toContain('Before the patch (old rules, not compared with the sim)');
+        expect(text).toContain('Cyclops lvl 200: cleared 9 of 9, 20.0s a fight');
+    });
+
+    test('the cohort picker offers none of the old fights', async () => {
+        await load([...before(9), ...after(3)]);
+        logs.cohortChoices = await context.replayCohortOptions();
+
+        expect(logs.cohortChoices.cohorts.map((cohort) => cohort.fights)).toEqual([3]);
+        expect(logs.renderCohortPicker().textContent).toContain(OLDER(9));
+
+        await load(before(9));
+        logs.cohortChoices = await context.replayCohortOptions();
+        expect(logs.cohortChoices.cohorts).toEqual([]);
+        expect(logs.renderCohortPicker().textContent).toContain(OLDER(9));
+    });
+
+    test('a tab still on the old game data compares nothing and says to reload', async () => {
+        world.clientData = beforePatchData();
+        await load([...before(9), ...after(3)]);
+        const result = await context.replayRecordedFights();
+        expect(world.runs).toHaveLength(0);
+        expect(logs.renderReplayResult(result).textContent).toContain('reload it');
+    });
+});
+
+describe('the accuracy view', () => {
+    const draw = async () => {
+        logs.view = 'accuracy';
+        await logs.renderAccuracy();
+        return listText();
+    };
+
+    test('the reliability card measures the current rules and offers the old figure apart from them', async () => {
+        await load([...before(25), ...after(3, { cleared: false, outcome: 'death' })]);
+        const text = await draw();
+        expect(text).toContain('3 fights with a stored prediction — too few to call');
+        expect(text).toContain(
+            'Before the patch (old rules, not the sim now): 25 fights, expected 20.0 clears, got 25'
+        );
+        expect(text).toContain(OLDER(25));
+    });
+
+    test('with enough since the patch the old figure is gone and the count of them stays', async () => {
+        await load([...before(25), ...after(20)]);
+        const text = await draw();
+        expect(text).toContain(OLDER(25));
+        expect(text).not.toContain('Before the patch (old rules');
+    });
+
+    test('a thin reading says it is one, and the old fights are a press away and labeled', async () => {
+        const text = await draw();
+        expect(text).toContain('Too few to call yet: 4 judged under the current game rules, of the 20');
+        expect(text).toContain(OLDER(212));
+
+        const show = [...logs.panel.querySelectorAll('span')].find((el) => el.textContent === 'show them on their own');
+        show.click();
+        await vi.waitFor(() => expect(listText()).toContain('Before the patch: 4 fights'));
+        expect(accuracy).toHaveBeenLastCalledWith({ since: false, earlier: true });
+        expect(listText()).toContain('Old game rules, judged by what was predicted at the time');
+        expect(listText()).toContain('show the current rules');
+    });
+
+    test('nothing counted since the patch says so, with the way to the old fights', async () => {
+        accuracy.mockImplementation(async () => snapshot({ rows: [] }));
+        const text = await draw();
+        expect(text).toContain('No fights counted under the current game rules yet');
+        expect(text).toContain(OLDER(212));
+        expect(text).toContain('show them on their own');
+    });
+
+    test('the exported file separates them and names the rules it was read under', async () => {
+        await load([...before(9), ...spanning(), ...after(3)]);
+        await logs.exportSanitized();
+        const file = JSON.parse(await downloads.at(-1).text());
+        expect(file.attempts).toHaveLength(13);
+        expect(file.reliability).toMatchObject({ olderRulesExcluded: 9, unknownRulesExcluded: 1, count: 3 });
+        expect(file.rules).toMatchObject({ server: 'live', era: 'constellation', gameVersion: 'v1.20261223.0' });
+        expect(file.leftOut.older).toBe(212);
+    });
+
+    test('the copied report says which rules it covers', async () => {
+        let copied = '';
+        vi.stubGlobal('navigator', { clipboard: { writeText: async (text) => (copied = text) } });
+        await logs.exportAccuracy();
+        expect(copied).toContain(`Current game rules only: ${OLDER(212)}`);
+
+        logs.lastAccuracy = snapshot({ earlier: true });
+        await logs.exportAccuracy();
+        expect(copied).toContain('EARLIER RULES');
+        vi.unstubAllGlobals();
+    });
+});
+
+test('the pool keeps every fight on show, the old ones in rows of their own', async () => {
+    await load([...before(9), ...spanning(), ...after(3)]);
+    logs.view = 'pool';
+    logs.render(false);
+    const text = listText();
+    expect(text).toContain('13 fights');
+    expect(text).toContain('Cyclops · lvl 200 · before the patch9/9');
+    expect(text).toContain('Cyclops · lvl 200 · rules not known1/1');
+    expect(text).toContain('Cyclops · lvl 2003/3');
+    expect(text).toContain(OLDER(9));
+});
+
+test('a stamped fight is read by its stamp and not by its time', async () => {
+    const rules = stampFor(afterPatchData(), { monsterHrid: '/monsters/cyclops', replayInputs: build });
+    await load([...before(3, { rules }), ...after(3)]);
+    const result = await context.replayRecordedFights();
+    expect(result.groups.map((group) => group.fights)).toEqual([6]);
+});

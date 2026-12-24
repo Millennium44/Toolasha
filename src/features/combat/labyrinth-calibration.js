@@ -23,6 +23,7 @@
  */
 
 import { FINGERPRINT_VERSION, isCurrentFingerprintVersion } from './labyrinth-fingerprint.js';
+import { splitByRules } from './labyrinth-rules.js';
 
 /**
  * Below this many judged fights a reliability reading is noise, and the panel
@@ -53,7 +54,11 @@ export const CALIBRATION_BANDS = [
  * Split recorded attempts into the cohort a reading may use and the ones it
  * may only count.
  *
- * Two tests, and an attempt has to pass both.
+ * Three tests, and an attempt has to pass each one it is put to.
+ *
+ * The game's rules, asked first so the count of fights left out is the whole of them: a clear chance simulated
+ * for the game as it was says nothing about the game as it is. `olderRules` were fought under other rules than
+ * the ones loaded, `unknownRules` cannot be placed, and neither is measured. See labyrinth-rules.js.
  *
  * `model.fullKit`: attempts recorded since the sim switched every path to full
  * monster abilities carry it, older records do not. Their predictions came from
@@ -73,15 +78,19 @@ export const CALIBRATION_BANDS = [
  * @param {Array<Object>} attempts - From the recorder
  * @param {Object} [options]
  * @param {number} [options.fingerprintVersion] - Version to measure against
+ * @param {Object} [options.rules] - `labyrinthRulesNow()`; every reader in the app passes it, and without it the
+ *   attempts are taken as one set of rules
  * @returns {{current: Array<Object>, legacy: Array<Object>,
- *   legacyModel: Array<Object>, legacyFingerprint: Array<Object>}}
+ *   legacyModel: Array<Object>, legacyFingerprint: Array<Object>,
+ *   olderRules: Array<Object>, unknownRules: Array<Object>}}
  */
-export function splitModelCohorts(attempts, { fingerprintVersion = FINGERPRINT_VERSION } = {}) {
+export function splitModelCohorts(attempts, { fingerprintVersion = FINGERPRINT_VERSION, rules } = {}) {
+    const byRules = rules ? splitByRules(attempts, rules) : { current: attempts, older: [], unknown: [] };
     const current = [];
-    const legacy = [];
+    const legacy = [...byRules.older, ...byRules.unknown];
     const legacyModel = [];
     const legacyFingerprint = [];
-    for (const attempt of attempts || []) {
+    for (const attempt of byRules.current || []) {
         if (!attempt?.model?.fullKit) {
             legacy.push(attempt);
             legacyModel.push(attempt);
@@ -94,7 +103,14 @@ export function splitModelCohorts(attempts, { fingerprintVersion = FINGERPRINT_V
         }
         current.push(attempt);
     }
-    return { current, legacy, legacyModel, legacyFingerprint };
+    return {
+        current,
+        legacy,
+        legacyModel,
+        legacyFingerprint,
+        olderRules: byRules.older,
+        unknownRules: byRules.unknown,
+    };
 }
 
 /**

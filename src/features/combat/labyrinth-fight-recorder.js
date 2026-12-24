@@ -35,7 +35,7 @@
  * ## Bounded
  *
  * A thousand fights, oldest dropped, at a measured 837 bytes a record: ~798 KB
- * per character. Saved replay inputs are referenced, not copied — forty
+ * per character, and about 180 KB more for the game rules each is stamped with. Saved replay inputs are referenced, not copied — forty
  * distinct builds at ~10.4 KB each, about 406 KB — so the whole pool is bounded
  * at roughly 1.20 MB however many builds are cycled through. See MAX_ATTEMPTS
  * and MAX_REPLAY_BUILDS for the arithmetic.
@@ -74,6 +74,7 @@ import {
 import { scriptVersion } from '../../utils/script-version.js';
 import { isTestServer } from '../../utils/game-server.js';
 import { FINGERPRINT_SPEC, FINGERPRINT_VERSION, isCurrentFingerprintVersion } from './labyrinth-fingerprint.js';
+import { copyRulesStamp } from './labyrinth-rules.js';
 
 /** The labyrinth store, shared with the sim cache — this is labyrinth history */
 const STORE = 'labyrinth';
@@ -413,8 +414,24 @@ function readStored(value) {
  * Both sides arrive already expanded — {@link readStored} does that in
  * `mergeAttempts`, which is the only place that knows the marker saying whether
  * expansion is even interpretable. Expanding again here would undo a refusal.
+ *
+ * The rules stamp is no part of a fight's identity, so a copy with it and one without stay one fight; whichever
+ * copy wins, the stamp is kept.
  */
-const unionAttempts = (base, fresh) => mergeById(attemptIdentity, oldestFirst)(base, fresh).slice(-MAX_ATTEMPTS);
+const unionAttempts = (base, fresh) => {
+    const merged = mergeById(attemptIdentity, oldestFirst)(base, fresh).slice(-MAX_ATTEMPTS);
+    const stamped = new Map();
+    for (const list of [base, fresh]) {
+        for (const entry of Array.isArray(list) ? list : []) {
+            if (entry?.rules) stamped.set(attemptIdentity(entry), entry.rules);
+        }
+    }
+    if (!stamped.size) return merged;
+    return merged.map((entry) => {
+        const rules = entry?.rules ? null : stamped.get(attemptIdentity(entry));
+        return rules ? { ...entry, rules } : entry;
+    });
+};
 
 /**
  * The fold as stored and synced: the union above, with the clear's epoch applied.
@@ -690,6 +707,8 @@ function persist() {
  *   (gear and combat levels), version-tagged by the fingerprint module
  * @param {number} [attempt.predicted] - The cached clear chance in effect when the
  *   fight was recorded (0..1), or absent when no sim had run for the room
+ * @param {Object} [attempt.rules] - `rulesStamp()` taken as the fight opened. Absent on a fight recorded before
+ *   stamps existed, or while no game data was loaded; its time then says which rules it was under
  */
 export function noteAttempt(attempt) {
     if (!attempt || !attempt.monsterHrid) return;
@@ -778,6 +797,8 @@ export function noteAttempt(attempt) {
         // this field existed, and those read as version 1 — the gear-only
         // fingerprint — wherever they are split into cohorts.
         fingerprintVersion: FINGERPRINT_VERSION,
+        // Left off rather than written as null: absent is how every older record reads
+        ...(copyRulesStamp(attempt.rules) ? { rules: copyRulesStamp(attempt.rules) } : {}),
         // The clear chance the sim was claiming when the fight was recorded —
         // the prediction at entry, not one recomputed later by a newer engine.
         // Null when no sim had run for the room; old records lack the field.

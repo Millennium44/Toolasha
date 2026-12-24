@@ -17,6 +17,7 @@ import { splitModelCohorts, calibrationReport } from './labyrinth-calibration.js
 import tickCapture from './labyrinth-tick-capture.js';
 import { FINGERPRINT_SPEC, FINGERPRINT_VERSION } from './labyrinth-fingerprint.js';
 import { isTestServer } from '../../utils/game-server.js';
+import { leftOutText } from './labyrinth-rules.js';
 
 /**
  * Where the sim's stop rule and hour budget are read from at export time.
@@ -149,10 +150,13 @@ export function sanitizeExport(value) {
  * @param {Array<Object>} [input.attempts] - The recorder's pool, markers and all
  * @param {Object} [input.replay] - A calibration replay result, when one was run
  * @param {Object} [input.character] - `{characterId, characterName}`, stripped/hashed in sanitized mode
+ * @param {Object} [input.rules] - `labyrinthRulesNow()`; the panel always passes it
  * @returns {Object}
  */
-export function buildAccuracyExport({ snapshot = null, attempts = [], replay = null, character = null } = {}) {
-    const { current, legacy, legacyModel, legacyFingerprint } = splitModelCohorts(attempts);
+export function buildAccuracyExport({ snapshot = null, attempts = [], replay = null, character = null, rules } = {}) {
+    const { current, legacy, legacyModel, legacyFingerprint, olderRules, unknownRules } = splitModelCohorts(attempts, {
+        rules,
+    });
     return {
         format: 'toolasha-labyrinth-accuracy',
         version: 1,
@@ -160,6 +164,21 @@ export function buildAccuracyExport({ snapshot = null, attempts = [], replay = n
         ...exportMeta(),
         characterId: character?.characterId ?? null,
         characterName: character?.characterName ?? null,
+        // The game rules loaded when the file was written. Each attempt carries its own as `rules`, or none when
+        // it was recorded before fights were stamped
+        rules: rules
+            ? {
+                  server: rules.server,
+                  era: rules.era,
+                  stale: rules.stale,
+                  gameVersion: rules.gameVersion,
+                  dataVersion: rules.dataVersion,
+              }
+            : null,
+        // Which fights `summary`, `rows` and `bySubject` cover: the current rules' (`current`) or the rest
+        // (`earlier`), and how many entries the current rules leave out
+        rulesCovered: snapshot ? (snapshot.earlier ? 'earlier' : 'current') : null,
+        leftOut: snapshot?.leftOut ?? null,
         summary: snapshot?.summary ?? null,
         rows: snapshot?.rows ?? [],
         bySubject: snapshot?.bySubject ?? [],
@@ -171,6 +190,9 @@ export function buildAccuracyExport({ snapshot = null, attempts = [], replay = n
             legacyExcluded: legacy.length,
             legacyModelExcluded: legacyModel.length,
             legacyFingerprintExcluded: legacyFingerprint.length,
+            olderRulesExcluded: olderRules.length,
+            unknownRulesExcluded: unknownRules.length,
+            rulesNote: leftOutText({ older: olderRules.length, unknown: unknownRules.length }, rules),
         },
         // The tick-capture file this export can be paired with, when one was
         // saved this session (guarded: test doubles may not carry the accessor)

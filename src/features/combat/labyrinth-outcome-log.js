@@ -33,6 +33,16 @@
  * how much history the migration set aside instead of appearing to lose it.
  * The raw `attempts`/`clears` are untouched by any of this — they are the
  * server's own count of what happened in a room and belong to no cohort.
+ *
+ * ## The game's rules
+ *
+ * The third boundary, and one the sums above cannot carry: a patch moves what a room *is*, so its win rate, its
+ * time and its action rates from before are all evidence about another room. A bucket therefore counts twice. Its
+ * own fields stay what they always were, everything that ever happened, which is also what an older build reads
+ * and what two devices weigh a merge by. `byRules` holds the same counters again for what was counted under one
+ * known set of rules, by the key `countingRules()` gives. Anything a build without `byRules` counted, or that
+ * may have happened on either side of a patch, is in the totals and in no such count: it is left out and said so,
+ * never taken for current.
  */
 
 import { FINGERPRINT_VERSION } from './labyrinth-fingerprint.js';
@@ -245,15 +255,19 @@ export function rotateCohortForFingerprint(bucket, version = FINGERPRINT_VERSION
  * @param {boolean} [options.shroudOnly] - The shroud count fell and the torch count did not since the last grid
  *   of this floor, so a room that cleared was shrouded rather than won
  * @param {Function} [options.predictedFor] - (subjectHrid, roomLevel, kind) => rate or null
+ * @param {Object|null} [options.rules] - `countingRules()`, or null while the game's rules cannot be told
  * @returns {{totals: Object, seen: Object, changed: boolean, seenChanged: boolean}} New state
  */
 export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
-    const { scope = '', predictedFor, shroudOnly = false } = options;
+    const { scope = '', predictedFor, shroudOnly = false, rules = null } = options;
     const nextTotals = { ...totals };
     // Rebuilt from this grid rather than merged into the old one, so descending
     // a floor drops the previous floor's squares instead of accumulating a map
     // of every room of the whole run
     const nextSeen = {};
+    // What this grid adds happened since the last one was read, so it belongs to these rules only if that one was
+    // read under them too: the entries of a run that spans a patch, read after it, may be from either side
+    const sameRules = !!rules && Object.values(seen || {})[0]?.rules === rules.sighting;
     let changed = false;
     // Reported separately because the room state has to be saved even when no
     // fight was counted — it is the only thing stopping the next session
@@ -291,14 +305,22 @@ export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
             // the next fold reading that drop to zero as a fresh run of attempts
             entryCount: Math.max(room.entryCount, priorEntries),
             isCleared: room.isCleared || priorCleared,
+            ...(rules ? { rules: rules.sighting } : {}),
         };
+        // Whether an entry of this room was counted under these rules. A clear whose entries were not is no
+        // sample of them: counted alone it would be a room won every time it was tried
+        const countedEntry =
+            sameRules &&
+            (room.entryCount > priorEntries || (continuing && before.rules === next.rules && !!before.counted));
+        if (countedEntry) next.counted = true;
         nextSeen[room.coord] = next;
         if (
             !before ||
             before.scope !== next.scope ||
             before.subjectHrid !== next.subjectHrid ||
             before.entryCount !== next.entryCount ||
-            before.isCleared !== next.isCleared
+            before.isCleared !== next.isCleared ||
+            before.rules !== next.rules
         ) {
             seenChanged = true;
         }
@@ -319,60 +341,84 @@ export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
         if (newEntries === 0 && newClear === 0) continue;
 
         const key = outcomeKey(subjectHrid, roomLevel);
-        const bucket = rotateCohortForFingerprint(
-            nextTotals[key] || { subjectHrid, kind, roomLevel, attempts: 0, clears: 0 }
-        );
         const predicted = predictedFor ? rateOrNaN(predictedFor(subjectHrid, roomLevel, kind)) : NaN;
-        const clears = bucket.clears + newClear;
-        // The full-kit cohort: attempts folded with a prediction in effect at
-        // fold time, under the current (full-ability) sim model. Expected clears
-        // and their variance accumulate per fold at that moment's rate, so the
-        // headline judges each fight against the claim actually on screen —
-        // never against one recomputed later by a newer engine. Buckets written
-        // before these counters existed carry none and read as the legacy
-        // cohort, which the headline excludes rather than deletes.
-        //
-        // Judged moves in lockstep with `attempts` below — the SAME delta, not
-        // `max(newEntries, newClear)`. An entry and its clear usually arrive in
-        // separate floor updates, so the old max counted every such clear as a
-        // second judged attempt and banked a second expected clear for it;
-        // a real record read "expected 3296 over 3927" against 2601 actual
-        // fights and called itself 109 sd below the sim (2026-08-29).
-        const nextAttempts = Math.max(bucket.attempts + newEntries, clears);
-        const counted = nextAttempts - bucket.attempts;
-        const priorJudged = Number(bucket.fullKitJudged) || 0;
-        const cohort = Number.isFinite(predicted)
-            ? {
-                  fullKitJudged: priorJudged + counted,
-                  // A clear whose attempt never entered the cohort (folded
-                  // before these counters, or without a prediction) does not
-                  // get its clear judged either — clears can never outnumber
-                  // the attempts they are judged against
-                  fullKitJudgedClears: Math.min(
-                      (Number(bucket.fullKitJudgedClears) || 0) + newClear,
-                      priorJudged + counted
-                  ),
-                  fullKitExpected: (Number(bucket.fullKitExpected) || 0) + predicted * counted,
-                  fullKitVariance: (Number(bucket.fullKitVariance) || 0) + predicted * (1 - predicted) * counted,
-              }
-            : {};
-        nextTotals[key] = {
-            ...bucket,
-            subjectHrid,
-            kind: kind || bucket.kind || '',
-            // A room won on the first try can clear before any update showed it
-            // being entered, and a clear that outran its own attempt would give
-            // a rate above 100%. The victory was an attempt whether or not the
-            // entry count was ever seen to rise.
-            attempts: nextAttempts,
-            clears,
-            ...(Number.isFinite(predicted) ? { predicted } : {}),
-            ...cohort,
-        };
+        const count = (bucket) =>
+            countEntries(bucket, { subjectHrid, kind, roomLevel }, { newEntries, newClear, predicted });
+        nextTotals[key] = countUnderRules(nextTotals[key], count, countedEntry ? rules.keyFor(subjectHrid) : null);
         changed = true;
     }
 
     return { totals: nextTotals, seen: nextSeen, changed, seenChanged };
+}
+
+/**
+ * Apply one count to a bucket, and again to its count under the rules it happened under.
+ * @param {Object|undefined} held - The bucket so far
+ * @param {function(Object|undefined): Object} count - Bucket => bucket with the count added
+ * @param {string|null} rulesKey - Null when nothing says which rules it was
+ * @returns {Object} The new bucket
+ */
+function countUnderRules(held, count, rulesKey) {
+    const bucket = count(held);
+    if (!rulesKey) return bucket;
+    return { ...bucket, byRules: { ...held?.byRules, [rulesKey]: count(held?.byRules?.[rulesKey]) } };
+}
+
+/**
+ * A bucket with one room's new entries and clear added.
+ * @param {Object|undefined} held - The bucket so far
+ * @param {{subjectHrid: string, kind: string, roomLevel: number}} room
+ * @param {{newEntries: number, newClear: number, predicted: number}} seen - `predicted` is NaN without a sim
+ * @returns {Object}
+ */
+function countEntries(held, { subjectHrid, kind, roomLevel }, { newEntries, newClear, predicted }) {
+    const bucket = rotateCohortForFingerprint(held || { subjectHrid, kind, roomLevel, attempts: 0, clears: 0 });
+    const clears = bucket.clears + newClear;
+    // The full-kit cohort: attempts folded with a prediction in effect at
+    // fold time, under the current (full-ability) sim model. Expected clears
+    // and their variance accumulate per fold at that moment's rate, so the
+    // headline judges each fight against the claim actually on screen —
+    // never against one recomputed later by a newer engine. Buckets written
+    // before these counters existed carry none and read as the legacy
+    // cohort, which the headline excludes rather than deletes.
+    //
+    // Judged moves in lockstep with `attempts` below — the SAME delta, not
+    // `max(newEntries, newClear)`. An entry and its clear usually arrive in
+    // separate floor updates, so the old max counted every such clear as a
+    // second judged attempt and banked a second expected clear for it;
+    // a real record read "expected 3296 over 3927" against 2601 actual
+    // fights and called itself 109 sd below the sim (2026-08-29).
+    const nextAttempts = Math.max(bucket.attempts + newEntries, clears);
+    const counted = nextAttempts - bucket.attempts;
+    const priorJudged = Number(bucket.fullKitJudged) || 0;
+    const cohort = Number.isFinite(predicted)
+        ? {
+              fullKitJudged: priorJudged + counted,
+              // A clear whose attempt never entered the cohort (folded
+              // before these counters, or without a prediction) does not
+              // get its clear judged either — clears can never outnumber
+              // the attempts they are judged against
+              fullKitJudgedClears: Math.min(
+                  (Number(bucket.fullKitJudgedClears) || 0) + newClear,
+                  priorJudged + counted
+              ),
+              fullKitExpected: (Number(bucket.fullKitExpected) || 0) + predicted * counted,
+              fullKitVariance: (Number(bucket.fullKitVariance) || 0) + predicted * (1 - predicted) * counted,
+          }
+        : {};
+    return {
+        ...bucket,
+        subjectHrid,
+        kind: kind || bucket.kind || '',
+        // A room won on the first try can clear before any update showed it
+        // being entered, and a clear that outran its own attempt would give
+        // a rate above 100%. The victory was an attempt whether or not the
+        // entry count was ever seen to rise.
+        attempts: nextAttempts,
+        clears,
+        ...(Number.isFinite(predicted) ? { predicted } : {}),
+        ...cohort,
+    };
 }
 
 /**
@@ -400,15 +446,31 @@ export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
  * @param {Object} result - { subjectHrid, roomLevel, kind, cleared, seconds, xp,
  *   actions, successes, doubles, predictedSeconds, predictedSuccess,
  *   predictedDouble, serverSuccess, serverDouble }
+ * @param {string|null} [rulesKey] - `countingRules().keyFor(...)` when the whole visit was under the current rules
  * @returns {Object} New totals
  */
-export function foldRoomResult(totals, result) {
+export function foldRoomResult(totals, result, rulesKey = null) {
     const subjectHrid = result?.subjectHrid;
     if (!subjectHrid) return totals || {};
 
     const roomLevel = Math.max(0, Math.floor(Number(result.roomLevel) || 0));
     const key = outcomeKey(subjectHrid, roomLevel);
-    const bucket = (totals || {})[key] || { subjectHrid, kind: result.kind || '', roomLevel, attempts: 0, clears: 0 };
+    return {
+        ...totals,
+        [key]: countUnderRules((totals || {})[key], (held) => countVisit(held, result, roomLevel), rulesKey),
+    };
+}
+
+/**
+ * A bucket with one finished visit added.
+ * @param {Object|undefined} held - The bucket so far
+ * @param {Object} result - See {@link foldRoomResult}
+ * @param {number} roomLevel - The room's level, as the bucket holds it
+ * @returns {Object}
+ */
+function countVisit(held, result, roomLevel) {
+    const subjectHrid = result.subjectHrid;
+    const bucket = held || { subjectHrid, kind: result.kind || '', roomLevel, attempts: 0, clears: 0 };
     const add = (field, value) => (bucket[field] || 0) + Math.max(0, Number(value) || 0);
 
     // Each room's own rate, kept as a running sum and sum of squares so a mean
@@ -460,27 +522,120 @@ export function foldRoomResult(totals, result) {
     }
 
     return {
-        ...totals,
-        [key]: {
-            ...bucket,
-            subjectHrid,
-            kind: result.kind || bucket.kind || '',
-            roomLevel,
-            rooms: add('rooms', 1),
-            seconds: add('seconds', result.seconds),
-            clearedRooms: add('clearedRooms', result.cleared ? 1 : 0),
-            clearedSeconds: add('clearedSeconds', result.cleared ? result.seconds : 0),
-            xp: add('xp', result.xp),
-            actions: add('actions', result.actions),
-            successes: add('successes', result.successes),
-            doubles: add('doubles', result.doubles),
-            fights: add('fights', result.fights),
-            fightSeconds: add('fightSeconds', result.fightSeconds),
-            fightSquares: add('fightSquares', result.fightSquares),
-            ...ratios,
-            ...stamp,
-        },
+        ...bucket,
+        subjectHrid,
+        kind: result.kind || bucket.kind || '',
+        roomLevel,
+        rooms: add('rooms', 1),
+        seconds: add('seconds', result.seconds),
+        clearedRooms: add('clearedRooms', result.cleared ? 1 : 0),
+        clearedSeconds: add('clearedSeconds', result.cleared ? result.seconds : 0),
+        xp: add('xp', result.xp),
+        actions: add('actions', result.actions),
+        successes: add('successes', result.successes),
+        doubles: add('doubles', result.doubles),
+        fights: add('fights', result.fights),
+        fightSeconds: add('fightSeconds', result.fightSeconds),
+        fightSquares: add('fightSquares', result.fightSquares),
+        ...ratios,
+        ...stamp,
     };
+}
+
+/** What a bucket last heard of a room's rates: a claim about the game as it was when it was written */
+const CLAIMS = [
+    'predicted',
+    'predictedSeconds',
+    'predictedFightSeconds',
+    'predictedSuccess',
+    'predictedDouble',
+    'serverSuccess',
+    'serverDouble',
+];
+
+/**
+ * The record as counted under the current rules alone.
+ * @param {Object} totals - The record
+ * @param {{keyFor: function(string): string}|null} rules - `countingRules()`; null gives an empty record, since
+ *   nothing can then be called current
+ * @returns {Object} Buckets of the usual shape
+ */
+export function totalsUnderRules(totals, rules) {
+    const out = {};
+    if (!rules) return out;
+    for (const [key, bucket] of Object.entries(totals || {})) {
+        const counted = bucket?.byRules?.[rules.keyFor(bucketSubject(bucket))];
+        if (counted) out[key] = counted;
+    }
+    return out;
+}
+
+/**
+ * What the record holds besides the current rules' share: the fights from before a patch, and the ones that
+ * nothing places on either side of it.
+ *
+ * Each room keeps the claims made at the time. Where the room was also counted under the current rules its last
+ * stamped claims are today's, so they go, and the clear chance is the mean of the ones its fights were judged by.
+ *
+ * @param {Object} totals - The record
+ * @param {Object} current - The same record through {@link totalsUnderRules}
+ * @returns {Object} Buckets of the usual shape
+ */
+export function totalsBesides(totals, current) {
+    const out = {};
+    for (const [key, bucket] of Object.entries(totals || {})) {
+        const now = current?.[key];
+        if (!now) {
+            out[key] = bucket;
+            continue;
+        }
+        // A merge can leave the share the fuller of the two; there is nothing besides it then
+        if ((Number(now.attempts) || 0) >= (Number(bucket.attempts) || 0)) continue;
+        const rest = totalsSince({ [key]: bucket }, { [key]: now })[key];
+        if (!rest) continue;
+        const { judged, expected } = repairedCohort(rest);
+        const past = { ...rest };
+        for (const field of CLAIMS) delete past[field];
+        if (judged > 0) past.predicted = expected / judged;
+        out[key] = past;
+    }
+    return out;
+}
+
+/**
+ * How many entries a reading under the current rules leaves out, and how many of them are surely from before.
+ *
+ * An entry counts as from before when it was counted under other rules, or when the room had not been counted
+ * into since the patch the last time anything could tell (`attemptsBeforePatch`, or the bucket's own clock).
+ *
+ * @param {Object} totals - The record
+ * @param {Object} current - The same record through {@link totalsUnderRules}
+ * @param {{keyFor: function(string): string}|null} rules - `countingRules()`
+ * @param {function(number): boolean} isBefore - Whether a moment is before the patch
+ * @returns {{older: number, unknown: number}}
+ */
+export function entriesLeftOut(totals, current, rules, isBefore) {
+    const out = { older: 0, unknown: 0 };
+    for (const [key, bucket] of Object.entries(totals || {})) {
+        const attempts = Math.max(0, Number(bucket?.attempts) || 0);
+        const left = Math.max(0, attempts - (Number(current?.[key]?.attempts) || 0));
+        if (!left) continue;
+        const own = rules?.keyFor(bucketSubject(bucket));
+        // What was filed under the rules from before the patch is part of what the room held when it landed
+        let filedBefore = 0;
+        let filedOther = 0;
+        for (const [id, counted] of Object.entries(bucket.byRules || {})) {
+            if (!rules || id === own) continue;
+            if (id.startsWith('before|')) filedBefore += Number(counted?.attempts) || 0;
+            else filedOther += Number(counted?.attempts) || 0;
+        }
+        let older = Math.max(filedBefore, Number(bucket.attemptsBeforePatch) || 0) + filedOther;
+        if (isBefore(Number(bucket.updatedAt) || 0)) older = left;
+        older = Math.min(left, older);
+        out.older += older;
+        out.unknown += left - older;
+    }
+    return out;
 }
 
 /**
@@ -1089,6 +1244,7 @@ const COUNTERS = [
     'fullKitVariance',
     // Also a running sum, so a since-view must subtract it: a migration that
     // happened before the mark is not something the period since it set aside.
+    'attemptsBeforePatch',
     // `cohortFingerprintVersion` is deliberately NOT here — it is a stamp, not
     // a counter, and differencing it would produce a version number of zero.
     'legacyCohortJudged',
@@ -1277,12 +1433,15 @@ export function accuracyBySubject(rows, interval, orderOf) {
  * than a table is. Everything needed to check the arithmetic is in it — the
  * counts, not just the rates.
  *
- * @param {Object} snapshot - `{rows, summary, bySubject}`
+ * @param {Object} snapshot - `{rows, summary, bySubject, earlier, leftOut}`
  * @param {Object} [options] - `{ name }` for what to call each subject, `{ meta }`
  *   for provenance — `{toolashaVersion, host, isTestServer, fullKit}`
  * @returns {string}
  */
-export function accuracyReport({ rows = [], summary = {}, bySubject = [] } = {}, { name, meta } = {}) {
+export function accuracyReport(
+    { rows = [], summary = {}, bySubject = [], earlier = false, leftOut = null } = {},
+    { name, meta } = {}
+) {
     const label = name || ((hrid) => hrid.split('/').pop());
     const pct = (value, places = 1) => (Number.isFinite(value) ? `${(value * 100).toFixed(places)}%` : '—');
     // The raw probability, for checking the arithmetic — the pct columns round
@@ -1296,6 +1455,12 @@ export function accuracyReport({ rows = [], summary = {}, bySubject = [] } = {},
                 (meta.isTestServer ? ' (test server)' : '') +
                 (meta.fullKit ? ' · full-kit sim model' : '')
         );
+    }
+    if (earlier) {
+        out.push('EARLIER RULES: fights from before the game patch, or that nothing places after it.');
+        out.push('Judged by the predictions made at the time. They say nothing about the current rules.');
+    } else if (leftOut?.text) {
+        out.push(`Current game rules only: ${leftOut.text}`);
     }
     out.push(`${summary.attempts ?? 0} fights over ${summary.buckets ?? 0} room/level buckets`);
     // The headline is the current-model cohort, judged at the prediction in

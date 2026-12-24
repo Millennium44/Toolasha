@@ -5,6 +5,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
+import { afterPatchData, beforePatchData, countedUnder } from '../../__fixtures__/labyrinth-rules.js';
 import { resetServerClock, learnServerClock } from '../../core/server-clock.js';
 
 import { buildLabyrinthUpdated, buildLabyrinthRoomProgress } from '../../__fixtures__/wire/labyrinth.js';
@@ -1437,6 +1438,9 @@ describe('a recommend run keeps the combat cache', () => {
 });
 
 describe('per-character fight outcomes', () => {
+    /** Everything the record holds for a room, whichever rules it was under */
+    const counted = (hrid, level) => labyrinthClearRate._outcomes[`${hrid}@${level}`] ?? null;
+
     beforeEach(() => {
         db.map.clear();
         db.unavailable = false;
@@ -1695,8 +1699,8 @@ describe('per-character fight outcomes', () => {
         await labyrinthClearRate.recordOutcomes({ ...grid(cleared, entered), torchCount: 39, shroudCount: 2 });
         await labyrinthClearRate.recordOutcomes({ ...grid(cleared, cleared), torchCount: 39, shroudCount: 2 });
 
-        expect(labyrinthClearRate.observedOutcome('/monsters/imp', 200)).toMatchObject({ attempts: 1, clears: 0 });
-        expect(labyrinthClearRate.observedOutcome('/monsters/wark', 200)).toMatchObject({ attempts: 1, clears: 1 });
+        expect(counted('/monsters/imp', 200)).toMatchObject({ attempts: 1, clears: 0 });
+        expect(counted('/monsters/wark', 200)).toMatchObject({ attempts: 1, clears: 1 });
     });
 
     test('a room lost before a reload and shrouded in the first update after it is no win', async () => {
@@ -1724,7 +1728,7 @@ describe('per-character fight outcomes', () => {
         labyrinthClearRate.initialize();
         await labyrinthClearRate.recordOutcomes(run(cleared, 2));
 
-        expect(labyrinthClearRate.observedOutcome('/monsters/imp', 200)).toMatchObject({ attempts: 1, clears: 0 });
+        expect(counted('/monsters/imp', 200)).toMatchObject({ attempts: 1, clears: 0 });
     });
 
     test('a room won by torch in the first update after a reload is still a win', async () => {
@@ -1750,7 +1754,7 @@ describe('per-character fight outcomes', () => {
         labyrinthClearRate.initialize();
         await labyrinthClearRate.recordOutcomes(run({ roomType: '', recommendedLevel: 0, isCleared: true }, 40));
 
-        expect(labyrinthClearRate.observedOutcome('/monsters/imp', 200)).toMatchObject({ attempts: 1, clears: 1 });
+        expect(counted('/monsters/imp', 200)).toMatchObject({ attempts: 1, clears: 1 });
     });
 
     test('a reset is the one overwrite: it drops what is stored', async () => {
@@ -1773,17 +1777,17 @@ describe('per-character fight outcomes', () => {
         // Stepped by hand: a bucket stamped in the reset's own millisecond is dropped with the old ones
         vi.setSystemTime(new Date(5_000));
         await labyrinthClearRate.recordOutcomes(floor(3));
-        expect(labyrinthClearRate.observedOutcome('/monsters/imp', 200)).toMatchObject({ attempts: 3 });
+        expect(counted('/monsters/imp', 200)).toMatchObject({ attempts: 3 });
 
         vi.setSystemTime(new Date(6_000));
         await labyrinthClearRate.resetOutcomes();
         vi.setSystemTime(new Date(7_000));
         await labyrinthClearRate.recordOutcomes(floor(3));
-        expect(labyrinthClearRate.observedOutcome('/monsters/imp', 200)).toBeNull();
+        expect(counted('/monsters/imp', 200)).toBeNull();
 
         // A fight after the reset is counted, on its own
         await labyrinthClearRate.recordOutcomes(floor(4));
-        expect(labyrinthClearRate.observedOutcome('/monsters/imp', 200)).toMatchObject({ attempts: 1, clears: 0 });
+        expect(counted('/monsters/imp', 200)).toMatchObject({ attempts: 1, clears: 0 });
         vi.useRealTimers();
     });
 
@@ -7978,6 +7982,7 @@ describe('the accuracy snapshot scores a skill once, not once per room', () => {
     afterEach(() => {
         labyrinthClearRate._outcomes = {};
         labyrinthClearRate._outcomesLoaded = false;
+        dataManagerMock.getInitClientData.mockReturnValue(null);
         vi.restoreAllMocks();
     });
 
@@ -7999,7 +8004,8 @@ describe('the accuracy snapshot scores a skill once, not once per room', () => {
             { skillHrid: '/skills/milking', level: 80 },
             { skillHrid: '/skills/foraging', level: 75 },
         ]);
-        labyrinthClearRate._outcomes = totals;
+        dataManagerMock.getInitClientData.mockReturnValue(afterPatchData());
+        labyrinthClearRate._outcomes = countedUnder(afterPatchData(), totals);
         labyrinthClearRate._outcomesLoaded = true;
         vi.spyOn(labyrinthClearRate, 'loadOutcomes').mockResolvedValue(undefined);
         const build = vi.spyOn(labyrinthClearRate, '_computeSkillingMetrics');
@@ -8045,6 +8051,7 @@ describe('floor calculation and rooms revealed mid-pass', () => {
         if (labyrinthClearRate.autoTileTimer) clearTimeout(labyrinthClearRate.autoTileTimer);
         labyrinthClearRate.autoTileTimer = null;
         labyrinthClearRate.autoTileRetryCount = 0;
+        dataManagerMock.getInitClientData.mockReturnValue(null);
         vi.restoreAllMocks();
     });
 
@@ -8190,6 +8197,7 @@ describe('the accuracy snapshot hands the browser frames on a large record', () 
         delete globalThis.scheduler;
         dataManagerMock.characterData = null;
         dataManagerMock.getSkills.mockReturnValue([]);
+        dataManagerMock.getInitClientData.mockReturnValue(null);
         vi.restoreAllMocks();
     });
 
@@ -8231,7 +8239,8 @@ describe('the accuracy snapshot hands the browser frames on a large record', () 
             { skillHrid: '/skills/enhancing', level: 100 },
         ]);
         const totals = record();
-        labyrinthClearRate._outcomes = totals;
+        dataManagerMock.getInitClientData.mockReturnValue(afterPatchData());
+        labyrinthClearRate._outcomes = countedUnder(afterPatchData(), totals);
         labyrinthClearRate._outcomesLoaded = true;
         vi.spyOn(labyrinthClearRate, 'loadOutcomes').mockResolvedValue(undefined);
         let yields = 0;
@@ -8262,7 +8271,8 @@ describe('the accuracy snapshot hands the browser frames on a large record', () 
         dataManagerMock.characterData = { characterSetting: {}, characterInfo: {} };
         let level = 120;
         dataManagerMock.getSkills.mockImplementation(() => [{ skillHrid: '/skills/milking', level }]);
-        labyrinthClearRate._outcomes = record();
+        dataManagerMock.getInitClientData.mockReturnValue(afterPatchData());
+        labyrinthClearRate._outcomes = countedUnder(afterPatchData(), record());
         labyrinthClearRate._outcomesLoaded = true;
         vi.spyOn(labyrinthClearRate, 'loadOutcomes').mockResolvedValue(undefined);
         const worked = vi.spyOn(labyrinthClearRate, 'computeSkillingClear');
@@ -11814,5 +11824,198 @@ describe.each([
         const progress = { timeoutAt: at(60_000) };
 
         expect(labyrinthClearRate.attemptsLeftBeforeDeadline(progress, 5000, Date.now())).toBe(12);
+    });
+});
+
+describe('the outcome record across a game patch', () => {
+    const CYCLOPS = '/monsters/cyclops';
+    const PATCH = Date.parse('2026-12-24T02:15:00Z');
+    const KEY = `${CYCLOPS}@200`;
+    const NOTHING = { roomType: '', recommendedLevel: 0, isCleared: false };
+    const floor = (currentFloor, entryCount, isCleared = false) => ({
+        startedAt: '2026-12-24T00:09:55.006Z',
+        currentFloor,
+        roomData: [[{ monsterHrid: CYCLOPS, recommendedLevel: 200, entryCount, isCleared }]],
+    });
+    const load = (data) => dataManagerMock.getInitClientData.mockReturnValue(data);
+    const stored = (bucket) => ({
+        version: 2,
+        totals: { [KEY]: { subjectHrid: CYCLOPS, kind: 'combat', roomLevel: 200, ...bucket } },
+        seen: {},
+        baseline: null,
+    });
+    const tooltip = () => {
+        const el = document.createElement('div');
+        labyrinthClearRate.currentFloor = 0;
+        labyrinthClearRate.renderPreviewContent(el, {
+            type: 'combat',
+            monsterHrid: CYCLOPS,
+            monsterName: 'Cyclops',
+            roomLevel: 200,
+            clearChance: 0.5,
+            trials: 100,
+        });
+        return el.textContent;
+    };
+
+    beforeEach(() => {
+        window.happyDOM.setURL('https://www.milkywayidle.com/game');
+        server.test = false;
+        db.map.clear();
+        db.unavailable = false;
+        db.hold = null;
+        labyrinthClearRate.forgetOutcomes();
+        labyrinthClearRate.combatCache.clear();
+        load(beforePatchData());
+        vi.setSystemTime(PATCH - 3_600_000);
+    });
+    afterEach(() => {
+        labyrinthClearRate.forgetOutcomes();
+        load(null);
+        window.happyDOM.setURL('about:blank');
+        server.test = true;
+        vi.useRealTimers();
+    });
+
+    /** A record an older build left: 40 fights, 30 won, counted into last before the patch */
+    const oldRecord = () =>
+        db.map.set(
+            'settings:labyrinthFightOutcomes_me',
+            stored({ attempts: 40, clears: 30, predicted: 0.7, updatedAt: PATCH - 86_400_000 })
+        );
+    const patchLands = () => {
+        vi.setSystemTime(PATCH + 3_600_000);
+        load(afterPatchData());
+    };
+    /** Four fights and one win, all surely under the new rules */
+    const fightOn = async () => {
+        await labyrinthClearRate.recordOutcomes(floor(4, 0));
+        await labyrinthClearRate.recordOutcomes(floor(4, 4));
+        await labyrinthClearRate.recordOutcomes(floor(4, 4, true));
+    };
+
+    test('fights from before the patch are kept, counted out of the reading, and still on offer', async () => {
+        oldRecord();
+        patchLands();
+        await fightOn();
+
+        expect(labyrinthClearRate._outcomes[KEY]).toMatchObject({ attempts: 44, clears: 31 });
+        const current = await labyrinthClearRate.accuracySnapshot();
+        expect(current.summary).toMatchObject({ attempts: 4, clears: 1 });
+        expect(current.leftOut).toMatchObject({
+            older: 40,
+            unknown: 0,
+            text: '40 fights from before the patch not counted',
+        });
+        const earlier = await labyrinthClearRate.accuracySnapshot({ earlier: true });
+        expect(earlier.summary).toMatchObject({ attempts: 40, clears: 30 });
+        expect(earlier.earlier).toBe(true);
+    });
+
+    test('the old fights are not judged by a sim of the new rules', async () => {
+        oldRecord();
+        patchLands();
+        const live = vi.spyOn(labyrinthClearRate, 'predictedClearChance').mockReturnValue(0.1);
+        const { rows } = await labyrinthClearRate.accuracySnapshot({ earlier: true });
+        expect(rows[0].predicted).toBe(0.7);
+        expect(live).not.toHaveBeenCalled();
+        live.mockRestore();
+    });
+
+    test('the tile tooltip compares its prediction with the current rules only', async () => {
+        oldRecord();
+        patchLands();
+        await labyrinthClearRate.loadOutcomes();
+        expect(tooltip()).not.toContain('Actually Cleared');
+        expect(tooltip()).toContain('Older Fights40 not counted');
+
+        await fightOn();
+        expect(tooltip()).toContain('Actually Cleared1/4 (25%)');
+        expect(tooltip()).toContain('Older Fights40 not counted');
+    });
+
+    test('entries read after the patch on a floor last read before it are counted as unknown', async () => {
+        await labyrinthClearRate.recordOutcomes(floor(3, 0));
+        await labyrinthClearRate.recordOutcomes(floor(3, 2));
+        patchLands();
+        // Three more, and nothing says on which side of the restart; then the win those entries led to
+        await labyrinthClearRate.recordOutcomes(floor(3, 5));
+        await labyrinthClearRate.recordOutcomes(floor(3, 5, true));
+
+        const { summary, leftOut } = await labyrinthClearRate.accuracySnapshot();
+        expect(summary.attempts).toBe(0);
+        expect(summary.clears).toBe(0);
+        expect(leftOut).toMatchObject({ older: 2, unknown: 3 });
+        expect(labyrinthClearRate._outcomes[KEY]).toMatchObject({ attempts: 5, clears: 1 });
+    });
+
+    test('a finished room counts only when it was entered under the same data', async () => {
+        const entered = labyrinthClearRate.rulesSighting();
+        const result = { subjectHrid: CYCLOPS, kind: 'combat', roomLevel: 200, cleared: true, seconds: 30 };
+        patchLands();
+        await labyrinthClearRate.recordRoomResult({ ...result, rulesSighting: entered });
+        expect(labyrinthClearRate._outcomes[KEY].byRules).toBeUndefined();
+
+        await labyrinthClearRate.recordRoomResult({ ...result, rulesSighting: labyrinthClearRate.rulesSighting() });
+        expect(Object.values(labyrinthClearRate._outcomes[KEY].byRules)).toHaveLength(1);
+        expect(labyrinthClearRate._outcomes[KEY].rooms).toBe(2);
+        expect(Object.values(labyrinthClearRate._outcomes[KEY].byRules)[0].rooms).toBe(1);
+    });
+
+    test('a mark taken before the patch does not bring the old fights back', async () => {
+        oldRecord();
+        await labyrinthClearRate.markOutcomeBaseline();
+        patchLands();
+        await fightOn();
+        const { summary, leftOut } = await labyrinthClearRate.accuracySnapshot({ since: true });
+        expect(summary).toMatchObject({ attempts: 4, clears: 1 });
+        expect(leftOut).toMatchObject({ older: 0, unknown: 0 });
+    });
+
+    test('nothing is lost or counted twice when two devices merge, in either order', async () => {
+        const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
+        const { merge } = mergeForKey('settings', 'labyrinthFightOutcomes_me');
+        oldRecord();
+        patchLands();
+        await fightOn();
+        const mine = structuredClone(db.map.get('settings:labyrinthFightOutcomes_me'));
+        // The other device runs a build from before the stamps and has counted more
+        const theirs = stored({ attempts: 60, clears: 41, updatedAt: PATCH + 7_200_000 });
+
+        for (const merged of [merge(mine, theirs), merge(theirs, mine)]) {
+            expect(merged.totals[KEY]).toMatchObject({ attempts: 60, clears: 41, attemptsBeforePatch: 40 });
+            db.map.set('settings:labyrinthFightOutcomes_me', structuredClone(merged));
+            labyrinthClearRate.forgetOutcomes();
+            const { summary, leftOut } = await labyrinthClearRate.accuracySnapshot();
+            expect(summary).toMatchObject({ attempts: 4, clears: 1 });
+            // The older build's sixteen more could be from either side
+            expect(leftOut).toMatchObject({ older: 40, unknown: 16 });
+        }
+    });
+
+    test('a Reset is not undone by a peer’s counts under the current rules', async () => {
+        const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
+        const { merge } = mergeForKey('settings', 'labyrinthFightOutcomes_me');
+        patchLands();
+        await fightOn();
+        const peer = structuredClone(db.map.get('settings:labyrinthFightOutcomes_me'));
+        const reset = {
+            ...stored({ attempts: 1, clears: 0, updatedAt: PATCH + 9_000_000 }),
+            clearedAt: PATCH + 8_000_000,
+        };
+        for (const merged of [merge(peer, reset), merge(reset, peer)]) {
+            expect(merged.totals[KEY]?.attempts ?? 0).toBeLessThanOrEqual(1);
+            expect(Object.keys(merged.totals[KEY]?.byRules || {})).toHaveLength(0);
+        }
+    });
+
+    test('with no game data loaded nothing is current, and nothing is lost', async () => {
+        oldRecord();
+        patchLands();
+        load(null);
+        await labyrinthClearRate.recordOutcomes({ ...floor(4, 1), roomData: [[NOTHING]] });
+        const { summary, leftOut } = await labyrinthClearRate.accuracySnapshot();
+        expect(summary.attempts).toBe(0);
+        expect(leftOut.older).toBe(40);
     });
 });

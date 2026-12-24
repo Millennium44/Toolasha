@@ -581,6 +581,8 @@ class LabyrinthClearRate {
             replayCohorts: () => this.replayCohortOptions(),
             setReplayCohorts: (keys) => this.setReplayCohortSelection(keys),
             replayInputs: () => this.captureReplayInputs(),
+            // The exact game data in use, so a finished room can say it was entered under it
+            rulesSighting: () => this.rulesSighting(),
             // The gear a recorded fight was fought in, so the pool keeps fights on
             // different gear apart and the replay compares like with like
             fingerprint: () => this._snapshotContentFingerprint(),
@@ -8595,6 +8597,8 @@ class LabyrinthClearRate {
                 `${observed.clears}/${observed.attempts} (${(check.observed * 100).toFixed(0)}%)${note}`
             );
         }
+        const leftOut = (observed?.leftOut?.older || 0) + (observed?.leftOut?.unknown || 0);
+        if (leftOut > 0) addRow('Older Fights', `${leftOut} not counted`, observed.leftOut.text);
 
         if (monster) {
             const stats = monster.combatDetails.combatStats;

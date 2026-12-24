@@ -1,6 +1,7 @@
 /** @vitest-environment happy-dom */
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterPatchData, stampFor } from '../../__fixtures__/labyrinth-rules.js';
 
 const world = vi.hoisted(() => ({
     character: 'char1',
@@ -19,7 +20,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getCurrentCharacterName: () => `Name ${world.character}`,
         getCurrentCharacterGameMode: () => 'standard',
         getSkills: () => null,
-        getInitClientData: () => ({}),
+        getInitClientData: () => afterPatchData(),
         characterData: null,
     },
 }));
@@ -106,6 +107,7 @@ const fights = (count = 3, prefix = 'saved') =>
         playerHpStart: 100,
         fingerprintVersion: FINGERPRINT_VERSION,
         fingerprint: 'current-build',
+        rules: stampFor(afterPatchData()),
         replayInputs: {
             version: 1,
             playerDTO: { hrid: 'player1', attackLevel: 23 },

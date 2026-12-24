@@ -141,6 +141,7 @@ import {
 import { labCapacity, labPerRunNeed, labShortfall } from '../combat/labyrinth-stock-target.js';
 import { labyrinthPickedCrates } from '../../utils/labyrinth-session.js';
 import { rushFloorVerdict } from '../combat/labyrinth-rush-floor-verdict.js';
+import { labyrinthRulesNow } from '../combat/labyrinth-rules.js';
 import storage from '../../core/storage.js';
 import { runInBackground } from '../../utils/background-work.js';
 import { createAutofillManager } from '../../utils/marketplace-autofill.js';
@@ -4331,7 +4332,8 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
                 snapshotsReady && typeof clearRate?._snapshotContentFingerprint === 'function'
                     ? clearRate._snapshotContentFingerprint()
                     : null;
-            const result = rushFloorVerdict({ attempts, runs, torchCap, currentFingerprint, snapshotsReady });
+            const rules = labyrinthRulesNow(dataManager.getInitClientData?.());
+            const result = rushFloorVerdict({ attempts, runs, torchCap, currentFingerprint, snapshotsReady, rules });
 
             const line = document.createElement('div');
             line.style.cssText = 'margin-top:3px; font-size:0.9em;';
@@ -4347,6 +4349,7 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
                 'lost, and the torches a trusted run actually spends against your capacity.\n' +
                 'Only fights on your current build (loadouts, worn gear, combat levels, abilities, house rooms) ' +
                 'are judged. Older fights are kept.\n' +
+                (result.otherRules ? `${result.otherRules}.\n` : '') +
                 'It says whether the two measurements point the same way. Moving the rush floor is still yours.';
             return line;
         } catch (error) {
