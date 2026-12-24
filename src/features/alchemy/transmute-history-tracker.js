@@ -478,7 +478,7 @@ class TransmuteHistoryTracker {
         // The slotted catalyst can itself be what comes out. Its stack is then both spent from and added to,
         // so its net change hides the output; the steps between the message's rows do not
         const catalystHrid = this.extractItemHrid(action.secondaryItemHash);
-        const catalystsBack = validOutputHrids.has(catalystHrid) ? gainedOf(noted, catalystHrid) : 0;
+        const catalystsBack = validOutputHrids.has(catalystHrid) ? gainedOf(noted, catalystHrid, this.seededHrids) : 0;
         if (deltaByHrid.has(catalystHrid) && catalystHrid !== inputItemHrid) {
             deltaByHrid.set(catalystHrid, catalystsBack);
         }

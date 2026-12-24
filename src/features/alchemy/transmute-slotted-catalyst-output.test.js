@@ -55,11 +55,14 @@ const { transmuteHistoryTracker: tracker } = await import('./transmute-history-t
 
 const NAMES = { P: PRIME, T: TRANSMUTATION, C: COINIFICATION, D: DECOMPOSITION, S: STONE };
 const rowsOf = (text) =>
-    text.split(' ').map((row) => ({ id: row[0], itemHrid: NAMES[row[0]], count: Number(row.slice(1)) }));
+    text
+        .split(' ')
+        .map((row) => ({ id: row.replace(/\d+$/, ''), itemHrid: NAMES[row[0]], count: Number(/\d+$/.exec(row)[0]) }));
 
 /** Play `count: rows` messages against stacks held before the first @returns {Promise<Object>} The session */
-async function play(input, catalyst, held, messages) {
+async function play(input, catalyst, held, messages, seeded = []) {
     tracker.itemCounts.noteEach(rowsOf(held));
+    tracker.seededHrids = new Set(seeded);
     tracker.lastCurrentCount = 0;
     tracker.activeSession = {
         inputItemHrid: input,
@@ -141,5 +144,28 @@ describe('transmuting catalysts', () => {
         const session = await play(PRIME, PRIME, 'P10 T0 C0 D0 S0', [[1, 'P9']]);
         expect(session.totalSuccesses).toBe(0);
         expect(session.catalystsUsed).toEqual({ [PRIME]: 0 });
+    });
+
+    // The game drops an empty stack, so the next copy arrives under a new id (`Tb` after `T`)
+    test('the last slotted catalyst coming back as a new stack is a success', async () => {
+        const rows = [
+            [1, 'T0 Tb1 P9'],
+            [2, 'P8'],
+        ];
+        const session = await play(PRIME, TRANSMUTATION, 'P10 T1 C0 D0 S0', rows, [PRIME, TRANSMUTATION]);
+        expect(session.totalSuccesses).toBe(1);
+        expect(made(session)).toEqual({ [TRANSMUTATION]: 1 });
+    });
+
+    test('a catalyst made after the slot ran dry is a success', async () => {
+        const rows = [[1, 'Tb1 P9']];
+        const session = await play(PRIME, TRANSMUTATION, 'P10 C0 D0 S0', rows, [PRIME, TRANSMUTATION]);
+        expect(session.totalSuccesses).toBe(1);
+        expect(made(session)).toEqual({ [TRANSMUTATION]: 1 });
+    });
+
+    test('a catalyst stack never counted before is not read as made', async () => {
+        const session = await play(PRIME, TRANSMUTATION, 'P10 C0 D0 S0', [[1, 'C1 T9999 P9']], [PRIME]);
+        expect(made(session)).toEqual({ [COINIFICATION]: 1 });
     });
 });
