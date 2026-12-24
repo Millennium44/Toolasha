@@ -40,6 +40,26 @@ describe('processingConversions', () => {
     });
 });
 
+describe('expectedProcessedItems', () => {
+    // 2026-12-23 patch: "a leftover odd item has a 50% chance to give 1 processed item"
+    test.each([
+        [1, 0.5],
+        [2, 1],
+        [3, 1.5],
+        [4, 2],
+    ])('a stack of %i converts to %f on average', (count, expected) => {
+        expect(expectedProcessedItems({ dropRate: 1, minCount: count, maxCount: count }, 2, 0, 1)).toBeCloseTo(
+            expected,
+            12
+        );
+    });
+
+    test('drop rate, gathering quantity and efficiency all scale it', () => {
+        const drop = { dropRate: 0.1, minCount: 1, maxCount: 3 };
+        expect(expectedProcessedItems(drop, 2, 0.25, 1.4)).toBeCloseTo((0.1 * 2 * 1.25 * 1.4) / 2, 12);
+    });
+});
+
 describe('expectedProcessedItemsWithAbundance', () => {
     const drop = { itemHrid: '/items/milk', dropRate: 1, minCount: 2, maxCount: 6 };
 

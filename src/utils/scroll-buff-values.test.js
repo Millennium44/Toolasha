@@ -36,6 +36,11 @@ describe('values', () => {
         }
     });
 
+    test('Processing matches the live game since the 2026-12-23 patch, label included', () => {
+        expect(SCROLL_BUFF_VALUES['/buff_types/processing']).toBe(0.16);
+        expect(SCROLL_BUFF_LABELS['/buff_types/processing']).toContain('+16%');
+    });
+
     test('Gourmet matches the game personal buff definition', () => {
         const gourmet = {
             hrid: '/personal_buff_types/gourmet',

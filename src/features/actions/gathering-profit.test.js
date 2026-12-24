@@ -388,29 +388,30 @@ describe('calculateGatheringProfit — drink costs', () => {
 
 describe('calculateGatheringProfit — Processing Tea', () => {
     test.each([
-        [1, 2 / 3],
-        [2, 16 / 9],
-    ])('converts whole 1–3 milk stacks at %ix efficiency before averaging', async (efficiencyMultiplier, expected) => {
-        buffs.context = efficiencyContext({ processingBonus: 1, efficiencyMultiplier });
+        [1, 1],
+        [2, 2],
+    ])(
+        'converts whole 1–3 milk stacks at %ix efficiency, the odd milk included',
+        async (efficiencyMultiplier, expected) => {
+            buffs.context = efficiencyContext({ processingBonus: 1, efficiencyMultiplier });
 
-        const result = await calculateGatheringProfit(VERDANT_COW);
+            const result = await calculateGatheringProfit(VERDANT_COW);
 
-        // One roll converts 0, 1, 1 cheese; two independent rolls sum to 2–6
-        // milk and yield 16/9 cheese on average after floor(total / 2).
-        expect(result.processingConversions[0].conversionsPerHour).toBeCloseTo(360 * expected, 8);
-        expect(result.processingRevenueBonus).toBeCloseTo(360 * expected * 50, 8);
-    });
+            // Two milk on average a roll, and an odd one left over is a cheese half the time: one cheese a roll
+            expect(result.processingConversions[0].conversionsPerHour).toBeCloseTo(360 * expected, 8);
+            expect(result.processingRevenueBonus).toBeCloseTo(360 * expected * 50, 8);
+        }
+    );
 
-    test('gathering quantity can supply the second milk needed for one cheese', async () => {
+    test('a single milk converts half the time, and gathering quantity adds to the stack', async () => {
         game.initClientData.actionDetailMap[VERDANT_COW].dropTable[0].maxCount = 1;
         buffs.context = efficiencyContext({ processingBonus: 1, totalGathering: 0.25 });
 
         const result = await calculateGatheringProfit(VERDANT_COW);
 
-        // The first milk is guaranteed; gathering quantity adds another 25%
-        // of the time. A two-milk recipe therefore converts 0.25 cheese/action.
-        expect(result.processingConversions[0].conversionsPerHour).toBeCloseTo(90, 8);
-        expect(result.processingRevenueBonus).toBeCloseTo(4500, 8);
+        // One milk is half a cheese; two (25% of the time, from gathering quantity) are one: 0.625 cheese/action
+        expect(result.processingConversions[0].conversionsPerHour).toBeCloseTo(225, 8);
+        expect(result.processingRevenueBonus).toBeCloseTo(11250, 8);
     });
     test('adds only the net value gained by converting milk to cheese', async () => {
         // 15% proc chance, 1 milk → 1 cheese

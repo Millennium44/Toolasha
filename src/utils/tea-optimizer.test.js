@@ -369,7 +369,7 @@ describe('findOptimalTeas respects available drink slots', () => {
 });
 
 describe('calculateSkillPerformance — gathering Processing', () => {
-    test('prices whole Milk-to-Cheese conversions after efficiency repeats', () => {
+    test('prices Milk-to-Cheese conversions after efficiency repeats, odd stacks included', () => {
         state.gameData = {
             itemDetailMap: {
                 '/items/milk': { name: 'Milk' },
@@ -414,8 +414,8 @@ describe('calculateSkillPerformance — gathering Processing', () => {
         );
 
         // 360 completions/hour, each with two 1–3 Milk rolls: 4 raw Milk and
-        // 16/9 whole Cheese on average. Cheese replaces two Milk each.
-        const expectedGold = (360 * 4 * 100 + (360 * 16 * 50) / 9) * (1 - MARKET_TAX);
+        // 2 Cheese on average (an odd Milk is a Cheese half the time). Cheese replaces two Milk each.
+        const expectedGold = (360 * 4 * 100 + 360 * 2 * 50) * (1 - MARKET_TAX);
         expect(result.goldPerHour).toBeCloseTo(expectedGold, 6);
 
         const recommendation = findOptimalTeas(
@@ -1922,9 +1922,9 @@ describe('processing conversion lookup and drop pricing across a tea search', ()
         const scans = spies.reduce((n, spy) => n + spy.mock.calls.filter((c) => c[0] === map).length, 0);
         spies.forEach((spy) => spy.mockRestore());
 
-        // Figures the old per-drop scan produced on this world (checked against the pre-index code)
-        expect(perform.goldPerHour).toBeCloseTo(123840, 6);
-        expect(recommendation.optimal.avgScore).toBeCloseTo(157726.56, 6);
+        // 360 completions x 3 Milk on average, all of it converted: 125 gold a Milk, less tax
+        expect(perform.goldPerHour).toBeCloseTo(360 * 3 * 125 * (1 - MARKET_TAX), 6);
+        expect(recommendation.optimal.avgScore).toBeCloseTo(360 * 3 * 1.1 * 1.15 * 125 * (1 - MARKET_TAX), 6);
         // one pass of each kind over the map (action list, conversion index), not one per drop per combination
         expect(scans).toBeLessThanOrEqual(4);
         // milk and cheese are quoted a handful of times across the whole search, not per combination

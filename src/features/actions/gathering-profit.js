@@ -214,9 +214,7 @@ export async function calculateGatheringProfit(actionHrid, { keepSellTax = false
             const conversionRatio = conversionData.conversionRatio;
 
             // Processing rolls once on the whole completion, including efficiency repeats.
-            // Average the floored conversion of each possible whole stack.
-            // With Abundance the stack is tripled with its chance: the same count of whole conversions, worked out on
-            // the tripled stack, weighted by that chance
+            // With Abundance the stack is tripled with its chance
             const stackConversions = expectedProcessedItemsWithAbundance(
                 drop,
                 conversionRatio,

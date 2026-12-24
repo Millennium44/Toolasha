@@ -524,7 +524,7 @@ function calculateGatheringGoldPerHour(actionDetails, buffs, playerLevel, otherE
                 const conversionRatio = processedData.conversionRatio;
 
                 // Processing converts the whole stack after efficiency repeats.
-                // With Abundance the stack is tripled with its chance: whole conversions worked out on each stack, weighted
+                // With Abundance the stack is tripled with its chance
                 const stackDrop = { ...drop, dropRate, minCount, maxCount };
                 const processedPerCompletion =
                     processingChance *
