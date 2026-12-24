@@ -117,7 +117,10 @@ const DECOMPOSE_TOTALS_COLUMNS = [
         title: 'Catalysts recorded as consumed, at current buy price. A catalyst the market cannot price is excluded and marked †, never counted as free.',
     },
     { label: 'Coin Cost', title: 'The alchemy coin fee charged per attempt.' },
-    { label: 'Net' },
+    {
+        label: 'Net',
+        title: 'Output value minus the inputs, catalysts and coins. Teas are not recorded, so their cost is left out.',
+    },
     {
         label: 'Break-even Input',
         title:

@@ -84,6 +84,7 @@ On the best valuation, enhancement and net worth costs now update when you level
 - Party Finder says when a member is simulated with no gear because their profile shows none.
 - The notice about an upcoming reload reads as a proper sentence.
 - Teammate and saved build edits made on a device with a slow clock are no longer undone by the next sync.
+- The Iron Bell Farming plan counts a Philosopher's necklace, ring or earrings as the gathering piece they are made from.
 
 ### Combat figures leave a browser freeze out
 
@@ -116,7 +117,7 @@ On the best valuation, enhancement and net worth costs now update when you level
 
 ### Alchemy History counts every catalyst transmute
 
-Transmuting catalysts could log a success as a failure when it gave back the catalyst in your slot, or when the same catalyst was both input and slotted. New sessions count these; older ones keep their figures.
+Transmuting catalysts could log a success as a failure when it gave back the catalyst in your slot, or when the same catalyst was both input and slotted. New sessions count these; older ones keep their figures. Hovering Net now says tea costs are left out.
 
 ### Key pricing updates everything that uses it
 

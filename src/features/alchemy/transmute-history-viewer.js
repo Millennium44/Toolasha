@@ -99,7 +99,10 @@ const TRANSMUTE_TOTALS_COLUMNS = [
             'the slot at session start × successes, and are marked ◇.',
     },
     { label: 'Coin Cost' },
-    { label: 'Net' },
+    {
+        label: 'Net',
+        title: 'Output value minus the inputs, catalysts and coins. Teas are not recorded, so their cost is left out.',
+    },
     {
         label: 'Inputs/Jackpot',
         title:
