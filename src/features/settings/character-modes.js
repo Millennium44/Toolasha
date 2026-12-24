@@ -72,9 +72,17 @@ export async function recordCurrentCharacterGameMode() {
         const modes = await getCharacterGameModes();
         if (modes[id] === mode) return { id, mode };
 
-        modes[id] = mode;
-        await storage.setJSON(CHARACTER_MODES_KEY, modes, STORE, true);
-        return { id, mode };
+        // Joined to what is stored inside the write: a map that could not be read above came back
+        // empty, and written from that it would forget every other character's mode
+        const outcome = await storage.update(
+            CHARACTER_MODES_KEY,
+            (current) => {
+                const stored = storage.parseJSON(current ?? null, CHARACTER_MODES_KEY, null);
+                return { ...(stored && typeof stored === 'object' ? stored : {}), [id]: mode };
+            },
+            STORE
+        );
+        return outcome ? { id, mode } : null;
     } catch (error) {
         console.error('[CharacterModes] Recording the current game mode failed:', error);
         return null;

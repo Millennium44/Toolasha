@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
     characterId: 'char-1',
     gameMode: 'standard',
     store: new Map(),
+    unreadable: false,
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -23,11 +24,19 @@ vi.mock('../../core/data-manager.js', () => ({
 
 vi.mock('../../core/storage.js', () => ({
     default: {
-        getJSON: async (key, _store, fallback = null) => (mocks.store.has(key) ? mocks.store.get(key) : fallback),
+        getJSON: async (key, _store, fallback = null) =>
+            mocks.store.has(key) && !mocks.unreadable ? mocks.store.get(key) : fallback,
         setJSON: async (key, value) => {
             mocks.store.set(key, value);
             return true;
         },
+        // The read inside the write: a record it cannot read is never written
+        update: async (key, mutate) => {
+            if (mocks.unreadable === 'throughout') return null;
+            mocks.store.set(key, mutate(mocks.store.get(key), mocks.store.has(key)));
+            return { written: true, value: mocks.store.get(key) };
+        },
+        parseJSON: (raw, _key, fallback = null) => raw ?? fallback,
     },
 }));
 
@@ -53,6 +62,7 @@ beforeEach(() => {
     mocks.store = new Map();
     mocks.characterId = 'char-1';
     mocks.gameMode = 'standard';
+    mocks.unreadable = false;
 });
 
 describe('what counts as an iron cow', () => {
@@ -94,6 +104,22 @@ describe('recording the mode of whoever is logged in', () => {
 
         await recordCurrentCharacterGameMode();
         expect(mocks.store.get(CHARACTER_MODES_KEY).sentinel).toBe('kept');
+    });
+
+    test('a map that could not be read keeps every other character it holds', async () => {
+        mocks.store.set(CHARACTER_MODES_KEY, { 'char-2': 'ironcow', 'char-3': 'standard' });
+        mocks.unreadable = 'first read';
+        expect(await recordCurrentCharacterGameMode()).toEqual({ id: 'char-1', mode: 'standard' });
+        expect(mocks.store.get(CHARACTER_MODES_KEY)).toEqual({
+            'char-1': 'standard',
+            'char-2': 'ironcow',
+            'char-3': 'standard',
+        });
+
+        mocks.store.set(CHARACTER_MODES_KEY, { 'char-2': 'ironcow' });
+        mocks.unreadable = 'throughout';
+        expect(await recordCurrentCharacterGameMode()).toBeNull();
+        expect(mocks.store.get(CHARACTER_MODES_KEY)).toEqual({ 'char-2': 'ironcow' });
     });
 
     test('before login there is nothing to record', async () => {
