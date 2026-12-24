@@ -11,6 +11,10 @@
 # The first ref is the base, checked out detached; each further ref is merged onto it in order (CHANGELOG.md
 # through the changelog merge driver when it is registered). A merge that conflicts stops the script and
 # leaves the worktree as it was, and dist/ untouched.
+#
+# The build is minified: Tampermonkey starts the 35 MB readable build so late that the game's socket is already open
+# (6 of 6 loads, and some then miss the login data), while the 11 MB one started in time on 6 of 6 (2026-12-24).
+# READABLE=1 builds the readable one, for stepping through code.
 set -euo pipefail
 
 [ $# -ge 1 ] || { echo "usage: dev-load-branch.sh <base-ref> [<ref-to-merge> ...]" >&2; exit 1; }
@@ -44,12 +48,14 @@ for ref in "$@"; do
     fi
 done
 
-(cd "$work" && npm run -s build:dev)
+if [ "${READABLE:-}" = 1 ]; then minify=''; else minify=1; fi
+(cd "$work" && MINIFY="$minify" npm run -s build:dev)
 cp "$work/dist/Toolasha-dev.user.js" "$here/dist/Toolasha-dev.user.js"
 
 # Record what this build holds. /pickup compares the stamp here with dist's own: when they differ, something else
 # (gates.sh, build:dev, land-stack) rebuilt dist since, and the list of merged branches no longer holds.
-stamp="$(grep -aoE "buildStamp = '[^']+'" "$here/dist/Toolasha-dev.user.js" | head -1 | cut -d"'" -f2)"
+# Read from @version, which carries the same moment as buildStamp and survives minifying.
+stamp="$(sed -nE '1,30s/^\/\/ @version .*\.([0-9]{4})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})[[:space:]]*$/\1-\2-\3T\4:\5:\6Z/p' "$here/dist/Toolasha-dev.user.js")"
 {
     printf '{\n  "stamp": "%s",\n  "base": "%s",\n  "baseSha": "%s",\n  "merged": [' "$stamp" "$base_ref" "$base_sha"
     sep=''
@@ -62,5 +68,5 @@ stamp="$(grep -aoE "buildStamp = '[^']+'" "$here/dist/Toolasha-dev.user.js" | he
 
 echo "Dev build from: $(git -C "$work" log --oneline -1)"
 [ $# -gt 0 ] && echo "Merged: $*"
-grep -aoE "buildStamp = '[^']+'" "$here/dist/Toolasha-dev.user.js"
+echo "buildStamp = '$stamp'"
 echo "Reload the game tab until window.Toolasha.buildStamp matches (usually the second load)."
