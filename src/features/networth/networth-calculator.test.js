@@ -2993,3 +2993,67 @@ describe('a chest whose key nothing prices', () => {
         expect(priced.keyUnpriced.count).toBe(0);
     });
 });
+
+describe('a tradable chest valued on its contents owes no second market fee', () => {
+    const CRATE = '/items/open_crate';
+    const held = { itemHrid: CRATE, itemLocationHrid: '/item_locations/inventory', count: 3, enhancementLevel: 0 };
+
+    beforeEach(() => {
+        mocks.itemDetails[CRATE] = { name: 'Open Crate', isOpenable: true, isTradable: true };
+        // The contents value is already net of the fee on each content
+        mocks.ev = { initialized: true, values: { [CRATE]: 4000 } };
+        mocks.combinedData = {
+            characterItems: [held],
+            myMarketListings: [],
+            characterHouseRoomMap: {},
+            characterAbilities: [],
+            abilityCombatTriggersMap: {},
+            itemDetailMap: mocks.itemDetails,
+        };
+    });
+
+    test('held, listed for sale, handed back and unclaimed stacks are all left untaxed', async () => {
+        const listing = { itemHrid: CRATE, enhancementLevel: 0, price: 9000, unclaimedCoinCount: 0 };
+        mocks.combinedData.myMarketListings = [
+            { ...listing, isSell: true, orderQuantity: 5, filledQuantity: 2, unclaimedItemCount: 0 },
+            {
+                ...listing,
+                isSell: true,
+                orderQuantity: 4,
+                filledQuantity: 0,
+                unclaimedItemCount: 4,
+                status: '/market_listing_status/cancelled',
+            },
+            { ...listing, isSell: false, orderQuantity: 3, filledQuantity: 3, unclaimedItemCount: 3 },
+        ];
+
+        const result = await calculateNetworth();
+
+        expect(result.currentAssets.inventory.breakdown[0].value).toBe(12000);
+        expect(result.currentAssets.listings.breakdown.map((row) => row.value).sort((a, b) => a - b)).toEqual([
+            12000, 12000, 16000,
+        ]);
+        expect(result.marketTax).toBe(0);
+    });
+
+    test('the same chest with a market price still owes the fee on it', async () => {
+        mocks.itemPrices[CRATE] = { ask: 5000, bid: 5000 };
+        mocks.combinedData.myMarketListings = [
+            {
+                itemHrid: CRATE,
+                enhancementLevel: 0,
+                price: 5000,
+                isSell: true,
+                orderQuantity: 2,
+                filledQuantity: 0,
+                unclaimedItemCount: 0,
+                unclaimedCoinCount: 0,
+            },
+        ];
+
+        const result = await calculateNetworth();
+
+        expect(result.marketTax).toBeGreaterThan(0);
+        expect(result.currentAssets.listings.breakdown[0].value).toBeLessThan(10000);
+    });
+});

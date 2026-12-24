@@ -407,8 +407,41 @@ function getMarketPrice(itemHrid, enhancementLevel, priceCache = null, creditRat
 }
 
 /**
+ * What opening one of this item is worth, when net worth may stand that in for a market price: an openable
+ * whose contents can be valued. Already net of market tax.
+ *
+ * @param {string} itemHrid - Item HRID
+ * @returns {{value: number, minimum: boolean}|null}
+ */
+function chestContents(itemHrid) {
+    if (!expectedValueCalculator.isInitialized || !dataManager.getItemDetails(itemHrid)?.isOpenable) return null;
+    const chest = describeChestValue(expectedValueCalculator.calculateExpectedValue(itemHrid), () =>
+        expectedValueCalculator.calculateFirmContainerValue(itemHrid)
+    );
+    return chest && (chest.value > 0 || chest.minimum) ? chest : null;
+}
+
+/**
+ * The chest contents this item is valued on, or null when net worth carries it at anything else. Follows
+ * `priceWithPartial`'s path to the chest branch.
+ *
+ * @param {string} itemHrid - Item HRID
+ * @param {number} enhancementLevel - Enhancement level
+ * @param {Map} [priceCache] - Optional price cache from getPricesBatch()
+ * @returns {{value: number, minimum: boolean}|null}
+ */
+function valuedOnContents(itemHrid, enhancementLevel, priceCache = null) {
+    if (enhancementLevel > 0 || !dataManager.getItemDetails(itemHrid)?.isOpenable) return null;
+    if (calculateCurrencyValue(itemHrid) !== null) return null;
+    const pricingMode = config.getSettingValue('networth_pricingMode') || 'ask';
+    const prices = resolveNetworthPrices(itemHrid, 0, priceCache);
+    if ((typeof prices === 'number' ? prices : prices?.[pricingMode]) > 0) return null;
+    return chestContents(itemHrid);
+}
+
+/**
  * Whether this item is valued on its chest contents with the dungeon chest key not taken off, because nothing
- * prices the key: the figure reads high by the key. Follows `priceWithPartial`'s path to the chest branch.
+ * prices the key: the figure reads high by the key.
  *
  * @param {string} itemHrid - Item HRID
  * @param {Map} [priceCache] - Optional price cache from getPricesBatch()
@@ -416,15 +449,8 @@ function getMarketPrice(itemHrid, enhancementLevel, priceCache = null, creditRat
  */
 function chestKeyLeftOut(itemHrid, priceCache = null) {
     const chestKeyHrid = DUNGEON_CHEST_CHEST_KEYS[itemHrid];
-    if (!chestKeyHrid || !expectedValueCalculator.isInitialized) return false;
-    const pricingMode = config.getSettingValue('networth_pricingMode') || 'ask';
-    const prices = resolveNetworthPrices(itemHrid, 0, priceCache);
-    if ((typeof prices === 'number' ? prices : prices?.[pricingMode]) > 0) return false;
-    if (!dataManager.getItemDetails(itemHrid)?.isOpenable) return false;
-    const chest = describeChestValue(expectedValueCalculator.calculateExpectedValue(itemHrid), () =>
-        expectedValueCalculator.calculateFirmContainerValue(itemHrid)
-    );
-    return chest?.value > 0 && getKeyUnitCost(chestKeyHrid) === null;
+    if (!chestKeyHrid) return false;
+    return valuedOnContents(itemHrid, 0, priceCache)?.value > 0 && getKeyUnitCost(chestKeyHrid) === null;
 }
 
 /**
@@ -461,32 +487,26 @@ function priceWithPartial(itemHrid, enhancementLevel, priceCache = null, creditR
     // Enhanced items should calculate via enhancement path, not crafting cost
     if (enhancementLevel === 0) {
         // Check if it's an openable container (crates, caches, chests)
-        const itemDetails = dataManager.getItemDetails(itemHrid);
-        if (itemDetails?.isOpenable && expectedValueCalculator.isInitialized) {
-            const evData = expectedValueCalculator.calculateExpectedValue(itemHrid);
-            // A chest holding a price only the game's value map supplied is valued on its real-priced contents
-            // (a floor), and one with an unpriced content is a floor too: either way the total says so
-            const chest = describeChestValue(evData, () =>
-                expectedValueCalculator.calculateFirmContainerValue(itemHrid)
-            );
-            if (chest && (chest.value > 0 || chest.minimum)) {
-                let netValue = chest.value;
+        // A chest holding a price only the game's value map supplied is valued on its real-priced contents
+        // (a floor), and one with an unpriced content is a floor too: either way the total says so
+        const chest = chestContents(itemHrid);
+        if (chest) {
+            let netValue = chest.value;
 
-                // Deduct chest key cost for dungeon chests
-                const chestKeyHrid = DUNGEON_CHEST_CHEST_KEYS[itemHrid];
-                if (chestKeyHrid && netValue > 0) {
-                    // Through the key pricing resolver, not the raw setting: an
-                    // unresolved 'synced' or 'craft' indexes nothing on the price
-                    // map and would quietly deduct the ask instead
-                    netValue -= getKeyUnitCost(chestKeyHrid) ?? 0;
-                }
-
-                // The whole key comes off only part of the contents, which can land below zero. A floor is never
-                // negative: a held chest can stay shut
-                if (chest.minimum) netValue = Math.max(0, netValue);
-
-                return { price: netValue, partial: chest.minimum };
+            // Deduct chest key cost for dungeon chests
+            const chestKeyHrid = DUNGEON_CHEST_CHEST_KEYS[itemHrid];
+            if (chestKeyHrid && netValue > 0) {
+                // Through the key pricing resolver, not the raw setting: an
+                // unresolved 'synced' or 'craft' indexes nothing on the price
+                // map and would quietly deduct the ask instead
+                netValue -= getKeyUnitCost(chestKeyHrid) ?? 0;
             }
+
+            // The whole key comes off only part of the contents, which can land below zero. A floor is never
+            // negative: a held chest can stay shut
+            if (chest.minimum) netValue = Math.max(0, netValue);
+
+            return { price: netValue, partial: chest.minimum };
         }
 
         // A Task Crystal is never listed or crafted: it is worth the Task Tokens it is bought with, as
@@ -1343,6 +1363,8 @@ export async function calculateNetworth() {
     const taxOn = (itemHrid, value, count, enhancementLevel = 0) => {
         if (itemHrid === '/items/coin' || gameData.itemDetailMap[itemHrid]?.isTradable !== true) return 0;
         if (!(value > 0)) return 0;
+        // A chest valued on its contents is already net of the fee on them
+        if (valuedOnContents(itemHrid, enhancementLevel, priceCache)) return 0;
         const rate = itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
         return value - netOfFee(value, count, rate, enhancementLevel);
     };
@@ -1613,7 +1635,9 @@ export async function calculateNetworth() {
         if (listing.isSell) {
             // Selling: value is locked in listing + unclaimed coins
             // Apply marketplace fee (cowbells are taxed higher than everything else)
-            const fee = ended ? 0 : listing.itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
+            // No fee off a chest valued on its contents: they are net already
+            const netAlready = ended || Boolean(valuedOnContents(listing.itemHrid, enhancementLevel, priceCache));
+            const fee = netAlready ? 0 : listing.itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
 
             // Still on the market: the units yet to sell, taxed at what they
             // would net. Ended: the units handed back, untaxed and yours
