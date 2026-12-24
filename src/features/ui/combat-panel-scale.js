@@ -95,6 +95,10 @@ function scaleRule(scale, method, origin) {
  * does next. Leaving the layout alone is the default, and the override is there
  * for people who actually want it.
  *
+ * A forced layout lets each side grow past the area, where the game has each
+ * scroll, so the area scrolls instead: enlarged units were otherwise drawn over
+ * the food and abilities below.
+ *
  * @param {string} layout - 'game', 'side', or 'stack'
  * @returns {string} CSS
  */
@@ -106,6 +110,7 @@ function layoutRules(layout) {
                 flex-direction: row !important;
                 flex-wrap: nowrap !important;
                 align-items: flex-start !important;
+                overflow-y: auto !important;
             }
             ${PLAYERS}, ${MONSTERS} {
                 flex: 1 1 50% !important;
@@ -119,6 +124,7 @@ function layoutRules(layout) {
                 display: flex !important;
                 flex-direction: column !important;
                 align-items: stretch !important;
+                overflow-y: auto !important;
             }
             ${PLAYERS}, ${MONSTERS} {
                 flex: 0 0 auto !important;

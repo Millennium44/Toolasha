@@ -52,6 +52,12 @@ describe('buildCombatScaleCSS', () => {
         expect(css).not.toContain('margin');
     });
 
+    test.each(['side', 'stack'])('a forced layout (%s) scrolls the area its sides can outgrow', (layout) => {
+        values.combatScaleLayout = layout;
+        const area = buildCombatScaleCSS().match(/battleArea[^{]*\{([^}]*)\}/)?.[1];
+        expect(area).toContain('overflow-y: auto');
+    });
+
     test('clamps a scale nobody could have meant', () => {
         values.combatScalePlayers = 5000;
         expect(buildCombatScaleCSS()).toContain('zoom: 2');

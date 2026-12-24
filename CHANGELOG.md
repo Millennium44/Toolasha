@@ -45,7 +45,7 @@ With the game in another language, buttons that open a combat zone did nothing f
 - Sim Accuracy no longer re-reads the whole recording after every fight, a small stutter on long recordings.
 - The party's DPS waits for the first five seconds like each player's does, instead of flashing a wild number.
 - The Combat Sim's "Last" line no longer shows an older single fight's figures over an All Zones table.
-- Resizing the fight with Transform no longer hides both sides when they are stacked.
+- Resizing the fight with Transform no longer hides both sides when they are stacked. An enlarged fight in a forced layout scrolls instead of covering your food and abilities.
 
 ### Labyrinth plans skip beacons that show nothing new
 
