@@ -198,6 +198,10 @@ describe('scoreboardRows', () => {
         const { rows, total } = scoreboardRows(report, 'damage', modalStatsForBreakdown(report));
         expect(rows.map((row) => row.name)).toEqual(['Unnamed — before names were known (2 players)', 'Tib']);
         expect(total).toBe(1200);
+        // What is copied is what is on screen, so the two never give different totals
+        const copied = scoreboardText(report, 'damage', null, modalStatsForBreakdown(report));
+        expect(copied).toContain('1,200 total');
+        expect(copied).toContain('Unnamed — before names were known (2 players) — 700');
     });
 
     test('game-reported rows carry the measured delta, for the on-screen comparison', () => {

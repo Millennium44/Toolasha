@@ -183,7 +183,7 @@ Recorded fights and past checks now note the game rules they were made under, an
 
 ### Trial scoreboard counts guildmates it cannot name
 
-Damage from trial members whose names have not arrived yet now shows on screen as one "Unnamed" row instead of being left out. Saved results and copied reports are unchanged.
+Damage from trial members whose names have not arrived yet now shows as one "Unnamed" row instead of being left out, on screen and in what you copy. Saved results still leave it out.
 
 ### Damage taken and DPS follow the right fight
 
