@@ -589,6 +589,15 @@ export async function saveSavingsRecord(gear) {
     return write();
 }
 
+/**
+ * Whether the record held is this character's, read back from storage.
+ * @param {string} characterId - Whose record is expected
+ * @returns {boolean} False before the read lands, and when it could not be made
+ */
+export function savingsRecordLoadedFor(characterId) {
+    return loaded && Boolean(characterId) && String(owner) === String(characterId);
+}
+
 /** @returns {string|null} The character on screen now */
 function currentWho() {
     return dataManager.getCurrentCharacterId() || null;

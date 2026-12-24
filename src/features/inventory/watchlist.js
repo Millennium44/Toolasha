@@ -148,6 +148,9 @@ const record = createCuratedRecord({
 /** Whose list `state` holds, so a switch never shows one character the other's */
 let stateOwner = null;
 
+/** Whether `state` is that character's list as read back, rather than an empty one still waiting for the read */
+let stateLoaded = false;
+
 /**
  * Read this character's list back.
  *
@@ -165,6 +168,7 @@ async function reload() {
     try {
         await storage.ready;
         const who = dataManager.getCurrentCharacterId() || null;
+        stateLoaded = false;
         record.reset();
         if (who !== stateOwner) {
             delete state.removed;
@@ -177,6 +181,8 @@ async function reload() {
             // would keep the previous read's tombstones
             delete state.removed;
             Object.assign(state, emptyState(), record.get());
+            // A read overtaken by a switch answers false, but the character may move without one
+            stateLoaded = Boolean(who) && (dataManager.getCurrentCharacterId() || null) === who;
         }
         // The dot has by now drawn the previous character's list on every item
         inventoryBadgeManager.invalidateCache?.();
@@ -232,6 +238,15 @@ export function isWatched(itemHrid, enhancementLevel = null) {
 
     const keys = new Set(storeHridsFor(itemHrid).map((hrid) => watchlistKey(hrid, enhancementLevel)));
     return state.entries.some((entry) => keys.has(entryKey(entry)));
+}
+
+/**
+ * Whether the list in memory is this character's, read back from storage.
+ * @param {string} characterId - Whose list is expected
+ * @returns {boolean} False before the read lands, and when it could not be made
+ */
+export function watchlistLoadedFor(characterId) {
+    return stateLoaded && Boolean(characterId) && String(stateOwner) === String(characterId);
 }
 
 /** @returns {Array<Object>} The raw list */
@@ -1292,6 +1307,7 @@ export default {
         // shape as treasure-tracker's disable().
         Object.assign(state, emptyState());
         stateOwner = null;
+        stateLoaded = false;
         // And the record with it. This runs inside the awaited
         // `character_switching`, which is the last moment anything can still be
         // filed under the departing character — after it, `characterKey()`

@@ -124,6 +124,7 @@ import {
     totalSavings,
     orderTargets,
     loadSavingsRecord,
+    savingsRecordLoadedFor,
     saveSavingsRecord,
     abilityGoals,
     abilityGoalLabel,
@@ -218,6 +219,9 @@ const editing = {
     addingHouse: false,
 };
 
+/** Whether `state` holds the list as last read back; false while a read is under way and after a reset */
+let targetsLoaded = false;
+
 // Kept asking until the database opens: it is opened after the libraries are
 // evaluated, so a read at module scope always returns the default and the list
 // looks like it forgot everything. It waits for a character too: gear targets
@@ -227,6 +231,7 @@ const editing = {
 // goals out of the state below and hands back the gear side. Two writers of one
 // key lose each other's edits, so there is only the one.
 async function reload() {
+    targetsLoaded = false;
     try {
         const saved = await loadSavingsRecord();
         // `undefined` means a later reload() — for a character switched to
@@ -251,6 +256,7 @@ async function reload() {
             const moved = Object.entries(state.targets).find(([, target]) => target.itemHrid === state.selected);
             state.selected = moved ? moved[0] : null;
         }
+        targetsLoaded = true;
     } catch (error) {
         console.error('[EquipmentSavings] Reading the equipment savings list failed:', error);
     }
@@ -514,6 +520,20 @@ function persist() {
  */
 export function isTargeted(itemHrid, enhancementLevel = 0) {
     return Boolean(state.targets[targetKey(itemHrid, enhancementLevel)]);
+}
+
+/**
+ * Whether the gear list in memory is this character's, read back from storage.
+ * @param {string} characterId - Whose list is expected
+ * @returns {boolean} False before the read lands, and when it could not be made
+ */
+export function savingsLoadedFor(characterId) {
+    return targetsLoaded && savingsRecordLoadedFor(characterId);
+}
+
+/** @returns {Array<Object>} A copy of every gear target as it is kept */
+export function savingsTargets() {
+    return Object.values(state.targets).map((target) => ({ ...target }));
 }
 
 /**
@@ -863,6 +883,7 @@ export function selectTarget(key) {
  * incoming character's name.
  */
 export function resetEquipmentSavings() {
+    targetsLoaded = false;
     editing.itemHrid = '';
     editing.itemSearch = '';
     editing.enhancementLevel = 0;

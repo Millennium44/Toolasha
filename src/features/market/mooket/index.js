@@ -345,6 +345,8 @@ class MarketHistoryPanel {
         this.watchlist = [];
         /** Whose list `watchlist` holds, so a switch never shows another's */
         this.watchlistOwner = null;
+        /** Whose list has been read back into `watchlist`; null while a read is under way or failed */
+        this.pinsLoadedFor = null;
         this.current = null; // { itemHrid, enhancementLevel }
         this.shown = null; // what the chart is currently drawing
         this.chartItem = null; // the item whose rows are on the canvas, which `shown` is not until they arrive
@@ -528,6 +530,7 @@ class MarketHistoryPanel {
             console.error('[MarketHistory] Disable failed part-way:', error);
         } finally {
             this.isInitialized = false;
+            this.pinsLoadedFor = null;
         }
     }
 
@@ -540,6 +543,7 @@ class MarketHistoryPanel {
      * @returns {Promise<void>}
      */
     async loadPrefs() {
+        this.pinsLoadedFor = null;
         try {
             const saved = await storage.getJSON(PREFS_KEY, 'settings', null);
             if (saved) {
@@ -562,7 +566,11 @@ class MarketHistoryPanel {
                 this.watchlistOwner = who;
             }
             const readable = await watchlistRecord.load();
-            if (readable) this.watchlist = normaliseWatchlist(watchlistRecord.get());
+            if (readable) {
+                this.watchlist = normaliseWatchlist(watchlistRecord.get());
+                // The character may have moved during the read
+                if ((dataManager.getCurrentCharacterId?.() || null) === who) this.pinsLoadedFor = who;
+            }
         } catch (error) {
             console.error('[MarketHistory] Loading panel preferences failed:', error);
         }
@@ -1276,6 +1284,61 @@ class MarketHistoryPanel {
         this.renderChips();
         this.savePrefs();
         return true;
+    }
+
+    /**
+     * Whether the pins in memory are this character's, read back from storage.
+     * @param {string} characterId - Whose pins are expected
+     * @returns {boolean} False while the panel is off, before the read lands, and when it could not be made
+     */
+    pinsReadyFor(characterId) {
+        return this.isInitialized && Boolean(characterId) && String(this.pinsLoadedFor) === String(characterId);
+    }
+
+    /**
+     * Give an item a price target, pinning it when it is not pinned, or replace the target it has.
+     * @param {string} itemHrid - Item
+     * @param {number} enhancementLevel - Its enhancement level
+     * @param {{side: 'ask'|'bid', price: number}} target - A usable target
+     * @returns {boolean} False when there is no room for another pin
+     */
+    setPriceTarget(itemHrid, enhancementLevel, target) {
+        const key = priceKey(itemHrid, enhancementLevel);
+        if (watchlistIsFull(this.watchlist, key)) return false;
+        const price = marketPriceStore.get(itemHrid, enhancementLevel);
+        // The reading now goes with it, as from the chip's own editor
+        const list = addWatched(this.watchlist, key, price);
+        this._takePins(setWatchedTarget(list, key, target, { at: Date.now(), price }));
+        return true;
+    }
+
+    /**
+     * Take an item's price target off, and its pin too when asked.
+     * @param {string} itemHrid - Item
+     * @param {number} enhancementLevel - Its enhancement level
+     * @param {boolean} unpin - Also remove the pin
+     */
+    clearPriceTarget(itemHrid, enhancementLevel, unpin) {
+        const key = priceKey(itemHrid, enhancementLevel);
+        this._takePins(
+            unpin
+                ? removeWatched(this.watchlist, key)
+                : setWatchedTarget(this.watchlist, key, null, {
+                      at: Date.now(),
+                      price: marketPriceStore.get(itemHrid, enhancementLevel),
+                  })
+        );
+    }
+
+    /**
+     * Show and save an edited pin list, as the chips' own controls do.
+     * @param {Array<Object>} watchlist - The new list
+     */
+    _takePins(watchlist) {
+        this.watchlist = watchlist;
+        this.resetPinButton();
+        this.renderChips();
+        this.savePrefs();
     }
 
     /**
