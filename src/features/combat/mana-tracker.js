@@ -430,10 +430,10 @@ export default {
         };
         // Only a state change matters: the player's HP reaching 0, and rising above it again
         onBattleUpdated = (data) => {
-            if (ownSlot === null) return;
+            // A watched guild trial's ticks are not this character's fight: neither their bar nor their HP
+            if (ownSlot === null || data?.isGuildBattle) return;
             const entry = data?.pMap?.[ownSlot];
-            // A watched guild trial's ticks are not this character's fight
-            if (entry && !data?.isGuildBattle) {
+            if (entry) {
                 // A slot is a seat in one battle: another battle's ticks have no baseline here until it is announced
                 if (data?.battleId !== refusalBattleId) {
                     forgetRefusalBaseline(refusals);

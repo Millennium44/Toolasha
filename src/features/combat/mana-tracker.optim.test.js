@@ -736,6 +736,15 @@ describe('natural regeneration while dead', () => {
         expect(naturalRegenPerMinute()).toBeCloseTo(120 * (1 - 60 / 240), 6);
     });
 
+    test("a watched guild trial's unit dying in the same seat is not the player dying", () => {
+        game.handlers['new_battle'](battle());
+        castFor(60);
+        game.handlers['battle_updated']({ isGuildBattle: true, pMap: { 0: { cHP: 0 } } });
+        castFor(60);
+
+        expect(naturalRegenPerMinute()).toBe(120);
+    });
+
     test('resetting the tally forgets dead time', () => {
         game.handlers['new_battle'](battle());
         castFor(60);
