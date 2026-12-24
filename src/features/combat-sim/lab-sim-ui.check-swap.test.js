@@ -99,6 +99,7 @@ vi.mock('../../core/config.js', () => ({
 vi.mock('../../core/storage.js', () => ({
     default: {
         get: async (key, _store, fallback) => {
+            if (storage.unreadable) return fallback;
             if (key in storage.pending) return storage.pending[key];
             return key in storage.values ? storage.values[key] : fallback;
         },
@@ -583,6 +584,46 @@ describe('Check a swap', () => {
         ui.panel.querySelector('#mwi-labsim-swap-add-combat').click();
         ui.destroy();
         expect(ui._checkedSwaps).toEqual({ combat: [], skilling: [] });
+    });
+
+    test('a queue that could not be read is not written over, and is merged with what was added meanwhile', async () => {
+        storage.values['labSimCheckedSwaps_me'] = { combat: [{ hrid: CAPE, level: 5 }], skilling: [] };
+        ui.destroy();
+        storage.written = {};
+        storage.unreadable = true;
+        ui.buildPanel();
+        await settle();
+        type('combat', 'Sinister Cape', '7');
+        ui.panel.querySelector('#mwi-labsim-swap-add-combat').click();
+        await settle();
+        expect(storage.written['labSimCheckedSwaps_me']).toBeUndefined();
+
+        storage.unreadable = false;
+        type('combat', 'Sinister Cape', '8');
+        ui.panel.querySelector('#mwi-labsim-swap-add-combat').click();
+        await settle();
+        expect(chips('combat')).toEqual(['Sinister Cape +5', 'Sinister Cape +7', 'Sinister Cape +8']);
+        expect(storage.written['labSimCheckedSwaps_me'].combat.map((swap) => swap.level)).toEqual([5, 7, 8]);
+        storage.values = {};
+    });
+
+    test('an unread queue is not carried to the character switched to before it could be read', async () => {
+        ui.destroy();
+        storage.written = {};
+        storage.unreadable = true;
+        ui.buildPanel();
+        await settle();
+        type('combat', 'Sinister Cape', '7');
+        ui.panel.querySelector('#mwi-labsim-swap-add-combat').click();
+        await settle();
+        storage.unreadable = false;
+        game.characterId = 'alt';
+        type('combat', 'Sinister Cape', '8');
+        ui.panel.querySelector('#mwi-labsim-swap-add-combat').click();
+        await settle();
+        expect(storage.written['labSimCheckedSwaps_alt']).toBeUndefined();
+        expect(storage.written['labSimCheckedSwaps_me']).toBeUndefined();
+        game.characterId = 'me';
     });
 
     test('Check with nothing queued does nothing', async () => {
