@@ -138,6 +138,28 @@ describe('stamped fights', () => {
         expect(rulesOf(row, now(next))).toBe('earlierVersion');
     });
 
+    test('a belt saved under its old name is checked by the numbers of the renamed one', () => {
+        const withBelt = (power, versionTimestamp) => {
+            const data = afterPatchData(versionTimestamp ? { versionTimestamp } : {});
+            data.itemDetailMap['/items/orions_belt'] = {
+                hrid: '/items/orions_belt',
+                equipmentDetail: { type: '/equipment_types/belt', combatStats: { talismanPower: power } },
+            };
+            return data;
+        };
+        const worn = build();
+        worn.playerDTO.equipment = {
+            ...worn.playerDTO.equipment,
+            '/equipment_types/belt': { hrid: '/items/large_talisman_belt', enhancementLevel: 5 },
+        };
+        const row = fight(AFTER, {
+            replayInputs: worn,
+            rules: stampFor(withBelt(0.2), { monsterHrid: CYCLOPS, replayInputs: worn }),
+        });
+        expect(rulesOf(row, now(withBelt(0.2, NEXT)))).toBe('current');
+        expect(rulesOf(row, now(withBelt(0.8, NEXT)))).toBe('earlierVersion');
+    });
+
     test('when a monster uses its ability is a rule too', () => {
         const rules = stampFor(afterPatchData(), { monsterHrid: CYCLOPS, replayInputs: build() });
         const next = afterPatchData({ versionTimestamp: NEXT });

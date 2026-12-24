@@ -23,6 +23,7 @@
 
 import { hasPatchGameData } from '../../utils/patch-gate.js';
 import { isTestServer } from '../../utils/game-server.js';
+import { getItemDetailResolved } from '../../utils/talisman-belt-aliases.js';
 
 /** The live hosts; the sim sites the script also runs on are neither server */
 const LIVE_HOSTNAMES = new Set([
@@ -253,7 +254,7 @@ function buildDigest(clientData, inputs) {
                 .sort()
                 .map((hrid) => [
                     hrid,
-                    clientData.itemDetailMap[hrid]?.equipmentDetail,
+                    getItemDetailResolved(clientData.itemDetailMap, hrid)?.equipmentDetail,
                     clientData.abilityDetailMap?.[hrid],
                     clientData.houseRoomDetailMap?.[hrid]?.actionBuffs,
                     clientData.houseRoomDetailMap?.[hrid]?.globalBuffs,
