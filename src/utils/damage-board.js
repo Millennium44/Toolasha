@@ -38,6 +38,19 @@ export const BOARD_COLORS = {
     warn: '#f0a830',
 };
 
+/** Under this many seconds a per-second figure is one swing's luck; the trackers hold theirs back the same */
+export const MIN_RATE_SECONDS = 5;
+
+/**
+ * A value over the window, or null while the window is too short to claim a rate.
+ * @param {number} value - The figure
+ * @param {number} seconds - How long it was measured over
+ * @returns {number|null}
+ */
+export function ratePerSecond(value, seconds) {
+    return seconds >= MIN_RATE_SECONDS ? (Number(value) || 0) / seconds : null;
+}
+
 /**
  * Rank a tab's rows and work out each one's share.
  *
@@ -63,11 +76,11 @@ export function rankRows(raw, seconds = 0) {
             ...row,
             value: Number(row.value),
             rank: position + 1,
-            perSecond: row.perSecond === undefined ? (seconds > 0 ? Number(row.value) / seconds : null) : row.perSecond,
+            perSecond: row.perSecond === undefined ? ratePerSecond(row.value, seconds) : row.perSecond,
             share: total > 0 ? (Number(row.value) / total) * 100 : null,
         })),
         total,
-        perSecond: seconds > 0 ? total / seconds : null,
+        perSecond: ratePerSecond(total, seconds),
         seconds,
     };
 }
@@ -297,7 +310,7 @@ export function abilityBreakdownRows(abilities, { total = 0, seconds = 0 } = {})
                 ...ability,
                 damage,
                 rank: position + 1,
-                perSecond: seconds > 0 ? damage / seconds : null,
+                perSecond: ratePerSecond(damage, seconds),
                 share: total > 0 ? (damage / total) * 100 : null,
             };
         });

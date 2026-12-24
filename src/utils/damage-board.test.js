@@ -265,3 +265,15 @@ describe('a row’s extra reading', () => {
         expect(boardLines('Head', rows)).toContain('2. Bob — 100 (25.0%)\n'.trim());
     });
 });
+
+describe('the first seconds of a fight', () => {
+    test('no rate is claimed for rows, the total or an ability until there is enough of a fight', () => {
+        const early = rankRows([{ name: 'Alice', value: 900 }], 0.4);
+        expect(early.rows[0].perSecond).toBeNull();
+        expect(early.perSecond).toBeNull();
+        expect(
+            abilityBreakdownRows([{ action: 'auto', damage: 900 }], { total: 900, seconds: 0.4 })[0].perSecond
+        ).toBeNull();
+        expect(rankRows([{ name: 'Alice', value: 900 }], 5).perSecond).toBe(180);
+    });
+});

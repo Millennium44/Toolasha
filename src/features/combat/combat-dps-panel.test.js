@@ -238,6 +238,14 @@ describe('which tracker feeds which tab', () => {
         expect(panelRows('damage').teamPerSecond).toBeNull();
     });
 
+    test('an opened row claims no per-ability rate in the first seconds', () => {
+        opts.dealt = {
+            seconds: 0.5,
+            players: [{ name: 'Alice', damage: 900, dps: null, abilities: [{ action: 'auto', damage: 900, hits: 1 }] }],
+        };
+        expect(panelRows('damage').rows[0].breakdown[0].perSecond).toBeNull();
+    });
+
     test('no fight yet is an empty board rather than a crash', () => {
         opts.dealt = null;
         opts.taken = null;

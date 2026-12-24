@@ -93,6 +93,7 @@ import {
     boardLines,
     escapeText,
     rankRows,
+    ratePerSecond,
 } from '../../utils/damage-board.js';
 import { classTagIconHTML } from '../../utils/class-weapon.js';
 import { MIN_SECONDS } from '../../utils/rotation-audit.js';
@@ -374,7 +375,7 @@ export function breakdownLines(entries, total, seconds) {
             label: entry.label,
             value: Number(entry.value) || 0,
             detail: entry.detail || null,
-            perSecond: seconds > 0 ? (Number(entry.value) || 0) / seconds : null,
+            perSecond: ratePerSecond(entry.value, seconds),
             share: total > 0 ? ((Number(entry.value) || 0) / total) * 100 : null,
         }))
         .sort((a, b) => b.value - a.value);
