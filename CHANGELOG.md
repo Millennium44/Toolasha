@@ -9,6 +9,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 ### Queue alchemy starts with the most profitable items
 
 The Queue alchemy button on a custom inventory tab now goes through the tab by profit per hour, best first, with unpriced items last. Pick "Tab order" on its panel, or in Settings, to keep the order of the tab.
+
 ### Bigger buttons on phones
 
 On a touch screen the small header buttons on the Overlay, Queue Monitor, Dungeon Tracker, Consumables, What's New, custom inventory tabs and the Combat Sim's pickers are now big enough to press. The Enhancement Tracker's title is no longer cut off on a phone.
