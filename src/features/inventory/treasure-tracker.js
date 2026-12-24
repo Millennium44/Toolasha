@@ -40,6 +40,7 @@ import {
     SORT_MODES,
 } from '../../utils/chest-tally.js';
 import { formatLargeNumber } from '../../utils/formatters.js';
+import { MINIMUM_MARK } from '../../utils/chest-value-minimum.js';
 import {
     registerFloatingPanel,
     unregisterFloatingPanel,
@@ -2737,7 +2738,9 @@ class TreasureTracker {
         name.append(itemName(row.chestHrid) + ' ');
         // What one chest is worth on average, beside its name — the figure the
         // rest of the row is measured against
-        const ev = this._span(`(${formatLargeNumber(Math.round(row.perChestValue))})`);
+        const floor = row.perChestMinimum ? MINIMUM_MARK : '';
+        const ev = this._span(`(${floor}${formatLargeNumber(Math.round(row.perChestValue))})`);
+        if (floor) ev.title = 'A drop with no price is left out, so a chest is worth at least this.';
         ev.style.color = COLORS.textDim;
         ev.style.fontWeight = 'normal';
         name.appendChild(ev);

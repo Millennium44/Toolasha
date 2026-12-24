@@ -278,6 +278,13 @@ describe('summariseTally', () => {
         expect(rows[0].opened).toBe(0);
     });
 
+    test('a drop nothing prices marks the per-chest figure a minimum, and only then', () => {
+        expect(summariseTally({}, dropTables, priceOf).every((row) => row.perChestMinimum === false)).toBe(true);
+
+        const rows = summariseTally({}, dropTables, (hrid) => (hrid === '/items/coin' ? 1 : null));
+        expect(rows.find((row) => row.chestHrid === CHEST).perChestMinimum).toBe(true);
+    });
+
     test('unopened chests wait behind the ones with a verdict', () => {
         const tally = { '/items/big_chest': { opened: 10, loot: { '/items/coin': 2000 } } };
         expect(summariseTally(tally, dropTables, priceOf).map((r) => r.chestHrid)).toEqual(['/items/big_chest', CHEST]);

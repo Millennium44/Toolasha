@@ -1230,6 +1230,12 @@ describe('the ledger survives a read that cannot be made', async () => {
         expect(stored()[CHEST].since).toBeGreaterThan(0);
     });
 
+    test('a per-chest figure with an unpriced drop is shown as a minimum', () => {
+        const row = { chestHrid: CHEST, opened: 0, perChestValue: 10, ratio: null };
+        expect(treasureTracker._chestRow({ ...row, perChestMinimum: true }).textContent).toContain('(≥ 10)');
+        expect(treasureTracker._chestRow(row).textContent).toContain('(10)');
+    });
+
     describe('an import that adds', () => {
         const OTHER = '/items/other_chest';
         const hold = (opened) => {

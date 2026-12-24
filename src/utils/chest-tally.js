@@ -457,7 +457,8 @@ export function chestBreakdown(entry, dropTable, priceOf) {
  * @param {Object} tally - The tally
  * @param {Object} dropTables - `openableLootDropMap`
  * @param {Function} priceOf - `(itemHrid) => number|null`
- * @returns {Array<Object>} Performances, each with `chestHrid` and `perChestValue`
+ * @returns {Array<Object>} Performances, each with `chestHrid`, `perChestValue` and `perChestMinimum` (a drop
+ *   has no price, so the per-chest figure is a floor)
  */
 export function summariseTally(tally, dropTables, priceOf) {
     // Every chest the game knows about, plus anything in the tally that the game
@@ -472,7 +473,8 @@ export function summariseTally(tally, dropTables, priceOf) {
             (sum, [itemHrid, count]) => sum + count * (priceOf(itemHrid) || 0),
             0
         );
-        return { chestHrid, perChestValue, ...performance };
+        const perChestMinimum = Object.keys(perChest).some((itemHrid) => !(priceOf(itemHrid) > 0));
+        return { chestHrid, perChestValue, perChestMinimum, ...performance };
     });
 
     return sortSummary(rows);
