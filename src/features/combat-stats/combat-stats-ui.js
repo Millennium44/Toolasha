@@ -736,9 +736,10 @@ class CombatStatsUI {
      * that does not match, so a wrong lookup here shows nothing rather than a
      * wrong ratio.
      *
-     * The tier comes from the live action queue, which is the only place it is
-     * stated — an archived run does not record one, so its lookup falls back to
-     * tier 0 and simply finds nothing when the run was not at tier 0.
+     * The tier is the one the run recorded, never the queue's: the queue says what
+     * is being fought now, which is not what an archived or ended run fought. A
+     * run with none (recorded by an older build, or fought at two tiers) gets no
+     * comparison.
      *
      * @param {Object|null} combatData - The snapshot being displayed
      * @returns {Promise<{actionHrid: string, difficultyTier: number, simRecord: Object|null}|null>}
@@ -750,12 +751,10 @@ class CombatStatsUI {
         // find, and asking for it would only raise an error to swallow
         if (!dataManager.getCurrentCharacterId?.()) return null;
 
+        const difficultyTier = combatData.difficultyTier;
+        if (!Number.isInteger(difficultyTier)) return null;
+
         try {
-            const live = runningAction(
-                dataManager.getCurrentActions?.() || [],
-                (action) => action.actionHrid === actionHrid
-            );
-            const difficultyTier = Number(live?.difficultyTier) || 0;
             const byZone = (await readScoped('simConsumableRatesByZone', 'combatExport', {})) || {};
             // A rate simulated by an older build answers a question about an
             // engine that is no longer running, and the burn line's whole job

@@ -112,6 +112,7 @@ beforeEach(() => {
         combatStartTime: null,
         durationSeconds: 2 * HOUR,
         actionHrid: ZONE,
+        difficultyTier: 0,
         players: [player('Me', true)],
     };
     // The sim expected 25 cakes and 12 coffees an hour
@@ -162,7 +163,22 @@ describe('the consumables-vs-sim line', () => {
     });
 
     test('is silent when the sim on record is for another tier', async () => {
+        mocks.live.difficultyTier = 3;
+        await combatStatsUI.showPopup();
+        expect(popup().textContent).not.toContain('Consumables vs sim');
+    });
+
+    test('judges the run at the tier it recorded, not the tier being fought now', async () => {
         mocks.actions = [{ actionHrid: ZONE, difficultyTier: 3, isDone: false }];
+        await combatStatsUI.showPopup();
+        expect(popup().textContent).toContain('food 1.8× sim');
+    });
+
+    test.each([
+        ['an older run that recorded no tier', undefined],
+        ['a run fought at two tiers', null],
+    ])('is silent for %s', async (_name, tier) => {
+        mocks.live.difficultyTier = tier;
         await combatStatsUI.showPopup();
         expect(popup().textContent).not.toContain('Consumables vs sim');
     });

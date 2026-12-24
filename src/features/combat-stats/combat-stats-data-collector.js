@@ -1320,6 +1320,8 @@ class CombatStatsDataCollector {
             // The party trackers are persisted once, at the end of this handler,
             // together with the player's own — one write per wave, not two
 
+            const difficultyTier = this.runDifficultyTier(data);
+
             // Extract combat data
             const combatData = {
                 timestamp: Date.now(),
@@ -1330,6 +1332,8 @@ class CombatStatsDataCollector {
                 // do it: a character left fighting overnight has an old snapshot
                 // of a run that is still going.
                 actionHrid: this.currentCombatAction(),
+                // Left off when never read, so the record says "unknown" rather than tier 0
+                ...(difficultyTier === undefined ? {} : { difficultyTier }),
                 durationSeconds: durationSeconds,
                 players: data.players.map((player) => {
                     // Check if this player is the current user by matching character ID
@@ -1503,6 +1507,27 @@ class CombatStatsDataCollector {
         } catch {
             return null;
         }
+    }
+
+    /**
+     * The difficulty tier to file this run under, from the running combat action.
+     *
+     * The tier is kept from the first battle it could be read on. A run seen at two tiers is filed
+     * as `null` for good: its figures are a blend, and no one tier's simulation describes them.
+     *
+     * @param {Object} data - The `new_battle` payload
+     * @returns {number|null|undefined} The tier, null when mixed, undefined when never read
+     */
+    runDifficultyTier(data) {
+        const previous = this.latestCombatData;
+        const key = sessionKey(data);
+        const held = key && previous && sessionKey(previous) === key ? previous.difficultyTier : undefined;
+        if (held === null) return null;
+
+        const running = runningCombatAction(dataManager.getCurrentActions?.() || []);
+        if (!running) return held;
+        const tier = Number(running.difficultyTier) || 0;
+        return held === undefined || held === tier ? tier : null;
     }
 
     /**

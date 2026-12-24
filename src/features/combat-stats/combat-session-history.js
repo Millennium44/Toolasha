@@ -218,6 +218,7 @@ function mergePlayer(early, late, durationSeconds) {
  * | `combatStartTime` | the earlier of the two — a run begins once |
  * | `timestamp` (last seen) | the later of the two |
  * | `archivedAt` | the later of the two |
+ * | `difficultyTier` | the one recorded; null (mixed) when the two disagree |
  * | `durationSeconds` | start to last-seen, never shorter than either observation |
  * | `players[].loot[slot].count` | counter — the larger |
  * | `players[].experience[skill]` | counter — the larger |
@@ -277,6 +278,9 @@ export function mergeSessionRecords(a, b) {
     if (timestamp) merged.timestamp = timestamp;
     const archivedAt = Math.max(archivedAtOf(a), archivedAtOf(b));
     if (archivedAt) merged.archivedAt = archivedAt;
+    // Two tiers for one run is a mixed run, whichever copy is later
+    const tiers = [a.difficultyTier, b.difficultyTier].filter((tier) => tier !== undefined);
+    if (tiers.length === 2 && tiers[0] !== tiers[1]) merged.difficultyTier = null;
     return merged;
 }
 

@@ -787,3 +787,50 @@ describe.each([
         expect(collector.consumableTracker.actualConsumed).toEqual({ '/items/tea': 3 });
     });
 });
+
+describe('the difficulty tier a run records', () => {
+    const wave = (combatStartTime, battleId) =>
+        collector.onNewBattle({
+            battleId,
+            combatStartTime,
+            players: [{ character: { id: 'me', name: 'Millennium44' }, loot: {}, consumables: [] }],
+        });
+    const atTier = (difficultyTier) => {
+        store.actions = [{ actionHrid: ZONE, difficultyTier, isDone: false }];
+    };
+    const START = '2026-08-03T01:00:00Z';
+
+    test('is taken from the running action', async () => {
+        atTier(2);
+        await wave(START, 1);
+
+        expect(collector.getLatestData().difficultyTier).toBe(2);
+    });
+
+    test('is mixed for good once a run is seen at two tiers', async () => {
+        atTier(2);
+        await wave(START, 1);
+        atTier(3);
+        await wave(START, 2);
+        atTier(2);
+        await wave(START, 3);
+
+        expect(collector.getLatestData().difficultyTier).toBeNull();
+    });
+
+    test('starts afresh with the next run, and the ended run is archived with its own', async () => {
+        atTier(2);
+        await wave(START, 1);
+        atTier(3);
+        await wave('2026-08-03T02:00:00Z', 1);
+
+        expect(archiveSession.mock.calls[0][0].difficultyTier).toBe(2);
+        expect(collector.getLatestData().difficultyTier).toBe(3);
+    });
+
+    test('is left off when no combat action can be read', async () => {
+        await wave(START, 1);
+
+        expect(collector.getLatestData()).not.toHaveProperty('difficultyTier');
+    });
+});

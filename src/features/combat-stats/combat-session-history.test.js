@@ -884,3 +884,26 @@ describe('a run archived against a Clear made on a device with another clock', (
         expect(stampedOnce()).toBe(T);
     });
 });
+
+describe('the difficulty tier of a merged run', () => {
+    const copy = (seenAt, extra) => ({
+        combatStartTime: '2026-08-03T01:00:00Z',
+        timestamp: seenAt,
+        players: [{ name: 'Millennium44' }],
+        ...extra,
+    });
+
+    test('survives a later copy that recorded none', () => {
+        expect(mergeSessionRecords(copy(1, { difficultyTier: 2 }), copy(2)).difficultyTier).toBe(2);
+    });
+
+    test.each([
+        [2, 3],
+        [null, 2],
+        [2, null],
+    ])('is mixed when the copies say %s and %s', (first, second) => {
+        const merged = mergeSessionRecords(copy(1, { difficultyTier: first }), copy(2, { difficultyTier: second }));
+
+        expect(merged.difficultyTier).toBeNull();
+    });
+});
