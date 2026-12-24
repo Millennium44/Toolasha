@@ -331,3 +331,23 @@ export function talisman(id, slotIndex, modifiers, talismanTypeHrid = '/talisman
         slotIndex,
     };
 }
+
+const realBelt = (name, slots, power, step, totalLevel) => ({
+    name,
+    equipmentDetail: {
+        type: '/equipment_types/belt',
+        levelRequirements: [{ skillHrid: '/skills/total_level', level: totalLevel }],
+        combatStats: { talismanSlots: slots, talismanPower: power },
+        noncombatStats: {},
+        combatEnhancementBonuses: { talismanPower: step },
+        noncombatEnhancementBonuses: {},
+    },
+});
+
+/** The four belts as the game data of 2026-12-24 lists them, with their total level requirements */
+export const CURRENT_BELT_ITEMS = {
+    '/items/talisman_belt': realBelt('Talisman Belt', 1, 0.1, 0.002, 1000),
+    '/items/dragon_belt': realBelt('Dragon Belt', 2, 0.15, 0.003, 1250),
+    '/items/orions_belt': realBelt("Orion's Belt", 3, 0.2, 0.004, 1500),
+    '/items/orions_belt_refined': realBelt("Orion's Belt ★", 3, 0.216, 0.00432, 1600),
+};
