@@ -17,6 +17,8 @@ const state = vi.hoisted(() => ({
     itemDetailMap: {},
     /** `storage.onWrite` listeners, to announce another tab's write through */
     writeListeners: new Set(),
+    /** Reads cannot be made while set */
+    failReads: false,
     /** The `selfUse_markMeaning` setting; absent means the default */
     meaning: undefined,
 }));
@@ -24,11 +26,23 @@ const state = vi.hoisted(() => ({
 vi.mock('../../core/storage.js', () => ({
     default: {
         getJSON: async (key, _store, fallback) => {
+            if (state.failReads) return fallback;
             const value = key in state.stored ? state.stored[key] : fallback;
             state.onRead?.();
             // A held read answers with what was stored when it started, once the test releases it
             if (state.holdReads) return new Promise((resolve) => state.heldReads.push(() => resolve(value)));
             return value;
+        },
+        tryGet: async (key) => {
+            if (state.failReads) return null;
+            const found = key in state.stored;
+            const value = found ? state.stored[key] : null;
+            state.onRead?.();
+            // A held read answers with what was stored when it started, once the test releases it
+            if (state.holdReads) {
+                return new Promise((resolve) => state.heldReads.push(() => resolve({ found, value })));
+            }
+            return { found, value };
         },
         setJSON: async (key, value, store) => {
             state.writes.push({ key, store });
@@ -266,6 +280,29 @@ describe('another tab', () => {
         expect(state.writeListeners.size).toBe(1);
         selfUseWanted.stopWatching();
         expect(state.writeListeners.size).toBe(0);
+    });
+});
+
+describe('a read that fails', () => {
+    test('after another tab wrote leaves the cached marks as they are', async () => {
+        state.stored.selfUseWanted_main = { v: 3, items: ['/items/a'] };
+        await selfUseWanted.load();
+        state.failReads = true;
+        for (const listener of state.writeListeners) {
+            listener({ storeName: 'settings', keys: ['selfUseWanted_main'], origin: 'remote' });
+        }
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(selfUseWanted.getCached()).toEqual(['/items/a']);
+    });
+
+    test('is not kept as an empty list: the next use reads again', async () => {
+        state.stored.selfUseWanted_main = { v: 3, items: ['/items/a'] };
+        state.failReads = true;
+        expect([...(await selfUseWanted.getSet())]).toEqual([]);
+
+        state.failReads = false;
+        expect([...(await selfUseWanted.getSet())]).toEqual(['/items/a']);
     });
 });
 

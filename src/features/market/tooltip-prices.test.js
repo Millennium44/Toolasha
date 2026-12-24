@@ -372,6 +372,11 @@ vi.mock('../../utils/profit-helpers.js', () => ({
 vi.mock('../../core/storage.js', () => ({
     default: {
         getJSON: async () => ({ v: 2, items: [...keepState.kept] }),
+        // Only the marks are kept here: the choices record is absent
+        tryGet: async (key) =>
+            key.startsWith('selfUseWanted_')
+                ? { found: true, value: { v: 2, items: [...keepState.kept] } }
+                : { found: false, value: null },
         setJSON: async (_key, value) => {
             keepState.kept = new Set(value.items);
         },

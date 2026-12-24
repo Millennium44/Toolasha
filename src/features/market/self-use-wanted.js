@@ -423,8 +423,23 @@ async function writeChoice(itemHrid, mode, owner) {
 }
 
 /**
+ * Read one character's stored marks value, telling a failed read from an absent one.
+ * @param {string} charId
+ * @returns {Promise<{raw: *}|null>} `raw` is null when nothing is stored; null when the read could not be made
+ */
+async function readRawMarks(charId) {
+    const key = keyFor(charId);
+    const probed = await storage.tryGet(key, 'settings');
+    if (!probed) return null;
+    if (!probed.found) return { raw: null };
+    const raw = typeof storage.parseJSON === 'function' ? storage.parseJSON(probed.value, key, null) : probed.value;
+    return { raw };
+}
+
+/**
  * Load the current character's list, reloading whenever the character changed
- * since the cache was filled.
+ * since the cache was filled. A failed read answers an empty list and caches
+ * nothing, so the next call reads again.
  * @returns {Promise<Array<string>>}
  */
 async function load() {
@@ -432,7 +447,9 @@ async function load() {
     const charId = currentCharId();
     if (cache === null || cacheCharId !== charId) {
         const generation = cacheGeneration;
-        const stored = parseStored(await storage.getJSON(keyFor(charId), 'settings', null));
+        const read = await readRawMarks(charId);
+        if (!read) return cache !== null && cacheCharId === charId ? cache : [];
+        const stored = parseStored(read.raw);
         // A switch that landed during the read must not file this list under the newcomer
         if (charId !== currentCharId()) return stored;
         // A change adopted while this read was out is newer than what it read
@@ -551,7 +568,10 @@ async function reloadFromStorage() {
     reloadSeq += 1;
     const seq = reloadSeq;
     try {
-        const raw = await storage.getJSON(keyFor(charId), 'settings', null);
+        const read = await readRawMarks(charId);
+        // A failed re-read leaves what is cached as it is
+        if (!read) return;
+        const { raw } = read;
         const stored = parseStored(raw);
         if (charId !== currentCharId() || charId !== cacheCharId) return;
         // A re-read that started later read a list at least this new, and already won
