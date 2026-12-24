@@ -23,6 +23,7 @@
 
 import config from '../../core/config.js';
 import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
+import { DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
 import { GUILD_CREDIT_HRIDS } from '../../utils/guild-credit-hrids.js';
 
 /**
@@ -267,7 +268,7 @@ export function readValuationSignature() {
  * "not known", and an unknown reading keeps the setting relevant.
  * @param {Object} data - The calculation
  * @param {boolean} ironCow - Whether this is an Iron Cow character
- * @returns {{ironCow: boolean, guildTokenHeld?: boolean, capeHeld?: boolean, boxHeld?: boolean}} Relevance context
+ * @returns {{ironCow: boolean, chestHeld?: boolean, guildTokenHeld?: boolean, capeHeld?: boolean, boxHeld?: boolean}} Relevance context
  */
 export function relevanceContext(data, ironCow = false) {
     const held = data?.currentAssets?.inventory?.breakdown;
@@ -275,6 +276,12 @@ export function relevanceContext(data, ironCow = false) {
         ironCow,
         ...(Array.isArray(held)
             ? {
+                  // Excluded ones may be hidden in a category, as with the boxes below
+                  chestHeld:
+                      held.some((item) => DUNGEON_CHEST_CHEST_KEYS[item?.itemHrid]) ||
+                      (data.excluded?.items || []).some((e) =>
+                          e?.type === 'item' ? Boolean(DUNGEON_CHEST_CHEST_KEYS[e.value]) : (e?.amount || 0) !== 0
+                      ),
                   guildTokenHeld: held.some((item) => /guild_token/.test(String(item?.itemHrid))),
                   // An excluded box is still in the total; an excluded category may hide one
                   boxHeld:
@@ -313,6 +320,17 @@ export function isRelevant(id, before, after, context = {}) {
             return context.guildTokenHeld !== false;
         case 'untradableCapeBaseValue':
             return context.capeHeld !== false;
+        case 'profitCalc_keyPricingMode':
+            // Takes a key off each held dungeon chest and nothing else
+            return context.chestHeld !== false;
+        case 'profitCalc_patientTickBuy':
+            // Moves a key's price only while keys follow the global buy side
+            return (
+                context.chestHeld !== false &&
+                [before.profitCalc_keyPricingMode, after.profitCalc_keyPricingMode].some(
+                    (mode) => mode === 'synced' || mode === 'craft'
+                )
+            );
         default:
             return true;
     }

@@ -58,8 +58,23 @@ describe('diffSignatures', () => {
     test('a change of key pricing or the buy tick is a change of valuation: held chests come off their key', () => {
         settings.values = { profitCalc_keyPricingMode: 'ask', profitCalc_patientTickBuy: false };
         const before = readValuationSignature();
-        settings.values = { profitCalc_keyPricingMode: 'bid', profitCalc_patientTickBuy: true };
+        settings.values = { profitCalc_keyPricingMode: 'synced', profitCalc_patientTickBuy: true };
         expect(diffSignatures(before, readValuationSignature()).map((c) => c.id)).toEqual([
+            'profitCalc_keyPricingMode',
+            'profitCalc_patientTickBuy',
+        ]);
+    });
+
+    test('neither marks a reading with no dungeon chest, and the buy tick none while keys take an exact side', () => {
+        const before = { profitCalc_keyPricingMode: 'ask', profitCalc_patientTickBuy: false };
+        const after = { profitCalc_keyPricingMode: 'bid', profitCalc_patientTickBuy: true };
+        const holding = (itemHrid) => relevanceContext({ currentAssets: { inventory: { breakdown: [{ itemHrid }] } } });
+        const ids = (context, to = after) => diffSignatures(before, to, context).map((c) => c.id);
+
+        expect(ids(holding('/items/chimerical_chest'))).toEqual(['profitCalc_keyPricingMode']);
+        expect(ids(holding('/items/milk'))).toEqual([]);
+        expect(ids(holding('/items/milk'), { ...after, profitCalc_keyPricingMode: 'craft' })).toEqual([]);
+        expect(ids(holding('/items/chimerical_chest'), { ...after, profitCalc_keyPricingMode: 'craft' })).toEqual([
             'profitCalc_keyPricingMode',
             'profitCalc_patientTickBuy',
         ]);
@@ -925,6 +940,7 @@ describe('a setting that cannot matter is not a change', () => {
         expect(relevanceContext(held, true)).toEqual({
             ironCow: true,
             guildTokenHeld: true,
+            chestHeld: false,
             boxHeld: false,
             capeHeld: false,
         });
