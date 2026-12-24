@@ -16,6 +16,7 @@ import { buildPartyUpdated } from '../__fixtures__/wire/party-updated.js';
 
 let webSocketHandlers = new Map();
 
+import { buildGuildLeftUpdated } from '../__fixtures__/wire/guild.js';
 vi.mock('./websocket.js', () => {
     webSocketHandlers = new Map();
 
@@ -55,6 +56,13 @@ vi.mock('./storage.js', () => ({
         get: (key, storeName, fallback) => storageMock.get(key, storeName, fallback),
         set: (key, value, storeName) => storageMock.set(key, value, storeName),
         flushAll: () => storageMock.flushAll(),
+        update: async (key, mutate) => {
+            const current = storageMock.data.get(key);
+            const next = mutate(current, current !== undefined);
+            if (next === undefined) return { written: false, value: current };
+            storageMock.data.set(key, next);
+            return { written: true, value: next };
+        },
     },
 }));
 
@@ -594,6 +602,29 @@ describe('guild shrine levels', () => {
         expect(dataManager.getCharacterGuildBuffLevel('/guild_buffs/force_combat')).toBe(4);
         expect(dataManager.isGuildShrineHydrated()).toBe(true);
         expect(dataManager.getGuildShrineCapturedAt()).toBe(1_700_000_000_000);
+    });
+
+    test('a leave empties the stored building levels, and keeps the stored buff levels', async () => {
+        const { default: dataManager } = await import('./data-manager.js');
+
+        resetCharacter(dataManager);
+        await webSocketHandlers.get('init_character_data')(initPayload());
+        await dataManager.whenGuildShrineLevelsReady();
+        webSocketHandlers.get('*')({ guildBuildingLevelMap: { '/guild_shrines/force': 6 } });
+        // A reading made earlier holds buff levels this session was never told
+        storageMock.data.set('guildShrineLevels_char-1', {
+            characterGuildBuffMap: { '/guild_buffs/force_combat': { level: 4 } },
+            guildBuildingLevelMap: { '/guild_shrines/force': 6 },
+            guildId: 'g1',
+            capturedAt: 1_700_000_000_000,
+        });
+
+        webSocketHandlers.get('*')(buildGuildLeftUpdated());
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        const record = storageMock.data.get('guildShrineLevels_char-1');
+        expect(record.guildBuildingLevelMap).toEqual({});
+        expect(record.characterGuildBuffMap['/guild_buffs/force_combat'].level).toBe(4);
     });
 
     test('a live message wins over the hydrated reading', async () => {

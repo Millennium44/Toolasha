@@ -155,20 +155,47 @@ export async function loadGuildShrineLevels(characterId) {
 }
 
 /**
+ * Empty the stored maps the game stated as empty. Nothing is written when no record is stored or it already
+ * holds none of those levels.
+ * @param {string|number|null} characterId - Character id
+ * @param {{characterGuildBuffMap?: boolean, guildBuildingLevelMap?: boolean}} stated - Maps a message carried
+ * @param {number} [capturedAt] - When it was said
+ * @returns {Promise<boolean>} True when something was written
+ */
+async function emptyStatedMaps(characterId, stated, capturedAt) {
+    const names = ['characterGuildBuffMap', 'guildBuildingLevelMap'].filter((name) => stated[name]);
+    if (!names.length || typeof storage?.update !== 'function') return false;
+    const result = await storage.update(
+        guildShrineStorageKey(characterId),
+        (current) => {
+            const held = current;
+            if (!held || !names.some((name) => mapSize(held[name]) > 0)) return undefined;
+            const next = { ...held, guildId: null, capturedAt: capturedAt || Date.now() };
+            for (const name of names) next[name] = {};
+            return next;
+        },
+        STORE_NAME
+    );
+    return Boolean(result?.written);
+}
+
+/**
  * Write a character's shrine record.
  *
- * A record with nothing in either map is not written: it would replace a real
- * earlier reading with the absence of one.
+ * A record with nothing in either map is not written as it stands: it would replace a real earlier reading with
+ * the absence of one. But a map the game stated as empty (`stated`), as a leave sends the building levels, is
+ * news: that map is emptied in the stored record and the other one is left as it is.
  *
  * @param {string|number|null} characterId - Character id
  * @param {Object} record - `{characterGuildBuffMap, guildBuildingLevelMap, guildId, capturedAt}`
+ * @param {{characterGuildBuffMap?: boolean, guildBuildingLevelMap?: boolean}} [stated] - Maps a message carried
  * @returns {Promise<boolean>} True when something was written
  */
-export async function saveGuildShrineLevels(characterId, record) {
+export async function saveGuildShrineLevels(characterId, record, stated = {}) {
     try {
         if (typeof storage?.setJSON !== 'function') return false;
         if (mapSize(record?.characterGuildBuffMap) === 0 && mapSize(record?.guildBuildingLevelMap) === 0) {
-            return false;
+            return emptyStatedMaps(characterId, stated, record?.capturedAt);
         }
 
         await storage.setJSON(

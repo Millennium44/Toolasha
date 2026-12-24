@@ -2997,12 +2997,19 @@ class DataManager {
      * @returns {Promise<boolean>} True when a record was written
      */
     async persistGuildShrineLevels() {
-        return saveGuildShrineLevels(this.currentCharacterId, {
-            characterGuildBuffMap: this.characterGuildBuffMap,
-            guildBuildingLevelMap: this.guildBuildingLevelMap,
-            guildId: this.guildShrineGuildId ?? null,
-            capturedAt: this.guildShrineCapturedAt || Date.now(),
-        });
+        return saveGuildShrineLevels(
+            this.currentCharacterId,
+            {
+                characterGuildBuffMap: this.characterGuildBuffMap,
+                guildBuildingLevelMap: this.guildBuildingLevelMap,
+                guildId: this.guildShrineGuildId ?? null,
+                capturedAt: this.guildShrineCapturedAt || Date.now(),
+            },
+            {
+                characterGuildBuffMap: this._guildBuffMapKnown,
+                guildBuildingLevelMap: this._guildBuildingMapKnown,
+            }
+        );
     }
 
     /**
