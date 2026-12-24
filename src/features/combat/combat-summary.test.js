@@ -15,6 +15,7 @@ const game = vi.hoisted(() => ({
     prices: {},
     wsHandlers: {},
     characterId: 'me-1',
+    taxNetted: false,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -53,8 +54,14 @@ vi.mock('../market/expected-value-calculator.js', () => ({
     },
 }));
 vi.mock('../combat-stats/combat-stats-calculator.js', () => ({
-    // Combat Stats' own per-drop valuation: a chest is worth its expected value
+    // Combat Stats' own per-drop valuation: a chest is worth its expected value, anything else its book price,
+    // less the sale tax while its Tax toggle is on
     valueOfLoot: (loot) => {
+        if (!loot.itemHrid.endsWith('_chest')) {
+            const net = (price) => (game.taxNetted ? Math.floor((price ?? 0) * 0.96) : (price ?? 0));
+            const { ask, bid } = game.prices[loot.itemHrid] ?? {};
+            return { ask: loot.count * net(ask), bid: loot.count * net(bid), value: loot.count * net(bid) };
+        }
         const each = loot.itemHrid === '/items/unvalued_chest' ? 0 : 1000;
         return { ask: loot.count * each, bid: loot.count * each, value: loot.count * each };
     },
@@ -92,6 +99,7 @@ describe('combat summary', () => {
         game.prices = {};
         game.wsHandlers = {};
         game.characterId = 'me-1';
+        game.taxNetted = false;
         combatSummary.disable();
         combatSummary.initialize();
     });
@@ -151,6 +159,25 @@ describe('combat summary', () => {
 
         // chest 3 * 1000 plus bones 20*10 / 20*8
         expect(text('mwi-combat-revenue')).toBe('Total revenue: 3.20K / 3.16K');
+    });
+
+    test('with the sale tax netted, ordinary drops are net like the chests beside them', async () => {
+        buildBattlePanel('Combat Duration: 1h 0m 0s | Battles: 11 | Deaths: 0');
+        game.taxNetted = true;
+        game.prices['/items/bones'] = { ask: 100, bid: 50 };
+
+        await game.wsHandlers.battle_unit_fetched({
+            unit: {
+                totalLootMap: {
+                    a: { itemHrid: '/items/coin', count: 10 },
+                    b: { itemHrid: '/items/bones', count: 5 },
+                },
+                totalSkillExperienceMap: {},
+            },
+        });
+
+        // Coins whole, bones 5 * 96 / 5 * 48
+        expect(text('mwi-combat-revenue')).toBe('Total revenue: 490 / 250');
     });
 
     test('drops missing a price on either side are counted out loud', async () => {

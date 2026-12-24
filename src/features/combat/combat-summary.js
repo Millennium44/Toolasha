@@ -9,7 +9,6 @@ import marketAPI from '../../api/marketplace.js';
 import webSocketHook from '../../core/websocket.js';
 import { formatLargeNumber } from '../../utils/formatters.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
-import { ironCowBook } from '../../utils/ironcow-valuation.js';
 import { valueOfLoot } from '../combat-stats/combat-stats-calculator.js';
 import expectedValueCalculator from '../market/expected-value-calculator.js';
 
@@ -142,23 +141,17 @@ class CombatSummary {
                 if (loot.itemHrid === '/items/coin') {
                     totalPriceAsk += itemCount;
                     totalPriceBid += itemCount;
-                } else if (dataManager.getItemDetails(loot.itemHrid)?.isOpenable) {
-                    // Openable containers have no market listing: value them exactly the way Combat Stats does
-                    // (expected value, with the player's measured chest luck), so the two totals agree
+                } else {
+                    // Valued exactly the way Combat Stats does, so the two totals agree: a chest at its expected value
+                    // with the player's measured luck, anything else at the book less the sale tax (its Tax toggle)
                     const { ask, bid } = valueOfLoot(loot);
                     totalPriceAsk += ask;
                     totalPriceBid += bid;
                     // A chest with a positive value can still leave some contents out of it
-                    const partial = expectedValueCalculator.getContainerCounts(loot.itemHrid).missingCount > 0;
+                    const partial =
+                        dataManager.getItemDetails(loot.itemHrid)?.isOpenable &&
+                        expectedValueCalculator.getContainerCounts(loot.itemHrid).missingCount > 0;
                     if (itemCount > 0 && (partial || !(ask > 0 && bid > 0))) unpricedDrops += 1;
-                } else {
-                    // Other items: get market price
-                    const prices = ironCowBook(loot.itemHrid) ?? marketAPI.getPrice(loot.itemHrid);
-                    if (prices) {
-                        totalPriceAsk += prices.ask * itemCount;
-                        totalPriceBid += prices.bid * itemCount;
-                    }
-                    if (itemCount > 0 && (prices?.ask == null || prices?.bid == null)) unpricedDrops += 1;
                 }
             }
         } else {
