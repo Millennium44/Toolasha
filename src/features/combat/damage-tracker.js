@@ -41,6 +41,7 @@ import {
     attributeTick,
     foldEvents,
     foldEnemies,
+    UNKNOWN_ENEMY,
     foldTeam,
     clearBattle,
     seedBattle,
@@ -1261,8 +1262,8 @@ export default {
                     }
                     const entry = (kills[event.killerIndex] ||= { total: 0, byEnemy: {} });
                     entry.total += 1;
-                    const name = nameOf(event.monsterIndex);
-                    if (name) entry.byEnemy[name] = (entry.byEnemy[name] || 0) + 1;
+                    const name = nameOf(event.monsterIndex) || UNKNOWN_ENEMY;
+                    entry.byEnemy[name] = (entry.byEnemy[name] || 0) + 1;
                 }
 
                 // The same events again, by slot and for this fight only. Folded

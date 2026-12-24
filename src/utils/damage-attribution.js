@@ -1595,7 +1595,8 @@ export function foldEvents(tally, events, { filterNonDamaging = true, nonDamagin
         // swung. A party's enemy rows belong under the player who fought them —
         // one player kiting while another burns the boss is two different
         // fights, and a party-wide enemy total averages them into neither.
-        const name = nameOf ? nameOf(event.monsterIndex) : null;
+        // A monster nothing has named yet (a fight joined midway) is still a monster they hit
+        const name = nameOf ? nameOf(event.monsterIndex) || UNKNOWN_ENEMY : null;
         if (!name) continue;
 
         const enemy = (player.byEnemy[name] = player.byEnemy[name] || {
@@ -1670,24 +1671,23 @@ function newEnemyTally() {
  * @param {Array<Object>} events - From `attributeTick`
  * Unattributed damage (see {@link UNATTRIBUTED_ACTION}) is counted here like any
  * other — the monster lost the health whoever dealt it — and also named in an
- * `unattributedDamage` subtotal that appears once there is any. A kill on a
- * monster `nameOf` cannot name lands in {@link UNKNOWN_ENEMY} rather than
- * being dropped, so this table's kills always sum to the player table's.
+ * `unattributedDamage` subtotal that appears once there is any. Damage and kills
+ * on a monster `nameOf` cannot name (a fight joined before its `new_battle`)
+ * land in {@link UNKNOWN_ENEMY} rather than being dropped, so this table always
+ * sums to the team's damage and the player table's kills.
  *
  * @param {Function} nameOf - `(monsterIndex) => string|null`
  * @returns {Object} Monster name → `{damage, dotDamage, hits, crits, misses, kills, byAbility, unattributedDamage?}`
  */
 export function foldEnemies(tally, events, nameOf) {
     for (const event of events || []) {
-        const name = nameOf(event.monsterIndex);
+        const name = nameOf(event.monsterIndex) || UNKNOWN_ENEMY;
 
         if (event.isKill) {
-            const key = name || UNKNOWN_ENEMY;
-            const enemy = (tally[key] = tally[key] || newEnemyTally());
+            const enemy = (tally[name] = tally[name] || newEnemyTally());
             enemy.kills++;
             continue;
         }
-        if (!name) continue;
 
         const enemy = (tally[name] = tally[name] || newEnemyTally());
 

@@ -372,6 +372,33 @@ describe('the fight on screen', () => {
         expect(tracker.damageBreakdown().players).toEqual([]);
     });
 
+    test('a fight joined midway files what it cannot name under Unknown enemy, so the rows add up', () => {
+        // Three in the party, two of the same monster, and no `new_battle` to name them
+        const units = (atk, hp, counter) =>
+            listeners.battle_updated({
+                battleId: 7,
+                pMap: {
+                    0: { atkCounter: atk, isAutoAtk: true },
+                    1: { atkCounter: 1, isAutoAtk: true },
+                    2: { atkCounter: 1, isAutoAtk: true },
+                },
+                mMap: {
+                    0: { cHP: hp, dmgCounter: counter, mHP: 1000 },
+                    1: { cHP: 1000, dmgCounter: 0, mHP: 1000 },
+                },
+            });
+        units(1, 1000, 0);
+        units(2, 900, 1);
+        units(3, 0, 2);
+
+        const run = tracker.damageBreakdown();
+        expect(run.team.damage).toBe(1000);
+        expect(run.enemies).toEqual([expect.objectContaining({ name: 'Unknown enemy', damage: 1000, kills: 1 })]);
+        expect(run.players[0].enemies).toEqual([
+            expect.objectContaining({ name: 'Unknown enemy', damage: 1000, kills: 1 }),
+        ]);
+    });
+
     test('a new session forgets the mana series with everything else', () => {
         announce();
         tick({ mana: 300 });

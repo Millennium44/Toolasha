@@ -215,12 +215,14 @@ describe('foldEnemies', () => {
         expect(tally.Wolf.kills).toBe(1);
     });
 
-    test('a monster it cannot name is left out rather than lumped together', () => {
-        // The index is a slot in this fight; without a name behind it the
-        // damage belongs to nobody in particular
-        const tally = foldEnemies({}, [{ monsterIndex: '9', amount: 500, isMiss: false }], nameOf);
+    test('damage on a monster it cannot name is kept under its own row, with its kills', () => {
+        // Dropped, the enemy rows would fall short of the team total they break down
+        const events = [{ monsterIndex: '9', amount: 500, isMiss: false }];
+        const tally = foldEnemies({}, events, nameOf);
+        const players = foldEvents({}, [{ ...events[0], playerIndex: '0', action: 'auto' }], { nameOf });
 
-        expect(Object.keys(tally)).toHaveLength(0);
+        expect(tally['Unknown enemy']).toMatchObject({ damage: 500, hits: 1 });
+        expect(players['0'].byEnemy['Unknown enemy']).toMatchObject({ damage: 500, hits: 1 });
     });
 
     test('misses count as swings against the monster', () => {
