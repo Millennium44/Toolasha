@@ -112,6 +112,18 @@ describe('the boss debuff strip', () => {
         expect(first.querySelector(`[${CHIP_MARK}]`).title).toContain('trial stream states the stun');
     });
 
+    test('a stun another ability has taken over says so', () => {
+        game.live = new Map([['0', [stun]]]);
+        feature.initialize();
+        feature.redraw(now);
+        game.live = new Map([['0', [{ ...stun, name: 'Stunned by Maim' }]]]);
+        feature.redraw(now);
+
+        const chips = tiles('[class*="GuildPanel"]')[0].querySelectorAll(`[${CHIP_MARK}]`);
+        expect(chips).toHaveLength(1);
+        expect(chips[0].title).toContain('Stunned by Maim');
+    });
+
     test('this character’s own fight is never drawn on', () => {
         game.live = new Map([['0', [iceSpear]]]);
         feature.initialize();

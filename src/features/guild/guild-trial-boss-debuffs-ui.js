@@ -202,7 +202,8 @@ class GuildTrialBossDebuffsUI {
 
         for (const effect of effects) {
             let chip = chips.get(effect.key);
-            if (chip) chips.delete(effect.key);
+            // A stun taken over by another ability is redrawn: its icon and hover are the cast's
+            if (chip && chip.title === chipTitle(effect)) chips.delete(effect.key);
             else chip = this._chip(effect);
             // Appended in order every pass, so a stun arriving sits first
             if (strip.lastElementChild !== chip) strip.appendChild(chip);
