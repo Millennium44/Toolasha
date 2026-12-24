@@ -6,6 +6,16 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Bigger buttons on phones
+
+On a touch screen the small header buttons on the Overlay, Queue Monitor, Dungeon Tracker, Consumables, What's New, custom inventory tabs and the Combat Sim's pickers are now big enough to press. The Enhancement Tracker's title is no longer cut off on a phone.
+
+### Smaller fixes
+
+- Ctrl+K "Market History" opens the Market History window instead of a settings row.
+- Both Restore buttons appear right after First-time setup applies a preset, without reopening Settings.
+- Text behind the Dungeon Tracker no longer shows through it.
+
 <!-- shipped in 3.104.0 -->
 
 ### Bulk sell button on custom inventory tabs
