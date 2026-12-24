@@ -260,6 +260,20 @@ describe('createTickPeriodWatch', () => {
         expect(rejections.filter((entry) => entry.reason === 'hidden')).toHaveLength(4);
     });
 
+    it('keeps following unit state while hidden, so the return is not read as a fall', () => {
+        const watch = createTickPeriodWatch();
+        watch.battleUpdated(regenTick(500, 200), 0, {});
+        // Hit hard while the tab is in the background: the counter rises with the fall
+        watch.battleUpdated({ pMap: { 0: { cHP: 100, dmgCounter: 4 } } }, 1000, { hidden: true });
+        watch.drain();
+        // Regeneration after the tab is back: a rise from 100, not a fall from 500
+        watch.battleUpdated({ pMap: { 0: { cHP: 120, cMP: 215 } } }, 2000, {});
+
+        const { hpFalls, rejections } = watch.drain();
+        expect(hpFalls).toEqual([]);
+        expect(rejections).toEqual([]);
+    });
+
     it('forgets monsters at a wave boundary, because the slots are reused', () => {
         const watch = createTickPeriodWatch();
         const dot = (hp) => ({ mMap: { 0: { cHP: hp, mHP: 1000, cMP: 5, mMP: 10 } } });

@@ -768,6 +768,20 @@ export function createTickPeriodWatch() {
                 }
                 seen.clear();
                 running.clear();
+                // Nothing is timed, but the deltas are still followed: one applied to the state
+                // from before the tab was hidden would read as a change that never happened
+                for (const [prefix, map] of [
+                    ['p', data?.pMap],
+                    ['m', data?.mMap],
+                ]) {
+                    for (const [slot, entry] of Object.entries(map || {})) {
+                        const key = `${prefix}${slot}`;
+                        const now = { ...(units.get(key) || {}), ...entry };
+                        const enraged = enrageBoost(entry?.combatBuffMap);
+                        if (enraged !== null) now.enrageBoost = enraged;
+                        units.set(key, now);
+                    }
+                }
                 return;
             }
 
