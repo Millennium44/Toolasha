@@ -151,6 +151,11 @@ export function runAvgWaveMs(run, maxWaves) {
             ? duration / maxWaves
             : null;
 
+    // Fewer times than waves means a reload or dropped connection ran several into one entry (or
+    // missed the start), so the stored average divided by too few; the run total is still right
+    const timed = run.waveTimes?.length || 0;
+    if (timed > 0 && timed < maxWaves && fromDuration !== null) return fromDuration;
+
     const stated = Number(run.avgWaveTime);
     if (Number.isFinite(stated) && stated > 0) {
         // Trust the run total over a stated average that dwarfs it — that

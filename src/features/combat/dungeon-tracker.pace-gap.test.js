@@ -113,4 +113,15 @@ describe('the pace chip after missed wave completions', () => {
         const run = await runWithAGap();
         expect(chipFor(run, [storedRun(false)])).toBe('pace even with your avg');
     });
+
+    test('a stored run with missed completions averages over all its waves', async () => {
+        const run = await runWithAGap();
+        // Banked after a reload ran 26 waves into one entry: 25 times that still sum to the run
+        const gappy = {
+            ...storedRun(false),
+            waveTimes: [26 * WAVE_MS, ...Array(24).fill(WAVE_MS)],
+            avgWaveTime: 2 * WAVE_MS,
+        };
+        expect(chipFor(run, [gappy])).toBe('pace even with your avg');
+    });
 });
