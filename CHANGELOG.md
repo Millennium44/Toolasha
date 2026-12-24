@@ -164,6 +164,23 @@ The replay check, reliability card, accuracy record, tile tooltip and rush-floor
 
 Syncing with a device that still held the record from before a Reset could erase the labyrinth fights counted since. They are now kept.
 
+### Sim Accuracy no longer counts fights from before a game patch
+
+Recorded fights and past checks now note the game rules they were made under, and others are listed apart, not deleted. Recordings from before this update are not counted, so record again for a fresh reading.
+
+### DPS figures start clean and keep all the damage
+
+- The DPS tile starts over for a new run instead of blending it with the last one, and no rate shows in the first 5 seconds of a fight.
+- Damage in a fight you join partway shows under "Unknown enemy" instead of vanishing.
+- The low mana warning clears once its reading is old, and the trial stun countdown follows a second stun.
+
+### Profit and plans follow your prices more closely
+
+- The combat stats popup, Dungeon ROI and offline summary update when you change pricing.
+- No Best catalyst star is placed on an estimated price.
+- Crafting plan times with Invigoration count efficiency and Gourmet together.
+- An All Zones run with failed zones is marked partial wherever its results are used.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights
