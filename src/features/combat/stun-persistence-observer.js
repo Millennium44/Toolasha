@@ -31,6 +31,7 @@ import webSocketHook from '../../core/websocket.js';
 import { wilsonInterval } from '../combat-sim/engine/wilson.js';
 import { createStunWatch, emptyTally, foldEpisode, summarize, DIRECTIONS, MIN_EPISODES } from './stun-persistence.js';
 import { webSocketHook as sharedWebSocketHook } from '../../utils/bundle-bridge.js';
+import { createHeldTally } from './held-tally.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { captureOwner, noteTeardown, stillOurs } from '../../utils/init-ownership.js';
 import { registerRow, TILE_CLASS } from '../../utils/overlay-rows.js';
@@ -71,6 +72,18 @@ let dirty = false;
 let onNewBattle = null;
 let onBattleUpdated = null;
 
+/** The stored tally, read once it can be; nothing is written over it before that */
+const record = createHeldTally({
+    key: STORAGE_KEY,
+    storeName: STORAGE_STORE,
+    empty: emptyTally,
+    adopt: (value) => (value?.version === 1 ? value : null),
+    current: () => tally,
+    replace: (value) => {
+        tally = value;
+    },
+});
+
 /**
  * Write the tally out, at most once per debounce window.
  * @returns {void}
@@ -85,6 +98,11 @@ function scheduleWrite() {
             dirty = false;
             try {
                 if (storage.isQuotaExceeded?.()) return;
+                // Still unread: the next fold books another try
+                if (!record.readable() && !(await record.read())) {
+                    dirty = true;
+                    return;
+                }
                 await storage.set(STORAGE_KEY, tally, STORAGE_STORE);
             } catch (error) {
                 console.error('[StunPersistence] Could not save the tally:', error);
@@ -102,7 +120,7 @@ function scheduleWrite() {
 function collect() {
     const episodes = watch?.drain() || [];
     if (!episodes.length) return;
-    for (const episode of episodes) foldEpisode(tally, episode);
+    for (const episode of episodes) record.fold((into) => foldEpisode(into, episode));
     scheduleWrite();
 }
 
@@ -144,6 +162,7 @@ const stunPersistence = {
      */
     async forget() {
         tally = emptyTally();
+        record.cleared();
         try {
             await storage.set(STORAGE_KEY, tally, STORAGE_STORE);
         } catch (error) {
@@ -167,9 +186,7 @@ const stunPersistence = {
         const ticket = captureOwner(stunPersistence);
 
         try {
-            const stored = await storage.get(STORAGE_KEY, STORAGE_STORE, null);
-            if (!stillOurs(ticket)) return;
-            if (stored && stored.version === 1) tally = stored;
+            await record.read();
         } catch (error) {
             console.error('[StunPersistence] Could not read the tally back:', error);
         }
@@ -216,7 +233,7 @@ const stunPersistence = {
         noteTeardown(stunPersistence);
         registry.cleanupAll();
         writeTimer = null;
-        if (dirty) {
+        if (dirty && record.readable()) {
             dirty = false;
             storage.set(STORAGE_KEY, tally, STORAGE_STORE).catch((error) => {
                 console.error('[StunPersistence] Could not save the tally on teardown:', error);

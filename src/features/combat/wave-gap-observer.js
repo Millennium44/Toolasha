@@ -42,6 +42,7 @@ import {
     MIN_PER_BIN,
 } from './wave-gap.js';
 import { webSocketHook as sharedWebSocketHook } from '../../utils/bundle-bridge.js';
+import { createHeldTally } from './held-tally.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { runningCombatAction } from '../../utils/combat-actions.js';
 import { captureOwner, noteTeardown, stillOurs } from '../../utils/init-ownership.js';
@@ -113,6 +114,18 @@ function contextFor(data) {
     };
 }
 
+/** The stored tally, read once it can be; nothing is written over it before that */
+const record = createHeldTally({
+    key: STORAGE_KEY,
+    storeName: STORAGE_STORE,
+    empty: emptyTally,
+    adopt: (value) => (value?.version === 1 ? value : null),
+    current: () => tally,
+    replace: (value) => {
+        tally = value;
+    },
+});
+
 /**
  * Write the tally out, at most once per debounce window.
  * @returns {void}
@@ -127,6 +140,11 @@ function scheduleWrite() {
             dirty = false;
             try {
                 if (storage.isQuotaExceeded?.()) return;
+                // Still unread: the next fold books another try
+                if (!record.readable() && !(await record.read())) {
+                    dirty = true;
+                    return;
+                }
                 await storage.set(STORAGE_KEY, tally, STORAGE_STORE);
             } catch (error) {
                 console.error('[WaveGap] Could not save the tally:', error);
@@ -143,7 +161,7 @@ function scheduleWrite() {
  * @returns {void}
  */
 function flushNow() {
-    if (!dirty) return;
+    if (!dirty || !record.readable()) return;
     dirty = false;
     if (storage.isQuotaExceeded?.()) return;
     Promise.resolve(storage.set(STORAGE_KEY, tally, STORAGE_STORE, true)).catch((error) => {
@@ -163,9 +181,9 @@ function flushWhenHidden() {
 function collect() {
     const { observations, discards, jitter } = watch?.drain() || { observations: [], discards: [], jitter: [] };
     if (!observations.length && !discards.length && !jitter.length) return;
-    for (const observation of observations) foldObservation(tally, observation);
-    for (const reason of discards) foldDiscard(tally, reason);
-    for (const residual of jitter) foldJitter(tally, residual);
+    for (const observation of observations) record.fold((into) => foldObservation(into, observation));
+    for (const reason of discards) record.fold((into) => foldDiscard(into, reason));
+    for (const residual of jitter) record.fold((into) => foldJitter(into, residual));
     scheduleWrite();
 }
 
@@ -199,6 +217,7 @@ const waveGap = {
      */
     async forget() {
         tally = emptyTally();
+        record.cleared();
         try {
             await storage.set(STORAGE_KEY, tally, STORAGE_STORE);
         } catch (error) {
@@ -222,9 +241,7 @@ const waveGap = {
         const ticket = captureOwner(waveGap);
 
         try {
-            const stored = await storage.get(STORAGE_KEY, STORAGE_STORE, null);
-            if (!stillOurs(ticket)) return;
-            if (stored && stored.version === 1) tally = stored;
+            await record.read();
         } catch (error) {
             console.error('[WaveGap] Could not read the tally back:', error);
         }
@@ -274,7 +291,7 @@ const waveGap = {
         noteTeardown(waveGap);
         registry.cleanupAll();
         writeTimer = null;
-        if (dirty) {
+        if (dirty && record.readable()) {
             dirty = false;
             storage.set(STORAGE_KEY, tally, STORAGE_STORE).catch((error) => {
                 console.error('[WaveGap] Could not save the tally on teardown:', error);

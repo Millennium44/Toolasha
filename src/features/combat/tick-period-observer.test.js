@@ -38,6 +38,8 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../core/storage.js', () => ({
     default: {
         get: async (key, _store, fallback) => (state.stored.has(key) ? state.stored.get(key) : fallback),
+        tryGet: async (key) =>
+            state.unreadable ? null : { found: state.stored.has(key), value: state.stored.get(key) ?? null },
         set: async (key, value, _store, immediate) => {
             state.sets.push({ key, immediate: immediate === true });
             state.stored.set(key, value);
