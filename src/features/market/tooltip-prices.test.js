@@ -2953,6 +2953,36 @@ describe('buildDetailedProfitDisplay Best plan row', () => {
         expect(render()).not.toContain('Best plan');
     });
 
+    test('Gourmet on the item itself does not make one action look cheaper than the Total row', () => {
+        planState.planner = vi.fn((_hrid, _qty, mode) => ({
+            ...rootOf((mode === 'ask' ? 200 : 180) / 1.12, []),
+            gourmetBonus: 0.12,
+            gourmetCounted: true,
+        }));
+
+        expect(render()).not.toContain('Best plan');
+    });
+
+    test('a crafted sub-material keeps its Gourmet share, says so, and a partial bill reads it the same way', () => {
+        const unpriced = { strategy: 'buy', unitCost: Infinity, totalCost: Infinity, children: [] };
+        const brewed = (extra) => ({
+            strategy: 'craft',
+            quantity: 1,
+            outputCount: 1,
+            actionsNeeded: 1,
+            gourmetBonus: 0.25,
+            gourmetCounted: true,
+            ...extra,
+        });
+        planState.planner = vi.fn(() => rootOf(80, [brewed({ unitCost: 80, totalCost: 80, children: [leaf(100)] })]));
+        expect(render()).toContain('counts Gourmet');
+
+        planState.planner = vi.fn(() =>
+            rootOf(Infinity, [brewed({ unitCost: Infinity, totalCost: Infinity, children: [leaf(100), unpriced] })])
+        );
+        expect(render()).toContain(`≥ ${formatKMB(80)}`);
+    });
+
     test('is hidden with the setting off, without asking the planner', () => {
         settings.subMaterials = false;
 

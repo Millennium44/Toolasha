@@ -22,6 +22,8 @@ import { calculateMaterialRequirements } from '../../utils/material-calculator.j
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { getItemPrice, getItemPriceInfo, formatPrice } from '../../utils/market-data.js';
 import { computeBestCraftingPlan } from '../../features/crafting-plan/crafting-plan-calculator.js';
+import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
+import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
 
 const UI_ID = 'mwi-cost-summary';
 
@@ -36,13 +38,46 @@ const PRODUCTION_TYPES = [
 let domObserverUnregister = null;
 let processedPanels = new WeakSet();
 let unsubscribeRefresh = null;
+let unsubscribeSetup = null;
 
 export function initialize() {
     domObserverUnregister = onDetailPanel((context) => processActionPanel(context.panel));
     // The missing-mats cost reads the action queue; a finite queue change must
     // redraw a panel already on screen
     unsubscribeRefresh = onActionPanelsRefresh((panel, value) => updatePanel(panel, value));
+    unsubscribeSetup = watchSetup();
     processActionPanels();
+}
+
+/**
+ * Redraw the open panels when the drinks, a buff or a saved loadout changes: the plan line counts the teas.
+ * @returns {Function} Unsubscribe
+ */
+function watchSetup() {
+    let queued = false;
+    let stopped = false;
+    // One change can arrive as several events in a row
+    const redraw = () => {
+        if (queued) return;
+        queued = true;
+        queueMicrotask(() => {
+            queued = false;
+            if (stopped) return;
+            document.querySelectorAll('[class*="SkillActionDetail_skillActionDetail"]').forEach((panel) => {
+                const inputField = processedPanels.has(panel) ? findActionInput(panel) : null;
+                if (inputField) updatePanel(panel, inputField.value);
+            });
+        });
+    };
+    const events = ['consumables_updated', 'buffs_updated'];
+    for (const event of events) dataManager.on(event, redraw);
+    const snapshots = loadoutSnapshot() || bundledLoadoutSnapshot;
+    snapshots.onUpdate?.(redraw);
+    return () => {
+        stopped = true;
+        for (const event of events) dataManager.off(event, redraw);
+        snapshots.offUpdate?.(redraw);
+    };
 }
 
 export function cleanup() {
@@ -53,6 +88,10 @@ export function cleanup() {
     if (unsubscribeRefresh) {
         unsubscribeRefresh();
         unsubscribeRefresh = null;
+    }
+    if (unsubscribeSetup) {
+        unsubscribeSetup();
+        unsubscribeSetup = null;
     }
     document.querySelectorAll(`#${UI_ID}`).forEach((el) => el.remove());
     processedPanels = new WeakSet();
@@ -208,12 +247,14 @@ function buildBlock(actionHrid, numActions, outputHrid, outputCount, upgradeItem
     const { directCost, missingCost, directComplete, missingComplete } = computeDirectCosts(materials);
 
     let planCost = null;
+    let planGourmet = false;
     if (outputHrid) {
         try {
             const pricingMode = config.getSetting('profitCalc_pricingMode') || 'hybrid';
             const plan = computeBestCraftingPlan(outputHrid, outputCount, pricingMode);
             if (plan && plan.totalCost !== Infinity && plan.totalCost !== null) {
                 planCost = plan.totalCost;
+                planGourmet = plan.strategy === 'craft' && Boolean(plan.gourmetCounted);
             }
         } catch (error) {
             console.error('[CostSummary] computeBestCraftingPlan error:', error);
@@ -232,6 +273,7 @@ function buildBlock(actionHrid, numActions, outputHrid, outputCount, upgradeItem
         missingCost,
         missingComplete,
         planCost,
+        planGourmet,
         buyCost: buy.cost,
         buyEstimated: buy.estimated,
         buyLevels: levels.map(({ level }) => level),
@@ -245,6 +287,7 @@ function renderBlock({
     missingCost,
     missingComplete,
     planCost,
+    planGourmet,
     buyCost,
     buyEstimated,
     buyLevels,
@@ -281,7 +324,13 @@ function renderBlock({
 
     container.appendChild(renderLine('Direct recipe cost', directCost, !directComplete));
     container.appendChild(renderLine('Missing direct mats', missingCost, !missingComplete));
-    container.appendChild(renderLine('Best crafting plan', planCost));
+    const planLine = renderLine(planGourmet ? 'Best crafting plan (Gourmet)' : 'Best crafting plan', planCost);
+    if (planGourmet) {
+        planLine.title =
+            "Average cost of this many items with Gourmet's free copies counted. " +
+            'The direct recipe cost is the full bill for these crafts, without them.';
+    }
+    container.appendChild(planLine);
     container.appendChild(renderBuyLine(buyCost, buyEstimated, buyLevels));
 
     const footer = document.createElement('div');

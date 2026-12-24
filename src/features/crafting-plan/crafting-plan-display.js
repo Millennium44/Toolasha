@@ -275,12 +275,20 @@ function collectBuyItems(node, buyItems) {
 /**
  * Collect all "craft" steps from the plan tree.
  * @param {Object} node - CraftingPlanNode
- * @param {Array} craftSteps - Array to collect craft steps into
+ * @param {Array} craftSteps - Array to collect craft steps into. `actionsNeeded` is what to craft; `averageActions`
+ *   is the share the plan's average cost covers (lower with Gourmet)
+ * @param {Map} [byKey] - Steps already collected
+ * @param {number} [share] - Set by the recursion
  */
-function collectCraftSteps(node, craftSteps, byKey = new Map()) {
+function collectCraftSteps(node, craftSteps, byKey = new Map(), share = 1) {
+    // The part of this step's actions the average item made is charged with: free Gourmet copies, here and in every
+    // step this one feeds, spread the same work over more items
+    const averageShare = share / (1 + (node.gourmetBonus || 0));
+    const averageActions = (node.actionsNeeded || 0) * averageShare;
+
     // Depth-first: collect children first so deepest crafts appear first
     for (const child of node.children) {
-        collectCraftSteps(child, craftSteps, byKey);
+        collectCraftSteps(child, craftSteps, byKey, averageShare);
     }
 
     if (node.strategy === 'craft' && node.actionHrid) {
@@ -293,11 +301,13 @@ function collectCraftSteps(node, craftSteps, byKey = new Map()) {
             // consumed by intervening buy or craft legs. Their action counts
             // cannot be reconstructed from the combined requested quantity.
             existing.actionsNeeded += node.actionsNeeded || 0;
+            existing.averageActions += averageActions;
         } else {
             const step = {
                 itemName: node.itemName,
                 quantity: Math.ceil(node.quantity),
                 actionsNeeded: node.actionsNeeded,
+                averageActions,
                 actionHrid: node.actionHrid,
                 outputCount,
             };
@@ -394,8 +404,9 @@ function calculateStepStats(actionDetails, skills, itemDetailMap) {
 }
 
 /**
- * Total crafting time of a plan's craft steps, using the same per-step arithmetic as the Crafting Steps rows.
- * @param {Array<{actionHrid: string, actionsNeeded: number}>} steps - From collectCraftSteps
+ * Average crafting time behind a plan's cost, using the same per-step arithmetic as the Crafting Steps rows. The cost
+ * spreads Gourmet's free copies over the items made, so the time it is divided by does too.
+ * @param {Array<{actionHrid: string, averageActions: number}>} steps - From collectCraftSteps
  * @returns {number} Seconds
  */
 function totalCraftSecondsOf(steps) {
@@ -404,9 +415,9 @@ function totalCraftSecondsOf(steps) {
     let seconds = 0;
     for (const step of steps) {
         const actionDetails = step.actionHrid ? gameData?.actionDetailMap?.[step.actionHrid] : null;
-        if (!actionDetails || !(step.actionsNeeded > 0)) continue;
+        if (!actionDetails || !(step.averageActions > 0)) continue;
         const stats = calculateStepStats(actionDetails, skills, gameData.itemDetailMap);
-        seconds += (stats.actionTime * step.actionsNeeded) / calculateEfficiencyMultiplier(stats.totalEfficiency);
+        seconds += (stats.actionTime * step.averageActions) / calculateEfficiencyMultiplier(stats.totalEfficiency);
     }
     return seconds;
 }
@@ -560,6 +571,17 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
         </div>
     `;
     content.appendChild(summary);
+    if (plan.gourmetCounted) {
+        const gourmetNote = document.createElement('div');
+        gourmetNote.className = 'mwi-crafting-plan-gourmet';
+        gourmetNote.style.cssText =
+            'margin-bottom: 6px; font-size: 0.85em; line-height: 1.35; color: var(--text-color-secondary, #888);';
+        gourmetNote.textContent =
+            plan.strategy === 'craft'
+                ? "Craft cost counts Gourmet's free copies on average. Amounts to buy and craft do not rely on them."
+                : "Craft cost counts Gourmet's free copies on average.";
+        content.appendChild(gourmetNote);
+    }
     const eligibility = craftPlanEligibility(plan);
     if (plan.strategy === 'craft') {
         const warning = document.createElement('div');

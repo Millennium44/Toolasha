@@ -732,9 +732,11 @@ export function loadoutsContainingItem(loadoutMap, itemHrid, enhancementLevel, o
  * (reached through the actions bundle's global; null when it is not there).
  * A planner leg that nothing could price carries an infinite cost, so a tree with one is a partial
  * bill: the figure is then the sum of what could be priced and `partial` is set. 0 is never a price.
+ * The planner's cost per unit shares Gourmet's free copies; one action's bill does not, so the item's own share is
+ * put back. A crafted sub-material keeps its share, and `gourmet` says so.
  * @param {Object} profitData - Profit calculation data (itemHrid, outputAmount)
  * @param {'ask'|'bid'} mode - Pricing side
- * @returns {{cost: number, partial: boolean}|null} Coins per action, or null with no planner or on error
+ * @returns {{cost: number, partial: boolean, gourmet: boolean}|null} Coins per action, or null with no planner or on error
  */
 function craftPlanPerAction(profitData, mode) {
     const planner = craftingPlanCalculator()?.computeBestCraftingPlan;
@@ -756,13 +758,15 @@ function craftPlanPerAction(profitData, mode) {
         // The root is forced to craft, but the planner's no-processing branch buys a processing
         // output anyway: its price is then a purchase, not a craft cost
         if (!plan || plan.strategy !== 'craft') return null;
-        const outputAmount = profitData.outputAmount > 0 ? profitData.outputAmount : 1;
-        if (Number.isFinite(plan.unitCost)) return { cost: plan.unitCost * outputAmount, partial: false };
+        const outputAmount =
+            (profitData.outputAmount > 0 ? profitData.outputAmount : 1) * (1 + (plan.gourmetBonus || 0));
+        const gourmet = (plan.children || []).some((child) => child.strategy === 'craft' && child.gourmetCounted);
+        if (Number.isFinite(plan.unitCost)) return { cost: plan.unitCost * outputAmount, partial: false, gourmet };
 
         // Sum the priced legs; an unpriced buy leg adds nothing and marks the bill partial. The sum is
         // built the way the planner builds `unitCost`: a crafted node's cost per unit is its inputs'
         // per-unit costs times the average (Artisan-reduced, unrounded) count one craft uses, over the
-        // units one craft yields. A priced node contributes its own `unitCost`. Reading a priced leg's
+        // units one craft yields, Gourmet's free copies included. A priced node contributes its own `unitCost`. Reading a priced leg's
         // `totalCost` instead would bill it at the whole-unit quantity the plan buys, which the
         // complete bill never does, so the floor could exceed the cost it is a floor of.
         const walk = (node) => {
@@ -779,9 +783,9 @@ function craftPlanPerAction(profitData, mode) {
                 else used = child.quantity > 0 ? child.quantity / actions : 1;
                 return sum + walk(child) * used;
             }, 0);
-            return perAction / yieldPerAction;
+            return perAction / (yieldPerAction * (1 + (node.gourmetBonus || 0)));
         };
-        return { cost: walk(plan) * outputAmount, partial: true };
+        return { cost: walk(plan) * outputAmount, partial: true, gourmet };
     } catch (error) {
         console.error('[TooltipPrices] The crafting planner failed:', error);
         return null;
@@ -2175,9 +2179,14 @@ class TooltipPrices {
 
         const cell = (plan) => (plan.cost > 0 ? `${plan.partial ? '≥ ' : ''}${formatKMB(plan.cost)}` : '-');
         const partial = ask.partial || bid.partial;
-        const note = partial
-            ? 'Best plan crafts sub-materials when cheaper. A sub-material has no market price, so ≥ marks a floor. Profit above uses the Total row.'
-            : 'Best plan crafts sub-materials when cheaper. Profit above uses the Total row.';
+        const note = [
+            'Best plan crafts sub-materials when cheaper.',
+            ask.gourmet || bid.gourmet ? 'Their cost counts Gourmet on average.' : '',
+            partial ? 'A sub-material has no market price, so ≥ marks a floor.' : '',
+            'Profit above uses the Total row.',
+        ]
+            .filter(Boolean)
+            .join(' ');
 
         let html = `<tr style="border-bottom: 1px solid ${config.COLOR_BORDER};">`;
         html += '<td style="padding: 2px 4px; font-weight: bold;">Best plan</td>';

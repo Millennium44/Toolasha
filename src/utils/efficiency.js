@@ -207,6 +207,31 @@ export function getActionEfficiencyContext(actionDetails, options = {}) {
 }
 
 /**
+ * The chance of a free extra copy (Gourmet) on a production action: the tea in the skill's own slots with Drink
+ * Concentration, a Seal of Gourmet's personal buff and the talisman share. Zero off production.
+ * @param {Object} args
+ * @param {string} args.actionType
+ * @param {Map} args.equipment
+ * @param {Array} args.drinks - Active drinks of the skill
+ * @param {Object} args.itemDetailMap
+ * @param {'normal'|'doubled'} [args.outcome] - One outcome of Invigoration; left out, the average over them
+ * @returns {number} Extra copies per item made, as a decimal (0.12 for 12%)
+ */
+export function gourmetBonusFor({ actionType, equipment, drinks, itemDetailMap, outcome }) {
+    if (!PRODUCTION_TYPES.includes(actionType)) return 0;
+    const concentration = getDrinkConcentration(equipment, itemDetailMap);
+    return (
+        parseGourmetBonus(
+            drinks,
+            itemDetailMap,
+            drinkEffectConcentration(equipment, actionType, concentration, outcome)
+        ) +
+        dataManager.getPersonalBuffFlatBoost(actionType, '/buff_types/gourmet') +
+        parseEquipmentTalismanBuff(equipment, '/buff_types/gourmet')
+    );
+}
+
+/**
  * One outcome of {@link getActionEfficiencyContext} (see there).
  * @param {Object} actionDetails
  * @param {Object} options
@@ -279,11 +304,13 @@ function buildActionEfficiencyContext(actionDetails, options = {}) {
           dataManager.getPersonalBuffFlatBoost(actionDetails.type, '/buff_types/processing') +
           parseEquipmentTalismanBuff(equipment, '/buff_types/processing')
         : 0;
-    const gourmetBonus = PRODUCTION_TYPES.includes(actionDetails.type)
-        ? parseGourmetBonus(drinkSlots, itemDetailMap, effectConcentration) +
-          dataManager.getPersonalBuffFlatBoost(actionDetails.type, '/buff_types/gourmet') +
-          parseEquipmentTalismanBuff(equipment, '/buff_types/gourmet')
-        : 0;
+    const gourmetBonus = gourmetBonusFor({
+        actionType: actionDetails.type,
+        equipment,
+        drinks: drinkSlots,
+        itemDetailMap,
+        outcome: actionContext?.drinkOutcome ?? 'normal',
+    });
 
     // Equipment efficiency
     const equipmentEfficiency = parseEquipmentEfficiencyBonuses(equipment, actionDetails.type, itemDetailMap);
@@ -405,5 +432,6 @@ export default {
     calculateEfficiencyMultiplier,
     calculateEfficiencyBreakdown,
     canStartAction,
+    gourmetBonusFor,
     getActionEfficiencyContext,
 };

@@ -20,7 +20,7 @@
  */
 
 import dataManager from '../../core/data-manager.js';
-import { computeBestCraftingPlan, getArtisanBonus } from './crafting-plan-calculator.js';
+import { computeBestCraftingPlan, getArtisanBonus, getGourmetBonus } from './crafting-plan-calculator.js';
 import { calculateActionStats } from '../../utils/action-calculator.js';
 import { resolveActionContext } from '../../utils/action-context.js';
 import { calculateEfficiencyMultiplier } from '../../utils/efficiency.js';
@@ -63,7 +63,8 @@ function productionIndex() {
  * Seconds of game time one unit of output takes this character.
  *
  * Efficiency is a chance at a free repeat, so it divides the time rather than
- * adding output, and an action yielding several units divides it again.
+ * adding output, and an action yielding several units divides it again, as do
+ * Gourmet's free copies.
  *
  * @param {string} actionHrid - Action HRID
  * @param {Object} action - Action detail
@@ -86,7 +87,7 @@ function secondsPerUnitFor(actionHrid, action, outputCount, cache) {
         });
         const efficiency = calculateEfficiencyMultiplier(stats?.totalEfficiency);
         if (Number.isFinite(stats?.actionTime) && efficiency > 0 && outputCount > 0) {
-            seconds = stats.actionTime / efficiency / outputCount;
+            seconds = stats.actionTime / efficiency / outputCount / (1 + getGourmetBonus(action.type));
         }
     } catch (error) {
         console.error('[CraftArbitrage] Could not read action stats:', error);
@@ -121,8 +122,8 @@ function secondsPerUnitFor(actionHrid, action, outputCount, cache) {
  * @returns {Object|null} { itemHrid, unitCost, strategy, actionHrid, actionsNeeded,
  *   secondsPerUnit, skillHrid, requiredLevel, inputs } — null when the item has no
  *   recipe, the game data is not loaded, or a material has no obtainable price.
- *   `actionsNeeded` and each input's `quantityPerUnit` are per unit of output and
- *   may be fractional; `inputs` carries the material list so a caller can check
+ *   `actionsNeeded` and each input's `quantityPerUnit` are averages per unit of output
+ *   (Artisan and Gourmet counted) and may be fractional; `inputs` carries the material list so a caller can check
  *   what the materials themselves can actually supply.
  */
 export function describeCraft(itemHrid, options = {}) {
@@ -163,7 +164,9 @@ export function describeCraft(itemHrid, options = {}) {
     const unitCost = plan?.craftCost;
     if (!Number.isFinite(unitCost) || unitCost <= 0) return null;
 
-    const perUnit = outputCount > 0 ? 1 / outputCount : 1;
+    // Average actions per unit: the plan's cost shares Gourmet's free copies, so the inputs must too, or they would
+    // not add up to `unitCost`
+    const perUnit = 1 / ((outputCount > 0 ? outputCount : 1) * (1 + getGourmetBonus(action.type)));
     // Same reduction `computeBestCraftingPlan` applied to reach `unitCost` above —
     // the upgrade item is deliberately left out of it, matching the plan.
     const artisanBonus = getArtisanBonus(action.type);
@@ -229,7 +232,7 @@ export function describeDirectCraft(itemHrid, options = {}) {
     if (!production) return null;
 
     const { actionHrid, action, outputCount } = production;
-    const perUnit = outputCount > 0 ? 1 / outputCount : 1;
+    const perUnit = 1 / ((outputCount > 0 ? outputCount : 1) * (1 + getGourmetBonus(action.type)));
     const artisanBonus = getArtisanBonus(action.type);
 
     const priceOf = (hrid) => (hrid === '/items/coin' ? 1 : getMaterialPrice(hrid));

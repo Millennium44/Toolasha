@@ -11,7 +11,7 @@ import { getShopCoinCost } from '../../utils/game-lookups.js';
 import { findProducingAction } from '../../utils/production-index.js';
 import { artisanBonusFor } from '../../utils/artisan-bonus.js';
 import { calculateActionStats } from '../../utils/action-calculator.js';
-import { calculateEfficiencyMultiplier } from '../../utils/efficiency.js';
+import { calculateEfficiencyMultiplier, gourmetBonusFor } from '../../utils/efficiency.js';
 import { actionStartEligibility } from '../../utils/craft-start-eligibility.js';
 import { resolveActionContext } from '../../utils/action-context.js';
 import { INVENTORY_LOCATION } from '../../utils/inventory-reservations.js';
@@ -104,6 +104,39 @@ export function getArtisanBonus(actionType, variant = 'current', outcome) {
 }
 
 /**
+ * The chance of a free extra copy (Gourmet) a craft of this type has with the skill's own setup now, the same figure
+ * the profit calculator uses. It lowers what an item costs on average and never what a plan buys or crafts: the
+ * extra copy is luck, so every quantity stays the guaranteed one.
+ *
+ * @param {string} actionType - e.g. '/action_types/brewing'
+ * @returns {number} Extra copies per item made (0.12 for 12%), 0 when none or unreadable
+ */
+export function getGourmetBonus(actionType) {
+    try {
+        const itemDetailMap = dataManager.getInitClientData()?.itemDetailMap || {};
+        const { equipment, drinks } = resolveActionContext(actionType);
+        const bonus = gourmetBonusFor({ actionType, equipment, drinks, itemDetailMap });
+        return bonus > 0 ? bonus : 0;
+    } catch {
+        return 0;
+    }
+}
+
+/**
+ * The Gourmet fields a plan node carries: its own step's chance, and whether the craft cost it shows counts Gourmet
+ * anywhere in its chosen steps. Left off a node Gourmet does not touch.
+ * @param {number} gourmetBonus
+ * @param {boolean} gourmetCounted
+ * @returns {{gourmetBonus?: number, gourmetCounted?: true}}
+ */
+function gourmetFields(gourmetBonus, gourmetCounted) {
+    return {
+        ...(gourmetBonus > 0 ? { gourmetBonus } : {}),
+        ...(gourmetCounted ? { gourmetCounted: true } : {}),
+    };
+}
+
+/**
  * Units of one recipe input a memoised craft node of `quantity` needs.
  *
  * The template's `qtyPerUnit` is the average reduced count, which is what the cost
@@ -146,6 +179,10 @@ function memoChildQuantity(template, quantity, outputCount) {
 /**
  * Compute the optimal crafting plan for an item.
  * At each node, decides whether buying from market or crafting is cheaper.
+ *
+ * Costs are averages: Gourmet's free copies lower `craftCost`, `unitCost` and `totalCost` (`totalCost` is the average
+ * cost of `quantity` items). Quantities (`quantity`, `actionsNeeded`, every child's) are what is needed when no free
+ * copy comes, so buying the plan's list never leaves the player short.
  *
  * @param {string} itemHrid - Target item
  * @param {number} quantity - How many needed
@@ -278,6 +315,7 @@ export function computeBestCraftingPlan(
             // `actionsNeeded / quantity` is only an upper bound on `1 / outputCount`
             // whenever the quantity is not a whole number of actions.
             outputCount: cachedUnitCost.outputCount || 1,
+            ...gourmetFields(cachedUnitCost.gourmetBonus, cachedUnitCost.gourmetCounted),
             children:
                 cachedUnitCost.strategy === 'craft'
                     ? cachedUnitCost.childrenTemplate.map((c) => ({
@@ -389,6 +427,8 @@ export function computeBestCraftingPlan(
     const actionsForOne = 1 / outputCount; // actions per 1 output item
 
     let craftCostPerUnit = 0;
+    const gourmetBonus = getGourmetBonus(action.type);
+    let gourmetCounted = gourmetBonus > 0;
     // { itemHrid, qtyPerUnit, countPerAction?, artisanBonus? } for memo reconstruction
     const childrenTemplate = [];
 
@@ -426,6 +466,7 @@ export function computeBestCraftingPlan(
             );
 
             craftCostPerUnit += childPlan.unitCost * qtyPerUnit;
+            if (childPlan.strategy === 'craft' && childPlan.gourmetCounted) gourmetCounted = true;
             childrenTemplate.push({
                 itemHrid: input.itemHrid,
                 qtyPerUnit,
@@ -459,6 +500,7 @@ export function computeBestCraftingPlan(
         );
 
         craftCostPerUnit += upgradePlan.unitCost * qtyPerUnit;
+        if (upgradePlan.strategy === 'craft' && upgradePlan.gourmetCounted) gourmetCounted = true;
         childrenTemplate.push({ itemHrid: action.upgradeItemHrid, qtyPerUnit });
     }
 
@@ -480,6 +522,10 @@ export function computeBestCraftingPlan(
             craftCostPerUnit += timePerUnit * (timeCostPerHour / 3600);
         }
     }
+
+    // Gourmet's free copies come out of the same materials and time, so they share the cost (the profit calculator's
+    // rule). Only the cost: childrenTemplate and every quantity below stay sized for a craft without a free copy.
+    craftCostPerUnit /= 1 + gourmetBonus;
 
     // Buy vs craft decision
     // When buyRawOnly is true, always craft (we only reach here if a recipe exists)
@@ -514,6 +560,8 @@ export function computeBestCraftingPlan(
         craftCost: craftCostPerUnit,
         actionHrid: normalShouldBuy ? null : actionHrid,
         outputCount,
+        gourmetBonus,
+        gourmetCounted,
         childrenTemplate: normalShouldBuy ? [] : childrenTemplate,
     });
 
@@ -594,6 +642,7 @@ export function computeBestCraftingPlan(
         // See the memo branch: the remainder left after an owned intermediate is
         // credited has to be sized against the real per-action yield.
         outputCount,
+        ...gourmetFields(gourmetBonus, gourmetCounted),
         children,
         // Optional marker: this leg would have been bought on price, but was
         // crafted because the cheap ask cannot supply the quantity. Renders as an
