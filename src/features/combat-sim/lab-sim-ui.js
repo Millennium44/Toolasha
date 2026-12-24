@@ -7703,6 +7703,11 @@ class LabSimUI {
             worn.add(loadoutId);
             owned.push({ dto, loadoutName: snapshots[id]?.name || `Loadout #${loadoutId}`, loadoutId });
         }
+        // What is worn now is held even when every room has a saved loadout: it is never sold as spare
+        const current = worn.has(0)
+            ? null
+            : (labyrinthClearRate() || bundledLabyrinthClearRate).buildLabyrinthPlayerDTO(0);
+        if (current) owned.push({ dto: current, loadoutName: 'Current gear', loadoutId: 0 });
         return owned;
     }
 

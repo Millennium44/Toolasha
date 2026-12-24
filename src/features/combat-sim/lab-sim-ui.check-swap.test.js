@@ -725,6 +725,7 @@ describe('Check a swap', () => {
     // Two chosen-or-not fights wear saved loadout 1; loadout 2 is another
     test.each([
         ['is sold when only an unchosen fight of the same loadout wears it', {}, 'removedItems'],
+        ['is kept when the gear worn now wears it and every room has a loadout', { worn: true }, 'keptItems'],
         ['is kept when another saved loadout wears it too', { 2: 2 }, 'keptItems'],
     ])('the piece a swap replaces %s', async (_name, other, field) => {
         game.monsters = [
@@ -748,6 +749,7 @@ describe('Check a swap', () => {
         game.loadoutEquipment = {
             1: { [BACK]: { hrid: OLD, enhancementLevel: 5 } },
             2: other[2] ? { [BACK]: { hrid: OLD, enhancementLevel: 5 } } : {},
+            0: other.worn ? { [BACK]: { hrid: OLD, enhancementLevel: 5 } } : {},
         };
         ui.destroy();
         ui.buildPanel();
@@ -1059,7 +1061,7 @@ describe('Check a swap', () => {
 
         const params = allSpy.mock.calls[0][0];
         expect(params.fights).toHaveLength(1);
-        expect(params.claimLoadouts.map((entry) => entry.loadoutId).sort()).toEqual([1, 2]);
+        expect(params.claimLoadouts.map((entry) => entry.loadoutId).sort()).toEqual([0, 1, 2]);
         // Already worn by the unassigned saved loadout, so nothing is bought
         expect(params.extraCandidates[0]).toMatchObject({ noPurchase: true, cost: 0 });
         allSpy.mockRestore();
