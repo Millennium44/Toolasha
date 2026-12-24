@@ -347,7 +347,7 @@ check_ci() { # <pr>
 }
 
 # --- c. Codex review --------------------------------------------------------------------------------
-# Prints "<reviewed sha> clean|findings|unknown" from Codex's latest summary comment. Exits 3 if there is none, 1 if
+# Prints "<reviewed sha> clean|findings|unknown" from Codex's latest summary comment. Exits 3 if no review ran, 1 if
 # the comments could not be read.
 # clean: a finished review with no unresolved findings. findings: a finished review that found something.
 # unknown: anything else (still running, a missing or null flag), which the check refuses.
@@ -364,6 +364,8 @@ if (!found.length) process.exit(3);
 const s = JSON.parse(found[found.length - 1][1]);
 const r = s.code_review || {};
 if (!r.commit_sha) process.exit(3);
+// "failed" is a review that never ran, as when the plan has none left
+if (r.status === "failed") process.exit(3);
 const done = r.status === "completed";
 const verdict = done && r.has_unresolved_findings === false ? "clean" : done && r.has_unresolved_findings === true ? "findings" : "unknown";
 console.log(r.commit_sha + " " + verdict);
