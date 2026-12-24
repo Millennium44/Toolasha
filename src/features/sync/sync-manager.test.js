@@ -1433,6 +1433,17 @@ describe('failure messages', () => {
         expect(toasts[1].message).toContain('rejected the gist');
     });
 
+    test('a backup that needs a different number of files each time is one notice', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-01-01T00:00:00.000Z';
+        for (const count of [301, 302, 305]) {
+            payload.text = `{"local":${count}}`;
+            gist.writeError = new FakeGistError('too-large', `This backup would need ${count} files in the gist.`);
+            await syncManager.push({ silent: true, unattended: true });
+        }
+        expect(toasts).toHaveLength(1);
+    });
+
     test('a token problem is said once by the automatic pushes, and again when it is another one or comes back', async () => {
         stored.map.toolasha_sync_gistId = 'abc';
         stored.map.toolasha_sync_lastSyncedAt = '2026-01-01T00:00:00.000Z';

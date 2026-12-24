@@ -4617,13 +4617,16 @@ const ONCE_AN_OUTAGE_KINDS = new Set(['http', 'too-large', 'passphrase']);
 
 /**
  * The notice key of such a failure: by message, so a wrong passphrase is still said after a missing one, and a
- * gist GitHub rejects after an outage. Every 5xx is the same outage whatever its number.
+ * gist GitHub rejects after an outage. Every 5xx is the same outage whatever its number, and a backup too large
+ * is the same problem whatever count of files it would need.
  * @param {GistError} error - The failure
  * @param {string} label - 'push' or 'pull'
  * @returns {string} `kind:half:problem`
  */
 function outageNotice(error, label) {
-    const problem = error.kind === 'http' && /\(HTTP 5\d\d\)/.test(error.message) ? '5xx' : error.message;
+    let problem = error.message;
+    if (error.kind === 'http' && /\(HTTP 5\d\d\)/.test(problem)) problem = '5xx';
+    if (error.kind === 'too-large') problem = problem.replace(/\d+/g, '#');
     return `${error.kind}:${label}:${problem}`;
 }
 
