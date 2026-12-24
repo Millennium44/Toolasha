@@ -80,6 +80,9 @@ const KEY_PREFIX = 'guildTrialSession';
 /** How often the recorder looks at the trial and takes a snapshot */
 export const SNAPSHOT_MS = 15_000;
 
+/** Failed reads of a stored record before it is written over anyway, so one unreadable record cannot stop saving */
+export const MAX_READ_TRIES = 20;
+
 /** Nothing seen for this long and the trial is over */
 export const IDLE_STOP_MS = 10 * 60_000;
 
@@ -316,6 +319,14 @@ class GuildTrialRecorder {
          * restarts from zero for a trial that never actually restarted.
          */
         this._priorSession = null;
+        /** Keys whose stored record has been read, so they may be written (see {@link _persist}) */
+        this._readKeys = new Set();
+        /** Failed reads per key, up to {@link MAX_READ_TRIES} */
+        this._readFailures = new Map();
+        /** Reads in flight per key, so callers share one */
+        this._reads = new Map();
+        /** Sessions started by Restart: the stored one was thrown away and is not folded back */
+        this._noFold = new WeakSet();
     }
 
     /**
@@ -348,6 +359,13 @@ class GuildTrialRecorder {
         this.timers.clearAll();
         this.watcherId = null;
         this.initialized = false;
+        this._forgetReads();
+    }
+
+    /** What is known about stored records is only good for the run that read them */
+    _forgetReads() {
+        this._readKeys.clear();
+        this._readFailures.clear();
     }
 
     /**
@@ -434,6 +452,7 @@ class GuildTrialRecorder {
         this.session = null;
         this.lastActivityAt = 0;
         this.phase = null;
+        this._forgetReads();
         this.characterId = dataManager.getCurrentCharacterId?.() ?? null;
     }
 
@@ -1000,7 +1019,9 @@ class GuildTrialRecorder {
         this.stop('restarted', at);
         this.session = null;
         guildTrialDamage.reset();
-        return this.start('button', at);
+        const session = this.start('button', at);
+        if (session) this._noFold.add(session);
+        return session;
     }
 
     /**
@@ -1090,7 +1111,16 @@ class GuildTrialRecorder {
             // narrow test, which is evidence enough on its own
             if (breakdown?.active) this.noteActivity('trial-fight', now);
 
-            if (!this.recording) return;
+            if (!this.recording) {
+                // A key that could not be read is tried again: for a session closed since then, which has not been
+                // written yet, and otherwise for a stored one still waiting on the game's totals
+                const key = trialSessionStorageKey(this.guildName, this.characterId);
+                if (!this._readKeys.has(key)) {
+                    if (this.session) this._persist();
+                    else this._restoreFromStorage();
+                }
+                return;
+            }
 
             this._snapshot(now);
 
@@ -1277,34 +1307,39 @@ class GuildTrialRecorder {
     async _restoreFromStorage() {
         const scopedCharacterId = this.characterId;
         const scopedGuildName = this.guildName;
+        const key = trialSessionStorageKey(scopedGuildName, scopedCharacterId);
         try {
-            const stored = await this._readStoredSession(scopedGuildName, scopedCharacterId);
-            // Stale by the time the read lands: a guild or character switch,
-            // or a session already open, makes this read's answer moot
+            const read = await this._readOnce(key, scopedGuildName, scopedCharacterId);
+            // Stale by the time the read lands: a guild or character switch makes this read's answer moot
             if (this.characterId !== scopedCharacterId || this.guildName !== scopedGuildName) return;
-            if (this.session) return;
+            if (!read) return;
+            // Already folded into the open session by whichever read got here first
+            if (this.session && this._readKeys.has(key)) return;
+            this._readKeys.add(key);
 
-            const { session, pendingReconcile } = this._unwrap(stored);
+            const { session, pendingReconcile } = this._unwrap(read.value);
             if (!session) return;
             // The key is the guild's: an alt in the same guild may have written it last
             const owner = session.characterId ?? null;
             if (owner !== null && String(owner) !== String(this.characterId)) return;
+
+            // A session already open (this one started, or its guild's name arrived, before the read did) takes
+            // the stored one's series and waiting totals rather than replacing it
+            if (this.session) {
+                this._foldStored(this.session, session);
+                this.pendingReconcile ??= this._resumablePending(pendingReconcile, session);
+                return;
+            }
 
             if (session.endedAt) {
                 // Closed, and still waiting on the game's own totals when the
                 // page went away: pick up exactly where the tab that stopped
                 // it left off, so the stats can still patch the snapshot and
                 // the ledger fold once when they arrive
-                if (pendingReconcile && this._pendingIsFresh(pendingReconcile, session)) {
-                    this.session = pendingReconcile.session || session;
-                    this.pendingReconcile = {
-                        session: this.session,
-                        context: pendingReconcile.context,
-                        guildName: pendingReconcile.guildName,
-                        characterId: pendingReconcile.characterId,
-                        armedAt: pendingReconcile.armedAt,
-                        gameEnded: Boolean(pendingReconcile.gameEnded),
-                    };
+                const pending = this._resumablePending(pendingReconcile, session);
+                if (pending) {
+                    this.session = pending.session;
+                    this.pendingReconcile = pending;
                 }
             } else {
                 // Still open when the page went away: not resumed outright — a
@@ -1318,6 +1353,79 @@ class GuildTrialRecorder {
     }
 
     /**
+     * A stored pending reconcile as `pendingReconcile` holds it, when it is still worth waiting on.
+     * @param {Object|null} pendingReconcile - As read back by `_unwrap`
+     * @param {Object} session - The session stored beside it
+     * @returns {Object|null}
+     * @private
+     */
+    _resumablePending(pendingReconcile, session) {
+        if (!pendingReconcile || !this._pendingIsFresh(pendingReconcile, session)) return null;
+        return {
+            session: pendingReconcile.session || session,
+            context: pendingReconcile.context,
+            guildName: pendingReconcile.guildName,
+            characterId: pendingReconcile.characterId,
+            armedAt: pendingReconcile.armedAt,
+            gameEnded: Boolean(pendingReconcile.gameEnded),
+        };
+    }
+
+    /**
+     * Put the series of a stored session that was still open into the one in hand, where both are one trial: the
+     * same identity {@link _takePriorSnapshots} asks for. The session in hand keeps its own start.
+     * @param {Object} session - The session in hand, changed in place
+     * @param {Object} prior - The stored session
+     * @private
+     */
+    _foldStored(session, prior) {
+        if (this._noFold.has(session) || !prior || prior.endedAt) return;
+        if (!Number.isFinite(prior.weekStart) || prior.weekStart !== session.weekStart) return;
+        if (prior.encounter && session.encounter && prior.encounter !== session.encounter) return;
+        if (isTestServer() && !sameTrialCycle(prior.cycleAt, session.cycleAt ?? session.startedAt)) return;
+
+        const held = session.snapshots || [];
+        const times = new Set(held.map((snapshot) => snapshot.t));
+        const stored = (prior.snapshots || []).filter((snapshot) => !times.has(snapshot?.t));
+        session.snapshots = [...stored, ...held].sort((a, b) => a.t - b.t).slice(-MAX_SNAPSHOTS);
+        if (prior.gaps?.length) session.gaps = [...prior.gaps, ...(session.gaps || [])].slice(-50);
+        session.encounter ??= prior.encounter ?? null;
+        session.cycleAt ??= prior.cycleAt ?? null;
+    }
+
+    /**
+     * One read of a key, shared by whoever asks while it is out. A failed one is counted, and past
+     * {@link MAX_READ_TRIES} the key is given up on and may be written.
+     *
+     * @param {string} key - The character's key
+     * @param {string|null} guildName - Guild whose key to read
+     * @param {string|number|null} characterId - Character whose key to read
+     * @returns {Promise<{value: *}|null>} The read, or null when it could not be made
+     * @private
+     */
+    _readOnce(key, guildName, characterId) {
+        let reading = this._reads.get(key);
+        if (!reading) {
+            reading = (async () => {
+                try {
+                    const read = await this._readStoredSession(guildName, characterId);
+                    if (read) return read;
+                } catch (error) {
+                    console.error('[GuildTrialRecorder] Reading the stored session failed:', error);
+                } finally {
+                    this._reads.delete(key);
+                }
+                const failures = (this._readFailures.get(key) || 0) + 1;
+                this._readFailures.set(key, failures);
+                if (failures >= MAX_READ_TRIES) this._readKeys.add(key);
+                return null;
+            })();
+            this._reads.set(key, reading);
+        }
+        return reading;
+    }
+
+    /**
      * What a character's key holds. A character with no key of its own yet (nothing written since sessions went
      * per character) is answered from the guild's old shared key instead, when that key's session is nobody
      * else's. That key is only read: left where it is for an older build, and never written back, so a capture
@@ -1325,27 +1433,63 @@ class GuildTrialRecorder {
      *
      * @param {string|null} guildName - Guild whose key to read, fixed by the caller before any await
      * @param {string|number|null} characterId - Character whose key to read, fixed likewise
-     * @returns {Promise<*>} Whatever `storage.get` answered with
+     * @returns {Promise<{value: *}|null>} `value` is null when nothing is stored; the answer itself is null when
+     *   the read failed
      */
     async _readStoredSession(guildName, characterId) {
-        const stored = await storage.get(trialSessionStorageKey(guildName, characterId), STORE_NAME, null);
-        if (stored !== null && stored !== undefined) return stored;
+        const own = await storage.tryGet(trialSessionStorageKey(guildName, characterId), STORE_NAME);
+        if (!own) return null;
+        if (own.found) return { value: own.value };
         const legacyKey = legacyTrialSessionStorageKey(guildName, characterId);
-        if (!legacyKey) return stored;
-        const shared = await storage.get(legacyKey, STORE_NAME, null);
-        const owner = this._unwrap(shared).session?.characterId ?? null;
-        return owner !== null && String(owner) !== String(characterId) ? stored : shared;
+        if (!legacyKey) return { value: null };
+        const shared = await storage.tryGet(legacyKey, STORE_NAME);
+        if (!shared) return null;
+        const value = shared.found ? shared.value : null;
+        const owner = this._unwrap(value).session?.characterId ?? null;
+        return { value: owner !== null && String(owner) !== String(characterId) ? null : value };
     }
 
-    /** Write the session down, and whatever is still waiting on the game's totals; not awaited by callers on the render path */
+    /**
+     * Write the session down, and whatever is still waiting on the game's totals; not awaited by callers on the
+     * render path.
+     *
+     * Nothing is written over a key that has not been read: a failed read looks like an empty one, and the write
+     * would replace the series recorded before a reload. The read is tried again here, and what it finds is
+     * folded into what is written.
+     */
     async _persist() {
         try {
-            if (!this.session) return;
-            await storage.set(
-                trialSessionStorageKey(this.guildName, this.characterId),
-                { session: this.session, pendingReconcile: this._pendingForStorage() },
-                STORE_NAME
-            );
+            const session = this.session;
+            if (!session) return;
+            const guildName = this.guildName;
+            const characterId = this.characterId;
+            const key = trialSessionStorageKey(guildName, characterId);
+            let pending = this._pendingForStorage();
+
+            if (!this._readKeys.has(key)) {
+                const read = await this._readOnce(key, guildName, characterId);
+                const current = this.guildName === guildName && this.characterId === characterId;
+                // Another read sharing this one may have folded it in already
+                if (read && !this._readKeys.has(key)) {
+                    const stored = this._unwrap(read.value);
+                    const owner = stored.session?.characterId ?? null;
+                    if (stored.session && (owner === null || String(owner) === String(characterId))) {
+                        this._foldStored(session, stored.session);
+                        const resumed = this._resumablePending(stored.pendingReconcile, stored.session);
+                        if (current) this.pendingReconcile ??= resumed;
+                        else pending ??= resumed;
+                    }
+                    this._readKeys.add(key);
+                } else if (!this._readKeys.has(key)) {
+                    // Not read and not given up on
+                    return;
+                }
+                // A later session has this key now, and writes it itself
+                if (current && this.session && this.session !== session) return;
+                if (current && this.session) pending = this._pendingForStorage();
+            }
+
+            await storage.set(key, { session, pendingReconcile: pending }, STORE_NAME);
         } catch (error) {
             console.error('[GuildTrialRecorder] Saving the session failed:', error);
         }
@@ -1358,8 +1502,8 @@ class GuildTrialRecorder {
     async loadSession() {
         if (this.session) return this.session;
         try {
-            const stored = await this._readStoredSession(this.guildName, this.characterId);
-            return this._unwrap(stored).session;
+            const read = await this._readStoredSession(this.guildName, this.characterId);
+            return this._unwrap(read?.value).session;
         } catch (error) {
             console.error('[GuildTrialRecorder] Reading the session failed:', error);
             return null;

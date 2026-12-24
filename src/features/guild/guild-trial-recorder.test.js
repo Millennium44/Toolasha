@@ -76,6 +76,8 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../core/storage.js', () => ({
     default: {
         get: async (key, _store, fallback) => (key in game.store ? game.store[key] : fallback),
+        tryGet: async (key) =>
+            key in game.store ? { found: true, value: game.store[key] } : { found: false, value: null },
         set: async (key, value) => {
             game.store[key] = value;
             return true;
@@ -1699,16 +1701,16 @@ describe('sessions kept per guild and character', () => {
     beforeEach(() => guildTrialRecorder.setGuildName('Milky Way'));
     afterEach(() => guildTrialRecorder.setGuildName(null));
 
-    test('two alts in one guild write to their own keys', () => {
+    test('two alts in one guild write to their own keys', async () => {
         guildTrialRecorder.noteActivity('trial-fight');
-        vi.advanceTimersByTime(SNAPSHOT_MS);
+        await vi.advanceTimersByTimeAsync(SNAPSHOT_MS);
         const firstKey = own();
         expect(game.store[firstKey]).toBeTruthy();
 
         game.characterId = 777;
         guildTrialRecorder.setGuildName('Milky Way');
         guildTrialRecorder.noteActivity('trial-fight');
-        vi.advanceTimersByTime(SNAPSHOT_MS);
+        await vi.advanceTimersByTimeAsync(SNAPSHOT_MS);
         const secondKey = own();
 
         expect(secondKey).not.toBe(firstKey);
