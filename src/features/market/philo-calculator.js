@@ -30,6 +30,7 @@ import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { patientTickPrice } from '../../utils/patient-tick.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 import { ironCowBook } from '../../utils/ironcow-valuation.js';
+import { getCustomPrice } from '../settings/custom-price-overrides.js';
 import { getAlchemyOutputShopValue } from '../../utils/alchemy-shop-value.js';
 import {
     computeRefinementCraftCost,
@@ -482,7 +483,8 @@ class PhiloCalculator {
 
     /**
      * Philo sale price for a given book side. A manually entered price wins
-     * outright — the user has told us what they will actually get.
+     * outright — the user has told us what they will actually get. A custom sell price from the
+     * settings comes next, for both columns, as every other custom price here does.
      * @param {string} [sellType] - 'bid' or 'ask'; defaults to the active mode
      * @returns {number} Price before market tax
      */
@@ -490,6 +492,8 @@ class PhiloCalculator {
         if (this._manualPhiloPrice) {
             return this.philoPrice || 0;
         }
+        const custom = getCustomPrice(PHILO_HRID, 0, 'sell');
+        if (custom !== null) return custom;
         const type = sellType || this.getPriceType('sell');
         const quote = (type === 'bid' ? this.philoBid : this.philoAsk) || 0;
         return this.patientQuote(quote, 'sell', type, { ask: this.philoAsk, bid: this.philoBid }, PHILO_HRID) || 0;
@@ -546,6 +550,8 @@ class PhiloCalculator {
      * @returns {number} Coins, 0 when nothing quotes the buy side
      */
     quoteCatalyst(hrid) {
+        const custom = getCustomPrice(hrid, 0, 'buy');
+        if (custom !== null) return custom;
         const catalystPriceData = ironCowBook(hrid) ?? marketAPI.getPrice(hrid, 0);
         const buyType = this.getPriceType('buy');
         const preferred = catalystPriceData?.[buyType];
@@ -564,7 +570,9 @@ class PhiloCalculator {
         const prime = key === 'prime';
         const price = prime ? this.catalystPrice : this.transmuteCatalystPrice;
         const manual = prime ? this._manualCatalystPrice : this._manualTransmuteCatalystPrice;
-        return price > 0 || manual ? price || 0 : null;
+        // A custom 0 is a price too
+        const hrid = prime ? PRIME_CATALYST_HRID : TRANSMUTE_CATALYST_HRID;
+        return price > 0 || manual || getCustomPrice(hrid, 0, 'buy') !== null ? price || 0 : null;
     }
 
     /**
@@ -790,6 +798,8 @@ class PhiloCalculator {
         const buyType = this.getPriceType('buy');
         return {
             priceMaterial: (hrid) => {
+                const custom = getCustomPrice(hrid, 0, 'buy');
+                if (custom !== null) return custom;
                 const priceData = ironCowBook(hrid) ?? marketAPI.getPrice(hrid, 0);
                 const preferred = priceData?.[buyType];
                 const ask = priceData?.ask;
@@ -975,12 +985,13 @@ class PhiloCalculator {
                 // The canonical calculator prices a listed drop on the global mode (and its
                 // tick); this table has its own mode, so a listed, non-openable drop is
                 // re-quoted on that side. Openable crates stay at their expected value, and
-                // a drop with no book keeps the calculator's value-map figure.
+                // a drop with no book keeps the calculator's value-map figure, and one with a custom sell
+                // price keeps the calculator's, which already counts it.
                 // The calculator's own figure is already after tax (a sold drop) or an expected value
                 let revenue = drop.revenuePerAttempt || 0;
-                const book = itemDetailMap[drop.itemHrid]?.isOpenable
-                    ? null
-                    : (ironCowBook(drop.itemHrid) ?? marketAPI.getPrice(drop.itemHrid, 0));
+                const keepsFigure =
+                    itemDetailMap[drop.itemHrid]?.isOpenable || getCustomPrice(drop.itemHrid, 0, 'sell') !== null;
+                const book = keepsFigure ? null : (ironCowBook(drop.itemHrid) ?? marketAPI.getPrice(drop.itemHrid, 0));
                 const quote = book?.[sellType];
                 if (quote > 0 && drop.dropRate > 0) {
                     // Re-quoted raw off the book, so the tax comes off here, once
@@ -1009,6 +1020,8 @@ class PhiloCalculator {
      * @returns {number|null} Coins, after market tax, or null when unpriced on the sell side
      */
     resolveOwnedInputValue(itemHrid) {
+        const custom = getCustomPrice(itemHrid, 0, 'sell');
+        if (custom !== null) return calculatePriceAfterTax(custom);
         const sellType = this.getPriceType('sell');
         const otherSellType = sellType === 'ask' ? 'bid' : 'ask';
         const book = ironCowBook(itemHrid) ?? marketAPI.getPrice(itemHrid, 0);
@@ -1124,6 +1137,8 @@ class PhiloCalculator {
 
         const buyType = this.getPriceType('buy');
         const quoteAt = (level) => {
+            const custom = getCustomPrice(itemHrid, level, 'buy');
+            if (custom !== null) return custom;
             const priceData = ironCowBook(itemHrid, level) ?? marketAPI.getPrice(itemHrid, level);
             if (!(priceData?.[buyType] > 0)) return null;
             return this.patientQuote(priceData[buyType], 'buy', buyType, priceData, itemHrid, level);
@@ -1134,6 +1149,8 @@ class PhiloCalculator {
                 quoteAt,
                 craft: this.craftCostOptions(),
                 sellQuote: (hrid) => {
+                    const custom = getCustomPrice(hrid, 0, 'sell');
+                    if (custom !== null) return custom;
                     const sellType = this.getPriceType('sell');
                     const otherSellType = sellType === 'ask' ? 'bid' : 'ask';
                     const base = ironCowBook(hrid) ?? marketAPI.getPrice(hrid, 0);
@@ -1301,12 +1318,16 @@ class PhiloCalculator {
                     // Kept, not sold: the full price, no market tax taken off.
                     const philoPrice = this.getPhiloPrice(sellType);
                     // No quote on this side and none typed in: the row leaves the stone out, so it is a floor
-                    if (!(philoPrice > 0) && !this._manualPhiloPrice) unpricedBySide[sellType].add(PHILO_HRID);
+                    const chosen = this._manualPhiloPrice || getCustomPrice(PHILO_HRID, 0, 'sell') !== null;
+                    if (!(philoPrice > 0) && !chosen) unpricedBySide[sellType].add(PHILO_HRID);
                     dropValue = this.keepPhilo ? philoPrice : calculatePriceAfterTax(philoPrice);
                 } else {
+                    const custom = getCustomPrice(drop.itemHrid, 0, 'sell');
                     const book = ironCowBook(drop.itemHrid) ?? marketAPI.getPrice(drop.itemHrid, 0);
                     const quote = book?.[sellType];
-                    if (quote > 0) {
+                    if (custom !== null) {
+                        dropValue = calculatePriceAfterTax(custom);
+                    } else if (quote > 0) {
                         // Only the patient column (a sale at the ask) can move
                         dropValue = calculatePriceAfterTax(
                             this.patientQuote(quote, 'sell', sellType, book, drop.itemHrid)

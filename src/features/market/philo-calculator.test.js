@@ -41,6 +41,8 @@ const mocks = vi.hoisted(() => ({
     itemDetails: {},
     // The shop conversion per hrid ({ valuePerUnit }); absent = the shop prices nothing
     shopValues: {},
+    // Custom price overrides, keyed `hrid:level:side`
+    custom: {},
 }));
 
 const storageMock = vi.hoisted(() => {
@@ -162,6 +164,10 @@ vi.mock('../../core/config.js', () => ({
     },
 }));
 
+vi.mock('../settings/custom-price-overrides.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    getCustomPrice: (hrid, level = 0, side = 'sell') => mocks.custom[`${hrid}:${level}:${side}`] ?? null,
+}));
 vi.mock('../../utils/alchemy-shop-value.js', () => ({
     getAlchemyOutputShopValue: (hrid) => mocks.shopValues[hrid] ?? null,
 }));
@@ -246,6 +252,7 @@ beforeEach(() => {
     mocks.capeMode = 'zero';
     mocks.itemDetails = {};
     mocks.shopValues = {};
+    mocks.custom = {};
 
     calc = new PhiloCalculator();
     calc.useCatalyst = false;
@@ -2277,5 +2284,78 @@ describe('automatic catalyst and tea setup per row', () => {
             await c.loadSettings();
             expect([c.catalystMode, c.teaMode]).toEqual(['transmute', 'off']);
         });
+    });
+});
+
+describe('custom prices are honored, as on the other profit surfaces', () => {
+    const taxed = (price) => price * (1 - MARKET_TAX);
+
+    test('input, drop and stone take the custom price on both liquidation columns', () => {
+        mocks.custom[`${WIDGET_HRID}:0:buy`] = 3000;
+        mocks.custom[`${OTHER_HRID}:0:sell`] = 700;
+        mocks.custom[`${PHILO_HRID}:0:sell`] = 9_000_000;
+        calc.loadDefaultPrices();
+
+        const row = calc.calculateRow(WIDGET_HRID, widget());
+
+        expect(row.cost).toBe(3000);
+        expect(calc.philoPrice).toBe(9_000_000);
+        const value = 0.5 * 0.01 * taxed(9_000_000) + 0.5 * 0.25 * 2 * taxed(700) + 0.5 * 0.5 * 3000;
+        expect(row.ev).toBeCloseTo(value, 6);
+        expect(row.evPatient).toBeCloseTo(value, 6);
+    });
+
+    test('a price typed in the table box still outranks the custom stone price', () => {
+        mocks.custom[`${PHILO_HRID}:0:sell`] = 9_000_000;
+        calc.philoPrice = 1_000_000;
+        calc._manualPhiloPrice = true;
+
+        expect(calc.getPhiloPrice('ask')).toBe(1_000_000);
+    });
+
+    test('a catalyst takes the custom buy price, and a custom 0 is a price, not a missing one', () => {
+        mocks.custom['/items/prime_catalyst:0:buy'] = 12_345;
+        mocks.custom['/items/catalyst_of_transmutation:0:buy'] = 0;
+        calc.loadDefaultPrices();
+
+        expect(calc.catalystPriceFor('prime')).toBe(12_345);
+        expect(calc.catalystPriceFor('transmute')).toBe(0);
+    });
+
+    test('a listed bonus drop with a custom price keeps the figure that already counts it', () => {
+        const without = calc.calculateRow(WIDGET_HRID, widget()).ev;
+        mocks.bonusDrops = [{ itemHrid: OTHER_HRID, isEssence: true, dropRate: 0.5, revenuePerAttempt: 4321 }];
+        mocks.custom[`${OTHER_HRID}:0:sell`] = 100;
+        calc._bonusRevenueCache.clear();
+
+        const row = calc.calculateRow(WIDGET_HRID, widget());
+
+        const dropChange = 0.5 * 0.25 * 2 * (taxed(100) - floorPriceAfterTax(100, MARKET_TAX));
+        expect(row.ev).toBeCloseTo(without + 4321 + dropChange, 0);
+    });
+
+    test('an owned input is given up at the custom sell price, after tax', () => {
+        mocks.custom[`${WIDGET_HRID}:0:sell`] = 5000;
+
+        expect(calc.resolveOwnedInputValue(WIDGET_HRID)).toBeCloseTo(taxed(5000), 0);
+    });
+
+    test('refine materials and the enhanced-listing self-return take custom prices', () => {
+        mocks.refineActions = {
+            '/actions/cheesesmithing/refine_test_cape': {
+                type: '/action_types/cheesesmithing',
+                inputItems: [{ itemHrid: OTHER_HRID, count: 10 }],
+                outputItems: [{ itemHrid: REFINED_HRID }],
+            },
+        };
+        mocks.custom[`${OTHER_HRID}:0:buy`] = 50;
+        expect(calc.getRefinementCraftCost(REFINED_HRID)).toBeCloseTo(10 * 50, 6);
+
+        mocks.refineActions = {};
+        mocks.prices[`${REFINED_HRID}+0`] = { ask: 0, bid: 900 };
+        mocks.prices[`${REFINED_HRID}+2`] = { ask: 5000, bid: 4500 };
+        mocks.custom[`${REFINED_HRID}:0:sell`] = 1234;
+
+        expect(calc.resolveItemCost(REFINED_HRID, widget()).selfReturnUnitValue).toBe(1234);
     });
 });
