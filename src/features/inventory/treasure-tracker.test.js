@@ -437,6 +437,20 @@ describe('the scroll-row purge, once per character', () => {
         await vi.waitFor(() => expect(settings.get('treasureSettings_char-1').valueCowbells).toBe(true));
     });
 
+    test('an edit made before the saved settings are read does not save the defaults over them', async () => {
+        config.getSetting.mockImplementation((id) => id === 'treasureTracker');
+        const saved = { valueCowbells: false, expandedChests: [CHEST] };
+        const settings = storageMock.storeFor('settings');
+        settings.set('treasureSettings_char-1', saved);
+
+        const starting = treasureTracker.initialize();
+        treasureTracker._saveSettings();
+        await starting;
+
+        expect(settings.get('treasureSettings_char-1')).toEqual(saved);
+        expect(treasureTracker.settings.valueCowbells).toBe(false);
+    });
+
     test('an hrid the game data cannot name is left alone', async () => {
         config.getSetting.mockImplementation((id) => id === 'treasureTracker');
         storageMock

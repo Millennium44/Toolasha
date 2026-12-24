@@ -802,6 +802,8 @@ class TreasureTracker {
         if (this.isInitialized) return;
         if (!config.getSetting('treasureTracker')) return;
         this.isInitialized = true;
+        // Until the saved settings are in hand, an edit would save the defaults over them
+        this.settingsUnread = true;
         const owner = this._owner();
 
         // An unreadable store keeps whatever ledger is in hand rather than
@@ -1578,7 +1580,9 @@ class TreasureTracker {
 
     _saveSettings() {
         if (this.settingsUnread) {
-            console.warn('[TreasureTracker] Not saving: the saved settings could not be read. Reload to try again');
+            console.warn(
+                '[TreasureTracker] Not saving: the saved settings have not been read. Reload if this keeps happening'
+            );
             return;
         }
         writeScoped(SETTINGS_KEY, this.settings, 'settings').catch((error) => {
