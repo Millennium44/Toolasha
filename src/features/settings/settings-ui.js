@@ -3741,7 +3741,10 @@ class SettingsUI {
         } catch (error) {
             console.error('[SettingsUI] All Off: saving the undo snapshot failed:', error);
             if (isBulkOwnerCurrent(owner)) {
-                alert('All Off was not applied: the undo copy of your switches could not be saved.');
+                alert(
+                    'All Off was not applied: the undo copy of your switches could not be read or saved. ' +
+                        'Reload the page and try again.'
+                );
             }
             return;
         }

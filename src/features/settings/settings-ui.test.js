@@ -981,7 +981,10 @@ describe('bulk writes and their undo snapshot', () => {
         await settingsUI.handleAllOff();
         expect(mocks.written).toEqual([]);
         expect(mocks.settingsMap.combatSim.isTrue).toBe(true);
-        expect(globalThis.alert.mock.calls.at(-1)[0]).toContain('undo copy');
+        expect(globalThis.alert.mock.calls.at(-1)[0]).toBe(
+            'All Off was not applied: the undo copy of your switches could not be read or saved. ' +
+                'Reload the page and try again.'
+        );
     });
 
     test('All Off writes nothing when its undo snapshot throws', async () => {
