@@ -1884,14 +1884,19 @@ class SettingsUI {
         chip.dataset.busy = 'true';
 
         try {
-            const enabling = !ironCowMode.isEnabled();
-            config.setSetting(mode.settingId, enabling);
-            if (enabling) {
-                await ironCowMode.enable();
-            } else {
-                await ironCowMode.disable();
+            // The mode sets its own switch, once the player's settings are safely stored or in hand
+            if (ironCowMode.isEnabled()) {
+                if ((await ironCowMode.disable()) === false) this._ironCowLeftOn();
+            } else if ((await ironCowMode.enable()) === false) {
+                alert(
+                    'Iron Cow mode was not turned on: your current settings could not be saved, so they could not ' +
+                        'be put back later. Nothing was changed. ' +
+                        (ironCowMode.isSnapshotDamaged()
+                            ? 'An older saved copy of them is damaged; with sync on, Settings → Diagnostics can repair it.'
+                            : 'Reload the page and try again.')
+                );
             }
-            this._paintModeChip(chip, enabling, mode);
+            this._paintModeChip(chip, ironCowMode.isEnabled(), mode);
             this._syncIronCowSettingInputs();
             this.applyDisabledByState();
         } catch (error) {
@@ -1899,6 +1904,27 @@ class SettingsUI {
         } finally {
             delete chip.dataset.busy;
         }
+    }
+
+    /**
+     * Say why Iron Cow mode is still on. Where the saved originals are damaged for good, offer to leave the mode
+     * without them; a read that only failed for now is never offered that, since a reload may bring them back.
+     */
+    _ironCowLeftOn() {
+        if (!ironCowMode.isSnapshotDamaged()) {
+            alert(
+                'Iron Cow mode was left on: your original settings could not be read, so they could not be put ' +
+                    'back. Nothing was changed. Reload the page and try again.'
+            );
+            return;
+        }
+        const leave = confirm(
+            'Iron Cow mode is still on: the saved copy of your original settings is damaged, so they cannot be put ' +
+                'back.\n\nTurn the mode off anyway? The settings it turned off stay off, and you would have to turn ' +
+                'them back on yourself. If you use sync, cancel and try repairing the damaged record in ' +
+                'Settings → Diagnostics first.'
+        );
+        if (leave) ironCowMode.disableWithoutRestoring();
     }
 
     /**

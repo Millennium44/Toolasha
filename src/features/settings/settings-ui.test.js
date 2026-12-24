@@ -78,6 +78,9 @@ const mocks = vi.hoisted(() => ({
     dismissNoticeCalls: 0,
     /** What the undo-snapshot write resolves to ('throw' rejects) */
     snapshotWrite: true,
+    /** Keys whose read fails, and the records storage knows to be damaged */
+    unreadable: new Set(),
+    damagedRecords: [],
     /** Held open to keep a snapshot read or write in flight across a character switch */
     snapshotGate: null,
     /** What `syncManager.gistLinkState()` answers for the Gist ID box */
@@ -396,7 +399,7 @@ vi.mock('../../core/data-manager.js', () => ({
 const damagedWatch = vi.hoisted(() => ({ listeners: new Set() }));
 vi.mock('../../core/storage.js', () => ({
     default: {
-        damagedRecords: () => [],
+        damagedRecords: () => mocks.damagedRecords,
         onDamagedRecord: (listener) => {
             damagedWatch.listeners.add(listener);
             return () => damagedWatch.listeners.delete(listener);
@@ -408,10 +411,12 @@ vi.mock('../../core/storage.js', () => ({
         },
         getJSON: async (key, _store, fallback = null) => {
             if (mocks.snapshotGate) await mocks.snapshotGate;
+            if (mocks.unreadable.has(key)) return fallback;
             return mocks.store.has(key) ? mocks.store.get(key) : fallback;
         },
         tryGet: async (key) => {
             if (mocks.snapshotGate) await mocks.snapshotGate;
+            if (mocks.unreadable.has(key)) return null;
             return mocks.store.has(key) ? { found: true, value: mocks.store.get(key) } : { found: false, value: null };
         },
         parseJSON: (raw, _key, fallback = null) => raw ?? fallback,
@@ -673,6 +678,8 @@ beforeEach(() => {
     mocks.resets = [];
     mocks.snapshotWrite = true;
     mocks.snapshotGate = null;
+    mocks.unreadable = new Set();
+    mocks.damagedRecords = [];
     for (const group of Object.values(schema)) {
         for (const [id, definition] of Object.entries(group.settings)) {
             mocks.settingsMap[id] = { id, type: 'checkbox', isTrue: definition.default ?? false };
@@ -806,6 +813,85 @@ describe('the Iron Cow chip', () => {
             expect(mocks.settingsMap[id].isTrue, id).toBe(true);
             expect(row(id).dataset.ironCowLocked, id).toBe(undefined);
         }
+    });
+
+    describe('when the original settings cannot be read or saved', () => {
+        const KEY = 'toolasha_ironCowSnapshot_char-1';
+
+        /** Turn the mode on, then make its snapshot unreadable. */
+        async function onWithUnreadableSnapshot() {
+            drawPanel();
+            chip().click();
+            await settle();
+            mocks.unreadable.add(KEY);
+            chip().click();
+            await settle();
+        }
+
+        /** @param {boolean} on - Whether the mode should be on, everywhere it shows */
+        function expectMode(on) {
+            expect(mocks.settingsMap.ironCow_enabled.isTrue).toBe(on);
+            expect(chip().getAttribute('aria-pressed')).toBe(String(on));
+            for (const id of LOCKED_IDS) {
+                expect(mocks.settingsMap[id].isTrue, id).toBe(false);
+                expect(row(id).dataset.ironCowLocked, id).toBe(on ? 'true' : undefined);
+            }
+        }
+
+        test('an unreadable copy leaves the mode on, says so, and a later press restores', async () => {
+            await onWithUnreadableSnapshot();
+            expectMode(true);
+            expect(globalThis.alert.mock.calls).toEqual([
+                [
+                    'Iron Cow mode was left on: your original settings could not be read, so they could not be put ' +
+                        'back. Nothing was changed. Reload the page and try again.',
+                ],
+            ]);
+            expect(globalThis.confirm).not.toHaveBeenCalled();
+
+            mocks.unreadable.clear();
+            chip().click();
+            await settle();
+            expect(mocks.settingsMap.ironCow_enabled.isTrue).toBe(false);
+            for (const id of LOCKED_IDS) expect(mocks.settingsMap[id].isTrue, id).toBe(true);
+        });
+
+        test('a damaged copy offers to leave without it: declined stays on, accepted goes off', async () => {
+            mocks.damagedRecords = [{ store: 'settings', key: KEY }];
+            globalThis.confirm = vi.fn(() => false);
+            await onWithUnreadableSnapshot();
+            expect(globalThis.confirm.mock.calls[0][0]).toContain('damaged');
+            expectMode(true);
+
+            globalThis.confirm = vi.fn(() => true);
+            chip().click();
+            await settle();
+            expectMode(false);
+            expect(globalThis.alert).not.toHaveBeenCalled();
+        });
+
+        test('turning on over a damaged older copy is refused, naming the damage', async () => {
+            drawPanel();
+            mocks.unreadable.add(KEY);
+            mocks.damagedRecords = [{ store: 'settings', key: KEY }];
+            chip().click();
+            await settle();
+            expect(mocks.settingsMap.ironCow_enabled.isTrue).toBe(false);
+            expect(mocks.store.has(KEY)).toBe(false);
+            expect(globalThis.alert.mock.calls[0][0]).toContain('Diagnostics');
+        });
+
+        test.each([[false], ['throw']])('a failed save (%s) does not turn the mode on, and says so', async (write) => {
+            drawPanel();
+            const before = LOCKED_IDS.map((id) => mocks.settingsMap[id].isTrue);
+            mocks.snapshotWrite = write;
+            chip().click();
+            await settle();
+            expect(mocks.settingsMap.ironCow_enabled.isTrue).toBe(false);
+            expect(chip().getAttribute('aria-pressed')).toBe('false');
+            expect(LOCKED_IDS.map((id) => mocks.settingsMap[id].isTrue)).toEqual(before);
+            expect(globalThis.alert.mock.calls[0][0]).toContain('was not turned on');
+        });
     });
 });
 

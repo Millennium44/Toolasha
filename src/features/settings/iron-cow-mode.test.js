@@ -9,7 +9,7 @@
  * left behind and the arriving character's deleted.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const world = vi.hoisted(() => ({
     characterId: 'char1',
@@ -38,6 +38,7 @@ vi.mock('../../core/storage.js', () => ({
             if (world.switchOnRead) world.characterId = 'char2';
             return { found, value: found ? world.store.get(k) : null };
         }),
+        damagedRecords: () => world.damaged || [],
         parseJSON: (raw, key, fallback = null) => (raw == null ? fallback : raw),
         getJSON: vi.fn(async (key, store = 'settings', fallback = null) => {
             const k = `${store}::${key}`;
@@ -52,6 +53,7 @@ vi.mock('../../core/storage.js', () => ({
             if (world.writeFails) return false;
             world.store.set(`${store}::${key}`, value);
             if (world.switchOnWrite) world.characterId = 'char2';
+            world.onWrite?.();
             return true;
         }),
         // A clear is a stored null (sync carries whole keys); reads see it as absent
@@ -85,8 +87,11 @@ vi.mock('../../core/config.js', () => ({
             actionPanel_showCraftToggle: { type: 'checkbox', isTrue: false },
             actionPanel_showSellTaxToggle: { type: 'checkbox', isTrue: true },
         },
-        getSetting: () => true,
-        setSetting: (id, value) => world.restored.push([id, value]),
+        getSetting: () => world.enabled !== false,
+        setSetting: (id, value) => {
+            if (id === 'ironCow_enabled') world.enabled = value;
+            else world.restored.push([id, value]);
+        },
         setSettingValue: (id, value) => world.restored.push([id, value]),
     },
 }));
@@ -99,9 +104,12 @@ describe('iron cow mode — the snapshot key survives a mid-teardown character s
         world.store = new Map();
         world.deleted = [];
         world.restored = [];
+        world.switchOnRead = false;
+        world.enabled = true;
     });
 
-    test('disable() deletes the snapshot it read, not the arriving character’s', async () => {
+    test('disable() leaves both characters alone when one arrives while the snapshot is read', async () => {
+        world.switchOnRead = true;
         world.store.set('settings::toolasha_ironCowSnapshot_char1', {
             invWorth: { type: 'checkbox', value: true },
         });
@@ -111,13 +119,131 @@ describe('iron cow mode — the snapshot key survives a mid-teardown character s
 
         await ironCowMode.disable();
 
-        // The snapshot that was consumed is the one that is removed
+        // The settings in hand are the arriving character's: the departing one's are not put onto them
+        expect(world.restored).toEqual([]);
+        expect(world.enabled).toBe(true);
+        expect(world.deleted).toEqual([]);
+        expect(world.store.get('settings::toolasha_ironCowSnapshot_char1')).toEqual({
+            invWorth: { type: 'checkbox', value: true },
+        });
+    });
+
+    test('disable() clears the snapshot it restored from to null, so a pull cannot bring it back', async () => {
+        world.store.set('settings::toolasha_ironCowSnapshot_char1', { invWorth: { type: 'checkbox', value: true } });
+
+        expect(await ironCowMode.disable()).toBe(true);
+
         expect(world.restored).toEqual([['invWorth', true]]);
-        expect(world.deleted).toEqual(['toolasha_ironCowSnapshot_char1']);
-        // Cleared to null rather than deleted, so a pull of the gist's copy cannot bring it back
+        expect(world.enabled).toBe(false);
         expect(world.store.get('settings::toolasha_ironCowSnapshot_char1')).toBeNull();
-        // ...and the character who just arrived still has theirs
-        expect(world.store.has('settings::toolasha_ironCowSnapshot_char2')).toBe(true);
+    });
+});
+
+describe('iron cow mode never loses the original settings to a failed read or save', () => {
+    const KEY = 'settings::toolasha_ironCowSnapshot_char1';
+    const originals = { invWorth: { type: 'checkbox', value: true } };
+
+    beforeEach(() => {
+        Object.assign(world, {
+            characterId: 'char1',
+            store: new Map(),
+            deleted: [],
+            restored: [],
+            switchOnRead: false,
+            switchOnWrite: false,
+            readFails: false,
+            writeFails: false,
+            damaged: null,
+            onWrite: null,
+            enabled: true,
+        });
+    });
+    afterEach(() => {
+        Object.assign(world, {
+            readFails: false,
+            writeFails: false,
+            switchOnWrite: false,
+            damaged: null,
+            onWrite: null,
+        });
+    });
+
+    test('a snapshot that could not be read leaves the mode on and everything as it was', async () => {
+        world.store.set(KEY, originals);
+        world.readFails = true;
+
+        expect(await ironCowMode.disable()).toBe(false);
+
+        expect(world.enabled).toBe(true);
+        expect(world.restored).toEqual([]);
+        expect(world.store.get(KEY)).toEqual(originals);
+    });
+
+    test('a snapshot that is genuinely absent still turns the mode off', async () => {
+        expect(await ironCowMode.disable()).toBe(true);
+        expect(world.enabled).toBe(false);
+    });
+
+    test('turning on forces nothing when the snapshot could not be saved', async () => {
+        world.enabled = false;
+        world.writeFails = true;
+
+        expect(await ironCowMode.enable()).toBe(false);
+
+        expect(world.enabled).toBe(false);
+        expect(world.restored).toEqual([]);
+    });
+
+    test('turning on never writes over a snapshot that could not be read', async () => {
+        world.enabled = false;
+        world.store.set(KEY, originals);
+        world.readFails = true;
+
+        expect(await ironCowMode.enable()).toBe(false);
+
+        expect(world.store.get(KEY)).toEqual(originals);
+        expect(world.restored).toEqual([]);
+        expect(world.enabled).toBe(false);
+    });
+
+    test('turning on changes nothing for a character who arrives while the snapshot is saved', async () => {
+        world.enabled = false;
+        world.switchOnWrite = true;
+
+        expect(await ironCowMode.enable()).toBeNull();
+
+        expect(world.enabled).toBe(false);
+        expect(world.restored).toEqual([]);
+    });
+
+    test('a setting changed while the snapshot is being saved is in the snapshot', async () => {
+        const { default: config } = await import('../../core/config.js');
+        world.enabled = false;
+        let edited = false;
+        world.onWrite = () => {
+            if (edited) return;
+            edited = true;
+            config.settingsMap.market_itemHop.isTrue = true;
+        };
+        try {
+            expect(await ironCowMode.enable()).toBe(true);
+            expect(world.store.get(KEY).market_itemHop.value).toBe(true);
+        } finally {
+            config.settingsMap.market_itemHop.isTrue = false;
+        }
+    });
+
+    test('only a snapshot known to be damaged can be left behind, and it is kept', async () => {
+        world.store.set(KEY, originals);
+        world.damaged = [{ store: 'settings', key: 'toolasha_ironCowSnapshot_char2' }];
+        expect(ironCowMode.disableWithoutRestoring()).toBe(false);
+        expect(world.enabled).toBe(true);
+
+        world.damaged = [{ store: 'settings', key: 'toolasha_ironCowSnapshot_char1' }];
+        expect(ironCowMode.disableWithoutRestoring()).toBe(true);
+        expect(world.enabled).toBe(false);
+        expect(world.restored).toEqual([]);
+        expect(world.store.get(KEY)).toEqual(originals);
     });
 });
 
@@ -131,6 +257,8 @@ describe('iron cow mode turns the merged market dropdowns off, not to their defa
         world.store = new Map();
         world.deleted = [];
         world.restored = [];
+        world.switchOnRead = false;
+        world.enabled = true;
     });
 
     test('the listing-age and value-badge rows are forced to their off value', async () => {
@@ -168,6 +296,8 @@ describe('iron cow mode leaves the date and time display formats alone', () => {
         world.store = new Map();
         world.deleted = [];
         world.restored = [];
+        world.switchOnRead = false;
+        world.enabled = true;
     });
 
     test('neither format setting is managed by the mode', () => {
@@ -200,6 +330,8 @@ describe('iron cow mode hides the self-use alchemy tooltip lines', () => {
         world.store = new Map();
         world.deleted = [];
         world.restored = [];
+        world.switchOnRead = false;
+        world.enabled = true;
     });
 
     test('the setting is managed alongside the multi-action profit line', () => {
@@ -249,6 +381,7 @@ describe('iron cow mode already on when a setting joins its list', () => {
         world.store = new Map();
         world.deleted = [];
         world.restored = [];
+        world.enabled = true;
         world.switchOnRead = false;
         world.switchOnWrite = false;
         world.readFails = false;
@@ -333,6 +466,7 @@ describe('iron cow mode locks the marketplace-screen tools', () => {
         world.store = new Map();
         world.deleted = [];
         world.restored = [];
+        world.enabled = true;
         world.switchOnRead = false;
         world.switchOnWrite = false;
         world.readFails = false;
@@ -407,6 +541,7 @@ describe('iron cow mode locks the skill-page pricing buttons', () => {
         world.store = new Map();
         world.deleted = [];
         world.restored = [];
+        world.enabled = true;
         world.switchOnRead = false;
         world.switchOnWrite = false;
         world.readFails = false;
