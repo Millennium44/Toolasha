@@ -6,6 +6,7 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { afterPatchData, stampFor } from '../../__fixtures__/labyrinth-rules.js';
+import bleedCapture from '../../utils/__fixtures__/labyrinth-pyre-hunter-bleed.json';
 
 /** Backing store for the mocked config's settings */
 const settings = vi.hoisted(() => ({ map: new Map() }));
@@ -1210,5 +1211,25 @@ describe('a 0% result is cached only when its inputs were complete', () => {
         const result = await ctx.computeCombatClear('/monsters/imp', 200);
         expect(result.clearChance).toBe(0.5);
         expect(ctx.combatCache.size).toBe(1);
+    });
+});
+
+describe('the uptime harness over a real capture', () => {
+    test('a tick that names only the player keeps the counts the monster is measured by', async () => {
+        const self = {
+            ...simCacheMethods,
+            getSimHours: () => 1,
+            getSimStopRule: () => ({}),
+            labyrinthFullAbilities: () => true,
+        };
+        const { real, outgoing } = await self.uptimeHarness('/monsters/pyre_hunter', 255, bleedCapture.ticks, {
+            zone: { hrid: '/actions/combat/fly', tier: 0 },
+        });
+
+        const sum = (byAbility, field) => Object.values(byAbility).reduce((total, row) => total + row[field], 0);
+        // The capture's own counters, start to end of each of its five fights
+        expect(sum(real.byAbility, 'casts')).toBe(198);
+        expect(sum(real.byAbility, 'hits') + sum(real.byAbility, 'misses')).toBe(166);
+        expect(sum(outgoing.real.byAbility, 'hits') + sum(outgoing.real.byAbility, 'misses')).toBe(336);
     });
 });

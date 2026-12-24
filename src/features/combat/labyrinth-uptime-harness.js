@@ -199,6 +199,9 @@ function extractAttacks(ticks, opts) {
         parryBalance = 0;
     };
 
+    // Whether the last start message named one monster, as every labyrinth room does
+    let soloMonster = false;
+
     // The attempt being accumulated, and the ones already closed. The first
     // attempt is partial when ticks precede the first `new_battle` — a fight
     // already in progress when recording began.
@@ -400,6 +403,7 @@ function extractAttacks(ticks, opts) {
             // becoming an unmeasured baseline (which cost the opening hit).
             openAttempt(true, at);
             resetBaselines();
+            soloMonster = Object.keys(tick?.payload?.monsters || {}).length === 1;
             const startMonster = unitAt(tick?.payload?.monsters, mi);
             const startPlayer = unitAt(tick?.payload?.players, pi);
             const startAttacker = playerAttacks ? startPlayer : startMonster;
@@ -435,12 +439,14 @@ function extractAttacks(ticks, opts) {
 
         const monster = tick?.payload?.mMap?.[mi];
         const player = tick?.payload?.pMap?.[pi];
-        if (!monster) {
-            // Monster gone between fights, or a brief render gap — whichever
-            // role it plays here: the health readings around it snap to
-            // stale/max values, so drop ALL running baselines — health included
-            // — and re-seed cleanly on the next spawn rather than reading a
-            // giant drop off a corrupted baseline.
+        // A tick names only the units that changed (`mMap: {}` while the player
+        // alone acted), so a missing monster is unchanged and keeps every
+        // baseline. It is gone once it has died, or in an old capture with no
+        // start messages to say where the next fight begins: there the readings
+        // around it are stale, so re-seed cleanly on the next spawn. A wave of
+        // several is re-seeded too: the player's splats on such a tick belong to
+        // the other monsters.
+        if (!monster && (!soloMonster || current?.lastMHP === 0)) {
             resetBaselines();
             continue;
         }
@@ -458,7 +464,7 @@ function extractAttacks(ticks, opts) {
         const dhp = defender && Number.isFinite(Number(defender.cHP)) ? Number(defender.cHP) : null;
         const ddmg = defender && Number.isFinite(Number(defender.dmgCounter)) ? Number(defender.dmgCounter) : null;
         if (player && Number.isFinite(Number(player.cHP))) current.lastPHP = Number(player.cHP);
-        if (Number.isFinite(Number(monster.cHP))) current.lastMHP = Number(monster.cHP);
+        if (Number.isFinite(Number(monster?.cHP))) current.lastMHP = Number(monster.cHP);
 
         // Respawn with no start message — the counter of last resort for old
         // captures. New attempt; drop the baselines so the reset is not read as
@@ -503,11 +509,13 @@ function extractAttacks(ticks, opts) {
             // player's splats so a splat landing a tick after its swing cancels
             // out, and aged out so a stray swing is never credited later.
             if (playerAttacks) {
-                const monAtk = Number(monster.atkCounter);
+                const monAtk = Number(monster?.atkCounter);
                 const plDmg = player && Number.isFinite(Number(player.dmgCounter)) ? Number(player.dmgCounter) : NaN;
                 if (Number.isFinite(at) && at - parryBalanceAt > PARRY_WINDOW_MS) parryBalance = 0;
-                if (prevMonAtk !== undefined && Number.isFinite(monAtk) && prevPlayerDmg !== undefined) {
-                    let swings = Math.max(0, monAtk - prevMonAtk);
+                // A monster left out of the tick did not swing, but a splat of an earlier swing can still land
+                const monSeen = !monster || Number.isFinite(monAtk);
+                if (prevMonAtk !== undefined && monSeen && prevPlayerDmg !== undefined) {
+                    let swings = monster ? Math.max(0, monAtk - prevMonAtk) : 0;
                     if (swings > 0 && prevMonLabel && monsterNonDamaging.has(prevMonLabel)) swings -= 1;
                     const splats = Number.isFinite(plDmg) ? Math.max(0, plDmg - prevPlayerDmg) : 0;
                     parryBalance = Math.max(0, parryBalance + swings - splats);
@@ -518,8 +526,8 @@ function extractAttacks(ticks, opts) {
                 }
                 if (Number.isFinite(monAtk)) prevMonAtk = monAtk;
                 if (Number.isFinite(plDmg)) prevPlayerDmg = plDmg;
-                if (monster.abilityHrid) prevMonLabel = monster.abilityHrid;
-                else if (monster.isAutoAtk) prevMonLabel = 'autoAttack';
+                if (monster?.abilityHrid) prevMonLabel = monster.abilityHrid;
+                else if (monster?.isAutoAtk) prevMonLabel = 'autoAttack';
             }
             // The attacks that actually connected this tick, from the exact
             // counter. Each pays off the oldest pending swing. A resolution with
