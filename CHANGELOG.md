@@ -124,6 +124,10 @@ Transmuting catalysts could log a success as a failure when it gave back the cat
 
 Cooking and brewing costs in the best crafting plan now include Gourmet's free copies, so they no longer read about 12% too high and buying no longer wins by mistake. The amounts to buy and craft stay the full amounts, so an unlucky run never leaves you short.
 
+### Loadouts use the gear you still own
+
+A loadout set to your best gear kept counting the level it was saved with after you sold or used up that copy. The simulators, Labyrinth chances and tooltips now use the best copy you still have.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights
