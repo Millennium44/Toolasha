@@ -33,6 +33,11 @@ class CustomTabsFeature {
 
 const customTabsFeature = new CustomTabsFeature();
 
+/** @returns {CustomTabsUI|null} The panel, while the feature is running */
+export function customTabsPanel() {
+    return customTabsFeature.ui;
+}
+
 export default {
     name: 'Custom Inventory Tabs',
     initialize: () => customTabsFeature.initialize(),

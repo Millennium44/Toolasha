@@ -1039,6 +1039,19 @@ function foldOverBaseline(stored, held, baseline) {
  */
 const records = new Map();
 
+/** The configs `loadConfig` handed out of a store it could read */
+const readConfigs = new WeakSet();
+
+/**
+ * Whether a config `loadConfig` answered came from a readable store. An unreadable load answers the config in hand,
+ * or an empty one, which is not the player's arrangement.
+ * @param {Object|null} config - What `loadConfig` returned
+ * @returns {boolean}
+ */
+export function configWasRead(config) {
+    return Boolean(config) && readConfigs.has(config);
+}
+
 /**
  * @param {string} characterId
  * @returns {Object} The character's record
@@ -1171,6 +1184,7 @@ export async function loadConfig(characterId, { strict = false, over = null } = 
     const config = pruneTombstones(raw);
     config.tabs = normalizeTabs(config.tabs);
     record.set(config);
+    if (readable) readConfigs.add(config);
     return config;
 }
 

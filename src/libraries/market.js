@@ -104,6 +104,7 @@ import overbidPanel from '../features/market/overbid-panel.js';
 import transmuteDots from '../features/inventory/transmute-dots.js';
 import watchlist, { watchlistPanel, watchItem } from '../features/inventory/watchlist.js';
 import playerLists from '../features/inventory/player-lists.js';
+import inventoryTabs from '../features/inventory/custom-tabs/custom-tabs-page-api.js';
 import autoAllButton from '../features/inventory/auto-all-button.js';
 import scrollPlanner, { scrollPlannerInstance } from '../features/inventory/scroll-planner/scroll-planner.js';
 import inventoryCategoryTotals from '../features/inventory/inventory-category-totals.js';
@@ -212,6 +213,8 @@ toolashaRoot.Market = {
     isTargeted,
     // The same lists for another script on the page, by character id and with what was there before
     playerLists,
+    // The custom inventory tabs, likewise
+    inventoryTabs,
     autoAllButton,
     scrollPlanner,
     // The singleton behind the record above, for the action panel's scroll chips in the actions bundle

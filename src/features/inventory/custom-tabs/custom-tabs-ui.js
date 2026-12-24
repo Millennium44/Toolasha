@@ -39,6 +39,7 @@ import {
     loadConfig,
     saveConfig,
     pullWroteConfig,
+    configWasRead,
     adoptConfigBaseline,
     addTab,
     removeTab,
@@ -911,6 +912,10 @@ export default class CustomTabsUI {
         // is checked against this rather than against "whoever is current now" —
         // see `_isConfigForCurrentCharacter`.
         this._configCharId = null;
+        // Whether `_config` came out of a readable store, and how many sync pulls are still being taken in: an edit
+        // from another script on the page is refused without the first or during the second
+        this._configRead = false;
+        this._pullsPending = 0;
         // Bumped by every `_reloadForCurrentCharacter`; only the newest reload
         // is allowed to set `_configCharId`, and it always does
         this._reloadGeneration = 0;
@@ -999,6 +1004,7 @@ export default class CustomTabsUI {
         // registrations below run in sequence off it.
         if (!stillOurs(ticket)) return;
         adoptConfigBaseline(charId, this._config);
+        this._configRead = configWasRead(this._config);
         this._configCharId = charId;
         this._storedNativeTabPending = true;
         this._unlistenPulls = onSyncPullApplied((written) => this._adoptPulledConfig(written));
@@ -1208,6 +1214,7 @@ export default class CustomTabsUI {
         this._editorTabId = null;
         this._isActive = false;
         this._configCharId = null;
+        this._configRead = false;
     }
 
     /**
@@ -1237,6 +1244,20 @@ export default class CustomTabsUI {
     async _adoptPulledConfig(written) {
         const charId = this._configCharId;
         if (!charId || !this._isConfigForCurrentCharacter() || !pullWroteConfig(charId, written)) return;
+        this._pullsPending++;
+        try {
+            await this._takeInPull(charId);
+        } finally {
+            this._pullsPending--;
+        }
+    }
+
+    /**
+     * The read and the adoption `_adoptPulledConfig` counts as pending.
+     * @param {string} charId - Whose config the pull wrote
+     * @returns {Promise<void>}
+     */
+    async _takeInPull(charId) {
         const generation = this._reloadGeneration;
         let loaded = null;
         for (let attempt = 0; attempt < PULL_READ_ATTEMPTS && !loaded; attempt++) {
@@ -1250,9 +1271,11 @@ export default class CustomTabsUI {
         }
         if (!loaded) {
             console.error('[CustomTabs] Gave up reading the pulled tabs; the tabs in hand stay until a reload');
+            this._configRead = false;
             return;
         }
         if (generation !== this._reloadGeneration || this._configCharId !== charId) return;
+        this._configRead = true;
         if (JSON.stringify(loaded) === JSON.stringify(this._config)) {
             adoptConfigBaseline(charId, loaded);
             return;
@@ -1267,6 +1290,47 @@ export default class CustomTabsUI {
         }
         this._removeInjectedEls();
         await this._applyLayout();
+    }
+
+    /**
+     * The layout in hand, for another script on the page.
+     * @param {string} characterId - Whose layout is expected
+     * @returns {{config: Object}|{why: string}} The held config itself (not a copy), or why it cannot be used
+     */
+    layoutFor(characterId) {
+        if (!this._config || this._configCharId !== characterId || !this._isConfigForCurrentCharacter()) {
+            return { why: 'not loaded' };
+        }
+        if (!this._configRead) return { why: 'the saved tabs could not be read' };
+        return { config: this._config };
+    }
+
+    /**
+     * Why the layout cannot be edited from outside the panel right now.
+     * @returns {string|null}
+     */
+    outsideEditRefusal() {
+        if (this._pullsPending > 0) return 'a sync is being taken in';
+        // The editor holds what the player is typing; `_editorTabId` stays set after it closes, so ask the page
+        if (document.querySelector('.toolasha-ct-modal-overlay')) return 'a tab editor is open';
+        if (this._dragInProgress || this._tileDragData) return 'the player is dragging';
+        return null;
+    }
+
+    /**
+     * Take in a layout edited outside the panel: held, drawn and saved as the player's own edits are.
+     * @param {Object} next - The edited copy of the held config
+     * @returns {Promise<boolean|undefined>} The save
+     */
+    commitOutsideEdit(next) {
+        this._config = next;
+        this._boundBaseHrids = null;
+        const saved = this._save();
+        if (this._isActive) {
+            this._removeInjectedEls();
+            this._applyLayout();
+        }
+        return saved;
     }
 
     /** Redraw a pulled config that arrived mid-drag, now the drag has ended. */
@@ -1343,6 +1407,7 @@ export default class CustomTabsUI {
 
         this._config = loaded;
         adoptConfigBaseline(charId, loaded);
+        this._configRead = configWasRead(loaded);
         this._configCharId = charId;
         // `_boundBaseHrids` is derived from `_config`'s loadoutBindings and is
         // rebuilt only when it is null, so a config swap has to drop it. Left
