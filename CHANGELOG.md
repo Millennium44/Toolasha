@@ -68,6 +68,14 @@ When the browser froze during a fight, the damage dealt meanwhile was counted bu
 
 On the best valuation, enhancement and net worth costs now update when you level Alchemy instead of keeping the old figure. The consumables buy advice also says "1 hour" instead of "1 hours".
 
+### All Zones says when a zone failed to simulate
+
+- All Zones and Seek used to say "complete" when a zone's simulation failed or stalled, and quietly left it out. The status line now counts the ones that are missing.
+- The trial Stats window's totals keep members who have since left the guild, so everyone's share is right.
+- The trial tier range no longer says the rate has been falling when it never did.
+- A profile's weapon is recognized for the Regal Sword, Taurus Slasher and Soul Hunter Crossbow, so its class tag is right.
+- A recording target you type is no longer replaced by the saved one.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights
