@@ -347,12 +347,16 @@ check_ci() { # <pr>
 }
 
 # --- c. Codex review --------------------------------------------------------------------------------
-# Prints "<reviewed sha> clean|findings|unknown" from Codex's latest summary comment; fails if there is none.
+# Prints "<reviewed sha> clean|findings|unknown" from Codex's latest summary comment. Exits 3 if there is none, 1 if
+# the comments could not be read.
 # clean: a finished review with no unresolved findings. findings: a finished review that found something.
 # unknown: anything else (still running, a missing or null flag), which the check refuses.
 codex_review_state() { # <pr>
-    gh api "repos/$REPO/issues/$1/comments" --paginate \
-        --jq '.[] | select(.user.login|test("^chatgpt-codex-connector")) | .body' |
+    local bodies
+    # Read first: in a pipe a failed lookup looked like a PR with no summary
+    bodies="$(gh api "repos/$REPO/issues/$1/comments" --paginate \
+        --jq '.[] | select(.user.login|test("^chatgpt-codex-connector")) | .body')" || return 1
+    printf '%s\n' "$bodies" |
         node -e '
 const body = require("fs").readFileSync(0, "utf8");
 const found = [...body.matchAll(/codex-review-state:v1\s*(\{[^\n]*\})/g)];
@@ -364,6 +368,14 @@ const done = r.status === "completed";
 const verdict = done && r.has_unresolved_findings === false ? "clean" : done && r.has_unresolved_findings === true ? "findings" : "unknown";
 console.log(r.commit_sha + " " + verdict);
 '
+}
+
+# Prints how many comments on the PR ask Codex for a review.
+codex_requests() { # <pr>
+    local bodies
+    bodies="$(gh api "repos/$REPO/issues/$1/comments" --paginate \
+        --jq '.[] | select(.user.login|test("^chatgpt-codex-connector")|not) | .body | gsub("[\r\n]+"; " ")')" || return 1
+    printf '%s\n' "$bodies" | grep -ciE '^[[:space:]]*@codex review' || true
 }
 
 # Prints "<unresolved> <total> <resolved Codex threads opened on <sha>>" for the PR's review threads.
@@ -431,7 +443,7 @@ report_player_reach() { # <pr>
 }
 
 check_codex() { # <pr>
-    local n="$1" line sha flag threads total own counts head="${HEAD_SHA[$n]}"
+    local n="$1" line sha flag threads total own counts asked head="${HEAD_SHA[$n]}"
     if [ -n "${REVIEWED_BY_HAND[$n]:-}" ]; then
         threads="$(unresolved_threads "$n")"
         [ "$threads" = "0" ] || die "PR #$n: $threads unresolved review thread(s)"
@@ -445,7 +457,17 @@ check_codex() { # <pr>
         gh pr view "$n" --json body --jq '.body' | dependabot_bumped_packages | report_player_reach "$n"
         return
     fi
-    line="$(codex_review_state "$n")" || die "PR #$n: no Codex review summary (codex-review-state:v1) found"
+    # Codex reviews only when asked (maintainer, 2026-12-24): a PR it never looked at, and that nobody asked it to,
+    # needs no review from it. Only "no summary" (3) counts as never looked at; a failed lookup does not.
+    line="$(codex_review_state "$n")" || {
+        [ "$?" -eq 3 ] || die "PR #$n: could not read its Codex review state"
+        asked="$(codex_requests "$n")" || die "PR #$n: could not read its comments"
+        [ "$asked" = "0" ] || die "PR #$n: a Codex review was asked for and has not arrived"
+        threads="$(unresolved_threads "$n")"
+        [ "$threads" = "0" ] || die "PR #$n: $threads unresolved review thread(s)"
+        echo "PR #$n: no Codex review was asked for; no unresolved threads"
+        return
+    }
     sha="${line%% *}"
     flag="${line##* }"
     counts="$(thread_counts "$n" "$sha")"
