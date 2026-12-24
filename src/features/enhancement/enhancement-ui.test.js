@@ -359,6 +359,8 @@ describe('header buttons under a finger', () => {
         const buttons = [...panel.querySelectorAll('#enhancementPanelHeader button')];
         expect(buttons).toHaveLength(7);
         expect(buttons.filter((b) => b.style.minHeight !== '28px')).toEqual([]);
+        // Narrower padding, so the title is not clipped at phone width
+        expect(panel.querySelector('#enhancementPanelHeader').style.padding).toBe('10px 8px');
         vi.unstubAllGlobals();
     });
 });
