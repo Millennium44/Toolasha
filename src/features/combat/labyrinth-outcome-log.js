@@ -1465,7 +1465,11 @@ export function accuracyReport(
     } else if (leftOut?.text) {
         out.push(`Current game rules only: ${leftOut.text}`);
     }
-    out.push(`${summary.attempts ?? 0} fights over ${summary.buckets ?? 0} room/level buckets`);
+    const fights = summary.attempts ?? 0;
+    const buckets = summary.buckets ?? 0;
+    out.push(
+        `${fights} ${fights === 1 ? 'fight' : 'fights'} over ${buckets} room/level ${buckets === 1 ? 'bucket' : 'buckets'}`
+    );
     // The headline is the current-model cohort, judged at the prediction in
     // effect when each fight was folded; older fights are counted, not pooled
     const cohort = summary.cohort;

@@ -878,6 +878,11 @@ describe('accuracyReport', () => {
         expect(empty).not.toContain('PER-ACTION RATES');
     });
 
+    test('one fight over one room reads in the singular', () => {
+        const one = accuracyReport({ summary: { attempts: 1, buckets: 1 } });
+        expect(one).toContain('1 fight over 1 room/level bucket\n');
+    });
+
     test('carries the unrounded probabilities beside the rounded ones', () => {
         // 0.62 renders as "62.0%" in the pct columns; the raw columns keep the
         // figure the arithmetic actually used

@@ -4019,8 +4019,8 @@ class LabyrinthRoomLogs {
         const head = document.createElement('div');
         head.style.cssText = 'font-weight:700; color:#9ec4ff;';
         head.textContent =
-            `${snapshot.earlier ? 'Older fights: ' : ''}${summary.attempts} fights over ` +
-            `${summary.buckets} monster/level rooms`;
+            `${snapshot.earlier ? 'Older fights: ' : ''}${summary.attempts} ${summary.attempts === 1 ? 'fight' : 'fights'} ` +
+            `over ${summary.buckets} monster/level ${summary.buckets === 1 ? 'room' : 'rooms'}`;
         card.appendChild(head);
         if (snapshot.earlier) {
             const old = document.createElement('div');

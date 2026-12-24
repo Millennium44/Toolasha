@@ -839,7 +839,8 @@ export const outcomeMethods = {
         const pct = (v, places = 1) => (Number.isFinite(v) ? `${(v * 100).toFixed(places)}%` : '');
 
         console.log(
-            `[Toolasha] ${summary.attempts} labyrinth fights across ${summary.buckets} monster/level buckets.` +
+            `[Toolasha] ${summary.attempts} labyrinth ${summary.attempts === 1 ? 'fight' : 'fights'} across ` +
+                `${summary.buckets} monster/level ${summary.buckets === 1 ? 'bucket' : 'buckets'}.` +
                 (summary.expected === null
                     ? ''
                     : ` Over the ${summary.judged} of them the sim had a rate for, it predicted ` +

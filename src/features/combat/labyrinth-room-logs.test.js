@@ -2146,3 +2146,10 @@ test('a room one device stamped with its rules and another did not is one room a
         expect(merged.sessions).toHaveLength(1);
     }
 });
+
+describe('the accuracy card heading', () => {
+    test('one fight over one room reads in the singular', () => {
+        const card = labyrinthRoomLogs.renderAccuracySummary({ attempts: 1, buckets: 1 });
+        expect(card.firstChild.textContent).toBe('1 fight over 1 monster/level room');
+    });
+});
