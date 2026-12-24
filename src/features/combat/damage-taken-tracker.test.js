@@ -396,3 +396,22 @@ describe('name recovery after a reload', () => {
         reads.mockRestore();
     });
 });
+
+describe('a battle whose new_battle never arrived', () => {
+    test('is named from the panel, not after the last fight’s monsters', () => {
+        listeners.new_battle({
+            players: { 0: { name: 'You', currentHitpoints: 500 } },
+            monsters: { 0: { name: 'Eye', currentHitpoints: 2000 } },
+        });
+        tick({ 0: { hp: 500, dmg: 0 } }, { 0: { hp: 2000 } }, 1);
+
+        drawPanel([{ name: 'Veyes', hp: 2395, max: 2395 }]);
+        tick({ 0: { hp: 500, dmg: 0 } }, { 0: { hp: 2395 } }, 2);
+        tick({ 0: { hp: 420, dmg: 1 } }, { 0: { hp: 2395 } }, 2);
+
+        const run = tracker.takenBreakdown();
+        expect(run.enemies.map((enemy) => enemy.name)).toEqual(['Veyes']);
+        // Its damage is not filed under the last wave either
+        expect(run.waves.map((wave) => wave.damage ?? 0)).toEqual(run.waves.map(() => 0));
+    });
+});

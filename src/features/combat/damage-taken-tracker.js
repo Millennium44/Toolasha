@@ -544,14 +544,23 @@ export default {
                     // exactly this battle — wiping the seed here would put the
                     // first hit right back to being lost. A battle nothing
                     // announced (a reload mid-run) has no seed to protect.
-                    if (!battleSeeded) state = newTakenState();
-                    battleSeeded = false;
+                    if (!battleSeeded) {
+                        state = newTakenState();
+                        // Nor its names or its wave: a reconnect can skip `new_battle`, and the slots
+                        // would keep the last fight's monsters, which recovery never renames
+                        announced = false;
+                        monsters = {};
+                        currentWave = null;
+                    }
                     // A reload mid-fight never saw this battle's `new_battle`,
                     // so this is the only boundary that clears the per-fight
                     // fold for it. After a normal battle start it clears a map
                     // that is already empty, which is harmless.
                     battleTaken = { enemies: {}, seconds: 0 };
                 }
+                // The seed is for the first tick after it, whether or not the id moved (every labyrinth room
+                // is battle 1); left standing it would spare the next unannounced battle the clearing
+                battleSeeded = false;
 
                 // A page reloaded mid-fight never saw this battle's `new_battle`,
                 // so nothing here knows what it is fighting and the whole rest of
