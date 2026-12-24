@@ -14,232 +14,43 @@ Tick "Show a Bulk sell button" in a tab's editor and its header gets a button th
 
 With "Show Uncollected Items" on, opening Collections could save every count as 0. The badges now use the exact counts the game sends, so opening Collections once puts them right.
 
-### Very large enhancing costs no longer freeze the page
+### Ready for the live patch
 
-The enhancing tooltip and the New Buy Listing form could lock the page for good when an item's expected enhancing cost was enormous, such as high-level gear at a low Enhancing level. They now stop searching and show the estimate.
+- The Combat Sim runs again if you had test-server rules on. That setting made Simulate, All Zones and Upgrade refuse to run; live has those rules now.
+- Talisman settings and advisors are always there, and the download is about 375 KB smaller.
+- Gathering profit, the loot log and the tea optimizer count odd-numbered drops as processed too, and a simulated Scroll of Processing gives 16%.
+- The Constellation Temple joins the dungeon badges on combat tasks, off until you pick it.
+
+### Fewer freezes and stutters
+
+- The enhancing tooltip and New Buy Listing form no longer lock the page when an item's expected enhancing cost is enormous.
+- Custom inventory tabs only update their numbers when item counts change, without laying everything out again.
+- Sim Accuracy no longer re-reads a whole recording after every fight.
+
+### Phone screens tidied up
+
+- Compact queue rows stay on two lines, long names shorten with "…", and the delete button is easier to hit.
+- Alchemy History, the Combat Sim and its pickers, the Goal Planner and the Dungeon Tracker fit the screen and keep their close buttons.
+- Close, minimize and drag buttons on Toollennium's panels are big enough for a finger.
+- Nudging an overlay tile's resize handle on a narrow screen no longer shrinks the wider size you saved.
 
 ### Orange and teal dots show together
 
 An inventory item worth more both crafted and through alchemy now gets both dots, the better-paying one on top. Hovering either still lists both.
 
-### Phone screens tidied up
-
-- Compact queue rows stay on two lines, long names shorten with "…", and the delete button is easier to hit.
-- Alchemy History, the Combat Sim results, the Goal Planner and the Dungeon Tracker fit the screen and keep their close buttons.
-- Close, minimize and drag buttons on Toollennium's panels are big enough for a finger.
-- Nudging an overlay tile's resize handle on a narrow screen no longer shrinks the wider size you saved.
-- The Combat Sim's trigger editor and item pickers fit a phone screen.
-
 ### Enhancement Tracker has a close button
 
 An × in its header hides it, and the "∑ Tracker" button on the Enhancing page brings it back.
 
-### Buff board names the right drink
-
-- Super and Ultra drinks no longer show under the basic drink's name.
-- In a fight, Stamina, Intelligence and Critical Coffee are listed.
-- Dragon Scale Coffee reads +400 instead of +40,000%.
-
-### Net worth changes explain excluded items
-
-An item you exclude from net worth now reads as excluded, not "Gone: held before, none now".
-
-### Enrage countdown follows the server's clock
-
-The countdown on a monster's portrait was wrong if your device's clock was off by more than a minute.
-
-### Zone buttons work in every game language
-
-With the game in another language, buttons that open a combat zone did nothing for zones with a single monster, or while you were already fighting.
-
-### Lighter Sim Accuracy and steadier DPS
-
-- Sim Accuracy no longer re-reads the whole recording after every fight, a small stutter on long recordings.
-- The party's DPS waits for the first five seconds like each player's does, instead of flashing a wild number.
-- The Combat Sim's "Last" line no longer shows an older single fight's figures over an All Zones table.
-- Resizing the fight with Transform no longer hides both sides when they are stacked. An enlarged fight in a forced layout scrolls instead of covering your food and abilities.
-
-### Labyrinth plans skip beacons that show nothing new
-
-With a set number of beacons, the plan could include one whose rooms the others already reveal. It now leaves that beacon out, so the plan may use fewer than you set.
-
-### Safer reports and clearer health checks
-
-- Copied diagnostics and health reports leave out tokens, link logins, character IDs and other players' profiles.
-- "Run checks" no longer says all clear while a feature has failed, and the health panel no longer says healthy when storage is full.
-- Task reward rates recover if your task history could not be read at first.
-
 ### Purdora's Boxes and seals valued at what they convert into
 
-- Purdora's Boxes count labyrinth tokens, seal scrolls, skilling capes and Explorer's Compass at what they sell or decompose for.
-- A seal you hold is worth the tokens it decomposes into, not the 30 tokens it costs to buy.
-- Tokens and seals still need "Include labyrinth tokens" on. The change is marked on your net worth chart and left out of growth.
-- Net worth readings wait for chest prices to load, so a login no longer records chests as worth nothing.
-
-### DPS stays right after the page freezes
-
-When the browser froze during a fight, the damage dealt meanwhile was counted but most of the time was not, so DPS and damage taken per second read too high for the rest of the session. The missed time is now counted too.
-
-### Iron Cow costs follow Alchemy levels
-
-On the best valuation, enhancement and net worth costs now update when you level Alchemy instead of keeping the old figure. The consumables buy advice also says "1 hour" instead of "1 hours".
-
-### All Zones says when a zone failed to simulate
-
-- All Zones and Seek used to say "complete" when a zone's simulation failed or stalled, and quietly left it out. The status line now counts the ones that are missing.
-- The trial Stats window's totals keep members who have since left the guild, so everyone's share is right.
-- The trial tier range no longer says the rate has been falling when it never did.
-- A profile's weapon is recognized for the Regal Sword, Taurus Slasher and Soul Hunter Crossbow, so its class tag is right.
-- A recording target you type is no longer replaced by the saved one.
-
-### Shop links, wave gaps and party builds
-
-- "View Guild Shop" opens the Shop tab for officers and during a guild trial, instead of Buildings or In Progress.
-- Wave Gap no longer counts a connection delay as respawn time.
-- Party Finder says when a member is simulated with no gear because their profile shows none.
-- The notice about an upcoming reload reads as a proper sentence.
-- Teammate and saved build edits made on a device with a slow clock are no longer undone by the next sync.
-- The Iron Bell Farming plan counts a Philosopher's necklace, ring or earrings as the gathering piece they are made from.
-
-### Combat figures leave a browser freeze out
-
-- Sim Accuracy's margin, the boss countdown and the DPS panel's Rotation tab (uptime, mana per minute, starved share) no longer jump after the tab was frozen.
-- Solo dungeon calibration charges keys on the recorded run too, not only on the forecast.
-
-### Build score counts pouches, belts and more charms
-
-- Pouches, belts, and Stamina and Intelligence charms were left out of the build score, so scores with them go up.
-- Gear a player hides reads "hidden" instead of 0.0.
-
-### Smaller fixes for skills, books and plans
-
-- XP per hour works when your device's clock is wrong, and the ability book rate no longer counts the time before your first gain.
-- The crafting plan's gold per hour box keeps what you are typing.
-- Transmuting for books shows the time and gold for the whole order.
-- House costs, ability links and timing, and the dictionary's View Action button work in every game language.
-- The sidebar combat level hover updates when you gain a whole level, and a shrine message during startup no longer clears your saved shrine building levels.
-- A failed read no longer mixes up a day's saved gains.
-
-### Better wave countdown and fill times
-
-- "Wave ~" counts the damage already spent on dead monsters, so it no longer reads far too long late in a wave.
-- Time-to-fill no longer compares your listing with itself.
-- The reroll spend badge includes finished tasks you have not claimed yet.
-
-### A steadier clear chance during Labyrinth fights
-
-- The live chance starts from the room's simulated chance and leans on the fight more as it goes on, so it no longer jumps to 0% or 100% early.
-- After a page reload mid-fight it keeps the real time left instead of starting a new two minutes.
-- Monster Stat Check's uptime harness counts every swing of a one-monster fight. It used to miss about one in six.
+- Purdora's Boxes count labyrinth tokens, seal scrolls, skilling capes and Explorer's Compass at what they sell or decompose for, and a seal you hold is worth the tokens it decomposes into. Tokens and seals still need "Include labyrinth tokens" on.
+- Net worth waits for chest prices, so a login no longer records chests as worth nothing. Key pricing changes apply right away.
+- An item you exclude reads as excluded, not "Gone".
 
 ### Alchemy History counts every catalyst transmute
 
 Transmuting catalysts could log a success as a failure when it gave back the catalyst in your slot, or when the same catalyst was both input and slotted. New sessions count these; older ones keep their figures. Hovering Net now says tea costs are left out.
-
-### Key pricing updates everything that uses it
-
-- Changing how dungeon keys are priced now updates net worth and chest values right away.
-- Reloading mid-fight in another game language no longer lists the same monster twice in the damage panel.
-
-### Best crafting plan counts Gourmet Tea
-
-Cooking and brewing costs in the best crafting plan now include Gourmet's free copies, so they no longer read about 12% too high and buying no longer wins by mistake. The amounts to buy and craft stay the full amounts, so an unlucky run never leaves you short.
-
-### Loadouts use the gear you still own
-
-A loadout set to your best gear kept counting the level it was saved with after you sold or used up that copy. The simulators, Labyrinth chances and tooltips now use the best copy you still have.
-
-### Combat Sim runs again if you had test-server rules on
-
-The live patch brought those rules to live, so the leftover setting made Simulate, All Zones and Upgrade refuse to run. It is now hidden and ignored on live.
-
-### Processing matches the live patch
-
-Gathering profit, the loot log and the tea optimizer now count odd-numbered drops as converting too, and a simulated Scroll of Processing gives 16% instead of 20%.
-
-### Constellation Temple badge on task cards
-
-The Temple joins the dungeon badges and filters on combat tasks. Like the others, it starts off until you pick it.
-
-### Lab replay check counts swings the same way on both sides
-
-Comparing your lab fights with the sim no longer counts Retaliation as extra swings, which made bulwark builds look far off when they matched.
-
-### Sim Accuracy ignores breaks in combat
-
-Stopping combat and coming back to the same zone while recording no longer counts the break as fight time, which made your real DPS and XP rates read low. Consumables vs sim now compares a run at the difficulty it was fought at, and leaves out older runs that never recorded one. The dungeon comparison table bills food and XP the same way.
-
-### Ability cast times count your coffee correctly
-
-Ability tooltips now include Attack Coffee's cast speed, and no longer count a combat coffee you have run out of.
-
-### Talisman features no longer wait for the patch
-
-Talisman settings, advisors and window values are always there now, and no longer stay off for the whole session when the game's talisman data loads late. The download is about 375 KB smaller without the old test-server combat data, since live has those rules now.
-
-### Labyrinth sim checks leave out fights from before a patch
-
-The replay check, reliability card, accuracy record, tile tooltip and rush-floor verdict now compare only fights fought under the current game rules, and say how many older ones were left out. Nothing is deleted: older fights stay in the pool, and the Accuracy tab can show them on their own.
-
-### Labyrinth fights after an accuracy Reset survive a sync
-
-Syncing with a device that still held the record from before a Reset could erase the labyrinth fights counted since. They are now kept.
-
-### Sim Accuracy no longer counts fights from before a game patch
-
-Recorded fights and past checks now note the game rules they were made under, and others are listed apart, not deleted. Recordings from before this update are not counted, so record again for a fresh reading. Another character's combat recording is no longer counted either.
-
-### DPS figures start clean and keep all the damage
-
-- The DPS tile starts over for a new run instead of blending it with the last one, and no rate shows in the first 5 seconds of a fight.
-- Damage in a fight you join partway shows under "Unknown enemy" instead of vanishing.
-- The low mana warning clears once its reading is old, and the trial stun countdown follows a second stun.
-
-### Profit and plans follow your prices more closely
-
-- The combat stats popup, Dungeon ROI and offline summary update when you change pricing.
-- No Best catalyst star is placed on an estimated price.
-- Crafting plan times with Invigoration count efficiency and Gourmet together.
-- An All Zones run with failed zones is marked partial wherever its results are used.
-
-### Trial scoreboard counts guildmates it cannot name
-
-Damage from trial members whose names have not arrived yet now shows as one "Unnamed" row instead of being left out, on screen and in what you copy. Saved results still leave it out. The trial input checklist asks for a member's loadout again once they change it.
-
-### Damage taken and DPS follow the right fight
-
-Damage taken no longer files a new fight under the last fight's monsters when the game skips the usual start message, and the DPS tile keeps the first room of a new labyrinth run. A monster dying just after a page reload is no longer counted under another monster's name.
-
-### Price panel pins survive a second tab
-
-A pin or price target saved in another tab is no longer dropped when this one saves, and a pin set just before closing the page is kept. A new target set with the upgrade advisor's Watch button notes when it is reached, also on an item whose earlier target had already fired.
-
-### Another script on the page can manage your lists
-
-It can add and remove Watchlist items and price targets, and set Equipment Watch routes. Open panels update at once, and nothing changes before your lists have loaded.
-
-### Custom inventory tabs no longer stutter as items come in
-
-When only item counts change, the tabs update the numbers without laying everything out again.
-
-### Panels opened early say they are still loading
-
-The Trade Ledger, Overbid table, Goal Planner and Market History now say they are reading instead of claiming there is nothing, and all but the Overbid table say so when saved data could not be read. The "Last: Buy | Sell" box and "Where the gold came from" fill in once their data arrives.
-
-### Saved data survives a failed read
-
-- When the browser fails to read a saved record, it is no longer overwritten: listing ages, trade history, price panel settings, listing order, saved profiles, game modes, net worth item changes, food and drink counts, Goal Planner loadout, reroll caps, lab swap lists, monster stat checks, and chest and dungeon panel settings.
-- All Off and presets stop, and say why, when the undo copy cannot be read or saved.
-- A guild trial recording from before a reload is joined to the new one instead of being lost.
-- A setting that changes your net worth is not counted as growth after a failed read.
-
-### Pasted parties, luck and the overbid table say what is missing
-
-- A damaged slot in a pasted party is named, and Party Finder says when a teammate wears a talisman line the game removed.
-- Two players with the same name in a saved party each keep their own pick.
-- The luck shared in chat is for the tier the run was fought at, and is left out when that is unknown.
-- The overbid table says when your hidden or silenced listings could not be read, and does not pop up until they are.
-- Leaving a guild clears its saved building levels.
 
 ### Sync tells you when something is wrong
 
@@ -247,22 +58,89 @@ The Trade Ledger, Overbid table, Goal Planner and Market History now say they ar
 - A problem that keeps happening is said once instead of every 15 minutes, and its message goes away when sync works again, unless you still need to reload.
 - After a GitHub limit, automatic sync waits until it lifts. The buttons still work.
 
-### Simulated profits say what they left out
+### Saved data survives a failed read
 
-- Combat rows in the queue, pinned actions and the planner mark a simulated profit when drops, food or keys had no price.
-- Check a swap no longer reads too expensive when a lab fight you left out wears the same loadout.
-- The sim's Enhance button no longer picks your best copy when the price assumes a fresh one.
+- When the browser fails to read a saved record, it is no longer overwritten. This covers trade history, listings, price panel settings, profiles, reroll caps, lab swap lists, trial recordings and more.
+- Iron Cow mode, All Off and presets keep your original settings, and stop and say why when the undo copy cannot be read or saved.
+- The Trade Ledger, Overbid table, Goal Planner and Market History say they are still loading instead of claiming there is nothing.
 
-### Dungeon pace and mana regen count time right
+### DPS stays right through freezes, reloads and new fights
 
-- After a reload or dropped connection in a dungeon, the pace no longer reads far too slow, and that run no longer makes later ones look fast.
-- Mana regen counts the time you were dead when you are revived mid-battle, and a guild trial you watch no longer counts as your fight.
-- The Iron Cow walk no longer types an alchemy amount into a recipe that uses the same item.
-- The down arrow in the Equipment Watch item search keeps the item you chose.
+- Time lost when the browser froze mid-fight now counts, so DPS, damage taken and Sim Accuracy no longer read wrong afterward.
+- The DPS tile starts over for a new run, and no rate shows in the first 5 seconds.
+- Damage in a fight you join partway shows under "Unknown enemy", and a new fight is never filed under the last one's monsters.
+- Trial members whose names have not arrived show as one "Unnamed" row instead of being left out.
 
-### Iron Cow mode keeps your original settings
+### Sim checks compare like with like
 
-Turning the mode off and then reloading, switching character or syncing right away could lose the settings you had before it. The saved copy now goes only once your settings are back, and the mode stays as it was, and says why, when that copy cannot be read or saved.
+- Sim Accuracy and the Labyrinth checks only compare fights fought under the current game rules and say how many older ones were left out. Nothing is deleted, but record again for a fresh Sim Accuracy reading.
+- Breaks in combat no longer count as fight time, and consumables are compared at the difficulty the run was fought at.
+- The lab replay check no longer counts Retaliation as extra swings, which made bulwark builds look far off.
+
+### Loadouts use the gear you still own
+
+A loadout set to your best gear kept counting the level it was saved with after you sold or used up that copy. The simulators, Labyrinth chances and tooltips now use the best copy you still have.
+
+### Crafting plans and profits are closer to real
+
+- Cooking and brewing costs in the best crafting plan include Gourmet's free copies, so they no longer read about 12% too high.
+- Costs follow your Alchemy level and pricing changes in more places, including the combat stats popup, Dungeon ROI and the offline summary.
+- A simulated profit is marked when drops, food or keys had no price, and All Zones counts the zones that failed instead of saying "complete".
+
+### Steadier Labyrinth chances and plans
+
+- The live clear chance starts from the room's simulated chance, so it no longer jumps to 0% or 100% early, and a reload keeps the real time left.
+- Plans leave out a beacon whose rooms the others already reveal, so they may use fewer than you set.
+- Fights counted after an accuracy Reset survive a sync, and Monster Stat Check counts every swing of a one-monster fight.
+
+### Buffs and coffee read right
+
+- Super and Ultra drinks no longer show under the basic drink's name, and Stamina, Intelligence and Critical Coffee are listed in a fight.
+- Dragon Scale Coffee reads +400 instead of +40,000%.
+- Ability tooltips include Attack Coffee's cast speed, and no longer count a coffee you have run out of.
+
+### Better countdowns, wave and dungeon times
+
+- The enrage countdown and XP per hour are right when your device's clock is off.
+- "Wave ~" no longer reads far too long late in a wave, and Wave Gap no longer counts a connection delay as respawn time.
+- After a reload in a dungeon the pace no longer reads far too slow, and mana regen counts the time you were dead.
+- A listing's time to fill no longer compares it with itself.
+
+### Buttons work in every game language
+
+Buttons that open a combat zone, the dictionary's View Action button, house costs and ability links now work with the game in another language. Reloading mid-fight no longer lists the same monster twice in the damage panel.
+
+### Build score counts pouches, belts and more charms
+
+Pouches, belts, and Stamina and Intelligence charms were left out of the build score, so scores with them go up. Gear a player hides reads "hidden" instead of 0.0.
+
+### Price panel pins survive a second tab
+
+A pin or price target saved in another tab is no longer dropped when this one saves. A new target set with the upgrade advisor's Watch button notes when it is reached, even if an earlier one had already fired.
+
+### Party, guild and trial fixes
+
+- Party Finder names a damaged slot in a pasted party, and says when a member is simulated with no gear or a removed talisman line.
+- "View Guild Shop" opens the Shop tab for officers and during a trial.
+- Trial Stats totals keep members who have since left, and the trial tier range no longer says the rate is falling when it is not.
+- Luck shared in chat is for the tier the run was fought at.
+
+### Another script on the page can manage your lists
+
+It can add and remove Watchlist items and price targets, set Equipment Watch routes, and edit your custom inventory tabs. Open panels update at once, and nothing changes before your lists have loaded.
+
+### Safer reports and clearer health checks
+
+- Copied diagnostics and health reports leave out tokens, link logins, character IDs and other players' profiles.
+- "Run checks" no longer says all clear while a feature has failed, and the health panel no longer says healthy when storage is full.
+
+### Smaller fixes
+
+- An enlarged fight in a forced layout scrolls instead of covering your food and abilities, and stacked sides stay visible.
+- The crafting plan's gold per hour box keeps what you are typing, and book transmutes show time and gold for the whole order.
+- The reroll spend badge includes finished tasks you have not claimed yet.
+- The Iron Bell Farming plan counts a Philosopher's necklace, ring or earrings as the piece they are made from.
+- The Overbid table says when your hidden listings could not be read.
 
 <!-- shipped in 3.103.0 -->
 
