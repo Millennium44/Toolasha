@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
     gameDataError: null,
     dtoError: null,
     characterData: null,
+    inventory: null,
     playerFactory: null,
     extraBuffsSeen: null,
 }));
@@ -26,6 +27,7 @@ vi.mock('../../core/data-manager.js', () => ({
         get characterData() {
             return mocks.characterData;
         },
+        getInventory: () => mocks.inventory,
     },
 }));
 
@@ -90,6 +92,7 @@ beforeEach(() => {
     mocks.gameDataError = null;
     mocks.dtoError = null;
     mocks.characterData = {};
+    mocks.inventory = null;
     mocks.extraBuffsSeen = null;
     mocks.playerFactory = () => fakePlayer();
 });
@@ -132,6 +135,23 @@ describe('calculateEffectiveAbilityTiming', () => {
 });
 
 describe('getCurrentAbilityTimingStats', () => {
+    test('ignores a coffee slotted at zero stock, unless its last cup is still running', () => {
+        const buffs = [{ typeHrid: '/buff_types/cast_speed', flatBoost: 0.12 }];
+        const hrid = '/items/channeling_coffee';
+        // An empty slot beside it, as the DTO pads them
+        mocks.playerFactory = () =>
+            fakePlayer({ drinks: [null, { hrid, catagoryHrid: '/item_categories/drink', buffs }] });
+        mocks.inventory = [{ itemHrid: hrid, count: 0 }];
+        mocks.characterData = { actionTypeDrinkSlotsMap: { '/action_types/combat': [null] } };
+
+        expect(getCurrentAbilityTimingStats().castSpeed).toBe(0);
+
+        mocks.characterData = {
+            actionTypeDrinkSlotsMap: { '/action_types/combat': [{ itemHrid: hrid, isActive: true, duration: 1 }] },
+        };
+        expect(getCurrentAbilityTimingStats().castSpeed).toBeCloseTo(0.12, 10);
+    });
+
     test('counts Attack Coffee through attackLevel / 2000', () => {
         const buffs = [{ typeHrid: '/buff_types/attack_level', flatBoost: 3, ratioBoost: 0.22 }];
         mocks.playerFactory = () =>

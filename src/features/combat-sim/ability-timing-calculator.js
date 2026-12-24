@@ -21,6 +21,7 @@
  * swap, a seal pickup or a re-equip shows up on the next hover.
  */
 
+import dataManager from '../../core/data-manager.js';
 import { buildGameDataPayload, buildPlayerDTO, getCommunityBuffs } from './combat-sim-adapter.js';
 import { buildExtraBuffs } from './combat-sim-runner.js';
 import { buildPlayerExtraBuffs } from './engine/extra-buffs.js';
@@ -82,6 +83,26 @@ function liveDrinkCastSpeedBoost(drinks, drinkConcentration, attackLevel) {
 }
 
 /**
+ * The equipped drinks that can actually be drunk: in stock, or with the last cup
+ * still running. A slot left at zero stock stays slotted but buffs nothing. With
+ * no inventory loaded yet, every slotted drink counts.
+ *
+ * @param {Array<{hrid?: string}|null>} drinks - `player.drinks`
+ * @returns {Array<{hrid?: string}|null>}
+ */
+function drinksOnHand(drinks) {
+    const inventory = dataManager.getInventory?.();
+    if (!Array.isArray(inventory)) return drinks ?? [];
+    const slots = dataManager.characterData?.actionTypeDrinkSlotsMap?.['/action_types/combat'] || [];
+    return (drinks ?? []).filter(
+        (drink) =>
+            drink &&
+            (inventory.some((row) => row.itemHrid === drink.hrid && row.count > 0) ||
+                slots.some((slot) => slot?.itemHrid === drink.hrid && slot.isActive === true && slot.duration > 0))
+    );
+}
+
+/**
  * The current character's live combat stats that bear on ability timing.
  *
  * Reconstructs a `Player` from the live DTO — equipment, house rooms, skill
@@ -128,7 +149,7 @@ export function getCurrentAbilityTimingStats() {
             castSpeed:
                 player.combatDetails.combatStats.castSpeed +
                 liveDrinkCastSpeedBoost(
-                    player.drinks,
+                    drinksOnHand(player.drinks),
                     player.combatDetails.combatStats.drinkConcentration,
                     player.attackLevel
                 ),
