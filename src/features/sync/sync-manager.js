@@ -527,6 +527,10 @@ class SyncManager {
             config.onSettingChange(key, dropHeld);
             this.settingListeners.push([key, dropHeld]);
         }
+        // Whether this passphrase works is news, whatever was said of the last
+        const forgetPassphrase = () => this._forgetPassphraseNotices();
+        config.onSettingChange('sync_passphrase', forgetPassphrase);
+        this.settingListeners.push(['sync_passphrase', forgetPassphrase]);
 
         // This instance outlives a character switch, so this runs for every load
         this.settingsLoadedOff =
@@ -3561,6 +3565,29 @@ class SyncManager {
     }
 
     /**
+     * Let the next outage, refused payload or passphrase problem of one half be said again: that half worked.
+     * @param {string} label - 'push' or 'pull'
+     * @private
+     */
+    _forgetOutageNotices(label) {
+        for (const key of [...(this._toastedSilently || [])]) {
+            for (const kind of ONCE_AN_OUTAGE_KINDS) {
+                if (key.startsWith(`${kind}:${label}:`)) this._toastedSilently.delete(key);
+            }
+        }
+    }
+
+    /**
+     * Let the next passphrase failure be said again: the passphrase was changed.
+     * @private
+     */
+    _forgetPassphraseNotices() {
+        for (const key of [...(this._toastedSilently || [])]) {
+            if (key.startsWith('passphrase:')) this._toastedSilently.delete(key);
+        }
+    }
+
+    /**
      * A one-line summary for the settings panel.
      * @returns {Promise<string>} Status text
      */
@@ -4481,8 +4508,10 @@ class SyncManager {
             // One that got through to the gist ends the outage or the mistake this half's failure was told
             // about, so the next one is news. A skip that never asked GitHub ends nothing
             if (outcome?.ok && (!outcome.skipped || GIST_READ_REASONS.has(outcome.reason))) {
-                for (const kind of ONCE_AN_OUTAGE_KINDS) this._toastedSilently?.delete(`${kind}:${label}`);
+                this._forgetOutageNotices(label);
             }
+            // A push that found the gist already held everything read and opened it, though it sent nothing
+            if (outcome?.ok && outcome.reason === 'gist-has-it') this._forgetOutageNotices('pull');
             return outcome;
         } catch (error) {
             if (!this._stillOwns(token)) return this._supersededResult(silent, label, token);
@@ -4506,7 +4535,7 @@ class SyncManager {
                 const byMessage = error.kind === 'parse' || error.kind === 'auth';
                 const repeat =
                     error.notice ||
-                    (outage ? `${error.kind}:${label}` : byMessage ? `${error.kind}:${error.message}` : error.kind);
+                    (outage ? outageNotice(error, label) : byMessage ? `${error.kind}:${error.message}` : error.kind);
                 this._toastedSilently = this._toastedSilently || new Set();
                 if (silent && once && this._toastedSilently.has(repeat)) {
                     return { ok: false, reason: error.kind };
@@ -4585,6 +4614,18 @@ const ONCE_A_SESSION_KINDS = new Set(['auth', 'parse', 'ambiguous', 'wrong-serve
  * every interval filled the stack through an outage and pushed out the others, a "Reload now" among them.
  */
 const ONCE_AN_OUTAGE_KINDS = new Set(['http', 'too-large', 'passphrase']);
+
+/**
+ * The notice key of such a failure: by message, so a wrong passphrase is still said after a missing one, and a
+ * gist GitHub rejects after an outage. Every 5xx is the same outage whatever its number.
+ * @param {GistError} error - The failure
+ * @param {string} label - 'push' or 'pull'
+ * @returns {string} `kind:half:problem`
+ */
+function outageNotice(error, label) {
+    const problem = error.kind === 'http' && /\(HTTP 5\d\d\)/.test(error.message) ? '5xx' : error.message;
+    return `${error.kind}:${label}:${problem}`;
+}
 
 /** Why a pull that read the gist, or was told it has not moved, then applied nothing */
 const GIST_READ_REASONS = new Set(['not-modified', 'not-newer', 'in-step', 'same-content', 'conflict']);

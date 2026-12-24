@@ -1413,6 +1413,26 @@ describe('failure messages', () => {
         }
     );
 
+    test('an outage does not hide a later gist GitHub rejects, and its changing 5xx numbers are one notice', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-01-01T00:00:00.000Z';
+        let edits = 10;
+        const quietPush = async () => {
+            payload.text = `{"local":${(edits += 1)}}`;
+            return syncManager.push({ silent: true, unattended: true });
+        };
+        for (const status of [502, 503, 502]) {
+            gist.writeError = new FakeGistError('http', `GitHub is having trouble (HTTP ${status}). Try again.`);
+            await quietPush();
+        }
+        expect(toasts).toHaveLength(1);
+
+        gist.writeError = new FakeGistError('http', 'GitHub rejected the gist: validation failed.');
+        for (let tick = 0; tick < 3; tick += 1) await quietPush();
+        expect(toasts).toHaveLength(2);
+        expect(toasts[1].message).toContain('rejected the gist');
+    });
+
     test('a token problem is said once by the automatic pushes, and again when it is another one or comes back', async () => {
         stored.map.toolasha_sync_gistId = 'abc';
         stored.map.toolasha_sync_lastSyncedAt = '2026-01-01T00:00:00.000Z';
@@ -3601,6 +3621,45 @@ describe('automatic pushes merge into the upload, never into this device', () =>
         gist.readError = failure;
         for (let tick = 0; tick < 3; tick += 1) await syncManager.pull({ silent: true });
         expect(toasts).toHaveLength(before + 1);
+    });
+
+    test('a wrong passphrase is said after a missing one, and a changed one starts afresh', async () => {
+        syncManager.initialize();
+        try {
+            gist.readError = new FakeGistError('passphrase', 'No sync passphrase is set on this device.');
+            for (let tick = 0; tick < 3; tick += 1) await syncManager.pull({ silent: true });
+            expect(toasts).toHaveLength(1);
+
+            // Another problem is said even where the change was not heard (a pull brought the passphrase)
+            const wrong = new FakeGistError('passphrase', 'The passphrase here does not match.');
+            gist.readError = wrong;
+            for (let tick = 0; tick < 3; tick += 1) await syncManager.pull({ silent: true });
+            expect(toasts).toHaveLength(2);
+            expect(toasts[1].message).toContain('does not match');
+
+            // Typed again, still wrong: the player hears that this one does not work either
+            for (const callback of settings.listeners.sync_passphrase) await callback();
+            for (let tick = 0; tick < 3; tick += 1) await syncManager.pull({ silent: true });
+            expect(toasts).toHaveLength(3);
+        } finally {
+            syncManager.cleanup();
+        }
+    });
+
+    test('a push that found the gist held everything lets the next failed pull be said', async () => {
+        gist.readError = new FakeGistError('passphrase', 'This gist is encrypted.');
+        for (let tick = 0; tick < 2; tick += 1) await syncManager.pull({ silent: true });
+        expect(toasts).toHaveLength(1);
+
+        const failure = gist.readError;
+        gist.readError = null;
+        gistAhead();
+        payload.addsToRemote = () => false;
+        expect((await syncManager.push({ silent: true, unattended: true })).reason).toBe('gist-has-it');
+
+        gist.readError = failure;
+        for (let tick = 0; tick < 2; tick += 1) await syncManager.pull({ silent: true });
+        expect(toasts).toHaveLength(2);
     });
 
     test('a gist the merge cannot read holds automatic pushes quietly, logging the cause once', async () => {
