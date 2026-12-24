@@ -212,6 +212,19 @@ describe('what holds it back', () => {
         expect(reloadSpy).toHaveBeenCalledTimes(1);
     });
 
+    test.each([
+        ['a simulator run', () => (state.simBusy = true), 'once the simulator run is over,'],
+        ['a sync', () => (state.syncBusy = true), 'once the sync is over,'],
+        ['a restore', () => (state.restoring = true), 'once the restore has finished writing,'],
+        ['a lost connection', () => (state.connected = false), 'once the game is connected again,'],
+    ])('the notice for a wait on %s is a readable sentence', async (_what, block, wording) => {
+        block();
+        prompt();
+        await advance(31 * SEC);
+        expect(toastText()).toContain(wording);
+        expect(reloadSpy).not.toHaveBeenCalled();
+    });
+
     test('a running Lab Sim delays it', async () => {
         prompt();
         state.labBusy = true;
@@ -314,7 +327,7 @@ describe('what holds it back', () => {
         state.syncBusy = true;
         await advance(40 * SEC);
         expect(reloadSpy).not.toHaveBeenCalled();
-        expect(toastText()).toContain('sync is still running');
+        expect(toastText()).toContain('once the sync is over');
         state.syncBusy = false;
         await advance(RECHECK_MS + SEC);
         expect(reloadSpy).toHaveBeenCalledTimes(1);

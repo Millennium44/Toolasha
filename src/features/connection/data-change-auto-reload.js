@@ -297,21 +297,16 @@ class DataChangeAutoReload {
 
         const blocked = this._blockedBy();
         if (blocked) {
-            const reason =
-                blocked === 'sim'
-                    ? 'a simulator run is going'
-                    : blocked === 'input'
-                      ? 'a text box is being edited'
-                      : blocked === 'sync'
-                        ? 'a sync is still running'
-                        : blocked === 'connection'
-                          ? 'the game is connected again'
-                          : 'a restore is still writing';
+            const until = {
+                sim: 'the simulator run is over',
+                input: 'you finish editing the text box',
+                sync: 'the sync is over',
+                restore: 'the restore has finished writing',
+                connection: 'the game is connected again',
+            }[blocked];
             setNoticeText(
                 this.toast,
-                blocked === 'connection'
-                    ? `Stored data changed. Toollennium will reload this tab once ${reason}, unless you use the page first.`
-                    : `Stored data changed. Toollennium will reload this tab once ${reason} is over, unless you use the page first.`
+                `Stored data changed. Toollennium will reload this tab once ${until}, unless you use the page first.`
             );
             this.reloadTimer = setTimeout(() => this._fire(), RECHECK_MS);
             return;
