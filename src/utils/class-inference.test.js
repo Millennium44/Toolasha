@@ -414,11 +414,17 @@ describe('the weapon passive on a fetched sheet', () => {
     test.each([
         ['regal_sword', 'parry'],
         ['taurus_slasher', 'finisher'],
-    ])('a %s wielder with magic abilities is Melee, off the %s passive', (name, passive) => {
+        ['soul_hunter_crossbow', 'manaLeech'],
+    ])('a %s wielder with magic abilities reads as the weapon, off the %s passive', (name, passive) => {
         const items = {
-            [`/items/${name}`]: weapon('/equipment_types/two_hand', '/combat_styles/slash', '/damage_types/physical', {
-                [passive]: 0.3,
-            }),
+            [`/items/${name}`]: weapon(
+                '/equipment_types/two_hand',
+                passive === 'manaLeech' ? '/combat_styles/ranged' : '/combat_styles/slash',
+                '/damage_types/physical',
+                {
+                    [passive]: 0.3,
+                }
+            ),
         };
 
         const verdict = inferClass(
@@ -427,7 +433,7 @@ describe('the weapon passive on a fetched sheet', () => {
             items
         );
 
-        expect(verdict.key).toBe('melee');
+        expect(verdict.key).toBe(passive === 'manaLeech' ? 'ranged' : 'melee');
         expect(verdict.basis).toContain(passive);
     });
 

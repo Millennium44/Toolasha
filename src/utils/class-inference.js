@@ -113,7 +113,7 @@ export const MAX_EVIDENCE = 6;
  * bundled combat-sim engine ports verbatim from the game data —
  * `features/combat-sim/engine/player.js`, `EQUIPMENT_STATS`): pierce and curse
  * are the crossbow's and Cursed Bow's on-hits, bloom/ripple/blaze the nature,
- * water and fire weapons', mayhem/fury/weaken/parry/finisher the melee lines'. The list only
+ * water and fire weapons', manaLeech the Soul Hunter Crossbow's, mayhem/fury/weaken/parry/finisher the melee lines'. The list only
  * says which keys are *worth looking up*; what each one means is derived from
  * `itemDetailMap` in {@link weaponPassiveBuckets}, so a wrong or stale entry
  * here yields no verdict rather than a wrong one.
@@ -129,6 +129,7 @@ export const WEAPON_PASSIVE_STATS = [
     'blaze',
     'parry',
     'finisher',
+    'manaLeech',
 ];
 
 /** The slots a weapon sits in; a passive read off anything else is not the weapon's */
