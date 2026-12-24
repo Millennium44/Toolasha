@@ -40,6 +40,8 @@ class TradeHistoryDisplay {
         this.isInitialized = false;
         this.needsPriceDataRetry = false; // Track if we need to retry due to missing price data
         this.unregisterSettingChange = null;
+        // The wait for the history to be read, while there is one; see redrawWhenHistoryLoaded()
+        this.historyWait = null;
     }
 
     /**
@@ -66,25 +68,48 @@ class TradeHistoryDisplay {
     /**
      * Draw the box for the order book that is already open, from the last push the data manager kept.
      * Needed when the feature starts (or restarts after being switched off) mid-session, since its own
-     * listener only hears pushes that arrive after it is registered. Waits for the history to be loaded when
-     * the recorder has not started yet (the feature was off at login), and does nothing if the display was
-     * switched off again or moved to another item meanwhile.
-     * @returns {Promise<void>}
+     * listener only hears pushes that arrive after it is registered.
+     * @returns {void}
      */
-    async drawForOpenOrderBook() {
+    drawForOpenOrderBook() {
         try {
-            const last = dataManager.getLastOrderBooks();
-            if (!last?.marketItemOrderBooks) return;
-            if (!tradeHistory.isReady()) {
-                await tradeHistory.initialize();
-                if (!this.isInitialized || !tradeHistory.isReady()) return;
-            }
-            // A push that arrived while this waited has already drawn its own item
-            if (this.currentItemHrid) return;
-            this.handleOrderBooks(last);
+            this.handleOrderBooks(dataManager.getLastOrderBooks());
         } catch (error) {
             console.error('[Trade History Display] Drawing for the open order book failed:', error);
         }
+    }
+
+    /**
+     * Draw the open item again once the history has been read. The recorder loads beside this display (and has
+     * not started at all when the feature was off at login), so an order book can come first; it draws no box,
+     * and nothing pushes it again. One wait at a time: it draws whatever item is open when it ends, and nothing
+     * if the display was switched off meanwhile.
+     * @returns {Promise<void>}
+     */
+    async redrawWhenHistoryLoaded() {
+        if (this.historyWait) return;
+        const wait = (this.historyWait = {});
+        try {
+            await tradeHistory.initialize();
+            if (this.historyWait !== wait) return;
+            this.historyWait = null;
+            if (tradeHistory.isReady() && this.currentOrderBookData) {
+                this.handleOrderBooks({ marketItemOrderBooks: this.currentOrderBookData });
+            }
+        } catch (error) {
+            if (this.historyWait === wait) this.historyWait = null;
+            console.error('[Trade History Display] Drawing after the history load failed:', error);
+        }
+    }
+
+    /**
+     * The player's own last prices for one item, once the history has been read.
+     * @param {string} itemHrid - Item HRID
+     * @param {number} enhancementLevel - Enhancement level
+     * @returns {Object|null} Null for never traded, and while the history is still being read
+     */
+    historyOf(itemHrid, enhancementLevel) {
+        return tradeHistory.isReady() ? tradeHistory.getHistory(itemHrid, enhancementLevel) : null;
     }
 
     /**
@@ -110,7 +135,7 @@ class TradeHistoryDisplay {
             if (
                 !this.needsPriceDataRetry &&
                 document.querySelector('.mwi-trade-history') &&
-                this.drawnFrom === this.drawInputs(tradeHistory.getHistory(itemHrid, enhancementLevel))
+                this.drawnFrom === this.drawInputs(this.historyOf(itemHrid, enhancementLevel))
             ) {
                 return;
             }
@@ -121,13 +146,16 @@ class TradeHistoryDisplay {
         this.currentEnhancementLevel = enhancementLevel;
 
         // Get trade history for this item
-        const history = tradeHistory.getHistory(itemHrid, enhancementLevel);
+        const history = this.historyOf(itemHrid, enhancementLevel);
         // Cached for setupObserver()'s redraw when the container reappears without a
         // fresh push.
         this.currentHistory = history;
 
         // Update display (pass null for panel since we don't use it)
         this.updateDisplay(null, history);
+
+        // No history yet is not "never traded": draw again when it has been read
+        if (!tradeHistory.isReady()) this.redrawWhenHistoryLoaded();
     }
 
     /**
@@ -157,7 +185,7 @@ class TradeHistoryDisplay {
         this.unregisterSettingChange = config.onSettingChange('market_tradeHistoryComparisonMode', () => {
             // Refresh display if currently viewing an item
             if (this.currentItemHrid) {
-                const history = tradeHistory.getHistory(this.currentItemHrid, this.currentEnhancementLevel);
+                const history = this.historyOf(this.currentItemHrid, this.currentEnhancementLevel);
                 this.currentHistory = history;
                 this.updateDisplay(null, history);
             }
@@ -419,6 +447,7 @@ class TradeHistoryDisplay {
             this.currentEnhancementLevel = 0;
             this.currentOrderBookData = null;
             this.currentHistory = null;
+            this.historyWait = null;
             this.isInitialized = false;
         } catch (error) {
             console.error('[Trade History Display] Disable failed part-way:', error);

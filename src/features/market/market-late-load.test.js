@@ -169,6 +169,17 @@ const fill = (item, listingId) => ({
     coins: 475,
     listingId,
 });
+const book = (item) => ({
+    marketItemOrderBooks: {
+        itemHrid: `/items/${item}`,
+        orderBooks: [{ asks: [{ price: 590 }], bids: [{ price: 580 }] }],
+    },
+});
+const push = (item) => {
+    world.lastBook = book(item);
+    return bus.emit('market_item_order_books_updated', world.lastBook);
+};
+const chip = () => document.querySelector('.mwi-trade-history')?.textContent ?? null;
 const ledger = () => document.querySelector('.mwi-trade-ledger-modal')?.textContent ?? '';
 const openLedger = () =>
     registeredCommands()
@@ -397,5 +408,54 @@ describe('Market History by fill date while the ledger is read', () => {
         historyViewer.closeModal();
         expect(ledgerStore._loadWaiters.size).toBe(0);
         await release();
+    });
+});
+
+describe('an order book that comes before the trade history is read', () => {
+    test('gets its box when the history lands, with no new push', async () => {
+        const release = hold(HISTORY_READ);
+        await start();
+        await push('cheese');
+        expect(chip()).toBeNull();
+        await release();
+        await started;
+        expect(chip()).toContain('584');
+    });
+
+    test('of two opened meanwhile, the open one is drawn, once', async () => {
+        const release = hold(HISTORY_READ);
+        await start();
+        await push('cheese');
+        await push('milk');
+        const draws = vi.spyOn(historyDisplay, 'updateDisplay');
+        await release();
+        expect(chip()).toContain('77');
+        expect(document.querySelectorAll('.mwi-trade-history')).toHaveLength(1);
+        expect(draws).toHaveBeenCalledTimes(1);
+    });
+
+    test('turned off meanwhile, nothing is drawn', async () => {
+        const release = hold(HISTORY_READ);
+        await start();
+        await push('cheese');
+        const off = featureRegistry.disableAllFeatures();
+        await release();
+        await off;
+        expect(chip()).toBeNull();
+        expect(historyDisplay.historyWait).toBeNull();
+    });
+
+    test('a switch meanwhile draws nothing of the departing character', async () => {
+        const release = hold(HISTORY_READ);
+        await start();
+        await push('cheese');
+        await featureRegistry.disableAllFeatures();
+        world.characterId = 'char2';
+        world.stored.set('tradeHistory_char2', { '/items/cheese:0': { buy: 12 } });
+        await bus.emit('character_switched', { newId: 'char2' });
+        await start();
+        await release();
+        expect(chip()).toContain('12');
+        expect(chip()).not.toContain('584');
     });
 });

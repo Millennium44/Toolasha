@@ -1162,8 +1162,8 @@ function registerFeatures() {
             category: 'Market',
             module: Market.tradeHistory,
             async: false,
-            // Waits only on its own prices. The one later feature that needs them, Trade History Display, waits
-            // for this same start when an order book is already open.
+            // Waits only on its own prices. The one later feature that needs them, Trade History Display, starts
+            // beside it, so an order book can come first: the display draws the open item again once they are read.
             concurrent: true,
         },
         {
