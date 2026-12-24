@@ -517,6 +517,24 @@ describe('the count box on the game’s alchemy form', () => {
         expect(document.body.textContent).toContain('count 1,600 filled');
     });
 
+    // Basic Foraging Charm takes Foraging Essence first, so its requirement row shows the coinify step's item
+    test('a crafting panel that needs the same item is neither typed into nor taken for the slot', () => {
+        mocks.inventory[ESSENCE] = 5000;
+        mocks.alchemyResult = { opened: true, selected: true };
+        startQueueWalk(loop(), batch({ forageActions: 0, decomposeActions: 0, coinifyActions: 480 }));
+        document.body.innerHTML =
+            '<div class="SkillActionDetail_skillActionDetail__a"><div class="SkillActionDetail_regularComponent__b">' +
+            '<div class="SkillActionDetail_itemRequirements__x"><div class="Item_itemContainer__y">' +
+            '<svg><use xlink:href="#foraging_essence"></use></svg></div></div>' +
+            '<div class="SkillActionDetail_maxActionCountInput__q"><input data-name="repeat" value="∞" /></div>' +
+            '</div></div>';
+        vi.advanceTimersByTime(3000);
+
+        expect(document.querySelector('[data-name="repeat"]').value).toBe('∞');
+        expect(craftingPlanWalk.currentStep().countFilled).toBe(false);
+        expect(craftingPlanWalk.currentStep().itemSelected).toBe(false);
+    });
+
     test('nothing is typed while the wrong item is in the slot', () => {
         const form = alchemyForm('holy_milk');
         startCounted();

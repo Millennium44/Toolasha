@@ -250,9 +250,13 @@ export function buildWalkSteps(plan, { surplusNormalized = false, inventory = []
  * @returns {string|null} Item hrid, or null when nothing is selected
  */
 function selectedItemHrid(panel) {
-    const use = panel.querySelector(
-        '[class*="SkillActionDetail_itemRequirements"] [class*="Item_itemContainer"] svg use'
-    );
+    // A crafting recipe (or an enhancing one) can need the very item an alchemy step waits for: its requirement
+    // row is not the alchemy slot
+    const use = [
+        ...panel.querySelectorAll(
+            '[class*="SkillActionDetail_itemRequirements"] [class*="Item_itemContainer"] svg use'
+        ),
+    ].find((node) => !node.closest(`${GAME.SKILL_ACTION_DETAIL_REGULAR}, ${GAME.ENHANCING_COMPONENT}`));
     // Many item icons carry only the namespaced attribute
     const href = use?.getAttribute('href') || use?.getAttribute('xlink:href') || '';
     const id = href.split('#')[1];
