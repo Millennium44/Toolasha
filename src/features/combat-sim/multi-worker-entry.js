@@ -69,6 +69,9 @@ onmessage = async function (event) {
         const workerURL = simWorkerBlobURL;
 
         const results = new Array(zones.length);
+        // Zone/tiers with no result because a run failed or stalled. A null in `results` alone does not say so: a tier
+        // skipped by early exit is null too
+        const failedIndexes = [];
 
         // Per-zone progress tracking
         const zoneProgress = new Array(zones.length).fill(0);
@@ -163,8 +166,9 @@ onmessage = async function (event) {
         // With early exit, a zone whose tier failed (or was skipped) has its
         // remaining tiers written off as null and counted as done, so the bar
         // reaches 100 and the chain ends cleanly
-        const retireZone = (zoneInfo) => {
+        const retireZone = (zoneInfo, failed = false) => {
             for (let i = zoneInfo.nextIdx; i < zoneInfo.tiers.length; i++) {
+                if (failed) failedIndexes.push(zoneInfo.tiers[i].index);
                 results[zoneInfo.tiers[i].index] = null;
                 zoneProgress[zoneInfo.tiers[i].index] = 100;
             }
@@ -283,6 +287,7 @@ onmessage = async function (event) {
                     // what a tab runs out of memory on. Null marks it finished.
                     results[task.index] = streamResults ? null : simResult;
                     zoneProgress[task.index] = 100;
+                    if (!simResult) failedIndexes.push(task.index);
                     reportProgress();
                     // Each result as it lands, so a caller that stops the sweep
                     // early keeps what already finished (null for a failed task)
@@ -294,7 +299,7 @@ onmessage = async function (event) {
 
                     if (!simResult) {
                         // Nothing to compare the next tier against: the zone is done
-                        retireZone(zoneInfo);
+                        retireZone(zoneInfo, true);
                         continue;
                     }
 
@@ -354,7 +359,7 @@ onmessage = async function (event) {
                     .map(() => processQueue())
             );
             // Streamed, every result has already gone out on its own
-            postMessage({ type: 'all_zones_result', results: streamResults ? null : results });
+            postMessage({ type: 'all_zones_result', results: streamResults ? null : results, failedIndexes });
         } catch (error) {
             postMessage({ type: 'error', error: error.message || String(error) });
         }

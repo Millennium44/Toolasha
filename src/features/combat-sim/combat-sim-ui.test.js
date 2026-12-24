@@ -6595,6 +6595,18 @@ describe('the all-zones table', () => {
             expect(statuses[statuses.length - 1]).toBe(statuses[completeIdx]);
         });
 
+        test('a sweep with failed zones says its table is short', async () => {
+            mocks.allZonesResult = Object.assign([null], { failedCount: 1 });
+            const spy = vi.spyOn(ui, '_setStatus');
+
+            await ui._onSimulateAllZones();
+
+            const last = spy.mock.calls.at(-1)[0];
+            spy.mockRestore();
+            expect(last).toMatch(/^All zones complete/);
+            expect(last).toContain('1 zone/tier failed to simulate and is left out');
+        });
+
         test('with the option off, the run gets the food the character carries', async () => {
             ui._maxTierFoodEnabled = false;
             await ui._onSimulateAllZones();

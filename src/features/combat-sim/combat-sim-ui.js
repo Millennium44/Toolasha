@@ -2192,6 +2192,16 @@ export function resolveSimParty(editor, editedDTOs, { solo } = {}) {
 }
 
 /**
+ * The status-line note for a sweep whose table is short because runs failed or stalled.
+ * @param {number} [count] - `failedCount` of the sweep's results
+ * @returns {string} Empty when nothing failed
+ */
+function failedZonesNote(count) {
+    if (!count) return '';
+    return ` · ${count} zone/tier${count === 1 ? '' : 's'} failed to simulate and ${count === 1 ? 'is' : 'are'} left out`;
+}
+
+/**
  * The sale tax rate to price the analyzed player's drops at, for `calculateSimRevenue` and `seedSimPriceCache`.
  *
  * Null (no rate passed, so the live character's own tax and the unchanged `drop|` cache keys) when the analyzed
@@ -8805,7 +8815,10 @@ class CombatSimUI {
             this._seekSortCol = 'itemsPerHour';
             this._seekSortAsc = false;
             this._displaySeekResults(seekRows, itemName, itemHrid);
-            this._setStatus(`Seek complete in ${totalElapsed}: ${seekRows.length} sources found for ${itemName}`);
+            this._setStatus(
+                `Seek complete in ${totalElapsed}: ${seekRows.length} sources found for ${itemName}` +
+                    failedZonesNote(simResults.failedCount)
+            );
         } catch (error) {
             if (!this._isCurrentRun(ownerId, startToken)) return;
             if (error.message === 'Cancelled') {
@@ -9981,7 +9994,8 @@ class CombatSimUI {
             this._setStatus(
                 `All zones complete in ${totalElapsed}: ${zoneCount} zones · ${formatWithSeparator(hours)} hours each` +
                     (soloVsParty ? ' · solo zones + party dungeons' : '') +
-                    (useMaxTierFood ? ' · max-tier food' : '')
+                    (useMaxTierFood ? ' · max-tier food' : '') +
+                    failedZonesNote(sweepRuns.reduce((sum, run) => sum + (run.simResults.failedCount || 0), 0))
             );
         } catch (error) {
             if (!this._isCurrentRun(ownerId, startToken)) return;

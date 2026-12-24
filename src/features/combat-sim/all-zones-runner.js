@@ -38,7 +38,8 @@ let activeCleanup = null;
  *   that cancels the run keeps the results that had already landed. With it, results are delivered only there:
  *   the coordinator keeps no copy, and the run resolves with an empty array
  * @param {Function} [onProgress] - Called with (percent: 0-100) for overall progress
- * @returns {Promise<Array<Object>>} Array of SimResults, one per zone (same order as input)
+ * @returns {Promise<Array<Object>>} Array of SimResults, one per zone (same order as input). Its `failedCount`,
+ *   set only when some failed or stalled, is how many zone/tiers have no result for that reason
  */
 export async function runAllZonesSimulation(params, onProgress) {
     const {
@@ -120,7 +121,11 @@ export async function runAllZonesSimulation(params, onProgress) {
                 cleanup();
                 if (onProgress) onProgress(100);
                 // A streamed run's results went to onResult one by one; the final message carries none
-                resolve(Array.isArray(msg.results) ? msg.results : []);
+                const results = Array.isArray(msg.results) ? msg.results : [];
+                // Carried on the array so a caller can say its table is short: a failed zone's null reads the
+                // same as a tier early exit skipped
+                if (msg.failedIndexes?.length) results.failedCount = msg.failedIndexes.length;
+                resolve(results);
             } else if (msg.type === 'error') {
                 worker.terminate();
                 cleanup();

@@ -295,4 +295,14 @@ describe('a composition sweep: one party per task, results as they land', () => 
         expect(done?.type).toBe('all_zones_result');
         expect(harness.sent.some((m) => m.type === 'task_result')).toBe(false);
     });
+
+    test('failed zones are named apart from skipped tiers, whose null looks the same', async () => {
+        harness.behaviour.a = 'error';
+        const zones = [...tiers('a', 3), ...tiers('b', 3)];
+        const done = await sweep(zones, { useEarlyExit: true, decide: () => true });
+        expect(done?.type).toBe('all_zones_result');
+        // a failed at T0, taking T1 and T2 with it; b's T1 and T2 were skipped on purpose
+        expect([...done.failedIndexes].sort()).toEqual([0, 1, 2]);
+        expect(done.results.filter(Boolean)).toHaveLength(1);
+    });
 });
