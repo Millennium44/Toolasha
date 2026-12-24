@@ -35,6 +35,8 @@ import {
     ALL_ZONES_SNAPSHOT_STORE,
     ALL_ZONES_SNAPSHOT_SAVED_EVENT,
 } from '../../utils/all-zones-snapshot.js';
+import { hasCoarsePointer } from '../../utils/mobile.js';
+import { applyTouchTarget } from '../../utils/touch-target.js';
 import { characterKey } from '../../utils/character-key.js';
 import { onSyncPullApplied } from '../../utils/sync-merge-registry.js';
 import { isClearRun, runLengthMs, summarizeAttempts, runsForDungeonTier } from '../../utils/dungeon-run-result.js';
@@ -657,6 +659,11 @@ class DungeonTrackerUI {
                 </div>
             </div>
         `;
+
+        // Under a finger these two are too small to hit; a tighter gap gives the dungeon name its room back
+        const resetButton = this.container.querySelector('#mwi-dt-reset-position-btn');
+        applyTouchTarget(resetButton, this.container.querySelector('#mwi-dt-collapse-btn'));
+        if (resetButton && hasCoarsePointer()) resetButton.parentElement.style.gap = '2px';
 
         // Add to page
         document.body.appendChild(this.container);

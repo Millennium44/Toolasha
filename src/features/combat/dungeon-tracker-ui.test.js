@@ -1168,3 +1168,17 @@ describe('the header counts the run on screen, not every dungeon', () => {
         expect(titleOf('#mwi-dt-header-stats')).toBe('');
     });
 });
+
+describe('header controls under a finger', () => {
+    test('reset position and collapse are at least 28px each way', () => {
+        vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(pointer: coarse)' }));
+        ui.container?.remove();
+        ui.createUI();
+        for (const id of ['mwi-dt-reset-position-btn', 'mwi-dt-collapse-btn']) {
+            const button = ui.container.querySelector(`#${id}`);
+            expect([button.style.minWidth, button.style.minHeight]).toEqual(['28px', '28px']);
+        }
+        expect(ui.container.querySelector('#mwi-dt-collapse-btn').parentElement.style.gap).toBe('2px');
+        vi.unstubAllGlobals();
+    });
+});

@@ -49,6 +49,7 @@ import {
 } from './whats-new-core.js';
 import { pricingRowsLocked, IRON_COW_SETTINGS } from './iron-cow-mode.js';
 import { registerFloatingPanel, unregisterFloatingPanel, bringPanelToFront } from '../../utils/panel-z-index.js';
+import { applyTouchTarget } from '../../utils/touch-target.js';
 import { openSettings } from '../ui/command-palette.js';
 import { askChoice } from '../../utils/choice-dialog.js';
 import { scrollSimulator, toolashaRoot } from '../../utils/bundle-bridge.js';
@@ -1214,6 +1215,7 @@ class WhatsNew {
             cursor: 'pointer',
             lineHeight: '1',
         });
+        applyTouchTarget(close);
         close.addEventListener('click', () => this.close());
         close.addEventListener('mouseover', () => (close.style.color = COLORS.text));
         close.addEventListener('mouseout', () => (close.style.color = COLORS.dim));

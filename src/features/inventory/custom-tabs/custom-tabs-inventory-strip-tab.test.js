@@ -1355,3 +1355,13 @@ describe('character panel in a game that is not in English', () => {
         expect(ui._refreshInventoryTabEl()).toBe(fresh);
     });
 });
+
+describe('tab header actions under a finger', () => {
+    test('edit, add and delete are at least 28px each way, and the name cannot sit under them', () => {
+        const touch = PANEL_CSS.match(/@media \(pointer: coarse\) \{\n {4}\.toolasha-ct-node-btn \{[^@]*?\n\}/)?.[0];
+        expect(touch).toContain('.toolasha-ct-node-btn { min-width: 28px; min-height: 28px; flex-shrink: 0; }');
+        expect(touch).toContain('.toolasha-ct-section-name { position: static;');
+        // Later than the base rules it overrides, which have the same specificity
+        expect(PANEL_CSS.indexOf(touch)).toBeGreaterThan(PANEL_CSS.indexOf('.toolasha-ct-section-name {'));
+    });
+});

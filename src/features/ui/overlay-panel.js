@@ -83,6 +83,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import performanceMonitor from '../../utils/performance-monitor.js';
+import { applyTouchTarget } from '../../utils/touch-target.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { registerFloatingPanel, unregisterFloatingPanel, bringPanelToFront } from '../../utils/panel-z-index.js';
 import { makeDraggable, makeResizable, panelHeightCap } from '../../utils/floating-panel.js';
@@ -1982,6 +1983,7 @@ class OverlayPanel {
         // wait (the hourglass) for a host that never appears. The stored choice is untouched.
         if (isMobileMode()) buttons.append(this.foldBtn, this.lockBtn, gearBtn, closeBtn);
         else buttons.append(this.foldBtn, this.lockBtn, dockBtn, gearBtn, closeBtn);
+        applyTouchTarget(...buttons.children);
         header.appendChild(titleGroup);
         header.appendChild(buttons);
 

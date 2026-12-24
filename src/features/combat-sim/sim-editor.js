@@ -26,6 +26,7 @@ import {
 } from './combat-sim-adapter.js';
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
 import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
+import { applyTouchTarget } from '../../utils/touch-target.js';
 import { runningCombatAction } from '../../utils/combat-actions.js';
 import { abilitySlotUnlocks, moveAbilitySlot } from './ability-order.js';
 import { simLevelWarnings } from './sim-level-warnings.js';
@@ -4189,6 +4190,7 @@ export class SimEditor {
         };
 
         popup.querySelector('#mwi-csim-picker-close').addEventListener('click', closePicker);
+        applyTouchTarget(popup.querySelector('#mwi-csim-picker-close'));
 
         const backdrop = document.createElement('div');
         backdrop.id = 'mwi-csim-consumable-backdrop';
@@ -4344,6 +4346,7 @@ export class SimEditor {
         };
 
         popup.querySelector('#mwi-csim-equip-picker-close').addEventListener('click', closePicker);
+        applyTouchTarget(popup.querySelector('#mwi-csim-equip-picker-close'));
 
         const backdrop = document.createElement('div');
         backdrop.id = 'mwi-csim-equipment-backdrop';
@@ -4498,6 +4501,7 @@ export class SimEditor {
         };
 
         popup.querySelector('#mwi-csim-ability-picker-close').addEventListener('click', closePicker);
+        applyTouchTarget(popup.querySelector('#mwi-csim-ability-picker-close'));
 
         const backdrop = document.createElement('div');
         backdrop.id = 'mwi-csim-ability-backdrop';
@@ -4806,6 +4810,7 @@ export class SimEditor {
         header.innerHTML =
             `<span style="font-weight:700; font-size:13px; color:${GAME_COLORS.text};">Triggers — ${simEntityLabelHtml(slotItem.hrid, itemName)}</span>` +
             `<button id="mwi-csim-trigger-close" style="background:none; border:none; color:${GAME_COLORS.text}; font-size:20px; cursor:pointer; padding:0; line-height:1;">×</button>`;
+        applyTouchTarget(header.querySelector('#mwi-csim-trigger-close'));
         popup.appendChild(header);
 
         const listEl = document.createElement('div');
@@ -4923,6 +4928,7 @@ export class SimEditor {
                 });
             });
             listEl.querySelectorAll('[data-trig-remove]').forEach((btn) => {
+                applyTouchTarget(btn);
                 btn.addEventListener('click', () => {
                     rows.splice(parseInt(btn.dataset.trigRemove), 1);
                     renderRows();

@@ -505,6 +505,12 @@ export const PANEL_CSS = `
     line-height: 1;
 }
 .toolasha-ct-node-btn:hover { color: #ddd; }
+/* Finger-sized tab actions; the name leaves the middle of the row so they cannot cover it */
+@media (pointer: coarse) {
+    .toolasha-ct-node-btn { min-width: 28px; min-height: 28px; flex-shrink: 0; }
+    .toolasha-ct-section-name { position: static; flex: 1 1 0; min-width: 0; }
+    .toolasha-ct-section-right { margin-left: 0; }
+}
 
 /* ---------- Unorganized bucket header ---------- */
 .toolasha-ct-unorg-header {

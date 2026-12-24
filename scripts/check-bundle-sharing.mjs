@@ -110,6 +110,11 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/utils/touch-target.js',
+        // applyTouchTarget only writes styles on the elements passed in; it reads mobile.js, which is shared
+        'stateless: styles the elements it is handed',
+    ],
+    [
         'src/utils/reflect-state.js',
         // The damage and rotation trackers and the replay check (combat) and combat text (ui) tell a reflect by it
         'Constants, pure functions and a factory; each reader makes its own state, so no module state to share.',

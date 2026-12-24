@@ -1497,3 +1497,14 @@ describe('new settings a load recorded but never showed', () => {
         expect(mocks.saved.map(([key]) => key)).toEqual(['whatsNew_state_char-1']);
     });
 });
+
+describe('the close button under a finger', () => {
+    test('is at least 28px each way', () => {
+        vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(pointer: coarse)' }));
+        whatsNew._buildPanel({ headline: 'h', forkChanged: false, newIds: [], turnedOff: new Set() });
+        const close = [...document.querySelectorAll('button')].find((b) => b.textContent === '×');
+        expect([close.style.minWidth, close.style.minHeight]).toEqual(['28px', '28px']);
+        whatsNew.close();
+        vi.unstubAllGlobals();
+    });
+});
