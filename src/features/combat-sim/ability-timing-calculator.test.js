@@ -132,6 +132,20 @@ describe('calculateEffectiveAbilityTiming', () => {
 });
 
 describe('getCurrentAbilityTimingStats', () => {
+    test('counts Attack Coffee through attackLevel / 2000', () => {
+        const buffs = [{ typeHrid: '/buff_types/attack_level', flatBoost: 3, ratioBoost: 0.22 }];
+        mocks.playerFactory = () =>
+            fakePlayer({
+                castSpeed: 0.05,
+                attackLevel: 100,
+                drinkConcentration: 0.1,
+                drinks: [{ hrid: '/items/ultra_attack_coffee', catagoryHrid: '/item_categories/drink', buffs }],
+            });
+
+        // (100 * 0.22 + 3) * 1.1 = 27.5 levels -> 0.01375
+        expect(getCurrentAbilityTimingStats().castSpeed).toBeCloseTo(0.06375, 10);
+    });
+
     test('reads haste and cast speed off the reconstructed player', () => {
         mocks.playerFactory = () => fakePlayer({ abilityHaste: 12, castSpeed: 0.3, attackLevel: 90 });
 

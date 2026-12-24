@@ -28,10 +28,12 @@ import { setGameData } from './engine/game-data.js';
 import Player from './engine/player.js';
 
 const CAST_SPEED_BUFF_TYPE = '/buff_types/cast_speed';
+const ATTACK_LEVEL_BUFF_TYPE = '/buff_types/attack_level';
 
 /**
- * Sum the flat `/buff_types/cast_speed` boost from the combat drinks currently
- * equipped.
+ * The cast speed the combat drinks currently equipped are worth: the flat
+ * `/buff_types/cast_speed` boost, plus what a `/buff_types/attack_level` boost
+ * (Attack Coffee) adds through `attackLevel / 2000`.
  *
  * Unlike a seal or a skilling tea, a combat drink is trigger-gated — re-drunk
  * on a cooldown, or on an HP/MP condition — rather than a static "equipped =
@@ -60,15 +62,20 @@ const CAST_SPEED_BUFF_TYPE = '/buff_types/cast_speed';
  * @param {Array<{catagoryHrid?: string, buffs?: Array<{typeHrid?: string, flatBoost?: number}>}|null>} drinks -
  *   `player.drinks`
  * @param {number} drinkConcentration - `player.combatDetails.combatStats.drinkConcentration`
- * @returns {number} Flat boost from the equipped combat drinks, concentration-adjusted
+ * @param {number} attackLevel - `player.attackLevel`, what a level boost's ratio is taken of
+ * @returns {number} Cast speed from the equipped combat drinks, concentration-adjusted
  */
-function liveDrinkCastSpeedBoost(drinks, drinkConcentration) {
+function liveDrinkCastSpeedBoost(drinks, drinkConcentration, attackLevel) {
     const multiplier = drinkConcentration > 0 ? 1 + drinkConcentration : 1;
     let total = 0;
     for (const drink of drinks ?? []) {
         if (!drink?.catagoryHrid?.includes('drink')) continue;
         for (const buff of drink?.buffs ?? []) {
             if (buff?.typeHrid === CAST_SPEED_BUFF_TYPE) total += (buff.flatBoost || 0) * multiplier;
+            if (buff?.typeHrid === ATTACK_LEVEL_BUFF_TYPE) {
+                const levels = attackLevel * (buff.ratioBoost || 0) + (buff.flatBoost || 0);
+                total += (levels * multiplier) / 2000;
+            }
         }
     }
     return total;
@@ -120,7 +127,11 @@ export function getCurrentAbilityTimingStats() {
             abilityHaste: player.combatDetails.combatStats.abilityHaste,
             castSpeed:
                 player.combatDetails.combatStats.castSpeed +
-                liveDrinkCastSpeedBoost(player.drinks, player.combatDetails.combatStats.drinkConcentration),
+                liveDrinkCastSpeedBoost(
+                    player.drinks,
+                    player.combatDetails.combatStats.drinkConcentration,
+                    player.attackLevel
+                ),
             attackLevel: player.attackLevel,
         };
     } catch (error) {
