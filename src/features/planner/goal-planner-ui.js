@@ -69,7 +69,7 @@ import { shortDuration } from '../../utils/overlay-format.js';
 import { buildPlannerContext, planWithVolumes, coinsHeld, goalNames } from './goal-planner-context.js';
 import { prepareRouteInput, routeCacheKey, runRouteSearch, ROUTE_OBJECTIVES } from './leveling-route.js';
 import {
-    loadGoals,
+    loadGoalsChecked,
     tryAddGoal,
     MAX_GOALS,
     tryRemoveGoal,
@@ -387,6 +387,8 @@ class GoalPlannerPanel {
         this.loaded = null;
         /** The goals are being read, so an empty list says nothing yet; the Next Goal Step tile asks too */
         this.reading = false;
+        /** The last read of the goals failed, so an empty list is not "none" */
+        this.unread = false;
         /**
          * Presses the store has not answered yet (`adding`), and goals removed this session (`removed`): every
          * list read from the store is shown with these applied, so the list follows the press, not the write
@@ -497,6 +499,7 @@ class GoalPlannerPanel {
         this.pendingReprice = false;
         this.loaded = null;
         this.reading = false;
+        this.unread = false;
         this.formType = null;
         this.addNotice = null;
         this.adding.clear();
@@ -525,7 +528,7 @@ class GoalPlannerPanel {
         // An edit from before the panel was last turned off may still be on its way to storage
         await this.writes.get(dataManager.getCurrentCharacterId() || null);
         if (!current()) return;
-        const goals = await loadGoals();
+        const { goals, readable } = await loadGoalsChecked();
         if (!current()) return;
         const snapshot = await loadSnapshot();
         if (!current()) return;
@@ -537,6 +540,7 @@ class GoalPlannerPanel {
         // only have the save time.
         this.pricedAt = snapshot ? (snapshot.pricedAt !== undefined ? snapshot.pricedAt : snapshot.computedAt) : null;
         this.reading = false;
+        this.unread = !readable;
         this._render();
     }
 
@@ -848,7 +852,10 @@ class GoalPlannerPanel {
         this.addNotice = null;
         this.formType = null;
         // A save writes the whole list, so it carries an earlier removal that failed
-        if (outcome === 'added') this.removeNotice = null;
+        if (outcome === 'added') {
+            this.removeNotice = null;
+            this.unread = false;
+        }
         this._render();
         await this.replan();
     }
@@ -1102,7 +1109,9 @@ class GoalPlannerPanel {
                 span(
                     this.reading
                         ? 'Reading your goals…'
-                        : 'No goals yet. Add one above and the planner will work out the order and the bill.',
+                        : this.unread
+                          ? 'Your goals could not be read. They are not lost; reload the page to try again.'
+                          : 'No goals yet. Add one above and the planner will work out the order and the bill.',
                     {
                         display: 'block',
                         color: COLORS.textDim,

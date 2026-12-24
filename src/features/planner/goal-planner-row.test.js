@@ -22,6 +22,7 @@ const game = vi.hoisted(() => ({
     plans: [],
     pricedAt: null,
     reading: false,
+    unread: false,
     toggles: 0,
 }));
 
@@ -41,6 +42,9 @@ vi.mock('./goal-planner-ui.js', () => ({
         },
         get pricedAt() {
             return game.pricedAt;
+        },
+        get unread() {
+            return game.unread;
         },
         get reading() {
             return game.reading;
@@ -92,6 +96,7 @@ describe('the next goal step tile', () => {
         game.plans = [];
         game.pricedAt = null;
         game.reading = false;
+        game.unread = false;
         game.toggles = 0;
     });
 
@@ -110,6 +115,11 @@ describe('the next goal step tile', () => {
     test('while the goals are being read it says so rather than that there are none', () => {
         game.reading = true;
         expect(draw().textContent).toBe('Reading your goals…');
+    });
+
+    test('goals that could not be read are not called none', () => {
+        game.unread = true;
+        expect(draw().textContent).toBe('Goals could not be read');
     });
 
     test('the head of the ordered list is what it draws', () => {

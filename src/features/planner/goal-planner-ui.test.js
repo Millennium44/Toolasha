@@ -53,7 +53,11 @@ vi.mock('../../core/storage.js', () => ({
             return value;
         },
         tryGet: async (key) =>
-            store.data[key] != null ? { found: true, value: store.data[key] } : { found: false, value: null },
+            store.failReads
+                ? null
+                : store.data[key] != null
+                  ? { found: true, value: store.data[key] }
+                  : { found: false, value: null },
         set: async (key, value, _name, _immediate, options = {}) => {
             // A debounced write that has not been sent: it answers when the test sends it
             if (store.held) await new Promise((send) => store.held.push(send));
@@ -388,6 +392,22 @@ describe('the character-switch boundary', () => {
         await goalPlannerPanel.loaded;
         expect(goalPlannerPanel.reading).toBe(false);
         expect(goalPlannerPanel.bodyEl.textContent).not.toContain('Reading your goals');
+    });
+
+    test('goals that could not be read are not called none, until they are', async () => {
+        store.data.goalPlannerGoals_char1 = [];
+        store.failReads = true;
+        try {
+            goalPlannerPanel.show();
+            await goalPlannerPanel.loaded;
+        } finally {
+            store.failReads = false;
+        }
+        expect(goalPlannerPanel.bodyEl.textContent).toContain('could not be read');
+        expect(goalPlannerPanel.bodyEl.textContent).not.toContain('No goals yet');
+
+        await goalPlannerPanel.load();
+        expect(goalPlannerPanel.bodyEl.textContent).toContain('No goals yet');
     });
 
     test('a late snapshot cannot replace the arriving character plans', async () => {

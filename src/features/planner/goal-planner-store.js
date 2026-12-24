@@ -273,6 +273,14 @@ function cleanGoals(list) {
  * @returns {Promise<Array<Object>>} Normalised goals, oldest first
  */
 export async function loadGoals() {
+    return (await loadGoalsChecked()).goals;
+}
+
+/**
+ * {@link loadGoals}, saying whether they could be read: an empty list that could not is not "no goals".
+ * @returns {Promise<{goals: Array<Object>, readable: boolean}>}
+ */
+export async function loadGoalsChecked() {
     try {
         claimGoals();
         const owner = currentOwner();
@@ -282,10 +290,10 @@ export async function loadGoals() {
         // A switch inside the read overtook it (load() answers false then): `previous` is the departed
         // character's list, and putting it back would let the new character's load fold it into their key
         if (!readable && currentOwner() === owner) goalsRecord.set(previous);
-        return cleanGoals(goalsRecord.get());
+        return { goals: cleanGoals(goalsRecord.get()), readable };
     } catch (error) {
         console.error('[GoalPlanner] Loading goals failed:', error);
-        return [];
+        return { goals: [], readable: false };
     }
 }
 

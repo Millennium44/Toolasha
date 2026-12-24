@@ -76,6 +76,11 @@ registerRow({
             container.title = '';
             return;
         }
+        if (!goals.length && goalPlannerPanel?.unread) {
+            row(container, [{ text: 'Goals could not be read', color: ROW_COLORS.dim, ellipsis: true }]);
+            container.title = 'They are not lost. Reload the page to try again.';
+            return;
+        }
         if (!goals.length) {
             row(container, [{ text: 'No goals — click to plan', color: ROW_COLORS.dim, ellipsis: true }]);
             container.title = 'The goal planner has nothing to plan.\nDouble-click to add a goal.';
