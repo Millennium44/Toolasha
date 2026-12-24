@@ -147,7 +147,7 @@ Comparing your lab fights with the sim no longer counts Retaliation as extra swi
 
 ### Sim Accuracy ignores breaks in combat
 
-Stopping combat and coming back to the same zone while recording no longer counts the break as fight time, which made your real DPS and XP rates read low.
+Stopping combat and coming back to the same zone while recording no longer counts the break as fight time, which made your real DPS and XP rates read low. Consumables vs sim now compares a run at the difficulty it was fought at, and leaves out older runs that never recorded one.
 
 ### Ability cast times count your coffee correctly
 
