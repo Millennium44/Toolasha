@@ -51,9 +51,15 @@ vi.mock('../../core/storage.js', () => ({
         },
         getJSON: async (key) => {
             // The value is read when the read starts, as IndexedDB does; a held read only delivers it late
-            const value = mocks.stored.get(key) ?? null;
+            const value = mocks.unreadable ? null : (mocks.stored.get(key) ?? null);
             if (mocks.loadGate) await mocks.loadGate;
             return value;
+        },
+        tryGet: async (key) => {
+            const value = mocks.stored.get(key) ?? null;
+            if (mocks.loadGate) await mocks.loadGate;
+            if (mocks.unreadable) return null;
+            return { found: value !== null, value };
         },
         set: async (key, value) => {
             mocks.stored.set(key, value);
@@ -579,6 +585,7 @@ describe('a bulk write on top of an untouched one keeps the older undo copy', ()
     afterEach(() => {
         mocks.persist = false;
         mocks.loadGate = null;
+        mocks.unreadable = false;
     });
 
     /** Hold every storage read until the returned release is called. @returns {Function} */
@@ -635,6 +642,18 @@ describe('a bulk write on top of an untouched one keeps the older undo copy', ()
         releaseAgain();
         await recordingAgain;
         expect(mocks.stored.get(bulkSnapshotKey())).toBeNull();
+    });
+
+    test('an older copy that cannot be read stops the bulk write, and is still there afterwards', async () => {
+        await applyPresets(['essentials']);
+        const older = mocks.stored.get(bulkSnapshotKey());
+        mocks.written = [];
+
+        mocks.unreadable = true;
+        await expect(saveBulkSnapshot(captureBulkOwner())).rejects.toThrow('could not be read');
+        expect(await applyPresets(['essentials'])).toBeNull();
+        expect(mocks.written).toEqual([]);
+        expect(mocks.stored.get(bulkSnapshotKey())).toEqual(older);
     });
 
     test('a record for a copy a newer bulk write replaced writes nothing', async () => {

@@ -410,6 +410,11 @@ vi.mock('../../core/storage.js', () => ({
             if (mocks.snapshotGate) await mocks.snapshotGate;
             return mocks.store.has(key) ? mocks.store.get(key) : fallback;
         },
+        tryGet: async (key) => {
+            if (mocks.snapshotGate) await mocks.snapshotGate;
+            return mocks.store.has(key) ? { found: true, value: mocks.store.get(key) } : { found: false, value: null };
+        },
+        parseJSON: (raw, _key, fallback = null) => raw ?? fallback,
         setJSON: async (key, value) => {
             if (mocks.snapshotGate) await mocks.snapshotGate;
             if (mocks.snapshotWrite === 'throw') throw new Error('disk full');

@@ -706,14 +706,18 @@ export function isBulkOwnerCurrent(owner) {
  * to put back.
  * @param {{key: string}} [owner] - Captured owner; defaults to the current character
  * @returns {Promise<Object<string, boolean>>} The snapshot that was saved
- * @throws {Error} When storage refuses the write — the caller must not go on
- *   to change anything it could not then undo
+ * @throws {Error} When storage refuses the write, or an older copy cannot be read — the
+ *   caller must not go on to change anything it could not then undo
  */
 export async function saveBulkSnapshot(owner = captureBulkOwner()) {
     const current = currentBulkValues();
     // A bulk write on top of an untouched one keeps the older way back: three presses of a preset must not leave
     // Restore able to reach only the first press's result. Any switch changed since (by hand, a sync) starts afresh.
-    const existing = await loadBulkRecord(owner);
+    // An older copy that cannot be read is not an absent one: saving over it would lose the way back it holds.
+    const key = bulkSnapshotKey(owner.characterId);
+    const read = await storage.tryGet(key, 'settings');
+    if (!read) throw new Error('The saved undo snapshot could not be read');
+    const existing = asBulkRecord(read.found ? storage.parseJSON(read.value, key, null) : null);
     const after = existing?.[BULK_AFTER_FIELD];
     const untouched =
         after &&
@@ -782,7 +786,14 @@ export async function loadBulkSnapshot(owner = captureBulkOwner()) {
  * @returns {Promise<Object|null>}
  */
 async function loadBulkRecord(owner) {
-    const record = await storage.getJSON(bulkSnapshotKey(owner.characterId), 'settings', null);
+    return asBulkRecord(await storage.getJSON(bulkSnapshotKey(owner.characterId), 'settings', null));
+}
+
+/**
+ * @param {*} record - A stored value
+ * @returns {Object|null} The record, or null for anything that is not one
+ */
+function asBulkRecord(record) {
     return record && typeof record === 'object' ? record : null;
 }
 
