@@ -784,6 +784,15 @@ describe('high-enhancement equipment follows the net worth value source', () => 
         spy.mockRestore();
     });
 
+    test('changing how keys are priced reprices the chest tiles', () => {
+        inventoryBadgeManager.initialize();
+        const spy = vi.spyOn(inventoryBadgeManager, 'renderAllBadges').mockResolvedValue();
+        mocks.settingListeners.profitCalc_keyPricingMode?.();
+        expect(spy).toHaveBeenCalledTimes(1);
+        inventoryBadgeManager.disable();
+        spy.mockRestore();
+    });
+
     test('a forced reprice tells its listeners once the render has finished', async () => {
         inventoryBadgeManager.initialize();
         const order = [];

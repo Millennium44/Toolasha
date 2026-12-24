@@ -55,6 +55,16 @@ describe('the settings list', () => {
 });
 
 describe('diffSignatures', () => {
+    test('a change of key pricing or the buy tick is a change of valuation: held chests come off their key', () => {
+        settings.values = { profitCalc_keyPricingMode: 'ask', profitCalc_patientTickBuy: false };
+        const before = readValuationSignature();
+        settings.values = { profitCalc_keyPricingMode: 'bid', profitCalc_patientTickBuy: true };
+        expect(diffSignatures(before, readValuationSignature()).map((c) => c.id)).toEqual([
+            'profitCalc_keyPricingMode',
+            'profitCalc_patientTickBuy',
+        ]);
+    });
+
     test('nothing seen before gives no change, equal gives none, a flip on then off between readings gives none', () => {
         const a = { networth_includeTaskTokens: true };
         expect(diffSignatures(null, a)).toEqual([]);

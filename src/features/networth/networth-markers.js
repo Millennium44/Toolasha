@@ -45,6 +45,9 @@ export const VALUATION_SETTINGS = [
     // Labyrinth tokens are priced through the profit calculator's pricing settings
     'profitCalc_pricingMode',
     'profitCalc_patientTickSell',
+    // A held chest comes off the price of its key, which reads these two
+    'profitCalc_keyPricingMode',
+    'profitCalc_patientTickBuy',
     // A base item can be priced at its craft cost, which moves every enhanced piece valued by cost
     'enhanceSim_baseItemCraftingCost',
     IRONCOW_VALUATION_SETTING,
@@ -226,6 +229,8 @@ const LABELS = {
     guildTokenCreditRate: 'Guild token credit rate',
     profitCalc_pricingMode: 'Profit pricing mode',
     profitCalc_patientTickSell: 'Patient tick on sells',
+    profitCalc_keyPricingMode: 'Key pricing',
+    profitCalc_patientTickBuy: 'Patient tick on buys',
     enhanceSim_baseItemCraftingCost: 'Base item crafting cost',
     [IRONCOW_VALUATION_SETTING]: 'Iron Cow valuation',
     untradableCapeBaseValue: 'Untradable cape base value',
