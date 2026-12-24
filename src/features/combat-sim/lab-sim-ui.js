@@ -276,6 +276,10 @@ const MIN_PANEL_HEIGHT = 300;
  * Per character, since what is worth checking depends on what that character wears.
  */
 const CHECKED_SWAPS_KEY = 'labSimCheckedSwaps';
+/** How long after a failed read of the queued swaps to try again, each once */
+const SWAP_RETRY_DELAYS_MS = [2000, 5000, 15000, 30000];
+const SWAPS_UNREAD_NOTE = 'Your saved swaps could not be read yet.';
+const SWAPS_UNREAD_RUN_NOTE = 'Your saved swaps could not be read yet, so nothing was run. Try again.';
 /** The Tune triggers section's choices (open, include, precision, unticked loadouts), per character */
 const TRIGGER_CHOICES_KEY = 'labSimTriggerChoices';
 
@@ -1346,6 +1350,10 @@ class LabSimUI {
         // it moved: an edit made while the read was in flight is already saved, and the read holds the older value
         this._tokenBuffEdits = 0;
         this._swapEdits = 0;
+        this._swapReads = 0;
+        this._swapReadApplied = 0;
+        this._swapRetryTimer = null;
+        this._swapRetries = 0;
         // Whether this character's stored queues have been read back; until then an option toggle must not write
         this._swapsLoaded = false;
         // Option paths toggled before then, laid over the stored options once they arrive
@@ -2397,6 +2405,7 @@ class LabSimUI {
         this._triggerBase = this._tokenBase = this._swapsBase = null;
         this._swapsUnread = null;
         this._swapsRetry = null;
+        this._clearSwapRetryTimer();
         this._tokenReset = false;
         void this._restoreUpgradeSelection(startupReads);
         void this._restoreTokenBuffLevels(startupReads);
@@ -5488,6 +5497,39 @@ class LabSimUI {
     }
 
     /**
+     * Stop waiting to read an unread queue again, and forget how often it has been tried.
+     * @private
+     */
+    _clearSwapRetryTimer() {
+        clearTimeout(this._swapRetryTimer);
+        this._swapRetryTimer = null;
+        this._swapRetries = 0;
+    }
+
+    /**
+     * Say that the saved swaps are unread, and try again shortly, a few times at most.
+     * @private
+     */
+    _onSwapsUnread() {
+        for (const kind of ['combat', 'skilling']) this._setSwapNote(kind, SWAPS_UNREAD_NOTE, true);
+        if (this._swapRetryTimer || this._swapRetries >= SWAP_RETRY_DELAYS_MS.length) return;
+        this._swapRetryTimer = setTimeout(() => {
+            this._swapRetryTimer = null;
+            void this._retryUnreadSwaps();
+        }, SWAP_RETRY_DELAYS_MS[this._swapRetries++]);
+    }
+
+    /**
+     * Read an unread queue before a run uses it.
+     * @returns {Promise<boolean>} False when it still could not be read, so a run would check only part of it
+     * @private
+     */
+    async _readSwapsForRun() {
+        if (this._swapsUnread) await this._retryUnreadSwaps();
+        return !this._swapsUnread;
+    }
+
+    /**
      * Read the queues again after a read that failed, so what was changed meanwhile can be merged and saved.
      * Does nothing while they are read, or for another character.
      * @returns {Promise<void>|undefined}
@@ -5535,19 +5577,20 @@ class LabSimUI {
     async _restoreCheckedSwaps({ replace = false } = {}, reads = DIRECT_READS) {
         const ownerId = dataManager.getCurrentCharacterId();
         const editsBefore = this._swapEdits;
+        // Reads can overlap (startup, a retry, a sync pull): one older than a read that worked is out of date
+        const readNumber = ++this._swapReads;
         // Only before the first read is applied: after it, memory already holds the stored queues
-        const base = this._swapsLoaded
-            ? null
-            : (this._swapsBase ||= {
-                  combat: [...this._checkedSwaps.combat],
-                  skilling: [...this._checkedSwaps.skilling],
-              });
+        if (!this._swapsLoaded) {
+            this._swapsBase ||= {
+                combat: [...this._checkedSwaps.combat],
+                skilling: [...this._checkedSwaps.skilling],
+            };
+        }
         // The queues as they stood when the read began, to merge from should it fail
         const before = {
             combat: [...this._checkedSwaps.combat],
             skilling: [...this._checkedSwaps.skilling],
         };
-        const retrying = Boolean(this._swapsUnread);
         let read = null;
         try {
             read = await reads.checked(CHECKED_SWAPS_KEY, 'settings');
@@ -5555,15 +5598,28 @@ class LabSimUI {
             console.error('[LabSimUI] Failed to restore checked swaps:', error);
         }
         if (!this.panel || !this._stillSameCharacter(ownerId)) return;
+        if (readNumber < this._swapReadApplied) return;
         if (!read?.ok) {
             // Unread is not empty: hold every write (see `_saveCheckedSwaps`) until a read works, and merge
             // what the player changes until then
             this._swapsUnread = ownerId;
             this._swapsLoaded = false;
             this._swapsBase ||= before;
+            this._onSwapsUnread();
             return;
         }
+        this._swapReadApplied = readNumber;
+        // Judged now, not when the read began: another read may have loaded the queues or failed since
+        const base = this._swapsLoaded ? null : this._swapsBase;
+        const wasUnread = Boolean(this._swapsUnread);
         this._swapsUnread = null;
+        this._clearSwapRetryTimer();
+        if (wasUnread) {
+            for (const kind of ['combat', 'skilling']) {
+                const note = this.panel.querySelector(`#mwi-labsim-swap-note-${kind}`);
+                if (note?.textContent === SWAPS_UNREAD_NOTE) this._setSwapNote(kind, '');
+            }
+        }
         const saved = read.value;
         const edited = this._swapEdits !== editsBefore;
         this._swapsBase = null;
@@ -5604,17 +5660,29 @@ class LabSimUI {
                     return !had.has(key) || has.has(key);
                 });
                 const queued = new Set(queue.map(checkedSwapKey));
-                for (const swap of now) {
+                const added = now.filter((swap) => {
                     const key = checkedSwapKey(swap);
-                    if (!had.has(key) && !queued.has(key)) queue.push(swap);
+                    return !had.has(key) && !queued.has(key);
+                });
+                // Past the limit it is stored swaps that give way, never one just added
+                const room = MAX_QUEUED_SWAPS - added.length;
+                const leftOut = queue.slice(room);
+                this._checkedSwaps[kind] = [...queue.slice(0, room), ...added];
+                if (leftOut.length) {
+                    const gameData = buildGameDataPayload();
+                    this._setSwapNote(
+                        kind,
+                        `At most ${MAX_QUEUED_SWAPS} swaps at a time. Left out: ` +
+                            `${leftOut.map((swap) => describeCheckedSwap(swap, gameData)).join(', ')}.`,
+                        true
+                    );
                 }
-                this._checkedSwaps[kind] = queue.slice(0, MAX_QUEUED_SWAPS);
             }
             this._renderSwapChips(kind);
         }
         // The sections' collapsed state came back with the options
         this._applyLabSectionStates();
-        if (toggled.length || edited || retrying) void this._saveCheckedSwaps();
+        if (toggled.length || edited || wasUnread) void this._saveCheckedSwaps();
     }
 
     /**
@@ -5681,9 +5749,13 @@ class LabSimUI {
      */
     async _onCheckSwapsCombat() {
         // A queue that could not be read is read before it is called empty
-        if (this._swapsUnread) await this._retryUnreadSwaps();
+        if (this._swapsUnread) await this._readSwapsForRun();
         if (this._upgradeRunning || this._skillingRunning || this._runStarting || this.isRunning) return;
         const queue = this._checkedSwaps.combat.slice();
+        if (this._swapsUnread) {
+            this._setSwapNote('combat', SWAPS_UNREAD_RUN_NOTE, true);
+            return;
+        }
         if (!queue.length) {
             this._setSwapNote('combat', 'Add a swap to check first.', true);
             return;
@@ -5923,9 +5995,13 @@ class LabSimUI {
      */
     async _onCheckSwapsSkilling() {
         // A queue that could not be read is read before it is called empty
-        if (this._swapsUnread) await this._retryUnreadSwaps();
+        if (this._swapsUnread) await this._readSwapsForRun();
         if (this._skillingRunning || this._upgradeRunning || this._runStarting || this.isRunning) return;
         const queue = this._checkedSwaps.skilling.slice();
+        if (this._swapsUnread) {
+            this._setSwapNote('skilling', SWAPS_UNREAD_RUN_NOTE, true);
+            return;
+        }
         if (!queue.length) {
             this._setSwapNote('skilling', 'Add a swap to check first.', true);
             return;
@@ -6065,6 +6141,18 @@ class LabSimUI {
             return;
         }
         const isAllFights = plan.kind === 'allFights';
+
+        // The queued swaps ride along, so an unread queue is read first, as Check does (an ability-order-only run
+        // has no table for them)
+        if (this._swapsUnread && !plan.orderOnly) {
+            const read = await this._readSwapsForRun();
+            if (!isCurrent()) return release();
+            if (!read) {
+                this._setSwapNote('combat', SWAPS_UNREAD_RUN_NOTE, true);
+                this._setStatus(SWAPS_UNREAD_RUN_NOTE);
+                return release();
+            }
+        }
 
         const crates = this.getSelectedCrates();
 
@@ -13664,6 +13752,7 @@ class LabSimUI {
         this._swapsBase = null;
         this._swapsUnread = null;
         this._swapsRetry = null;
+        this._clearSwapRetryTimer();
         this._optionEdits = [];
         this._upgradeOrderSection = null;
         this._clearVerify();

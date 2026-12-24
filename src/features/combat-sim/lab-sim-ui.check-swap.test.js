@@ -108,6 +108,7 @@ vi.mock('../../core/storage.js', () => ({
             if (storage.unreadable) return null;
             if (key in storage.pending) {
                 const value = await storage.pending[key];
+                if (value === 'read failed') return null;
                 return value == null ? { found: false, value: null } : { found: true, value };
             }
             return key in storage.values ? { found: true, value: storage.values[key] } : { found: false, value: null };
@@ -457,6 +458,7 @@ describe('Check a swap', () => {
     afterEach(() => {
         game.itemDetailMap = {};
         storage.values = {};
+        storage.unreadable = false;
         ui.destroy();
     });
 
@@ -624,6 +626,99 @@ describe('Check a swap', () => {
         expect(storage.written['labSimCheckedSwaps_alt']).toBeUndefined();
         expect(storage.written['labSimCheckedSwaps_me']).toBeUndefined();
         game.characterId = 'me';
+    });
+
+    const note = () => ui.panel.querySelector('#mwi-labsim-swap-note-combat').textContent;
+    const add = (level) => {
+        type('combat', 'Sinister Cape', String(level));
+        ui.panel.querySelector('#mwi-labsim-swap-add-combat').click();
+    };
+    const capes = (...levels) => ({ combat: levels.map((level) => ({ hrid: CAPE, level })), skilling: [] });
+    const buildUnread = async () => {
+        ui.destroy();
+        storage.written = {};
+        storage.unreadable = true;
+        ui.buildPanel();
+        await settle();
+    };
+
+    test('a pulled queue read that fails after a newer one worked changes nothing', async () => {
+        const key = 'labSimCheckedSwaps_me';
+        storage.values[key] = capes(5);
+        ui.destroy();
+        ui.buildPanel();
+        await settle();
+        let fail;
+        storage.pending[key] = new Promise((resolve) => {
+            fail = resolve;
+        });
+        const older = ui._adoptPulledSettings({ settings: [key] });
+        await settle();
+        delete storage.pending[key];
+        storage.values[key] = capes(5, 6);
+        await ui._adoptPulledSettings({ settings: [key] });
+        fail('read failed');
+        await older;
+        await settle();
+
+        ui.panel.querySelectorAll('[data-swap-remove]')[1].click();
+        await settle();
+
+        expect(chips('combat')).toEqual(['Sinister Cape +5']);
+        expect(storage.written[key].combat.map((swap) => swap.level)).toEqual([5]);
+        expect(note()).toBe('');
+    });
+
+    test('a swap added while the queue was unread is kept past the limit, and what gave way is said', async () => {
+        storage.values['labSimCheckedSwaps_me'] = capes(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12);
+        await buildUnread();
+        add(13);
+        await settle();
+        storage.unreadable = false;
+        add(14);
+        await settle();
+
+        expect(storage.written['labSimCheckedSwaps_me'].combat.map((swap) => swap.level)).toEqual([
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14,
+        ]);
+        expect(note()).toContain('Left out:');
+        expect(note()).toContain('+11');
+        expect(note()).toContain('+12');
+    });
+
+    test('an unread queue is said, and read again on its own', async () => {
+        storage.values['labSimCheckedSwaps_me'] = capes(5);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            ui.destroy();
+            storage.unreadable = true;
+            ui.buildPanel();
+            await vi.advanceTimersByTimeAsync(50);
+            expect(note()).toBe('Your saved swaps could not be read yet.');
+
+            storage.unreadable = false;
+            await vi.advanceTimersByTimeAsync(2000);
+
+            expect(chips('combat')).toEqual(['Sinister Cape +5']);
+            expect(note()).toBe('');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    test.each([
+        ['nothing added', []],
+        ['one added', [7]],
+    ])('Check runs nothing on a queue still unread (%s), and says why', async (_name, levels) => {
+        await buildUnread();
+        levels.forEach(add);
+        await settle();
+        sim.calls.length = 0;
+
+        await ui._onCheckSwapsCombat();
+
+        expect(note()).toBe('Your saved swaps could not be read yet, so nothing was run. Try again.');
+        expect(sim.calls).toHaveLength(0);
     });
 
     test('Check with nothing queued does nothing', async () => {
@@ -822,6 +917,22 @@ describe('Check a swap', () => {
             game.skipLevels = {};
             game.players = [];
             game.editedDTOs = null;
+        });
+
+        test('an Upgrade run reads an unread queue first, and runs nothing while it cannot', async () => {
+            storage.values['labSimCheckedSwaps_me'] = { combat: [{ hrid: CAPE, level: 7 }], skilling: [] };
+            storage.unreadable = true;
+            await twoFights(5, 5);
+            saveSpy = vi.spyOn(ui, '_saveLabUpgradeResults').mockImplementation(() => {});
+            tickOnly('combat_level');
+
+            await ui._onUpgradeAnalyze();
+            expect(allSpy).not.toHaveBeenCalled();
+            expect(status()).toContain('could not be read yet');
+
+            storage.unreadable = false;
+            await ui._onUpgradeAnalyze();
+            expect(allSpy.mock.calls[0][0].extraCandidates).toHaveLength(1);
         });
 
         test('an all-fights run hands the queued candidates to the analysis and draws and saves their row', async () => {
