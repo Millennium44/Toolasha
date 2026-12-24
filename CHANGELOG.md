@@ -106,6 +106,20 @@ On the best valuation, enhancement and net worth costs now update when you level
 - Time-to-fill no longer compares your listing with itself.
 - The reroll spend badge includes finished tasks you have not claimed yet.
 
+### A steadier clear chance during Labyrinth fights
+
+- The live chance starts from the room's simulated chance and leans on the fight more as it goes on, so it no longer jumps to 0% or 100% early.
+- After a page reload mid-fight it keeps the real time left instead of starting a new two minutes.
+
+### Alchemy History counts every catalyst transmute
+
+Transmuting catalysts could log a success as a failure when it gave back the catalyst in your slot, or when the same catalyst was both input and slotted. New sessions count these; older ones keep their figures.
+
+### Key pricing updates everything that uses it
+
+- Changing how dungeon keys are priced now updates net worth and chest values right away.
+- Reloading mid-fight in another game language no longer lists the same monster twice in the damage panel.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights
