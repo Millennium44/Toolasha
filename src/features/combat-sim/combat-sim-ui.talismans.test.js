@@ -888,7 +888,12 @@ describe('the Talismans chip', () => {
         mocks.editedDTOs = null;
         const note = () => ui.panel.querySelector('#mwi-csim-upgrade-all-note');
         // Through the real checkbox, as a player ticks it
-        ui._talismanRanking = { rerollProblem: () => 'no_ranking', isBusy: () => false, detach() {}, triedBeltFor: () => null };
+        ui._talismanRanking = {
+            rerollProblem: () => 'no_ranking',
+            isBusy: () => false,
+            detach() {},
+            triedBeltFor: () => null,
+        };
         box().checked = true;
         box().dispatchEvent(new Event('change', { bubbles: true }));
         expect(note().style.display).toBe('block');
@@ -896,7 +901,12 @@ describe('the Talismans chip', () => {
         expect(note().textContent).toMatch(/Talisman lines/);
         expect(note().textContent).not.toMatch(/No spare combat talismans/);
         // A usable ranking (a result exists, no player to compare with yet): nothing said about a missing one
-        ui._talismanRanking = { rerollProblem: () => 'other_player', isBusy: () => false, detach() {}, triedBeltFor: () => null };
+        ui._talismanRanking = {
+            rerollProblem: () => 'other_player',
+            isBusy: () => false,
+            detach() {},
+            triedBeltFor: () => null,
+        };
         box().dispatchEvent(new Event('change', { bubbles: true }));
         expect(note().textContent).toMatch(/your own spares are tried/);
         expect(note().textContent).not.toMatch(/Run "Talisman lines"/);
@@ -945,7 +955,12 @@ describe('the Talismans chip', () => {
             labels: ['Me'],
             skipped: [],
         });
-        ui._talismanRanking = { rerollProblem: () => 'no_ranking', isBusy: () => false, detach() {}, triedBeltFor: () => null };
+        ui._talismanRanking = {
+            rerollProblem: () => 'no_ranking',
+            isBusy: () => false,
+            detach() {},
+            triedBeltFor: () => null,
+        };
         const text = ui._talismanNoteLines().join(' ');
         expect(text).toMatch(/0 spare swaps to try/);
         expect(text).toMatch(/Talisman lines/);
@@ -1054,7 +1069,9 @@ describe('a build with no belt', () => {
         tick();
         ui._allPlayersRoster.mockReturnValue(null);
         ui._talismanRanking = section(TRIED);
-        expect(ui._talismanNoteLines().join(' ')).toMatch(/you wear no Talisman Belt.*Dragon Belt \(40\.0M coins to buy\)/);
+        expect(ui._talismanNoteLines().join(' ')).toMatch(
+            /you wear no Talisman Belt.*Dragon Belt \(40\.0M coins to buy\)/
+        );
     });
 
     test('the cost cell and label: priced, in the bag and no price', () => {

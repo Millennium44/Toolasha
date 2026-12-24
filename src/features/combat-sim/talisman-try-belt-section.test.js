@@ -348,7 +348,9 @@ describe('a ranking on a tried belt', () => {
                 'Nothing on the character changed. The belt was priced when the ranking ran.'
         );
         const total = q('tried-total').textContent;
-        expect(total).toMatch(/^Belt and recommended set together: \+[\d.]+K? \(\+[\d.]+%\) DPS over no belt, for 200\.0M coins for the belt, plus/);
+        expect(total).toMatch(
+            /^Belt and recommended set together: \+[\d.]+K? \(\+[\d.]+%\) DPS over no belt, for 200\.0M coins for the belt, plus/
+        );
         expect(total).toContain('orbs, not priced in coins; cores not counted');
         expect(total).toContain('A belt with no talisman in it does nothing by itself.');
         // The gain is the set's own sim against the sim with no talismans, not a sum of lines
@@ -618,10 +620,17 @@ describe('the belt the Upgrade tab reads', () => {
         host._refreshZonesNote = vi.fn();
         choose('try-belt-pick', '/items/orions_belt_refined');
         choose('try-belt-level', 5);
-        expect(section.triedBeltFor(dto, dto.hrid)).toMatchObject({ hrid: '/items/orions_belt_refined', level: 5, slots: 3 });
+        expect(section.triedBeltFor(dto, dto.hrid)).toMatchObject({
+            hrid: '/items/orions_belt_refined',
+            level: 5,
+            slots: 3,
+        });
         expect(host._refreshAllPlayersNote).toHaveBeenCalledTimes(2);
         expect(host._refreshZonesNote).toHaveBeenCalledTimes(2);
-        const worn = { ...dto, equipment: { ...dto.equipment, [BELT]: { hrid: '/items/dragon_belt', enhancementLevel: 0 } } };
+        const worn = {
+            ...dto,
+            equipment: { ...dto.equipment, [BELT]: { hrid: '/items/dragon_belt', enhancementLevel: 0 } },
+        };
         expect(section.triedBeltFor(worn, dto.hrid)).toBeNull();
     });
 

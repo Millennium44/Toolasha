@@ -190,7 +190,10 @@ describe('what it costs', () => {
 });
 
 test('a tried belt goes on a copy: the build is not changed', () => {
-    const dto = Object.freeze({ hrid: '/players/1', equipment: Object.freeze({ '/equipment_types/head': { hrid: 'h' } }) });
+    const dto = Object.freeze({
+        hrid: '/players/1',
+        equipment: Object.freeze({ '/equipment_types/head': { hrid: 'h' } }),
+    });
     const out = withTriedBelt(dto, { hrid: STAR, level: 3 });
     expect(out.equipment).toEqual({
         '/equipment_types/head': { hrid: 'h' },

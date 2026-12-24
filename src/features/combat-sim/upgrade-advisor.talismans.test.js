@@ -778,9 +778,9 @@ describe('a build with no belt, tried with one it does not wear', () => {
         expect(rowsOf(player({ 1: A2 }), TWO, tried(PRICED)).some((r) => r.type === 'talisman_belt')).toBe(false);
         expect(rowsOf(bare(), [], tried(PRICED))).toEqual([]);
         expect(rowsOf(bare(), TWO, null)).toEqual([]);
-        expect(
-            mod.generateTalismanCandidates(bare(), DATA, beltInputs(TWO, tried(PRICED)), { isSelf: false })
-        ).toEqual([]);
+        expect(mod.generateTalismanCandidates(bare(), DATA, beltInputs(TWO, tried(PRICED)), { isSelf: false })).toEqual(
+            []
+        );
         // The lab leaves talisman rows out, these included
         expect(advisor.candidateAppliesToDTO(rowsOf(bare(), TWO, tried(PRICED))[0], bare(), DATA)).toBe(false);
     });
@@ -809,7 +809,12 @@ describe('a build with no belt, tried with one it does not wear', () => {
     test('one tried-belt row in a plan, and never beside a bought belt', () => {
         const [a, both] = rowsOf(bare(), TWO, tried(PRICED));
         const beltRow = { type: 'equipment', slot: BELT, upgradeHrid: ORION, upgradeLevel: 0, cost: 5 };
-        const res = (candidate, saved) => ({ candidate, cost: candidate.cost, attemptsDelta: -saved, significant: true });
+        const res = (candidate, saved) => ({
+            candidate,
+            cost: candidate.cost,
+            attemptsDelta: -saved,
+            significant: true,
+        });
         for (const rows of [
             [res(a, 1), res(both, 2)],
             [res(a, 1), res(beltRow, 2)],
@@ -834,7 +839,9 @@ describe('a build with no belt, tried with one it does not wear', () => {
         expect(print(tried(PRICED))).not.toBe(print(tried(PRICED, { hrid: '/items/dragon_belt' })));
         expect(print(tried(PRICED))).not.toBe(print(null));
         const saved = mod.savedRerollTargets(
-            JSON.parse(JSON.stringify({ summary: { rerollTargets: mod.rerollTargetsToSave(beltInputs(TWO, tried(PRICED))) } }))
+            JSON.parse(
+                JSON.stringify({ summary: { rerollTargets: mod.rerollTargetsToSave(beltInputs(TWO, tried(PRICED))) } })
+            )
         );
         expect(saved.triedBelt).toEqual(tried(PRICED));
         // A worn belt: the signature and the saved targets have no new key
@@ -867,7 +874,10 @@ describe('a build with no belt, tried with one it does not wear', () => {
 
     test('the row says the belt is not owned, or held and not worn', () => {
         const say = (belt) => mod.talismanRowNote(rowsOf(bare(), TWO, belt)[0]);
-        expect(say(tried(PRICED))).toMatchObject({ text: 'belt not owned', title: expect.stringMatching(/you do not own/) });
+        expect(say(tried(PRICED))).toMatchObject({
+            text: 'belt not owned',
+            title: expect.stringMatching(/you do not own/),
+        });
         expect(say(tried(HELD)).text).toBe('belt not worn');
         expect(say(tried(PRICED, { needs: 'needs total level 1500, you have 900' })).title).toMatch(/you have 900/);
     });

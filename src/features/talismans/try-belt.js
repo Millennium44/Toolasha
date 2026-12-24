@@ -243,7 +243,9 @@ export function pickerNote(belt, choices, facts, tried) {
     }
     if (tried.needs) parts.push(tried.needs);
     else if (choice?.usable === null) {
-        parts.push(`needs ${choice.asks}${facts.isSelf ? ' (your level has not loaded)' : ' (their level is not known here)'}`);
+        parts.push(
+            `needs ${choice.asks}${facts.isSelf ? ' (your level has not loaded)' : ' (their level is not known here)'}`
+        );
     }
     const text = parts.join('; ');
     return `${text[0].toUpperCase()}${text.slice(1)}.`;

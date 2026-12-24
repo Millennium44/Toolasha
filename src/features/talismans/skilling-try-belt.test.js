@@ -116,7 +116,6 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
 const { talismanBonusesOf } = await import('../../utils/talisman-bonuses.js');
 const { SkillingTalismanSection } = await import('./skilling-talisman-section.js');
 
-
 const DRAGON = '/items/dragon_belt';
 const ORION = '/items/orions_belt';
 const line = (name, grade) => ({ hrid: `/talisman_modifiers/${name}`, grade });
@@ -203,7 +202,9 @@ test('no belt on the gear: ranked on the cheapest, with the gain over no belt wo
     // 2 x (.06 + .02) x 1.15 = 18.4% more than the 1000 an hour with no belt
     expect(result.bare.profitPerHour).toBeCloseTo(1000, 9);
     expect(result.combined.value).toBeCloseTo(184, 6);
-    expect(q('tried-total').textContent).toContain('+184 (+18.40%) Profit/hr over no belt, for 200.0M coins for the belt');
+    expect(q('tried-total').textContent).toContain(
+        '+184 (+18.40%) Profit/hr over no belt, for 200.0M coins for the belt'
+    );
     expect(q('tried-belt').textContent).toContain('Tried with Dragon Belt +0, a belt you do not own');
     expect(container.textContent).not.toContain('Your talismans now');
     expect(container.textContent).not.toContain('Your slotted talismans');
@@ -217,7 +218,9 @@ test('every orb on the market: the belt and the orbs add up to one total', async
     const text = q('tried-total').textContent;
     expect(section._orbs.scale.scale).toBe('market');
     const orbCoins = orbs * section._orbs.reference.weight;
-    expect(text).toContain(`for ~${formatKMB(2e8 + orbCoins)} coins (belt 200.0M, orbs ~${formatKMB(orbCoins)}; cores not counted)`);
+    expect(text).toContain(
+        `for ~${formatKMB(2e8 + orbCoins)} coins (belt 200.0M, orbs ~${formatKMB(orbCoins)}; cores not counted)`
+    );
     // Without the belt's price there is no total, and the orbs are not passed off as one
     delete mocks.prices[`${DRAGON}@0`];
     choose('try-belt-pick', DRAGON);

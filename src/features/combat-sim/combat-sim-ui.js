@@ -9173,8 +9173,8 @@ class CombatSimUI {
             : savedTargets
               ? savedTargets
               : this._talismanRanking
-              ? await this._talismanRanking.prepareRerolls(playerDTO, gameData, () => this._upgradeAborted)
-              : { rerolls: null, rerollStatus: 'no_ranking', limited: false };
+                ? await this._talismanRanking.prepareRerolls(playerDTO, gameData, () => this._upgradeAborted)
+                : { rerolls: null, rerollStatus: 'no_ranking', limited: false };
         return buildTalismanInputs({
             ownedRecords: dataManager.getCharacterTalismans?.() || [],
             modifierDetailMap: gameData?.talismanModifierDetailMap,

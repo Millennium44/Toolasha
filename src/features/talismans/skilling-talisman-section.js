@@ -315,8 +315,7 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
                         )));
         // Of the gear's changes, the tried belt is named as itself: another one picked, or a real one put on
         const triedNow = otherGear && result.triedBelt && gearType ? this._gearContextFor(gearType).tried : null;
-        const otherTried =
-            otherGear && result.triedBelt && triedBeltKey(triedNow) !== triedBeltKey(result.triedBelt);
+        const otherTried = otherGear && result.triedBelt && triedBeltKey(triedNow) !== triedBeltKey(result.triedBelt);
         const stale = otherAction || otherGear || otherBudget;
         note.style.display = stale ? 'block' : 'none';
         note.textContent = otherAction
@@ -324,10 +323,10 @@ export class SkillingTalismanSection extends TalismanRankingSectionBase {
             : otherTried
               ? `These figures are for ${result.gearLabel} with a tried ${result.triedBelt.label}, not the belt it has now. Rank again.`
               : otherGear
-              ? `These figures are for ${result.gearLabel}, not the gear the Optimizer shows now. Rank again.`
-              : otherBudget
-                ? 'These figures are for another budget. Rank again.'
-                : '';
+                ? `These figures are for ${result.gearLabel}, not the gear the Optimizer shows now. Rank again.`
+                : otherBudget
+                  ? 'These figures are for another budget. Rank again.'
+                  : '';
     }
 
     /** What a belt result was valued for, by the words the stale note uses */

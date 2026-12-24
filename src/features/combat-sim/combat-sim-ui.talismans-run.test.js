@@ -1156,7 +1156,10 @@ describe('Analyze with the Talismans chip', () => {
 
         test('a belt worn: the section is not asked and the inputs have no new key', async () => {
             mocks.triedBelt = TRIED;
-            mocks.editedDTOs.player1.equipment['/equipment_types/belt'] = { hrid: '/items/dragon_belt', enhancementLevel: 0 };
+            mocks.editedDTOs.player1.equipment['/equipment_types/belt'] = {
+                hrid: '/items/dragon_belt',
+                enhancementLevel: 0,
+            };
             await press();
             expect(mocks.triedCalls).toEqual([]);
             expect(Object.keys(seen[0].talismanInputs).sort()).toEqual([
