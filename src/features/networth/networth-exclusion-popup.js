@@ -27,7 +27,8 @@ function priceAtWornLevel(eq) {
     const ironCow = ironCowBook(eq.itemHrid, level);
     if (ironCow) return ironCow;
     const price = marketAPI.getPrice(eq.itemHrid, level);
-    if (price || level === 0) return price;
+    // A level listed with neither side quoted still answers with an entry, one holding two nulls
+    if (price?.ask > 0 || price?.bid > 0 || level === 0) return price;
     return marketAPI.getPrice(eq.itemHrid);
 }
 

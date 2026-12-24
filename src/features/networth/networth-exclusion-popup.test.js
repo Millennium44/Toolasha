@@ -157,6 +157,16 @@ describe('loadout exclusion amounts', () => {
         expect(loadoutEntry.amount).toBe(100);
     });
 
+    test('fall back to the base price when the worn level is listed with nothing on either side', () => {
+        market.prices = { [`${SWORD}:20`]: { ask: null, bid: null }, [`${SWORD}:0`]: { ask: 100, bid: null } };
+
+        const entries = networthExclusionPopup._buildSearchList(networthData(0));
+        const entry = entries.find((e) => e.type === 'loadout' && e.value === 'Boss');
+
+        expect(entry.amount).toBe(100);
+        expect(entry.unpriced).toBe(0);
+    });
+
     test('the expanded breakdown names and prices the worn level too', () => {
         state.exclusions = [{ type: 'loadout', value: 'Boss' }];
         market.prices = {
