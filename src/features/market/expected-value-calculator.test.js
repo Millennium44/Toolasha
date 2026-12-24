@@ -1872,6 +1872,43 @@ describe('a chest sold per copy: the game floors the tax on each unit', () => {
         }
     });
 
+    test('the startup batch answers what the worker script it replaced did', async () => {
+        const { calculateEVBatch } = await vi.importActual('../../utils/ev-worker-manager.js');
+        const priceMap = {
+            '/items/coin': { price: 1, canBeSold: false },
+            '/items/a': { price: 1237, canBeSold: true },
+            '/items/b': { price: 88.7, canBeSold: true },
+            '/items/c': { price: 5000, canBeSold: false },
+            '/items/d': { price: null, canBeSold: true },
+        };
+        const drop = (id, dropRate, minCount, maxCount) => ({ itemHrid: `/items/${id}`, dropRate, minCount, maxCount });
+        const shared = { priceMap, COIN_HRID: '/items/coin', MARKET_TAX: 0.04 };
+        const dropTable = [
+            drop('coin', 1, 1000, 3000),
+            drop('a', 0.35, 1, 4),
+            drop('a', 0.02, 3, 3),
+            drop('b', 0.5, 2, 3),
+            drop('c', 0.01, 1, 1),
+            drop('d', 1, 5, 5),
+            drop('unlisted', 1, 5, 5),
+            drop('c', 0, 1, 1),
+            drop('c', 1, 0, 0),
+        ];
+        expect(
+            await calculateEVBatch([
+                { containerHrid: 'full', dropTable, ...shared },
+                { containerHrid: 'empty', dropTable: [], ...shared },
+                { containerHrid: 'none', ...shared },
+                { containerHrid: 'unpriced', dropTable: [drop('d', 1, 1, 1)], ...shared },
+            ])
+        ).toEqual([
+            { containerHrid: 'full', ev: 3266.095 },
+            { containerHrid: 'empty', ev: null },
+            { containerHrid: 'none', ev: null },
+            { containerHrid: 'unpriced', ev: 0 },
+        ]);
+    });
+
     test('a 1,000,000 price is floored without losing a coin to float error', () => {
         expect(mainThread(1_000_000)).toBe(960_000);
     });
