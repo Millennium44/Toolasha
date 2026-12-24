@@ -62,8 +62,9 @@ export const settingsGroups = {
                     { value: 'off', label: 'Off' },
                 ],
                 help:
-                    'Adjusts for touch screens: bigger resize grips, panels sized to the viewport. Auto-detect keys ' +
-                    'on whether the primary pointer is a finger, which a touchscreen laptop can override here.',
+                    'Compact layouts for small touch screens, and fewer simulations at once. Auto-detect goes by whether ' +
+                    'your main pointer is a finger; a touchscreen laptop can override it here. Resize grips are ' +
+                    'finger-sized on any touch screen, whatever this says. Reload after changing it.',
             },
             chatCommands: {
                 id: 'chatCommands',

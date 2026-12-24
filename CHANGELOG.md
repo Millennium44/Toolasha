@@ -16,6 +16,7 @@ An inventory item worth more both crafted and through alchemy now gets both dots
 - Alchemy History, the Combat Sim results, the Goal Planner and the Dungeon Tracker fit the screen and keep their close buttons.
 - Close, minimize and drag buttons on Toollennium's panels are big enough for a finger.
 - Nudging an overlay tile's resize handle on a narrow screen no longer shrinks the wider size you saved.
+- The Combat Sim's trigger editor and item pickers fit a phone screen.
 
 ### Enhancement Tracker has a close button
 
