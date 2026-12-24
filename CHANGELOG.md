@@ -8,7 +8,7 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ### Bulk sell button on custom inventory tabs
 
-Tick "Show a Bulk sell button" in a tab's editor and its header gets a button that opens Bulk Sell with that tab picked; you still press Start. Bulk Sell also no longer falls back to All items when the tab it remembered was deleted.
+Tick "Show a Bulk sell button" in a tab's editor and its header gets a button that opens Bulk Sell with that tab picked; you still start it there yourself. Bulk Sell also no longer falls back to All items when the tab it remembered was deleted, or when you start it before that tab has loaded.
 
 ### Collection counts on action cards no longer read 0
 

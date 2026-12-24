@@ -504,7 +504,7 @@ class BulkSellAssistant {
         this._transmuteHintMemo = null;
         this._hasTabs = false;
         this._tabPrefLoaded = false;
-        /** The read of the remembered tab, shared by every picker fill that has to wait for it */
+        /** The read of the remembered tab while it is under way, shared by all that has to wait for it */
         this._prefRead = null;
         /** Bumped by every pick (the picker or a tab's button), so an older read never overwrites a newer pick */
         this._selectionSeq = 0;
@@ -514,8 +514,8 @@ class BulkSellAssistant {
         this._tabSource = null;
         /** Told when the assistant starts or stops running, so a tab header can add or drop its button */
         this._readyListeners = new Set();
-        /** How many `_start()` calls are still building their queue: a run under way before `state` says so */
-        this._starting = 0;
+        /** Set while `_start()` builds its queue: a run under way before `state` says so. Its own object per run */
+        this._building = null;
         this.toggleBtn = null;
         this.panelVisible = false;
         this.rulesOpen = false;
@@ -702,7 +702,7 @@ class BulkSellAssistant {
     /**
      * Let the inventory tabs panel give its tab config as it holds it. Its saves are written a few seconds late,
      * so a read of storage can miss an item just taken out of a tab and sell it.
-     * @param {Function} source - Returns `{characterId, config}`
+     * @param {Function} source - Returns `{characterId, config, why}`; `why` says why a run must not trust it yet
      * @returns {Function} Removes the source
      */
     setTabConfigSource(source) {
@@ -742,6 +742,11 @@ class BulkSellAssistant {
         const held = this._tabSource?.();
         if (!held?.config?.tabs || held.characterId !== dataManager.getCurrentCharacterId()) return null;
         return held.config;
+    }
+
+    /** @returns {string|null} Why the panel's tabs cannot decide what is sold right now, or null */
+    _tabsRefusal() {
+        return this._liveTabConfig() ? this._tabSource().why || null : null;
     }
 
     /** The tab config: the panel's copy when there is one, else the stored one */
@@ -791,7 +796,7 @@ class BulkSellAssistant {
 
     /** @returns {boolean} Whether a run is under way, or being built */
     _isRunning() {
-        return this._starting > 0 || (this.state !== 'idle' && this.state !== 'done');
+        return this._building !== null || (this.state !== 'idle' && this.state !== 'done');
     }
 
     /**
@@ -1367,7 +1372,10 @@ class BulkSellAssistant {
         try {
             if (!this._tabPrefLoaded) {
                 this._tabPrefLoaded = true;
-                this._prefRead = this._readTabPref();
+                const read = this._readTabPref().finally(() => {
+                    if (this._prefRead === read) this._prefRead = null;
+                });
+                this._prefRead = read;
             }
             await this._prefRead;
             if (!stillOurs(ticket)) return;
@@ -1635,9 +1643,10 @@ class BulkSellAssistant {
             tabSel.style.display = this._hasTabs ? '' : 'none';
             show(tabSel, this._hasTabs);
             show(skipBtn, false);
+            tabSel.disabled = this._building !== null;
             setMain('▶ Bulk Sell');
             setMainEnabled(
-                true,
+                !this._building,
                 'Queue every tradable inventory item (or only the selected Toollennium tab), most valuable stack first. Each item opens a prefilled sell modal — oversupplied or slow-queue items insta-sell to the best bid, others list at the ask. Confirming the modal — in the game or with this panel’s Confirm button — advances to the next item.'
             );
             show(stopBtn, false);
@@ -2558,6 +2567,7 @@ class BulkSellAssistant {
         // navigation the first press already made, or a book that then fails
         // would auto-open the next one.
         if (this.state === 'idle' || this.state === 'done') {
+            if (this._building) return;
             this._navigatedSinceClick = false;
             this._start();
         } else if (this.state === 'awaiting_next') {
@@ -2606,11 +2616,17 @@ class BulkSellAssistant {
     }
 
     async _start() {
-        this._starting++;
+        const building = {};
+        this._building = building;
+        // The picker and the button wait: a source picked now would show while the run sells the earlier one
+        this._render();
         try {
             await this._buildRun();
         } finally {
-            this._starting--;
+            if (this._building === building) {
+                this._building = null;
+                this._render();
+            }
         }
     }
 
@@ -2625,6 +2641,9 @@ class BulkSellAssistant {
         // and drove straight on into `_prepareCurrent()` — navigating the
         // marketplace and prefilling a sell modal for a run nobody started.
         const ticket = captureOwner(this);
+        // Until the remembered tab has been read the pick still says All items
+        if (this._prefRead) await this._prefRead;
+        if (!stillOurs(ticket)) return;
         // Resolve the tab filter first: a Toolasha inventory tab stores plain
         // hrids for +0 items and "hrid+level" for enhanced ones
         let tabItems = null;
@@ -2643,6 +2662,14 @@ class BulkSellAssistant {
                 return;
             }
         } else if (sourceId && sourceId !== 'all') {
+            const refusal = this._tabsRefusal();
+            if (refusal) {
+                this.statusNote = refusal;
+                this.statusDetail = '';
+                this.state = 'idle';
+                this._render();
+                return;
+            }
             try {
                 const tabConfig = await this._readTabConfig();
                 if (!stillOurs(ticket)) return;
@@ -3722,6 +3749,7 @@ class BulkSellAssistant {
         // character does not have.
         this._tabPrefLoaded = false;
         this._prefRead = null;
+        this._building = null;
         this.selectedTabId = 'all';
 
         this.isInitialized = false;

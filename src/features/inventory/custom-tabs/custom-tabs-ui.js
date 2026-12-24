@@ -1030,7 +1030,11 @@ export default class CustomTabsUI {
         const assistant = bulkSellAssistant();
         if (assistant) {
             this._unregisterHandlers.push(
-                assistant.setTabConfigSource(() => ({ characterId: this._configCharId, config: this._config })),
+                assistant.setTabConfigSource(() => ({
+                    characterId: this._configCharId,
+                    config: this._config,
+                    why: this._sellRefusal(),
+                })),
                 assistant.onReadyChange((ready) => this._onBulkSellReady(ready))
             );
         }
@@ -3696,7 +3700,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         button.type = 'button';
         button.className = 'toolasha-ct-sell-btn';
         button.textContent = 'Bulk sell';
-        button.title = 'Open Bulk Sell with this tab picked. Nothing is sold until you press its Start';
+        button.title = 'Open Bulk Sell with this tab picked. Nothing is sold until you start it there';
         button.draggable = false;
         button.addEventListener('click', (event) => {
             // The header's own click opens and closes the tab
@@ -3713,6 +3717,17 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
     }
 
     /**
+     * Why the tabs in hand must not decide what is sold: they may lack a tab that keeps an item, or an item's
+     * removal on another device.
+     * @returns {string|null}
+     */
+    _sellRefusal() {
+        if (this._pullsPending > 0) return 'Tabs are still syncing, try again in a moment';
+        if (!this._configRead) return 'Your saved tabs could not be read, reload the page';
+        return null;
+    }
+
+    /**
      * Add or drop the Bulk sell buttons when the assistant is switched on or off under a drawn panel.
      * @param {boolean} ready
      */
@@ -3725,7 +3740,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             return;
         }
         if (!this._isActive || !this._isConfigForCurrentCharacter()) return;
-        if (this._dragInProgress || this._tileDragData) {
+        if (this._isDragging()) {
             this._relayoutAfterDrag = true;
             return;
         }

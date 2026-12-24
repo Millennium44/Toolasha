@@ -456,6 +456,69 @@ describe('a press', () => {
         expect(bulkSell.queue.map((entry) => entry.itemHrid)).toEqual(['/items/milk']);
     });
 
+    const main = () => document.querySelector('#mwi-bulk-sell-chip-main, #mwi-bulk-sell-chip .mwi-bulk-sell-chip-main');
+    const queued = () => bulkSell.queue.map((entry) => `${entry.itemHrid}+${entry.enhancementLevel}`);
+
+    test('the panel button sells one source: picker and button wait while the queue is built', async () => {
+        world.items.push({ ...stack('cheese'), enhancementLevel: 3 });
+        mountMarketplace();
+        await start([
+            tab('a', 'Up', ['/items/cheese+3'], { sellButton: true }),
+            tab('b', 'Down', ['/items/cheese', '/items/cheese+3', '/items/milk'], { sellButton: true }),
+        ]);
+        const prepare = vi.spyOn(bulkSell, '_prepareCurrent').mockImplementation(() => {});
+        sellButton(header('b')).click();
+        await tick();
+        main().click();
+        expect(picker().disabled).toBe(true);
+        expect(main().disabled).toBe(true);
+        bulkSell._onMainClick();
+        await vi.waitFor(() => expect(prepare).toHaveBeenCalled());
+        await tick();
+        expect(prepare).toHaveBeenCalledTimes(1);
+        // In the tab above too: kept
+        expect(queued().sort()).toEqual(['/items/cheese+0', '/items/milk+0']);
+        expect(picker().disabled).toBe(false);
+    });
+
+    test('Start pressed before the remembered tab is read runs that tab, not All items', async () => {
+        mountMarketplace();
+        await start(tabs());
+        world.disk.set('char1_bulkSell_lastTab', 'a');
+        let release;
+        world.prefGate = new Promise((resolve) => {
+            release = resolve;
+        });
+        const prepare = vi.spyOn(bulkSell, '_prepareCurrent').mockImplementation(() => {});
+        bulkSell._togglePanel();
+        main().click();
+        await tick();
+        expect(prepare).not.toHaveBeenCalled();
+        release();
+        await vi.waitFor(() => expect(prepare).toHaveBeenCalled());
+        expect(queued()).toEqual(['/items/milk+0']);
+    });
+
+    test.each([
+        ['could not be read', () => (ui._configRead = false), 'reload the page'],
+        ['are being synced', () => (ui._pullsPending = 1), 'still syncing'],
+    ])('tabs that %s start nothing and say why', async (_name, make, says) => {
+        mountMarketplace();
+        await start(tabs());
+        sellButton(header('b')).click();
+        await tick();
+        make();
+        const prepare = vi.spyOn(bulkSell, '_prepareCurrent').mockImplementation(() => {});
+        main().click();
+        await tick();
+        await tick();
+        ui._pullsPending = 0;
+        expect(prepare).not.toHaveBeenCalled();
+        expect(bulkSell.queue).toEqual([]);
+        expect(document.querySelector('#mwi-bulk-sell-chip').textContent).toContain(says);
+        expect(picker().value).toBe('b');
+    });
+
     test('a slow read of the remembered tab, already under way, does not overwrite the pick', async () => {
         mountMarketplace();
         await start(tabs());
