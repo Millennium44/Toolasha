@@ -16,8 +16,6 @@
  *
  * The advised game control is outlined, and "Do next step" presses it: one game action per click, through the
  * window's React handlers (talisman-step-controls.js), then nothing until the talisman changes or 5 s pass.
- *
- * Without talisman game data nothing here runs: `initialize` returns at once and nothing is registered.
  */
 
 import config from '../../core/config.js';

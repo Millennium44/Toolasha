@@ -2227,7 +2227,6 @@ function registerFeatures() {
             liveStop: true,
         },
         {
-            // The module returns at once without talisman data
             key: 'talismanWindowValues',
             name: 'Talisman Window Values',
             category: 'UI',
@@ -2236,7 +2235,6 @@ function registerFeatures() {
             liveStop: true,
         },
         {
-            // The module returns at once without talisman data
             key: 'talismanRerollAdvisor',
             name: 'Talisman Reroll Advisor',
             category: 'UI',

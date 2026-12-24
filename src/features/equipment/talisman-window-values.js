@@ -7,8 +7,6 @@
  * The window and its rows are found by the game's CSS module class names (TalismanModal_*), and a row's modifier
  * by the React key the game gives it (the modifier hrid), never by the translated label, so a player on the
  * Chinese client gets the same figures. The grade is read from the digits of the row's grade chip.
- *
- * Nothing here runs on a live server: `initialize` returns at once and nothing is registered.
  */
 
 import config from '../../core/config.js';
