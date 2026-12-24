@@ -38,7 +38,11 @@ describe('the fight clock', () => {
     });
 
     test('leaves a stall out, and says so', () => {
-        expect(advanceFightClock(started(100), tick(), 1000 + MAX_FIGHT_GAP_MS)).toEqual({ ms: 0, untimed: true, provisional: true });
+        expect(advanceFightClock(started(100), tick(), 1000 + MAX_FIGHT_GAP_MS)).toEqual({
+            ms: 0,
+            untimed: true,
+            provisional: true,
+        });
     });
 
     test('counts nothing before a new battle, announced or not', () => {
