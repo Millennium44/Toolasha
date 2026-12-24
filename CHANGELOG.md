@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Very large enhancing costs no longer freeze the page
+
+The enhancing tooltip and the New Buy Listing form could lock the page for good when an item's expected enhancing cost was enormous, such as high-level gear at a low Enhancing level. They now stop searching and show the estimate.
+
 ### Orange and teal dots show together
 
 An inventory item worth more both crafted and through alchemy now gets both dots, the better-paying one on top. Hovering either still lists both.
