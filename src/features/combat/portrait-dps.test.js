@@ -535,6 +535,28 @@ describe('drawing the optional lines on the panel', () => {
         expect(second).toContain('— wave');
     });
 
+    test('the drawn enrage countdown is on the server’s clock when the device’s is wrong', () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(1_000_000_000);
+        const serverTime = Date.now() - 5 * 60_000;
+        learnServerClock(serverTime);
+        try {
+            const tiles = panel();
+            opts.fight = {
+                players: {},
+                enemies: { 0: { name: 'Veyes', damage: 0, dps: null, hp: 800, enrageAt: serverTime + 29_000 } },
+            };
+
+            portraitDps.initialize();
+
+            expect(meterLines(tiles.monsters[0]).map((row) => row.textContent)).toContain('enrage 29s');
+        } finally {
+            portraitDps.cleanup();
+            resetServerClock();
+            vi.useRealTimers();
+        }
+    });
+
     test('turning a line off removes it from everybody at once', () => {
         const tiles = panel();
         opts.players = [

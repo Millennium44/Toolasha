@@ -612,7 +612,7 @@ class PortraitDps {
         // One figure for the whole wave, drawn on the topmost matched tile
         const waveSeconds = settings.waveClear ? waveClearSeconds(fight.enemies) : null;
         const outgoing = settings.enemyOutgoing ? battleTakenBreakdown().enemies : null;
-        const now = Date.now();
+        const now = serverNow();
 
         pairs.forEach(({ unit, slot, enemy }, index) => {
             const extras = {
