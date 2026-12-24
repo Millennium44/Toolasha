@@ -61,6 +61,15 @@ describe('buildCombatChatMessage — the default fields', () => {
             '5000 income | 60000 income/d | 3000* consumables/d | 57000* profit/d'
         );
         expect(buildCombatChatMessage(noDropPrice, [], { template: 'made {income}' })).toBe('made 5000*');
+
+        const noKeyPrice = stats({
+            unpricedKeys: ['/items/chimerical_entry_key'],
+            dailyKeyCosts: 40,
+            keyBreakdown: [{}],
+        });
+        expect(buildCombatChatMessage(noKeyPrice, ['dailyIncome', 'keyCosts', 'dailyProfit'])).toContain(
+            '60000 income/d | 40* keys/d | 57000* profit/d'
+        );
     });
 
     test('drop luck is on by default and joins the line when there is a result', () => {

@@ -475,6 +475,12 @@ describe('combatSessionText', () => {
         expect(text.split('\n').filter((line) => line.includes('unpriced'))).toHaveLength(1);
     });
 
+    test('a dungeon key with no price is said, and marks the profit it is missing from', () => {
+        const text = combatSessionText([stats('A', { unpricedKeys: ['/items/chimerical_entry_key'] })]);
+        expect(text).toContain('Key costs: 1 key type unpriced, not counted');
+        expect(text).toContain('Daily profit: 23000/d *');
+    });
+
     test('the formatter passed in is what renders every number', () => {
         const text = combatSessionText([stats('A')], { formatNum: (n) => `<${n}>` });
         expect(text).toContain('Encounters/hour: <10>');
@@ -1294,6 +1300,18 @@ describe('the popup with an unpriced consumable', () => {
             deathsPerHour: 0,
         },
     ];
+
+    test('a key nothing prices flags the profit, which has no key row to say it', async () => {
+        const stats = { ...run()[0], consumableBreakdown: [], unpricedKeys: ['/items/chimerical_entry_key'] };
+        mocks.statsOverride = [stats];
+        await combatStatsUI.showPopup();
+        const profit = [...popup().querySelectorAll('div')].find(
+            (el) => el.firstChild?.textContent === 'Daily Profit:'
+        );
+
+        expect(profit.title).toContain('1 key type has no price');
+        expect(profit.textContent).toMatch(/\*$/);
+    });
 
     test('flags the cost and profit rows and shows the item as unpriced rather than 0', async () => {
         mocks.statsOverride = run();

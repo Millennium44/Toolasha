@@ -184,6 +184,22 @@ describe('calculateKeyCosts', () => {
         expect(guessed.breakdown.map((row) => row.keyCost.estimated === true)).toEqual([false, true]);
     });
 
+    test('a key nothing prices is named, on the key costs and on the player stats', () => {
+        delete keys.costs[ENTRY_KEY];
+        const loot = { a: { itemHrid: CHIMERICAL_CHEST, count: 2 } };
+
+        const result = calculateKeyCosts(loot, 3600);
+        expect(result.ask).toBe(10000);
+        expect(result.unpriced).toEqual([ENTRY_KEY]);
+        expect(calculatePlayerStats({ name: 'You', loot, deathCount: 0, consumables: [] }, 3600).unpricedKeys).toEqual([
+            ENTRY_KEY,
+        ]);
+
+        // No keys used, no gap to report
+        expect(calculateKeyCosts({ a: { itemHrid: CHIMERICAL_CHEST, count: 0 } }, 3600).unpriced).toEqual([]);
+        expect(calculateKeyCosts(null, 3600).unpriced).toEqual([]);
+    });
+
     test('keeps the alternative and the craft time in the breakdown', () => {
         const result = calculateKeyCosts({ a: { itemHrid: CHIMERICAL_CHEST, count: 1 } }, 3600);
 

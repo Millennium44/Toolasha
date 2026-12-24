@@ -283,13 +283,13 @@ export function calculateIncomeBreakdown(lootMap) {
  * market price, the craft mode always charges the recipe, and either falls
  * back to the other route only when its own side cannot be priced at all.
  * The alternative and the crafting time ride along in the breakdown so the
- * display can show it. A key that is neither on the market nor craftable is
- * skipped, as before: an unknown cost is not a zero one, and pretending
- * otherwise would inflate profit.
+ * display can show it. A key that is neither on the market nor craftable has no
+ * row and is named in `unpriced`: the total, and the profit built on it, leaves
+ * its cost out, which a display has to say.
  *
  * @param {Object} lootMap - totalLootMap from player data
  * @param {number} durationSeconds - Combat duration in seconds (for daily rate)
- * @returns {Object} { ask, bid, dailyCost, breakdown, pricingMode, estimated }
+ * @returns {Object} { ask, bid, dailyCost, breakdown, pricingMode, estimated, unpriced: string[] }
  */
 export function calculateKeyCosts(lootMap, durationSeconds) {
     let totalCost = 0;
@@ -302,7 +302,15 @@ export function calculateKeyCosts(lootMap, durationSeconds) {
     const { priceSide: keyPricingSetting, basis: keyPricingBasis } = resolveKeyPricing();
 
     if (!lootMap) {
-        return { ask: 0, bid: 0, dailyCost: 0, breakdown: [], pricingMode: keyPricingSetting, estimated: false };
+        return {
+            ask: 0,
+            bid: 0,
+            dailyCost: 0,
+            breakdown: [],
+            pricingMode: keyPricingSetting,
+            estimated: false,
+            unpriced: [],
+        };
     }
 
     // Shared across every key in the run: dungeon key recipes lean on the same
@@ -312,9 +320,13 @@ export function calculateKeyCosts(lootMap, durationSeconds) {
     const costOf = (keyHrid) =>
         describeKeyCost(keyHrid, { mode: keyPricingSetting, basis: keyPricingBasis, memo, actionStats });
 
+    const unpriced = new Set();
     const addRow = (keyHrid, count) => {
         const keyCost = costOf(keyHrid);
-        if (keyCost.unitCost === null) return;
+        if (keyCost.unitCost === null) {
+            if (count > 0) unpriced.add(keyHrid);
+            return;
+        }
 
         const itemCost = keyCost.unitCost * count;
         totalCost += itemCost;
@@ -362,6 +374,7 @@ export function calculateKeyCosts(lootMap, durationSeconds) {
         pricingMode: keyPricingSetting,
         // A key in the total is costed from crafting materials priced from the game's value map: an estimate
         estimated: breakdown.some((row) => row.keyCost?.estimated === true),
+        unpriced: [...unpriced],
     };
 }
 
@@ -639,6 +652,8 @@ export function calculatePlayerStats(playerData, durationSeconds = null) {
         keyCosts,
         dailyKeyCosts,
         keyBreakdown,
+        // Keys the run used that nothing prices: left out of the key costs, so the profit reads high
+        unpricedKeys: keyData.unpriced,
         keyPricingMode,
         dailyProfit: {
             ask: dailyProfitAsk,

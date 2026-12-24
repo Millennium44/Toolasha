@@ -81,6 +81,15 @@ function consumablesUnpriced(stats) {
 }
 
 /**
+ * Whether the run's key bill leaves out a dungeon key with no price.
+ * @param {Object} stats
+ * @returns {boolean}
+ */
+function keysUnpriced(stats) {
+    return stats.unpricedKeys?.length > 0;
+}
+
+/**
  * A figure with the "*" the popup's copied text puts on one that leaves something unpriced out.
  * @param {string|null} text
  * @param {boolean} partial
@@ -155,7 +164,8 @@ export const COMBAT_CHAT_FIELDS = [
         label: 'Key costs/day',
         defaultOn: false,
         // A run that used no keys has no key cost to report, not a zero one
-        value: (stats, ctx) => (stats.keyBreakdown?.length > 0 ? num(ctx, stats.dailyKeyCosts) : null),
+        value: (stats, ctx) =>
+            stats.keyBreakdown?.length > 0 ? marked(num(ctx, stats.dailyKeyCosts), keysUnpriced(stats)) : null,
         part: (v) => `${v} keys/d`,
     },
     {
@@ -166,7 +176,7 @@ export const COMBAT_CHAT_FIELDS = [
         value: (stats, ctx) =>
             marked(
                 num(ctx, stats.dailyProfit?.[ctx.priceKey]),
-                dropsUnpriced(stats, ctx) || consumablesUnpriced(stats)
+                dropsUnpriced(stats, ctx) || consumablesUnpriced(stats) || keysUnpriced(stats)
             ),
         part: (v) => `${v} profit/d`,
     },

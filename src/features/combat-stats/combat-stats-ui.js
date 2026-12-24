@@ -127,6 +127,15 @@ export function unpricedConsumableCount(stats) {
 }
 
 /**
+ * How many kinds of dungeon key the run used that nothing prices, so the key costs and the profit leave them out.
+ * @param {Object} stats - One player's stats
+ * @returns {number}
+ */
+export function unpricedKeyCount(stats) {
+    return stats?.unpricedKeys?.length || 0;
+}
+
+/**
  * The whole popup — every player card, flattened — as plain text for the
  * clipboard. Close enough to the on-screen figures that pasting it into a
  * guild chat or a bug report tells the same story, but without the
@@ -166,7 +175,11 @@ export function combatSessionText(
             ? ` (${unpriced} consumable${unpriced === 1 ? '' : 's'} unpriced, not counted)`
             : '';
         lines.push(`  Consumable costs: ${formatNum(stats.consumableCosts?.[priceKey] ?? 0)}${unpricedNote}`);
-        const profitMark = unpriced || unpricedDrops ? ' *' : '';
+        const unpricedKeys = unpricedKeyCount(stats);
+        if (unpricedKeys) {
+            lines.push(`  Key costs: ${unpricedKeys} key type${unpricedKeys === 1 ? '' : 's'} unpriced, not counted`);
+        }
+        const profitMark = unpriced || unpricedDrops || unpricedKeys ? ' *' : '';
         lines.push(`  Daily profit: ${formatNum(stats.dailyProfit?.[priceKey])}/d${profitMark}`);
         lines.push(`  Total EXP: ${formatNum(stats.totalExp)}`);
         lines.push(`  EXP/hour: ${formatNum(stats.expPerHour)}`);
@@ -1380,6 +1393,14 @@ class CombatStatsUI {
               } left out of this figure.`
             : null;
 
+        // A key nothing prices has no row, so the profit is where its missing cost is said
+        const unpricedKeys = unpricedKeyCount(stats);
+        const keyNote = unpricedKeys
+            ? `${unpricedKeys} key type${unpricedKeys === 1 ? ' has' : 's have'} no price and ${
+                  unpricedKeys === 1 ? 'is' : 'are'
+              } left out of this figure.`
+            : null;
+
         // A drop with no quote on this side is missing from the income; the same rule as for consumables
         const unpricedDrops = stats.unpricedDrops?.[priceKey] || 0;
         const dropNote = unpricedDrops
@@ -1436,6 +1457,7 @@ class CombatStatsUI {
                           label: 'Key Costs',
                           value: `${stats.keyCosts.estimated ? '~' : ''}${formatNum(stats.keyCosts[keyPriceKey])}`,
                           color: '#ff6b6b',
+                          note: keyNote,
                           expandable: true,
                           breakdown: stats.keyBreakdown,
                           hideTrackingNote: true,
@@ -1445,6 +1467,7 @@ class CombatStatsUI {
                           label: 'Daily Key Costs',
                           value: `${formatNum(stats.dailyKeyCosts)}/d`,
                           color: '#ff6b6b',
+                          note: keyNote,
                           expandable: true,
                           breakdown: stats.keyBreakdown,
                           isDaily: true,
@@ -1457,7 +1480,7 @@ class CombatStatsUI {
                 label: 'Daily Profit',
                 value: `${formatNum(stats.dailyProfit[priceKey])}/d`,
                 color: stats.dailyProfit[priceKey] >= 0 ? '#51cf66' : '#ff6b6b',
-                note: [incomeNote, unpricedNote].filter(Boolean).join('\n') || null,
+                note: [incomeNote, unpricedNote, keyNote].filter(Boolean).join('\n') || null,
             },
             { label: 'Total EXP', value: formatNum(stats.totalExp) },
             { label: 'EXP/hour', value: `${formatNum(stats.expPerHour)}/h` },
