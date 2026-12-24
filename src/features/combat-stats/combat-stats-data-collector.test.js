@@ -807,13 +807,23 @@ describe('the difficulty tier a run records', () => {
         expect(collector.getLatestData().difficultyTier).toBe(2);
     });
 
-    test('is mixed for good once a run is seen at two tiers', async () => {
-        atTier(2);
+    test("takes the second battle's reading over the first, which can predate the queue update", async () => {
+        atTier(0);
         await wave(START, 1);
         atTier(3);
         await wave(START, 2);
+
+        expect(collector.getLatestData().difficultyTier).toBe(3);
+    });
+
+    test('is mixed for good once a run is seen at two tiers', async () => {
         atTier(2);
+        await wave(START, 1);
+        await wave(START, 2);
+        atTier(3);
         await wave(START, 3);
+        atTier(2);
+        await wave(START, 4);
 
         expect(collector.getLatestData().difficultyTier).toBeNull();
     });

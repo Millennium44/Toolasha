@@ -247,6 +247,8 @@ class CombatCalibration {
             // The zone the archive remembers must be the zone the forecast was
             // for; a mismatch means the queue moved between capture and battle
             if (session.actionHrid && session.actionHrid !== context.actionHrid) return;
+            // Nor at another tier, or a run fought at two (null); an older build's run records none
+            if (session.difficultyTier !== undefined && session.difficultyTier !== context.difficultyTier) return;
 
             // The all-zones forecast is a solo sweep: a party fight is a different fight (shared kills, other
             // members' damage and drops), so pairing it would measure the party, not the sim

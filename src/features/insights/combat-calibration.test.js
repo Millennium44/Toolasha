@@ -347,6 +347,18 @@ describe('pairing a forecast with an archived session', () => {
         expect(game.recorded).toHaveLength(0);
     });
 
+    test.each([
+        ['another tier', 3],
+        ['two tiers', null],
+    ])('refuses a pair when the run records %s', async (_name, difficultyTier) => {
+        await send(battle('2026-08-04T10:00:00Z'));
+        game.archived = [archivedSession('2026-08-04T10:00:00Z', { difficultyTier })];
+        bump();
+        await send(battle('2026-08-04T11:00:00Z'));
+
+        expect(game.recorded).toHaveLength(0);
+    });
+
     test('does not initialize when the feature is off', async () => {
         game.calibrationOn = false;
         const off = new CombatCalibration();

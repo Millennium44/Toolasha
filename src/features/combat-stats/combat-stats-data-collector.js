@@ -222,6 +222,8 @@ class CombatStatsDataCollector {
         this.currentBattleId = null;
         /** Which run the snapshot belongs to; a change means the last one ended */
         this.sessionKey = null;
+        /** Key of the run whose tier has been read on its first battle only */
+        this.unconfirmedTierRun = null;
 
         // Consumable tracking state for current player (persisted to storage like MCS)
         this.consumableTracker = createSelfTracker(null);
@@ -343,6 +345,7 @@ class CombatStatsDataCollector {
         this.latestIsLabyrinth = false;
         this.currentBattleId = null;
         this.sessionKey = null;
+        this.unconfirmedTierRun = null;
         // The departing socket's close, whenever it lands, is no gap in the
         // arriving character's session
         this.sessionSocket = null;
@@ -1512,8 +1515,10 @@ class CombatStatsDataCollector {
     /**
      * The difficulty tier to file this run under, from the running combat action.
      *
-     * The tier is kept from the first battle it could be read on. A run seen at two tiers is filed
-     * as `null` for good: its figures are a blend, and no one tier's simulation describes them.
+     * A run's first battle can arrive before `actions_updated` (the dungeon tracker meets this too), so
+     * its reading may be the displaced action's: the second battle's replaces it. After that, a run
+     * seen at two tiers is filed as `null` for good: its figures are a blend, and no one tier's
+     * simulation describes them.
      *
      * @param {Object} data - The `new_battle` payload
      * @returns {number|null|undefined} The tier, null when mixed, undefined when never read
@@ -1521,12 +1526,18 @@ class CombatStatsDataCollector {
     runDifficultyTier(data) {
         const previous = this.latestCombatData;
         const key = sessionKey(data);
-        const held = key && previous && sessionKey(previous) === key ? previous.difficultyTier : undefined;
+        const sameRun = Boolean(key && previous && sessionKey(previous) === key);
+        if (!sameRun) this.unconfirmedTierRun = key;
+        const held = sameRun ? previous.difficultyTier : undefined;
         if (held === null) return null;
 
         const running = runningCombatAction(dataManager.getCurrentActions?.() || []);
         if (!running) return held;
         const tier = Number(running.difficultyTier) || 0;
+        if (key && this.unconfirmedTierRun === key) {
+            if (sameRun) this.unconfirmedTierRun = null;
+            return tier;
+        }
         return held === undefined || held === tier ? tier : null;
     }
 
