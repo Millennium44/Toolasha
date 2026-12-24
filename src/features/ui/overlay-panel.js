@@ -4473,6 +4473,8 @@ class OverlayPanel {
     _attachTileSpan(tile, grip, key) {
         let startX = 0;
         let startSpan = 1;
+        // The span as saved, which can be wider than the columns drawn now
+        let storedSpan;
         let sizing = false;
         let activePointerId = null;
         // Buttons held at the last move of the active pointer; undefined until one is seen
@@ -4492,9 +4494,12 @@ class OverlayPanel {
 
             const steps = Math.round((event.clientX - startX) / columnWidth());
             const wanted = spanFor(startSpan + steps, this.columns || 1);
-            if (wanted === this.settings.span?.[key]) return;
+            // Back where the drag began (or never a column away from it): the saved span stays as it was, rather
+            // than being cut down to what this width can draw
+            const next = wanted === startSpan ? (storedSpan ?? wanted) : wanted;
+            if (next === this.settings.span?.[key]) return;
 
-            this.settings.span = { ...(this.settings.span || {}), [key]: wanted };
+            this.settings.span = { ...(this.settings.span || {}), [key]: next };
             tile.style.gridColumn = `span ${wanted}`;
         };
 
@@ -4536,7 +4541,8 @@ class OverlayPanel {
             activePointerId = event.pointerId;
             this.interacting = true;
             startX = event.clientX;
-            startSpan = spanFor(this.settings.span?.[key] ?? 1, this.columns || 1);
+            storedSpan = this.settings.span?.[key];
+            startSpan = spanFor(storedSpan ?? 1, this.columns || 1);
             event.preventDefault();
             event.stopPropagation();
 

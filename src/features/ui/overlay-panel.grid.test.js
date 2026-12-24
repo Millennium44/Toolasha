@@ -569,6 +569,36 @@ describe('arranging by hand', () => {
         expect(overlayPanel.settings.span.a).toBe(2);
     });
 
+    test('a jitter on the handle keeps a span wider than the panel can draw', () => {
+        // A phone draws one column, so a tile two or three wide on a desktop is drawn one wide here
+        const [first] = threeUnlocked();
+        Object.defineProperty(overlayPanel.canvasEl, 'clientWidth', { value: 200, configurable: true });
+        overlayPanel.columns = 1;
+        overlayPanel.settings.span = { a: 3 };
+
+        first._grip.dispatchEvent(new window.PointerEvent('pointerdown', { button: 0, bubbles: true, clientX: 0 }));
+        document.dispatchEvent(new window.PointerEvent('pointermove', { clientX: 3, bubbles: true }));
+        document.dispatchEvent(new window.PointerEvent('pointerup', { bubbles: true }));
+
+        expect(overlayPanel.settings.span.a).toBe(3);
+    });
+
+    test('dragging the handle out and back again keeps the span it had', () => {
+        const [first] = threeUnlocked();
+        Object.defineProperty(overlayPanel.canvasEl, 'clientWidth', { value: 200, configurable: true });
+        overlayPanel.columns = 2;
+        overlayPanel.settings.span = { a: 4 };
+        const pe = (type, clientX) => new window.PointerEvent(type, { button: 0, bubbles: true, clientX });
+
+        first._grip.dispatchEvent(pe('pointerdown', 0));
+        document.dispatchEvent(pe('pointermove', -100));
+        expect(overlayPanel.settings.span.a).toBe(1);
+        document.dispatchEvent(pe('pointermove', 0));
+        document.dispatchEvent(pe('pointerup', 0));
+
+        expect(overlayPanel.settings.span.a).toBe(4);
+    });
+
     test('a text-scaled canvas measures a column in viewport pixels, like the pointer', () => {
         // The canvas lives under the text-size zoom, so its clientWidth is in zoomed-out pixels while
         // clientX is in viewport pixels: at 200% a 60px drag is a third of a column, not most of one
