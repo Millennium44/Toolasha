@@ -466,6 +466,20 @@ describe('Load party', () => {
         expect(text(el)).not.toContain('Lost five');
     });
 
+    test('a Party tab party holding the character now played loads them once', async () => {
+        await saveParty('Raid', [
+            { name: 'Ann', dto: build(110) },
+            { name: 'Mill', dto: build(120) },
+        ]);
+        const [party] = db.values.get(SAVED_PARTIES_KEY).parties;
+        game.selfDTO = build(95, { hrid: 'player1' });
+        const { editor } = loadedEditor();
+        await editor.openSavedList();
+        expect(await editor.loadSavedEntry('party', party.id)).toBe(true);
+        expect(editor.getPlayerInfo().map((p) => p.name)).toEqual(['Mill', 'Ann']);
+        expect(editor._savedNote).toMatch(/your own character/);
+    });
+
     test('nothing dropped, or only old news: no note', async () => {
         db.values.set(SAVED_ROSTERS_KEY, {
             savedAt: 1,

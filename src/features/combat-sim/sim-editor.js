@@ -95,6 +95,7 @@ import {
     updateRoster,
     unseenCapped,
     usableMembers,
+    withoutOwnCharacter,
 } from './party-saved.js';
 
 const ACCENT = '#4a9eff';
@@ -1888,7 +1889,14 @@ export class SimEditor {
             this.renderEditor();
             return true;
         }
-        if (1 + members.length > MAX_PARTY_SIZE) {
+        const others = withoutOwnCharacter(members, dataManager.characterData?.character?.name);
+        const ownText = others.note ? ` ${others.note}` : '';
+        if (!others.members.length) {
+            this._setSavedNote(`"${entry.name}" has nobody else to load:${ownText}`, true);
+            this.renderEditor();
+            return false;
+        }
+        if (1 + others.members.length > MAX_PARTY_SIZE) {
             this._setSavedNote(
                 `"${entry.name}" and you would be more than ${MAX_PARTY_SIZE} players, more than the editor holds.`,
                 true
@@ -1903,7 +1911,7 @@ export class SimEditor {
             return false;
         }
         const mode = dataManager.getCurrentCharacterGameMode?.() || undefined;
-        const teammates = members.map((m) => {
+        const teammates = others.members.map((m) => {
             // Priced and taxed as the live character's mode, as the Party tab loads them
             const dto = { ...m.dto };
             if (mode) dto.gameMode = mode;
@@ -1913,7 +1921,7 @@ export class SimEditor {
         this._closeSavedForm();
         this.loadParty(
             [self, ...teammates],
-            [dataManager.characterData?.character?.name || 'You', ...members.map((m) => m.name)],
+            [dataManager.characterData?.character?.name || 'You', ...others.members.map((m) => m.name)],
             {
                 selfIsLive: true,
                 note,
@@ -1923,7 +1931,10 @@ export class SimEditor {
         // must not throw it away
         this._rosterEdited = true;
         this._rosterFromPaste = true;
-        this._setSavedNote(`Loaded "${entry.name}" with you.${skippedText}`, skipped.length > 0);
+        this._setSavedNote(
+            `Loaded "${entry.name}" with you.${skippedText}${ownText}`,
+            skipped.length > 0 || Boolean(ownText)
+        );
         this.renderEditor();
         return true;
     }
