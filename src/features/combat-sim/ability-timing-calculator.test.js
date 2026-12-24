@@ -147,7 +147,7 @@ describe('getCurrentAbilityTimingStats', () => {
         expect(getCurrentAbilityTimingStats().castSpeed).toBe(0);
 
         mocks.characterData = {
-            actionTypeDrinkSlotsMap: { '/action_types/combat': [{ itemHrid: hrid, isActive: true, duration: 1 }] },
+            actionTypeDrinkSlotsMap: { '/action_types/combat': [{ itemHrid: hrid, isActive: true, duration: 0 }] },
         };
         expect(getCurrentAbilityTimingStats().castSpeed).toBeCloseTo(0.12, 10);
     });

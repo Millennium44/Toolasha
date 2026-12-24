@@ -87,6 +87,8 @@ function liveDrinkCastSpeedBoost(drinks, drinkConcentration, attackLevel) {
  * still running. A slot left at zero stock stays slotted but buffs nothing. With
  * no inventory loaded yet, every slotted drink counts.
  *
+ * `duration` is not read: a running drink's slot says `isActive: true, duration: 0`.
+ *
  * @param {Array<{hrid?: string}|null>} drinks - `player.drinks`
  * @returns {Array<{hrid?: string}|null>}
  */
@@ -98,7 +100,7 @@ function drinksOnHand(drinks) {
         (drink) =>
             drink &&
             (inventory.some((row) => row.itemHrid === drink.hrid && row.count > 0) ||
-                slots.some((slot) => slot?.itemHrid === drink.hrid && slot.isActive === true && slot.duration > 0))
+                slots.some((slot) => slot?.itemHrid === drink.hrid && slot.isActive === true))
     );
 }
 
