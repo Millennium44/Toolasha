@@ -29,6 +29,10 @@ The goals for equipping any belt or Explorer's piece, and for gathering one of t
 ### Lab Sim skilling rooms count your house and experience gear
 
 The Lab Sim left your house rooms out of skilling rooms, so clear chances read too low, and left the experience on your necklace, charms and tools out of XP per attempt. Both now match the odds on the labyrinth panel.
+### Enhancing rare find and offline status read right
+
+- The "Rare Find" line in the enhancing panel and simulator settings now counts your guild's Rarity shrine, the Seal of Rare Find and MooPass.
+- Character select no longer calls a character you just left "outdated" when your device's clock runs slow.
 
 ### Bigger buttons on phones
 

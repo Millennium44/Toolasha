@@ -6,12 +6,13 @@
  * of text and the dot color that go in a slot.
  *
  * Split out from `character-activity-projection.js` on purpose. That module reaches into Action
- * Time Display, which lives in the actions bundle; this one reaches nothing but the formatters,
- * so it stays cheap to import and trivial to test.
+ * Time Display, which lives in the actions bundle; this one reaches only the formatters and the server
+ * clock, so it stays cheap to import and trivial to test.
  */
 
 import { formatActivityStatusTime, timeReadable } from '../../utils/formatters.js';
 import { MAX_RECORD_AGE_MS } from './character-activity-storage.js';
+import { localTimeOf } from '../../core/server-clock.js';
 
 /**
  * How far a character's own offline timestamp may sit past the moment we observed its queue
@@ -55,7 +56,7 @@ export const COLOR_HEX = {
  * semantics for a pass expiring mid-offline-period are not provable from client evidence, so
  * this falls back to a neutral "unknown" rather than a false reassurance.
  * @param {Object} stored - A persisted character-activity record
- * @param {number|null} freshLastOfflineTime - Epoch ms the character last went offline, or null
+ * @param {number|null} freshLastOfflineTime - Server time (epoch ms) the character last went offline, or null
  * @returns {{terminalCause: string, terminalAt: number|null, segments: Array}}
  */
 export function resolveDisplayProjection(stored, freshLastOfflineTime) {
@@ -76,12 +77,15 @@ export function resolveDisplayProjection(stored, freshLastOfflineTime) {
             : { segments, terminalCause, terminalAt };
     }
 
-    const mooPassExpireTime = stored.offline?.mooPassExpireTime;
-    const offlineLimitAt = freshLastOfflineTime + offlineHourCap * 3600 * 1000;
+    // Both stamps are the server's; the projection and the screen run on this device's clock
+    const offlineAt = localTimeOf(freshLastOfflineTime);
+    const passStamp = stored.offline?.mooPassExpireTime;
+    const mooPassExpireTime = passStamp == null ? null : localTimeOf(passStamp);
+    const offlineLimitAt = offlineAt + offlineHourCap * 3600 * 1000;
 
-    if (mooPassExpireTime != null && mooPassExpireTime > freshLastOfflineTime && mooPassExpireTime < offlineLimitAt) {
+    if (mooPassExpireTime != null && mooPassExpireTime > offlineAt && mooPassExpireTime < offlineLimitAt) {
         // Only a MooPass that was still active when this offline interval started (strictly after
-        // freshLastOfflineTime) and that expires before the projected cap can make the honoured
+        // offlineAt) and that expires before the projected cap can make the honoured
         // hours uncertain. A pass that had already expired before the interval began was never
         // active during it and cannot make a trustworthy cap ambiguous. Fail closed rather than
         // assert a deadline that assumes the full cap held. A finite chain is only safe while it
@@ -185,7 +189,10 @@ export function computeSlotDisplayState(record, character, prefs, now = Date.now
     }
 
     const lastOfflineTime = character?.lastOfflineTime ?? null;
-    if (lastOfflineTime != null && lastOfflineTime > record.observedAt + STALE_TOLERANCE_MS) {
+    // `observedAt` is the writing device's clock, which may or may not be this one: only call the record
+    // superseded when it is so both as this device reads the server's stamp and as the server sent it
+    const supersededBy = lastOfflineTime == null ? null : Math.min(lastOfflineTime, localTimeOf(lastOfflineTime));
+    if (supersededBy != null && supersededBy > record.observedAt + STALE_TOLERANCE_MS) {
         return {
             firstLineText: 'Activity status outdated',
             limiterColor: 'neutral',

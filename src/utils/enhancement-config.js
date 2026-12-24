@@ -94,7 +94,10 @@ function getLiveOnlyEnhancingBonuses({ includeAchievement = true } = {}) {
         (dataManager.getPersonalBuffFlatBoost?.('/action_types/enhancing', '/buff_types/wisdom') || 0);
     const personalSpeed =
         dataManager.getPersonalBuffFlatBoost?.('/action_types/enhancing', '/buff_types/action_speed') || 0;
-    return { speed: speed * 100, personalSpeed: personalSpeed * 100, wisdom: wisdom * 100 };
+    const rareFind =
+        sumMaps('/buff_types/rare_find') +
+        (dataManager.getPersonalBuffFlatBoost?.('/action_types/enhancing', '/buff_types/rare_find') || 0);
+    return { speed: speed * 100, personalSpeed: personalSpeed * 100, wisdom: wisdom * 100, rareFind: rareFind * 100 };
 }
 
 /**
@@ -392,7 +395,8 @@ export function getAutoDetectedParams(actionContext = null) {
         houseLevel: houseLevel,
         toolBonus: totalSuccessBonus, // Tool + house combined
         speedBonus: totalSpeedBonus, // Speed + house + community + tea combined
-        rareFindBonus: gear.rareFindBonus + houseRareFindBonus + achievementRareFindBonus, // Rare find (equipment + house rooms + achievements)
+        // Equipment + house rooms + achievements + MooPass/guild/seal
+        rareFindBonus: gear.rareFindBonus + houseRareFindBonus + achievementRareFindBonus + live.rareFind,
         experienceBonus: enhancingExperienceBonus(totalExperienceBonus, wisdomExperienceBonus, skillExperienceBonus), // Experience (equipment + house + tea + community wisdom; Wisdom x skill XP)
         wisdomExperienceBonus: wisdomExperienceBonus, // For display: Wisdom alone
         skillExperienceBonus: skillExperienceBonus, // For display: the skill's own experience (multiplies with Wisdom)
@@ -417,6 +421,7 @@ export function getAutoDetectedParams(actionContext = null) {
         teaSpeedBonus: teaSpeedBonus, // For display
         teaWisdomBonus: teaWisdomBonus, // For display
         otherSpeedBonus: live.speed, // For display: MooPass, guild, achievement
+        otherRareFindBonus: live.rareFind, // For display: MooPass, guild, Seal of Rare Find
         personalSpeedBonus: live.personalSpeed, // For display: Labyrinth scroll
         otherWisdomBonus: live.wisdom, // For display: MooPass, guild, Scroll of Wisdom
         drinkConcentration: drinkConcentration, // For display
@@ -990,7 +995,7 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
     // MooPass, guild and scroll buffs belong to the character, not the kit, so the pro bench
     // leaves them out. Achievement speed follows the Achievement toggle like the rest.
     const live = useShippedDefaults
-        ? { speed: 0, personalSpeed: 0, wisdom: 0 }
+        ? { speed: 0, personalSpeed: 0, wisdom: 0, rareFind: 0 }
         : getLiveOnlyEnhancingBonuses({ includeAchievement: achievementEnabled });
 
     // --- TOTALS ---
@@ -1020,7 +1025,7 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
         houseLevel: houseLevel,
         toolBonus: totalToolBonus,
         speedBonus: totalSpeedBonus,
-        rareFindBonus: equipmentRareFind + houseRareFindBonus + achievementRareFindBonus,
+        rareFindBonus: equipmentRareFind + houseRareFindBonus + achievementRareFindBonus + live.rareFind,
         experienceBonus: enhancingExperienceBonus(totalExperienceBonus, wisdomExperienceBonus, skillExperienceBonus),
         wisdomExperienceBonus: wisdomExperienceBonus,
         skillExperienceBonus: skillExperienceBonus,
@@ -1048,6 +1053,7 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
         communityWisdomBonus: communityWisdomBonus,
         achievementWisdomBonus: achievementWisdomBonus,
         otherSpeedBonus: live.speed,
+        otherRareFindBonus: live.rareFind,
         personalSpeedBonus: live.personalSpeed,
         otherWisdomBonus: live.wisdom,
         equipmentSpeedBonus: equipmentSpeedBonus,
