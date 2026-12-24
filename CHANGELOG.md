@@ -6,6 +6,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Profit figures trust fewer odd prices
+
+- Crafting time now follows the same buy-or-craft choice as the cost. With purchases priced at buy offers they could disagree, which put profit per hour off on items made from other crafted items.
+- Production arbitrage marks a sale nobody has an order for as "price estimated" and lists it after the priced ones.
+- The philo calculator no longer costs materials at a single low buy offer when none are for sale.
+
 <!-- shipped in 3.105.0 -->
 
 ### Right prices for items new to the market
