@@ -22,7 +22,11 @@
  * old it is used as is, and the band is computed from the value only when none
  * is at hand. One caveat: bands *recalibrate toward* the value at ≤1% per
  * hourly pass, so right after a value moves, the game's actual band lags what
- * this computes from the new value until the passes catch up.
+ * this computes from the new value until the passes catch up. An item new to the
+ * market is the extreme of it: hours after the 2026-12-24 patch the live bands of
+ * three new items reached about 1.8x either side of the value, and their real
+ * trades sat far outside ±10%. So a computed band gives way to the market's own
+ * trades — see {@link setTradedAverageSource}.
  *
  * The map is reached through the game's own `localStorageUtil.getMarketItemValues()`
  * (via dataManager), which decompresses the localStorage blob for us — reading it
@@ -38,6 +42,12 @@ import dataManager from '../core/data-manager.js';
 
 /** The width of the tradable range either side of the value (~±10%). */
 export const BAND_FACTOR = 1.1;
+
+/**
+ * The width measured on live for items new to the market (2026-12-24: 1.79-1.81x either side of the value for
+ * Ancient Lumber, Eternal Milk and Explorer's Compass). Used only where real trades rule the usual width out.
+ */
+export const WIDE_BAND_FACTOR = 1.8;
 
 /** Re-read the value map at most this often; the game util decompresses on each call. */
 const REFRESH_INTERVAL_MS = 30_000;
@@ -258,14 +268,15 @@ export function nextPriceDown(price, enhancementLevel = 0) {
  * @param {number|null} value - Market value
  * @param {number} [enhancementLevel=0] - Enhancement level the value is for
  * @param {number} [vendorPrice=0] - The item's shop sell price; floors the min
+ * @param {number} [factor=BAND_FACTOR] - How far the band reaches either side of the value
  * @returns {{min:number, max:number}|null}
  */
-export function bandFromValue(value, enhancementLevel = 0, vendorPrice = 0) {
+export function bandFromValue(value, enhancementLevel = 0, vendorPrice = 0, factor = BAND_FACTOR) {
     if (!(value > 0)) return null;
-    const rawMax = value * BAND_FACTOR;
+    const rawMax = value * factor;
     const maxStep = priceIncrement(rawMax, enhancementLevel);
     const snappedMax = Math.ceil(rawMax / maxStep) * maxStep;
-    const rawMin = value / BAND_FACTOR;
+    const rawMin = value / factor;
     const minStep = priceIncrement(rawMin, enhancementLevel);
     const snappedMin = Math.floor(rawMin / minStep) * minStep;
     const below = snappedMin - 1;
@@ -340,9 +351,43 @@ function vendorPriceOf(itemHrid) {
     return typeof sellPrice === 'number' && sellPrice > 0 ? sellPrice : 0;
 }
 
+/** Answers what an item last really traded at; see {@link setTradedAverageSource} */
+let tradedAverageOf = null;
+
+/**
+ * Give this module the market file's trades. Set by the market API, which loads before this module and
+ * cannot be imported here.
+ *
+ * Nothing trades outside the game's band, so an average price paid outside the computed one proves the real
+ * band is wider, and the computed one is widened to {@link WIDE_BAND_FACTOR}, or further when the trades reach further. A lone listing at an odd price proves nothing and
+ * is still clamped.
+ * @param {((itemHrid: string, enhancementLevel: number) => number|null)|null} source - The average price paid in
+ *   the file's last period, or null when nothing traded
+ */
+export function setTradedAverageSource(source) {
+    tradedAverageOf = typeof source === 'function' ? source : null;
+}
+
+/**
+ * A computed band, widened when the average price really paid falls outside it.
+ * @param {{min:number, max:number}|null} band - The computed band
+ * @param {string} itemHrid - Item HRID
+ * @param {number} enhancementLevel - Enhancement level
+ * @returns {{min:number, max:number}|null}
+ */
+function widenedToTrades(band, itemHrid, enhancementLevel) {
+    const paid = band && tradedAverageOf ? tradedAverageOf(itemHrid, enhancementLevel) : null;
+    if (!(paid > 0) || (paid >= band.min && paid <= band.max)) return band;
+    const value = marketValueFor(itemHrid, enhancementLevel);
+    if (!(value > 0)) return band;
+    const factor = Math.max(WIDE_BAND_FACTOR, paid / value, value / paid);
+    return bandFromValue(value, enhancementLevel, vendorPriceOf(itemHrid), factor);
+}
+
 /**
  * The tradable range of one item at one level: the game's own pushed band while
- * fresh, else the band computed from the value (memoised per value map).
+ * fresh, else the band computed from the value (memoised per value map) and
+ * widened to the item's real trades when they contradict it.
  * @param {string} itemHrid - Item HRID
  * @param {number} enhancementLevel - Enhancement level
  * @param {BookOptions} [options] - `foreign` yields no band (the bands are the page server's)
@@ -362,7 +407,7 @@ function bandFor(itemHrid, enhancementLevel, options = {}) {
         band = bandFromValue(marketValueFor(itemHrid, enhancementLevel), enhancementLevel, vendorPriceOf(itemHrid));
         perLevel[enhancementLevel] = band;
     }
-    return band;
+    return widenedToTrades(band, itemHrid, enhancementLevel);
 }
 
 /**
@@ -497,6 +542,7 @@ if (typeof dataManager?.on === 'function') {
 
 /** Reset the cache and refresh throttle. Tests only. */
 export function _resetMarketValues() {
+    tradedAverageOf = null;
     cache = { version: null, values: null };
     valuesEpoch += 1;
     bandCache = new Map();

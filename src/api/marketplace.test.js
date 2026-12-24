@@ -549,6 +549,26 @@ describe('MarketAPI getPrice bands', () => {
         expect(marketAPI.getPrice('/items/x', 0)).toEqual({ ask: 1100, bid: 900 });
     });
 
+    test('the band module is handed what the file says was really paid', async () => {
+        createMocks(true);
+        let paidFor = null;
+        window.Toolasha.Utils.marketValues.setTradedAverageSource = (source) => {
+            paidFor = source;
+        };
+        const { default: marketAPI } = await import('./marketplace.js');
+        // One live row as the file sends it (p = average paid, v = how many)
+        marketAPI.marketData = {
+            '/items/ancient_lumber': { 0: { a: 216000, b: 215200, p: 216206, v: 10365 }, 3: { a: 5, b: 4 } },
+            '/items/untraded': { 0: { a: 216000, b: 215200, p: 216206, v: 0 } },
+        };
+        marketAPI.getPrice('/items/ancient_lumber', 0);
+
+        expect(paidFor('/items/ancient_lumber', 0)).toBe(216206);
+        expect(paidFor('/items/ancient_lumber', 3)).toBeNull();
+        expect(paidFor('/items/untraded', 0)).toBeNull();
+        expect(paidFor('/items/unknown', 0)).toBeNull();
+    });
+
     test('patched (write-through) prices are banded the same way', async () => {
         const { band } = createMocks(true);
         band.current = { min: 900, max: 1100 };

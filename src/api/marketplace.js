@@ -656,6 +656,11 @@ class MarketAPI {
         // band never invents a price where the book has none.
         const bands = marketValues();
         bands?.refreshMarketValues();
+        if (bands && bands !== this._bandsWithTrades) {
+            // The band module loads later than this one, so it is handed the trades on first use
+            this._bandsWithTrades = bands;
+            bands.setTradedAverageSource?.((hrid, level) => this.getTradedAverage(hrid, level));
+        }
         const normalizeMarketPriceValue = (value) => {
             if (typeof value !== 'number') {
                 return null;
@@ -714,6 +719,17 @@ class MarketAPI {
             ask: normalizeMarketPriceValue(price.a), // Sell price
             bid: normalizeMarketPriceValue(price.b), // Buy price
         };
+    }
+
+    /**
+     * The average price really paid for an item in the market file's last period.
+     * @param {string} itemHrid - Item
+     * @param {number} [enhancementLevel] - Enhancement level
+     * @returns {number|null} Null when nothing traded, or the file does not say
+     */
+    getTradedAverage(itemHrid, enhancementLevel = 0) {
+        const entry = this.marketData?.[itemHrid]?.[enhancementLevel];
+        return entry && entry.v > 0 && entry.p > 0 ? entry.p : null;
     }
 
     /**

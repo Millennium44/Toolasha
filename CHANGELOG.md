@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Right prices for items new to the market
+
+Items from the new patch such as Ancient Lumber, Ethereal Fabric and Dragon Scale Coffee were counted well above what they sell for, which made crafting them look far more profitable than it is. Prices now follow what players really pay.
+
+### Collection counts for the new Milking and Woodcutting tiers
+
+Eternal Holy Cow and Ancient Arcane Tree showed the previous tier's collection count. They now show Eternal Milk and Ancient Log.
+
 ### Bigger buttons on phones
 
 On a touch screen the small header buttons on the Overlay, Queue Monitor, Dungeon Tracker, Consumables, What's New, custom inventory tabs and the Combat Sim's pickers are now big enough to press. The Enhancement Tracker's title is no longer cut off on a phone.

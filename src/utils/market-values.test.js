@@ -33,6 +33,7 @@ import {
     nextPriceDown,
     _resetMarketValues,
     getMarketValuesEpoch,
+    setTradedAverageSource,
 } from './market-values.js';
 
 const payload = (version, values) => ({ marketValuesVersion: version, marketItemValues: values });
@@ -706,5 +707,58 @@ describe('the value-map epoch', () => {
         mocks.payload = payload(3, { '/items/cheese': { 0: 3000 } });
         refreshMarketValues(Date.now() + 60_000);
         expect(getMarketValuesEpoch()).toBeGreaterThan(pushed);
+    });
+});
+
+describe('a computed band that real trades contradict', () => {
+    // Live on 2026-12-24: value 386,613; the game's band 216,000-692,500; the file 220,000 / 216,000, average 217,742
+    const LUMBER = '/items/ancient_lumber';
+    const load = (paid) => {
+        mocks.payload = payload(1, { [LUMBER]: { 0: 386613.835 } });
+        refreshMarketValues(0);
+        setTradedAverageSource(paid === undefined ? null : () => paid);
+    };
+
+    test('a new item selling far below its value keeps its real prices', () => {
+        load(217_742);
+        expect(clampToBand(220_000, LUMBER)).toBe(220_000);
+        expect(clampToBand(216_000, LUMBER)).toBe(216_000);
+        expect(reconcileBook(220_000, 216_000, LUMBER)).toMatchObject({ ask: 220_000, bid: 216_000 });
+    });
+
+    test('a side below the average paid is not raised to it', () => {
+        load(300_000);
+        expect(clampToBand(230_000, LUMBER)).toBe(230_000);
+    });
+
+    test('an item selling far above its value keeps its real prices', () => {
+        load(900_000);
+        expect(clampToBand(880_000, LUMBER)).toBe(880_000);
+    });
+
+    test('an absurd listing is still clamped on such an item', () => {
+        load(217_742);
+        const clamped = clampToBand(50_000_000, LUMBER);
+        expect(clamped).toBeGreaterThan(680_000);
+        expect(clamped).toBeLessThan(710_000);
+    });
+
+    test.each([[undefined], [null], [0], [390_000]])('trades of %s leave the usual band', (paid) => {
+        load(paid);
+        expect(clampToBand(220_000, LUMBER)).toBeGreaterThan(345_000);
+    });
+
+    test('the band the game itself sent still wins', () => {
+        load(217_742);
+        mocks.handlers.get('market_item_order_books_updated')({
+            type: 'market_item_order_books_updated',
+            marketItemOrderBooks: {
+                itemHrid: LUMBER,
+                orderBooks: [],
+                priceBandMins: [300_000],
+                priceBandMaxs: [400_000],
+            },
+        });
+        expect(clampToBand(220_000, LUMBER)).toBe(300_000);
     });
 });
