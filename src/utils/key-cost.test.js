@@ -498,6 +498,25 @@ describe('describeKeyCost prices the direct recipe only', () => {
         expect(cost.craftCost).toBe(1100);
     });
 
+    test.each(['market', 'vendor'])('a custom buy price set for the key itself wins (%s valuation)', (mode) => {
+        addDirectKeyFixture();
+        market.book[DIRECT_KEY] = { ask: 9000, bid: 8000 };
+        game.itemDetails[DIRECT_KEY].sellPrice = 50;
+        ironCow.mode = mode;
+        settings.patientTickBuy = true;
+        try {
+            for (const price of [700, 0]) {
+                customPrices.buy[DIRECT_KEY] = price;
+                expect(describeKeyCost(DIRECT_KEY, { mode: 'ask', basis: 'market' }).unitCost).toBe(price);
+                expect(describeKeyCost(DIRECT_KEY, { mode: 'bid', basis: 'market' }).unitCost).toBe(price);
+            }
+        } finally {
+            delete customPrices.buy[DIRECT_KEY];
+            ironCow.mode = 'market';
+            settings.patientTickBuy = false;
+        }
+    });
+
     test('a custom buy price set for a material is used, as the tooltip does', () => {
         addDirectKeyFixture();
         customPrices.buy[LUMBER] = 300;

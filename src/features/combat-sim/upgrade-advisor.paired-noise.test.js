@@ -31,6 +31,7 @@ vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPrice: () => null,
     getItemPrices: () => ({}),
+    getItemPriceInfo: () => ({ price: null, estimated: false, source: null }),
 }));
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({ getProductionCost: () => 0 }));
 

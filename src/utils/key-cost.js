@@ -146,12 +146,17 @@ export function getKeyPricingMode() {
  * way every other profit price does. An explicit `ask` or `bid` setting is the
  * user picking an exact side, so it is never moved.
  *
+ * A custom buy price the player set for the key wins over all of it, as it does for the recipe's materials.
+ *
  * @param {string} keyHrid - Key item HRID
  * @param {string} mode - 'ask' or 'bid'
  * @param {boolean} [followsGlobal=false] - Whether the side came from the global pricing mode
  * @returns {number|null} Price, or null when the market has nothing
  */
 function buyPriceFor(keyHrid, mode, followsGlobal = false) {
+    const configured = getItemPriceInfo(keyHrid, { mode, context: 'profit', side: 'buy' });
+    if (configured?.source === 'custom') return configured.price;
+
     // No book for an Iron Cow valuation, so no side to pick and no tick to take
     const ironCow = ironCowBook(keyHrid);
     if (ironCow) return ironCow.ask;

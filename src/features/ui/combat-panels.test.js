@@ -99,6 +99,7 @@ vi.mock('../../utils/panel-geometry.js', () => ({
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPrices: () => ({ ask: 400000, bid: 380000 }),
+    getItemPriceInfo: () => ({ price: 400000, estimated: false, source: 'market' }),
 }));
 vi.mock('../../features/combat/combat-dps.js', () => ({
     default: {

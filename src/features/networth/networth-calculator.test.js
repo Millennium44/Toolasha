@@ -174,6 +174,7 @@ vi.mock('../../utils/market-data.js', () => ({
         return opts?.mode === 'bid' ? p.bid : p.ask;
     },
     getItemPrices: (hrid) => mocks.itemPrices[hrid] ?? null,
+    getItemPriceInfo: (hrid) => ({ price: mocks.itemPrices[hrid]?.ask ?? null, estimated: false, source: 'market' }),
 }));
 vi.mock('../../utils/networth-worker-manager.js', () => ({ calculateItemValueBatch: vi.fn() }));
 vi.mock('../../utils/artisan-bonus.js', () => ({ getArtisanBonus: () => mocks.artisan }));
