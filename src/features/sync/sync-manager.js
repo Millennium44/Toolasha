@@ -3186,7 +3186,7 @@ class SyncManager {
             await this._leavePushOwed(opToken, appliedHash);
             throw error;
         }
-        this._noteOutcome('push', pushed);
+        if (pushed?.ok || this._stillOwns(opToken)) this._noteOutcome('push', pushed);
         // A trim dialog the player cancelled sends nothing either, and stands the push down as a success
         if (pushed?.ok === false || pushed?.reason === 'cancelled') await this._leavePushOwed(opToken, appliedHash);
         return { ok: true, merged: mergedCount, pushedBack: pushed?.ok === true && !pushed?.skipped };
@@ -3885,7 +3885,8 @@ class SyncManager {
             // tab saw has a time of its own
             if (this.lastPullAt) parts.push(`Last successful pull: ${formatWhen(this.lastPullAt)}.`);
             else if (lastSyncedAt !== lastPushedAt) parts.push(`Last synced ${formatWhen(lastSyncedAt)}.`);
-            else parts.push('No pull since this page loaded.');
+            // While a reload is owed a pull may well have run without setting the time above
+            else if (!this.unsavedPullAt) parts.push('No pull since this page loaded.');
         }
         if (held) parts.push('Pushes are paused until a pull brings in the records still waiting.');
         return parts.join(' ');
@@ -4794,7 +4795,8 @@ class SyncManager {
             }
             // One that got through to the gist ends the outage or the mistake this half's failure was told
             // about, so the next one is news. A skip that never asked GitHub ends nothing
-            this._noteOutcome(half, outcome);
+            // A failure from a sync another has taken over is old news, and would stand over the newer one's success
+            if (outcome?.ok || this._stillOwns(token)) this._noteOutcome(half, outcome);
             // A push that found the gist already held everything read and opened it, though it sent nothing
             if (outcome?.ok && outcome.reason === 'gist-has-it') this._forgetOutageNotices('pull');
             return outcome;

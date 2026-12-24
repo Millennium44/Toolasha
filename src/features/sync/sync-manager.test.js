@@ -5774,6 +5774,36 @@ describe('what the player is told about a sync that fails and recovers', () => {
             );
         });
 
+        test('a sync that was taken over does not report its failure over the newer success', async () => {
+            let finishStuck;
+            const stuck = syncManager._run(
+                'push',
+                true,
+                () => new Promise((resolve) => (finishStuck = () => resolve({ ok: false, reason: 'behind' })))
+            );
+            await vi.waitFor(() => expect(finishStuck).toBeTypeOf('function'));
+            syncManager.busySince = Date.now() - 6 * 60 * 1000;
+            await syncManager._run('push', true, async () => ({ ok: true }));
+
+            finishStuck();
+            await stuck;
+
+            expect(await status()).not.toContain('failed');
+        });
+
+        test('does not say no pull ran while a reload is owed for one', async () => {
+            await quietPush();
+            gist.read = remote(LATER);
+            payload.complete = false;
+            payload.failed = [{ store: 'marketplace', expected: 1, written: 0 }];
+            await quietPull();
+            payload.complete = true;
+            payload.failed = [];
+
+            expect(await status()).toContain('could not be saved');
+            expect(await status()).not.toContain('No pull since');
+        });
+
         test('a push that failed is named with its reason, until one works', async () => {
             gist.writeError = new FakeGistError('http', 'GitHub is having trouble (HTTP 502). Try again later.');
             await quietPush();
