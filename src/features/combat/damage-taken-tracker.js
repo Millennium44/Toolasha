@@ -536,7 +536,7 @@ export default {
                 // damage, so the totals, tallies and wave stats keep it, with its deaths, revives
                 // and misses; only the per-second rate leaves it out, along with its seconds —
                 // counting the damage with no seconds would inflate the rate.
-                const { ms, untimed } = advanceFightClock(clock, data, now, context?.socket);
+                const { ms, battleMs = ms, untimed } = advanceFightClock(clock, data, now, context?.socket);
                 foldTaken(tally, events);
                 if (untimed) foldTaken(gapTally, events);
                 foldTakenByEnemy(enemyTally, events, (index) => monsters[index] || null);
@@ -569,7 +569,7 @@ export default {
 
                 // From the battle's start to its last kill; the respawn between is no fight
                 seconds += ms / 1000;
-                battleTaken.seconds = Math.max(0, battleTaken.seconds + ms / 1000);
+                battleTaken.seconds = Math.max(0, battleTaken.seconds + battleMs / 1000);
                 persister.note();
             } catch (error) {
                 console.error('[DamageTakenTracker] Reading a combat tick failed:', error);

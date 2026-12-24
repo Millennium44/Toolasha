@@ -446,3 +446,87 @@ describe('what a freeze must not do', () => {
         expect(seen).toBe(0);
     });
 });
+
+/**
+ * Battles of a party of three, a tick every 1.2 s. The third player dies early in the second battle and
+ * stays dead: nothing states their health again, so they are dead time from there to its end.
+ */
+function partyOfThree(battles, ticks) {
+    const members = ['A', 'B', 'C'].map((name) => ({ name, currentHitpoints: 5000, maxHitpoints: 5000 }));
+    const messages = [];
+    let at = 0;
+    for (let battleId = 1; battleId <= battles; battleId++) {
+        const monster = { hrid: '/monsters/fly', currentHitpoints: 100_000, combatDetails: { maxHitpoints: 100_000 } };
+        messages.push({
+            at,
+            type: 'new_battle',
+            payload: { battleId, players: members, monsters: [monster] },
+        });
+        for (let index = 1; index <= ticks; index++) {
+            at += 1200;
+            const health = index === ticks ? 0 : 100_000 - index * 500;
+            const pMap = { 0: { cHP: 5000, cMP: 1000, dmgCounter: index, atkCounter: index, isAutoAtk: true } };
+            if (battleId === 2 && index === 3) pMap[2] = { cHP: 0, cMP: 0 };
+            messages.push({
+                at,
+                type: 'battle_updated',
+                payload: {
+                    battleId,
+                    pMap,
+                    mMap: { 0: { cHP: health, mHP: 100_000, cMP: 1, mMP: 1, dmgCounter: index, critCounter: 0 } },
+                },
+            });
+        }
+        at += 3000;
+    }
+    return messages;
+}
+
+describe('a backlog holding several battles', () => {
+    const messages = partyOfThree(8, 30);
+    const starts = messages.filter((message) => message.type === 'new_battle').map((message) => message.at);
+
+    test('the battle on screen is divided by its own time, not the queued battles before it', () => {
+        // From ten ticks before the end of battle 2 to a few ticks into battle 5
+        const frozen = freeze(messages, [[starts[2] - 15_000, starts[4] - starts[2] + 20_000]]);
+        let checked = 0;
+        replay(frozen, 0, () => {
+            const fight = tracker.battleBreakdown();
+            const incoming = taken.battleTakenBreakdown();
+            // No battle lasts longer than its 30 ticks
+            expect(fight.seconds).toBeLessThanOrEqual(36.1);
+            expect(incoming.seconds).toBeLessThanOrEqual(36.1);
+            checked += 1;
+        });
+        expect(checked).toBe(frozen.length);
+    });
+
+    test('the battle a backlog ends in holds the time of its own ticks', () => {
+        const until = starts[4] + 12_000;
+        const frozen = freeze(messages, [[starts[2] - 15_000, until - starts[2] + 15_000]]);
+        let at = null;
+        replay(frozen, 0, (message) => {
+            // The last message of the backlog: battle 5, ten ticks in
+            if (message.payload.battleId === 5 && message.payload.pMap?.[0]?.atkCounter === 9) {
+                at = [tracker.battleBreakdown().seconds, taken.battleTakenBreakdown().seconds];
+            }
+        });
+        expect(at[0]).toBeCloseTo(9 * 1.2, 0);
+        expect(at[1]).toBeCloseTo(9 * 1.2, 0);
+    });
+
+    // C is down from 3.6 s into battle 2, whose last tick is at 36 s
+    test.each([
+        ['in the wait after a battle', 36_500, 50_000],
+        ['in the middle of a fight', 12_000, 90_000],
+    ])('a dead player’s time holds nothing of a freeze that began %s', (_name, into, length) => {
+        const plain = replay(messages).time;
+        const dead = (time) => time.players.find((player) => player.name === 'C');
+        const time = replay(freeze(messages, [[starts[1] + into, length]])).time;
+        const row = dead(time);
+        expect(row.deadInWait).toBeLessThanOrEqual(time.wait + 0.001);
+        expect(row.deadInFight + row.deadInWait).toBeLessThanOrEqual(time.session);
+        expect(Math.abs(row.deadInFight - dead(plain).deadInFight)).toBeLessThan(3);
+        expect(Math.abs(row.deadInWait - dead(plain).deadInWait)).toBeLessThan(3.5);
+    });
+});

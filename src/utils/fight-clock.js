@@ -145,6 +145,9 @@ function noteArrival(clock, now, socket) {
             battle: false,
             /** Queued battle starts, each with a respawn before it */
             respawns: 0,
+            /** `ticks` and `counted` again, for the battle the burst is on */
+            battleTicks: 0,
+            battleCounted: 0,
             estimating: false,
             /** Arrival times over the drain window */
             recent: [[now, 0]],
@@ -157,6 +160,13 @@ function noteArrival(clock, now, socket) {
     } else {
         clock.run = null;
     }
+}
+
+/** A battle began inside a burst: what follows is its own time @param {Object|null} run - The burst */
+function newBurstBattle(run) {
+    if (!run) return;
+    run.battleTicks = 0;
+    run.battleCounted = 0;
 }
 
 /** @param {Object} health - Slot → health @returns {boolean} Whether somebody is known and nobody is alive */
@@ -202,6 +212,7 @@ export function noteFightStart(clock, data, now, socket) {
         clock.run.battle = true;
         clock.run.respawns += 1;
     }
+    newBurstBattle(clock.run);
     clock.announced = true;
     clock.rosterKnown = true;
     clock.health = {};
@@ -226,8 +237,9 @@ export function noteFightStart(clock, data, now, socket) {
  * @param {number} now - When the tick arrived, ms
  * @param {number} ms - What the arrival gap counts
  * @param {boolean} alive - Whether there was somebody to fight and somebody fighting
- * @returns {number|null} The time to count instead, which may be negative where the silence was
- *   already counted whole; null to count `ms`
+ * @returns {{ms: number, battleMs: number, tickMs: number}|null} The time to count instead: `ms` for the
+ *   session, `battleMs` for the battle on screen, `tickMs` what this tick alone is worth. The first two
+ *   may be negative where the silence was already counted whole. Null to count `ms` as it arrived
  */
 function backlogTime(clock, now, ms, alive) {
     const run = clock.run;
@@ -240,7 +252,10 @@ function backlogTime(clock, now, ms, alive) {
     }
 
     const before = run.counted;
-    if (alive) run.ticks += 1;
+    if (alive) {
+        run.ticks += 1;
+        run.battleTicks += 1;
+    }
     if (!run.estimating) {
         run.counted += ms;
         const backlog =
@@ -250,6 +265,7 @@ function backlogTime(clock, now, ms, alive) {
             (run.battle ||
                 (run.gap >= MAX_FIGHT_GAP_MS && run.followers * run.timedMs >= (run.gap / 2) * run.timedTicks));
         if (!backlog) {
+            run.battleCounted += ms;
             if (alive) {
                 clock.timedMs += ms;
                 clock.timedTicks += 1;
@@ -264,9 +280,14 @@ function backlogTime(clock, now, ms, alive) {
     const average = run.timedMs / run.timedTicks;
     // No more than the freeze lasted, less the respawn before each battle queued in it
     const span = run.gap + Math.max(0, now - run.at) - run.respawns * MIN_RESPAWN_MS;
-    const credit = Math.max(0, Math.min(run.ticks * average, span));
+    const each = run.ticks ? Math.min(average, Math.max(0, span) / run.ticks) : 0;
+    const credit = each * run.ticks;
     run.counted = credit;
-    return credit - before;
+    // The battle on screen gets its own ticks' worth: settling the burst also pays for the battles before it
+    const battleCredit = each * run.battleTicks;
+    const battleMs = battleCredit - run.battleCounted;
+    run.battleCounted = battleCredit;
+    return { ms: credit - before, battleMs, tickMs: alive ? each : 0 };
 }
 
 /**
@@ -276,15 +297,18 @@ function backlogTime(clock, now, ms, alive) {
  * @param {Object} data - `battle_updated` payload
  * @param {number} now - When it arrived, ms
  * @param {Object} [socket] - The socket it came over
- * @returns {{ms: number, untimed: boolean, stallGap: (number|undefined)}} Fighting time since the last tick or the
+ * @returns {{ms: number, untimed: boolean, battleMs: (number|undefined),
+ *   tickMs: (number|undefined), stallGap: (number|undefined)}} Fighting time since the last tick or the
  *   battle's start, and whether this tick follows an uncounted gap inside one battle, so a rate should
  *   leave its damage out too. On the tick that recognizes a backlog, `ms` settles the whole burst (and
- *   may be negative) and `stallGap` is the silence before it
+ *   may be negative) and `stallGap` is the silence before it. In a backlog `battleMs` is the share of `ms`
+ *   that belongs to the battle on screen and `tickMs` the time of this tick alone
  */
 export function advanceFightClock(clock, data, now, socket) {
     noteArrival(clock, now, socket);
     const sameBattle = clock.announced || (clock.lastAt > 0 && data?.battleId === clock.battleId);
     if (!sameBattle) {
+        newBurstBattle(clock.run);
         clock.health = {};
         clock.party = {};
         clock.downAt = null;
@@ -312,7 +336,7 @@ export function advanceFightClock(clock, data, now, socket) {
     if (fighting) clock.foughtAt = now;
     const queued = backlogTime(clock, now, ms, fighting);
     if (queued === null) return { ms, untimed };
-    const settled = { ms: queued, untimed: untimed && !fighting };
+    const settled = { ...queued, untimed: untimed && !fighting };
     if (!wasEstimating) settled.stallGap = clock.run.gap;
     return settled;
 }

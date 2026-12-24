@@ -69,7 +69,7 @@ import {
     reflectSummary,
 } from '../../utils/reflect-state.js';
 import { advanceFightClock, monstersDown, newFightClock, noteFightStart } from '../../utils/fight-clock.js';
-import { newTimeSplit, noteInterval, retractStall } from '../../utils/time-split.js';
+import { newTimeSplit, noteInterval, settleStall } from '../../utils/time-split.js';
 import {
     createLiveSessionPersister,
     isRestorable,
@@ -1303,9 +1303,11 @@ export default {
 
                 // From the battle's start to its last kill; the respawn between is no fight
                 const over = monstersDown(clock);
-                const { ms: counted, stallGap } = advanceFightClock(clock, data, now, context?.socket);
-                if (stallGap) retractStall(timeSplit, stallGap);
-                noteInterval(timeSplit, { now, fought: counted, over, players: data?.pMap });
+                const timing = advanceFightClock(clock, data, now, context?.socket);
+                const { ms: counted, battleMs = counted, tickMs = counted, stallGap } = timing;
+                if (stallGap) settleStall(timeSplit, tickMs);
+                // A player's dead time is this tick's alone, never a whole backlog settled on one tick
+                noteInterval(timeSplit, { now, fought: tickMs, over, players: data?.pMap });
                 const fought = counted / 1000;
                 seconds += fought;
                 // Health the party lost, less what a player spent on their own ability
@@ -1314,7 +1316,7 @@ export default {
                     if (lost > 0) team.taken = (team.taken || 0) + lost;
                 }
                 team.takenSeconds = (team.takenSeconds || 0) + fought;
-                battle.seconds = Math.max(0, battle.seconds + fought);
+                battle.seconds = Math.max(0, battle.seconds + battleMs / 1000);
                 persister.note();
             } catch (error) {
                 console.error('[DamageTracker] Reading a combat tick failed:', error);
