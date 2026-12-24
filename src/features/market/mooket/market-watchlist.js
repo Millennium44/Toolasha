@@ -467,7 +467,8 @@ export function noteTargetEvent(entry, event, max = TARGET_LIFE_MAX) {
 export function targetReachedSinceSet(entry) {
     const life = Array.isArray(entry?.life) ? entry.life : [];
     for (let i = life.length - 1; i >= 0; i--) {
-        if (life[i]?.kind === 'set') return false;
+        // A clear ends the walk too: a later target saved with no 'set' of its own starts there
+        if (life[i]?.kind === 'set' || life[i]?.kind === 'cleared') return false;
         if (life[i]?.kind === 'reached') return true;
     }
     return false;

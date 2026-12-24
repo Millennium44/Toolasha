@@ -72,6 +72,7 @@ vi.mock('./market-history-api.js', () => ({
 }));
 
 const { default: panel, watchedPriceTargets } = await import('./index.js');
+const { noteTargetReached } = await import('./market-watchlist.js');
 
 const NOW = new Date('2026-01-01T12:00:00Z').getTime();
 
@@ -295,6 +296,31 @@ describe('seeding from a costed row', () => {
         expect(panel.seedPriceTarget('/items/cheese', 0, 4_200_000)).toBe(true);
         expect(panel.watchlist).toHaveLength(1);
         expect(panel.watchlist[0].target).toEqual({ side: 'ask', price: 4_200_000 });
+    });
+
+    test('a reach of a seeded target is recorded after an earlier target fired and was cleared', () => {
+        // The pin's history as the chip leaves it: set, reached, then cleared, with no target now
+        panel.watchlist = [
+            {
+                key: '/items/cheese:0',
+                ask: 5_000_000,
+                bid: 4_000_000,
+                at: NOW,
+                life: [
+                    { kind: 'set', at: NOW - 3000, side: 'ask', price: 5_000_000 },
+                    { kind: 'reached', at: NOW - 2000, side: 'ask', price: 4_100_000 },
+                    { kind: 'cleared', at: NOW - 1000, side: 'ask', price: 4_100_000 },
+                ],
+            },
+        ];
+
+        expect(panel.seedPriceTarget('/items/cheese', 0, 4_200_000)).toBe(true);
+        const after = noteTargetReached(panel.watchlist, '/items/cheese:0', {
+            at: NOW + 1000,
+            price: { ask: 4_000_000 },
+        });
+
+        expect(after[0].life.filter((event) => event.kind === 'reached')).toHaveLength(2);
     });
 
     test('never overwrites a target somebody chose — a seed is a default', () => {

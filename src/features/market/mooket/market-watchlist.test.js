@@ -22,6 +22,7 @@ import {
     MAX_MOVE_SPAN_MS,
     normaliseTarget,
     setWatchedTarget,
+    noteTargetReached,
     targetMet,
     describeTarget,
 } from './market-watchlist.js';
@@ -276,6 +277,24 @@ describe('addWatched with a target', () => {
     test('an unusable seed leaves the pin plain rather than half-targeted', () => {
         const list = addWatched([], '/items/cheese:0', price, { price: null });
         expect(list[0]).not.toHaveProperty('target');
+    });
+});
+
+describe('a target given after an earlier one was cleared', () => {
+    test('is not counted as reached by the earlier target’s reach', () => {
+        // A pin saved with an undated second target: nothing marks its start but the clear before it
+        const entry = {
+            key: '/items/cheese:0',
+            target: { side: 'ask', price: 90 },
+            life: [
+                { kind: 'set', at: 1000, side: 'ask', price: 100 },
+                { kind: 'reached', at: 2000, side: 'ask', price: 95 },
+                { kind: 'cleared', at: 3000, side: 'ask', price: 95 },
+            ],
+        };
+        const after = noteTargetReached([entry], entry.key, { at: 4000, price: { ask: 85 } });
+
+        expect(after[0].life.filter((event) => event.kind === 'reached')).toHaveLength(2);
     });
 });
 

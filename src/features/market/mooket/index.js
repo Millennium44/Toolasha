@@ -1329,7 +1329,8 @@ class MarketHistoryPanel {
 
         const existing = this.watchlist.find((watched) => watched.key === key);
         if (target && existing && !existing.target) {
-            this.watchlist = setWatchedTarget(this.watchlist, key, target);
+            // Dated, so a reach recorded for an earlier target does not stand for this one
+            this.watchlist = setWatchedTarget(this.watchlist, key, target, { at: Date.now(), price });
         }
         // Already pinned, already targeted: nothing to say and nothing to save
         if (this.watchlist === before) return false;
