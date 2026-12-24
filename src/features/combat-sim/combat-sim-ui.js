@@ -3902,7 +3902,7 @@ function enhanceButtonTitle(buy) {
     const priced =
         buy.selfEnhance.fromLevel == null ? '' : ` Priced as enhance from +${buy.selfEnhance.fromLevel} to +${target}.`;
     if (!copy) {
-        return `Open Enhancing. No copy in your inventory to preselect for +${target}.${priced}`;
+        return `Open Enhancing. No spare copy in your inventory to preselect for +${target}.${priced}`;
     }
     if (copy.substitute) {
         return (

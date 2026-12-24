@@ -126,8 +126,9 @@ export function planSelfEnhance(targetLevel, copies) {
  *
  * The ladder's own copy when it sits in the inventory. When that copy is the
  * worn one, the game cannot preselect it, so the best inventory copy below the
- * target stands in, and `substitute` says so. Null when no inventory copy
- * qualifies, which the caller reads as "open Enhancing with nothing selected".
+ * target stands in, and `substitute` says so. A best copy of +5 or more never
+ * stands in. Null when no inventory copy qualifies, which
+ * the caller reads as "open Enhancing with nothing selected".
  *
  * @param {string} itemHrid - Item HRID
  * @param {number} targetLevel - Level the row asks for
@@ -147,7 +148,9 @@ export function enhanceHandoffCopy(itemHrid, targetLevel, items, characterId = n
         return hash ? { hash, level: plan.copy.level, substitute: false, plan } : null;
     }
 
-    const stand = copies.find((copy) => !copy.equipped && copy.level < plan.toLevel);
+    // A best copy at +5 or more is never the stand-in: it is the one the ladder keeps out of harm's way
+    const guarded = copies[0]?.level >= LADDER_SPARE_FROM_LEVEL ? copies[0] : null;
+    const stand = copies.find((copy) => copy !== guarded && !copy.equipped && copy.level < plan.toLevel);
     if (!stand) return null;
     const hash = hashOf(stand);
     return hash ? { hash, level: stand.level, substitute: true, plan } : null;
