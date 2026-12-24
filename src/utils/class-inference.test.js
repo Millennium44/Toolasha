@@ -411,6 +411,26 @@ describe('the weapon passive on a fetched sheet', () => {
         expect(inferClass({ kit: meleeKit, stats: { pierce: 0.3 } }, ABILITIES).key).toBe('melee');
     });
 
+    test.each([
+        ['regal_sword', 'parry'],
+        ['taurus_slasher', 'finisher'],
+    ])('a %s wielder with magic abilities is Melee, off the %s passive', (name, passive) => {
+        const items = {
+            [`/items/${name}`]: weapon('/equipment_types/two_hand', '/combat_styles/slash', '/damage_types/physical', {
+                [passive]: 0.3,
+            }),
+        };
+
+        const verdict = inferClass(
+            { kit: [{ hrid: '/abilities/fireball' }], stats: { [passive]: 0.3 } },
+            ABILITIES,
+            items
+        );
+
+        expect(verdict.key).toBe('melee');
+        expect(verdict.basis).toContain(passive);
+    });
+
     test('a taunt in the kit still outranks the weapon: a tank is a role, not a weapon', () => {
         const verdict = inferClass({ kit: [{ hrid: '/abilities/taunt' }], stats: crossbowSheet }, ABILITIES, ITEMS);
 
