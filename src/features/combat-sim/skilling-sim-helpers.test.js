@@ -32,6 +32,7 @@ const {
     generateSkillingCommunityBuffCandidates,
     buildEquipmentBuffsForSkill,
     buildOverridesForSkill,
+    buildHouseBuffsForSkill,
     MAX_COMMUNITY_BUFF_LEVEL,
 } = await import('./skilling-sim-helpers.js');
 
@@ -502,5 +503,93 @@ describe('the kit talismans reach the room like the labyrinth loadout reader sum
         test('a removed belt counts nothing', () => {
             expect(speedWith({})).toBeCloseTo(0.2, 10);
         });
+    });
+});
+
+describe('house rooms as the game data shapes them', () => {
+    // Real 2026-12-24 entries: the scope is on the room, never on the buff
+    const perLevel = (typeHrid, flat, ratio = 0) => ({
+        typeHrid,
+        flatBoost: flat,
+        flatBoostLevelBonus: flat,
+        ratioBoost: ratio,
+        ratioBoostLevelBonus: ratio,
+    });
+    const ROOMS = {
+        '/house_rooms/log_shed': {
+            usableInActionTypeMap: { '/action_types/woodcutting': true },
+            actionBuffs: [perLevel('/buff_types/efficiency', 0.015)],
+            globalBuffs: [],
+        },
+        '/house_rooms/observatory': {
+            usableInActionTypeMap: { '/action_types/enhancing': true },
+            actionBuffs: [
+                perLevel('/buff_types/action_speed', 0.01),
+                perLevel('/buff_types/enhancing_success', 0, 0.0005),
+            ],
+            globalBuffs: [],
+        },
+    };
+    const levels = { '/house_rooms/log_shed': 3, '/house_rooms/observatory': 3 };
+
+    test("a skill's own room reaches it", () => {
+        const [buff, ...rest] = buildHouseBuffsForSkill(levels, '/action_types/woodcutting', ROOMS);
+        expect(rest).toEqual([]);
+        expect(buff.typeHrid).toBe('/buff_types/efficiency');
+        expect(buff.flatBoost).toBeCloseTo(0.045, 10);
+    });
+
+    test('both Observatory buffs reach enhancing', () => {
+        const buffs = buildHouseBuffsForSkill(levels, '/action_types/enhancing', ROOMS);
+        expect(buffs.map((b) => b.typeHrid)).toEqual(['/buff_types/action_speed', '/buff_types/enhancing_success']);
+    });
+
+    test("and another skill's room does not", () => {
+        expect(buildHouseBuffsForSkill(levels, '/action_types/cooking', ROOMS)).toEqual([]);
+    });
+});
+
+describe("the kit's own experience", () => {
+    const piece = (noncombatStats) => ({ equipmentDetail: { noncombatStats } });
+    const ITEMS = {
+        '/items/philosophers_necklace': piece({ skillingExperience: 0.03 }),
+        '/items/master_alchemy_charm': piece({ alchemyExperience: 0.065 }),
+    };
+    const kit = {
+        '/equipment_types/neck': { hrid: '/items/philosophers_necklace', enhancementLevel: 0 },
+        '/equipment_types/charm': { hrid: '/items/master_alchemy_charm', enhancementLevel: 0 },
+    };
+    const boost = (buffs, type) => buffs.find((b) => b.typeHrid === `/buff_types/${type}`);
+
+    test('Skilling Experience is wisdom and the skill experience its own factor', () => {
+        const buffs = buildEquipmentBuffsForSkill(kit, '/action_types/alchemy', ITEMS);
+        expect(boost(buffs, 'wisdom').flatBoost).toBeCloseTo(0.03, 10);
+        expect(boost(buffs, 'action_experience').ratioBoost).toBeCloseTo(0.065, 10);
+    });
+
+    test('an enhanced charm, necklace and celestial tool scale as the game does', () => {
+        // +10 reads 14.5 steps of the item's noncombatEnhancementBonuses
+        const items = {
+            ...ITEMS,
+            '/items/celestial_alembic': piece({ alchemyExperience: 0.04 }),
+        };
+        const enhanced = {
+            '/equipment_types/neck': { hrid: '/items/philosophers_necklace', enhancementLevel: 10 },
+            '/equipment_types/charm': { hrid: '/items/master_alchemy_charm', enhancementLevel: 10 },
+            '/equipment_types/alchemy_tool': { hrid: '/items/celestial_alembic', enhancementLevel: 10 },
+        };
+        const buffs = buildEquipmentBuffsForSkill(enhanced, '/action_types/alchemy', items);
+        expect(boost(buffs, 'wisdom').flatBoost).toBeCloseTo(0.03 + 14.5 * 0.003, 10);
+        // The tool sits in a 1x slot: its bonus is 2% of its base per step
+        expect(boost(buffs, 'action_experience').ratioBoost).toBeCloseTo(
+            0.065 + 14.5 * 0.0065 + 0.04 + 14.5 * 0.0008,
+            10
+        );
+    });
+
+    test("another skill's charm adds nothing", () => {
+        const buffs = buildEquipmentBuffsForSkill(kit, '/action_types/cooking', ITEMS);
+        expect(boost(buffs, 'wisdom').flatBoost).toBeCloseTo(0.03, 10);
+        expect(boost(buffs, 'action_experience')).toBeUndefined();
     });
 });

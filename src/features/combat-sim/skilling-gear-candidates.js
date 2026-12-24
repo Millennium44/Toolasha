@@ -27,13 +27,12 @@
  * ## Which stats, exactly
  *
  * The ones the labyrinth skilling model reads off equipment, and only those.
- * `buildEquipmentBuffsForSkill` turns a kit into exactly two numbers — an
- * `/buff_types/action_speed` from `parseEquipmentSpeedBonuses` and an
- * `/buff_types/efficiency` from `parseEquipmentEfficiencyBonuses` — so a rare
- * find, an essence find or a gathering quantity worn on a piece of gear reaches
- * the room simulation nowhere at all. Counting them meant ranking a rare-find
- * charm above a speed tool, and offering candidates that could only ever come
- * back at +0.00% after a full simulation each.
+ * A room's clear chance reads speed, efficiency and the challenge stats off
+ * equipment (`buildEquipmentBuffsForSkill`), so a rare find, an essence find or a
+ * gathering quantity worn on a piece of gear reaches the room simulation nowhere
+ * at all. Experience moves only the XP figure, never the clear chance. Counting
+ * them meant ranking a rare-find charm above a speed tool, and offering
+ * candidates that could only ever come back at +0.00% after a full simulation each.
  */
 
 import {

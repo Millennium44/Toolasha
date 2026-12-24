@@ -374,6 +374,38 @@ export function parseEquipmentGatheringBonuses(characterEquipment, itemDetailMap
 }
 
 /**
+ * Parse the gear's Skilling Experience, which every skill gets (part of Wisdom), as a raw ratio.
+ *
+ * @param {Map} characterEquipment - Equipment map
+ * @param {Object} itemDetailMap - Item details
+ * @returns {number} Fraction (0.045 for +4.5%)
+ */
+export function parseEquipmentSkillingExperience(characterEquipment, itemDetailMap) {
+    return parseEquipmentStat(characterEquipment, itemDetailMap, {
+        skillSpecificField: null,
+        genericField: 'skillingExperience',
+        returnAsPercentage: false,
+    });
+}
+
+/**
+ * Parse the gear's experience for one skill (charms, capes, celestial tools), as a raw ratio. How it combines
+ * with Wisdom is `action-experience.js`'s rule.
+ *
+ * @param {Map} characterEquipment - Equipment map
+ * @param {string} actionTypeHrid - e.g. "/action_types/alchemy"
+ * @param {Object} itemDetailMap - Item details
+ * @returns {number} Fraction (0.065 for +6.5%)
+ */
+export function parseEquipmentSkillExperience(characterEquipment, actionTypeHrid, itemDetailMap) {
+    return parseEquipmentStat(characterEquipment, itemDetailMap, {
+        skillSpecificField: `${actionTypeHrid.replace('/action_types/', '')}Experience`,
+        genericField: null,
+        returnAsPercentage: false,
+    });
+}
+
+/**
  * Parse Essence Find bonus from equipment
  * @param {Map} characterEquipment - Equipment map from dataManager.getEquipment()
  * @param {Object} itemDetailMap - Item details from init_client_data

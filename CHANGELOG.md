@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Lab Sim skilling rooms count your house and experience gear
+
+The Lab Sim left your house rooms out of skilling rooms, so clear chances read too low, and left the experience on your necklace, charms and tools out of XP per attempt. Both now match the odds on the labyrinth panel.
+
 ### Task Crystals count in net worth
 
 Task Crystals and unenhanced task badges you hold were counted as worth nothing. They now count at the value of the Task Tokens they cost, so net worth can step up once.
