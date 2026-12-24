@@ -197,6 +197,22 @@ A pin or price target saved in another tab is no longer dropped when this one sa
 
 It can add and remove Watchlist items and price targets, and set Equipment Watch routes. Open panels update at once, and nothing changes before your lists have loaded.
 
+### Custom inventory tabs no longer stutter as items come in
+
+When only item counts change, the tabs update the numbers without laying everything out again.
+
+### Faster startup
+
+More features load side by side, and chest values and chat history take less work, so the game is ready sooner.
+
+### Panels opened early say they are still loading
+
+The Trade Ledger, Overbid table, Goal Planner and Market History now say they are reading, or that saved data could not be read, instead of claiming there is nothing. The "Last: Buy | Sell" box and "Where the gold came from" fill in once their data arrives.
+
+### Saved data survives a failed read
+
+Listing age estimates, trade history, price panel settings and your listing order are no longer overwritten when the browser fails to read them.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights
