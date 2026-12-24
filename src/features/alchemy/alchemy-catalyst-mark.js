@@ -28,6 +28,7 @@ import { pricesMoved } from '../../utils/price-change.js';
 import { formatKMB } from '../../utils/formatters.js';
 import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
+import { getItemPriceInfo } from '../../utils/market-data.js';
 import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
 import { CAPE_BASE_VALUE_SETTING } from '../../utils/untradable-cape.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
@@ -128,6 +129,15 @@ function calculateChoice(action, selection, choice) {
 }
 
 /**
+ * Whether a catalyst's buy price is only the game's value estimate (an empty order book), not a quote.
+ * @param {string|null} hrid - The catalyst; null for none
+ * @returns {boolean}
+ */
+export function catalystPriceEstimated(hrid) {
+    return Boolean(hrid && getItemPriceInfo(hrid, { context: 'profit', side: 'buy' }).estimated);
+}
+
+/**
  * Every catalyst choice's profit for an input, freshly from the calculator. Uncached: the mark keeps its own
  * cache around this, and a caller acting on the figures at one moment asks at that moment.
  *
@@ -137,6 +147,7 @@ function calculateChoice(action, selection, choice) {
  *   priced, the catalysts that could not, and whether any figure has an unpriced drop or tea
  */
 export function computeCatalystAnswer(action, selection) {
+    let estimated = false;
     const choices = [
         { key: 'none', hrid: null },
         { key: 'typeSpecific', hrid: TYPE_CATALYSTS[action] },
@@ -159,13 +170,14 @@ export function computeCatalystAnswer(action, selection) {
         }
         if (data.unpricedOutputs?.length > 0) missingOutput = true;
         if (data.hasMissingPrices) missingTea = true;
+        if (data.estimatedOutputs?.length > 0 || catalystPriceEstimated(choice.hrid)) estimated = true;
         options.push({
             ...choice,
             profitPerHour: data.profitPerHour,
             profitPerAction: data.profitPerAction,
         });
     }
-    return { options, skipped, missingOutput, missingTea };
+    return { options, skipped, missingOutput, missingTea, estimated };
 }
 
 /**
@@ -418,18 +430,22 @@ class AlchemyCatalystMark {
                     ? ' (a floor: some drops have no price)'
                     : '';
 
+        // An estimate is no price anyone trades at, so a winner resting on one is named but not marked
+        const unsure = answer.estimated ? ' (rests on an estimated price, so not marked)' : '';
+        const mark = answer.estimated ? '' : 'mwi-mark-best';
+
         if (state === 'allTie') {
             lines.push([`Best catalyst: none of these changes profit (${rate(ranked[0])})${floor}.`, '']);
         } else if (state === 'tie') {
             lines.push([
-                `Best catalyst: ${best.map((o) => this.nameOf(o)).join(' and ')} tie at ${rate(best[0])}${floor}.`,
-                'mwi-mark-best',
+                `Best catalyst: ${best.map((o) => this.nameOf(o)).join(' and ')} tie at ${rate(best[0])}${floor}${unsure}.`,
+                mark,
             ]);
         } else {
             const top = best[0];
             const per = Number.isFinite(top.profitPerAction) ? `, ${signed(top.profitPerAction)}/action` : '';
             const note = top.hrid ? '' : ' (using a catalyst earns less)';
-            lines.push([`Best catalyst: ${this.nameOf(top)}, ${rate(top)}${per}${note}${floor}.`, 'mwi-mark-best']);
+            lines.push([`Best catalyst: ${this.nameOf(top)}, ${rate(top)}${per}${note}${floor}${unsure}.`, mark]);
             if (top.hrid && this.ownedCount(top.hrid) === 0) {
                 const owned = ranked.find((o) => !o.hrid || this.ownedCount(o.hrid) > 0);
                 lines.push([
@@ -475,7 +491,8 @@ class AlchemyCatalystMark {
 
         // A star on the winning tile(s), only for a clear winner and only if it is in the list
         const { state, best } = rankCatalystOptions(answer.options);
-        const winners = new Set(state === 'best' ? best.map((o) => o.hrid).filter(Boolean) : []);
+        const marked = state === 'best' && !answer.estimated;
+        const winners = new Set(marked ? best.map((o) => o.hrid).filter(Boolean) : []);
         this.clearTileMarks(menu, winners);
         const { tiles } = menuTiles(menu);
         for (const node of tiles) {

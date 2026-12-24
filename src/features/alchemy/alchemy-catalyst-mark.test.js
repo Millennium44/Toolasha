@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
     priceVersion: 0,
     evReady: false,
     evInit: vi.fn(),
+    estimated: new Set(),
 }));
 
 const calculator = vi.hoisted(() => {
@@ -63,6 +64,10 @@ vi.mock('../market/expected-value-calculator.js', () => ({
         },
         initialize: () => state.evInit(),
     },
+}));
+vi.mock('../../utils/market-data.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    getItemPriceInfo: (hrid) => ({ price: 1000, estimated: state.estimated.has(hrid) }),
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
 vi.mock('../market/alchemy-profit-calculator.js', () => ({ default: calculator }));
@@ -137,6 +142,7 @@ beforeEach(() => {
     state.priceVersion = 0;
     state.evReady = false;
     state.evInit.mockReset();
+    state.estimated.clear();
     buildPanel();
     vi.spyOn(console, 'error').mockImplementation(() => {});
     mark.initialize();
@@ -183,6 +189,26 @@ describe('catalyst picker mark', () => {
         expect(banner().textContent).not.toContain('You have none');
         expect(stars()).toHaveLength(1);
         expect(stars()[0].closest('[class*="Item_itemContainer"]').innerHTML).toContain('catalyst_of_coinification');
+    });
+
+    test.each([
+        ['the catalyst price', () => state.estimated.add(CAT), {}],
+        ['a drop price', () => {}, { estimatedOutputs: ['/items/coin_of_guessing'] }],
+    ])('a winner resting on an estimate (%s) is named and says so, with no mark', async (_why, setUp, extra) => {
+        setUp();
+        setAnswers('coinify', CHEESE, {
+            none: profit(1_000_000),
+            typeSpecific: profit(1_500_000, extra),
+            prime: profit(1_200_000),
+        });
+        state.inventory = [{ itemHrid: CAT, count: 4, itemLocationHrid: '/item_locations/inventory' }];
+        openCatalystMenu([CAT, PRIME]);
+        await drawn();
+
+        expect(banner().textContent).toContain('Best catalyst: catalyst of coinification');
+        expect(banner().textContent).toContain('rests on an estimated price');
+        expect(banner().querySelector('.mwi-mark-best')).toBeNull();
+        expect(stars()).toHaveLength(0);
     });
 
     test('best not owned says so and names the best owned option', async () => {

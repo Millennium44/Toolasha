@@ -32,6 +32,7 @@ import { activeAlchemyAction } from './alchemy-item-selector.js';
 import {
     TYPE_CATALYSTS,
     computeCatalystAnswer,
+    catalystPriceEstimated,
     iconHrid,
     rankCatalystOptions,
     requestExpectedValue,
@@ -43,7 +44,6 @@ import { runningAction } from '../../utils/combat-actions.js';
 import { parseItemHash } from '../../utils/item-hash.js';
 import { MENU_SELECTOR, TILE_SELECTOR } from '../../utils/item-selector-dom.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
-import { getItemPriceInfo } from '../../utils/market-data.js';
 import { formatKMB } from '../../utils/formatters.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
 
@@ -382,9 +382,7 @@ class AlchemyCatalystCheck {
         if (best.hrid && isIronCowCharacter()) {
             if (!dataManager.getInventory?.() || ownedCatalystCount(best.hrid) === 0) return true;
         }
-        return [best, current].some(
-            ({ hrid }) => hrid && getItemPriceInfo(hrid, { context: 'profit', side: 'buy' }).estimated
-        );
+        return [best, current].some(({ hrid }) => catalystPriceEstimated(hrid));
     }
 
     /**
