@@ -26,6 +26,10 @@ Refreshing twice in a row during a fight started the damage graph over. It now c
 
 The goals for equipping any belt or Explorer's piece, and for gathering one of the new top-tier resources, now show the cheapest way to do them with a Go button.
 
+### Task Crystals count in net worth
+
+Task Crystals and unenhanced task badges you hold were counted as worth nothing. They now count at the value of the Task Tokens they cost, so net worth can step up once.
+
 ### Bigger buttons on phones
 
 On a touch screen the small header buttons on the Overlay, Queue Monitor, Dungeon Tracker, Consumables, What's New, custom inventory tabs and the Combat Sim's pickers are now big enough to press. The Enhancement Tracker's title is no longer cut off on a phone.
