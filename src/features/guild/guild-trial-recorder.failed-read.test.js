@@ -7,7 +7,7 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ store: {}, failReads: 0, breakdown: null }));
+const game = vi.hoisted(() => ({ store: {}, failReads: 0, breakdown: null, damaged: [] }));
 
 vi.mock('../../utils/game-server.js', () => ({ isTestServer: () => false, liveGameOrigin: (o) => o }));
 vi.mock('../../core/config.js', () => ({
@@ -34,6 +34,7 @@ vi.mock('../../core/storage.js', () => ({
             }
             return key in game.store ? { found: true, value: game.store[key] } : { found: false, value: null };
         },
+        damagedRecords: () => game.damaged,
         set: async (key, value) => {
             game.store[key] = value;
             return true;
@@ -45,8 +46,7 @@ vi.mock('./guild-trial-damage.js', () => ({
     compareTrialStats: () => [],
 }));
 
-const { guildTrialRecorder, trialSessionStorageKey, MAX_READ_TRIES, SNAPSHOT_MS } =
-    await import('./guild-trial-recorder.js');
+const { guildTrialRecorder, trialSessionStorageKey, SNAPSHOT_MS } = await import('./guild-trial-recorder.js');
 const { trialWeekStart } = await import('./guild-trials-math.js');
 
 const now = Date.parse('2026-08-05T15:00:00Z');
@@ -82,6 +82,7 @@ beforeEach(() => {
     vi.setSystemTime(now);
     game.store = { [key]: stored() };
     game.failReads = 0;
+    game.damaged = [];
     game.breakdown = breakdown(200);
 });
 
@@ -89,6 +90,7 @@ afterEach(() => {
     guildTrialRecorder.forget();
     guildTrialRecorder.cleanup();
     guildTrialRecorder.setGuildName(null);
+    guildTrialRecorder._unwritten = [];
     vi.useRealTimers();
 });
 
@@ -162,11 +164,103 @@ describe('a stored session that could not be read', () => {
         expect(game.store[key].session.snapshots.at(-1).basis).toBe('game');
     });
 
-    test('stops being waited for, so one unreadable record does not stop recording', async () => {
+    test('keeps being waited for while it merely fails', async () => {
         game.failReads = Infinity;
         guildTrialRecorder.initialize('Milky Way');
-        await run(SNAPSHOT_MS * (MAX_READ_TRIES + 2));
+        await run(SNAPSHOT_MS * 40);
+
+        expect(damages()).toEqual([100]);
+    });
+
+    test('is written over once storage reports it damaged', async () => {
+        game.failReads = Infinity;
+        game.damaged = [{ store: 'guildHistory', key }];
+        guildTrialRecorder.initialize('Milky Way');
+        await run(SNAPSHOT_MS * 2);
 
         expect(damages()).toEqual([200]);
+    });
+});
+
+describe('a recording that could not be written yet', () => {
+    const switchAway = async () => {
+        game.failReads = Infinity;
+        guildTrialRecorder.initialize('Milky Way');
+        await run(SNAPSHOT_MS);
+        guildTrialRecorder.forget();
+        game.breakdown = { ...breakdown(200), active: false };
+        await run(SNAPSHOT_MS);
+        expect(damages()).toEqual([100]);
+    };
+
+    test('is written by a later tick after a character switch dropped it', async () => {
+        await switchAway();
+        game.failReads = 0;
+        await run(SNAPSHOT_MS);
+
+        expect(damages()).toEqual([100, 200]);
+        expect(game.store[key].session.endedBy).toBe('character switched');
+    });
+
+    test('does not replace a newer recording of another trial', async () => {
+        await switchAway();
+        const newer = stored();
+        newer.session = { ...newer.session, startedAt: now + 3_600_000, encounter: 'swarm' };
+        game.store[key] = newer;
+        game.failReads = 0;
+        await run(SNAPSHOT_MS * 2);
+
+        expect(damages()).toEqual([100]);
+        expect(game.store[key].session.encounter).toBe('swarm');
+    });
+
+    test('gives its series to a newer recording of the same trial', async () => {
+        await switchAway();
+        const newer = stored();
+        newer.session = { ...newer.session, startedAt: now + 3_600_000, snapshots: [snapshot(now + 3_600_000, 300)] };
+        game.store[key] = newer;
+        game.failReads = 0;
+        await run(SNAPSHOT_MS);
+
+        expect(damages()).toEqual([200, 300]);
+        expect(game.store[key].session.startedAt).toBe(now + 3_600_000);
+    });
+
+    test('is written when the recorder is initialized again after being turned off', async () => {
+        game.failReads = Infinity;
+        guildTrialRecorder.initialize('Milky Way');
+        await run(SNAPSHOT_MS);
+        guildTrialRecorder.cleanup();
+        await run(SNAPSHOT_MS);
+        expect(damages()).toEqual([100]);
+
+        game.failReads = 0;
+        game.breakdown = { ...breakdown(200), active: false };
+        guildTrialRecorder.initialize('Milky Way');
+        await run(SNAPSHOT_MS);
+
+        expect(damages()).toEqual([100, 200]);
+    });
+
+    test('turning the recorder off and on does not double its gaps', async () => {
+        game.store = {};
+        game.breakdown = { ...breakdown(200), active: false };
+        guildTrialRecorder.initialize('Milky Way');
+        await run(0);
+        // Recording by hand with nothing arriving: the silence is noted as a gap
+        guildTrialRecorder.start('button');
+        await run(SNAPSHOT_MS * 8);
+        const gaps = structuredClone(game.store[key].session.gaps);
+        expect(gaps.length).toBeGreaterThan(0);
+
+        for (let i = 0; i < 2; i++) {
+            guildTrialRecorder.cleanup();
+            // The stored copy is its own object, as a read from the database is
+            game.store = structuredClone(game.store);
+            guildTrialRecorder.initialize('Milky Way');
+            await run(0);
+        }
+
+        expect(guildTrialRecorder.session.gaps).toHaveLength(gaps.length);
     });
 });
