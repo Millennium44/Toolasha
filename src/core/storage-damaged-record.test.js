@@ -200,6 +200,33 @@ describe('a damaged record is found by its own read', () => {
         expect(Object.hasOwn(scan.rows, 'toolasha_local_chatHistory_public')).toBe(false);
     });
 
+    test('getMany answers the healthy keys beside a damaged one with what is saved', async () => {
+        const { db } = fakeDb({ before: 1, broken: 'gone', after: { kept: true }, last: 3 }, { damaged: ['broken'] });
+        storage.db = db;
+
+        const read = await storage.getMany(['before', 'broken', 'after', 'absent', 'last'], 'settings');
+
+        expect([...read]).toEqual([
+            ['before', 1],
+            ['broken', null],
+            ['after', { kept: true }],
+            ['absent', null],
+            ['last', 3],
+        ]);
+    });
+
+    test('getMany re-reads the keys a passing abort left unanswered', async () => {
+        const first = fakeDb({ a: 1, b: 2 }, { flaky: ['a'] }).db;
+        const second = fakeDb({ a: 1, b: 2 }).db;
+        let opened = 0;
+        storage.db = { ...first, transaction: (...args) => (opened++ === 0 ? first : second).transaction(...args) };
+
+        expect([...(await storage.getMany(['a', 'b'], 'settings'))]).toEqual([
+            ['a', 1],
+            ['b', 2],
+        ]);
+    });
+
     test('a key that only aborted alongside the damaged one is not flagged', async () => {
         storage.db = fakeDb(liveLikeData(), { damaged: ['toolasha_local_chatHistory_public'] }).db;
 

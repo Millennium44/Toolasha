@@ -1718,30 +1718,49 @@ class Storage {
      */
     _runGetMany(keys, storeName) {
         const result = new Map();
-        for (const key of keys) result.set(key, null);
+        const unanswered = new Set();
+        for (const key of keys) {
+            result.set(key, null);
+            unanswered.add(key);
+        }
 
         return new Promise((resolve) => {
+            let settled = false;
+            // One record that cannot be read aborts the whole transaction, and with it the reads of the keys
+            // beside it. Each key left without an answer is read again on its own transaction, so a healthy key
+            // is never answered with the default because of its neighbor.
+            const finish = async () => {
+                if (settled) return;
+                settled = true;
+                const missed = [...unanswered];
+                const reads = await Promise.all(missed.map((key) => this._runGet(key, storeName, null)));
+                if (reads.includes(READ_WEDGED)) {
+                    resolve(READ_WEDGED);
+                    return;
+                }
+                missed.forEach((key, index) => result.set(key, reads[index]));
+                resolve(result);
+            };
             try {
                 const transaction = this.db.transaction([storeName], 'readonly');
                 const store = transaction.objectStore(storeName);
                 let remaining = keys.length;
                 const settleOne = () => {
                     remaining -= 1;
-                    if (remaining === 0) resolve(result);
+                    if (remaining === 0) finish();
                 };
-                // An aborted transaction may leave some requests without an
-                // event of their own; whatever was read by then is the answer
-                transaction.onabort = () => resolve(result);
-                transaction.onerror = () => resolve(result);
+                // An aborted transaction may leave some requests without an event of their own
+                transaction.onabort = finish;
+                transaction.onerror = finish;
 
                 for (const key of keys) {
                     const request = store.get(key);
                     request.onsuccess = () => {
+                        unanswered.delete(key);
                         if (request.result != null) result.set(key, request.result);
                         settleOne();
                     };
                     request.onerror = () => {
-                        console.error(`[Storage] Failed to get key ${key}:`, request.error);
                         this._confirmDamagedLater(key, storeName, request.error);
                         settleOne();
                     };
