@@ -41,16 +41,15 @@ describe('buildCombatScaleCSS', () => {
         expect(css).not.toContain('monstersArea');
     });
 
-    test('transform reclaims the space its layout box keeps', () => {
-        // scale() alone leaves the full-size box behind, so a 50% side still
-        // reserves the room it no longer uses
+    test('transform leaves its gap rather than pulling the panel up over the units', () => {
         values.combatScaleMethod = 'transform';
         values.combatScalePlayers = 50;
         values.combatScaleOrigin = 'top left';
         const css = buildCombatScaleCSS();
         expect(css).toContain('transform: scale(0.5)');
         expect(css).toContain('transform-origin: top left');
-        expect(css).toContain('margin-bottom: -50%');
+        // Stacked in the game, `margin-bottom: -40%` took both sides to no height
+        expect(css).not.toContain('margin');
     });
 
     test('clamps a scale nobody could have meant', () => {

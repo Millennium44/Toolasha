@@ -69,9 +69,7 @@ function scaleOf(key) {
  *
  * `zoom` is a single declaration and reflows, which is the whole reason it is
  * the default. `transform` needs an origin and leaves its layout box at full
- * size, so it is paired with a negative margin that reclaims the difference —
- * without that, shrinking a side to 50% leaves half the panel blank and the
- * original's forced 50/50 split is the only thing hiding it.
+ * size, so a shrunk side keeps a gap, as the setting says.
  *
  * @param {number} scale - Multiplier
  * @param {string} method - 'zoom' or 'transform'
@@ -81,12 +79,9 @@ function scaleOf(key) {
 function scaleRule(scale, method, origin) {
     if (scale === 1) return '';
     if (method === 'transform') {
-        const reclaim = (1 - scale) * 100;
-        return (
-            `transform: scale(${scale}) !important;` +
-            `transform-origin: ${origin} !important;` +
-            `margin-bottom: -${reclaim}% !important;`
-        );
+        // No negative margin to take the gap back: a percentage counts from the panel's width, not the units'
+        // height, and with the sides stacked it left each with no height, hiding both
+        return `transform: scale(${scale}) !important;transform-origin: ${origin} !important;`;
     }
     return `zoom: ${scale} !important;`;
 }
