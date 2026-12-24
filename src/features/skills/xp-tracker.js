@@ -209,7 +209,8 @@ registerSyncMerge({
  * @returns {Array}
  */
 export function inLastInterval(arr, interval) {
-    const now = Date.now();
+    // The samples carry the server's stamps: a device clock that is wrong must not age them all out
+    const now = serverNow();
     // A filter, not a walk back until something is too old: the series is normally in time
     // order, but a cross-device sync merge folds another tab's samples in, and a stop at the
     // first old entry would have to trust that ordering completely. A filter is right either way.
@@ -439,7 +440,7 @@ class XPTracker {
         // and saved this character's series under the other one's key.
         if (dataManager.getCurrentCharacterId() !== charId) return;
 
-        const t = !readNow && data.currentTimestamp ? +new Date(data.currentTimestamp) : Date.now();
+        const t = !readNow && data.currentTimestamp ? +new Date(data.currentTimestamp) : serverNow();
 
         const characterSkills = data.characterSkills || [];
         characterSkills.forEach((skillEntry) => {
@@ -468,7 +469,7 @@ class XPTracker {
         const skills = data.endCharacterSkills || [];
         if (skills.length === 0) return;
 
-        const t = skills[0].updatedAt ? +new Date(skills[0].updatedAt) : Date.now();
+        const t = skills[0].updatedAt ? +new Date(skills[0].updatedAt) : serverNow();
 
         skills.forEach((skillEntry) => {
             const skillId = SKILL_HRID_TO_ID[skillEntry.skillHrid];

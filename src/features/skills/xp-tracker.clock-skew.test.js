@@ -73,4 +73,11 @@ describe.each([
 
         expect(xpTracker._rateFor('attack', xpTracker.xpHistory.attack)).toBe(60_000);
     });
+
+    test('a skilling skill reads 60,000 xp/hr from its server-stamped samples', () => {
+        complete('/skills/milking', 1000, 0, skew);
+        complete('/skills/milking', 6000, 5, skew);
+
+        expect(xpTracker._rateFor('milking', xpTracker.xpHistory.milking)).toBe(60_000);
+    });
 });
