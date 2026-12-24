@@ -15,6 +15,7 @@ An inventory item worth more both crafted and through alchemy now gets both dots
 - Compact queue rows stay on two lines, long names shorten with "…", and the delete button is easier to hit.
 - Alchemy History, the Combat Sim results, the Goal Planner and the Dungeon Tracker fit the screen and keep their close buttons.
 - Close, minimize and drag buttons on Toollennium's panels are big enough for a finger.
+- Nudging an overlay tile's resize handle on a narrow screen no longer shrinks the wider size you saved.
 
 ### Enhancement Tracker has a close button
 
@@ -192,7 +193,7 @@ Damage taken no longer files a new fight under the last fight's monsters when th
 
 ### Price panel pins survive a second tab
 
-A pin or price target saved in another tab is no longer dropped when this one saves, and a pin set just before closing the page is kept.
+A pin or price target saved in another tab is no longer dropped when this one saves, and a pin set just before closing the page is kept. A new target set with the upgrade advisor's Watch button notes when it is reached, also on an item whose earlier target had already fired.
 
 ### Another script on the page can manage your lists
 
