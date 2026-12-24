@@ -18,8 +18,10 @@
  *   2.0 s. The countdown is the landing ability's `stunDuration`; the chip goes
  *   when the stream says the stun is over.
  *
- * Silence and blind are chance-based and nothing on the stream states them, so
- * they are not drawn.
+ * Silence and blind are not drawn here. The game client reads `isBlinded` and
+ * `isSilenced` off a tick's unit beside `isStunned` and writes them on the tile
+ * itself; no recording held here has either flag set, so a timer for them has
+ * nothing measured behind it.
  *
  * Per wave: the slots and the monsters in them are re-dealt, so the caller drops
  * this state at every wave boundary, and a boss that dies or is replaced in its
