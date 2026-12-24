@@ -90,9 +90,16 @@ export function parseTrialStatsModal(modal) {
     if (!columns.length) return null;
 
     const members = [];
+    let formerCount = 0;
     for (const row of table.querySelectorAll('tbody tr')) {
         const nameEl = row.querySelector('[class*="CharacterName_name"]');
-        const name = (nameEl?.getAttribute('data-name') || nameEl?.textContent || '').trim();
+        let name = (nameEl?.getAttribute('data-name') || nameEl?.textContent || '').trim();
+        if (!name) {
+            // A member who has left the guild is drawn as a bare label, and their figures still belong in the
+            // total. Numbered from the second, since rows are keyed by name
+            const former = row.querySelector('[class*="GuildPanel_formerMember"]')?.textContent.trim();
+            if (former) name = ++formerCount > 1 ? `${former} ${formerCount}` : former;
+        }
         if (!name) continue;
 
         // Cell 0 is the member; the value cells follow, one per header column.

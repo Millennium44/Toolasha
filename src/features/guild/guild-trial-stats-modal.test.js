@@ -272,3 +272,20 @@ describe('clickable member names', () => {
         expect(linkMemberNames(table)).toBe(4);
     });
 });
+
+describe('a member who has left the guild', () => {
+    test('keeps its figures, one row each', () => {
+        // The game draws a departed member as a bare label with no CharacterName element
+        const former = (damage) =>
+            `<tr><td class="GuildPanel_member__1scjk"><span class="GuildPanel_formerMember__10X6i">Former member</span></td><td><div>${damage}</div></td><td><div>0</div></td><td><div>5</div></td></tr>`;
+        const modal = modalEl(MODAL_HTML.replace('</tbody>', `${former('900K')}${former('100K')}</tbody>`));
+
+        const { members } = parseTrialStatsModal(modal);
+
+        expect(members.slice(4).map((member) => [member.name, member.values.damage])).toEqual([
+            ['Former member', 900000],
+            ['Former member 2', 100000],
+        ]);
+        expect(linkMemberNames(modal)).toBe(4);
+    });
+});
