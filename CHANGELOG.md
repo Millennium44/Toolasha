@@ -120,6 +120,10 @@ Transmuting catalysts could log a success as a failure when it gave back the cat
 - Changing how dungeon keys are priced now updates net worth and chest values right away.
 - Reloading mid-fight in another game language no longer lists the same monster twice in the damage panel.
 
+### Best crafting plan counts Gourmet Tea
+
+Cooking and brewing costs in the best crafting plan now include Gourmet's free copies, so they no longer read about 12% too high and buying no longer wins by mistake. The amounts to buy and craft stay the full amounts, so an unlucky run never leaves you short.
+
 <!-- shipped in 3.103.0 -->
 
 ### DPS tracker matches real fights
