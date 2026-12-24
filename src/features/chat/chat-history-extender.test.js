@@ -194,6 +194,61 @@ describe('chat-history-extender', () => {
         expect(onClick).not.toHaveBeenCalled();
     });
 
+    test('a whole backlog is hydrated from one walk of the React tree, on mount and in a later batch', async () => {
+        const container = buildChatContainer();
+        const lines = (prefix, count) =>
+            Array.from({ length: count }, (_, i) => {
+                const message = document.createElement('div');
+                message.className = 'ChatMessage_chatMessage__xyz';
+                const link = document.createElement('span');
+                link.textContent = `${prefix} ${i}`;
+                message.appendChild(link);
+                container.appendChild(message);
+                return { message, link, onClick: vi.fn() };
+            });
+        // Counts how often a walk starts at the root
+        const wire = (all) => {
+            const root = installFiberTree({
+                stateNode: document.getElementById('root'),
+                children: [
+                    {
+                        stateNode: container,
+                        children: all.map(({ message, link, onClick }) => ({
+                            stateNode: message,
+                            children: [{ stateNode: link, props: { onClick } }],
+                        })),
+                    },
+                ],
+            });
+            const walks = { count: 0 };
+            const { child } = root;
+            Object.defineProperty(root, 'child', {
+                get: () => {
+                    walks.count += 1;
+                    return child;
+                },
+            });
+            return walks;
+        };
+        const perWalk = 2; // the walk reads a fiber's `child` to test it and again to push it
+
+        const first = lines('mounted', 5);
+        let walks = wire(first);
+        chatHistoryExtender.initialize();
+        expect(walks.count).toBe(perWalk);
+
+        const second = lines('added', 4);
+        walks = wire([...first, ...second]);
+        await vi.waitFor(() => expect(second.at(-1).message.dataset.mwiHydrated).toBe('true'));
+        expect(walks.count).toBe(perWalk);
+
+        const { interactionCache } = chatHistoryExtender;
+        for (const { message, link, onClick } of [...first, ...second]) {
+            expect(message.dataset.mwiHydrated).toBe('true');
+            expect(interactionCache.get(link.getAttribute('data-mwi-uid')).onClick).toBe(onClick);
+        }
+    });
+
     test('a container mounted before the shared observer is ready is hydrated at readiness', () => {
         observerReady.domReady = false;
         const container = buildChatContainer();

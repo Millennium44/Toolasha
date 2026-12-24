@@ -1436,12 +1436,34 @@ class ChatTabHandler {
     }
 
     /**
-     * Hydrate a live message node by caching its React event handlers before the game removes it.
-     * @param {Element} messageNode
+     * Read and store the React event handlers of these messages, so they still work once a message has been
+     * cloned into the history buffer. One walk of the React tree serves all of them: the walk covers the whole
+     * game, and a pane's backlog is over a hundred messages.
+     * @param {Iterable<Element>} messageNodes - `ChatMessage_chatMessage` nodes; one already done is skipped
      */
-    hydrateMessage(messageNode) {
-        if (messageNode.dataset.mwiHydrated) return;
+    hydrateMessages(messageNodes) {
+        const pending = [];
+        for (const messageNode of new Set(messageNodes)) {
+            if (messageNode.dataset.mwiHydrated) continue;
+            // A rank badge has no fiber, and the walk only stops early once every element it was given is found
+            const elements = [messageNode, ...messageNode.querySelectorAll('*')].filter(
+                (el) => !el.closest(RANK_BADGE_SELECTOR)
+            );
+            pending.push({ messageNode, elements });
+        }
+        if (pending.length === 0) return;
+        const propsByNode = getReactPropsForNodes(pending.flatMap(({ elements }) => elements));
+        for (const { messageNode, elements } of pending) this._hydrateFrom(messageNode, elements, propsByNode);
+    }
 
+    /**
+     * Store one message's handlers from the props already read for it.
+     * @param {Element} messageNode - The message
+     * @param {Array<Element>} elements - It and its elements
+     * @param {Map<Element, object>} propsByNode - React props by element
+     * @private
+     */
+    _hydrateFrom(messageNode, elements, propsByNode) {
         const eventsOfInterest = [
             'onClick',
             'onContextMenu',
@@ -1453,12 +1475,6 @@ class ChatTabHandler {
             'onMouseDown',
             'onMouseUp',
         ];
-
-        // A rank badge has no fiber, and the walk only stops early once every element it was given is found
-        const elements = [messageNode, ...messageNode.querySelectorAll('*')].filter(
-            (el) => !el.closest(RANK_BADGE_SELECTOR)
-        );
-        const propsByNode = getReactPropsForNodes(elements);
 
         elements.forEach((el) => {
             const props = propsByNode.get(el);
@@ -1714,10 +1730,15 @@ class ChatTabHandler {
             if (!switched || saved === null || count > saved) chatHistoryPersistence.setLiveCount(tabKey, count);
         }
 
+        this.hydrateMessages(
+            mutations
+                .flatMap((mut) => [...mut.addedNodes])
+                .filter((node) => node.nodeType === 1 && node.className?.includes('ChatMessage_chatMessage'))
+        );
+
         mutations.forEach((mut) => {
             mut.addedNodes.forEach((node) => {
                 if (node.nodeType === 1 && node.className?.includes('ChatMessage_chatMessage')) {
-                    this.hydrateMessage(node);
                     this._tagMessageId(node, tabKey);
                     const identity = this._recordLive(node, tabKey);
                     if (identity) renderedLive.add(identity);
@@ -1949,8 +1970,9 @@ class ChatHistoryExtender {
                     chatHistoryPersistence.setLiveCount(handler.tabKey, count);
                 }
             }
-            containerEl.querySelectorAll('[class*="ChatMessage_chatMessage"]').forEach((msg) => {
-                handler.hydrateMessage(msg);
+            const messages = containerEl.querySelectorAll('[class*="ChatMessage_chatMessage"]');
+            handler.hydrateMessages(messages);
+            messages.forEach((msg) => {
                 // Tagged before it is recorded, the same order `_onMutation`
                 // uses: the id rides inside the stored markup, and a line
                 // stored without it is one a later deletion cannot find.
