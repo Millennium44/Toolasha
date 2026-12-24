@@ -1222,3 +1222,22 @@ describe('the threshold with copies held (Codex review)', () => {
         section.dispose();
     });
 });
+
+describe('time for an order of whole actions', () => {
+    test('Details times the inputs the order takes, not the mean one', () => {
+        // 10 Provoke a book on average, 100 to an action: one book takes one whole 100-second action
+        const provoke = game.data.itemDetailMap['/items/provoke'].alchemyDetail;
+        provoke.transmuteDropTable = [drop('frenzy'), drop('poke')];
+        provoke.bulkMultiplier = 100;
+        for (const hrid of [ELUSIVENESS, '/items/spike_shell', '/items/vampirism']) {
+            game.data.itemDetailMap[hrid].alchemyDetail.transmuteDropTable = [];
+        }
+        game.sell['/items/poke'] = 10;
+        game.terms = { ...game.terms, actionsPerHour: 36, bulkMultiplier: 100 };
+        game.goldRate = 360000;
+
+        const section = mount(1);
+
+        expect(text(section)).toContain('Time: ~1m 40s for 1 book, worth ~10.0K at your gold rate');
+    });
+});

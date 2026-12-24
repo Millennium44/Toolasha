@@ -1577,9 +1577,11 @@ export function createTransmuteSection({
                     `; ${formatKMB(Math.ceil(plan.runningCostPerBook * wanted * orderScale(plan, wanted, source.bulkMultiplier)))} coins in fees`
             );
             if (chosen.time.state === 'ok') {
-                const seconds = plan.hoursPerBook * wanted * 3600;
+                // The whole order, as the fee above and the box's need line count it
+                const seconds = secondsFor(chosen, wanted);
+                const worth = chosen.time.cost * wanted * orderScale(plan, wanted, source.bulkMultiplier);
                 lines.push(
-                    `Time: ~${timeReadable(seconds)} for ${numberFormatter(wanted)} ${noun}, worth ~${formatKMB(Math.round(chosen.time.cost * wanted))} at your gold rate (${formatKMB(Math.round(chosen.goldRate))}/hr, from your gold rate setting)`
+                    `Time: ~${timeReadable(seconds)} for ${numberFormatter(wanted)} ${noun}, worth ~${formatKMB(Math.round(worth))} at your gold rate (${formatKMB(Math.round(chosen.goldRate))}/hr, from your gold rate setting)`
                 );
             } else if (chosen.time.state === 'unknown') {
                 lines.push('<span style="color: #999;">Time not counted: no action speed for this source.</span>');
