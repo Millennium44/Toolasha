@@ -264,3 +264,11 @@ describe('rows whose value is not settingsMap[id] — "Changed only" must still 
         overridesMock.overrides = {};
     });
 });
+
+describe('a color put back to its default', () => {
+    test('is not changed when the color input hands it back in lowercase', () => {
+        // The browser's color input always reports lowercase; this default ships as #FFFFFF
+        expect(changedSettingIds({ color_remaining_xp: { value: '#ffffff' } })).toEqual([]);
+        expect(changedSettingIds({ color_remaining_xp: { value: '#fffffe' } })).toEqual(['color_remaining_xp']);
+    });
+});

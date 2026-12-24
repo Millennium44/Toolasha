@@ -55,6 +55,8 @@ function valuesMatch(a, b) {
             return false;
         }
     }
+    // The color input reports lowercase whatever case the schema wrote its default in
+    if (/^#[0-9a-f]{6}$/i.test(String(a))) return String(a).toLowerCase() === String(b).toLowerCase();
     return String(a) === String(b);
 }
 
