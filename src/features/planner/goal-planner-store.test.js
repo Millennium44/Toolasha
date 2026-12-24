@@ -49,6 +49,13 @@ const mockStorage = vi.hoisted(() => {
             storeFor(storeName).set(key, structuredClone(folded === undefined ? value : folded));
             return true;
         }),
+        // The read inside the write: a record it cannot read is never written
+        update: vi.fn(async (key, mutate, storeName = 'settings') => {
+            if (mockStorage.unavailable) return null;
+            const store = storeFor(storeName);
+            store.set(key, structuredClone(mutate(store.get(key), store.has(key))));
+            return { written: true, value: store.get(key) };
+        }),
         delete: vi.fn(async (key, storeName = 'settings') => {
             storeFor(storeName).delete(key);
             return true;
@@ -214,16 +221,13 @@ describe('a character switch inside a read-modify-write', () => {
         expect(settings().get(`${GOALS_KEY}_alt456`)).toEqual([{ id: 'alt-a', type: 'gold', amount: 200 }]);
     });
 
-    test('saveCombatGear refuses rather than filing one character’s loadout under another', async () => {
+    test('saveCombatGear never files one character’s loadout under another', async () => {
         settings().set(`${COMBAT_GEAR_KEY}_market123`, { preferred: 'Ranged', baseline: null });
 
-        mockStorage.get.mockImplementationOnce(async (key, storeName = 'settings', fallback = null) => {
-            mockDataManager.currentCharacterId = 'alt456';
-            const store = mockStorage.storeFor(storeName);
-            return store.has(key) && store.get(key) != null ? store.get(key) : fallback;
-        });
-
-        await saveCombatGear({ baseline: { savedAt: 12, signature: 'sword+5' } });
+        // The switch lands while the write is on its way
+        const saving = saveCombatGear({ baseline: { savedAt: 12, signature: 'sword+5' } });
+        mockDataManager.currentCharacterId = 'alt456';
+        await saving;
 
         expect(settings().has(`${COMBAT_GEAR_KEY}_alt456`)).toBe(false);
     });
@@ -252,6 +256,22 @@ describe('the combat gear record', () => {
             preferred: 'Ranged',
             baseline: { savedAt: 12, signature: 'sword+5' },
         });
+    });
+
+    test('a record that cannot be read keeps the chosen loadout when a new baseline is saved', async () => {
+        await saveCombatGear({ preferred: 'Ranged' });
+        const baseline = { savedAt: 12, signature: 'sword+5' };
+        // The first read fails; storage is back by the write
+        const read = mockStorage.get.getMockImplementation();
+        mockStorage.get.mockImplementation(async (_key, _store, fallback = null) => fallback);
+        await saveCombatGear({ baseline });
+        mockStorage.get.mockImplementation(read);
+        expect(settings().get(`${COMBAT_GEAR_KEY}_market123`).preferred).toBe('Ranged');
+
+        mockStorage.unavailable = true;
+        await saveCombatGear({ baseline: { savedAt: 99, signature: 'bow' } });
+        mockStorage.unavailable = false;
+        expect((await loadCombatGear()).preferred).toBe('Ranged');
     });
 
     test('belongs to the character who fights in it', async () => {

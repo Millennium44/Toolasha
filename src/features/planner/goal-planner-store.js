@@ -16,7 +16,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
-import { readScoped, writeScoped } from '../../utils/character-key.js';
+import { characterKey, readScoped, writeScoped } from '../../utils/character-key.js';
 import { pruneTombstones, stampAfter, tombstoneStamp, unionTombstones } from '../../utils/deletion-tombstones.js';
 import { createCuratedRecord } from '../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
@@ -509,10 +509,7 @@ export async function saveSnapshot(plans, expectedOwner, pricedAt) {
 export async function loadCombatGear() {
     try {
         const stored = await readScoped(COMBAT_GEAR_KEY, 'settings', null, { migrate: 'discard' });
-        return {
-            preferred: typeof stored?.preferred === 'string' ? stored.preferred : null,
-            baseline: stored?.baseline && Number.isFinite(stored.baseline.savedAt) ? stored.baseline : null,
-        };
+        return asCombatGear(stored);
     } catch (error) {
         console.error('[GoalPlanner] Loading the combat gear record failed:', error);
         return { preferred: null, baseline: null };
@@ -520,25 +517,34 @@ export async function loadCombatGear() {
 }
 
 /**
- * Update part of the combat gear record, leaving the rest alone.
+ * @param {*} stored - The record as stored
+ * @returns {{preferred: string|null, baseline: Object|null}} Its two halves, null where unusable
+ */
+function asCombatGear(stored) {
+    return {
+        preferred: typeof stored?.preferred === 'string' ? stored.preferred : null,
+        baseline: stored?.baseline && Number.isFinite(stored.baseline.savedAt) ? stored.baseline : null,
+    };
+}
+
+/**
+ * Update part of the combat gear record, leaving the rest alone. Nothing is written when the record
+ * cannot be read: the half the patch does not name would be lost.
  * @param {Object} patch - `{preferred}` and/or `{baseline}`
  * @returns {Promise<{preferred: string|null, baseline: Object|null}>} The new record
  */
 export async function saveCombatGear(patch) {
-    // A read-modify-write across an await: `writeScoped` resolves its key when
-    // it runs, so a switch inside the read files the departing character's
-    // preferred loadout and baseline under the arriving character's key
-    const owner = currentOwner();
-    const current = await loadCombatGear();
-    const next = { ...current, ...(patch || {}) };
-    if (currentOwner() !== owner) return next;
-
+    const patched = (stored) => ({ ...asCombatGear(stored), ...(patch || {}) });
     try {
-        await writeScoped(COMBAT_GEAR_KEY, next, 'settings');
+        // Keyed now, before any await, so a switch meanwhile cannot file this character's
+        // preferred loadout and baseline under the arriving one
+        const outcome = await storage.update(characterKey(COMBAT_GEAR_KEY), patched, 'settings');
+        if (outcome) return asCombatGear(outcome.value);
+        console.warn('[GoalPlanner] The combat gear record was not saved: storage could not read or write it');
     } catch (error) {
         console.error('[GoalPlanner] Saving the combat gear record failed:', error);
     }
-    return next;
+    return patched(null);
 }
 
 export default {
