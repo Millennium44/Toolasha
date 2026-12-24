@@ -4478,6 +4478,11 @@ class SyncManager {
                 this._toastedSilently?.delete(DAMAGED_RECORD_NOTICE);
                 this._forgetAuthNotices();
             }
+            // One that got through to the gist ends the outage or the mistake this half's failure was told
+            // about, so the next one is news. A skip that never asked GitHub ends nothing
+            if (outcome?.ok && (!outcome.skipped || GIST_READ_REASONS.has(outcome.reason))) {
+                for (const kind of ONCE_AN_OUTAGE_KINDS) this._toastedSilently?.delete(`${kind}:${label}`);
+            }
             return outcome;
         } catch (error) {
             if (!this._stillOwns(token)) return this._supersededResult(silent, label, token);
@@ -4492,13 +4497,16 @@ class SyncManager {
                 // so; repeating it every interval only stacks them.
                 // The other server's gist and an unclear choice of gist are the same: one sticky
                 // toast a session, for pushes and pulls alike, until the gist link changes
-                const once = ONCE_A_SESSION_KINDS.has(error.kind);
+                const outage = ONCE_AN_OUTAGE_KINDS.has(error.kind);
+                const once = outage || ONCE_A_SESSION_KINDS.has(error.kind);
                 // A damaged record has its own key: a failed read that clears by itself must not use up the
                 // one notice of a record the player has to act on
                 // A token that may not write the gist and one GitHub rejects are both `auth`: told apart by message,
                 // so the second is still said after the first
                 const byMessage = error.kind === 'parse' || error.kind === 'auth';
-                const repeat = error.notice || (byMessage ? `${error.kind}:${error.message}` : error.kind);
+                const repeat =
+                    error.notice ||
+                    (outage ? `${error.kind}:${label}` : byMessage ? `${error.kind}:${error.message}` : error.kind);
                 this._toastedSilently = this._toastedSilently || new Set();
                 if (silent && once && this._toastedSilently.has(repeat)) {
                     return { ok: false, reason: error.kind };
@@ -4571,6 +4579,15 @@ const REMEDIES = {
 // A store that cannot be read whole (`store-unreadable`) is usually one that stays slow or wedged, and fails
 // every interval the same way until it recovers or the page reloads; said once, and again after a sync succeeds
 const ONCE_A_SESSION_KINDS = new Set(['auth', 'parse', 'ambiguous', 'wrong-server', 'store-unreadable']);
+
+/**
+ * Failures an unattended push or pull toasts once until that same half works again. Their toasts stay up, so one
+ * every interval filled the stack through an outage and pushed out the others, a "Reload now" among them.
+ */
+const ONCE_AN_OUTAGE_KINDS = new Set(['http', 'too-large', 'passphrase']);
+
+/** Why a pull that read the gist, or was told it has not moved, then applied nothing */
+const GIST_READ_REASONS = new Set(['not-modified', 'not-newer', 'in-step', 'same-content', 'conflict']);
 
 /** The once-a-session notice key of a sync record damaged on disk, apart from a read that failed for now */
 const DAMAGED_RECORD_NOTICE = DAMAGED_SYNC_RECORD_NOTICE;

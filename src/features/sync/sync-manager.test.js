@@ -1383,6 +1383,36 @@ describe('failure messages', () => {
         expect(toast.duration).toBe(0);
     });
 
+    test.each(['http', 'too-large'])(
+        'a lasting %s failure is said once by the automatic pushes, and again after one went up',
+        async (kind) => {
+            const failure = new FakeGistError(kind, 'It did not work.');
+            stored.map.toolasha_sync_gistId = 'abc';
+            stored.map.toolasha_sync_lastSyncedAt = '2026-01-01T00:00:00.000Z';
+            let edits = 10;
+            const quietPush = async () => {
+                payload.text = `{"local":${(edits += 1)}}`;
+                return syncManager.push({ silent: true, unattended: true });
+            };
+            const said = () => toasts.filter((toast) => toast.message.includes('It did not work.')).length;
+
+            gist.writeError = failure;
+            for (let tick = 0; tick < 5; tick += 1) expect(await quietPush()).toMatchObject({ reason: kind });
+            expect(said()).toBe(1);
+
+            // A pressed push always answers
+            await syncManager.push();
+            expect(said()).toBe(2);
+
+            gist.writeError = null;
+            expect(await quietPush()).toMatchObject({ ok: true });
+            gist.writeError = failure;
+            await quietPush();
+            await quietPush();
+            expect(said()).toBe(3);
+        }
+    );
+
     test('a token problem is said once by the automatic pushes, and again when it is another one or comes back', async () => {
         stored.map.toolasha_sync_gistId = 'abc';
         stored.map.toolasha_sync_lastSyncedAt = '2026-01-01T00:00:00.000Z';
@@ -3557,6 +3587,20 @@ describe('automatic pushes merge into the upload, never into this device', () =>
         expect((await syncManager.push({ silent: true, unattended: true })).reason).toBe('gist-has-it');
         expect(await syncManager.pull({ silent: true })).toMatchObject({ reason: 'not-modified' });
         expect(gist.readOptions.at(-1)).toEqual({ etag: 'W/"r1"' });
+    });
+
+    test('a missing passphrase toasts once from the unattended pulls, and again after one worked', async () => {
+        const failure = new FakeGistError('passphrase', 'This gist is encrypted.');
+        gist.readError = failure;
+        for (let tick = 0; tick < 3; tick += 1) await syncManager.pull({ silent: true });
+        expect(toasts).toHaveLength(1);
+
+        gist.readError = null;
+        expect(await syncManager.pull({ silent: true })).toMatchObject({ ok: true });
+        const before = toasts.length;
+        gist.readError = failure;
+        for (let tick = 0; tick < 3; tick += 1) await syncManager.pull({ silent: true });
+        expect(toasts).toHaveLength(before + 1);
     });
 
     test('a gist the merge cannot read holds automatic pushes quietly, logging the cause once', async () => {
