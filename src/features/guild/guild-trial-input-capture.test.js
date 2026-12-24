@@ -14,6 +14,7 @@ const game = vi.hoisted(() => ({
     entries: [],
     handlers: new Map(),
     fetch: vi.fn(),
+    changedAt: {},
     openProfile: vi.fn(),
     profileRead: vi.fn(),
     loadoutListeners: new Set(),
@@ -79,6 +80,7 @@ vi.mock('./guild-xp-tracker.js', () => ({
     guildXPTracker: {
         getMemberList: () => game.tracker?.getMemberList() ?? game.members,
         getMemberMeta: (id) => game.tracker?.getMemberMeta(id) ?? null,
+        getLoadoutChangedAt: (id, kind) => game.changedAt[`${id}:${kind}`] ?? null,
         getCurrentWeekStartAt: () => game.tracker?.getCurrentWeekStartAt() ?? game.week,
         getOwnGuildID: () => game.tracker?.getOwnGuildID() ?? game.guild,
         getOwnGuildSnapshotID: () => (game.tracker ? game.tracker.getOwnGuildSnapshotID?.() : game.guild),
@@ -361,6 +363,24 @@ describe('trial input capture helper', () => {
             combat: 'captured',
             skilling: 'no_loadout',
         });
+    });
+    test('a view taken before the member changed that trial loadout is needed again', () => {
+        const options = {
+            owner: '1',
+            since: NOW,
+            loadouts: [loadout(2), loadout(2, 'skilling', { hasLoadout: false })],
+        };
+        game.changedAt = { '2:combat': NOW + 1, '2:skilling': NOW + 1 };
+        try {
+            expect(trialInputCoverage(trialInputRoster(), options)[0].captured).toEqual({
+                combat: 'needed',
+                skilling: 'needed',
+            });
+            options.loadouts.push(loadout(2, 'combat', { capturedAt: NOW + 2 }));
+            expect(trialInputCoverage(trialInputRoster(), options)[0].captured.combat).toBe('captured');
+        } finally {
+            game.changedAt = {};
+        }
     });
     test('one press captures one kind, advancing through both loadouts and then the profile', async () => {
         game.fetch.mockImplementation(async (row, context, kind) => {

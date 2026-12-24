@@ -32,8 +32,14 @@ export function trialInputRoster(tracker = guildXPTracker) {
     return trialSignupRoster(tracker);
 }
 
+/** When the member's signed-up loadout for a kind was last seen to change, or null */
+const loadoutChangedAt = (characterId, kind) => guildXPTracker.getLoadoutChangedAt?.(characterId, kind) ?? null;
+
 /** Join fresh captures to the signup roster; unrelated or unknown-kind loadouts never satisfy a step. */
-export function trialInputCoverage(roster, { owner, since, loadouts = [], profiles = [] }) {
+export function trialInputCoverage(
+    roster,
+    { owner, since, loadouts = [], profiles = [], changedAt = loadoutChangedAt }
+) {
     return roster.map((member) => {
         const captured = {};
         for (const kind of KINDS.filter((entry) => member.trials[entry])) {
@@ -47,7 +53,9 @@ export function trialInputCoverage(roster, { owner, since, loadouts = [], profil
                         item.capturedAt >= since
                 )
                 .sort((a, b) => b.capturedAt - a.capturedAt)[0];
-            captured[kind] = entry ? (entry.hasLoadout === false ? 'no_loadout' : 'captured') : 'needed';
+            // A view of the loadout the member has since swapped out is not this signup's input
+            const outdated = entry && changedAt(member.characterId, kind) > entry.capturedAt;
+            captured[kind] = !entry || outdated ? 'needed' : entry.hasLoadout === false ? 'no_loadout' : 'captured';
         }
         const profile = profiles.find(
             (entry) =>
