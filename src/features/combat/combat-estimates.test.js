@@ -76,13 +76,26 @@ describe('the wave-clear countdown', () => {
         expect(waveClearText(10)).toBe('wave ~10s');
     });
 
-    test('a dead enemy drops out of both sums', () => {
+    test('a dead enemy owes no health, and the rate spent on it is still the party’s', () => {
         expect(
             waveClearSeconds([
                 { hp: 0, dps: 50 },
                 { hp: 100, dps: 100 },
             ])
-        ).toBe(1);
+        ).toBeCloseTo(100 / 150);
+    });
+
+    test('killing one at a time does not slow the party down', () => {
+        // Each slot's rate is its damage over the battle's seconds, so the two dead
+        // ones hold most of the party's rate
+        const enemies = [
+            { hp: 0, dps: 80 },
+            { hp: 0, dps: 80 },
+            { hp: 500, dps: 20 },
+        ];
+        expect(waveClearSeconds(enemies)).toBeCloseTo(500 / 180);
+        // The last one not yet touched is still a countdown, not a dash
+        expect(waveClearSeconds([...enemies.slice(0, 2), { hp: 500, dps: 0 }])).toBeCloseTo(500 / 160);
     });
 
     test('an untouched enemy still counts its health', () => {

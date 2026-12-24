@@ -69,7 +69,7 @@ export function timeToKillSeconds(hp, dps) {
 
 /**
  * How long the whole wave has left: every living enemy's remaining health over
- * the party's combined rate.
+ * the party's combined rate, summed over every slot, the dead ones included.
  *
  * One unknown health bar makes the sum a lie, so it voids the estimate rather
  * than shrinking it — a countdown that silently excluded a monster would read
@@ -96,11 +96,13 @@ export function waveClearSeconds(enemies) {
         if (enemy?.hp === null || enemy?.hp === undefined) return null;
         const hp = Number(enemy.hp);
         if (!Number.isFinite(hp)) return null;
+        // A rate is a slot's damage over the battle, so what was spent on a monster
+        // now dead is still part of what the party does per second
+        if (Number.isFinite(enemy?.dps) && enemy.dps > 0) totalDps += enemy.dps;
         if (hp <= 0) continue;
 
         living += 1;
         totalHP += hp;
-        if (Number.isFinite(enemy?.dps) && enemy.dps > 0) totalDps += enemy.dps;
     }
 
     if (!living || totalDps <= 0) return null;
