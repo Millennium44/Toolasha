@@ -1804,6 +1804,28 @@ describe('a half-typed gold/hr figure', () => {
         expect(box()).not.toBe(typed);
     });
 
+    test('is not redrawn away by the click that focused it, but a changed count still redraws', () => {
+        vi.useFakeTimers();
+        craftingPlanDisplay.initialize();
+        const panel = document.createElement('div');
+        document.body.appendChild(panel);
+        panels.subscriber({ panel, actionHrid: '/actions/crafting/wooden_bow' });
+        const countListener = panels.attachCalls[0].callback;
+        const box = panel.querySelector('input[type="text"]');
+        box.focus();
+
+        countListener();
+        vi.advanceTimersByTime(500);
+        expect(panel.querySelector('input[type="text"]')).toBe(box);
+
+        panels.attachCalls[0].input.value = '7';
+        countListener();
+        vi.advanceTimersByTime(500);
+        expect(panel.querySelector('input[type="text"]')).not.toBe(box);
+        panels.inputValue = '2';
+        vi.useRealTimers();
+    });
+
     test('a focused box with nothing typed still follows the inventory', async () => {
         craftingPlanDisplay.initialize();
         const panel = document.createElement('div');

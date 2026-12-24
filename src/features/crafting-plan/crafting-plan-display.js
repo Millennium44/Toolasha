@@ -700,6 +700,7 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
     goldInput.value = goldPerHour || '';
     // What the box was drawn with: anything else in it is still being typed (see hasUncommittedEdit)
     goldInput.dataset.drawnValue = goldInput.value;
+    goldInput.dataset.drawnCount = (panel && findActionInput(panel)?.value) || '';
     goldInput.placeholder = '500000';
     goldInput.style.cssText = `
         width: 80px; margin-left: auto; padding: 2px 4px;
@@ -1083,6 +1084,18 @@ function hasUncommittedEdit(panel) {
     return drawn !== undefined && input.value !== drawn && panel.contains(input);
 }
 
+/**
+ * Whether the player is in a panel's gold/hr box and the run count is still the one the section was drawn for.
+ * The count listener also fires on any panel click, the click into that box included.
+ * @param {HTMLElement} panel - Action detail panel
+ * @param {string} count - The count field's value now
+ * @returns {boolean}
+ */
+function isInGoldBoxWithSameCount(panel, count) {
+    const input = panel.ownerDocument?.activeElement;
+    return input?.dataset?.drawnCount === count && panel.contains(input);
+}
+
 class CraftingPlanDisplay {
     constructor() {
         this.isInitialized = false;
@@ -1290,7 +1303,7 @@ class CraftingPlanDisplay {
                 if (debounceTimer) clearTimeout(debounceTimer);
                 debounceTimer = setTimeout(() => {
                     debounceTimer = null;
-                    rebuild();
+                    if (!isInGoldBoxWithSameCount(panel, inputField.value)) rebuild();
                 }, COUNT_REBUILD_DEBOUNCE_MS);
             };
             const removeListeners = attachInputListeners(panel, inputField, debouncedRebuild);
