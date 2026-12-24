@@ -175,6 +175,15 @@ describe('the mana runway', () => {
         expect(manaRunwaySeconds(samples)).toBeCloseTo(30);
     });
 
+    test('a reading long past says nothing about the mana now', () => {
+        const samples = series([
+            [0, 300],
+            [12_000, 180],
+        ]);
+        expect(manaRunwaySeconds(samples, 27_000)).toBeCloseTo(18);
+        expect(manaRunwaySeconds(samples, 12_000 + 20_001)).toBeNull();
+    });
+
     test('too short a series is one cast read as a trend', () => {
         expect(
             manaRunwaySeconds(

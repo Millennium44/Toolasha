@@ -34,6 +34,12 @@ export const MANA_RUNWAY_MIN_SPAN_MS = 10_000;
 /** How much of the mana series is kept — the window the drain is measured over */
 export const MANA_RUNWAY_WINDOW_MS = 90_000;
 
+/**
+ * A last reading older than this says nothing about mana now: the fight stopped, or the player did.
+ * A tick's player map is sparse, and a party member's readings were up to 15 s apart in the recordings
+ */
+export const MANA_RUNWAY_STALE_MS = 20_000;
+
 /** An enrage countdown under this many seconds turns amber */
 export const ENRAGE_WARN_SECONDS = 30;
 
@@ -135,16 +141,18 @@ export function pushManaSample(samples, at, mana, windowMs = MANA_RUNWAY_WINDOW_
  * of infinity — it is nothing to warn about, and the answer is null.
  *
  * @param {Array<{at: number, mana: number}>} samples - From `pushManaSample`
- * @returns {number|null} Seconds until empty, or null when not draining or the
- *   series is too short to claim a rate
+ * @param {number} [now] - Clock the samples were stamped with; the last reading's own time by default
+ * @returns {number|null} Seconds until empty, or null when not draining, the
+ *   series is too short to claim a rate, or its last reading is stale
  */
-export function manaRunwaySeconds(samples) {
+export function manaRunwaySeconds(samples, now) {
     if (!Array.isArray(samples) || samples.length < 2) return null;
 
     const first = samples[0];
     const last = samples[samples.length - 1];
     const spanMs = last.at - first.at;
     if (spanMs < MANA_RUNWAY_MIN_SPAN_MS) return null;
+    if (now - last.at > MANA_RUNWAY_STALE_MS) return null;
 
     const drainPerSecond = (first.mana - last.mana) / (spanMs / 1000);
     if (drainPerSecond <= 0) return null;

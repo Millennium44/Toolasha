@@ -586,7 +586,7 @@ class PortraitDps {
                 taken: takenByName.get(player.name) || null,
                 showAccuracy: settings.accuracy,
                 showMana: settings.manaRunway,
-                manaRunway: mana ? manaRunwaySeconds(mana[player.index]) : null,
+                manaRunway: mana ? manaRunwaySeconds(mana[player.index], Date.now()) : null,
             };
             this._meter(unit, meterText(player, currentByName.get(player.name) || null, extras));
         }
