@@ -47,12 +47,15 @@ import {
     seedBattle,
 } from '../../utils/damage-attribution.js';
 import { newReflectState, noteReflectBuffs, noteReflectCasts, reflectingFor } from '../../utils/reflect-state.js';
+import { advanceFightClock, isBacklog, newFightClock, noteFightStart } from '../../utils/fight-clock.js';
 import {
     newRotationState,
     noteRotationKit,
     noteRotationFight,
     foldRotationEvents,
     foldRotationTick,
+    leaveOutSince,
+    skipRotationTick,
     summariseRotation,
     pushFightRecord,
 } from '../../utils/rotation-audit.js';
@@ -91,6 +94,77 @@ let battleId = null;
  */
 let battleSeeded = false;
 
+/**
+ * What a frozen tab does to the audit, and what is done about it.
+ *
+ * The queued messages arrive in one burst: their mana, casts and damage would count over almost no time.
+ * A burst is only recognized a few messages in, so what was counted is copied at every long silence, and
+ * put back when the silence proves to have been a freeze. Nothing counts from there until the page has
+ * caught up and every ability cast in the backlog is off cooldown or cast again, since when it was cast
+ * is not known. Without a freeze the copy is dropped unread.
+ */
+let clock = newFightClock();
+
+/** The scopes as they stood before the silence `run` followed: `{run, fight, session, history, newBattle}` */
+let before = null;
+
+/** Whether ticks are being left out */
+let leavingOut = false;
+
+/** Abilities whose last cast was in the backlog */
+let unsureCasts = new Set();
+
+/** Whether part of the fight on screen was left out, so that it makes no history row */
+let fightCut = false;
+
+/** Copy the scopes when the message just taken in ended a long silence; call before it is counted */
+function noteSilence() {
+    if (clock.run === null) before = null;
+    else if (!leavingOut && before?.run !== clock.run) {
+        before = { run: clock.run, ...structuredClone({ fight, session, history }), newBattle: false };
+    }
+}
+
+/** The silence was a freeze: take back what its backlog has counted so far */
+function startLeavingOut() {
+    leavingOut = true;
+    fightCut = true;
+    unsureCasts = new Set();
+    for (const row of Object.values(session.abilities)) {
+        if (row.lastCastAt !== null && row.lastCastAt >= before.run.at) unsureCasts.add(row.hrid);
+    }
+    session = leaveOutSince(before.session, session);
+    history = before.history;
+    if (before.newBattle) {
+        const live = fight;
+        fight = newRotationState();
+        noteRotationFight(fight);
+        noteRotationKit(
+            fight,
+            Object.values(live.abilities).filter((row) => row.equipped),
+            detailMap()
+        );
+        leaveOutSince(fight, live);
+    } else {
+        fight = leaveOutSince(before.fight, fight);
+    }
+    before = null;
+}
+
+/**
+ * Whether counting may start again with the next tick.
+ * @param {number} now - When the message arrived, ms
+ * @returns {boolean}
+ */
+function caughtUp(now) {
+    if (clock.run !== null) return false;
+    for (const hrid of unsureCasts) {
+        const row = session.abilities[hrid];
+        if (row?.cooldownMs > 0 && now < row.lastCastAt + row.cooldownMs) return false;
+    }
+    return true;
+}
+
 /** @returns {Object} `abilityDetailMap`, or an empty map before client data lands */
 function detailMap() {
     return dataManager.getInitClientData?.()?.abilityDetailMap || {};
@@ -125,6 +199,11 @@ export function resetRotationAudit() {
     ownIndex = null;
     battleId = null;
     battleSeeded = false;
+    clock = newFightClock();
+    before = null;
+    leavingOut = false;
+    unsureCasts = new Set();
+    fightCut = false;
 }
 
 /**
@@ -163,8 +242,11 @@ let onCharacterInitialized = null;
 export function startRotationTracker() {
     if (onBattleUpdated) return;
 
-    onNewBattle = (data) => {
+    onNewBattle = (data, context) => {
         try {
+            noteFightStart(clock, data, Date.now(), context?.socket);
+            noteSilence();
+            if (before) before.newBattle = true;
             const players = data?.players || {};
             const own = dataManager.getCurrentCharacterName?.() || null;
 
@@ -197,10 +279,11 @@ export function startRotationTracker() {
             // replaced — this is the only moment its totals still exist, and a
             // fight with nothing measurable in it is dropped rather than
             // recorded as a row of zeroes
-            pushFightRecord(history, fight);
+            if (!fightCut) pushFightRecord(history, fight);
+            fightCut = leavingOut;
             fight = newRotationState();
             noteRotationFight(fight);
-            noteRotationFight(session);
+            if (!leavingOut) noteRotationFight(session);
 
             // The bar this battle states for our seat; the character's equipped
             // kit when the message does not carry one
@@ -211,7 +294,7 @@ export function startRotationTracker() {
         }
     };
 
-    onBattleUpdated = (data) => {
+    onBattleUpdated = (data, context) => {
         try {
             if (data?.battleId !== battleId) {
                 battleId = data?.battleId;
@@ -224,6 +307,9 @@ export function startRotationTracker() {
             }
 
             const now = Date.now();
+            advanceFightClock(clock, data, now, context?.socket);
+            noteSilence();
+            if (before && isBacklog(clock)) startLeavingOut();
             const map = detailMap();
             noteReflectBuffs(reflect, data?.pMap, map);
 
@@ -248,7 +334,7 @@ export function startRotationTracker() {
             if (!player) {
                 // A bleed of ours can still land on such a tick, but only a solo fight says it is ours: in a party
                 // the attribution falls back to whoever swung last, and the bleed may be an ally's
-                if (Object.keys(state.party || {}).length === 1) {
+                if (!leavingOut && Object.keys(state.party || {}).length === 1) {
                     foldRotationEvents(fight, events, map);
                     foldRotationEvents(session, events, map);
                 }
@@ -256,6 +342,14 @@ export function startRotationTracker() {
             }
 
             const tick = { at: now, player, action, events, detailMap: map };
+            if (leavingOut) {
+                skipRotationTick(fight, tick);
+                const cast = skipRotationTick(session, tick);
+                if (cast && clock.run === null) unsureCasts.delete(cast);
+                else if (cast) unsureCasts.add(cast);
+                leavingOut = !caughtUp(now);
+                return;
+            }
             foldRotationTick(fight, tick);
             foldRotationTick(session, tick);
         } catch (error) {

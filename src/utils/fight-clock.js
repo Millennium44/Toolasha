@@ -149,6 +149,8 @@ function noteArrival(clock, now, socket) {
             battleTicks: 0,
             battleCounted: 0,
             estimating: false,
+            /** Whether the silence fell in the middle of a fight, where play never pauses for long */
+            midFight: false,
             /** Whether a tick that fought was called untimed, before the burst proved a backlog */
             untimed: false,
             /** Arrival times over the drain window */
@@ -309,7 +311,18 @@ function backlogTime(clock, now, ms, alive) {
  *   what was left out for that tick then belongs in a rate again
  */
 export function advanceFightClock(clock, data, now, socket) {
+    // Read before anything moves on: whether the last message left a fight going, and this one is still in it
+    const midFight =
+        clock.foughtAt > 0 &&
+        clock.foughtAt === clock.lastAt &&
+        !clock.announced &&
+        data?.battleId === clock.battleId &&
+        clock.rosterKnown &&
+        !allDown(clock.health) &&
+        clock.downAt === null;
+    const earlier = clock.run;
     noteArrival(clock, now, socket);
+    if (clock.run && clock.run !== earlier) clock.run.midFight = midFight;
     const sameBattle = clock.announced || (clock.lastAt > 0 && data?.battleId === clock.battleId);
     if (!sameBattle) {
         newBurstBattle(clock.run);
@@ -350,6 +363,34 @@ export function advanceFightClock(clock, data, now, socket) {
         settled.retimed = clock.run.untimed;
     }
     return settled;
+}
+
+/** Longer than any silence in the recordings of a page that kept up (8.2 s, as a labyrinth room opened) */
+const FREEZE_MIN_MS = 10_000;
+
+/**
+ * Whether the message just taken in belongs to a frozen page's backlog.
+ *
+ * Wider than what {@link advanceFightClock} settles, for a reader that leaves such a stretch out: a freeze
+ * inside one battle counts too, once it has delivered half the messages it held, faster than play does.
+ * Only a silence in mid-fight: a wait before a fight followed by a busy one looks the same otherwise.
+ *
+ * @param {Object} clock - From {@link newFightClock}, after the message
+ * @returns {boolean}
+ */
+export function isBacklog(clock) {
+    const run = clock.run;
+    if (!run) return false;
+    if (run.estimating) return true;
+    const played = run.followers * run.timedMs;
+    return (
+        run.midFight &&
+        run.gap >= FREEZE_MIN_MS &&
+        run.followers >= BURST_MIN_MESSAGES &&
+        run.timedTicks >= MIN_AVERAGE_TICKS &&
+        played >= BURST_SPEEDUP * (clock.lastAt - run.at) * run.timedTicks &&
+        played >= (run.gap / 2) * run.timedTicks
+    );
 }
 
 /** Arrival and the game's own spawn times agree to milliseconds; past this the page was behind */

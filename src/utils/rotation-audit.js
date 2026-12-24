@@ -364,6 +364,47 @@ export function foldRotationTick(state, { at, player, action, events, detailMap 
 }
 
 /**
+ * Pass over one tick: nothing is counted, but the readings the next tick is measured against move on.
+ *
+ * For a tick whose arrival says nothing about when it was played. A cast is still noted as the ability's
+ * last, at a time that may be late by as much as the page was behind.
+ *
+ * @param {Object} state - From {@link newRotationState}, mutated
+ * @param {Object} tick - As for {@link foldRotationTick}
+ * @returns {string|null} The ability cast on it, if one was
+ */
+export function skipRotationTick(state, { at, player, action } = {}) {
+    if (!Number.isFinite(at)) return null;
+    state.lastAt = at;
+
+    const mana = Number(player?.cMP);
+    if (Number.isFinite(mana)) state.lastMana = mana;
+
+    const attacks = Number(player?.atkCounter);
+    if (!Number.isFinite(attacks)) return null;
+    const swung = state.lastAtk !== null && attacks > state.lastAtk;
+    state.lastAtk = attacks;
+    if (!swung || !action || action === 'idle' || action === 'auto') return null;
+    if (state.abilities[action]) state.abilities[action].lastCastAt = at;
+    return action;
+}
+
+/**
+ * Go back to what a scope had counted before a stretch, keeping what later ticks are measured against.
+ *
+ * @param {Object} before - The scope as it stood, mutated
+ * @param {Object} now - The same character's scope after the stretch
+ * @returns {Object} `before`
+ */
+export function leaveOutSince(before, now) {
+    for (const key of ['lastAt', 'lastMana', 'lastAtk']) before[key] = now[key];
+    for (const row of Object.values(before.abilities)) {
+        row.lastCastAt = now.abilities[row.hrid]?.lastCastAt ?? row.lastCastAt;
+    }
+    return before;
+}
+
+/**
  * Put one tick's hits into the rows, and nothing else.
  *
  * On its own for a tick that does not name the player: a bleed of theirs still lands on it, but it states no
