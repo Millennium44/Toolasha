@@ -56,6 +56,7 @@ const SORT_LABELS = {
 
 const QUALITY_LABELS = {
     'no-price': 'no price',
+    estimated: 'price estimated',
     'missing-input': 'input unpriced',
     stale: 'stale',
 };

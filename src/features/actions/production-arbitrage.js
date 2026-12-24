@@ -46,6 +46,7 @@ import marketAPI from '../../api/marketplace.js';
 import profitCalculator from '../market/profit-calculator.js';
 import { capProfitRate, sellsFromProfitData, liquidityCapEnabled } from '../../utils/liquidity-cap.js';
 import { yieldToEventLoop } from '../../utils/background-work.js';
+import { isPriceEstimated } from '../../utils/market-data.js';
 import { testerShopEnabled } from '../../utils/tester-shop.js';
 import { HOURS_PER_DAY } from '../../utils/profit-constants.js';
 import { canStartAction } from '../../utils/efficiency.js';
@@ -211,8 +212,8 @@ export function productionRecipes() {
  *
  * @param {Object} profitData - A profit-calculator result
  * @param {number} now - The clock
- * @returns {{flag: string|null, note: string}} `flag` is `'no-price'`, `'missing-input'`,
- *   `'stale'` or null; `note` says it in words for a tooltip
+ * @returns {{flag: string|null, note: string}} `flag` is `'no-price'`, `'estimated'`,
+ *   `'missing-input'`, `'stale'` or null; `note` says it in words for a tooltip
  */
 export function dataQuality(profitData, now = Date.now()) {
     if (profitData.outputPriceMissing && !profitData.outputPriceEstimated) {
@@ -220,6 +221,10 @@ export function dataQuality(profitData, now = Date.now()) {
     }
     if (profitData.outputPriceEstimated) {
         return { flag: 'no-price', note: 'No market price for the output — valued at its crafting cost' };
+    }
+    // The calculator counts the game's own value as a price when the side it sells on has no order
+    if (isPriceEstimated(profitData.itemHrid, { context: 'profit', side: 'sell' })) {
+        return { flag: 'estimated', note: "No order on the side you sell at — valued at the game's own estimate" };
     }
     if (profitData.hasMissingPrices) {
         const costMissing = [...(profitData.materialCosts || []), ...(profitData.teaCosts || [])].some(
@@ -439,9 +444,9 @@ export function arrangeRows(rows, { sort = 'day', skillHrid = null, query = '', 
         return true;
     });
 
-    // A missing quote makes the calculator's gold figure incomplete. Keep
-    // those rows visible with their quality warning, but do not let an
-    // understated cost outrank recipes with usable prices.
+    // A missing quote makes the calculator's gold figure incomplete, and an
+    // estimated sale is one nobody has offered to take. Keep those rows visible
+    // with their quality warning, but do not let them outrank recipes with usable prices.
     const qualityRank = (row) => (row.quality === null ? 0 : row.quality === 'stale' ? 1 : 2);
 
     return kept.sort((a, b) => {

@@ -37,6 +37,8 @@ const market = vi.hoisted(() => ({
     priceVersion: 0,
     /** itemHrid → price timestamp (ms) */
     stamps: {},
+    /** Items whose sell side has no order, so the game's own value stands in */
+    estimated: new Set(),
 }));
 
 const settings = vi.hoisted(() => ({
@@ -98,6 +100,12 @@ vi.mock('../../api/marketplace.js', () => ({
         },
         getPriceTimestamp: (hrid) => market.stamps[hrid] ?? market.lastFetchTimestamp,
     },
+}));
+
+vi.mock('../../utils/market-data.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    isPriceEstimated: (hrid, { context, side } = {}) =>
+        context === 'profit' && side === 'sell' && market.estimated.has(hrid),
 }));
 
 vi.mock('../market/profit-calculator.js', () => ({
@@ -194,6 +202,7 @@ beforeEach(() => {
     liquidity.throttleByItem = {};
     liquidity.capEnabled = true;
     market.stamps = {};
+    market.estimated = new Set();
     market.lastFetchTimestamp = Date.now();
     settings.pricingMode = 'hybrid';
     settings.craftUpgradeItems = false;
@@ -573,6 +582,25 @@ describe('dataQuality', () => {
         expect(dataQuality(answer({ outputPriceMissing: true, outputPriceEstimated: true }), now).flag).toBe(
             'no-price'
         );
+    });
+
+    test('an output nobody has an order for is an estimate, and ranks below a real price', () => {
+        market.estimated.add('/items/thing');
+        const quality = dataQuality(answer(), now);
+        expect(quality.flag).toBe('estimated');
+        expect(quality.note).toMatch(/estimate/);
+
+        // 9M a day on a sale nobody has offered, against 1M a day on a real order
+        const row = (itemName, marginPerDay, flag) => ({
+            itemName,
+            actionName: itemName,
+            marginPerDay,
+            marginPerHour: marginPerDay / 24,
+            levelMet: true,
+            quality: flag,
+        });
+        const rows = [row('Guess', 9_000_000, quality.flag), row('Real', 1_000_000, null)];
+        expect(arrangeRows(rows).map((r) => r.itemName)).toEqual(['Real', 'Guess']);
     });
 
     test('a material without a price', () => {
