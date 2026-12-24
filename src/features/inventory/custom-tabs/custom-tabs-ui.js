@@ -90,6 +90,29 @@ const STRIP_CONTAINER_ATTR = 'data-mwi-toolasha-inv-strip';
  * @type {Function|null}
  */
 let cancelDetachedNativeRestore = null;
+/** A tile map's `+N` keys by base hrid (see `levelKeys`); keyed on the map, which lives for one pass */
+const levelKeyCache = new WeakMap();
+
+/**
+ * A tile map's `+N` keys by base hrid, listed once per map: scanning every key for every claim made the pass grow
+ * with tabbed items times owned items. Claiming only removes `+N` keys, so the list stays a superset.
+ * @param {Map<string, HTMLElement[]>} tileMap
+ * @returns {Map<string, string[]>}
+ */
+function levelKeys(tileMap) {
+    let levels = levelKeyCache.get(tileMap);
+    if (levels) return levels;
+    levels = new Map();
+    for (const key of tileMap.keys()) {
+        const plus = key.indexOf('+');
+        if (plus < 0) continue;
+        const base = key.slice(0, plus);
+        if (!levels.has(base)) levels.set(base, []);
+        levels.get(base).push(key);
+    }
+    levelKeyCache.set(tileMap, levels);
+    return levels;
+}
 
 /**
  * The item hrids of a loadout snapshot, as a tab's binding lists them.
@@ -912,6 +935,10 @@ export default class CustomTabsUI {
         this._overflowMenu = null; // {close, remove} for the "⋯" menu
         this._actionBtnsEl = null; // +Tab/Export/Import appended to sort controls row on Toolasha tab
         this._tileObserver = null; // MutationObserver for instant tile visibility on React swaps
+        this._layoutSnapshot = null; // What the last completed pass drew, or null
+        this._sortedGroups = []; // Runs of tiles the last pass ordered by value
+        this._hiddenPanel = null; // The hidden panel whose showing is being waited for
+        this._hiddenPanelObserver = null;
         this._observedContainer = null; // Container currently being observed by _tileObserver
         this._dragBoundTiles = new WeakSet();
         this._placedTiles = null; // Tiles the running layout pass has shown (Set), null outside one
@@ -1045,12 +1072,14 @@ export default class CustomTabsUI {
         // boundary (~16ms), by which point React has finished swapping tile elements for
         // enhancement level changes. A 200ms debounce caused the enhanced item to disappear
         // from the custom tab for ~200ms while the new tile had no toolasha-ct-visible class.
+        // Only this trigger may skip the layout, and only while nothing but counts and values moved (see
+        // `_layoutUnchanged`). No browser-tab check is needed: a hidden tab runs no animation frames.
         let rafId = null;
         this._onItemsUpdated = (data) => {
             if (rafId) cancelAnimationFrame(rafId);
             rafId = requestAnimationFrame(() => {
                 rafId = null;
-                if (this._isActive) this._applyLayout();
+                if (this._isActive && !this._deferWhileHidden()) this._applyLayout({ ifUnchanged: true });
             });
             // Check if any changed items have a higher enhancement than bound items
             this._checkBindingEnhancements(data);
@@ -1113,6 +1142,7 @@ export default class CustomTabsUI {
 
     cleanup() {
         noteTeardown(this);
+        this._unwatchHiddenPanel();
         // The game's own selection goes back before the restore below reads it
         if (this._isActive && this._invTabBtn) this._restoreHiddenNativeSelection();
         if (this._isActive && this._tabBtn) {
@@ -1697,12 +1727,9 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      * @returns {boolean} true when a click was issued and the caller should wait for the re-render
      */
     _selectNativeAllTab(invContainer) {
-        const tabList = this._findNativeInventoryTabList(invContainer);
-        if (!tabList) return false;
-        const { tabs, allTab } = this._nativeInventoryTabs(tabList);
-        const selected = this._selectedNativeTab(tabs);
-        if (!allTab || selected === allTab) return false;
-        if (this._nativeAllTabClicks >= MAX_NATIVE_ALL_TAB_CLICKS) return false;
+        const wanted = this._nativeAllTabWanted(invContainer);
+        if (!wanted) return false;
+        const { tabs, allTab, selected } = wanted;
 
         const selectedIndex = selected ? tabs.indexOf(selected) : -1;
         const charId = dataManager.getCurrentCharacterId();
@@ -1715,6 +1742,21 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         this._nativeAllTabClicks++;
         this._clickNativeTab(allTab);
         return true;
+    }
+
+    /**
+     * The native strip when a layout pass would still click "All" in it.
+     * @param {HTMLElement} invContainer
+     * @returns {{tabs: HTMLElement[], allTab: HTMLElement, selected: ?HTMLElement}|null}
+     */
+    _nativeAllTabWanted(invContainer) {
+        const tabList = this._findNativeInventoryTabList(invContainer);
+        if (!tabList) return null;
+        const { tabs, allTab } = this._nativeInventoryTabs(tabList);
+        const selected = this._selectedNativeTab(tabs);
+        if (!allTab || selected === allTab) return null;
+        if (this._nativeAllTabClicks >= MAX_NATIVE_ALL_TAB_CLICKS) return null;
+        return { tabs, allTab, selected };
     }
 
     /**
@@ -2212,6 +2254,10 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      *   click) instead of laying out; the caller must not hold the layout lock waiting on badges
      */
     _applyLayoutSync(invContainer) {
+        // Recorded again at the end; a pass that hands off or throws leaves nothing to skip against
+        this._layoutSnapshot = null;
+        this._sortedGroups = [];
+
         // Compare BEFORE assignment — otherwise isSameNode is always true
         const isSameNode = invContainer === this._invContainer;
         const injectedStillPresent =
@@ -2340,7 +2386,121 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         this._placedTiles = null;
 
         this._observeTiles(invContainer);
+        this._recordLayout(invContainer, [...allTiles]);
         return true;
+    }
+
+    /** What a tile shows that decides where it goes: the sprite, the label and the enhancement level. */
+    _tileKey(tile) {
+        const use = tile.querySelector('use');
+        const href = use?.getAttribute('href') || use?.getAttribute('xlink:href') || '';
+        const label = tile.querySelector('svg')?.getAttribute('aria-label') || '';
+        const level = tile.querySelector('[class*="Item_enhancementLevel"]')?.textContent.trim() ?? '';
+        return `${href}|${label}|${level}`;
+    }
+
+    /** What a pass writes on a tile, so a re-render that dropped any of it is seen. */
+    _tilePlacement(tile) {
+        const marks = ['toolasha-ct-visible', ...DROP_MARKERS].map((name) => (tile.classList.contains(name) ? 1 : 0));
+        return `${marks.join('')}|${tile.style.order}|${tile.draggable ? 1 : 0}|${tile.dataset.toolashaTabId ?? ''}`;
+    }
+
+    /** The layout's inputs that are not on a tile: tabs and settings, sort, the open state and what is owned. */
+    _layoutInputs() {
+        const stacks = (dataManager.getInventory() || [])
+            .filter((item) => item.itemLocationHrid === '/item_locations/inventory')
+            .map((item) => `${item.itemHrid}+${item.enhancementLevel || 0}:${item.count > 0 ? 1 : 0}`)
+            .sort();
+        return JSON.stringify([
+            this._headerPlan(),
+            inventorySort.currentMode || 'none',
+            this._unorgOpen,
+            this._sectionTotalKey(),
+            stacks,
+        ]);
+    }
+
+    /**
+     * Remember what a completed pass drew and from what.
+     * @param {HTMLElement} invContainer
+     * @param {HTMLElement[]} tiles
+     */
+    _recordLayout(invContainer, tiles) {
+        this._layoutSnapshot = {
+            container: invContainer,
+            itemDetailMap: dataManager.getInitClientData()?.itemDetailMap,
+            inputs: this._layoutInputs(),
+            tiles,
+            keys: tiles.map((tile) => this._tileKey(tile)),
+            placements: tiles.map((tile) => this._tilePlacement(tile)),
+        };
+    }
+
+    /**
+     * Whether a full pass would draw what is already drawn: the same tiles showing the same items, placed as
+     * the last pass left them, from the same inputs, and a value sort still in order. Counts and values are
+     * not inputs except through that order; the badge refresh writes them and corrects the totals.
+     * @param {HTMLElement} invContainer
+     * @returns {boolean} false when anything differs or cannot be told
+     */
+    _layoutUnchanged(invContainer) {
+        const drawn = this._layoutSnapshot;
+        if (!drawn || drawn.container !== invContainer || this._invContainer !== invContainer) return false;
+        if (this._observedContainer !== invContainer || !this._tileObserver) return false;
+        if (!invContainer.classList.contains('toolasha-ct-active')) return false;
+        if (this._injectedEls.length === 0 || this._injectedEls.some((el) => el.parentElement !== invContainer)) {
+            return false;
+        }
+        if (this._actionBtnsEl && !this._actionBtnsEl.isConnected) return false;
+        if (this._nativeAllTabWanted(invContainer)) return false;
+        if (drawn.itemDetailMap !== dataManager.getInitClientData()?.itemDetailMap) return false;
+        const tiles = invContainer.querySelectorAll('[class*="Item_itemContainer"]');
+        if (tiles.length !== drawn.tiles.length) return false;
+        for (let i = 0; i < tiles.length; i++) {
+            const tile = tiles[i];
+            if (tile !== drawn.tiles[i] || this._tileKey(tile) !== drawn.keys[i]) return false;
+            if (this._tilePlacement(tile) !== drawn.placements[i]) return false;
+        }
+        return this._layoutInputs() === drawn.inputs && this._sortOrderHolds();
+    }
+
+    /** Whether each value-sorted run of tiles is still in the order a fresh sort would give it. */
+    _sortOrderHolds() {
+        return this._sortedGroups.every(({ tiles, claimed, valueKey }) =>
+            tiles.every((tile, i) => {
+                if (i === 0) return true;
+                const before = parseFloat(tiles[i - 1].dataset[valueKey]) || 0;
+                const value = parseFloat(tile.dataset[valueKey]) || 0;
+                return before > value || (before === value && claimed.get(tiles[i - 1]) < claimed.get(tile));
+            })
+        );
+    }
+
+    /**
+     * Put the layout off while the game hides the panel holding the view, and run a full pass when it shows.
+     * Only for the view in the inventory's own strip: the character-panel view shows its panel itself.
+     * @returns {boolean} Whether it was put off
+     */
+    _deferWhileHidden() {
+        if (!this._invTabBtn) return false;
+        const panel = this._findInvContainer()?.closest('[class*="TabPanel_hidden"]');
+        if (!panel) return false;
+        if (this._hiddenPanel === panel) return true;
+        this._unwatchHiddenPanel();
+        this._hiddenPanel = panel;
+        this._hiddenPanelObserver = new MutationObserver(() => {
+            if (panel.matches('[class*="TabPanel_hidden"]')) return;
+            this._unwatchHiddenPanel();
+            if (this._isActive) this._applyLayout();
+        });
+        this._hiddenPanelObserver.observe(panel, { attributes: true, attributeFilter: ['class'] });
+        return true;
+    }
+
+    _unwatchHiddenPanel() {
+        this._hiddenPanelObserver?.disconnect();
+        this._hiddenPanelObserver = null;
+        this._hiddenPanel = null;
     }
 
     /**
@@ -2406,8 +2566,11 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      *
      * Tiles are hidden by default via the CSS rule on .toolasha-ct-active,
      * then selectively shown by adding .toolasha-ct-visible.
+     *
+     * @param {{ifUnchanged?: boolean}} [options] - `ifUnchanged`: leave the drawn layout alone when nothing it
+     *   is made from has moved (the items_updated frame), and only refresh the badges and totals
      */
-    async _applyLayout() {
+    async _applyLayout({ ifUnchanged = false } = {}) {
         // A pass deferred across a character switch (the rAF below, the tile
         // MutationObserver, a sort-mode change) would draw the departed
         // character's tabs over the arriving character's tiles, and claim
@@ -2437,7 +2600,13 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         let laidOut = false;
         try {
             invContainer = this._findInvContainer();
-            if (invContainer) laidOut = this._applyLayoutSync(invContainer);
+            if (invContainer && ifUnchanged && this._layoutUnchanged(invContainer)) {
+                this._applyTileGap(invContainer);
+                if (!this._invTabBtn) this._showInventoryPanel();
+                laidOut = true;
+            } else if (invContainer) {
+                laidOut = this._applyLayoutSync(invContainer);
+            }
         } finally {
             this._isApplying = false;
             if (this._needsAnotherPass) {
@@ -2521,7 +2690,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      * datasets runs after the layout, so a header built before it carries whatever the previous render left (zero
      * on a first open).
      * @param {HTMLElement} invContainer
-     * @returns {{tiles: HTMLElement[], items: string, values: string}}
+     * @returns {{tiles: HTMLElement[], items: string, side: string, values: string[]}}
      */
     _tileValueState(invContainer) {
         const tiles = [...invContainer.querySelectorAll('[class*="Item_itemContainer"]')];
@@ -2535,7 +2704,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             ({ dataset }) =>
                 `${dataset.askValue ?? ''},${dataset.bidValue ?? ''},${dataset.expectPrice ? 'p' : ''}${dataset.partialValue ? 'c' : ''}`
         );
-        return { tiles, items: items.join(';'), values: `${this._sectionTotalKey() ?? 'off'}|${values.join(';')}` };
+        return { tiles, items: items.join(';'), side: this._sectionTotalKey() ?? 'off', values };
     }
 
     /**
@@ -2544,9 +2713,10 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      * without this a total drawn before the prices arrived stays wrong until a collapse and reopen
      * forces another rebuild.
      *
-     * With the same tiles showing the same items (a stack that grew, a price that moved) only the totals are
-     * written, and a value-sorted view is put back in order by the lightweight pass. Anything else rebuilds.
-     * Converges either way: the redraw's own badge refresh finds the state equal.
+     * With the same tiles showing the same items (a stack that grew, a price that moved) only the totals holding
+     * a changed tile are written, and a value-sorted view whose order moved is put back in order by the
+     * lightweight pass. Anything else rebuilds. Converges either way: the redraw's own badge refresh finds the
+     * state equal.
      * @param {HTMLElement} invContainer
      */
     _refreshStaleHeaderTotals(invContainer) {
@@ -2557,7 +2727,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             now.items === drawn.items &&
             now.tiles.length === drawn.tiles.length &&
             now.tiles.every((tile, i) => tile === drawn.tiles[i]);
-        if (sameTiles && now.values === drawn.values) return;
+        const changed = sameTiles ? new Set(now.tiles.filter((_tile, i) => now.values[i] !== drawn.values[i])) : null;
+        if (sameTiles && now.side === drawn.side && changed.size === 0) return;
         const headersInPlace = this._injectedEls.length > 0 && this._injectedEls[0].parentElement === invContainer;
         if (!sameTiles || !headersInPlace) {
             this._removeInjectedEls();
@@ -2565,8 +2736,10 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             return;
         }
         this._headerTotalsState = now;
-        for (const entry of this._headerTotals) this._drawHeaderTotal(entry);
-        if (inventorySort.currentMode && inventorySort.currentMode !== 'none') this._applyLayout();
+        for (const entry of this._headerTotals) {
+            if (now.side !== drawn.side || entry.tiles.some((tile) => changed.has(tile))) this._drawHeaderTotal(entry);
+        }
+        if (!this._sortOrderHolds()) this._applyLayout();
     }
 
     /**
@@ -2723,6 +2896,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         // to retry the next time Custom Tabs opens, even if the game reuses the button node.
         this._nativeCategoryExpandRequests = new WeakSet();
 
+        this._unwatchHiddenPanel();
         this._removeInjectedEls();
         this._headerTotalsState = null;
 
@@ -2762,6 +2936,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         }
         this._injectedEls = [];
         this._headerTotals = [];
+        this._layoutSnapshot = null;
     }
     /**
      * Create the top bar with sort proxy buttons and tab action buttons.
@@ -3173,6 +3348,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         const hrid = resolveStoredHrid(storedHrid, (key) => tileMap.has(key));
         const entries = tileMap.get(hrid);
         if (!entries) return [];
+        const levels = levelKeys(tileMap);
         tileMap.delete(hrid);
         if (/\+\d+$/.test(hrid)) {
             // Enhanced hrid: also remove these tiles from the base key to prevent double-claim
@@ -3195,14 +3371,15 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             // presence as a reservation withheld EVERY enhanced copy from the tab
             // that assigned the base hrid — which this method is documented to
             // match all levels of — and dropped it into Unorganized instead.
-            const enhancedPrefix = hrid + '+';
+            const ownLevels = levels.get(hrid) ?? [];
             const reservedTiles = new Set();
-            for (const [key, keyTiles] of tileMap) {
-                // A level asked for under a belt's other hrid reserves too
-                const asked = (k) => this._assignedHrids?.has(k);
-                const otherBase = otherBeltHrid(hrid);
+            // A level asked for under a belt's other hrid reserves too
+            const asked = (k) => this._assignedHrids?.has(k);
+            const otherBase = otherBeltHrid(hrid);
+            for (const key of ownLevels) {
+                const keyTiles = tileMap.get(key);
                 const otherKey = otherBase ? otherBase + key.slice(hrid.length) : null;
-                if (key.startsWith(enhancedPrefix) && (asked(key) || (otherKey && asked(otherKey)))) {
+                if (keyTiles && (asked(key) || (otherKey && asked(otherKey)))) {
                     for (const t of keyTiles) reservedTiles.add(t);
                 }
             }
@@ -3218,8 +3395,8 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             // once by its tab and once, later in the order, by Unorganized.
             if (claimable.length > 0) {
                 const claimedSet = new Set(claimable);
-                for (const key of [...tileMap.keys()]) {
-                    if (!key.startsWith(enhancedPrefix)) continue;
+                for (const key of ownLevels) {
+                    if (!tileMap.has(key)) continue;
                     const remaining = tileMap.get(key).filter((t) => !claimedSet.has(t));
                     if (remaining.length > 0) tileMap.set(key, remaining);
                     else tileMap.delete(key);
@@ -3637,7 +3814,9 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         const mode = inventorySort.currentMode;
         if (mode && mode !== 'none') {
             const valueKey = mode + 'Value';
+            const claimed = new Map(tiles.map((tile, i) => [tile, i]));
             tiles.sort((a, b) => (parseFloat(b.dataset[valueKey]) || 0) - (parseFloat(a.dataset[valueKey]) || 0));
+            this._sortedGroups.push({ tiles: [...tiles], claimed, valueKey });
         }
 
         for (const tile of tiles) {
