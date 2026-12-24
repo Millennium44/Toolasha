@@ -604,6 +604,23 @@ describe('sync', () => {
     };
     const ids = () => read().tabs.map((t) => t.id);
 
+    test('a removed tab comes back with its Queue alchemy and Bulk sell buttons', async () => {
+        const saved = layout();
+        const empty = saved.tabs.find((t) => t.id === 'empty');
+        Object.assign(empty, { transmuteButton: true, sellButton: true });
+        await start(saved);
+        expect(read().tabs.find((t) => t.id === 'empty')).toMatchObject({ transmuteButton: true, sellButton: true });
+
+        const removed = await apply([{ op: 'removeTab', tabId: 'empty' }]);
+        await flush();
+        const back = await api.apply(ME, read().fingerprint, removed.undo.operations);
+        await flush();
+        expect(stored().tabs.find((t) => t.id === back.refs.empty)).toMatchObject({
+            transmuteButton: true,
+            sellButton: true,
+        });
+    });
+
     test('a removed tab stays gone, and after an undo only the new one is there', async () => {
         await start();
         const old = structuredClone(stored());

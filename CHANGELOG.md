@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Bulk sell button on custom inventory tabs
+
+Tick "Show a Bulk sell button" in a tab's editor and its header gets a button that opens Bulk Sell with that tab picked; you still press Start. Bulk Sell also no longer falls back to All items when the tab it remembered was deleted.
+
 ### Collection counts on action cards no longer read 0
 
 With "Show Uncollected Items" on, opening Collections could save every count as 0. The badges now use the exact counts the game sends, so opening Collections once puts them right.

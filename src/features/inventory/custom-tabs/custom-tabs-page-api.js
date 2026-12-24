@@ -54,6 +54,7 @@ import {
     reorderItem,
     setTabColor,
     setTabOpen,
+    setTabSellButton,
     setTabTransmuteButton,
     tabClaimPlan,
 } from './custom-tabs-data.js';
@@ -117,6 +118,7 @@ function arrangement(tabs) {
         name: tab.name ?? null,
         color: tab.color || null,
         transmuteButton: tab.transmuteButton === true,
+        sellButton: tab.sellButton === true,
         items: tab.items,
         bindings: tab.loadoutBindings ?? {},
         children: arrangement(tab.children),
@@ -164,6 +166,7 @@ function view(tab) {
         name: tab.name,
         color: tab.color || null,
         transmuteButton: tab.transmuteButton === true,
+        sellButton: tab.sellButton === true,
         open: tab.open === true,
         entries: tab.items.map((stored) => {
             if (stored === LINEBREAK_HRID) return { lineBreak: true };
@@ -338,6 +341,7 @@ const OPERATIONS = {
         let next = added.config;
         if (color !== null) next = setTabColor(next, tabId, color);
         if (op.transmuteButton === true) next = setTabTransmuteButton(next, tabId, true);
+        if (op.sellButton === true) next = setTabSellButton(next, tabId, true);
         if (op.open === true) next = setTabOpen(next, tabId, true);
         const inverse = [];
         for (const { itemHrid, level } of items) {
@@ -449,6 +453,7 @@ const OPERATIONS = {
             name: tab.name,
             color: tab.color || null,
             transmuteButton: tab.transmuteButton === true,
+            sellButton: tab.sellButton === true,
             open: tab.open === true,
             ...(parent ? { keepParent: true } : {}),
         };
