@@ -247,6 +247,7 @@ import { scriptVersion } from '../../utils/script-version.js';
 import { stableStringify } from '../../utils/stable-stringify.js';
 import { isTestServer } from '../../utils/game-server.js';
 import { hashPlayerName } from './labyrinth-accuracy-export.js';
+import { dataBuiltAt, labyrinthRulesNow, leftOutText, zoneRulesOf, zoneRulesStamp } from './labyrinth-rules.js';
 import { registerCommand } from '../../utils/command-registry.js';
 
 /** Below this many fights the spread of the sample says nothing about the mean */
@@ -2037,9 +2038,11 @@ export function deviationHints(comparison, observed) {
  *
  * @param {Object} comparison - From `compareRun`
  * @param {number} [at] - When it was run
+ * @param {Object|null} [marked] - `rules`, the mark of the game rules it ran under, and `loadout`, the build it
+ *   simulated, which a later change to that build's items is judged by
  * @returns {Object|null} Null when the check produced no deviation to record
  */
-export function historyEntry(comparison, at = entryStamp()) {
+export function historyEntry(comparison, at = entryStamp(), marked = null) {
     const dps = comparison?.metrics?.find((metric) => metric.key === 'dps');
     if (!dps || dps.deviationPct === null) return null;
 
@@ -2061,6 +2064,8 @@ export function historyEntry(comparison, at = entryStamp()) {
         // different engines are not a drift, and without this the history
         // cannot say which rows those are.
         v: scriptVersion(),
+        // Absent on rows from before rules were marked, and on one run with no game data to mark it by
+        ...(marked?.rules ? { rules: marked.rules, loadout: marked.loadout ?? null } : {}),
     };
 }
 
@@ -2100,6 +2105,56 @@ export function pruneHistory(entries, now = serverNow()) {
         .filter((entry) => Number.isFinite(entry?.at) && now - entry.at <= HISTORY_MAX_AGE_MS)
         .sort((left, right) => left.at - right.at)
         .slice(-MAX_HISTORY);
+}
+
+/** The rules now loaded, to hold marked fights and checks against */
+const rulesLoaded = () => labyrinthRulesNow(dataManager.getInitClientData?.());
+
+/**
+ * The game rules a kept observation was recorded under, against the ones loaded.
+ *
+ * @param {Object} observation - From `observeRecording`
+ * @param {Object} now - From `labyrinthRulesNow`
+ * @returns {'current'|'older'|'earlierVersion'|'unknown'|'unmarked'}
+ */
+export function observationRules(observation, now) {
+    const seconds = (observation?.fights || []).reduce((total, fight) => total + (Number(fight.seconds) || 0), 0);
+    return zoneRulesOf({ ...observation, endedAt: observation?.recordedAt, seconds }, now);
+}
+
+/** The same for one row of the check history */
+export function historyRules(entry, now) {
+    return zoneRulesOf({ ...entry, startedAt: entry?.at, endedAt: entry?.at }, now);
+}
+
+/** Why something is not counted, for one row of the separate list */
+const LEFT_OUT_REASON = {
+    older: 'before the patch',
+    earlierVersion: 'earlier game version',
+    unknown: 'game rules not known',
+    unmarked: 'before the marking',
+};
+
+/**
+ * Split a list into what the current rules count and what they do not. Nothing is changed or dropped from the
+ * list itself: this is only ever a reading of it.
+ *
+ * @param {Array<Object>} list
+ * @param {function(Object): string} rulesFor - One entry's verdict
+ * @param {function(Object): number} weigh - What one entry counts for
+ * @returns {{current: Array<Object>, leftOut: Array<{entry: Object, why: string}>, counts: Object}}
+ */
+function splitByMark(list, rulesFor, weigh) {
+    const out = { current: [], leftOut: [], counts: { older: 0, earlierVersion: 0, unknown: 0, unmarked: 0 } };
+    for (const entry of list || []) {
+        const why = rulesFor(entry);
+        if (why === 'current') out.current.push(entry);
+        else {
+            out.leftOut.push({ entry, why });
+            out.counts[why] += weigh(entry);
+        }
+    }
+    return out;
 }
 
 /**
@@ -2223,6 +2278,19 @@ function observationSignature(observation) {
 const oldestFirst = (field) => (a, b) => (Number(a?.[field]) || 0) - (Number(b?.[field]) || 0);
 
 /**
+ * The copy of a segment that was kept, with its game-rules mark: the one the other copy has when it has none, and
+ * of two the one made from the older game data, which can only leave fights out and never wrongly count them.
+ * @param {Object} kept - The more complete copy
+ * @param {Object} other
+ * @returns {Object}
+ */
+function keepMark(kept, other) {
+    if (!other?.rules) return kept;
+    if (kept.rules && !(dataBuiltAt(other.rules.dataVersion) < dataBuiltAt(kept.rules.dataVersion))) return kept;
+    return { ...kept, rules: other.rules };
+}
+
+/**
  * The observations on disk, kept through the shared load/save discipline: a
  * read that could not be made keeps what is in memory, and a save folds in
  * what another tab stored rather than overwriting it. An observation's
@@ -2245,7 +2313,9 @@ const unionObservations = (stored, memory) => {
         if (!entry) continue;
         const id = observationSignature(entry);
         const previous = byId.get(id);
-        if (!previous || (entry.fights?.length ?? 0) >= (previous.fights?.length ?? 0)) byId.set(id, entry);
+        if (!previous) byId.set(id, entry);
+        else if ((entry.fights?.length ?? 0) >= (previous.fights?.length ?? 0)) byId.set(id, keepMark(entry, previous));
+        else byId.set(id, keepMark(previous, entry));
     }
     return [...byId.values()].sort(oldestFirst('recordedAt')).slice(-MAX_OBSERVATIONS);
 };
@@ -2423,7 +2493,7 @@ class ReplayCheck {
         // An explicit null means the recorder could not identify the zone.
         // Only legacy files without this field fall back to today's action.
         const zone = Object.hasOwn(file, 'combatZone') ? file.combatZone : getCurrentCombatZone();
-        return observeRecording(
+        const observation = observeRecording(
             file,
             {
                 zoneHrid: zone?.zoneHrid ?? null,
@@ -2432,6 +2502,8 @@ class ReplayCheck {
             },
             this._fightsFor(file.ticks)
         );
+        const rules = observation && zoneRulesStamp(rulesLoaded(), observation);
+        return rules ? { ...observation, rules } : observation;
     }
 
     /**
@@ -2480,7 +2552,11 @@ class ReplayCheck {
         const previous = this.observations.find((entry) => observationSignature(entry) === signature);
         if (previous && (previous.fights?.length ?? 0) >= (observation.fights?.length ?? 0)) return false;
 
-        this.observations = unionObservations(this.observations, [observation]);
+        // A segment keeps the mark it was first given: fights derived again after the data changed are not
+        // thereby fought under the new data
+        this.observations = unionObservations(this.observations, [
+            previous?.rules ? { ...observation, rules: previous.rules } : observation,
+        ]);
         return true;
     }
 
@@ -2663,9 +2739,22 @@ class ReplayCheck {
         }
     }
 
-    /** What has been observed of the most recently recorded zone */
+    /**
+     * The kept observations, split by the game rules they were recorded under. Counts are in fights.
+     * @param {Array<Object>} [observations]
+     * @param {Object} [now] - From `labyrinthRulesNow`
+     */
+    byRules(observations = this.observations, now = rulesLoaded()) {
+        return splitByMark(
+            observations,
+            (entry) => observationRules(entry, now),
+            (entry) => entry.fights?.length || 0
+        );
+    }
+
+    /** What has been observed of the most recently recorded zone, under the current game rules */
     observed() {
-        return aggregateObservations(this.observations);
+        return aggregateObservations(this.byRules().current);
     }
 
     /**
@@ -2686,7 +2775,8 @@ class ReplayCheck {
         // already narrows to. A level-up mid-recording splits the sample, and
         // refusing to measure a split one would leave a percent-band target
         // that no amount of further recording could ever reach.
-        const observed = aggregateObservations(live ? [...this.observations, live] : this.observations);
+        const kept = live ? [...this.observations, live] : this.observations;
+        const observed = aggregateObservations(this.byRules(kept).current);
         // The same upper bar the comparison states its verdict at. `noiseMargin`
         // needs only MIN_SAMPLE_FIGHTS, and three fights that happened to agree
         // measure a ±2% band — so a ±5% target was met at three fights, the
@@ -2773,10 +2863,11 @@ class ReplayCheck {
      * cannot answer.
      *
      * @param {Object} comparison - From `compareRun`
+     * @param {Object|null} [marked] - As {@link historyEntry} takes it
      */
-    async rememberCheck(comparison) {
+    async rememberCheck(comparison, marked = null) {
         try {
-            const entry = historyEntry(comparison);
+            const entry = historyEntry(comparison, entryStamp(), marked);
             if (!entry) return;
 
             this.history = pruneHistory([...this.history, entry]);
@@ -2807,7 +2898,11 @@ class ReplayCheck {
         const generation = this.generation;
         const observed = this.observed();
         if (!observed) {
-            this.error = 'Nothing recorded yet — press Record during a fight.';
+            const split = this.byRules();
+            this.error = split.leftOut.length
+                ? `Nothing recorded under the current game rules — ${leftOutText(split.counts, rulesLoaded())}. ` +
+                  'Press Record during a fight.'
+                : 'Nothing recorded yet — press Record during a fight.';
             return null;
         }
         if (observed.partySize > 1) {
@@ -2853,6 +2948,12 @@ class ReplayCheck {
             };
 
             const gameData = buildGameDataPayload();
+            // Marked from the data the run was handed, before anything can change it
+            const simulated = observed.loadout ?? captureLoadoutSnapshot(current);
+            const marked = {
+                rules: zoneRulesStamp(rulesLoaded(), { zoneHrid: observed.zoneHrid, loadout: simulated }),
+                loadout: simulated,
+            };
             const simResult = await runSimulation(
                 {
                     gameData,
@@ -2901,7 +3002,7 @@ class ReplayCheck {
                 console.error('[ReplayCheck] The incoming-damage decomposition failed:', error);
                 this.uptime = null;
             }
-            await this.rememberCheck(this.comparison);
+            await this.rememberCheck(this.comparison, marked);
             return this.comparison;
         } catch (error) {
             console.error('[ReplayCheck] The check failed:', error);
@@ -3661,10 +3762,37 @@ function drawHints(body, comparison, observed) {
  * @param {Array<Object>} history - From `pruneHistory`
  */
 function drawHistory(body, history) {
-    const entries = pruneHistory(history);
-    if (entries.length < 2) return;
+    const now = rulesLoaded();
+    const split = splitByMark(
+        pruneHistory(history),
+        (entry) => historyRules(entry, now),
+        () => 1
+    );
+    const entries = split.current;
+    // A single row only repeats the check above it, unless there are others it has to be told apart from
+    if (entries.length >= 2 || (entries.length && split.leftOut.length)) drawCheckRows(body, 'Past checks', entries);
+    if (!split.leftOut.length) return;
 
-    const card = panelCard(body, 'Past checks');
+    drawLeftOut(body, 'checks', leftOutText(split.counts, now, 'past check'), () =>
+        drawCheckRows(
+            body,
+            'Past checks not counted',
+            split.leftOut.map(({ entry }) => entry),
+            split.leftOut
+        )
+    );
+}
+
+/**
+ * One table of past checks, each row's script version held against the newest in the same table.
+ *
+ * @param {HTMLElement} body - Where it goes
+ * @param {string} title
+ * @param {Array<Object>} entries - Oldest first
+ * @param {Array<{why: string}>} [reasons] - Alongside `entries`, for rows that are not counted
+ */
+function drawCheckRows(body, title, entries, reasons = null) {
+    const card = panelCard(body, title);
     // Rows from a different script version were predicted by a different
     // engine, and an engine fix between rows reads exactly like drift. The
     // newest row's version is "current" for this table — steadier than the
@@ -3674,7 +3802,8 @@ function drawHistory(body, history) {
     const versions = new Set(entries.map((entry) => entry.v ?? 'unknown'));
     // Newest first, because the question is "is this getting worse" and the
     // answer is read by comparing the top row to the ones under it
-    for (const entry of [...entries].reverse()) {
+    for (const [index, entry] of [...entries.entries()].reverse()) {
+        const why = reasons ? ` · ${LEFT_OUT_REASON[reasons[index].why]}` : '';
         const magnitude = `${entry.deviationPct >= 0 ? '+' : ''}${entry.deviationPct.toFixed(1)}%`;
         const band = Number.isFinite(entry.marginPct) ? ` ± ${entry.marginPct.toFixed(1)}%` : '';
         const cohort = (entry.v ?? null) === currentV ? '' : ` · ${entry.v ? `v${entry.v}` : 'older script'}`;
@@ -3683,12 +3812,12 @@ function drawHistory(body, history) {
         // Its color goes with it: a row written before the bar existed carries
         // `beyond-noise` on four fights, and a red row labelled "exploratory"
         // is still a red row.
-        const exploring = isExploratoryEntry(entry);
-        const exploratory = exploring ? ' · exploratory' : '';
+        const exploring = Boolean(reasons) || isExploratoryEntry(entry);
+        const exploratory = isExploratoryEntry(entry) ? ' · exploratory' : '';
         card.appendChild(
             panelLine(
                 formatRelativeTime(Math.max(0, serverNow() - entry.at)) + ' ago',
-                `${magnitude}${band} on ${entry.fights} fights — ${zoneName(entry.zoneHrid)}${cohort}${exploratory}`,
+                `${magnitude}${band} on ${entry.fights} fights — ${zoneName(entry.zoneHrid)}${cohort}${exploratory}${why}`,
                 verdictColor(exploring ? 'insufficient' : entry.verdict),
                 'Damage per second against the prediction, as it stood when the check was run. Rows in the same ' +
                     'zone drifting one way over weeks is the one finding a single check cannot make; rows from ' +
@@ -3704,6 +3833,57 @@ function drawHistory(body, history) {
             )
         );
     }
+}
+
+/** Which of the not-counted lists are open. Module level, so the panel's refresh does not close them */
+const shownLeftOut = { fights: false, checks: false };
+
+/**
+ * The line saying what was left out, and the button that shows it on its own.
+ *
+ * @param {HTMLElement} body - Where it goes
+ * @param {'fights'|'checks'} which
+ * @param {string} text - From `leftOutText`
+ * @param {function(): void} draw - Draws the list
+ */
+function drawLeftOut(body, which, text, draw) {
+    body.appendChild(panelNote(`${text}.`));
+    const show = document.createElement('button');
+    show.textContent = shownLeftOut[which] ? `Hide those ${which}` : `Show those ${which}`;
+    styleGameButton(show, 'quiet', true);
+    show.addEventListener('click', () => {
+        shownLeftOut[which] = !shownLeftOut[which];
+        replayCheckPanel.render();
+    });
+    body.appendChild(show);
+    if (shownLeftOut[which]) draw();
+}
+
+/**
+ * The recorded fights the current rules do not count, each recording on its own line.
+ *
+ * @param {HTMLElement} body - Where it goes
+ */
+function drawLeftOutFights(body) {
+    const now = rulesLoaded();
+    const split = replayCheck.byRules(replayCheck.observations, now);
+    if (!split.leftOut.length) return;
+
+    drawLeftOut(body, 'fights', leftOutText(split.counts, now), () => {
+        const card = panelCard(body, 'Recordings not counted');
+        for (const { entry, why } of [...split.leftOut].reverse()) {
+            const seconds = entry.fights.reduce((total, fight) => total + fight.seconds, 0);
+            const dealt = entry.fights.reduce((total, fight) => total + fight.damageDealt, 0);
+            card.appendChild(
+                panelLine(
+                    formatRelativeTime(Math.max(0, serverNow() - entry.recordedAt)) + ' ago',
+                    `${entry.fights.length} fights — ${zoneName(entry.zoneHrid)} · ` +
+                        `${seconds > 0 ? formatKMB(Math.round(dealt / seconds)) : '—'} DPS · ${LEFT_OUT_REASON[why]}`,
+                    ROW_COLORS.dim
+                )
+            );
+        }
+    });
 }
 
 /** The things that would make the deviation mean nothing */
@@ -3937,16 +4117,22 @@ export const replayCheckPanel = createPanel({
         body.appendChild(controls);
 
         if (!observed) {
+            const none = replayCheck.observations.length
+                ? 'Nothing recorded under the current game rules.'
+                : 'Nothing recorded yet.';
             body.appendChild(
                 panelNote(
-                    'Nothing recorded yet. Press Record during a fight — here or on the DPs panel — or switch on ' +
+                    `${none} Press Record during a fight — here or on the DPs panel — or switch on ` +
                         '“Auto-record combat on load”, and this fills in when the recording stops.'
                 )
             );
+            drawLeftOutFights(body);
+            drawHistory(body, replayCheck.history);
             return;
         }
 
         drawProvenance(body, observed);
+        drawLeftOutFights(body);
 
         if (replayCheck.error) body.appendChild(panelNote(replayCheck.error));
         if (replayCheck.comparison) {

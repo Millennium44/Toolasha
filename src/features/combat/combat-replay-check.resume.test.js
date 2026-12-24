@@ -76,10 +76,11 @@ describe('resuming the replay of a growing recording', () => {
     test.each(recordings)('%s reads the same as a replay from the start at every cut', (_name, fixture) => {
         for (const length of cuts(fixture.ticks)) {
             const file = { ...fixture, combatZone: null, ticks: fixture.ticks.slice(0, length) };
-            const resumed = replayCheck.observationFrom(file);
+            // The game-rules mark is added on top of the replay, and is not what this compares
+            const { rules: _rules, ...resumed } = replayCheck.observationFrom(file) ?? {};
             const whole = observeRecording(file, context);
             if (whole === null) {
-                expect(resumed).toBe(null);
+                expect(replayCheck.observationFrom(file)).toBe(null);
                 continue;
             }
             // Each call takes its own stamp
@@ -140,7 +141,7 @@ describe('resuming the replay of a growing recording', () => {
         const before = reads();
         const moved = fileOf(counted.slice(1));
         learnServerClock(Date.now() + 3_600_000);
-        const resumed = replayCheck.observationFrom(moved);
+        const { rules: _rules, ...resumed } = replayCheck.observationFrom(moved);
         expect(reads()).toBeGreaterThan(before);
         expect({ ...resumed, recordedAt: 0 }).toEqual({ ...observeRecording(moved, context), recordedAt: 0 });
     });

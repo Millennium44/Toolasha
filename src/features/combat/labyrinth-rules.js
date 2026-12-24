@@ -472,18 +472,25 @@ export function leftOutCounts({ older, earlierVersion, unknown }) {
 }
 
 /** How many that is in all */
-export const leftOutTotal = ({ older = 0, earlierVersion = 0, unknown = 0 } = {}) => older + earlierVersion + unknown;
-
-const fights = (count) => `${count} fight${count === 1 ? '' : 's'}`;
+export const leftOutTotal = ({ older = 0, earlierVersion = 0, unknown = 0, unmarked = 0 } = {}) =>
+    older + earlierVersion + unknown + unmarked;
 
 /**
  * The sentence for the fights a reading left out.
- * @param {{older?: number, earlierVersion?: number, unknown?: number}} counts - As `leftOutCounts` gives them
+ * @param {{older?: number, earlierVersion?: number, unknown?: number, unmarked?: number}} counts - As
+ *   `leftOutCounts` gives them; `unmarked` only comes from a zone split, which has that reason
  * @param {{stale?: boolean}|null} [now] - The rules now loaded, to say when they are out of date
+ * @param {string} [noun] - What was counted, in the singular
  * @returns {string} Empty when nothing was left out
  */
-export function leftOutText({ older = 0, earlierVersion = 0, unknown = 0 } = {}, now = null) {
+export function leftOutText(
+    { older = 0, earlierVersion = 0, unknown = 0, unmarked = 0 } = {},
+    now = null,
+    noun = 'fight'
+) {
+    const fights = (count) => `${count} ${noun}${count === 1 ? '' : 's'}`;
     const parts = [];
+    if (unmarked > 0) parts.push(`${fights(unmarked)} from before the marking of game rules not counted`);
     if (older > 0) parts.push(`${fights(older)} from before the patch not counted`);
     if (earlierVersion > 0) parts.push(`${fights(earlierVersion)} from an earlier game version not counted`);
     if (unknown > 0) {
@@ -494,4 +501,121 @@ export function leftOutText({ older = 0, earlierVersion = 0, unknown = 0 } = {},
         );
     }
     return parts.join(' · ');
+}
+
+/*
+ * The same mark for a zone fight, as the Sim Accuracy check records it. Its `room` is every monster the zone can
+ * spawn and its `build` a loadout snapshot, food and drinks included: a zone fight eats them.
+ */
+
+/** Every monster a zone's spawn tables name, bosses included */
+function zoneMonsters(value, found = new Set()) {
+    if (!value || typeof value !== 'object') return found;
+    for (const [key, entry] of Object.entries(value)) {
+        if (key === 'combatMonsterHrid' && typeof entry === 'string' && entry) found.add(entry);
+        else zoneMonsters(entry, found);
+    }
+    return found;
+}
+
+/**
+ * The numbers of a zone: its spawn tables and buffs, and every monster they name.
+ * @param {Object|null} clientData
+ * @param {string} zoneHrid
+ * @returns {string|null} Null for a zone the data does not know
+ */
+function zoneDigest(clientData, zoneHrid) {
+    const action = clientData?.actionDetailMap?.[zoneHrid];
+    if (!action?.combatZoneInfo) return null;
+    return cachedDigest(clientData, `zone:${zoneHrid}`, () =>
+        digestOf([
+            action.combatZoneInfo,
+            action.buffs,
+            [...zoneMonsters(action.combatZoneInfo)].sort().map((hrid) => roomDigest(clientData, hrid)),
+        ])
+    );
+}
+
+/** Every hrid a loadout snapshot names, consumables and triggers included */
+function loadoutHrids(value, found = new Set()) {
+    if (typeof value === 'string') {
+        if (value.startsWith('/')) found.add(value);
+    } else if (value && typeof value === 'object') {
+        for (const [key, entry] of Object.entries(value)) {
+            if (!Array.isArray(value) && key.startsWith('/') && entry) found.add(key);
+            loadoutHrids(entry, found);
+        }
+    }
+    return found;
+}
+
+/**
+ * The numbers behind a loadout snapshot.
+ * @param {Object|null} clientData
+ * @param {Object|null|undefined} loadout - From `captureLoadoutSnapshot`
+ * @returns {string|null} Null without a snapshot or without item data
+ */
+function loadoutDigest(clientData, loadout) {
+    if (!loadout || !clientData?.itemDetailMap) return null;
+    return cachedDigest(clientData, loadout, () =>
+        digestOf([
+            clientData.enhancementLevelTotalBonusMultiplierTable,
+            [...loadoutHrids(loadout)].sort().map((hrid) => {
+                const item = getItemDetailResolved(clientData.itemDetailMap, hrid);
+                return [
+                    hrid,
+                    item?.equipmentDetail,
+                    item?.consumableDetail,
+                    clientData.abilityDetailMap?.[hrid],
+                    clientData.houseRoomDetailMap?.[hrid]?.actionBuffs,
+                    clientData.houseRoomDetailMap?.[hrid]?.globalBuffs,
+                    clientData.talismanModifierDetailMap?.[hrid]?.keys,
+                    clientData.talismanModifierDetailMap?.[hrid]?.gradeValues,
+                ];
+            }),
+            triggerRows(clientData, loadout),
+        ])
+    );
+}
+
+/**
+ * The stamp for zone fights under the data now loaded.
+ * @param {ReturnType<typeof labyrinthRulesNow>|null} now
+ * @param {{zoneHrid?: string|null, loadout?: Object|null}} [fought]
+ * @returns {Object|null} Null while no game data is loaded
+ */
+export function zoneRulesStamp(now, { zoneHrid = null, loadout = null } = {}) {
+    const stamp = rulesStamp(now);
+    if (!stamp) return null;
+    const room = zoneDigest(now.clientData, zoneHrid);
+    const build = loadoutDigest(now.clientData, loadout);
+    if (room) stamp.room = room;
+    if (build) stamp.build = build;
+    return stamp;
+}
+
+/**
+ * Whether marked zone fights, or a check of them, were made under the rules now loaded.
+ *
+ * @param {{rules?: Object, zoneHrid?: string, loadout?: Object, startedAt?: number, endedAt?: number,
+ *   seconds?: number}} record
+ * @param {ReturnType<typeof labyrinthRulesNow>} now
+ * @returns {'current'|'older'|'earlierVersion'|'unknown'|'unmarked'} `unmarked` is from before marks were kept;
+ *   the others are as {@link rulesOf} gives them
+ */
+export function zoneRulesOf(record, now) {
+    const stamp = record?.rules;
+    if (!stamp?.era) return 'unmarked';
+    const era = eraOf(record, now?.server ?? null);
+    if (!era || !now?.era) return 'unknown';
+    if (era !== now.era) return 'older';
+    if (stamp.dataVersion && stamp.dataVersion === now.dataVersion) return 'current';
+
+    const room = digestsDiffer(stamp.room, zoneDigest(now.clientData, record.zoneHrid));
+    const build = digestsDiffer(stamp.build, loadoutDigest(now.clientData, record.loadout));
+    if (room || build) return 'earlierVersion';
+    // Every number the same; fights recorded without a snapshot have only the zone to compare
+    if (room === false && (build === false || (!stamp.build && !record.loadout))) return 'current';
+    if (stamp.gameVersion && now.gameVersion && stamp.gameVersion !== now.gameVersion) return 'earlierVersion';
+    return 'unknown';
 }

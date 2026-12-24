@@ -44,6 +44,14 @@ const game = vi.hoisted(() => ({
 /** Storage, as a map, with the quota switch the recorders stand down on */
 const store = vi.hoisted(() => ({ data: new Map(), quota: false, holds: new Map() }));
 
+/** The game-rules mark the fixtures carry, matching the data the data manager mock hands out */
+const MARK = vi.hoisted(() => ({
+    server: null,
+    era: 'before',
+    gameVersion: null,
+    dataVersion: '2026-01-01T00:00:00Z',
+}));
+
 vi.mock('../../core/config.js', () => ({
     default: { getSetting: () => true, getSettingValue: (_key, fallback) => fallback, Z_FLOATING_PANEL: 100 },
 }));
@@ -80,6 +88,7 @@ vi.mock('../../utils/adoption-consent.js', () => ({
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => ({
+            versionTimestamp: MARK.dataVersion,
             actionDetailMap: { '/actions/combat/fly': { name: 'Fly' } },
             abilityDetailMap: game.abilityDetailMap,
         }),
@@ -702,6 +711,7 @@ function evenObservation({ seconds = 10, damageDealt = 1000, damageTaken = 100, 
         truncated: false,
         partySize: 1,
         playerIndex: '0',
+        rules: MARK,
         fights: Array.from({ length: fights }, () => ({
             seconds,
             damageDealt,
@@ -1829,7 +1839,10 @@ describe('surviving a refresh', () => {
     });
 
     test('a leftover checkpoint is folded in on startup and then dropped', async () => {
-        const interrupted = observeRecording(recording, { zoneHrid: '/actions/combat/fly', recordedAt: 1_000 });
+        const interrupted = {
+            ...observeRecording(recording, { zoneHrid: '/actions/combat/fly', recordedAt: 1_000 }),
+            rules: MARK,
+        };
         store.data.set(CHECKPOINT_KEY, interrupted);
         const log = vi.spyOn(console, 'log').mockImplementation(() => {});
 
@@ -1844,7 +1857,10 @@ describe('surviving a refresh', () => {
     });
 
     test('and is not folded in twice when the same run is already kept', async () => {
-        const interrupted = observeRecording(recording, { zoneHrid: '/actions/combat/fly', recordedAt: 1_000 });
+        const interrupted = {
+            ...observeRecording(recording, { zoneHrid: '/actions/combat/fly', recordedAt: 1_000 }),
+            rules: MARK,
+        };
         store.data.set(OBSERVATIONS_KEY, [interrupted]);
         store.data.set(CHECKPOINT_KEY, { ...interrupted, recordedAt: 2_000 });
 
@@ -3612,7 +3628,7 @@ describe('the panel, on everything it now says', () => {
 
     test('drops are labelled as not compared, because nothing predicts them', () => {
         replayCheck.observations = [
-            { ...observeRecording(runWithGains({ count: 5 })), zoneHrid: '/actions/combat/fly' },
+            { ...observeRecording(runWithGains({ count: 5 })), zoneHrid: '/actions/combat/fly', rules: MARK },
         ];
         replayCheck.comparison = compareRun(aggregateObservations(replayCheck.observations), predictFromSim(fullSim));
         replayCheckPanel.show({ remember: false });
@@ -3623,7 +3639,7 @@ describe('the panel, on everything it now says', () => {
 
     test('the caveat no longer claims experience is not on the feed', () => {
         replayCheck.observations = [
-            { ...observeRecording(runWithGains({ count: 5 })), zoneHrid: '/actions/combat/fly' },
+            { ...observeRecording(runWithGains({ count: 5 })), zoneHrid: '/actions/combat/fly', rules: MARK },
         ];
         replayCheckPanel.show({ remember: false });
 
@@ -3645,6 +3661,7 @@ describe('the panel, on everything it now says', () => {
             {
                 at: at - 200_000,
                 zoneHrid: '/actions/combat/fly',
+                rules: MARK,
                 fights: 20,
                 deviationPct: -3,
                 marginPct: 2,
@@ -3653,6 +3670,7 @@ describe('the panel, on everything it now says', () => {
             {
                 at: at - 100_000,
                 zoneHrid: '/actions/combat/fly',
+                rules: MARK,
                 fights: 30,
                 deviationPct: -8,
                 marginPct: 2,
@@ -3677,6 +3695,7 @@ describe('the panel, on everything it now says', () => {
             {
                 at: at - 200_000,
                 zoneHrid: '/actions/combat/fly',
+                rules: MARK,
                 fights: MIN_VERDICT_FIGHTS - 1,
                 deviationPct: -12,
                 marginPct: 2,
@@ -3685,6 +3704,7 @@ describe('the panel, on everything it now says', () => {
             {
                 at: at - 100_000,
                 zoneHrid: '/actions/combat/fly',
+                rules: MARK,
                 fights: 30,
                 deviationPct: -8,
                 marginPct: 2,
@@ -3717,6 +3737,7 @@ describe('the panel, on everything it now says', () => {
             {
                 at: Date.now(),
                 zoneHrid: '/actions/combat/fly',
+                rules: MARK,
                 fights: 20,
                 deviationPct: -3,
                 marginPct: 2,
