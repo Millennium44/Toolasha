@@ -180,7 +180,8 @@ describe('the mana runway', () => {
             [0, 300],
             [12_000, 180],
         ]);
-        expect(manaRunwaySeconds(samples, 27_000)).toBeCloseTo(18);
+        // 18 s from the reading, 15 of them gone
+        expect(manaRunwaySeconds(samples, 27_000)).toBeCloseTo(3);
         expect(manaRunwaySeconds(samples, 12_000 + 20_001)).toBeNull();
     });
 

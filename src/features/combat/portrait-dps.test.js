@@ -256,6 +256,27 @@ describe('putting a meter on the tile', () => {
         expect(unit.lastElementChild).toBe(meterOf(unit));
     });
 
+    test('a mana warning goes once the readings stop, though no tally moves', () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(12_000);
+        opts.players = [{ name: 'Millennium44', index: '0', damage: 20_100, dps: 316 }];
+        opts.mana = {
+            0: [
+                { at: 0, mana: 300 },
+                { at: 12_000, mana: 180 },
+            ],
+        };
+        const unit = battlePanel('Millennium44');
+        portraitDps.initialize();
+        expect(meterOf(unit).textContent).toContain('mana ~18s');
+
+        // The one-second tick's own path
+        vi.setSystemTime(40_000);
+        instance._drawIfChanged();
+        expect(meterOf(unit).textContent).not.toContain('mana ~');
+        vi.useRealTimers();
+    });
+
     test('a redraw does not leave two', () => {
         const unit = battlePanel('Millennium44');
         portraitDps.initialize();

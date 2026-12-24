@@ -152,12 +152,14 @@ export function manaRunwaySeconds(samples, now) {
     const last = samples[samples.length - 1];
     const spanMs = last.at - first.at;
     if (spanMs < MANA_RUNWAY_MIN_SPAN_MS) return null;
-    if (now - last.at > MANA_RUNWAY_STALE_MS) return null;
+    const age = Number.isFinite(now) ? Math.max(0, now - last.at) : 0;
+    if (age > MANA_RUNWAY_STALE_MS) return null;
 
     const drainPerSecond = (first.mana - last.mana) / (spanMs / 1000);
     if (drainPerSecond <= 0) return null;
 
-    return last.mana / drainPerSecond;
+    // Counted from now, not from the reading
+    return Math.max(0, last.mana / drainPerSecond - age / 1000);
 }
 
 /**

@@ -501,9 +501,23 @@ class PortraitDps {
         this._stale = false;
         const run = damageBreakdown();
         const fight = battleBreakdown();
-        const signature = drawSignature(run, fight);
+        const signature = this._signature(run, fight);
         if (signature === this._lastSignature && this._metersIntact()) return;
         this._draw(run, fight);
+    }
+
+    /**
+     * {@link drawSignature}, plus the mana warnings: they age with the clock, so a fight that stops
+     * leaves every tally as it was and the warning would otherwise stand.
+     */
+    _signature(run, fight) {
+        const text = drawSignature(run, fight);
+        if (!config.getSetting('portraitDps_manaRunway')) return text;
+        const now = Date.now();
+        const mana = Object.values(manaSamples() || {}).map((samples) =>
+            manaRunwayText(manaRunwaySeconds(samples, now))
+        );
+        return `${text}|${mana.join(';')}`;
     }
 
     /**
@@ -542,7 +556,7 @@ class PortraitDps {
             this._below = config.getSettingValue('portraitDpsPosition', 'above') === 'below';
             this._drawPlayers(run, fight, settings);
             this._drawEnemies(fight, settings);
-            this._lastSignature = drawSignature(run, fight);
+            this._lastSignature = this._signature(run, fight);
         } catch (error) {
             console.error('[PortraitDps] Drawing the portrait meters failed:', error);
         }
