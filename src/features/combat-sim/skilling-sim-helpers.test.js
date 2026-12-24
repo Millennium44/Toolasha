@@ -567,6 +567,26 @@ describe("the kit's own experience", () => {
         expect(boost(buffs, 'action_experience').ratioBoost).toBeCloseTo(0.065, 10);
     });
 
+    test('an enhanced charm, necklace and celestial tool scale as the game does', () => {
+        // +10 reads 14.5 steps of the item's noncombatEnhancementBonuses
+        const items = {
+            ...ITEMS,
+            '/items/celestial_alembic': piece({ alchemyExperience: 0.04 }),
+        };
+        const enhanced = {
+            '/equipment_types/neck': { hrid: '/items/philosophers_necklace', enhancementLevel: 10 },
+            '/equipment_types/charm': { hrid: '/items/master_alchemy_charm', enhancementLevel: 10 },
+            '/equipment_types/alchemy_tool': { hrid: '/items/celestial_alembic', enhancementLevel: 10 },
+        };
+        const buffs = buildEquipmentBuffsForSkill(enhanced, '/action_types/alchemy', items);
+        expect(boost(buffs, 'wisdom').flatBoost).toBeCloseTo(0.03 + 14.5 * 0.003, 10);
+        // The tool sits in a 1x slot: its bonus is 2% of its base per step
+        expect(boost(buffs, 'action_experience').ratioBoost).toBeCloseTo(
+            0.065 + 14.5 * 0.0065 + 0.04 + 14.5 * 0.0008,
+            10
+        );
+    });
+
     test("another skill's charm adds nothing", () => {
         const buffs = buildEquipmentBuffsForSkill(kit, '/action_types/cooking', ITEMS);
         expect(boost(buffs, 'wisdom').flatBoost).toBeCloseTo(0.03, 10);
