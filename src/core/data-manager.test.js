@@ -684,6 +684,48 @@ describe('guild shrine levels', () => {
         expect(saved()).toEqual({});
     });
 
+    test.each([
+        ['the same guild', 'g1', { '/guild_shrines/force': 6 }],
+        ['another guild', 'g2', {}],
+    ])('a live message during the hydration read, from %s', async (_label, liveGuild, buildings) => {
+        const { default: dataManager } = await import('./data-manager.js');
+        storageMock.data.set('guildShrineLevels_char-1', {
+            characterGuildBuffMap: { '/guild_buffs/force_combat': { level: 4 } },
+            guildBuildingLevelMap: { '/guild_shrines/force': 6 },
+            guildId: 'g1',
+            capturedAt: 1_700_000_000_000,
+        });
+
+        // The read resolves with what was stored when it began, after the live message has saved over it
+        let release;
+        const gate = new Promise((resolve) => {
+            release = resolve;
+        });
+        storageMock.getJSON = vi.fn(async (key, _storeName, fallback) => {
+            const value = storageMock.data.has(key) ? storageMock.data.get(key) : fallback;
+            await gate;
+            return value;
+        });
+
+        resetCharacter(dataManager);
+        await webSocketHandlers.get('init_character_data')(initPayload());
+        webSocketHandlers.get('*')({
+            guildID: liveGuild,
+            characterGuildBuffMap: { '/guild_buffs/force_combat': { level: 7 } },
+        });
+        release();
+        await dataManager.whenGuildShrineLevelsReady();
+
+        expect(storageMock.data.get('guildShrineLevels_char-1')).toMatchObject({
+            characterGuildBuffMap: { '/guild_buffs/force_combat': { level: 7 } },
+            guildBuildingLevelMap: buildings,
+            guildId: liveGuild,
+        });
+        expect(dataManager.getCharacterGuildBuffLevel('/guild_buffs/force_combat')).toBe(7);
+        expect(dataManager.guildBuildingLevelMap).toEqual(buildings);
+        expect(dataManager.guildShrineGuildId).toBe(liveGuild);
+    });
+
     test('a hydration read that lands after a later switch does not stamp one character/guild onto another', async () => {
         const { default: dataManager } = await import('./data-manager.js');
         resetCharacter(dataManager);

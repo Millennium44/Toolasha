@@ -2979,6 +2979,7 @@ class DataManager {
         }
         if (!changed) return false;
 
+        this._guildShrineLiveReadings = (this._guildShrineLiveReadings || 0) + 1;
         this.guildShrineCapturedAt = this._messageTime();
         this.guildShrineHydrated = false;
         this.guildShrineGuildId = captured.guildId ?? this.guildShrineGuildId ?? null;
@@ -3025,6 +3026,7 @@ class DataManager {
             // instance's maps for a different, possibly differently-guilded
             // character — while this IndexedDB read is still in flight below.
             const targetCharacterId = this.currentCharacterId;
+            const liveReadings = this._guildShrineLiveReadings;
             const record = await loadGuildShrineLevels(targetCharacterId);
             if (!record) return false;
 
@@ -3054,7 +3056,12 @@ class DataManager {
                 this.characterGuildBuffMap = record.characterGuildBuffMap;
                 filled = true;
             }
-            if (buildingsWanted() && mapSize(record.guildBuildingLevelMap) > 0) {
+            // A live message that landed during the read is newer than the record in what it names
+            const liveLanded = this._guildShrineLiveReadings !== liveReadings;
+            const liveGuildId = liveLanded ? this.guildShrineGuildId : null;
+            const otherGuild =
+                liveGuildId != null && record.guildId != null && String(liveGuildId) !== String(record.guildId);
+            if (!otherGuild && buildingsWanted() && mapSize(record.guildBuildingLevelMap) > 0) {
                 this.guildBuildingLevelMap = record.guildBuildingLevelMap;
                 filled = true;
             }
@@ -3062,7 +3069,9 @@ class DataManager {
 
             this.guildShrineCapturedAt = record.capturedAt || null;
             this.guildShrineHydrated = true;
-            this.guildShrineGuildId = record.guildId ?? null;
+            this.guildShrineGuildId = liveGuildId ?? record.guildId ?? null;
+            // That message's save ran before the other map was back, and wrote it down empty
+            if (liveLanded) this.persistGuildShrineLevels();
             this.emit('guild_shrine_levels_updated', {
                 capturedAt: this.guildShrineCapturedAt,
                 fromStorage: true,
