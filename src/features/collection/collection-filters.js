@@ -982,8 +982,12 @@ class CollectionFilters {
         if (favoritesRead) this.favorites = this._favoritesEnabled ? records.favorites.get() : {};
         if (collectionsRead) this.collections = records.collections.get();
         this.collectionsLastUpdated = savedTimestamp;
-        // Counts that arrived while this was reading are newer than what was stored
-        if (this._takeHeldCounts()) this.collectionsLastUpdated = Date.now();
+        // The game's counts may have arrived hours ago (a reconnect or a setting change loads again), so they
+        // are as fresh as that message, not as this load
+        if (this._takeHeldCounts()) {
+            const sentAt = Number(dataManager.characterCollectionsAt) || 0;
+            if (sentAt > (Number(savedTimestamp) || 0)) this.collectionsLastUpdated = sentAt;
+        }
         this.showUncollected = savedShowUncollected;
         this._migrationBlockedFor = null;
     }
@@ -1041,19 +1045,23 @@ class CollectionFilters {
         return counts;
     }
 
-    /** Take the counts the game has sent into the ones in hand. They only ever grow, so a 0 replaces nothing */
+    /**
+     * Take the counts the game has sent into the ones in hand. Counts only ever grow, so the larger one is the
+     * newer: another device may have synced a later count than this session was sent.
+     * @returns {boolean} False when the game has sent none yet
+     */
     _takeHeldCounts() {
         const held = this._heldCounts();
         if (!held) return false;
         for (const [itemId, count] of held) {
-            if (count > 0) this.collections[itemId] = count;
+            if (count > (this.collections[itemId] || 0)) this.collections[itemId] = count;
         }
         return true;
     }
 
     /** The game sent its counts: keep them, and redraw what shows them */
     _onCollectionsUpdated() {
-        // Until the load is done the counts in hand may be another character's; the load takes these itself
+        // Until this character's load has begun the counts in hand are another's; the load takes these itself
         if (this._loadedFor !== (dataManager.getCurrentCharacterId() || null)) return;
         if (!this._takeHeldCounts()) return;
         this._saveCounts();
@@ -1064,11 +1072,12 @@ class CollectionFilters {
         }, 0);
     }
 
-    /** Save the counts in hand as of now */
-    _saveCounts() {
-        this._saveCollections();
-        this.collectionsLastUpdated = Date.now();
-        storage.set(this._charKey('collectionsUpdatedAt'), this.collectionsLastUpdated, 'collections');
+    /** Save the counts in hand as of now. The time is stored only once the counts are, or old ones would read as fresh */
+    async _saveCounts() {
+        const at = Date.now();
+        const key = this._charKey('collectionsUpdatedAt');
+        this.collectionsLastUpdated = at;
+        if (await this._saveCollections()) await storage.set(key, at, 'collections');
     }
 
     async _saveCollections() {
@@ -1161,8 +1170,9 @@ class CollectionFilters {
             const shown = unformatNumber(countText);
             if (shown > 0) anyShown = true;
             // The game draws every tile at 0 until its counts arrive, so a 0 on the page is only taken
-            // when no count is known; the exact count comes from the game's message (`_takeCounts`)
-            const n = held?.get(itemId) || shown || this.collections[itemId] || 0;
+            // when no count is known; the exact count comes from the game's message. Counts only grow, so
+            // the largest known is the newest
+            const n = Math.max(held?.get(itemId) || 0, shown || 0, this.collections[itemId] || 0);
 
             // Update cached counts
             this.collections[itemId] = n;

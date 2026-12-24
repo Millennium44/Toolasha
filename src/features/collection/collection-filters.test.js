@@ -2088,6 +2088,7 @@ describe('a page drawn before the game has sent its counts', () => {
         mockDataManager.on = () => {};
         mockDataManager.off = () => {};
         delete mockDataManager.getCharacterCollections;
+        delete mockDataManager.characterCollectionsAt;
     });
 
     test('its zeros replace no known count and are not called fresh', async () => {
@@ -2137,6 +2138,46 @@ describe('a page drawn before the game has sent its counts', () => {
         await settle();
 
         expect(tileFor(catsEl, 'log').classList.contains('cf-c1-9')).toBe(true);
+    });
+
+    test('counts sent before another device synced later ones do not roll them back on the next load', async () => {
+        const { panelEl } = buildPanel([
+            { itemId: 'milk', count: '0' },
+            { itemId: 'log', count: '7' },
+        ]);
+        send([{ itemHrid: '/items/milk', count: 400, enhancementData: '{}' }]);
+        await settle();
+        store.collections = { collections_market123: { milk: 500 }, collectionsUpdatedAt_market123: 9000 };
+        mockDataManager.characterCollectionsAt = 5000;
+
+        await collectionFilters._load();
+        expect(collectionFilters.collections.milk).toBe(500);
+        expect(collectionFilters.collectionsLastUpdated).toBe(9000);
+
+        collectionFilters._rerenderPanel(panelEl);
+        await settle();
+        expect(store.collections.collections_market123).toMatchObject({ milk: 500, log: 7 });
+    });
+
+    test('a load after a reconnect dates the counts by their message, not by the load', async () => {
+        mockDataManager.getCharacterCollections = () => [
+            { itemHrid: '/items/milk', count: 400, enhancementData: '{}' },
+        ];
+        mockDataManager.characterCollectionsAt = 5000;
+
+        await collectionFilters._load();
+
+        expect(collectionFilters.collections.milk).toBe(400);
+        expect(collectionFilters.collectionsLastUpdated).toBe(5000);
+    });
+
+    test('counts that could not be saved are not stamped as fresh', async () => {
+        const save = vi.spyOn(collectionFilters, '_saveCollections').mockResolvedValue(false);
+        send([{ itemHrid: '/items/milk', count: 400, enhancementData: '{}' }]);
+        await settle();
+        save.mockRestore();
+
+        expect(store.collections.collectionsUpdatedAt_market123).toBe(1000);
     });
 
     test('switched off, a later message changes nothing', async () => {
