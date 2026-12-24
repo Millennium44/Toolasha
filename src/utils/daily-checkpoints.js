@@ -278,6 +278,11 @@ class DailyCheckpoints {
                 // are the departing character's days, and `forget()` has
                 // already cleared the fields this would otherwise refill
                 if (this._generation !== generation) return;
+                // A read that could not be made is not an empty history: nothing is held, so the next call reads again
+                if (this._store.wasUnreadable?.(charId)) {
+                    this._charId = null;
+                    return;
+                }
                 this._entries = entries;
             })();
         }
@@ -333,7 +338,8 @@ class DailyCheckpoints {
      * @param {string} charId - Whose checkpoints
      * @param {Array<{k: string, xp: number, level: number}>} samples - Readings
      * @param {number} [now] - Clock, injectable for tests
-     * @returns {Promise<number>} How many checkpoints were written
+     * @returns {Promise<number|null>} How many checkpoints were written; null when the stored history could not
+     *   be read, so today may or may not already be on file and the caller should try again
      */
     async recordToday(charId, samples, now = Date.now()) {
         if (!charId || !Array.isArray(samples) || samples.length === 0) return 0;
@@ -343,6 +349,8 @@ class DailyCheckpoints {
 
         const generation = this._generation;
         await this.load(charId);
+        // A reading written over an unread history would replace the one already stored for today
+        if (this._store.wasUnreadable?.(charId)) return null;
         // The character switched while the entries were being read; these
         // readings belong to whoever left
         if (this._generation !== generation || this._charId !== charId) return 0;

@@ -186,7 +186,8 @@ class SkillCheckpoints {
             // write itself, and this is only here so the return value cannot
             // claim otherwise
             const same = this._currentCharId() === charId;
-            return { written: same ? written : 0, ok: same };
+            // Null is a history that could not be read: not a day on file, so the next completed action retries
+            return { written: same ? (written ?? 0) : 0, ok: same && written !== null };
         } catch (error) {
             console.error('[SkillCheckpoints] Writing today’s checkpoint failed:', error);
             return { written: 0, ok: false };

@@ -106,6 +106,7 @@ On the best valuation, enhancement and net worth costs now update when you level
 - Transmuting for books shows the time and gold for the whole order.
 - House costs, ability links and timing, and the dictionary's View Action button work in every game language.
 - The sidebar combat level hover updates when you gain a whole level, and a shrine message during startup no longer clears your saved shrine building levels.
+- A failed read no longer mixes up a day's saved gains.
 
 ### Better wave countdown and fill times
 
