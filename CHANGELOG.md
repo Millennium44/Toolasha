@@ -31,6 +31,7 @@ On a touch screen the small header buttons on the Overlay, Queue Monitor, Dungeo
 - Ctrl+K "Market History" opens the Market History window instead of a settings row.
 - Both Restore buttons appear right after First-time setup applies a preset, without reopening Settings.
 - Text behind the Dungeon Tracker no longer shows through it.
+- Charms and Next Charm mark an estimated price with ~ when nobody is selling that charm.
 
 <!-- shipped in 3.104.0 -->
 
