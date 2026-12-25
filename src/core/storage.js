@@ -2055,26 +2055,26 @@ class Storage {
         // flush writes it.
         const asked = ++this._askedCount;
         if (!fold || options.retry === true) this._replaceWaiting(`${storeName}:${key}`, asked);
-        if (this._closingForTeardown) {
-            return immediate
+        const queued = () =>
+            immediate
                 ? this._queueHeld(key, value, storeName, fold, listeners, asked, keepFailed)
                 : this._debouncedSave(key, value, storeName, fold, listeners, true, asked, keepFailed);
-        }
+        if (this._closingForTeardown) return queued();
 
         const retry =
             fold && options.retry === true ? this._retryEntry(key, value, storeName, fold, listeners, asked) : null;
         if (!this.db) {
-            const connected = await this._awaitConnection({ queueOnClose: true });
+            const connected = await this._awaitConnection({
+                onClose: () => {
+                    // From here the queue keeps it
+                    if (retry) this._dropRetryGuard(retry.commit.guard);
+                    return retry?.commit.guard.replaced ? false : queued();
+                },
+            });
+            if (connected.queued !== undefined) return connected.queued;
             if (retry?.commit.guard.replaced) {
                 this._dropRetryGuard(retry.commit.guard);
                 return false;
-            }
-            if (connected === null && !this._refuseDuringRestore(key, storeName, 'save')) {
-                // The page closed meanwhile: queued now, ahead of what is asked for from here on
-                if (retry) this._dropRetryGuard(retry.commit.guard);
-                return immediate
-                    ? this._queueHeld(key, value, storeName, fold, listeners, asked, keepFailed)
-                    : this._debouncedSave(key, value, storeName, fold, listeners, true, asked, keepFailed);
             }
             if (!connected) {
                 console.warn(`[Storage] Database not available, cannot save key: ${key}`);
@@ -3646,11 +3646,10 @@ class Storage {
             return allOf(keys.map((key) => this._debouncedSave(key, entries[key], storeName, null, null, true, asked)));
         }
 
-        const connected = this.db ? true : await this._awaitConnection({ queueOnClose: true });
+        const queued = () => allOf(keys.map((key) => this._queueWaited(key, entries[key], storeName, null, asked)));
+        const connected = this.db ? true : await this._awaitConnection({ onClose: queued });
+        if (connected.queued !== undefined) return connected.queued;
         if (keys.some((key) => this._refuseDuringRestore(key, storeName, 'save'))) return false;
-        if (connected === null) {
-            return allOf(keys.map((key) => this._queueWaited(key, entries[key], storeName, null, asked)));
-        }
         if (!connected) {
             console.warn(`[Storage] Database not available, cannot save keys: ${keys.join(', ')}`);
             return false;
@@ -3665,7 +3664,7 @@ class Storage {
         const refused = keys.some((key) => this._refuseDuringRestore(key, storeName, 'save'));
         if (!refused && this._closingForTeardown) {
             for (const entry of superseded) for (const resolve of entry?.resolvers || []) resolve(false);
-            return allOf(keys.map((key) => this._queueWaited(key, entries[key], storeName, null, asked)));
+            return queued();
         }
         const written = refused ? [] : await this._putAllWritten(storeName, entries);
         const success = written.length === keys.length;
@@ -3689,9 +3688,10 @@ class Storage {
         if (refused()) return false;
         const asked = ++this._askedCount;
 
-        const connected = this.db ? true : await this._awaitConnection({ queueOnClose: true });
+        const queued = () => this._queueWaited(key, undefined, storeName, () => FOLD_DELETE, asked);
+        const connected = this.db ? true : await this._awaitConnection({ onClose: queued });
+        if (connected.queued !== undefined) return connected.queued;
         if (refused()) return false;
-        if (connected === null) return this._queueWaited(key, undefined, storeName, () => FOLD_DELETE, asked);
         if (!connected) {
             console.warn(`[Storage] Database not available, cannot delete key: ${key}`);
             return false;
@@ -3709,9 +3709,7 @@ class Storage {
         if (!options.bypassRestoreLatch && this._heldWrite(storeName, [key])) {
             await this._waitOutHolds(storeName, [key]);
             if (refused()) return false;
-            if (this._closingForTeardown) {
-                return this._queueWaited(key, undefined, storeName, () => FOLD_DELETE, asked);
-            }
+            if (this._closingForTeardown) return queued();
         }
         this._emitWrite(storeName, [key], 'local');
         return this._guardedWrite('delete', key, storeName, false, () => this._runDelete(key, storeName, asked));
@@ -4053,6 +4051,11 @@ class Storage {
             } else await this._waitOutHolds(storeName, Object.keys(entries));
         }
 
+        // A flush only: what was taken out of the queue during the waits has been replaced or deleted since
+        if (options.stillQueued) {
+            entries = Object.fromEntries(Object.entries(entries).filter(([key]) => options.stillQueued(key)));
+        }
+
         // Recheck after the connection wait, including flushAll's internal calls.
         if (!options.bypassRestoreLatch) entries = this._withoutLatchedKeys(storeName, entries);
 
@@ -4292,6 +4295,12 @@ class Storage {
             const entries = {};
             /** Keys whose queued value is folded into the stored copy as it lands */
             let folds = null;
+            const queuedOf = new Map(items.map((item) => [item.key, item]));
+            /** Whether the value taken here is still the one queued for the key */
+            const stillQueued = (key) => {
+                const { timerKey, pending } = queuedOf.get(key);
+                return this.pendingWrites.get(timerKey) === pending;
+            };
             /** Who to tell how each key's write ended */
             const listeners = {};
             /** The queued writes' commit records, so a fold already landed by a slow earlier try is not repeated */
@@ -4329,6 +4338,7 @@ class Storage {
                                 folds,
                                 listeners,
                                 commits,
+                                stillQueued,
                                 attempt: bulkAttempt,
                             })
                         );
@@ -4381,6 +4391,7 @@ class Storage {
                                         folds: item.pending.fold ? { [item.key]: item.pending.fold } : null,
                                         listeners,
                                         commits,
+                                        stillQueued,
                                         attempt: attempts[i],
                                     }
                                 )
@@ -4404,7 +4415,7 @@ class Storage {
                                 this._writeGeneration.delete(timerKey);
                             }
                             this._flushFailures.delete(timerKey);
-                        } else if (!success && countFailures && !untried.has(key)) {
+                        } else if (!success && countFailures && !untried.has(key) && stillQueued(key)) {
                             const failures = (this._flushFailures.get(timerKey) || 0) + 1;
                             if (failures >= MAX_FLUSH_ATTEMPTS) {
                                 console.warn(
@@ -4510,10 +4521,9 @@ class Storage {
         this._deafSince ??= Date.now();
         // A save still waiting for a connection joins the queue now: answered only once the page is back, it would
         // land over newer ones made in between
-        this._connectionWaiters = this._connectionWaiters.filter(({ resolve, queueOnClose }) => {
-            if (queueOnClose) resolve(null);
-            return !queueOnClose;
-        });
+        const waiting = this._connectionWaiters;
+        this._connectionWaiters = waiting.filter(({ onClose }) => !onClose);
+        for (const { resolve, onClose } of waiting) if (onClose) resolve({ queued: onClose() });
         this._closeWriteChannel();
 
         // Deliberately not awaited — see above. Its rejection is not anyone's to
@@ -5031,10 +5041,14 @@ class Storage {
      * @private
      */
     _waitOutHolds(storeName, keys) {
+        const ahead = [...this._heldWriters];
         const waiting = (async () => {
             try {
-                for (let hold = this._heldWrite(storeName, keys); hold; hold = this._heldWrite(storeName, keys))
+                for (let hold = this._heldWrite(storeName, keys); hold; hold = this._heldWrite(storeName, keys)) {
                     await hold.done;
+                    // One that began under an earlier hold too wakes for each, and would fall behind this one
+                    await Promise.allSettled(ahead);
+                }
             } finally {
                 this._heldWriters.delete(waiting);
             }
@@ -5236,12 +5250,11 @@ class Storage {
      * Only a *lost* connection is waited on. Before the first open (nothing to
      * wait for) and after a reconnect has recently failed (waiting again would
      * stall every operation for the whole outage) this returns at once.
-     * @param {{timeoutMs?: number, queueOnClose?: boolean}} [options] - `timeoutMs`: longest to wait (5000).
-     *   `queueOnClose`: for a save that joins the queue if the page closes during the wait
-     * @returns {Promise<boolean|null>} Whether a connection is available now; null, `queueOnClose` only, when the
-     *   page closed
+     * @param {{timeoutMs?: number, onClose?: Function}} [options] - `timeoutMs`: longest to wait (5000).
+     *   `onClose`: called, instead of waiting on, if the page closes during the wait, in that very turn
+     * @returns {Promise<boolean|{queued: *}>} Whether a connection is available now; or what `onClose` returned
      */
-    async _awaitConnection({ timeoutMs = 5000, queueOnClose = false } = {}) {
+    async _awaitConnection({ timeoutMs = 5000, onClose = null } = {}) {
         if (this.db) return true;
         // A page that has said goodbye does not open a connection. `pagehide`
         // has already closed ours precisely so this origin holds none when the
@@ -5257,7 +5270,7 @@ class Storage {
         // later caller go first, and its write was then overwritten by the older one
         const asked = Date.now();
         return new Promise((resolve) => {
-            this._connectionWaiters.push({ asked, deadline: asked + timeoutMs, resolve, queueOnClose });
+            this._connectionWaiters.push({ asked, deadline: asked + timeoutMs, resolve, onClose });
             if (this._connectionWaiters.length === 1) this._pollConnection();
         });
     }

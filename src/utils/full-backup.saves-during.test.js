@@ -259,13 +259,46 @@ describe('two saves of a key a restore is holding', () => {
         void storage.reopenAfterRestore();
         void save();
         void storage.closeForTeardown();
-        await settle();
+        // In the same turn, as a listener of the closing page's does
         if (want === 'newer') void storage.set('k', 'newer', 'settings', true);
+        await settle();
         const back = storage.reopenAfterRestore();
         open();
         await back;
         await new Promise((resolve) => setTimeout(resolve, 150));
         expect(fake.data.get('k')).toBe(want);
+    });
+
+    test('two holds, one ending first: the writes waiting go in the order made', async () => {
+        const first = storage.holdWrites(null);
+        void storage.putAll('settings', { k: 'memory' });
+        const second = storage.holdWrites(null);
+        first();
+        void storage.putAll('settings', { k: 'newer' });
+        await settle();
+        second();
+        await settle();
+        expect(fake.data.get('k')).toBe('newer');
+    });
+
+    test('the flush of a closing page, back at once, does not land a value replaced since', async () => {
+        void storage.set('k', 'memory');
+        storage.holdWrites(null);
+        void storage.closeForTeardown();
+        let open;
+        vi.spyOn(storage, 'openDatabase').mockImplementation(async () => {
+            await new Promise((resolve) => (open = resolve));
+            storage._adoptConnection({ ...fake.db, close() {} });
+        });
+        const back = storage.reopenAfterRestore();
+        void storage.setMany({ k: 'newer' });
+        await settle();
+        [...storage._writeHolds].forEach((hold) => storage._writeHolds.delete(hold));
+        open();
+        await back;
+        await settle();
+        await storage.flushAll();
+        expect(fake.data.get('k')).toBe('newer');
     });
 
     test('a merging save made while the page closes is not replaced by a later one', async () => {
