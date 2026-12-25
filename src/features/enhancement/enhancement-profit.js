@@ -52,8 +52,10 @@ export function costVsExpected(session, leg = null, summed = null) {
     // session is a single leg, or the expected (one leg) undercounts the actual.
     if (!summed && leg && leg.attempts !== totalAttempts) return null;
 
-    const expAtt = predictions.expectedAttempts || 0;
-    const expProt = predictions.expectedProtections || 0;
+    // Unrounded where the prediction carries it: a short run's 1.4 attempts or 0.4 protections, read as 1 and 0,
+    // put its expected cost well off
+    const expAtt = predictions.expectedAttemptsExact ?? (predictions.expectedAttempts || 0);
+    const expProt = predictions.expectedProtectionsExact ?? (predictions.expectedProtections || 0);
     if (expAtt <= 0) return null;
 
     const materialActual = Object.values(session.materialCosts || {}).reduce((sum, m) => sum + (m.totalCost || 0), 0);

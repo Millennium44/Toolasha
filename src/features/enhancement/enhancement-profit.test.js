@@ -55,6 +55,25 @@ describe('costVsExpected', () => {
         expect(c.hasProt).toBe(true);
     });
 
+    test('scales by the unrounded forecast when the prediction carries it', () => {
+        // +0 to +1 at 60%: 1.67 attempts, shown as 2, with 0.4 protections, shown as 0
+        const c = costVsExpected(
+            session({
+                protectionCost: 100,
+                protectionCount: 1,
+                predictions: {
+                    expectedAttempts: 2,
+                    expectedProtections: 0,
+                    expectedAttemptsExact: 5 / 3,
+                    expectedProtectionsExact: 0.4,
+                },
+            }),
+            { attempts: 20, protections: 1 }
+        );
+        expect(c.materialExpected).toBeCloseTo(500 / 3, 6);
+        expect(c.protExpected).toBeCloseTo(40, 6);
+    });
+
     test('positive diff means below expected (lucky)', () => {
         const c = costVsExpected(
             session({ totalAttempts: 10, totalCost: 1000, materialCosts: { x: { count: 10, totalCost: 1000 } } }),

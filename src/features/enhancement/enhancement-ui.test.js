@@ -344,6 +344,24 @@ describe('luck readings', () => {
         expect(finished({ mirrorCount: 2, mirrorCost: 180000 })).not.toContain('of runs take that many or more');
     });
 
+    test('the factors divide by the unrounded forecast', () => {
+        // Shown as 1 and 1; read as 1 and 1 the run was called 3.00x and 2.00x
+        const html = finished({
+            totalAttempts: 3,
+            protectionCount: 2,
+            predictions: {
+                ...predictions,
+                expectedAttempts: 1,
+                expectedAttemptsExact: 1.25,
+                expectedProtections: 1,
+                expectedProtectionsExact: 0.8,
+            },
+        });
+
+        expect(html).toContain('2.40x');
+        expect(html).toContain('2.50x');
+    });
+
     test('no scored attempt shows no factor and no percentile', () => {
         const html = finished({ totalAttempts: 0, totalSuccesses: 0, totalFailures: 0 });
 

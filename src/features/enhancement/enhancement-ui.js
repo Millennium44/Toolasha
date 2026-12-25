@@ -1365,8 +1365,13 @@ class EnhancementUI {
             // Use more precision for small values to avoid showing 0.00x
             // No scored attempt yet is no reading: 0.000x would claim the run is far ahead
             const scored = leg.attempts > 0;
-            const rawAttFactor = scored && expAtt > 0 ? leg.attempts / expAtt : null;
-            const rawProtFactor = scored && expProt > 0 && leg.protections !== null ? leg.protections / expProt : null;
+            // Measured against the unrounded forecast: a run expected to take 1.4 attempts is not one of 1
+            const rawAttFactor =
+                scored && expAtt > 0 ? leg.attempts / (predictions.expectedAttemptsExact ?? expAtt) : null;
+            const rawProtFactor =
+                scored && expProt > 0 && leg.protections !== null
+                    ? leg.protections / (predictions.expectedProtectionsExact ?? expProt)
+                    : null;
 
             // Format with appropriate precision (more decimals for small values)
             const formatFactor = (val) => {
