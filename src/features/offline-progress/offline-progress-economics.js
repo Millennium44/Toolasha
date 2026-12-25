@@ -705,7 +705,9 @@ function buildUnvaluedDetail(item) {
 
     const name = getItemDisplayName(item.itemHrid);
     const enhancement = item.enhancementLevel > 0 ? ` +${item.enhancementLevel}` : '';
-    row.textContent = `${Math.abs(item.offlineCount)}x ${name}${enhancement} - no price data`;
+    row.textContent = `${Math.abs(item.offlineCount)}x ${name}${enhancement} - ${
+        item.levelChange ? 'left out, its other enhancement level has no price' : 'no price data'
+    }`;
 
     return row;
 }

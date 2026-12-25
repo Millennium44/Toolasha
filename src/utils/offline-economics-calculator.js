@@ -71,6 +71,36 @@ function resolveUnitValue(itemHrid, enhancementLevel, side, itemDetails) {
 }
 
 /**
+ * How many of each row to leave out because they are one side of an enhancing level change whose other
+ * side has no price.
+ *
+ * Enhancing offline takes the item out at one level and puts it back at another: -1 at +2, +1 at +0.
+ * Valuing one side alone counted the whole item as a gain (it fell to a level with a price) or a loss (it
+ * climbed to one without), when only the difference between the two levels moved.
+ * @param {Array<{itemHrid: string, enhancementLevel: number, offlineCount: number, resolved: Object|null}>} rows
+ * @returns {Map<Object, number>} Units to leave out, by row
+ */
+function unpricedLevelChanges(rows) {
+    const leftOut = new Map();
+    for (const unpriced of rows) {
+        if (unpriced.resolved) continue;
+        let units = Math.abs(unpriced.offlineCount);
+        for (const other of rows) {
+            if (units <= 0) break;
+            if (!other.resolved || other.itemHrid !== unpriced.itemHrid) continue;
+            // The other side of the change, never a second item gained or used up beside it
+            if (Math.sign(other.offlineCount) === Math.sign(unpriced.offlineCount)) continue;
+            const free = Math.abs(other.offlineCount) - (leftOut.get(other) || 0);
+            const paired = Math.min(units, free);
+            if (paired <= 0) continue;
+            leftOut.set(other, (leftOut.get(other) || 0) + paired);
+            units -= paired;
+        }
+    }
+    return leftOut;
+}
+
+/**
  * Calculate the economic result of a Welcome Back offline session.
  * @param {Object} params - Offline session inputs
  * @param {Array<{itemHrid: string, enhancementLevel?: number, offlineCount: number}>} params.offlineItems
@@ -92,16 +122,32 @@ export function calculateOfflineEconomics({ offlineItems, currentTimestamp, last
     const partialItems = [];
     const lines = [];
 
+    const rows = [];
     for (const item of offlineItems || []) {
         const { itemHrid, offlineCount } = item;
         const enhancementLevel = item.enhancementLevel || 0;
         if (!itemHrid || !offlineCount) continue;
-
         const side = offlineCount > 0 ? 'sell' : 'buy';
-        const quantity = Math.abs(offlineCount);
-        const itemDetails = dataManager.getItemDetails(itemHrid);
+        const resolved = resolveUnitValue(itemHrid, enhancementLevel, side, dataManager.getItemDetails(itemHrid));
+        rows.push({ itemHrid, enhancementLevel, offlineCount, side, resolved });
+    }
+    const leftOut = unpricedLevelChanges(rows);
 
-        const resolved = resolveUnitValue(itemHrid, enhancementLevel, side, itemDetails);
+    for (const row of rows) {
+        const { itemHrid, enhancementLevel, offlineCount, side, resolved } = row;
+        const paired = leftOut.get(row) || 0;
+        const quantity = Math.abs(offlineCount) - paired;
+        if (paired > 0) {
+            // Priced, but its other level is not: said apart from an item that has no price of its own
+            unvaluedItems.push({
+                itemHrid,
+                enhancementLevel,
+                offlineCount: Math.sign(offlineCount) * paired,
+                levelChange: true,
+            });
+            if (quantity === 0) continue;
+        }
+
         if (!resolved) {
             isPartial = true;
             unvaluedItems.push({ itemHrid, enhancementLevel, offlineCount });

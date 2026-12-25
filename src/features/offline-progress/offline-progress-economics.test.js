@@ -522,6 +522,24 @@ describe('offline-progress-economics', () => {
         expect(settingChangeCallbacks.get('profitCalc_pricingMode').size).toBe(0);
     });
 
+    test('an item left out for its other level’s missing price is not said to have none itself', () => {
+        mockCalculateOfflineEconomics.mockReturnValue({
+            ...SAMPLE_ECONOMICS,
+            isPartial: true,
+            unvaluedItems: [
+                { itemHrid: '/items/cheese', enhancementLevel: 2, offlineCount: -1 },
+                { itemHrid: '/items/cheese', enhancementLevel: 0, offlineCount: 1, levelChange: true },
+            ],
+        });
+        offlineProgressEconomics.initialize();
+        triggerCharacterInitialized();
+        mockOnClass.mock.calls[0][2](buildModalNode());
+
+        const text = document.querySelector('#mwi-offline-economics').textContent;
+        expect(text.match(/no price data/g)).toHaveLength(1);
+        expect(text).toContain('left out, its other enhancement level has no price');
+    });
+
     test('a block built before market data landed reprices when it does, and a complete one stays put', () => {
         const partial = {
             ...SAMPLE_ECONOMICS,

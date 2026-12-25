@@ -151,6 +151,59 @@ describe('calculateOfflineEconomics', () => {
         expect(result.revenue).toBe(100);
     });
 
+    describe('an enhanced item that changed level offline', () => {
+        const brush = (enhancementLevel, offlineCount) => ({
+            itemHrid: '/items/cheese_brush',
+            enhancementLevel,
+            offlineCount,
+        });
+        const priced = (levels) => {
+            const at = (hrid, level) => {
+                const value = hrid === '/items/cheese_brush' ? levels[level] : 100;
+                return value === undefined ? null : { value, source: 'market', needsTax: false };
+            };
+            mockResolveSellSideValue.mockImplementation(at);
+            mockResolveBuySideValue.mockImplementation(at);
+        };
+        const calculate = (offlineItems) =>
+            calculateOfflineEconomics({ offlineItems, currentTimestamp: NOW, lastOfflineTime: EIGHT_HOURS_AGO });
+        const cheese = { itemHrid: '/items/cheese', enhancementLevel: 0, offlineCount: -21 };
+
+        test('from an unpriced level to a priced one is no gain of the whole item', () => {
+            priced({ 0: 1000 });
+            // The captured login: +2 to +0 over seven attempts
+            const result = calculate([cheese, brush(2, -1), brush(0, 1)]);
+            expect(result.profit).toBe(-2100);
+            expect(result.isPartial).toBe(true);
+            expect(result.unvaluedItems).toEqual([brush(2, -1), { ...brush(0, 1), levelChange: true }]);
+            expect(result.lines.map((line) => line.itemHrid)).toEqual(['/items/cheese']);
+        });
+
+        test('from a priced level to an unpriced one is no loss of the whole item', () => {
+            priced({ 0: 1000 });
+            const result = calculate([brush(0, -1), brush(7, 1), cheese]);
+            expect(result.profit).toBe(-2100);
+            expect(result.unvaluedItems).toEqual([{ ...brush(0, -1), levelChange: true }, brush(7, 1)]);
+        });
+
+        test('only as many as changed level are left out of a bigger row', () => {
+            priced({ 0: 1000, 1: 1200 });
+            // Three crafted beside the two that fell back from +2
+            const result = calculate([brush(2, -2), brush(0, 4), brush(1, 1)]);
+            expect(result.revenue).toBe(2 * 1000 + 1200);
+            expect(result.unvaluedItems).toEqual([brush(2, -2), { ...brush(0, 2), levelChange: true }]);
+        });
+
+        test('both levels priced, or an unpriced gain beside a priced one, are untouched', () => {
+            priced({ 0: 1000, 2: 1500 });
+            expect(calculate([brush(2, -1), brush(0, 1)])).toMatchObject({ profit: -500, isPartial: false });
+            expect(calculate([brush(5, 1), brush(0, 3)])).toMatchObject({
+                profit: 3000,
+                unvaluedItems: [brush(5, 1)],
+            });
+        });
+    });
+
     test('zero-length offline window does not divide by zero and reports null per-day figures', () => {
         mockResolveSellSideValue.mockReturnValue({ value: 100, source: 'market', needsTax: false });
 
