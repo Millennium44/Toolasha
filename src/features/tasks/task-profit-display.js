@@ -2439,7 +2439,7 @@ class TaskProfitDisplay {
                 );
             }
 
-            const { netPerHour, dropEntries, consumableEntries, unpricedDrops, unpricedConsumables } =
+            const { netPerHour, dropEntries, consumableEntries, unpricedDrops, partialDrops, unpricedConsumables } =
                 calculateSimRevenue(simResult, simGameData, playerHrid, SIM_HOURS);
 
             // Task completion rewards (one-time: coins + token value + Purple's Gift)
@@ -2466,7 +2466,10 @@ class TaskProfitDisplay {
                 estimateTierSource: resolvedTier.source,
                 estimateTierPending: resolvedTier.pending,
                 estimateTierNote: describeZoneTier(estimateTier, resolvedTier),
-                unpriced: { drops: unpricedDrops || [], consumables: unpricedConsumables || [] },
+                unpriced: {
+                    drops: [...(unpricedDrops || []), ...(partialDrops || [])],
+                    consumables: unpricedConsumables || [],
+                },
             };
             this._drawCachedCombatEstimate(container, cached, liveTaskData, figures);
         } catch (e) {

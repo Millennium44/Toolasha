@@ -7014,8 +7014,9 @@ class CombatSimUI {
                     // Counted as 0 in the figures above: drops nothing prices (revenue and profit are a floor) and
                     // consumables or dungeon keys nothing prices (the cost is a floor, the profit a ceiling). In
                     // memory only, like the estimates: a restored table shows no mark
-                    _unpricedDrops: r.revenue?.unpricedDrops || [],
-                    unpricedDrops: (r.revenue?.unpricedDrops || []).join('; '),
+                    // A chest with some content nothing prices is counted at the rest of it: a floor as well
+                    _unpricedDrops: [...(r.revenue?.unpricedDrops || []), ...(r.revenue?.partialDrops || [])],
+                    unpricedDrops: [...(r.revenue?.unpricedDrops || []), ...(r.revenue?.partialDrops || [])].join('; '),
                     _unpricedCosts: [...(r.revenue?.unpricedConsumables || []), ...(r.revenue?.unpricedKeys || [])],
                     unpricedCosts: [...(r.revenue?.unpricedConsumables || []), ...(r.revenue?.unpricedKeys || [])].join(
                         '; '
@@ -10822,8 +10823,15 @@ class CombatSimUI {
             const dropData = [...dropMap.entries()]
                 .filter(([, total]) => total > 0)
                 .map(([itemHrid, total]) => {
-                    const { priced, unitValue, floor } = dropUnitValue(itemHrid, saleTaxRate);
-                    return { itemHrid, total, unitValue, priced, floor, totalGold: total * unitValue };
+                    const { priced, unitValue, floor, partial } = dropUnitValue(itemHrid, saleTaxRate);
+                    return {
+                        itemHrid,
+                        total,
+                        unitValue,
+                        priced,
+                        floor: floor || partial,
+                        totalGold: total * unitValue,
+                    };
                 })
                 .sort((a, b) => b.totalGold - a.totalGold); // Sort by gold value descending
 
@@ -12326,9 +12334,9 @@ class CombatSimUI {
             const dropMap = calculateExpectedDrops(simResult, gameData, activeTab);
             for (const [itemHrid, total] of dropMap.entries()) {
                 if (total <= 0) continue;
-                const { priced, unitValue, floor } = dropUnitValue(itemHrid, saleTaxRate);
+                const { priced, unitValue, floor, partial } = dropUnitValue(itemHrid, saleTaxRate);
                 revenuePerHr += (total / hours) * unitValue;
-                if (floor || !(unitValue > 0 || priced)) unpricedDrops.push(itemHrid);
+                if (floor || partial || !(unitValue > 0 || priced)) unpricedDrops.push(itemHrid);
             }
         }
 

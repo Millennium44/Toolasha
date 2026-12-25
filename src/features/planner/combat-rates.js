@@ -325,7 +325,7 @@ export function combatRatesFromSnapshot(snapshot, { now = Date.now(), loadout = 
 
     // As the other flags: said on the rate's own label, which is where the planner shows it
     const unpricedSuffix = (zone) => {
-        const drops = zone.unpricedDrops?.length ? 'some drops unpriced, counted as 0' : '';
+        const drops = zone.unpricedDrops?.length ? 'some drops not fully priced' : '';
         const costs = zone.unpricedCosts?.length ? 'some running costs unpriced, counted as free' : '';
         return drops || costs ? ` (${[drops, costs].filter(Boolean).join('; ')})` : '';
     };

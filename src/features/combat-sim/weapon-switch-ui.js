@@ -313,7 +313,7 @@ export function metricValueHtml(metric, m) {
     if (metric.key !== 'profit' && metric.key !== 'score') return text;
     // Same rule as the results table: a drop left out is a floor, a cost left out a ceiling, both neither
     const costs = m.unpricedCost || [];
-    const drops = (m.unpriced || []).filter((hrid) => !costs.includes(hrid));
+    const drops = [...(m.unpriced || []).filter((hrid) => !costs.includes(hrid)), ...(m.partialDrops || [])];
     const mark = profitGapMark({ unpricedDrops: drops, unpricedCosts: costs });
     return mark ? `${mark}${text}` : text;
 }

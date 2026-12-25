@@ -631,6 +631,8 @@ function priceRow(simResult, gameData, simHours, priceCache, saleTaxRate = null)
         liquidityLimit,
         unpriced,
         unpricedCost,
+        // Chests counted without a content nothing prices: a floor to mark, not a reason to call a gain unknown
+        partialDrops: revenue.partialDrops || [],
         estimatedCost: revenue.estimatedConsumables || [],
         estimatedCostRates: revenue.estimatedRates || {},
     };

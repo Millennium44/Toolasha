@@ -173,11 +173,11 @@ function formatScoreM(value) {
  * The mark beside a profit or Score figure that was built on items nothing priced, counted as 0. A drop left out
  * makes the figure a floor ("≥"); an expense left out (a consumable, a dungeon key) makes it a ceiling ("≤"); both
  * at once leave it neither ("?").
- * @param {Object} metrics - A row's shown metrics (`unpriced`, `unpricedCost`)
+ * @param {Object} metrics - A row's shown metrics (`unpriced`, `unpricedCost`, `partialDrops`)
  * @returns {string} HTML, empty when everything was priced
  */
 export function unpricedMark(metrics) {
-    const all = metrics?.unpriced || [];
+    const all = [...(metrics?.unpriced || []), ...(metrics?.partialDrops || [])];
     if (!all.length) return '';
     const costs = new Set(metrics?.unpricedCost || []);
     const costSide = all.filter((name) => costs.has(name));
@@ -192,7 +192,7 @@ export function unpricedMark(metrics) {
         note = 'an upper bound';
     }
     const names = [...revenueSide, ...costSide].join(', ');
-    return `<span title="No price for ${esc(names)}; counted as 0, so this is ${note}" style="color:#ff9800;">${mark}</span>`;
+    return `<span title="No full price for ${esc(names)}; what has none counts as 0, so this is ${note}" style="color:#ff9800;">${mark}</span>`;
 }
 
 /**

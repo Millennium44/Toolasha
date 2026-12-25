@@ -2320,9 +2320,11 @@ export function taxedDropValue(itemHrid, grossValue, saleTaxRate = null) {
  * valued every Blueberry at 672.5M, and a skunk zone at about 200B/h (#1302).
  * @param {string} itemHrid - The dropped item
  * @param {number|null} [saleTaxRate] - See {@link taxedDropValue}
- * @returns {{priced: boolean, unitValue: number, floor: boolean}} `priced` is false only when
+ * @returns {{priced: boolean, unitValue: number, floor: boolean, partial: boolean}} `priced` is false only when
  *   nothing priced it; a price of 0 (e.g. a custom override) is a price. `floor` marks a container valued on
- *   its real-priced contents alone because others were priced from the value map: a lower bound
+ *   its real-priced contents alone because others were priced from the value map: a lower bound. `partial` marks one
+ *   whose value is whole but for contents nothing prices (an untradable cape in a dungeon chest): a lower bound too,
+ *   but a steady one, so a gain measured on it is still a gain
  */
 export function dropUnitValue(itemHrid, saleTaxRate = null) {
     if (itemHrid === '/items/coin') return { priced: true, unitValue: 1 };
@@ -2331,6 +2333,7 @@ export function dropUnitValue(itemHrid, saleTaxRate = null) {
     const priced = sellPrice != null;
     let unitValue = taxedDropValue(itemHrid, sellPrice ?? 0, saleTaxRate);
     let floor = false;
+    let partial = false;
     if (unitValue === 0) {
         // The EV fallback already nets the sale tax (see expected-value-calculator),
         // so it is taken as-is — at the given rate when there is one.
@@ -2350,9 +2353,12 @@ export function dropUnitValue(itemHrid, saleTaxRate = null) {
                 unitValue = evc.calculateFirmContainerValue(itemHrid, hasRate ? saleTaxRate : null) || 0;
                 floor = true;
             }
+            // A content nothing prices at all counts as 0 in the figure, as Combat Statistics and the Dungeon
+            // ROI board count the same chest
+            partial = !floor && resolved.missingCount > 0;
         }
     }
-    return { priced, unitValue, floor };
+    return { priced, unitValue, floor, partial };
 }
 
 /**
@@ -2453,13 +2459,16 @@ export function seedSimPriceCache(
  *   character (`saleTaxRateOf` in upgrade-advisor.js): drops are taxed at it instead of the live character's
  *   rate. Prices themselves (including an Iron Cow's off-market valuation) still follow the live character
  * @returns {{ revenuePerHour: number, costPerHour: number, keyCostPerHour: number, netPerHour: number,
- *             dropEntries: Array, consumableEntries: Array, unpricedDrops: string[],
+ *             dropEntries: Array, consumableEntries: Array, unpricedDrops: string[], partialDrops: string[],
  *             unpricedConsumables: string[], unpricedKeys: string[], estimatedConsumables: string[],
  *             estimatedRates: Object }} `estimatedConsumables` names the consumables priced from the game's market
  *             value (an empty book), with how many a run uses per hour in `estimatedRates`. `unpricedDrops`,
  *             `unpricedConsumables` and `unpricedKeys` (dungeon keys) name the items nothing could
  *             price — they are counted at zero in the totals, so a drop total that has any is a
- *             floor and a cost total that has any is a lower bound on the cost
+ *             floor and a cost total that has any is a lower bound on the cost. `partialDrops` names the
+ *             chests counted at their value with some content nothing prices left out: for marking a shown
+ *             total as a floor, apart from `unpricedDrops` because the optimizers refuse to rank on those
+ *             and most dungeon chests hold an untradable item
  */
 export function calculateSimRevenue(simResult, gameData, playerHrid, hours, options = {}) {
     const cache = options.priceCache instanceof Map ? options.priceCache : null;
@@ -2474,6 +2483,7 @@ export function calculateSimRevenue(simResult, gameData, playerHrid, hours, opti
     let revenuePerHour = 0;
     const dropEntries = [];
     const unpricedDrops = [];
+    const partialDrops = [];
 
     const dropMap = calculateExpectedDrops(simResult, gameData, playerHrid);
     for (const [itemHrid, total] of dropMap.entries()) {
@@ -2481,7 +2491,9 @@ export function calculateSimRevenue(simResult, gameData, playerHrid, hours, opti
         // earlier chunk) and is counted, so a run's chunks add up to the run
         if (total === 0) continue;
         // The finished per-unit value is what is held, so the sale tax is held with the price
-        const { priced, unitValue, floor } = held(`${dropKey}${itemHrid}`, () => dropUnitValue(itemHrid, saleTaxRate));
+        const { priced, unitValue, floor, partial } = held(`${dropKey}${itemHrid}`, () =>
+            dropUnitValue(itemHrid, saleTaxRate)
+        );
         const perHour = (total / hours) * unitValue;
         revenuePerHour += perHour;
         if (unitValue > 0 || priced) {
@@ -2495,6 +2507,7 @@ export function calculateSimRevenue(simResult, gameData, playerHrid, hours, opti
             dropEntries.push({ itemHrid, name: itemName, countPerHour: total / hours, unitValue, totalValue: perHour });
             // Still a row, at its firm value, but the revenue is a floor
             if (floor) unpricedDrops.push(itemHrid);
+            else if (partial) partialDrops.push(itemHrid);
         } else {
             unpricedDrops.push(itemHrid);
         }
@@ -2574,6 +2587,7 @@ export function calculateSimRevenue(simResult, gameData, playerHrid, hours, opti
         dropEntries,
         consumableEntries,
         unpricedDrops,
+        partialDrops,
         unpricedConsumables,
         unpricedKeys,
         unpricedRates,

@@ -7643,6 +7643,8 @@ export function computeMetrics(simResult, gameData, playerHrid, hours, { priceCa
             ...(revenue.unpricedConsumables || []),
             ...(revenue.unpricedKeys || []),
         ],
+        // Chests counted without a content nothing prices: marks the profit a floor, never refuses a gain on it
+        partialDrops: revenue.partialDrops || [],
         // The expense side of `unpriced` (consumables, dungeon keys). A drop left out only makes profit a floor; an
         // expense left out can make a profit gain a loss, so `newlyUnpricedCosts` reads this apart from the rest
         unpricedCost: [...(revenue.unpricedConsumables || []), ...(revenue.unpricedKeys || [])],

@@ -64,6 +64,7 @@ vi.mock('../../utils/enhancement-pricing.js', async (importOriginal) => ({
 vi.mock('../../utils/dungeon-level-gap.js', () => ({ partyLevelGaps: () => ({}) }));
 
 const { default: realEvc } = await import('../market/expected-value-calculator.js');
+const { gapMark, unpricedFields } = await import('../../utils/all-zones-snapshot.js');
 const { dropUnitValue, calculateSimRevenue } = await import('./combat-sim-adapter.js');
 
 const CHEST = '/items/small_treasure_chest';
@@ -159,6 +160,69 @@ describe('a container with an estimated content', () => {
         expect(revenue.revenuePerHour).toBeGreaterThan(0);
         expect(revenue.revenuePerHour).toBeLessThan(1_000_000);
         expect(revenue.dropEntries.map((entry) => entry.itemHrid)).toContain(CHEST);
+    });
+});
+
+describe('a container with a content nothing prices', () => {
+    /** Three completions of a dungeon that always drops one of `itemHrid` */
+    const revenueOf = (itemHrid) =>
+        calculateSimRevenue(
+            {
+                deaths: {},
+                dropRateMultiplier: { player1: 1 },
+                rareFindMultiplier: { player1: 1 },
+                combatDropQuantity: { player1: 0 },
+                debuffOnLevelGap: { player1: 0 },
+                numberOfPlayers: 1,
+                difficultyTier: 0,
+                isDungeon: true,
+                dungeonsCompleted: 3,
+                zoneName: '/actions/combat/chimerical_den',
+                consumablesUsed: { player1: {} },
+            },
+            {
+                combatMonsterDetailMap: {},
+                actionDetailMap: {
+                    '/actions/combat/chimerical_den': {
+                        combatZoneInfo: {
+                            dungeonInfo: { rewardDropTable: [{ itemHrid, dropRate: 1, minCount: 1, maxCount: 1 }] },
+                        },
+                    },
+                },
+            },
+            'player1',
+            1
+        );
+
+    test('keeps its value but is a floor, and the dungeon revenue names it', () => {
+        // Blueberry has no order and no value-map price either
+        const { unitValue, partial } = dropUnitValue(CHEST, 0);
+        expect(unitValue).toBeCloseTo(100 + 0.5 * 2 * 1000, 6);
+        expect(partial).toBe(true);
+        const revenue = revenueOf(CHEST);
+        expect(revenue.partialDrops).toEqual([CHEST]);
+        // Never among the drops the optimizers refuse to rank profit on
+        expect(revenue.unpricedDrops).toEqual([]);
+        // The figure saved for the other panels is marked a floor
+        expect(gapMark(unpricedFields(revenue))).toBe('≥ ');
+        expect(revenueOf(CHEST).dropEntries.map((entry) => entry.itemHrid)).toContain(CHEST);
+    });
+
+    test('one inside a nested chest counts too', () => {
+        expect(dropUnitValue(NESTED).partial).toBe(true);
+    });
+
+    test('nothing is named when every content has a price', () => {
+        mocks.prices[BLUEBERRY] = { price: 100 };
+        expect(revenueOf(CHEST).partialDrops).toEqual([]);
+        expect(gapMark(unpricedFields(revenueOf(CHEST)))).toBe('');
+    });
+
+    test('a chest whose missing content comes with a guessed one is named once, as unpriced', () => {
+        mocks.prices = { [BLUEBERRY]: { price: 672_500_000, estimated: true } };
+        const revenue = revenueOf(CHEST);
+        expect(revenue.unpricedDrops).toEqual([CHEST]);
+        expect(revenue.partialDrops).toEqual([]);
     });
 });
 

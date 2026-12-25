@@ -103,7 +103,8 @@ export async function loadAllZonesSnapshot() {
 }
 
 /**
- * What a simulated profit left out, to be stored beside it: the drops nothing priced (counted as 0) and the
+ * What a simulated profit left out, to be stored beside it: the drops nothing priced in full (counted as 0, or a
+ * chest at its priced contents) and the
  * consumables and dungeon keys nothing priced (counted as free).
  *
  * @param {Object|null} revenue - From `calculateSimRevenue`
@@ -113,7 +114,8 @@ export async function loadAllZonesSnapshot() {
 export function unpricedFields(revenue) {
     if (!Array.isArray(revenue?.unpricedDrops)) return {};
     return {
-        unpricedDrops: [...revenue.unpricedDrops],
+        // A chest with some content nothing prices leaves that content out, so it is a floor as well
+        unpricedDrops: [...revenue.unpricedDrops, ...(revenue.partialDrops || [])],
         unpricedCosts: [...(revenue.unpricedConsumables || []), ...(revenue.unpricedKeys || [])],
     };
 }
@@ -155,7 +157,8 @@ export function gapSentence(gaps, { revenue = false } = {}) {
     if (!gaps) return 'Whether any item had no price is not known for this simulation.';
     const names = (hrids) => hrids.map((hrid) => String(hrid).split('/').pop().replace(/_/g, ' ')).join(', ');
     const parts = [];
-    if (gaps.unpricedDrops?.length) parts.push(`No price for ${names(gaps.unpricedDrops)}: drops counted as 0.`);
+    if (gaps.unpricedDrops?.length)
+        parts.push(`No full price for ${names(gaps.unpricedDrops)}: what has none counts as 0.`);
     if (!revenue && gaps.unpricedCosts?.length) {
         parts.push(`No price for ${names(gaps.unpricedCosts)}: running costs counted as free.`);
     }

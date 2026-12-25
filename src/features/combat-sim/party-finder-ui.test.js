@@ -2055,6 +2055,8 @@ describe('the mark on a profit built from unpriced items (#651 T02)', () => {
         expect(both).toContain('Gem, Coffee');
         // A row read before the cost list existed keeps the floor it always showed
         expect(unpricedMark({ unpriced: ['Gem'] })).toContain('\u2265');
+        // A chest counted without a content nothing prices is a floor too
+        expect(unpricedMark({ unpriced: [], partialDrops: ['Chest'] })).toContain('\u2265');
     });
 });
 
