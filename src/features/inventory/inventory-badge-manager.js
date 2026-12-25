@@ -1190,8 +1190,9 @@ class InventoryBadgeManager {
 
             // Apply market tax if setting is enabled — never for an Iron Cow character,
             // which has no market access to pay it on regardless of where the badge's
-            // price came from (vendor, coinify, or the market-price fallback)
-            if (netOfTax) {
+            // price came from (vendor, coinify, or the market-price fallback) — and never for an item the
+            // market does not trade (an enhanced cape or task badge): no sale pays it, as net worth has it
+            if (netOfTax && itemDetails?.isTradable === true) {
                 const taxRate = itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
                 // Per unit and in whole coins, as the game pays it
                 askPrice = floorPriceAfterTax(askPrice, taxRate);

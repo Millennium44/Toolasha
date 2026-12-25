@@ -882,7 +882,7 @@ describe('dungeon tokens', () => {
     test('a cheap item taxed net keeps whole coins per unit, as the game pays', async () => {
         mocks.settings.invSort_netOfTax = true;
         mocks.priceBatch = new Map([['/items/cheese:0', { ask: 20, bid: 6 }]]);
-        mocks.initData.itemDetailMap['/items/cheese'] = { name: 'Cheese' };
+        mocks.initData.itemDetailMap['/items/cheese'] = { name: 'Cheese', isTradable: true };
         try {
             const el = tokenEl('cheese', 13755);
             await inventoryBadgeManager.calculateItemPrices([el], [], mocks.priceBatch);
@@ -891,6 +891,27 @@ describe('dungeon tokens', () => {
         } finally {
             mocks.settings.invSort_netOfTax = false;
         }
+    });
+
+    test('net-of-tax mode takes nothing off an item the market does not trade', async () => {
+        mocks.settings.invSort_netOfTax = true;
+        mocks.settings.networth_highEnhancementUseCost = true;
+        mocks.networthEnabled = true;
+        mocks.enhancementCost = 1_000_000;
+        const equipmentDetail = { type: '/equipment_types/trinket' };
+        // The game leaves the field out for what it does not trade
+        mocks.initData.itemDetailMap['/items/basic_task_badge'] = { name: 'Basic Task Badge', equipmentDetail };
+        mocks.initData.itemDetailMap['/items/sword'] = { name: 'Sword', equipmentDetail, isTradable: true };
+        const tiles = ['basic_task_badge', 'sword'].map((id) => {
+            const el = tokenEl(id, 1);
+            const level = document.createElement('div');
+            level.className = 'Item_enhancementLevel__x';
+            level.textContent = '+13';
+            el.appendChild(level);
+            return el;
+        });
+        await inventoryBadgeManager.calculateItemPrices(tiles, [], new Map());
+        expect(tiles.map((el) => Number(el.dataset.askValue))).toEqual([1_000_000, 960_000]);
     });
 
     test('net-of-tax mode takes the market cut off a token too', async () => {
