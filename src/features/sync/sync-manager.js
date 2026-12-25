@@ -3370,7 +3370,8 @@ class SyncManager {
             // Refused outright (not timed out), the browser has no lock to give and nothing else holds one
             if (!unlock && patience.signal.aborted) {
                 letGo();
-                this.busy = before.busy;
+                // Ended meanwhile, the sync found itself taken over and left `busy` alone: nothing would clear it
+                this.busy = lease?.done ? false : before.busy;
                 this.busySince = before.since;
                 return refusal;
             }

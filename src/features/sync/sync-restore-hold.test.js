@@ -230,6 +230,30 @@ describe('a backup restore and the syncs', () => {
         expect(owned).toBe(true);
     });
 
+    test('one refused does not bring back a sync that ended while it waited', async () => {
+        const mine = new SyncManager();
+        const paused = mine._run('pull', false, async (token) => {
+            await mine._ask(token, { title: 'Which copy?', choices: [] });
+            return { ok: false, reason: 'cancelled' };
+        });
+        await vi.waitFor(() => expect(fake.asked).toBe(1));
+        const other = running(new SyncManager());
+        await tick();
+        // Answered, it waits for the lock again; a third tab asks after it, and the restore last
+        fake.answer(null);
+        await tick();
+        const third = deferred();
+        void locks.request('toolasha-sync', {}, () => third.promise);
+        const holding = mine.holdForRestore({ waitMs: 100 });
+        other.finish();
+        await Promise.all([other.outcome, paused]);
+        expect(await holding).toMatchObject({ ok: false });
+        third.resolve();
+        await tick();
+        expect(mine.busy).toBe(false);
+        expect(await mine._run('push', true, async () => ({ ok: true }))).toEqual({ ok: true });
+    });
+
     test('goes ahead without Web Locks, with locks refused, and with the mark not written', async () => {
         for (const stub of [{}, { locks: { request: () => Promise.reject(new Error('SecurityError')) } }]) {
             vi.stubGlobal('navigator', stub);
