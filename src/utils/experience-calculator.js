@@ -21,6 +21,8 @@ import { resolveActionContext } from './action-context.js';
  * @param {string} actionHrid - The action HRID (e.g., "/actions/cheesesmithing/cheese")
  * @param {{equipment?: Map, drinks?: Array}|null} [actionContext] - The gear and drinks to score (a queued row's
  *   own loadout); the per-skill pick when omitted
+ * @param {{taskSpeed?: boolean}} [options] - `taskSpeed` counts a worn task badge while the action is an active
+ *   task, for a rate shown beside a time that counts it
  * @returns {Object|null} Experience data or null if not applicable
  *   {
  *     expPerHour: number,           // Total XP per hour (with all bonuses)
@@ -32,7 +34,7 @@ import { resolveActionContext } from './action-context.js';
  *     totalEfficiency: number       // Total efficiency percentage
  *   }
  */
-export function calculateExpPerHour(actionHrid, actionContext = null) {
+export function calculateExpPerHour(actionHrid, actionContext = null, { taskSpeed = false } = {}) {
     const actionDetails = dataManager.getActionDetails(actionHrid);
 
     // Validate action has experience gain
@@ -57,6 +59,7 @@ export function calculateExpPerHour(actionHrid, actionContext = null) {
         includeCommunityBuff: true,
         includeBreakdown: false,
         actionContext,
+        actionHrid: taskSpeed ? actionHrid : null,
     });
 
     if (!stats) {

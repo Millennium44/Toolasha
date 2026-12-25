@@ -1766,7 +1766,9 @@ class ActionTimeDisplay {
             }
             // The row's own gear, charm and teas, as its time is worked out with (none for a row with no loadout id)
             const details = dataManager.getActionDetails(actionHrid);
-            const expData = calculateExpPerHour(actionHrid, this.queuedActionContext(details, actionObj));
+            const expData = calculateExpPerHour(actionHrid, this.queuedActionContext(details, actionObj), {
+                taskSpeed: true,
+            });
             if (!expData || !Number.isFinite(expData.modifiedXP)) return { perHour: null, total: null };
             const perHour = Number.isFinite(expData.expPerHour) ? expData.expPerHour : null;
             const actionsCount = Number.isFinite(count) ? count : 0;

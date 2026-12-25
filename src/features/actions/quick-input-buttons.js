@@ -1639,7 +1639,7 @@ class QuickInputButtons {
             const actionsNeeded = Math.ceil(xpNeeded / modifiedXP);
 
             // Calculate rates using shared utility (includes efficiency)
-            const expData = calculateExpPerHour(actionDetails.hrid);
+            const expData = calculateExpPerHour(actionDetails.hrid, null, { taskSpeed: true });
             const xpPerHour =
                 expData?.expPerHour || (actionsNeeded > 0 ? calculateActionsPerHour(actionTime) * modifiedXP : 0);
             const xpPerDay = xpPerHour * 24;
