@@ -759,3 +759,89 @@ describe('random plans, bags, queues, walks and reloads', () => {
         }
     );
 });
+
+describe('a walk’s claim follows the bag while the walk runs', () => {
+    const BOW = 'craftingPlan:/items/bow';
+    const bagMoved = () => world.handlers.get('items_updated')?.forEach((handler) => handler());
+    /** The press that queues the current step, as the server answers it */
+    let ids = 0;
+    function queueStep() {
+        const { actionHrid, actions } = craftingPlanWalk.currentStep();
+        const row = { id: ++ids, actionHrid, hasMaxCount: true, maxCount: actions, currentCount: 0 };
+        world.queue = [...world.queue, row];
+        craftingPlanWalk._onActionsUpdated({ endCharacterActions: [row] });
+    }
+
+    test('queue, Next, then the output lands: it is held at once and the spent logs are let go', async () => {
+        world.bag = { '/items/log': 1000, '/items/glue': 500 };
+        await openPanel('/actions/crafting/bow', 100);
+        await press('Start guided walk');
+        expect(claimsOf(BOW)['/items/log']).toBe(500);
+
+        queueStep();
+        craftingPlanWalk.next();
+        await settle();
+        // Nothing has landed yet; now all 200 lumber do
+        world.bag = { '/items/log': 600, '/items/lumber': 200, '/items/glue': 500 };
+        world.queue = [];
+        bagMoved();
+        // Read with no await: a sell press cannot wait
+        expect(unitsKeptForPlans('/items/lumber')).toBe(200);
+        expect(unitsKeptForPlans('/items/log')).toBe(100);
+        await settle();
+        expect(world.stored.size).toBe(1);
+    });
+
+    test('the claim ends with the walk, though the plan’s panel is still on screen', async () => {
+        world.bag = { '/items/log': 25, '/items/glue': 5 };
+        await openPanel('/actions/crafting/bow', 5);
+        await press('Start guided walk');
+        craftingPlanWalk.stop('');
+        await settle();
+        expect(ledger.allReservations()).toEqual({});
+    });
+
+    test('a walk another one replaced lets its claim go', async () => {
+        world.bag = { '/items/log': 25, '/items/glue': 5 };
+        await openPanel('/actions/crafting/bow', 5);
+        await press('Start guided walk');
+        craftingPlanWalk.start([{ key: 'craft:x', kind: 'craft', actionHrid: '/actions/crafting/quiver' }], 'other');
+        await settle();
+        expect(ledger.allReservations()).toEqual({});
+    });
+
+    test('the merged task walk restates and releases the same way', async () => {
+        world.bag = { '/items/log': 100, '/items/string': 12, '/items/glue': 5 };
+        const plans = [planFor('/items/bow', 5), planFor('/items/crossbow', 4)];
+        taskCraftingTrain.initialize();
+        await taskCraftingTrain.startMergedWalk({ tasks: plans.map((plan) => ({ plan, target: { label: 'x' } })) });
+        const owner = 'taskWalk:/items/bow+/items/crossbow';
+        world.bag = { '/items/log': 72, '/items/lumber': 14, '/items/string': 12, '/items/glue': 5 };
+        bagMoved();
+        expect(claimsOf(owner)['/items/lumber']).toBe(14);
+        expect(claimsOf(owner)['/items/log']).toBe(5);
+        craftingPlanWalk.stop('');
+        await settle();
+        expect(ledger.allReservations()).toEqual({});
+    });
+
+    test('a walk waiting on a queued craft does not end of idleness, and one nobody touches does', async () => {
+        world.bag = { '/items/log': 25, '/items/glue': 5 };
+        await openPanel('/actions/crafting/bow', 5);
+        vi.useFakeTimers();
+        try {
+            craftingPlanWalk.start([
+                { key: 'craft:l', kind: 'craft', actionHrid: '/actions/crafting/lumber', actions: 10, itemName: 'x' },
+                { key: 'craft:b', kind: 'craft', actionHrid: '/actions/crafting/bow', actions: 5, itemName: 'y' },
+            ]);
+            queueStep();
+            await vi.advanceTimersByTimeAsync(40 * 60_000);
+            expect(craftingPlanWalk.active).toBe(true);
+            world.queue = [];
+            await vi.advanceTimersByTimeAsync(16 * 60_000);
+            expect(craftingPlanWalk.active).toBe(false);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});

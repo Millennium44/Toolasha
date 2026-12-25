@@ -40,10 +40,12 @@ import {
     effectiveInventoryRows,
     heldInInventory,
     onReservationsChanged,
+    release,
     releaseMissing,
     reservationNote,
     reserve,
     reservationsEnabled,
+    restate,
 } from '../../utils/inventory-reservations.js';
 
 const UI_ID = 'mwi-crafting-plan';
@@ -89,6 +91,33 @@ let walkingOwner = null;
 /** The hook {@link walkingOwner}'s walk was started with: another surface's walk on the shared strip carries its own */
 let walkingHook = null;
 
+/** Restates the running walk's claim from the bag as it is now */
+let restateWalk = null;
+
+/** Owners a walk of this feature claimed for, until the claim is let go */
+const walkClaims = new Set();
+
+/** Whether the walk now running is the one {@link walkingOwner} was claimed for */
+function walkIsLive() {
+    return Boolean(walkingOwner && craftingPlanWalk.active && craftingPlanWalk.onStepAboutToRun === walkingHook);
+}
+
+/** Restate the running walk's claim, if it is this feature's walk that is running */
+function restateLiveWalk() {
+    if (walkIsLive()) restateWalk?.();
+}
+
+/** Let go the claim of every walk that has ended; a shopping trip still open for that plan keeps it */
+function releaseEndedWalks() {
+    const live = walkIsLive() ? walkingOwner : null;
+    for (const owner of [...walkClaims]) {
+        if (owner === live) continue;
+        walkClaims.delete(owner);
+        if (openBillOwner?.() === owner) continue;
+        release(owner).catch((error) => console.error('[CraftingPlan] Releasing the walk claim failed:', error));
+    }
+}
+
 /** Invalidates pending button clicks and walk callbacks across disable/re-enable, even for the same character. */
 let planSession = 0;
 
@@ -110,7 +139,7 @@ function livePlanOwners() {
             if (owner) live.add(owner);
         }
     }
-    if (walkingOwner && craftingPlanWalk.active && craftingPlanWalk.onStepAboutToRun === walkingHook) {
+    if (walkIsLive()) {
         live.add(walkingOwner);
     }
     const bill = openBillOwner?.();
@@ -1090,6 +1119,16 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
                     previousStep = step;
                 };
 
+                // A step is queued before its output lands, so the hook alone leaves the claim on the old bag
+                restateWalk = () => {
+                    if (!isCurrentPlan() || !config.getSetting('craftingPlan_guidedWalk')) return;
+                    restate(planOwner(output.itemHrid), planMaterialLines(plan, output.itemHrid, actionHrid).claim, {
+                        label: `Crafting plan: ${dataManager.getItemDetails(output.itemHrid)?.name || output.itemHrid}`,
+                        actions: planCraftActions([plan]),
+                    });
+                };
+                walkClaims.add(planOwner(output.itemHrid));
+
                 // The walk outlives the panel that started it — it navigates
                 // away from it on the first step — so the claim it just made
                 // has to survive the sweep that panel's removal triggers
@@ -1213,8 +1252,14 @@ class CraftingPlanDisplay {
         this.unregisterHandlers.push(() => snapshots.offUpdate?.(refreshLoadout));
         this.unregisterHandlers.push(config.onSettingChange('loadoutSnapshot', refreshLoadout));
 
+        this.unregisterHandlers.push(craftingPlanWalk.onEnd(releaseEndedWalks));
+
         for (const event of ['skills_updated', 'consumables_updated', 'items_updated', 'buffs_updated']) {
-            const refresh = () => this._scheduleRebuildAll();
+            const refresh = () => {
+                // At once, not with the rebuild: a sell press may read the ledger before it
+                if (event === 'items_updated') restateLiveWalk();
+                this._scheduleRebuildAll();
+            };
             dataManager.on?.(event, refresh);
             this.unregisterHandlers.push(() => dataManager.off?.(event, refresh));
         }
@@ -1445,6 +1490,10 @@ class CraftingPlanDisplay {
         this.activeInputCleanups.forEach((cleanup) => cleanup());
         this.activeInputCleanups.clear();
         this.inputListenerCleanups = new WeakMap();
+
+        // The next session's sweep lets these claims go; a later walk ending must not take a new one for them
+        walkClaims.clear();
+        restateWalk = null;
     }
 }
 

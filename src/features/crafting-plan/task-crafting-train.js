@@ -34,6 +34,7 @@ import {
     release,
     releaseMissing,
     reserve,
+    restate,
 } from '../../utils/inventory-reservations.js';
 import { formatWithSeparator } from '../../utils/formatters.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
@@ -476,6 +477,10 @@ class TaskCraftingTrain {
          * below decides whether to keep.
          */
         this.currentOwnerId = null;
+        /** Restates that claim from the bag as it is now */
+        this.restateClaim = null;
+        /** Drops the bag and walk-end subscriptions */
+        this.unsubscribeWalk = null;
         this.timerRegistry = createTimerRegistry();
     }
 
@@ -501,6 +506,17 @@ class TaskCraftingTrain {
         this.unregisterObserver = domObserver.onClass('TaskCraftingTrain', 'TasksPanel_taskSlotCount', (header) =>
             this._addButton(header)
         );
+
+        // A step is queued before its output lands, so the step hook alone leaves the claim on the old bag
+        const onBagMoved = () => {
+            if (this._walkIsLive()) this.restateClaim?.();
+        };
+        dataManager.on?.('items_updated', onBagMoved);
+        const offEnd = craftingPlanWalk.onEnd(() => this._checkWalkLive());
+        this.unsubscribeWalk = () => {
+            dataManager.off?.('items_updated', onBagMoved);
+            offEnd();
+        };
 
         this.timerRegistry.registerInterval(
             setInterval(() => this._checkWalkLive(), LIVE_CHECK_INTERVAL_MS),
@@ -723,6 +739,11 @@ class TaskCraftingTrain {
         // The claim just landed under this owner; tracked from here so the
         // liveness check and a future switch or teardown know to let it go.
         this.currentOwnerId = ownerId;
+        this.restateClaim = () =>
+            restate(ownerId, mergedMissingLines(plans, ownerId, heldAtStart), {
+                label,
+                actions: planCraftActions(plans),
+            });
 
         let previousStep = null;
         this.stepHook = (step) => {
@@ -741,6 +762,9 @@ class TaskCraftingTrain {
         this.unregisterObserver?.();
         this.unregisterObserver = null;
         this.timerRegistry.clearAll();
+        this.unsubscribeWalk?.();
+        this.unsubscribeWalk = null;
+        this.restateClaim = null;
         // The walk is shared and outlives this feature, so leaving the hook on
         // it would go on re-reserving under a merged walk that is gone.
         if (this.stepHook && craftingPlanWalk.onStepAboutToRun === this.stepHook) {

@@ -217,6 +217,7 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
         if (ledger.reserveGate) return ledger.reserveGate;
         return true;
     },
+    restate: () => false,
     release: async (ownerId) => {
         ledger.releaseCalls.push(ownerId);
         ledger.owners.delete(ownerId);
@@ -248,7 +249,7 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
  * steps, and the `onStepAboutToRun` hook it wires for shrinking the claim.
  */
 const walk = vi.hoisted(() => ({
-    instance: { start: vi.fn(() => true), stop: vi.fn(), onStepAboutToRun: null, active: false },
+    instance: { start: vi.fn(() => true), stop: vi.fn(), onStepAboutToRun: null, active: false, onEnd: () => () => {} },
     steps: [],
     useActualBuilder: false,
 }));

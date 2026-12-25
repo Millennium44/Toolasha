@@ -860,6 +860,38 @@ export async function reserve(ownerId, lines, { label = '', actions = [] } = {})
 }
 
 /**
+ * Restate a claim that is already held, at once: the ledger in memory is right before this returns, so a reader
+ * that cannot wait (a sell press) sees it. The write to storage follows on its own. For a guided walk, whose
+ * materials change with the bag while it runs. Does nothing for an owner holding no claim.
+ * @param {string} ownerId - The claim's owner
+ * @param {Array<{itemHrid: string, count: number, enhancementLevel?: number}>} lines - What it needs now
+ * @param {Object} [options] - As {@link reserve}'s
+ * @param {string} [options.label]
+ * @param {Array<string>} [options.actions]
+ * @returns {boolean} Whether the claim changed
+ */
+export function restate(ownerId, lines, { label = '', actions = [] } = {}) {
+    if (!reservationsEnabled() || !record.isLoaded() || owner !== (dataManager.getCurrentCharacterId?.() || null)) {
+        return false;
+    }
+    const current = record.get()[ownerId];
+    if (!current) return false;
+    const clean = cleanLines(lines);
+    if (!clean.length) {
+        release(ownerId).catch((error) => console.error('[InventoryReservations] Releasing failed:', error));
+        return true;
+    }
+    if (JSON.stringify(current.lines) === JSON.stringify(clean)) return false;
+    record.get()[ownerId] = { label: String(label || current.label), updatedAt: Date.now(), lines: clean };
+    claimActions.set(ownerId, new Set(actions));
+    notifyChanged();
+    record
+        .save({ overwrite: true })
+        .catch((error) => console.error('[InventoryReservations] Restating failed:', error));
+    return true;
+}
+
+/**
  * Record the claims of many owners in ONE ledger write.
  *
  * The same contract as {@link reserve} per entry (replace, and an entry with no

@@ -52,6 +52,7 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
         await mocks.onReserve?.();
         return true;
     },
+    restate: () => false,
     release: async (ownerId) => {
         mocks.released.push(ownerId);
         mocks.owners.delete(ownerId);
@@ -84,6 +85,7 @@ vi.mock('./crafting-plan-walk.js', async () => {
                 return true;
             },
             onStepAboutToRun: null,
+            onEnd: () => () => {},
             get active() {
                 return mocks.walkActive;
             },

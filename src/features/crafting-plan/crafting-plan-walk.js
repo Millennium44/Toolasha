@@ -389,6 +389,19 @@ class CraftingPlanWalk {
          * was raised; {@link stop} clears both.
          */
         this._stepHookFresh = false;
+        /** @type {Set<Function>} Told when a running walk ends, see {@link onEnd} */
+        this._endListeners = new Set();
+    }
+
+    /**
+     * Be told when a running walk ends, however it ends. Called after the call that ended it has returned, so a
+     * walk that replaced it is already running by then.
+     * @param {() => void} listener
+     * @returns {() => void} Unsubscribe
+     */
+    onEnd(listener) {
+        this._endListeners.add(listener);
+        return () => this._endListeners.delete(listener);
     }
 
     /**
@@ -524,6 +537,17 @@ class CraftingPlanWalk {
      * @param {string} [message] - Why, shown in the strip; empty removes the strip
      */
     stop(message = '') {
+        if (this.active && this._endListeners.size) {
+            queueMicrotask(() => {
+                for (const listener of [...this._endListeners]) {
+                    try {
+                        listener();
+                    } catch (error) {
+                        console.error('[CraftingPlanWalk] An end listener failed:', error);
+                    }
+                }
+            });
+        }
         this.active = false;
         this.starter = null;
         this.steps = [];
@@ -950,10 +974,22 @@ class CraftingPlanWalk {
      * @private
      */
     _armIdleTimeout() {
-        this.timerRegistry.scheduleTimeout(
-            () => this.stop('The walk ended after a long wait on one step.'),
-            IDLE_TIMEOUT_MS
-        );
+        this.timerRegistry.scheduleTimeout(() => {
+            // A long craft is not a player who walked away: the walk waits for the queue before counting again
+            if (this._hasStepQueued()) this._armIdleTimeout();
+            else this.stop('The walk ended after a long wait on one step.');
+        }, IDLE_TIMEOUT_MS);
+    }
+
+    /**
+     * Whether a step reached so far is in the action queue, running or waiting.
+     * @returns {boolean}
+     * @private
+     */
+    _hasStepQueued() {
+        return this.steps
+            .slice(0, this.index + 1)
+            .some((step) => step.kind === 'craft' && this._queuedIdsFor(step.actionHrid, step.requiresItemHrid).size);
     }
 
     // === Strip ===
