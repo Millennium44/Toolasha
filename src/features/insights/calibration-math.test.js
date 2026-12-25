@@ -650,13 +650,28 @@ describe('versionSplit', () => {
             expect(split.movement.verdict).toBe('market_moved');
             expect(split.movement.askMove).toBeCloseTo(-30);
             expect(split.movement.bidMove).toBeCloseTo(-31);
-            expect(split.movement.text).toContain('the market moved');
+            expect(split.movement.text).toContain('The market moved');
         });
 
-        test('only the ask series moving is the selling assumption drifting', () => {
+        test('a large one-sided move says both', () => {
             const split = versionSplit([...cohort('3.32', 6, 0, -2), ...cohort('3.33', 6, -30, -4)]);
-            expect(split.movement.verdict).toBe('ask_assumption');
-            expect(split.movement.text).toContain('the spread moved, not the goods');
+            expect(split.movement.verdict).toBe('both');
+        });
+
+        test('judges by the middle move against the change in the gap', () => {
+            const verdict = (ask, bid) =>
+                versionSplit([...cohort('3.32', 6, 0, 0), ...cohort('3.33', 6, ask, bid)]).movement.verdict;
+            expect(verdict(-16, -14)).toBe('market_moved');
+            expect(verdict(-16, -2)).toBe('spread_moved');
+            expect(verdict(-14, 14)).toBe('spread_moved');
+            expect(verdict(-40, -10)).toBe('both');
+            expect(verdict(-10, -8)).toBe('steady');
+        });
+
+        test('claims no market move that luck could explain', () => {
+            const noiseOf = () => ({ variance: 1e13, maxValue: 1000 });
+            const records = [...cohort('3.32', 6, 0, 0), ...cohort('3.33', 6, -20, -20)];
+            expect(versionSplit(records, { noiseOf }).movement.verdict).toBe('insufficient');
         });
 
         test('says a move happened AT a boundary, never because of the release', () => {

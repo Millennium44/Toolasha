@@ -334,7 +334,7 @@ describe('the per-version fold', () => {
         expect(text()).toContain('-30.0%');
         // Both series fell together, so the market moved — and it is stated as
         // happening AT the boundary, never because of the release
-        expect(text()).toContain('the market moved');
+        expect(text()).toContain('The market moved');
         expect(text()).toContain('at 3.32 → 3.33');
         expect(text()).not.toMatch(/because of 3\.33/);
     });

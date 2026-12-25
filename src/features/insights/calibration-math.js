@@ -722,17 +722,10 @@ export function mixesAskEraPairs(records) {
  *
  * Each cohort holds the same runs priced twice: `actual` at the ask, which is
  * what a listing eventually fetches, and `actualBid` at the bid, which is what
- * it fetches this second. A shift in the ask-priced deviation has two very
- * different causes that look identical pooled:
- *
- * - **Both series move together.** Bid and ask deviations shifted by about the
- *   same amount, so the loot is simply worth a different number of coins than
- *   it was. The market moved under the forecast.
- * - **Only the ask series moves.** The bid-priced measurement of the same runs
- *   stayed put while the ask-priced one drifted, which is the spread opening or
- *   closing: selling at the ask is what changed value, not the goods. Both
- *   series are the raw ask/ask and bid/bid figures, but the forecast both are
- *   measured against is priced on the player's own Buy and Sell sides.
+ * it fetches this second. The two shifts are read as one move of the middle of
+ * the two series (the goods being worth different coins) and one change in the
+ * gap between them (the spread), and both are said when both moved. A move of
+ * the middle is only claimed when it exceeds what the two cohorts' luck explains.
  *
  * So the two end cohorts must have been forecast under one pricing mode: a mode
  * change moves the forecast, and both series with it, which would read as the
@@ -791,40 +784,40 @@ function cohortMovement(cohorts, { gapPercent = DEFAULT_GAP_PERCENT } = {}) {
     // gear and the zone crossed it alongside the release
     const boundary = `at ${from.version} → ${to.version}`;
     const figures = `ask ${pct(askMove)}, bid ${pct(bidMove)} ${boundary}`;
-    const askMoved = Math.abs(askMove) >= gapPercent;
-    const bidMoved = Math.abs(bidMove) >= gapPercent;
-    const together = Math.abs(askMove - bidMove) < gapPercent;
     const base = { decidable: true, from: from.version, to: to.version, askMove, bidMove };
 
-    if (!askMoved && !bidMoved) {
+    // The two series are one move of the middle price and one change in the gap between them
+    const midMove = (askMove + bidMove) / 2;
+    const spreadMove = askMove - bidMove;
+    const sizes = [askMove, bidMove, spreadMove].map(Math.abs);
+    if (sizes.every((size) => size < gapPercent)) {
         return { ...base, verdict: 'steady', text: `Neither series moved ${boundary} (${figures})` };
     }
-    if (askMoved && bidMoved && together) {
+    // The larger of the two names the move; the other is said too only when it clears the bar on its own
+    const marketLeads = Math.abs(midMove) >= Math.abs(spreadMove);
+    const marketSaid = marketLeads || Math.abs(midMove) >= gapPercent;
+    const spreadSaid = !marketLeads || Math.abs(spreadMove) >= gapPercent;
+    // Both series are the same runs, so a lucky drop moves them together and reads as the market
+    const allowances = [from.verdict?.allowance, to.verdict?.allowance];
+    const beyondLuck =
+        allowances.every((value) => Number.isFinite(value)) && Math.abs(midMove) > allowances[0] + allowances[1];
+
+    if (marketSaid && !beyondLuck) {
+        const spread = spreadSaid ? 'The spread moved; ' : '';
         return {
             ...base,
-            verdict: 'market_moved',
-            text: `Both series moved together ${boundary} — the market moved, not the spread (${figures})`,
+            decidable: spreadSaid,
+            verdict: spreadSaid ? 'spread_moved' : 'insufficient',
+            text: `${spread}not enough runs to tell whether the market moved ${boundary} (${figures})`,
         };
     }
-    if (askMoved && !bidMoved) {
-        return {
-            ...base,
-            verdict: 'ask_assumption',
-            text: `Only the ask-priced series moved ${boundary} — the spread moved, not the goods (${figures})`,
-        };
+    if (marketSaid && spreadSaid) {
+        return { ...base, verdict: 'both', text: `The market and the spread both moved ${boundary} (${figures})` };
     }
-    if (bidMoved && !askMoved) {
-        return {
-            ...base,
-            verdict: 'bid_only',
-            text: `Only the bid-priced series moved ${boundary} — the spread closed on the ask figure (${figures})`,
-        };
+    if (marketSaid) {
+        return { ...base, verdict: 'market_moved', text: `The market moved, not the spread, ${boundary} (${figures})` };
     }
-    return {
-        ...base,
-        verdict: 'mixed',
-        text: `Both series moved ${boundary}, but by different amounts — no single cause (${figures})`,
-    };
+    return { ...base, verdict: 'spread_moved', text: `The spread moved, not the goods, ${boundary} (${figures})` };
 }
 
 /**

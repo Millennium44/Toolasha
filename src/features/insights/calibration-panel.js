@@ -602,9 +602,10 @@ function drawVersionSplit(card, group, groupRecords) {
             split.movement.text,
             split.movement.decidable && split.movement.verdict !== 'steady' ? ROW_COLORS.gold : ROW_COLORS.dim,
             'The same runs priced twice, compared between the oldest and newest cohorts that can speak. ' +
-                'Both series shifting together is the market being worth different coins; only the ' +
-                'ask-priced one shifting is the spread moving: selling at the ask changed value, not the ' +
-                'goods. Both series are the raw ask and bid figures, whatever your Buy and Sell sides. ' +
+                'The middle of the two series moving is the market being worth different coins; the gap ' +
+                'between them changing is the spread. Both are said when both moved, and a market move only ' +
+                'when luck cannot explain it. Both series are the raw ask and bid figures, whatever your Buy ' +
+                'and Sell sides. ' +
                 'This says what moved at a boundary, not what caused it.'
         )
     );
