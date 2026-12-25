@@ -122,6 +122,7 @@ describe('philosophers stone alerts', () => {
         test('leaves out a stone already announced before the drop', () => {
             send(completed({ philoCount: 1 }));
             reconnect(2, 2);
+            expect(game.notified).toHaveLength(2);
             expect(game.notified.at(-1).message).toBe('Transmuting produced a Philosopher’s Stone!');
         });
 
