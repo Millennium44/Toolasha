@@ -1447,3 +1447,46 @@ describe('a route much worse than the best single zone', () => {
         expect(routeVersusSingle(only)).toBeNull();
     });
 });
+
+describe('fight counts from a fractional count (a party earns fractions of a credit)', () => {
+    const fightsFrom = (count, { bossPerClear = 1, deterministic = true, confidencePercent = 0 } = {}) => {
+        // A T0 dungeon in a party of five: a kill is worth 0.2, two clears an hour
+        const plan = planBestiaryRoute({
+            zones: [
+                {
+                    zoneHrid: '/actions/combat/some_dungeon|T0',
+                    creditsPerHour: { '/monsters/boss': bossPerClear * 2 * 0.2 },
+                    creditsPerKill: 0.2,
+                    encountersPerHour: 2,
+                    isDungeon: true,
+                },
+            ],
+            counts: { '/monsters/boss': count },
+            targetPoints: 1,
+            confidencePercent,
+            bufferPercent: 0,
+            isBossMonster: () => deterministic,
+            spawnShape: () => ({ slotsPerFight: 1, fixedOnly: new Set() }),
+        });
+        return plan.segments[0];
+    };
+
+    test.each([
+        [97.8, 11],
+        [99.8, 1],
+        [99, 5],
+        [98.2, 9],
+    ])('from %s to 100 at one boss a clear takes %s clears', (count, clears) => {
+        const segment = fightsFrom(count);
+        expect(segment.monsters[0]).toMatchObject({ from: Math.floor(count), to: 100, reached: true });
+        expect(Math.ceil(segment.encounters - 1e-6)).toBe(clears);
+    });
+
+    test('a drawn monster is padded for the kills left, not for float residue or the rounded-down count', () => {
+        // One kill short at one chance in two a clear: 4 clears reach it 93.75% of the time
+        const one = { bossPerClear: 0.5, deterministic: false, confidencePercent: 90 };
+        expect(fightsFrom(99.8, one).encounters).toBe(4);
+        // 1.8 credits is 9 kills exactly
+        expect(fightsFrom(98.2, one).encounters).toBe(fightsFrom(98.2 + 1e-9, one).encounters);
+    });
+});

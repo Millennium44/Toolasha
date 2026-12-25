@@ -75,7 +75,7 @@ function soonestPoint(creditsPerHour, counts) {
  * the threshold exactly rather than computed from rate × time, so floating
  * point never leaves it at 9.999999 and charges the point twice.
  *
- * @returns {{points: number, monsters: Array}} monsters: {monsterHrid, from, count, to, reached}
+ * @returns {{points: number, monsters: Array}} monsters: {monsterHrid, from, fromExact, count, to, reached}
  */
 function advance(creditsPerHour, counts, hours, snap) {
     let points = 0;
@@ -95,6 +95,8 @@ function advance(creditsPerHour, counts, hours, snap) {
             monsterHrid: hrid,
             // The same allowance the points use: 9.99999999999998 is shown as the 10 it is paid as
             from: Math.floor(from + 1e-9),
+            // The unrounded start: a party's credits are fractional, and what is left to earn is counted from it
+            fromExact: from,
             count,
             // The highest threshold crossed, or the one still ahead
             to: reached ? nextPointCount(count) / 10 : nextAt,
@@ -632,11 +634,14 @@ function zoneSpawnShape(zoneHrid) {
  * weights a kill) divides by 1 — the credit and the body are the same number
  * there, so this is silently the identity conversion.
  *
- * `bodiesNeeded` can come out fractional — crossing a threshold three credits
- * short of it, at three credits a kill, needs exactly one more body, not a
- * third of one. `fightsForKillConfidence` and `padFightCount`'s deterministic
- * branch already `Math.ceil` the kill count for exactly this reason, so the
- * rounding up happens there and does not need to be repeated here.
+ * `bodiesNeeded` can come out fractional — crossing a threshold two credits
+ * short of it, at three credits a kill, needs one more body, not two thirds of
+ * one. `fightsForKillConfidence` and `padFightCount`'s deterministic branch
+ * already `Math.ceil` the kill count for exactly this reason, so the rounding up
+ * happens there; only the float residue is taken off here (2.2 credits at 0.2 a
+ * kill divides to 11.000000000000014, which would round up to 12). It is counted
+ * from the unrounded start (`fromExact`): from the whole number shown, a party of
+ * five was told up to four fights too many.
  *
  * A dungeon's "fight" is a clear, which hands out many kills of a monster
  * rather than one or none, so the spawn shape goes along with the rate: how
@@ -672,7 +677,7 @@ function padSegmentFights(segments, zonesByHrid, options) {
         // back out of the Bestiary credits the rest of the planner works in —
         // see the module doc above.
         const thresholds = crossings.map((m) => ({
-            killsNeeded: (m.to - m.from) / perKillOf(m.monsterHrid),
+            killsNeeded: (m.to - (m.fromExact ?? m.from)) / perKillOf(m.monsterHrid) - 1e-6,
             killsPerFight: (Number(zone.creditsPerHour?.[m.monsterHrid]) || 0) / perHour / perKillOf(m.monsterHrid),
             slotsPerFight: shape?.slotsPerFight ?? null,
             deterministic:
@@ -752,7 +757,7 @@ function padSegmentFights(segments, zonesByHrid, options) {
  *   segments: Array<{zoneHrid: string, name: string, hours: number, encounters: number|null,
  *     encountersUnpadded: number|null, fightPadding: ('confidence'|'flat'|'deterministic'|null), points: number,
  *     partial: boolean, isDungeon: boolean, note: string|null, viaScore: boolean,
- *     monsters: Array<{monsterHrid: string, from: number, count: number, to: number, reached: boolean, points: number}>}>,
+ *     monsters: Array<{monsterHrid: string, from: number, fromExact: number, count: number, to: number, reached: boolean, points: number}>}>,
  *   bestSingle: {zoneHrid: string, name: string, points: number, encounters: number|null, hours?: number|null}|null,
  *   leftOut: Array<{zoneHrid: string, name: string, reason: string}>,
  *   counts: Object,
