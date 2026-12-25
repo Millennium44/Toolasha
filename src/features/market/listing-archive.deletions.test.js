@@ -331,6 +331,73 @@ describe('devices whose clocks disagree', () => {
         expect(await readIds()).toEqual(idsOf(rows));
     });
 
+    describe.each([
+        ['behind', -2 * HOUR],
+        ['ahead', 2 * HOUR],
+    ])('a PC running two hours %s the server', (_which, offset) => {
+        /** The server's time, on this PC's clock */
+        const at = (server) => {
+            vi.setSystemTime(server + offset);
+            learnServerClock(server);
+        };
+        const recent = () => oldRow(2, { timestamp: T0 - DAY, createdTimestamp: new Date(T0 - DAY).toISOString() });
+        const log = (rows) => {
+            estimatedListingAge.listingGraves = { removed: {}, restored: [], clearedThrough: 0 };
+            estimatedListingAge.knownListings = [];
+            storageMock.storeFor(STORE).set(`marketListingTimestamps_${CHAR}`, rows);
+            return estimatedListingAge.loadHistoricalData();
+        };
+
+        test.each([
+            ['clearing the history', () => estimatedListingAge.clearPersonalListings()],
+            ['deleting the row', (id) => estimatedListingAge.deleteListing(id)],
+        ])('a row imported five minutes after %s is archived when it ages out', async (_name, remove) => {
+            const row = recent();
+            await log([row]);
+            at(T0);
+            await remove(row.id);
+            at(T0 + 5 * 60_000);
+            expect((await estimatedListingAge.importListingsDetailed([row])).ok).toBe(true);
+            const [logged] = estimatedListingAge.knownListings;
+
+            at(T0 + 91 * DAY);
+            expect(await listingArchive.add(CHAR, [logged])).toEqual({ ok: true, added: 1 });
+            expect(await readIds()).toEqual([row.id]);
+        });
+
+        test('an old row imported straight into the archive after its deletion stays', async () => {
+            const row = oldRow(1);
+            at(T0 - DAY);
+            await listingArchive.add(CHAR, [row, oldRow(3)]);
+            at(T0);
+            await listingArchive.remove(CHAR, [row.id]);
+            at(T0 + 5 * 60_000);
+            await estimatedListingAge.importListingsDetailed([row]);
+            listingArchive.reset();
+            expect(await readIds()).toEqual(idsOf([row, oldRow(3)]));
+        });
+
+        test('a row deleted after its import stays deleted when a peer retires its copy', async () => {
+            // Stamped on this PC's own clock by an earlier build
+            const row = { ...recent(), importedAt: T0 + offset };
+            await log([row]);
+            at(T0 + 5 * 60_000);
+            await estimatedListingAge.deleteListing(row.id);
+            expect(await listingArchive.add(CHAR, [row])).toEqual({ ok: true, added: 0 });
+        });
+    });
+
+    test('an import is refused, and changes nothing, while the deletion record cannot be read', async () => {
+        const row = oldRow(2, { timestamp: T0, createdTimestamp: new Date(T0).toISOString() });
+        const read = storageMock.tryGet.getMockImplementation();
+        storageMock.tryGet.mockImplementation(async (key, ...rest) =>
+            key === goneKey(CHAR) ? null : read(key, ...rest)
+        );
+        expect(await estimatedListingAge.importListingsDetailed([row])).toEqual({ ok: false, toLog: 0, toArchive: 0 });
+        expect(estimatedListingAge.knownListings).toEqual([]);
+        storageMock.tryGet.mockImplementation(read);
+    });
+
     test('a clear made on a device known to run ahead is stamped with the server’s time', async () => {
         vi.setSystemTime(T0 + 3 * HOUR);
         learnServerClock(T0);

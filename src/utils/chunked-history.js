@@ -483,6 +483,8 @@ export function maxRecordsPerCharacter(storeName, keys) {
  * @param {Function} [options.legacyIdentitiesOf] - `(entry) => Array<*>`, the identities an entry had under
  *   an earlier `identityOf`. A deletion recorded under one of them still applies, and a new deletion is
  *   filed under them as well, so a device still running the earlier build honors it too.
+ * @param {Function} [options.clock] - `() => ms`, what a deletion or a restore mark is stamped with; this device's
+ *   clock without it. It has to be the clock `editedAtOf` reads its times from, since the two are compared
  * @param {Function} [options.editedAtOf] - `(entry) => number`, when a copy was last deliberately edited (ms). With a
  *   `revisionOf`, a copy edited after a tombstone was made is not covered by its revision rule: the edit post-dates the
  *   deletion, so it is not an older snapshot of what was deleted. Only the exact deleted copy (same fingerprint) still
@@ -620,6 +622,7 @@ class ChunkedHistory {
         legacyIdentitiesOf,
         revisionOf,
         editedAtOf,
+        clock,
         liveSafe = false,
         floorPrefix = null,
         label = 'ChunkedHistory',
@@ -639,6 +642,7 @@ class ChunkedHistory {
         this.legacyIdentitiesOf = typeof legacyIdentitiesOf === 'function' ? legacyIdentitiesOf : null;
         this.revisionOf = typeof revisionOf === 'function' ? revisionOf : null;
         this.editedAtOf = typeof editedAtOf === 'function' ? editedAtOf : null;
+        this.clock = typeof clock === 'function' ? clock : () => Date.now();
         this.liveSafe = liveSafe === true;
         this.floorPrefix = typeof floorPrefix === 'string' && floorPrefix ? floorPrefix : null;
         this.label = label;
@@ -1238,7 +1242,7 @@ class ChunkedHistory {
      */
     _stonesWithout(stones, rows, skip = null) {
         const kept = { ...stones };
-        const now = Date.now();
+        const now = this.clock();
         let cleared = false;
         for (const row of rows) {
             if (row === null || row === undefined) continue;
@@ -2473,7 +2477,7 @@ class ChunkedHistory {
             const id = this._identity(entry);
             if (id !== undefined && id !== null) surviving.add(id);
         }
-        const now = Date.now();
+        const now = this.clock();
         // After a restore mark on the row, even one stamped ahead of this clock (`_stonesWithout`): deleting a
         // restored row again is the newer decision
         const carryOut = (id, entry) => {
@@ -2622,7 +2626,7 @@ class ChunkedHistory {
         // history longer than the cap therefore tells a peer about only part
         // of the clear; the rest degrades to the behaviour this file had
         // before tombstones, which is the deliberate cost of a bounded key.
-        const at = Date.now();
+        const at = this.clock();
         for (const entry of entries) {
             const id = this._identity(entry);
             if (id === undefined || id === null) continue;

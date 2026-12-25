@@ -136,6 +136,17 @@ export function isGone(listing, gone, stamp = archivedStamp(listing)) {
 }
 
 /**
+ * A stamp no earlier than `now` that no deletion on record covers.
+ * @param {{clearedAt: number, removed: Object<string, number>}} gone - From {@link goneOf}
+ * @param {number} id - Listing id
+ * @param {number} now - Epoch ms
+ * @returns {number}
+ */
+function stampAfter(gone, id, now) {
+    return Math.max(now, gone.clearedAt + 1, (gone.removed[String(id)] || 0) + 1);
+}
+
+/**
  * When a listing was created, for retention and for the archive's month: its
  * recorded `timestamp`, else its `createdTimestamp`, else 0 (undatable rows
  * sort as the oldest).
@@ -223,12 +234,16 @@ class ListingArchive {
             // between devices' copies (an import stamps its own moment), except one stamped after it
             revisionOf: listingRevision,
             editedAtOf: archivedStamp,
+            // The permanent record's own stamp while a deletion is made, so one import stamp is later than both
+            clock: () => this._deletingAt ?? serverNow(),
             // A retirement is rare and small, and the caller must know whether it landed
             immediate: true,
             label: 'ListingArchive',
         });
         /** Archive operations run one at a time: each is a read, a fold and a write */
         this._chain = Promise.resolve();
+        /** @type {number|null} When the deletion being made now was recorded; null outside one */
+        this._deletingAt = null;
     }
 
     /**
@@ -239,10 +254,10 @@ class ListingArchive {
      */
     _enqueue(task) {
         const next = this._chain.then(task, task);
-        this._chain = next.then(
-            () => undefined,
-            () => undefined
-        );
+        const settled = () => {
+            this._deletingAt = null;
+        };
+        this._chain = next.then(settled, settled);
         return next;
     }
 
@@ -279,6 +294,7 @@ class ListingArchive {
         const current = await this._readGone(charId);
         if (current === null) return false;
         const at = serverNow();
+        this._deletingAt = at;
         const fresh = { clearedAt: clearAll ? at : 0, removed: {} };
         for (const id of ids) {
             if (Number.isFinite(id)) fresh.removed[String(id)] = at;
@@ -286,7 +302,8 @@ class ListingArchive {
         // Named one by one for a clear too: a later watermark would hide what is archived until it is reached
         for (const row of held) {
             const stamp = archivedStamp(row);
-            if (stamp > at && Number.isFinite(row?.id)) fresh.removed[String(row.id)] = stamp;
+            if (!(stamp > at) || !Number.isFinite(row?.id)) continue;
+            fresh.removed[String(row.id)] = Math.max(stamp, fresh.removed[String(row.id)] || 0);
         }
         const next = mergeArchiveGone(current, fresh);
         try {
@@ -298,6 +315,23 @@ class ListingArchive {
             console.error('[ListingArchive] Failed to write the deletion record:', error);
             return false;
         }
+    }
+
+    /**
+     * What to stamp imported rows with, so a retirement months from now can tell them from stale copies of
+     * something deleted before the import. After every deletion of the row recorded here: deletions are on the
+     * server's clock, and another device's may be ahead of this one's.
+     * @param {string} charId - Whose archive
+     * @returns {Promise<((id: number) => number)|null>} The stamp for a listing id; null when the deletion
+     *   record cannot be read
+     */
+    importStamps(charId) {
+        return this._enqueue(async () => {
+            const gone = await this._readGone(charId);
+            if (gone === null) return null;
+            const now = serverNow();
+            return (id) => stampAfter(gone, id, now);
+        });
     }
 
     /**
@@ -354,7 +388,7 @@ class ListingArchive {
                 const changedChunks = new Set();
                 const now = Math.max(serverNow(), importedAt ?? 0);
                 // After any deletion of the row known here, whichever device's clock stamped that
-                const stampFor = (row) => Math.max(now, gone.clearedAt + 1, (gone.removed[String(row.id)] || 0) + 1);
+                const stampFor = (row) => stampAfter(gone, row.id, now);
                 let added = 0;
                 for (const incoming of rows || []) {
                     if (!incoming || !Number.isFinite(incoming.id)) continue;
@@ -396,10 +430,12 @@ class ListingArchive {
      * physical removal leaves are only for pruning the months.
      * @param {string} charId - Whose archive
      * @param {Array<number>} ids - Listing ids
+     * @param {Array<Object>} [logged] - The listing log's copies of them. An import may have stamped one ahead of
+     *   this clock, and a peer still holding it would retire it past a deletion stamped earlier
      * @returns {Promise<boolean>} Whether the deletion is recorded. A failed physical removal after that
      *   leaves the rows hidden, which is what the player asked for, and is logged
      */
-    remove(charId, ids) {
+    remove(charId, ids, logged = []) {
         return this._enqueue(async () => {
             const wanted = new Set(ids);
             let existing;
@@ -408,7 +444,7 @@ class ListingArchive {
                 this.store.forget();
                 existing = await this.store.load(charId);
                 deleted = existing.filter((row) => wanted.has(row.id));
-                if (!(await this._recordGone(charId, { ids, held: deleted }))) return false;
+                if (!(await this._recordGone(charId, { ids, held: [...deleted, ...logged] }))) return false;
             } catch (error) {
                 console.error('[ListingArchive] Failed to record the deletion:', error);
                 return false;
@@ -432,14 +468,15 @@ class ListingArchive {
     /**
      * Empty a character's archive: a permanent clear watermark first, then this device's months.
      * @param {string} charId - Whose archive
+     * @param {Array<Object>} [logged] - The listing log's rows going with it (see {@link remove})
      * @returns {Promise<boolean>} Whether it is gone: the watermark written and the months deleted
      */
-    clear(charId) {
+    clear(charId, logged = []) {
         return this._enqueue(async () => {
             try {
                 this.store.forget();
                 const held = await this.store.load(charId);
-                if (!(await this._recordGone(charId, { clearAll: true, held }))) return false;
+                if (!(await this._recordGone(charId, { clearAll: true, held: [...held, ...logged] }))) return false;
                 return await this.store.clear(charId);
             } catch (error) {
                 console.error('[ListingArchive] Failed to clear the archive:', error);

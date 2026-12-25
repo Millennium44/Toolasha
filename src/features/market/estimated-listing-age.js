@@ -1539,10 +1539,11 @@ class EstimatedListingAge {
         const owner = this._owner();
         await this.loadHistoricalData();
         if (!this._ownsMemory(owner)) return true;
+        const logged = this.knownListings.filter((l) => l.id === listingId);
         // First, and whether or not this device's archive holds the row: the permanent record is what keeps
         // a peer's archived copy, or a stale log row this device retires later, from coming back. A failure
         // changes nothing else, so the caller can say so and leave the row where it is
-        if (!(await listingArchive.remove(owner.charId, [listingId]))) {
+        if (!(await listingArchive.remove(owner.charId, [listingId], logged))) {
             console.error('[EstimatedListingAge] The deletion could not be recorded in the archive');
             return false;
         }
@@ -1605,9 +1606,14 @@ class EstimatedListingAge {
             before = this.knownListings;
             // Stamped, so the archive can tell these rows from stale copies of something deleted or cleared
             // before the import when it retires them months from now
-            const importedAt = Date.now();
+            const stampOf = await listingArchive.importStamps(owner.charId);
+            if (!stampOf) {
+                await this._undoRestoreGraves(taken, owner);
+                return false;
+            }
+            if (!this._ownsMemory(owner)) return false;
             const stamped = (Array.isArray(listings) ? listings : []).map((listing) =>
-                listing && typeof listing === 'object' ? { ...listing, importedAt } : listing
+                listing && typeof listing === 'object' ? { ...listing, importedAt: stampOf(listing.id) } : listing
             );
             const merged = this._mergeListings(this.knownListings, stamped);
             const { kept, dropped } = splitListingRetention(merged);
@@ -1615,7 +1621,9 @@ class EstimatedListingAge {
                 const fromLog = dropped.filter((listing) => !importedIds.has(listing.id));
                 const fromFile = dropped.filter((listing) => importedIds.has(listing.id));
                 const moved = await listingArchive.add(owner.charId, fromLog);
-                const imported = moved.ok ? await listingArchive.add(owner.charId, fromFile, { importedAt }) : moved;
+                const imported = moved.ok
+                    ? await listingArchive.add(owner.charId, fromFile, { importedAt: serverNow() })
+                    : moved;
                 if (!imported.ok) {
                     await this._undoRestoreGraves(taken, owner);
                     return false;
@@ -1664,7 +1672,8 @@ class EstimatedListingAge {
      */
     async clearPersonalListings() {
         const owner = this._owner();
-        const ids = this.knownListings.map((listing) => listing.id).filter((id) => typeof id === 'number');
+        const logged = this.knownListings;
+        const ids = logged.map((listing) => listing.id).filter((id) => typeof id === 'number');
         this.knownListings = [];
         this.rebuildEstimationPoints();
         // The dialog calls this permanent, so it has to outlive a pull: without
@@ -1673,7 +1682,7 @@ class EstimatedListingAge {
         await this._recordGraves(ids, owner, { clearAll: true });
         // The archive behind the log goes too, by the captured character: a switch landing in between
         // must not empty the arriving one's, and must not leave this one's behind either
-        const archiveCleared = await listingArchive.clear(owner.charId);
+        const archiveCleared = await listingArchive.clear(owner.charId, logged);
         if (!this._ownsMemory(owner)) return archiveCleared;
         await this.saveHistoricalData({ overwrite: true, owner });
         return archiveCleared;
