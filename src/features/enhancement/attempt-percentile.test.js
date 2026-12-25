@@ -44,12 +44,25 @@ describe('attemptTailProbability', () => {
 
     test('reads the same fitted distribution the cost percentiles use', () => {
         // One coin per attempt: the tail must be exactly what the cost model
-        // says, or the pre-run p90 and the post-run percentile could disagree
+        // says, or the pre-run p90 and the post-run percentile could disagree.
+        // Whole attempts on a continuous fit: "5 or more" is everything past 4.5
         const expected = costExceedanceProbability(
             costStats({ attempts: 2, attemptsVariance: 2, minAttempts: 1 }, { costPerAttempt: 1 }),
-            5
+            4.5
         );
         expect(attemptTailProbability(geometric, 5)).toBeCloseTo(expected, 12);
+    });
+
+    test('counts the runs that took exactly as many attempts, as the sentence says', () => {
+        // One level at 50%: P(attempts >= n) is exactly 0.5^(n-1). Read at n itself the fit left the runs
+        // of exactly n out, and "2 or more" said 29% of runs where half of them are
+        for (const [observed, exact] of [
+            [2, 0.5],
+            [3, 0.25],
+            [4, 0.125],
+        ]) {
+            expect(Math.abs(attemptTailProbability(geometric, observed) - exact)).toBeLessThan(0.06);
+        }
     });
 
     test('works off a real chain result end to end', () => {

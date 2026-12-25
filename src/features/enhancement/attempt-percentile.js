@@ -52,7 +52,9 @@ export function attemptTailProbability(prediction, observedAttempts) {
     // Every possible run takes at least the physical minimum
     if (observed <= distribution.minimum) return 1;
 
-    return costExceedanceProbability(distribution, observed);
+    // Attempts come in whole numbers and the fit is continuous: "this many or more" starts half an
+    // attempt below the count. Read at the count itself, a +0 to +1 run of 2 showed 23% where 42% is true
+    return costExceedanceProbability(distribution, observed - 0.5);
 }
 
 /**
