@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest';
-import { combatZones, zoneDrops, openableItems, openableDrops } from './drop-sources.js';
+import { combatZones, zoneDrops, openableItems, openableDrops, zonesDroppingItem } from './drop-sources.js';
 
 const itemDetailMap = {
     '/items/coin': { name: 'Coin' },
@@ -146,5 +146,47 @@ describe('openableDrops', () => {
 
     test('something that does not open has nothing in it', () => {
         expect(openableDrops('/items/cheese', data)).toEqual([]);
+    });
+});
+
+describe('zonesDroppingItem tiers', () => {
+    const data = {
+        actionDetailMap: {
+            '/actions/combat/planet': {
+                type: '/action_types/combat',
+                name: 'Planet',
+                maxDifficulty: 5,
+                combatZoneInfo: { fightInfo: { randomSpawnInfo: { spawns: [{ combatMonsterHrid: '/monsters/m' }] } } },
+            },
+            '/actions/combat/den': {
+                type: '/action_types/combat',
+                name: 'Den',
+                maxDifficulty: 2,
+                combatZoneInfo: {
+                    isDungeon: true,
+                    dungeonInfo: {
+                        rewardDropTable: [
+                            { itemHrid: '/items/refinement', dropRate: -0.3, dropRatePerDifficultyTier: 0.6 },
+                        ],
+                    },
+                },
+            },
+        },
+        combatMonsterDetailMap: {
+            '/monsters/m': {
+                dropTable: [{ itemHrid: '/items/rune', dropRate: -0.015, dropRatePerDifficultyTier: 0.005 }],
+                rareDropTable: [{ itemHrid: '/items/charm', dropRate: 0.001 }],
+            },
+        },
+    };
+    const tiers = (hrid) => zonesDroppingItem(hrid, data).map((zone) => zone.difficultyTier);
+
+    test('a tier whose rate is zero is not listed, the rounding residue of zero included', () => {
+        expect(tiers('/items/rune')).toEqual([4, 5]);
+        expect(tiers('/items/refinement')).toEqual([1, 2]);
+    });
+
+    test('a rare drop is read at its own rate on every tier', () => {
+        expect(tiers('/items/charm')).toEqual([0, 1, 2, 3, 4, 5]);
     });
 });

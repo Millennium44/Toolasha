@@ -159,10 +159,26 @@ export function openableDrops(chestHrid, data) {
 }
 
 /**
+ * Whether a drop's chance at a tier is zero, so that tier never yields it: the rate grows by
+ * `dropRatePerDifficultyTier` from a base that can be negative (Change Rune, dungeon refinement chests).
+ * A `rareDropTable` entry is not scaled by tier. A drop with no stated rate is not judged.
+ *
+ * @param {Object} drop - A drop table entry
+ * @param {number} tier - Difficulty tier
+ * @param {boolean} [rare] - From a `rareDropTable`
+ * @returns {boolean}
+ */
+function neverDropsAt(drop, tier, rare = false) {
+    const perTier = rare ? 0 : Number(drop.dropRatePerDifficultyTier) || 0;
+    // The tolerance takes rounding residue (-0.015 + 0.005 * 3) for the zero it is
+    return Number(drop.dropRate) + perTier * tier <= 1e-12;
+}
+
+/**
  * Every combat zone and difficulty tier that can drop an item: a regular zone's monsters (random
  * and boss spawns, `dropTable` and `rareDropTable`, from each drop's `minDifficultyTier` up to the
- * zone's `maxDifficulty`) and a dungeon's completion reward table (every tier). Seek simulates
- * these; the item finder lists them without simulating anything.
+ * zone's `maxDifficulty`) and a dungeon's completion reward table. A tier whose drop rate is zero
+ * is left out. Seek simulates these; the item finder lists them without simulating anything.
  *
  * @param {string} itemHrid
  * @param {{actionDetailMap: Object, combatMonsterDetailMap: Object}} gameData - init_client_data or the sim's payload
@@ -183,8 +199,9 @@ export function zonesDroppingItem(itemHrid, gameData) {
         if (isDungeon) {
             // Dungeon: item comes from the reward drop table (same table for all tiers)
             const rewardDropTable = action.combatZoneInfo?.dungeonInfo?.rewardDropTable;
-            if (rewardDropTable?.some((drop) => drop.itemHrid === itemHrid)) {
-                for (let tier = 0; tier <= maxDifficulty; tier++) {
+            const reward = (rewardDropTable || []).filter((drop) => drop.itemHrid === itemHrid);
+            for (let tier = 0; tier <= maxDifficulty; tier++) {
+                if (reward.some((drop) => !neverDropsAt(drop, tier))) {
                     results.push({ zoneHrid: hrid, difficultyTier: tier, name: action.name });
                 }
             }
@@ -202,7 +219,7 @@ export function zonesDroppingItem(itemHrid, gameData) {
                     if (drop.itemHrid !== itemHrid) continue;
                     const minTier = drop.minDifficultyTier || 0;
                     for (let tier = minTier; tier <= maxDifficulty; tier++) {
-                        validTiers.add(tier);
+                        if (!neverDropsAt(drop, tier)) validTiers.add(tier);
                     }
                 }
 
@@ -210,7 +227,7 @@ export function zonesDroppingItem(itemHrid, gameData) {
                     if (drop.itemHrid !== itemHrid) continue;
                     const minTier = drop.minDifficultyTier || 0;
                     for (let tier = minTier; tier <= maxDifficulty; tier++) {
-                        validTiers.add(tier);
+                        if (!neverDropsAt(drop, tier, true)) validTiers.add(tier);
                     }
                 }
             }
