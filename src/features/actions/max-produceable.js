@@ -100,6 +100,7 @@ class MaxProduceable {
         this.maxProduceableSettingHandler = null; // Handler for the maxProduceable toggle
         this.profitPerHourSettingHandler = null; // Handler for the profit/hr display toggle
         this.expPerHourSettingHandler = null; // Handler for the exp/hr display toggle
+        this.pinnedPageSettingHandler = null; // Takes the pins off when pinned actions go off
         this.profitCalcTimeout = null; // Debounce timer for deferred profit calculations
         this.stopTileScrolls = null; // Undo for the scroll-selection listeners
         this.scrollsChangedTimer = null; // Debounce timer for scroll-selection redraws
@@ -197,6 +198,14 @@ class MaxProduceable {
         config.onSettingChange('actionPanel_showProfitPerHour_production', this.profitPerHourSettingHandler);
         config.onSettingChange('actionPanel_showExpPerHour_production', this.expPerHourSettingHandler);
         config.onSettingChange('actionPanel_hideNegativeProfit', this.profitPerHourSettingHandler);
+
+        // New tiles read this setting as they are drawn; the pins already out would stay, still working
+        this.pinnedPageSettingHandler = (enabled) => {
+            if (enabled) return;
+            document.querySelectorAll('.mwi-action-pin').forEach((el) => el.remove());
+            for (const data of this.actionElements.values()) data.pinElement = null;
+        };
+        config.onSettingChange('actions_pinnedPage', this.pinnedPageSettingHandler);
 
         // The chosen scrolls, the tile setting and the simulation switch change what the tiles show
         this.stopTileScrolls = onTileScrollsChanged(() => {
@@ -1276,6 +1285,11 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
             if (this.expPerHourSettingHandler) {
                 config.offSettingChange('actionPanel_showExpPerHour_production', this.expPerHourSettingHandler);
                 this.expPerHourSettingHandler = null;
+            }
+
+            if (this.pinnedPageSettingHandler) {
+                config.offSettingChange('actions_pinnedPage', this.pinnedPageSettingHandler);
+                this.pinnedPageSettingHandler = null;
             }
 
             // Tiles this module hid for negative profit come back (a tile the filter hides stays hidden)

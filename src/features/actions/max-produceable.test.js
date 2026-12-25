@@ -408,6 +408,35 @@ describe('injectMaxProduceable — re-insertion guard', () => {
     });
 });
 
+describe('switching pinned actions off with tiles on screen', () => {
+    afterEach(() => {
+        maxProduceable.disable();
+        for (const key of Object.keys(settingListeners)) delete settingListeners[key];
+        document.body.innerHTML = '';
+    });
+
+    test('takes the pins off every tile and leaves the counts', async () => {
+        settings.values.actions_pinnedPage = true;
+        await maxProduceable.initialize();
+        const tiles = [0, 1, 2].map(() => {
+            const el = document.createElement('div');
+            el.className = 'SkillAction_skillAction__2j3sd';
+            el.innerHTML = '<div class="SkillAction_name__3fgh">Cheesy Sword</div>';
+            document.body.appendChild(el);
+            maxProduceable.injectMaxProduceable(el);
+            return el;
+        });
+        expect(document.querySelectorAll('.mwi-action-pin')).toHaveLength(3);
+
+        settings.values.actions_pinnedPage = false;
+        for (const callback of [...settingListeners.actions_pinnedPage]) callback(false);
+
+        expect(document.querySelectorAll('.mwi-action-pin')).toHaveLength(0);
+        expect(document.querySelectorAll('.mwi-max-produceable')).toHaveLength(3);
+        for (const el of tiles) expect(maxProduceable.actionElements.get(el).pinElement).toBeNull();
+    });
+});
+
 describe('disable unregisters the setting-change listeners it registered', () => {
     afterEach(() => {
         maxProduceable.disable();
