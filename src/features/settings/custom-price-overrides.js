@@ -14,7 +14,7 @@
 
 import marketAPI from '../../api/marketplace.js';
 import { createCuratedRecord, mergeMaps } from '../../utils/persisted-record.js';
-import { storeHridsFor } from '../../utils/talisman-belt-aliases.js';
+import { otherBeltHrid } from '../../utils/talisman-belt-aliases.js';
 
 const STORAGE_KEY = 'Toolasha_customPriceOverrides';
 
@@ -108,12 +108,14 @@ export async function getCustomPriceOverridesAsync() {
  */
 export function getCustomPrice(itemHrid, enhancementLevel = 0, side = 'sell') {
     const overrides = getCustomPriceOverrides();
+    if (!itemHrid) return null;
+    const usable = (price) => price !== undefined && price !== null && price !== '';
+    const own = overrides[`${itemHrid}:${enhancementLevel}`]?.[side];
+    if (usable(own)) return own;
     // A belt's price saved under its other hrid (the 2026-12-13 rename) still applies; the hrid asked with wins
-    for (const hrid of storeHridsFor(itemHrid)) {
-        const price = overrides[`${hrid}:${enhancementLevel}`]?.[side];
-        if (price !== undefined && price !== null && price !== '') return price;
-    }
-    return null;
+    const other = otherBeltHrid(itemHrid);
+    const aliased = other ? overrides[`${other}:${enhancementLevel}`]?.[side] : null;
+    return usable(aliased) ? aliased : null;
 }
 
 /**

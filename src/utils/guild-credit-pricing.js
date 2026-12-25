@@ -32,6 +32,23 @@ function lookupOptions(mode, side, context) {
     return side ? { mode, side } : { mode };
 }
 
+/** Item map → its items that convert into guild credits: a small part of the map, fixed for as long as the map is */
+const convertibleItems = new WeakMap();
+
+/**
+ * The items that convert into guild credits, in the item map's own order.
+ * @param {Object} itemDetailMap - The game's item map, replaced (never edited) when the game sends a new one
+ * @returns {Array<[string, Object]>} [itemHrid, item details]
+ */
+function convertibleEntries(itemDetailMap) {
+    let entries = convertibleItems.get(itemDetailMap);
+    if (!entries) {
+        entries = Object.entries(itemDetailMap).filter(([, item]) => item.guildCreditConversions?.length > 0);
+        convertibleItems.set(itemDetailMap, entries);
+    }
+    return entries;
+}
+
 /**
  * Cheapest gold cost of one credit of each type, by conversion.
  * @param {string} [mode='ask'] - Pricing side: 'ask' to buy the items in, 'bid' to value what you hand over
@@ -46,10 +63,8 @@ export function buildGoldPerCredit(mode = 'ask', { side, context } = {}) {
     const itemDetailMap = dataManager.getInitClientData()?.itemDetailMap || {};
     const cheapest = {};
 
-    for (const [hrid, item] of Object.entries(itemDetailMap)) {
-        const conversions = item.guildCreditConversions || [];
-        if (conversions.length === 0) continue;
-
+    for (const [hrid, item] of convertibleEntries(itemDetailMap)) {
+        const conversions = item.guildCreditConversions;
         // One lookup per item, not one per conversion - this runs over the whole item map
         const { price, estimated } = getItemPriceInfo(hrid, lookupOptions(mode, side, context));
         // "Cheapest item that yields a credit" is a claim about what you could actually buy.

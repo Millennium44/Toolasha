@@ -218,3 +218,32 @@ describe('transaction side', () => {
         expect(mocks.sides.every((side) => side === undefined)).toBe(true);
     });
 });
+
+describe('the items that convert', () => {
+    test('are picked out of the item map once, and again for a new map', () => {
+        let walks = 0;
+        const ownKeys = (target) => {
+            walks++;
+            return Reflect.ownKeys(target);
+        };
+        const watched = (map) => new Proxy(map, { ownKeys });
+        mocks.prices['/items/cheese'] = 1000;
+        mocks.prices['/items/milk'] = 200;
+        const items = mocks.clientData.itemDetailMap;
+        mocks.clientData = { itemDetailMap: watched(items) };
+
+        expect(buildGoldPerCredit()).toEqual({ [CREDIT]: 500 });
+        mocks.prices['/items/milk'] = 100;
+        expect(buildGoldPerCredit('bid')).toEqual({ [CREDIT]: 250 });
+        expect(walks).toBe(1);
+
+        const brie = {
+            name: 'Brie',
+            guildCreditConversions: [{ creditItemHrid: CREDIT, itemCount: 1, creditCount: 9 }],
+        };
+        mocks.prices['/items/brie'] = 9;
+        mocks.clientData = { itemDetailMap: watched({ ...items, '/items/brie': brie }) };
+        expect(buildGoldPerCredit()).toEqual({ [CREDIT]: 1 });
+        expect(walks).toBe(2);
+    });
+});

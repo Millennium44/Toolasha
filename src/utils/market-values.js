@@ -331,12 +331,11 @@ function applyOrderBookBands(data, now = Date.now()) {
  * The game's pushed band for one item and level, while fresh.
  * @param {string} itemHrid - Item HRID
  * @param {number} enhancementLevel - Enhancement level
- * @param {number} [now=Date.now()] - Current time
  * @returns {{min:number, max:number}|null}
  */
-function wireBandFor(itemHrid, enhancementLevel, now = Date.now()) {
+function wireBandFor(itemHrid, enhancementLevel) {
     const band = wireBands.get(`${itemHrid}:${enhancementLevel}`);
-    if (!band || now - band.at > WIRE_BAND_TTL_MS) return null;
+    if (!band || Date.now() - band.at > WIRE_BAND_TTL_MS) return null;
     return { min: band.min, max: band.max };
 }
 
