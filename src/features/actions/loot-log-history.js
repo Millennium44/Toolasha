@@ -5,6 +5,7 @@
 
 import storage from '../../core/storage.js';
 import dataManager from '../../core/data-manager.js';
+import { serverNow } from '../../core/server-clock.js';
 import { createChunkedHistory, timeChunkId, recordKeysFor } from '../../utils/chunked-history.js';
 import { registerSyncRetention } from '../../utils/sync-merge-registry.js';
 import { lootEntryIdentity, isMoreCompleteEntry } from './loot-log-analytics.js';
@@ -192,6 +193,9 @@ class LootLogHistory {
             // A deletion also covers any copy no further along than the one
             // deleted: a peer's older snapshot, or a partial row of the same run
             revisionOf: (entry) => Number(entry?.actionCount),
+            // The later of two devices' deletions stands, so both are on one clock: a slower one's second clear, of a
+            // run that had gone on, would otherwise lose to the other's first and the run come back
+            clock: serverNow,
             // No copy of its own: every merge and read goes through the store's memory, which re-reads
             // what a pull wrote, and every write is folded, so a pull lands under the running page
             liveSafe: true,

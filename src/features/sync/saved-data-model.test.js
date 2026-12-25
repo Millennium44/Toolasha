@@ -910,6 +910,7 @@ describe('random orders end where the model says', () => {
     // The loot, archive and chat seeds each failed on the code before the fixes they led to
     test.each([
         ['loot', 3, true, {}],
+        ['loot', 3023, true, NO_FAULTS],
         ['archive', 35, true, {}],
         ['archive', 41, true, {}],
         ['ledger', 3, true, {}],
