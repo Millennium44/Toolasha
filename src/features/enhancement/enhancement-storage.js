@@ -19,11 +19,13 @@
  * merged away, and dropped the ones it had started):
  *
  * - a session only the other tab has is kept, and joins this tab's list;
- * - a session both have goes to the copy with the later activity stamp, and on
- *   a tie the one with more attempts (a merge folds attempts in without moving
- *   the stamp); otherwise this tab's copy stands;
- * - a removal, from either tab, is a tombstone under its own key: the id and
- *   when it went. Tombstones are read fresh before every merge. One older than
+ * - a session both have goes to the copy with more attempts, and on a tie the
+ *   one with the later activity stamp; otherwise this tab's copy stands. Attempts
+ *   first: a session only ever gains them, while a stale copy closed by a reload,
+ *   or by a device whose clock runs fast, can carry the later stamp;
+ * - a removal, from either tab, is a tombstone under its own key: the id, when
+ *   it went and how far the removed copy was (`utils/session-marks.js`). A copy
+ *   with more attempts than that outlives it. Tombstones are read fresh before every merge. One older than
  *   {@link TOMBSTONE_TTL_MS} is pruned by a sessions fold that reads the stored
  *   map without its id — never on age alone, since a stale writer (a closing
  *   tab, a departing character) can have put the session back meanwhile, and
@@ -38,11 +40,29 @@
  * readwrite transaction, which IndexedDB serializes across tabs. A read and a
  * later write would let both tabs read the same old map and the second write
  * drop the first one's sessions.
+ *
+ * Two devices fold the same way (the sync merges at the end of this file): sessions
+ * by id, less the ones the two sides' tombstones hide, the later act on each id
+ * winning. A sync pull therefore clears no tombstone. A backup restore still does,
+ * which is what tells every other device that the session was put back.
  */
 
 import dataManager from '../../core/data-manager.js';
 import { readScoped, writeScoped } from '../../utils/character-key.js';
 import { createCuratedRecord } from '../../utils/persisted-record.js';
+import { serverNow } from '../../core/server-clock.js';
+import {
+    activityOf,
+    attemptsOf,
+    hides,
+    mergeMarks,
+    putMark,
+    readMarks,
+    resolveMarks,
+    undone,
+    writeMarks,
+} from '../../utils/session-marks.js';
+import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { getOfflineGaps, unionOfflineGaps } from './enhancement-session.js';
 
 const STORAGE_KEY = 'enhancementTracker_sessions';
@@ -54,30 +74,14 @@ const STORAGE_STORE = 'settings'; // Use existing 'settings' store
 export const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 /**
- * When a session last moved — the same reading the tracker's "most recent" uses.
- * @param {Object} session
- * @returns {number}
- */
-function activityOf(session) {
-    return Math.max(
-        session?.endTime || 0,
-        session?.lastAttempt?.timestamp || 0,
-        session?.lastUpdateTime || 0,
-        session?.startTime || 0
-    );
-}
-
-/**
  * Whether the stored copy of a session should replace this tab's.
  * @param {Object} stored
  * @param {Object} held
  * @returns {boolean}
  */
 function storedIsNewer(stored, held) {
-    const storedAt = activityOf(stored);
-    const heldAt = activityOf(held);
-    if (storedAt !== heldAt) return storedAt > heldAt;
-    return (stored?.totalAttempts || 0) > (held?.totalAttempts || 0);
+    if (attemptsOf(stored) !== attemptsOf(held)) return attemptsOf(stored) > attemptsOf(held);
+    return activityOf(stored) > activityOf(held);
 }
 
 /**
@@ -112,15 +116,34 @@ function emptyGraves() {
  * @param {Object} graves - `{id: removedAt}`, read from storage or committed to it
  */
 function noteSeenGraves(graves) {
-    if (!graves || typeof graves !== 'object') return;
-    for (const [id, at] of Object.entries(graves)) {
-        if (Number.isFinite(at) && !(seenGraves[id] >= at)) seenGraves[id] = at;
+    for (const [id, { at }] of readMarks(graves)) {
+        if (!(seenGraves[id] >= at)) seenGraves[id] = at;
     }
 }
 
 /**
+ * The fold of {@link mergeTombstones} and {@link mergeDepartingTombstones}.
+ * @param {Object|null} read - `stored`, or null when it is a map the record made itself
+ * @param {Object} stored - Tombstones
+ * @param {Object} memory - Tombstones
+ * @param {Object} seen - `{id: at}` this tab has seen stored
+ * @param {Object} [pruned] - `{id: at}` a sessions fold pruned
+ * @returns {Object}
+ */
+function foldGraves(read, stored, memory, seen, pruned = {}) {
+    const [theirs, mine] = [readMarks(stored), readMarks(memory)];
+    if (read) {
+        for (const [id, { at }] of mine) if (!theirs.has(id) && seen[id] >= at) mine.delete(id);
+    }
+    for (const side of [theirs, mine]) {
+        for (const [id, { at }] of side) if (pruned[id] >= at) side.delete(id);
+    }
+    return writeMarks(mergeMarks(theirs, mine));
+}
+
+/**
  * Tombstones from both sides, each id at its latest removal, less the ones a
- * sessions fold pruned (see {@link pruneExpiredGraves}). Age alone drops nothing.
+ * sessions fold pruned (see {@link settleGraves}). Age alone drops nothing.
  *
  * A tombstone this tab holds that the stored map no longer has, and that this
  * tab has seen stored at that removal or a later one, was taken off by someone
@@ -136,15 +159,7 @@ function noteSeenGraves(graves) {
  */
 function mergeTombstones(stored, memory) {
     const read = stored && typeof stored === 'object' && !madeEmpty.has(stored) ? stored : null;
-    const out = {};
-    for (const side of [stored, memory]) {
-        if (!side || typeof side !== 'object') continue;
-        for (const [id, at] of Object.entries(side)) {
-            if (!Number.isFinite(at) || prunedGraves[id] >= at) continue;
-            if (side === memory && read && !Object.hasOwn(read, id) && seenGraves[id] >= at) continue;
-            if (!(out[id] >= at)) out[id] = at;
-        }
-    }
+    const out = foldGraves(read, stored, memory, seenGraves, prunedGraves);
     if (read) noteSeenGraves(read);
     return out;
 }
@@ -163,16 +178,7 @@ let departingSeen = {};
  */
 function mergeDepartingTombstones(stored, memory) {
     const read = stored && typeof stored === 'object' && !madeEmpty.has(stored) ? stored : null;
-    const out = {};
-    for (const side of [stored, memory]) {
-        if (!side || typeof side !== 'object') continue;
-        for (const [id, at] of Object.entries(side)) {
-            if (!Number.isFinite(at)) continue;
-            if (side === memory && read && !Object.hasOwn(read, id) && departingSeen[id] >= at) continue;
-            if (!(out[id] >= at)) out[id] = at;
-        }
-    }
-    return out;
+    return foldGraves(read, stored, memory, departingSeen);
 }
 
 /**
@@ -194,8 +200,11 @@ const tombstoneRecord = createCuratedRecord({
     label: 'EnhancementStorage',
 });
 
-/** Ids this tab has held since its last reset — a held id that disappears was removed here */
-let knownIds = new Set();
+/** Sessions this tab has held since its last reset, by id: a held id that disappears was removed here */
+let knownIds = new Map();
+
+/** @returns {Map<string, Object>} A sessions map's sessions by id */
+const heldIn = (sessions) => new Map(Object.entries(sessions || {}));
 
 /**
  * Sessions this tab removed that storage may still hold: removed here, and not yet missing from a sessions map
@@ -220,13 +229,14 @@ function noteLandedRemovals(sessions) {
  * @param {Object} sessions - This tab's sessions map
  */
 function noteRemovals(sessions) {
-    const now = Date.now();
+    const now = serverNow();
     let removed = false;
-    for (const id of knownIds) {
+    for (const [id, session] of knownIds) {
         if (sessions && Object.hasOwn(sessions, id)) continue;
         // Later than any removal of it seen stored, so a removal made again after another tab cleared that
         // one is never read as the cleared one (see mergeTombstones)
-        tombstoneRecord.get()[id] = seenGraves[id] >= now ? seenGraves[id] + 1 : now;
+        const at = seenGraves[id] >= now ? seenGraves[id] + 1 : now;
+        putMark(tombstoneRecord.get(), id, { at, dead: true, attempts: attemptsOf(session) });
         knownIds.delete(id);
         unlandedRemovals.add(id);
         removed = true;
@@ -279,12 +289,13 @@ function adoptInPlace(held, stored) {
  * @returns {Object} `held`
  */
 function foldSessions(stored, held, graves, storedGraves = graves) {
+    const [heldMarks, storedMarks] = [readMarks(graves), readMarks(storedGraves)];
     // Stored order first, then this tab's new ones — the order a plain map fold gives,
     // and the one the panel numbers sessions by
     const merged = new Map();
     if (stored && typeof stored === 'object' && stored !== held) {
         for (const [id, session] of Object.entries(stored)) {
-            if (Object.hasOwn(storedGraves, id) || session == null) continue;
+            if (session == null || hides(storedMarks.get(id), session)) continue;
             const mine = held[id];
             if (mine == null) {
                 merged.set(id, session);
@@ -314,7 +325,7 @@ function foldSessions(stored, held, graves, storedGraves = graves) {
         }
     }
     for (const [id, session] of Object.entries(held)) {
-        if (!Object.hasOwn(graves, id) && !merged.has(id)) merged.set(id, session);
+        if (!hides(heldMarks.get(id), session) && !merged.has(id)) merged.set(id, session);
     }
     for (const id of Object.keys(held)) delete held[id];
     for (const [id, session] of merged) held[id] = session;
@@ -334,8 +345,8 @@ function mergeSessions(stored, memory) {
     // Before the fold: what it read is what storage holds, whatever this fold goes on to write
     noteLandedRemovals(stored);
     foldSessions(stored, held, tombstoneRecord.get());
-    knownIds = new Set(Object.keys(held));
-    pruneExpiredGraves(stored);
+    knownIds = heldIn(held);
+    settleGraves(stored, held);
     return held;
 }
 
@@ -343,21 +354,39 @@ function mergeSessions(stored, memory) {
  * Prune the tombstones past {@link TOMBSTONE_TTL_MS} whose session the stored map,
  * as this fold read it, no longer holds. One it still holds — written back by a
  * stale tab after the removal — stays: this fold drops the session from what it
- * writes, and the next fold, finding it gone, prunes the tombstone.
+ * writes, and the next fold, finding it gone, prunes the tombstone. Also marks as
+ * undone the deletion of a session the fold kept.
  * @param {Object} stored - The stored sessions map this fold read
+ * @param {Object} held - What the fold came to
  */
-function pruneExpiredGraves(stored) {
-    const cutoff = Date.now() - TOMBSTONE_TTL_MS;
+function settleGraves(stored, held) {
+    const now = serverNow();
     const graves = tombstoneRecord.get();
-    let pruned = false;
-    for (const [id, at] of Object.entries(graves)) {
-        if (!(at < cutoff)) continue;
-        if (stored && typeof stored === 'object' && Object.hasOwn(stored, id)) continue;
-        if (!(prunedGraves[id] >= at)) prunedGraves[id] = at;
-        delete graves[id];
-        pruned = true;
+    let changed = false;
+    for (const [id, mark] of readMarks(graves)) {
+        if (mark.dead && Object.hasOwn(held, id)) {
+            // A copy further along than the one deleted: the deletion is undone, for older builds too
+            putMark(graves, id, undone(mark));
+            changed = true;
+            continue;
+        }
+        // An undone deletion is kept twice as long, so no device still holding the deletion outlasts it
+        if (!(mark.at < now - TOMBSTONE_TTL_MS * (mark.dead ? 1 : 2))) continue;
+        if (mark.dead && stored && typeof stored === 'object' && Object.hasOwn(stored, id)) continue;
+        if (!(prunedGraves[id] >= mark.at)) prunedGraves[id] = mark.at;
+        putMark(graves, id, null);
+        changed = true;
     }
-    if (pruned) tombstoneRecord.save();
+    if (changed) tombstoneRecord.save();
+}
+
+/**
+ * @param {Object} graves - Tombstones
+ * @param {Set<string>} ids
+ * @returns {Object} The tombstones of those ids alone
+ */
+function marksOf(graves, ids) {
+    return writeMarks(new Map([...readMarks(graves)].filter(([id]) => ids.has(id))));
 }
 
 /**
@@ -374,12 +403,8 @@ function mergeSessionsBeforeTeardown(stored, memory) {
     noteRemovals(held);
     noteLandedRemovals(stored);
     const graves = tombstoneRecord.get();
-    const removals = {};
-    for (const id of unlandedRemovals) {
-        if (Object.hasOwn(graves, id)) removals[id] = graves[id];
-    }
-    foldSessions(stored, held, graves, removals);
-    knownIds = new Set(Object.keys(held));
+    foldSessions(stored, held, graves, marksOf(graves, unlandedRemovals));
+    knownIds = heldIn(held);
     return held;
 }
 
@@ -452,7 +477,7 @@ export async function saveSessions(sessions) {
     sessionsHeld = true;
     noteRemovals(sessions);
     // Held from here on, stored or not: one removed before any fold has run is still this tab's removal
-    knownIds = new Set(Object.keys(sessions || {}));
+    knownIds = heldIn(sessions);
     sessionsRecord.set(sessions);
     sessionsRecord.save();
 }
@@ -586,10 +611,7 @@ export function resetPendingSessionCache() {
     departingGraves = { ...tombstoneRecord.get() };
     // Before the reset issues the departing tombstone write, whose fold reads it
     departingSeen = { ...seenGraves };
-    departingRemovals = {};
-    for (const id of unlandedRemovals) {
-        if (Object.hasOwn(departingGraves, id)) departingRemovals[id] = departingGraves[id];
-    }
+    departingRemovals = marksOf(departingGraves, unlandedRemovals);
     unlandedRemovals = new Set();
     sessionsRecord.reset();
     tombstoneRecord.reset();
@@ -597,7 +619,7 @@ export function resetPendingSessionCache() {
     prunedGraves = {};
     // As is what this tab has seen stored: the arriving character's map is another key
     seenGraves = {};
-    knownIds = new Set();
+    knownIds = new Map();
     sessionsHeld = false;
     pendingCurrentSessionId = undefined;
     hasPendingCurrentSessionId = false;
@@ -607,3 +629,141 @@ export function resetPendingSessionCache() {
 // reload would otherwise serve the departing character's list to the arriving
 // one — and, worse, write it back under the arriving character's key.
 dataManager.on('character_switching', () => resetPendingSessionCache());
+
+/**
+ * One key's value on each side of a sync fold, this device's (or the older revision's) first.
+ * @param {Object} context - The fold context
+ * @param {string} base - The key wanted, unscoped
+ * @param {string} from - The base of the key being folded
+ * @returns {[*, *]}
+ */
+function sidesOf(context, base, from) {
+    const key = base + context.key.slice(from.length);
+    return context.sides.map((side) => side?.[key]);
+}
+
+/**
+ * The fold context with the two values in hand put in their places: a pull folds again as it writes, by when another
+ * tab may have saved a newer copy than the one `sides` was read with.
+ * @param {*} local - The merge's first argument
+ * @param {*} incoming - Its second
+ * @param {Object} context
+ * @returns {Object}
+ */
+function withArguments(local, incoming, context) {
+    const [ours, theirs] = context.sides;
+    const [mine, other] = theirs?.[context.key] === local ? [incoming, local] : [local, incoming];
+    return {
+        ...context,
+        sides: [
+            { ...ours, [context.key]: mine },
+            { ...theirs, [context.key]: other },
+        ],
+    };
+}
+
+/**
+ * Both sides' tombstones folded, judged against both sides' sessions.
+ *
+ * An expired tombstone of the other side is not news, and an upload carries none (as `chunked-history.js` ages
+ * them): otherwise the gist would hand back for ever what every device has pruned. One that still hides a stored
+ * copy is kept whatever its age, or that copy would come back.
+ * @param {Object} context - The fold context
+ * @param {string} from - The base of the key being folded
+ * @returns {Map<string, import('../../utils/session-marks.js').Mark>}
+ */
+function sharedMarks(context, from) {
+    const now = serverNow();
+    const sessions = sidesOf(context, STORAGE_KEY, from);
+    return resolveMarks(sidesOf(context, TOMBSTONE_KEY, from), sessions, (id, mark, side) => {
+        if (side === 0 && !context.forUpload) return true;
+        if (mark.dead && sessions.some((map) => map?.[id])) return true;
+        return !(mark.at < now - TOMBSTONE_TTL_MS * (mark.dead ? 1 : 2));
+    });
+}
+
+const isMap = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * Two devices' sessions: every session either holds, less the deleted ones, each at its furthest copy with what
+ * the other copy alone knows (see {@link foldSessions}). Neither argument is changed.
+ * @param {Object|null} local
+ * @param {Object|null} incoming
+ * @param {Object} context - `sides` and `key`, see `utils/sync-merge-registry.js`
+ * @returns {Object}
+ */
+function mergeSyncedSessions(local, incoming, context) {
+    const graves = context?.sides ? writeMarks(sharedMarks(withArguments(local, incoming, context), STORAGE_KEY)) : {};
+    const [base, held] = [local, incoming].map((value) => (isMap(value) ? structuredClone(value) : {}));
+    const merged = foldSessions(base, held, graves);
+    for (const [id, session] of Object.entries(merged)) {
+        const gaps = unionByLogin(session?.offlineGaps, local?.[id]?.offlineGaps, incoming?.[id]?.offlineGaps);
+        if (gaps.length > 0) session.offlineGaps = gaps;
+    }
+    return merged;
+}
+
+/**
+ * Offline gaps from every copy of a session, one per login, the first list's copy where several have it.
+ * @param {...Array<{from: number, to: number}>} lists
+ * @returns {Array<Object>}
+ */
+function unionByLogin(...lists) {
+    const byLogin = new Map();
+    for (const gap of lists.flatMap((list) => (Array.isArray(list) ? list : []))) {
+        const login = `${gap?.from}|${gap?.to}`;
+        if (!byLogin.has(login)) byLogin.set(login, gap);
+    }
+    return [...byLogin.values()];
+}
+
+/**
+ * Which session is running, of the two sides' answers: one that is still there and not finished, the later active
+ * one of two. A deleted or finished session is never named.
+ * @param {string|null} local
+ * @param {string|null} incoming
+ * @param {Object} context
+ * @returns {string|null}
+ */
+function mergeCurrentSession(local, incoming, context) {
+    const maps = context?.sides ? sidesOf(context, STORAGE_KEY, CURRENT_SESSION_KEY).filter(isMap) : [];
+    if (maps.length === 0) return incoming;
+    const marks = sharedMarks(context, CURRENT_SESSION_KEY);
+    const furthest = (id) => {
+        const copies = maps.map((map) => map[id]).filter((copy) => copy && !hides(marks.get(id), copy));
+        return copies.reduce((best, copy) => (best && !storedIsNewer(copy, best) ? best : copy), null);
+    };
+    let best = null;
+    for (const id of [incoming, local]) {
+        const session = id ? furthest(id) : null;
+        if (!session || session.state === 'completed') continue;
+        if (!best || activityOf(session) > activityOf(best.session)) best = { id, session };
+    }
+    return best?.id ?? null;
+}
+
+const COMPANIONS = [STORAGE_KEY, TOMBSTONE_KEY];
+for (const [base, merge, label] of [
+    [STORAGE_KEY, mergeSyncedSessions, 'Enhancement sessions'],
+    [
+        TOMBSTONE_KEY,
+        (local, incoming, context) =>
+            writeMarks(
+                context?.sides
+                    ? sharedMarks(withArguments(local, incoming, context), TOMBSTONE_KEY)
+                    : mergeMarks(readMarks(local), readMarks(incoming))
+            ),
+        'Deleted enhancement sessions',
+    ],
+    [CURRENT_SESSION_KEY, mergeCurrentSession, 'Running enhancement session'],
+]) {
+    registerSyncMerge({
+        store: STORAGE_STORE,
+        base,
+        label,
+        merge,
+        wantsContext: true,
+        pull: merge,
+        companions: (key) => COMPANIONS.map((companion) => companion + key.slice(base.length)),
+    });
+}

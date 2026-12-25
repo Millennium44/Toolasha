@@ -54,7 +54,13 @@
  */
 
 /**
- * @typedef {(local: *, incoming: *, context?: {forUpload?: boolean, download?: Object<string, *>}) => *} SyncMerge
+ * @typedef {(local: *, incoming: *, context?: {forUpload?: boolean, download?: Object<string, *>, key?: string,
+ *   sides?: [Object<string, *>, Object<string, *>]}) => *} SyncMerge
+ * `context.key` is the key being folded, and `context.sides` what each side holds in its store, for a merge that must
+ * read other keys beside it (a record's deletions): this device's first, then the gist's or the download's; the older
+ * revision first when two are folded. The order does not follow the arguments, which an upload may turn round. On a
+ * pull this device's side holds only the keys the registration names as `companions`. Every fold the sync makes
+ * hands them, so a merge answers alike when building an upload and when asked whether one is needed.
  * `context.download`, handed to a registration's own `pull` (see `foldPull`), is every key the download
  * holds in the record's store, as it came. A merged upload hands it too, beside `forUpload`, to a merge that
  * asked for the context: the gist's keys in that store.
@@ -85,6 +91,8 @@
  *   hold, so a pulled copy is adopted without a reload and the write latch leaves its keys open
  * @property {((local: *, folded: *) => boolean)|null} sameAs - Whether a fold that differs from the local copy
  *   in text changes nothing the player holds (see `registerSyncMerge`)
+ * @property {((key: string) => Array<string>)|null} companions - The other keys of the store a fold of this key reads
+ *   on both sides (`context.sides`)
  * @property {((key: string, value: *) => Record<string, *>|null)|null} split - For a retired key whose
  *   owner moves its entries into other keys on first read: the keys and values it would move them into
  */
@@ -144,6 +152,9 @@ export function scopedKeyMatcher(base) {
  *   into other keys and then deletes: given the key and a value, the keys (each owned by a registered merge) and
  *   values the migration would write, or null when it cannot say. Sync then carries those instead of the retired
  *   key wherever this device does not hold it, so a pull does not write back a key the next read deletes again
+ * @param {(key: string) => Array<string>} [options.companions] - The keys of the same store a fold of `key` has to read
+ *   on both sides, as `context.sides`. A pull reads this device's copies first, and holds the key back when one cannot
+ *   be read
  * @param {(local: *, folded: *) => boolean} [options.sameAs] - Whether a pull's fold of this record changes
  *   nothing a player holds, though its text differs from the local copy (defaults and empty fields the fold adds,
  *   view state it takes from the download). A pull whose fold is the same leaves the key out of the write, so it
@@ -166,6 +177,7 @@ export function registerSyncMerge({
     liveSafe = false,
     split,
     sameAs,
+    companions,
 }) {
     if (!store) throw new Error('[SyncMergeRegistry] registerSyncMerge needs a store');
     if (typeof merge !== 'function') throw new Error('[SyncMergeRegistry] registerSyncMerge needs a merge()');
@@ -213,6 +225,7 @@ export function registerSyncMerge({
         liveSafe: liveSafe === true,
         split: typeof split === 'function' ? split : null,
         sameAs: typeof sameAs === 'function' ? sameAs : null,
+        companions: typeof companions === 'function' ? companions : null,
         claim,
     };
 

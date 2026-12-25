@@ -150,7 +150,8 @@ describe('moveScopedData', () => {
             heal();
             expect((await claimLegacyData('marketChar')).failed).toEqual([]);
             expect(settings().get(`${SESSIONS}_marketChar`)).toEqual({ s1: {} });
-            expect(settings().get(`${GRAVES}_marketChar`)).toEqual({ s0: 5 });
+            // s1, deleted here before, is marked as put back so no other device deletes it again
+            expect(settings().get(`${GRAVES}_marketChar`)).toEqual({ s0: 5, 'through:0:s1': expect.any(Number) });
             expect(settings().has(GRAVES)).toBe(false);
         });
     });

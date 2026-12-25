@@ -1299,6 +1299,18 @@ async function mergeLocalHistories(payload, baseline = null, plainFold = null, k
                     held.push({ store: storeName, key, label: registration.label });
                     continue;
                 }
+                // What the fold reads beside the key. A copy that cannot be read is not an empty one: folded without
+                // this device's deletions, the download would bring back what it deleted
+                const beside = await readCompanions(registration, storeName, key);
+                if (beside === null) {
+                    delete entries[key];
+                    held.push({ store: storeName, key, label: registration.label });
+                    continue;
+                }
+                // Only a merge that names companions reads this; every other keeps the context it had
+                const foldContext = registration.companions
+                    ? { ...context, key, sides: [beside, context.download] }
+                    : context;
                 const id = baselineId(storeName, key);
                 // A key a full-backup restore wrote is folded whatever the last
                 // exchange was: the restored copy can lack entries the gist holds
@@ -1314,8 +1326,8 @@ async function mergeLocalHistories(payload, baseline = null, plainFold = null, k
                         (Boolean(keepLocal?.(storeName, key)) || (gistUnmoved && valueHash(local) !== was.local)) &&
                         registration.mergeForPull === registration.merge;
                     return localWins
-                        ? registration.merge(pulled, local)
-                        : registration.foldPull(local, pulled, context);
+                        ? registration.merge(pulled, local, registration.companions ? foldContext : undefined)
+                        : registration.foldPull(local, pulled, foldContext);
                 };
                 // The report is only consumed for committed keys. A later abort invalidates every outcome here.
                 const recordRefold = (refold) => (stored, value) => {
@@ -1336,6 +1348,9 @@ async function mergeLocalHistories(payload, baseline = null, plainFold = null, k
                     return next;
                 };
                 if (!probed.found || probed.value == null) {
+                    // Nothing here, but the keys beside it have a say: no session running is an answer when the
+                    // one the gist names was deleted here
+                    if (Object.keys(beside).length > 0) entries[key] = fold(null);
                     (refolds[storeName] ||= {})[key] = recordRefold(refoldIfAppeared(fold));
                     continue;
                 }
@@ -1398,6 +1413,26 @@ async function mergeLocalHistories(payload, baseline = null, plainFold = null, k
     }
 
     return { merged, failed, held, same, refolds, refolded };
+}
+
+/**
+ * This device's copies of the keys a fold reads beside its own (a registration's `companions`).
+ * @param {Object} registration - From `mergeForKey`
+ * @param {string} storeName - Object store
+ * @param {string} key - The key being folded
+ * @returns {Promise<Record<string, *>|null>} The stored ones by key; null when one could not be read
+ */
+async function readCompanions(registration, storeName, key) {
+    const beside = {};
+    for (const companion of registration.companions?.(key) || []) {
+        const read = await storage.tryGet(companion, storeName);
+        if (!read) {
+            console.error(`[Sync] ${storeName}/${companion} could not be read; leaving ${key} as it is.`);
+            return null;
+        }
+        if (read.found) beside[companion] = read.value;
+    }
+    return beside;
 }
 
 /**
@@ -2800,6 +2835,9 @@ async function weighAgainstLocal(payload, baseline, foldsSame = new Set(), keepL
                 tombstoneCompanionKey(storeName, key, { recordOnly: true }) &&
                 !carried.has(companion) &&
                 !addedSinceExchange(baseline, storeName, companion) &&
+                // A record whose merge reads its deletions was folded without the ones that hide it, and a pull
+                // clears none of them
+                !mergeForKey(storeName, key)?.companions &&
                 hidesAny(local[companion], entries[key])
             ) {
                 // The download carries no tombstones for this record, and this
@@ -3045,7 +3083,7 @@ function* mergeForUploadSteps(
         // The upload context with the gist's keys in this store, as a pull's context carries them: a chunked
         // history's record fold reads the restore marks there, so a device still holding a deletion that another
         // device's restore overruled does not strip the restored row from the gist's copy
-        const uploadContext = Object.freeze({ ...UPLOAD_CONTEXT, download: theirs });
+        const uploadContext = Object.freeze({ ...UPLOAD_CONTEXT, download: theirs, sides: [mine, theirs] });
         for (const [key, value] of Object.entries(mine)) {
             if (!Object.hasOwn(theirs, key)) {
                 // The gist holds the map and no stamps for it (an older build pushed it): the map's fold writes the
@@ -3101,6 +3139,7 @@ function* mergeForUploadSteps(
                 continue;
             }
             if (registration) {
+                const foldContext = registration.companions ? { ...uploadContext, key } : uploadContext;
                 try {
                     // This device as the base and the gist as the incoming side,
                     // the way every pull folds: whatever a fold cannot combine
@@ -3115,8 +3154,8 @@ function* mergeForUploadSteps(
                     // setting would upload the trimmed copy and delete, from the
                     // gist, history the other device keeps (see UPLOAD_CONTEXT)
                     out[key] = mineMoved
-                        ? registration.merge(theirs[key], value, uploadContext)
-                        : registration.merge(value, theirs[key], uploadContext);
+                        ? registration.merge(theirs[key], value, foldContext)
+                        : registration.merge(value, theirs[key], foldContext);
                 } catch (error) {
                     console.error(
                         `[Sync] Merging ${storeName}/${key} for upload failed; keeping the gist's copy:`,
@@ -3239,12 +3278,19 @@ function* addsToRemoteSteps(localText, remoteText, { forUpload = true } = {}) {
             const registration = mergeForKey(storeName, key);
             let folded = value;
             if (registration) {
+                // The same companions the upload's fold reads: judged without them this would see news in a session
+                // the gist has as deleted, and push for ever
+                const beside = registration.companions ? { key, sides: [entries, theirs] } : null;
                 try {
                     // Folded the way the gist takes an upload, or — asked of a
                     // local apply — the way a pull here would fold it
                     folded = forUpload
-                        ? registration.merge(theirs[key], value, UPLOAD_CONTEXT)
-                        : registration.foldPull(theirs[key], value, { download: entries });
+                        ? registration.merge(
+                              theirs[key],
+                              value,
+                              beside ? { ...UPLOAD_CONTEXT, ...beside } : UPLOAD_CONTEXT
+                          )
+                        : registration.foldPull(theirs[key], value, { download: entries, ...beside });
                 } catch {
                     folded = value;
                 }

@@ -10,7 +10,9 @@
  * Console use: `Toolasha.debug.moveScopedData('<fromId>', '<toId>')`, with
  * `{ dryRun: true }` to list the moves without making them.
  */
+import { serverNow } from '../core/server-clock.js';
 import storage from '../core/storage.js';
+import { marksAfterRestore } from './session-marks.js';
 
 /**
  * Every base that migrates with 'adopt' semantics, by object store.
@@ -192,7 +194,14 @@ export async function claimLegacyData(toId, options = {}) {
             }
             // No bare tombstones came with the backup: the destination's own stay in place and would keep
             // hiding a restored session it had deleted. Drop only the ids the restored map holds.
-            const newGraves = bareCompanion.value ?? gravesWithout(graves.value, value);
+            // Bare ones that did come are the deletions kept, but the destination's are read too: a session it had
+            // deleted is marked as put back, or the next sync would delete it again.
+            const newGraves =
+                bareCompanion.value === null
+                    ? gravesWithout(graves.value, value)
+                    : graves.value === null
+                      ? bareCompanion.value
+                      : marksAfterRestore(bareCompanion.value, graves.value, value ?? {}, serverNow());
 
             if (!dryRun) {
                 if (
