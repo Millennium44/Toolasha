@@ -83,6 +83,12 @@ function completed({ hrid = TRANSMUTE_ACTION_HRID, philoCount, otherItems = [], 
 
 const send = (payload) => game.wsHandlers.action_completed(payload);
 
+/** A reconnect: the new inventory is installed, then the login is announced */
+const reconnect = (total, offlineCount) => {
+    game.inventory = [philoStack(total)];
+    game.dmHandlers.character_initialized({ offlineItems: [{ ...philoStack(total), offlineCount }] });
+};
+
 describe('philosophers stone alerts', () => {
     beforeEach(async () => {
         game.settings = { [MASTER_SETTING]: true };
@@ -102,6 +108,35 @@ describe('philosophers stone alerts', () => {
 
     afterEach(() => {
         philoStoneAlerts.disable();
+    });
+
+    describe('a stone made during a disconnect', () => {
+        test('is announced once', () => {
+            reconnect(2, 2);
+            expect(game.notified.map((n) => n.message)).toEqual(['Transmuting produced 2 Philosopher’s Stones!']);
+
+            reconnect(2, 2);
+            expect(game.notified).toHaveLength(1);
+        });
+
+        test('leaves out a stone already announced before the drop', () => {
+            send(completed({ philoCount: 1 }));
+            reconnect(2, 2);
+            expect(game.notified.at(-1).message).toBe('Transmuting produced a Philosopher’s Stone!');
+        });
+
+        test('says nothing when the stack rose without an offline change', () => {
+            reconnect(1, 0);
+            expect(game.notified).toEqual([]);
+        });
+
+        test('says nothing on a load that had no baseline', async () => {
+            philoStoneAlerts.disable();
+            game.inventory = null;
+            await philoStoneAlerts.initialize();
+            reconnect(1, 1);
+            expect(game.notified).toEqual([]);
+        });
     });
 
     test('the master switch off wires nothing at all', async () => {
