@@ -266,6 +266,14 @@ Guild token gold follows your custom buy prices, also in the shrine planner. The
 - The Market History CSV says its total is before tax, and trade stats High is no longer below the average.
 - Missing Mats for a Trainee charm no longer counts the charm being enhanced as a spare.
 
+### Guided walks and goals keep their materials reserved
+
+- A crafting walk's reservation follows your bag as crafts land, lasts through long crafts and ends when the walk does.
+- A goal's expected enhancing materials are reserved, so bulk sell no longer offers them. Enhancing that goal's own item still counts them as yours.
+- Finishing or removing a goal, or turning the Goal Planner off, lets its materials go.
+- The House panel no longer reports a shortfall because of that room's own goal.
+- Two tabs or devices no longer erase each other's reservations, and one left by a reload is released.
+
 <!-- shipped in 3.105.0 -->
 
 ### Right prices for items new to the market
