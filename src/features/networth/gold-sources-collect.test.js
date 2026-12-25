@@ -88,7 +88,7 @@ vi.mock('./networth-calculator.js', () => ({
         cost: itemHrid === '/items/culinary_cape' ? 300_000 : itemHrid === '/items/partial_cape' ? 120_000 : 0,
         partial: itemHrid === '/items/partial_cape',
     }),
-    networthUnitValue: (itemHrid) => (itemHrid === '/items/task_token' ? 40_000 : 0),
+    networthUnitValue: (itemHrid) => ({ '/items/task_token': 40_000, '/items/coin': 1 })[itemHrid] ?? 0,
 }));
 vi.mock('../market/expected-value-calculator.js', () => ({
     default: { isInitialized: true, calculateExpectedValue: (hrid) => game.ev[hrid] ?? null },
@@ -184,6 +184,19 @@ describe('the alchemy row', () => {
         expect(await value({ transmuteSessions: run })).toBe(2000 - 30 * 320);
         expect(await value({ decomposeSessions: run })).toBe(2000 - 30 * 450);
         expect(await value({ coinifySessions: run })).toBe(2000);
+    });
+
+    test('counts the coins and unlisted currency an item breaks down into', async () => {
+        // A Small Pouch gives back 5,000 coins among its materials
+        const run = {
+            inputItemHrid: '/items/small_pouch',
+            totalAttempts: 3,
+            results: {
+                '/items/coin': { count: 15_000, totalValue: 0 },
+                '/items/rough_leather': { count: 6, totalValue: 0 },
+            },
+        };
+        expect(await value({ decomposeSessions: run })).toBe(15_000 + 600 - 300);
     });
 });
 

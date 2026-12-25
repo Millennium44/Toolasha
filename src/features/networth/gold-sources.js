@@ -564,10 +564,19 @@ export function combatSessionLootValue(session, price) {
  * @param {Function} [basisPrice] - Deeper cost-basis lookup for the input
  * @param {Function} [bulkOf] - `(itemHrid) => number|null`, the item's bulk multiplier when the session has none
  * @param {Function} [feeOf] - `(itemHrid, kind, bulk) => number`, the coins the game charges for one attempt
+ * @param {Function} [holdingPrice] - What net worth carries an item at, for an output neither lookup can price:
+ *   the coins inside a decomposed pouch, a labyrinth token
  * @returns {number|null} Coins, which may be negative, or null when the input
  *   consumed or a spent catalyst could not be priced
  */
-export function alchemySessionNet(session, price, basisPrice = price, bulkOf = () => null, feeOf = () => 0) {
+export function alchemySessionNet(
+    session,
+    price,
+    basisPrice = price,
+    bulkOf = () => null,
+    feeOf = () => 0,
+    holdingPrice = () => null
+) {
     if (!session) return 0;
 
     let outputs = num(session.totalCoinsEarned);
@@ -581,6 +590,7 @@ export function alchemySessionNet(session, price, basisPrice = price, bulkOf = (
         // a returned item cancels a consumed one and only the real loss nets.
         let unit = price(itemHrid, 0);
         if (!Number.isFinite(unit)) unit = basisPrice(itemHrid, 0);
+        if (!Number.isFinite(unit)) unit = holdingPrice(itemHrid, 0);
         outputs += Number.isFinite(unit) ? unit * count : num(result?.totalValue);
     }
 
@@ -1968,7 +1978,7 @@ export function attributeGoldSources(input) {
         const t = num(session?.startTime);
         if (!t) continue;
         const end = sessionSpanEnd(session, t);
-        const net = alchemySessionNet(session, price, basisPrice, bulkOf, alchemyFeeOf);
+        const net = alchemySessionNet(session, price, basisPrice, bulkOf, alchemyFeeOf, holdingPrice);
         if (net === null) {
             if (spanInWindow(t, end)) unpricedAlchemySessions += 1;
             continue;
