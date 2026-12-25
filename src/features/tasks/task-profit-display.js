@@ -3860,7 +3860,12 @@ class TaskProfitDisplay {
                 for (const mat of details.materialCosts) {
                     const totalAmount = mat.amount * actionsNeeded;
                     const totalCost = mat.totalCost * actionsNeeded;
-                    const missingPriceNote = mat.missingPrice ? ' ⚠' : '';
+                    // The action panel's "≈" for a material no order quotes
+                    const missingPriceNote = mat.missingPrice
+                        ? ' ⚠'
+                        : mat.estimatedPrice
+                          ? '<sup title="Estimated — no live listing" style="cursor: help;">≈</sup>'
+                          : '';
                     lines.push(
                         `<div>• ${mat.itemName}: ${totalAmount.toFixed(1)} @ ${formatKMB(Math.round(mat.askPrice))}${missingPriceNote} = ${formatKMB(Math.round(totalCost))}</div>`
                     );
@@ -3923,7 +3928,7 @@ class TaskProfitDisplay {
             const altPerHour = formatKMB(Math.round(profitData.bestAlternativePerHour || 0));
             lines.push(
                 `<div style="color: ${marginalColor};" title="Total profit minus what the best alternative action you have priced (${altPerHour}/hr) would have earned over the same time">` +
-                    `Marginal (vs best alternative): ${formatTotalValue(profitData.marginalProfit)}</div>`
+                    `Marginal (vs best alternative): ${formatTotalValue(profitData.marginalProfit)}${estimatedSaleMark(profitData)}</div>`
             );
             lines.push(
                 `<div style="color: #888; margin-left: 10px;">Opportunity cost: -${formatKMB(Math.round(profitData.opportunityCost || 0))} @ ${altPerHour}/hr</div>`

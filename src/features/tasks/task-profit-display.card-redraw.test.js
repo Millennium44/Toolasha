@@ -110,7 +110,7 @@ describe('a sale price guessed from the crafting cost', () => {
     const guessed = async (task) => {
         const result = await production(task);
         result.action.outputPriceEstimated = true;
-        return { ...result, fullTotalProfit: task.quantity * 10 };
+        return { ...result, fullTotalProfit: task.quantity * 10, marginalProfit: 200, opportunityCost: 5 };
     };
     const draw = async (progress = 0) => {
         settings.add('taskProfitCalculator');
@@ -136,7 +136,28 @@ describe('a sale price guessed from the crafting cost', () => {
         const breakdown = card.querySelector('.mwi-task-profit-breakdown').textContent;
         expect(breakdown).toMatch(/Net Production: [\d.,K]+ ⚠/);
         expect(breakdown).toMatch(/Total Profit: [\d.,K]+ ⚠/);
+        expect(breakdown).toMatch(/Marginal \(vs best alternative\): 200 ⚠/);
         expect(card.querySelector('.mwi-task-profit-rating').textContent).toMatch(/gold\/hr ⚠$/);
+    });
+
+    test('a material no order quotes is marked on its own line, a quoted one is not', async () => {
+        calculateTaskProfit.mockImplementation(async (task) => {
+            const result = await production(task);
+            const cheese = { itemHrid: '/items/cheese', amount: 1, totalCost: 5, askPrice: 5 };
+            result.action.details.materialCosts = [
+                { ...cheese, itemName: 'Quoted' },
+                { ...cheese, itemName: 'Guessed', estimatedPrice: true },
+            ];
+            return result;
+        });
+        const card = await draw();
+        const line = (name) =>
+            [...card.querySelectorAll('.mwi-task-profit-breakdown div')]
+                .map((div) => div.textContent)
+                .find((text) => text.startsWith(`• ${name}`));
+
+        expect(line('Guessed')).toContain('5≈');
+        expect(line('Quoted')).not.toContain('≈');
     });
 
     test('a quoted output carries no mark', async () => {
