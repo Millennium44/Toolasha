@@ -304,6 +304,9 @@ function joinNotes(...notes) {
 /** Why a measured food bill was set aside, when it was */
 const UNPRICED_MEASURED_FOOD = 'something your recorded sessions here consumed has no market price';
 
+/** Why a simulated food bill was set aside, when it was */
+const UNPRICED_SIM_FOOD = 'something the simulated run consumed has no market price';
+
 /**
  * Why a row has no net figure.
  *
@@ -318,6 +321,10 @@ function costGapNote(row) {
     }
     if (row.costGap === 'keys') {
         return 'No net: at least one key this run needs has no market price, so the cost is unknown';
+    }
+    if (row.simConsumableUnpriced) {
+        const why = row.consumableUnpriced ? `${UNPRICED_MEASURED_FOOD}, and ${UNPRICED_SIM_FOOD}` : UNPRICED_SIM_FOOD;
+        return `No net: ${why}, so the food bill is unknown`;
     }
     return row.consumableUnpriced
         ? `No net: ${UNPRICED_MEASURED_FOOD}, and there is no simulated consumable cost for this tier`
@@ -834,8 +841,11 @@ class DungeonRoiBoardUI {
                             ? ` in place of your sessions' bill, because ${UNPRICED_MEASURED_FOOD}`
                             : '')
                       : row.consumableUnpriced
-                        ? `Unknown: ${UNPRICED_MEASURED_FOOD}, and there is no simulated estimate`
-                        : 'No measured or simulated consumption',
+                        ? `Unknown: ${UNPRICED_MEASURED_FOOD}, and ` +
+                          (row.simConsumableUnpriced ? UNPRICED_SIM_FOOD : 'there is no simulated estimate')
+                        : row.simConsumableUnpriced
+                          ? `Unknown: ${UNPRICED_SIM_FOOD}`
+                          : 'No measured or simulated consumption',
             mark: row.consumableSource === 'sim' ? 'sim' : null,
         });
         // Net, gold/hr and the per-day what-if are built from the revenue, so they carry its mark

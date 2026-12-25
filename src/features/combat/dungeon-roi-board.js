@@ -37,9 +37,12 @@
  * is only responsible for gathering them.
  */
 
-import { DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
+import { DUNGEON_CHEST_CHEST_KEYS, DUNGEON_CHEST_ENTRY_KEYS } from '../../utils/dungeon-keys.js';
 import { isRefinementChest } from '../../utils/dungeon-chest-luck.js';
 import { ownPlayer } from '../../utils/combat-players.js';
+
+/** Every key a dungeon or its chests take: priced by the board itself, so never part of a food bill */
+const DUNGEON_KEYS = new Set([...Object.values(DUNGEON_CHEST_ENTRY_KEYS), ...Object.values(DUNGEON_CHEST_CHEST_KEYS)]);
 
 /** Runs at or above which a measured figure is treated as settled */
 export const HIGH_CONFIDENCE_RUNS = 20;
@@ -243,7 +246,9 @@ export function measuredSessionRates(sessions, dungeonHrid, consumablePrice, par
  * @param {string} dungeonHrid - The dungeon action
  * @param {number} tier - Difficulty tier
  * @returns {{clearSeconds: number|null, partySize: number|null, consumableCostPerHour: number|null,
- *   xpPerHour: number|null, deathsPerHour: number|null}|null}
+ *   xpPerHour: number|null, deathsPerHour: number|null, consumableUnpriced: boolean}|null} `consumableUnpriced`: the
+ *   run used food or drink nothing priced, which it counted as free, so its bill is not known (null) here. A
+ *   snapshot saved before that was recorded says nothing either way and keeps its figure
  */
 export function simReading(snapshot, dungeonHrid, tier) {
     const zone = (snapshot?.zones || []).find(
@@ -254,11 +259,18 @@ export function simReading(snapshot, dungeonHrid, tier) {
     const dungeon = zone.dungeon || null;
     const completions = Number(dungeon?.completions) || 0;
     const simHours = Number(dungeon?.simHours) || 0;
+    // `unpricedCosts` holds the unpriced keys as well; the board prices those itself
+    const consumableUnpriced =
+        Array.isArray(zone.unpricedCosts) && zone.unpricedCosts.some((itemHrid) => !DUNGEON_KEYS.has(itemHrid));
 
     return {
         clearSeconds: completions > 0 && simHours > 0 ? (simHours * 3600) / completions : null,
         partySize: Number.isFinite(dungeon?.partySize) && dungeon.partySize > 0 ? dungeon.partySize : null,
-        consumableCostPerHour: Number.isFinite(dungeon?.consumableCostPerHour) ? dungeon.consumableCostPerHour : null,
+        consumableCostPerHour:
+            Number.isFinite(dungeon?.consumableCostPerHour) && !consumableUnpriced
+                ? dungeon.consumableCostPerHour
+                : null,
+        consumableUnpriced,
         xpPerHour: Number.isFinite(zone.xpPerHour) ? zone.xpPerHour : null,
         deathsPerHour: Number.isFinite(dungeon?.deathsPerHour) ? dungeon.deathsPerHour : null,
     };
@@ -568,6 +580,8 @@ export function buildDungeonRoiRows(input) {
             // Sessions were recorded here but something they consumed has no
             // price: the food cell has to say that, not "nothing was measured"
             const consumableUnpriced = Boolean(measured) && measured.consumableCostPerHour === null;
+            // The same of the simulated bill, when that is what the row would have fallen back on
+            const simConsumableUnpriced = consumableCostPerHour === null && simParty?.consumableUnpriced === true;
 
             let xpPerHour = null;
             let xpSource = null;
@@ -641,6 +655,7 @@ export function buildDungeonRoiRows(input) {
                 consumableCostPerRun,
                 consumableSource,
                 consumableUnpriced,
+                simConsumableUnpriced,
                 netPerRun,
                 runsPerHour,
                 netPerHour,

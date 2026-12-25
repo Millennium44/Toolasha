@@ -314,10 +314,30 @@ describe('measured sessions and the sim snapshot', () => {
             consumableCostPerHour: null,
             xpPerHour: 50_000,
             deathsPerHour: null,
+            consumableUnpriced: false,
         });
         expect(simReading(snapshot, COVE, 0).clearSeconds).toBe(1800);
         expect(simReading(snapshot, COVE, 0).consumableCostPerHour).toBe(9_000);
         expect(simReading(snapshot, DEN, 2)).toBeNull();
+    });
+
+    test('a simulated food bill that left an unpriced drink out is unknown; an unpriced key does not touch it', () => {
+        const row = (unpricedCosts) => ({
+            zones: [
+                {
+                    zoneHrid: COVE,
+                    difficultyTier: 0,
+                    ...(unpricedCosts ? { unpricedDrops: [], unpricedCosts } : {}),
+                    dungeon: { completions: 12, simHours: 6, partySize: 1, consumableCostPerHour: 9_000 },
+                },
+            ],
+        });
+        const drink = simReading(row(['/items/pirate_entry_key', '/items/ultra_wisdom_coffee']), COVE, 0);
+        expect(drink).toMatchObject({ consumableCostPerHour: null, consumableUnpriced: true, clearSeconds: 1800 });
+        const keys = ['/items/pirate_entry_key', '/items/pirate_chest_key'];
+        expect(simReading(row(keys), COVE, 0).consumableCostPerHour).toBe(9_000);
+        // A snapshot saved before the field existed keeps the figure it has
+        expect(simReading(row(null), COVE, 0).consumableCostPerHour).toBe(9_000);
     });
 });
 

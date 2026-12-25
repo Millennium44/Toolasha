@@ -608,6 +608,38 @@ describe('drawing', () => {
         expect(den0.children[7].title).toContain('no market price');
     });
 
+    test('a simulated run with an unpriced drink has no net, and says so', async () => {
+        const simOnly = {
+            zones: [
+                {
+                    zoneHrid: DEN,
+                    difficultyTier: 0,
+                    unpricedDrops: [],
+                    unpricedCosts: ['/items/ultra_wisdom_coffee'],
+                    dungeon: { completions: 6, simHours: 1, partySize: 1, consumableCostPerHour: 6_000 },
+                },
+            ],
+        };
+        state.snapshot = simOnly;
+        const board = new DungeonRoiBoardUI({ filterCharacter: 'mine' });
+        const container = panel();
+        await board.render(container);
+
+        const row = () => container.querySelector('.mwi-dt-roi-row').children;
+        expect(row()[7].textContent).toBe('—');
+        expect(row()[7].title).toBe('Unknown: something the simulated run consumed has no market price');
+        expect(row()[8].textContent).toBe('—');
+        expect(row()[8].title).toContain('something the simulated run consumed has no market price');
+        expect(row()[9].textContent).toBe('—');
+
+        // Measured food that is priced is used whatever the sim run left out
+        state.sessions = [sessionWithConsumable(6)];
+        document.body.innerHTML = '';
+        const second = panel();
+        await new DungeonRoiBoardUI({ filterCharacter: 'mine' }).render(second);
+        expect(second.querySelector('.mwi-dt-roi-row').children[7].textContent).not.toBe('—');
+    });
+
     test('an Iron Cow character under vendor prices measured consumables off the vendor value, no tick', async () => {
         state.characterGameMode = 'ironcow';
         state.settings.profitCalc_ironCowValuation = 'vendor';
