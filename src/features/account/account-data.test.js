@@ -953,7 +953,7 @@ describe('a queue whose enhancing run is past its estimate', () => {
 
     test('is overdue until its likely end, then probably done, then surely idle', () => {
         expect(queueState(snapshot(null), 700_000)).toMatchObject({ state: 'overdue', remainingSeconds: null });
-        expect(queueState(snapshot(1200), 700_000).state).toBe('overdue');
+        expect(queueState(snapshot(1200), 700_000)).toMatchObject({ state: 'overdue', longestLeft: 500 });
         expect(queueState(snapshot(1200), 1_200_000)).toMatchObject({ state: 'idle' });
         expect(queueState(snapshot(1200), 1_200_000).probably).toBeUndefined();
         expect(queueState(snapshot(null), 1_800_000)).toMatchObject({ state: 'idle', probably: true });

@@ -16,7 +16,7 @@ import { saveGeometry, restoreGeometry, clearSize } from '../../utils/panel-geom
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import { readHiddenCharacters, hideCharacter, showAllCharacters, isHiddenNow } from '../../utils/hidden-characters.js';
 import queueSnapshot from './queue-snapshot.js';
-import { queueTimeLeft, rowEndBounds } from './queue-projection.js';
+import { longestLeftText, offlineCapEnd, queueTimeLeft, rowEndBounds } from './queue-projection.js';
 import { offlineCapTrusted } from './queue-cap-trust.js';
 import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
 
@@ -434,6 +434,7 @@ class QueueMonitorUI {
                 isLowerBound,
                 offlineStopSeconds,
                 pastEstimate,
+                longestLeft,
                 probablyFinished,
             } = queueTimeLeft(snap, elapsed, seenAt, capTrusted);
             const stopsAtOfflineCap = offlineStopSeconds !== undefined;
@@ -495,7 +496,7 @@ class QueueMonitorUI {
             const capTitle = stopsAtOfflineCap
                 ? ` title="Stops at the offline progress limit (${snap.offlineHourCap}h after leaving)"`
                 : pastEstimate
-                  ? ' title="Running past the estimate: enhancing can take more attempts than average"'
+                  ? ` title="Running past the estimate: enhancing can take more attempts than average (${longestLeftText(longestLeft)})"`
                   : probablyFinished
                     ? ' title="Past three times the estimate: enhancing runs rarely last this long"'
                     : '';
@@ -526,6 +527,8 @@ class QueueMonitorUI {
                 let surelyElapsed = remainingElapsed;
                 let priorDone = true;
                 let noEstimate = false;
+                const capEnd = capTrusted ? offlineCapEnd(snap, seenAt) : null;
+                const capLeft = capEnd === null ? Infinity : (capEnd - Date.now()) / 1000;
                 for (const action of snap.actions) {
                     let actionTimeStr;
                     if (action.isInfinite) {
@@ -540,11 +543,14 @@ class QueueMonitorUI {
                         const { likely, longest } = rowEndBounds(action);
                         const isDone = surelyElapsed >= longest;
                         const isLikelyDone = likelyElapsed >= likely;
+                        const rowLeft = Math.min(longest - surelyElapsed, capLeft);
                         surelyElapsed = Math.max(0, surelyElapsed - longest);
                         likelyElapsed = Math.max(0, likelyElapsed - likely);
                         if (actionRemaining > 0) actionTimeStr = timeReadable(actionRemaining);
                         else if (isDone) actionTimeStr = 'Done';
-                        else actionTimeStr = isLikelyDone ? 'Probably done' : 'Past estimate';
+                        else if (isLikelyDone) actionTimeStr = 'Probably done';
+                        // At the offline cap the run has stopped, so nothing more can come of it
+                        else actionTimeStr = `Past estimate${rowLeft > 0 ? `, ${longestLeftText(rowLeft)}` : ''}`;
                         if (actionRemaining > 0) priorDone = false;
                     } else {
                         actionTimeStr = '?';
