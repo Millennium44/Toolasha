@@ -378,7 +378,7 @@ registerRow({
 
         const score = buildScore.score;
         if (!score) return 'blank';
-        return [
+        const figures = [
             score.total,
             score.equipment,
             score.ability,
@@ -390,6 +390,8 @@ registerRow({
         ]
             .map((value) => Number(value || 0).toFixed(1))
             .join('|');
+        // The "≥" can come or go with every figure unchanged
+        return `${figures}|${score.incomplete ? 'atLeast' : ''}`;
     },
     render: (container) => {
         buildScore.ensureWatching();

@@ -448,6 +448,16 @@ describe('the Build Score tile summarises its own inputs', () => {
         buildScore.score = { total: 42.5, equipment: 15, ability: 15, house: 5, skillerTotal: 7.5 };
         expect(version()).not.toBe(before);
     });
+
+    test('a total that stops being complete redraws, so the tile gets its "at least" mark', () => {
+        // An unpriced piece worn in an empty slot leaves every number where it was
+        const figures = { total: 42.5, equipment: 20, ability: 10, house: 5, skillerTotal: 7.5 };
+        buildScore.score = { ...figures, incomplete: false };
+        const before = version();
+
+        buildScore.score = { ...figures, incomplete: true };
+        expect(version()).not.toBe(before);
+    });
 });
 
 describe('ensureOwnScore', () => {
