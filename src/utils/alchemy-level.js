@@ -11,7 +11,7 @@
  * @param {Object|null} actionObj - The queued action, carrying primaryItemHash
  * @param {Object|null} [itemDetailMap] - Item details by hrid
  * @param {Function|null} [getItemDetails] - Fallback lookup by hrid when the map lacks the item
- * @returns {number|undefined} The item level, or undefined for anything else
+ * @returns {number|undefined} The item level (0 for an item without one), or undefined for anything else
  */
 export function alchemyLevelRequirement(actionDetails, actionObj, itemDetailMap = null, getItemDetails = null) {
     if (actionDetails?.type !== '/action_types/alchemy' || !actionObj?.primaryItemHash) return undefined;
@@ -20,6 +20,7 @@ export function alchemyLevelRequirement(actionDetails, actionObj, itemDetailMap 
         .split('::')
         .find((part) => part.startsWith('/items/'));
     if (!itemHrid) return undefined;
-    const itemLevel = (itemDetailMap?.[itemHrid] ?? getItemDetails?.(itemHrid))?.itemLevel;
-    return itemLevel || undefined;
+    const itemDetails = itemDetailMap?.[itemHrid] ?? getItemDetails?.(itemHrid);
+    // An item with no level (crates, orbs, scrolls) is level 0 to the game, so the whole boosted level counts
+    return itemDetails ? itemDetails.itemLevel || 0 : undefined;
 }

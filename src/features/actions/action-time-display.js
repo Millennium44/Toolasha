@@ -3341,16 +3341,7 @@ class ActionTimeDisplay {
         const itemDetailMap = dataManager.getInitClientData()?.itemDetailMap || {};
 
         // For alchemy actions, use item level for efficiency calculation (not action requirement)
-        let levelRequirementOverride = undefined;
-        if (actionDetails.type === '/action_types/alchemy' && action.primaryItemHash) {
-            const { itemHrid: alchItemHrid } = this.parseItemHash(action.primaryItemHash);
-            if (alchItemHrid) {
-                const itemDetails = itemDetailMap[alchItemHrid];
-                if (itemDetails && itemDetails.itemLevel) {
-                    levelRequirementOverride = itemDetails.itemLevel;
-                }
-            }
-        }
+        const levelRequirementOverride = this.alchemyLevelRequirement(actionDetails, action, itemDetailMap);
 
         // Use shared calculator
         const stats = calculateActionStats(actionDetails, {

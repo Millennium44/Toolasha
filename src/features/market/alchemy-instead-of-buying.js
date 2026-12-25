@@ -137,7 +137,7 @@ let bonusIndexOf = null;
  * @returns {Array<{itemHrid: string, perAction: number}>}
  */
 export function bonusDropsOf(details) {
-    const level = details?.itemLevel || 1;
+    const level = details?.itemLevel || 0;
     let crate;
     if (level < 35) crate = { itemHrid: '/items/small_artisans_crate', perAction: (100 + level) / 144000 };
     else if (level < 70) crate = { itemHrid: '/items/medium_artisans_crate', perAction: (65 + level) / 216000 };
@@ -1080,7 +1080,7 @@ export function makeRateChoices() {
             return catalysts.get(actionType);
         };
         return (actionType, details, baseRate) => {
-            const level = details?.itemLevel || 1;
+            const level = details?.itemLevel || 0;
             const choices = [];
             teaSetups.forEach(({ tea, drinkSlots, teaCostPerHour, context: setupContext }, index) => {
                 const perHour =

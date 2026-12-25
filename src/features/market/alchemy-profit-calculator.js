@@ -157,9 +157,11 @@ function getAlchemySuccessBonusFromDrinks(drinkSlots, itemDetailMap, drinkConcen
  * Calculate alchemy-specific bonus drops (essences + rares) from item level.
  * Alchemy actions don't have essenceDropTable/rareDropTable in game data,
  * so we compute them from the item's level using reverse-engineered formulas.
+ * An item with no level (crates, orbs, scrolls, torches) is level 0, as the game's own panel reads it
+ * for these rates, for efficiency and for the coin fee.
  *
  * Essence: baseRate = (100 + itemLevel) / 1800
- * Rare (Small, level 1-34):  baseRate = (100 + itemLevel) / 144000
+ * Rare (Small, level 0-34):  baseRate = (100 + itemLevel) / 144000
  * Rare (Medium, level 35-69): baseRate = (65 + itemLevel) / 216000
  * Rare (Large, level 70+):    baseRate = (30 + itemLevel) / 288000
  *
@@ -457,6 +459,7 @@ function getAlchemyActionTiming(actionHrid, itemHrid = null) {
         const context = resolveActionContext('/action_types/alchemy');
         const equipment = context.equipment ?? dataManager.getEquipment();
         const drinkSlots = context.drinks ?? dataManager.getActionDrinkSlots('/action_types/alchemy');
+        const inputDetails = itemHrid ? dataManager.getItemDetails(itemHrid) : null;
         const actionStats = calculateActionStats(actionDetails, {
             skills: dataManager.getSkills(),
             equipment,
@@ -464,7 +467,7 @@ function getAlchemyActionTiming(actionHrid, itemHrid = null) {
             itemDetailMap: gameData.itemDetailMap,
             includeCommunityBuff: true,
             includeBreakdown: true,
-            levelRequirementOverride: (itemHrid && dataManager.getItemDetails(itemHrid)?.itemLevel) || undefined,
+            levelRequirementOverride: inputDetails ? inputDetails.itemLevel || 0 : undefined,
         });
         if (!actionStats) return null;
         const { actionTime } = buildActionSpeedStats(actionDetails, {
@@ -845,7 +848,7 @@ class AlchemyProfitCalculator {
                     ? metrics
                     : { ...metrics, incomePerAttempt: coinsPerSuccess * metrics.successRate };
 
-            const itemLevel = itemDetails.itemLevel || 1;
+            const itemLevel = itemDetails.itemLevel || 0;
             const resolvedContext = actionContext ?? resolveActionContext('/action_types/alchemy');
             const skills = actionContext?.skills ?? dataManager.getSkills();
             const equipment = resolvedContext.equipment ?? dataManager.getEquipment();
@@ -862,7 +865,7 @@ class AlchemyProfitCalculator {
                 itemDetailMap: gameData.itemDetailMap,
                 includeCommunityBuff: true,
                 includeBreakdown: true,
-                levelRequirementOverride: itemDetails.itemLevel || 1,
+                levelRequirementOverride: itemDetails.itemLevel || 0,
             });
             if (!actionStats) return null;
 
@@ -1291,7 +1294,7 @@ class AlchemyProfitCalculator {
                 itemDetailMap: gameData.itemDetailMap,
                 includeCommunityBuff: true,
                 includeBreakdown: true,
-                levelRequirementOverride: itemDetails.itemLevel || 1,
+                levelRequirementOverride: itemDetails.itemLevel || 0,
             });
 
             const { totalEfficiency } = actionStats;
@@ -1339,7 +1342,7 @@ class AlchemyProfitCalculator {
             let actionsPerHourWithEfficiency = calculateActionsPerHour(actionTime) * (1 + efficiencyDecimal);
 
             // Calculate bonus revenue (essences + rares) from item level
-            const itemLevel = itemDetails.itemLevel || 1;
+            const itemLevel = itemDetails.itemLevel || 0;
             let alchemyBonus = calculateAlchemyBonusDrops(
                 itemLevel,
                 actionsPerHourWithEfficiency,
@@ -1631,7 +1634,7 @@ class AlchemyProfitCalculator {
                 itemDetailMap: gameData.itemDetailMap,
                 includeCommunityBuff: true,
                 includeBreakdown: true,
-                levelRequirementOverride: itemDetails.itemLevel || 1,
+                levelRequirementOverride: itemDetails.itemLevel || 0,
             });
 
             const { totalEfficiency } = actionStats;
@@ -1755,7 +1758,7 @@ class AlchemyProfitCalculator {
             // 2. Enhancing Essence (if item is enhanced)
             let essenceAmount = 0;
             if (enhancementLevel > 0) {
-                const itemLevel = itemDetails.itemLevel || 1;
+                const itemLevel = itemDetails.itemLevel || 0;
                 essenceAmount = Math.round(2 * (0.5 + 0.1 * Math.pow(1.05, itemLevel)) * Math.pow(2, enhancementLevel));
 
                 const essencePrice = getItemPrice('/items/enhancing_essence', { context: 'profit', side: 'sell' });
@@ -1788,7 +1791,7 @@ class AlchemyProfitCalculator {
             let actionsPerHourWithEfficiency = calculateActionsPerHour(actionTime) * (1 + efficiencyDecimal);
 
             // Calculate bonus revenue (essences + rares) from item level
-            const itemLevel = itemDetails.itemLevel || 1;
+            const itemLevel = itemDetails.itemLevel || 0;
             let alchemyBonus = calculateAlchemyBonusDrops(
                 itemLevel,
                 actionsPerHourWithEfficiency,
@@ -2070,7 +2073,7 @@ class AlchemyProfitCalculator {
                 return null;
             }
 
-            const itemLevel = itemDetails.itemLevel || 1;
+            const itemLevel = itemDetails.itemLevel || 0;
             // A caller-supplied actionContext (tea optimizer combos, a queued row's own
             // context) is used exactly as given. With none, resolveActionContext is called
             // ONCE and that same equipment/drinks pair feeds every term below — tea cost,
@@ -2105,7 +2108,7 @@ class AlchemyProfitCalculator {
                 itemDetailMap: gameData.itemDetailMap,
                 includeCommunityBuff: true,
                 includeBreakdown: true,
-                levelRequirementOverride: itemDetails.itemLevel || 1,
+                levelRequirementOverride: itemDetails.itemLevel || 0,
             });
 
             const { totalEfficiency } = actionStats;
@@ -2555,7 +2558,7 @@ class AlchemyProfitCalculator {
                 itemDetailMap: gameData.itemDetailMap,
                 includeCommunityBuff: true,
                 includeBreakdown: true,
-                levelRequirementOverride: itemDetails.itemLevel || 1,
+                levelRequirementOverride: itemDetails.itemLevel || 0,
             });
             if (!actionStats) return null;
 
@@ -2633,7 +2636,7 @@ class AlchemyProfitCalculator {
             const coinCost = getAlchemyCoinCost(itemDetails, 'unrefine');
             const netProfitPerAttempt = outputValue - inputPrice - coinCost;
             let alchemyBonus = calculateAlchemyBonusDrops(
-                itemDetails.itemLevel || 1,
+                itemDetails.itemLevel || 0,
                 actionsPerHour,
                 equipment,
                 gameData.itemDetailMap,
@@ -2645,7 +2648,7 @@ class AlchemyProfitCalculator {
                           equipment,
                           skills,
                           itemDetailMap: gameData.itemDetailMap,
-                          itemLevel: itemDetails.itemLevel || 1,
+                          itemLevel: itemDetails.itemLevel || 0,
                           excludeSellTax,
                       })
                     : null;
