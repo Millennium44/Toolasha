@@ -30,7 +30,7 @@ import { calculateEfficiencyMultiplier, getActionEfficiencyContext } from '../..
 import { getEssenceFindBonus, getRareFindParts } from '../../utils/bonus-revenue-calculator.js';
 import { processingConversions } from '../../utils/gathering-processing.js';
 import { parseGatheringQuantityBonus, parseEquipmentTalismanBuff } from '../../utils/equipment-parser.js';
-import { calculateExpPerHour } from '../../utils/experience-calculator.js';
+import { calculateExpPerHour, calculateLevelFromActions } from '../../utils/experience-calculator.js';
 import { getCommunityGatheringQuantity } from '../../utils/community-buffs.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { isMobileMode } from '../../utils/mobile.js';
@@ -2776,6 +2776,84 @@ class ActionTimeDisplay {
     }
 
     /**
+     * What one completion of a gathering or production row adds to its skill, and where that skill stands when the
+     * row starts: the character's level and experience plus what the rows ahead of it earn.
+     * Enhancing and alchemy have no fixed experience per action and answer null, as on the action panel.
+     * @param {Object} actionDetails - Action details from game data
+     * @param {Object} actionObj - The queued action
+     * @param {Object|null} inventoryLookup - The queue's running ledger, which carries the experience earned so far
+     * @param {Object|null} [actionContext] - Gear and drinks to use instead of the row's own
+     * @returns {{skillHrid: string, xpEach: number, skillLevel: number, level: number, xp: number, table: Object}|null}
+     */
+    rowSkillProgress(actionDetails, actionObj, inventoryLookup, actionContext = null) {
+        const skillHrid = actionDetails?.experienceGain?.skillHrid;
+        if (!skillHrid || !(actionDetails.experienceGain.value > 0)) return null;
+        if (actionDetails.type === '/action_types/alchemy' || actionDetails.type === '/action_types/enhancing')
+            return null;
+        const skill = dataManager.getSkills()?.find((entry) => entry.skillHrid === skillHrid);
+        const table = dataManager.getInitClientData()?.levelExperienceTable;
+        if (!skill || !table) return null;
+        const context = actionContext ?? this.queuedActionContext(actionDetails, actionObj);
+        const xpEach = calculateExpPerHour(actionDetails.hrid ?? actionObj?.actionHrid, context)?.modifiedXP;
+        if (!(xpEach > 0)) return null;
+        const xp = (skill.experience || 0) + (inventoryLookup?.xpBySkill?.[skillHrid] || 0);
+        let level = skill.level;
+        while (table[level + 1] !== undefined && xp >= table[level + 1]) level += 1;
+        return { skillHrid, xpEach, skillLevel: skill.level, level, xp, table };
+    }
+
+    /**
+     * The timed actions a gathering or production row takes for `count` queued ones. Efficiency repeats cost no
+     * time, and every level gained on the way (in this row or in one ahead of it) adds 1% to it, as the action
+     * panel's "Total time" counts it.
+     * @param {Object} actionDetails - Action details from game data
+     * @param {Object} actionObj - The queued action
+     * @param {number} count - Queued actions the row performs
+     * @param {{totalEfficiency: number, levelEfficiencyDeficit?: number}} stats - From `calculateActionStats`
+     * @param {Object|null} [inventoryLookup] - The queue's running ledger
+     * @param {Object|null} [actionContext] - Gear and drinks to use instead of the row's own
+     * @returns {number} Whole timed actions, Infinity for an endless row
+     */
+    baseActionsForRow(actionDetails, actionObj, count, stats, inventoryLookup = null, actionContext = null) {
+        const { totalEfficiency, levelEfficiencyDeficit = 0 } = stats;
+        const flat = Math.ceil(count / calculateEfficiencyMultiplier(totalEfficiency));
+        if (!Number.isFinite(count) || count <= 0) return flat;
+        const start = this.rowSkillProgress(actionDetails, actionObj, inventoryLookup, actionContext);
+        if (!start) return flat;
+        const { level, skillLevel, xp, xpEach, table } = start;
+        const levelsToCome = table[level + 1] !== undefined && xp + count * xpEach >= table[level + 1];
+        const gained = level - skillLevel;
+        if (gained <= 0 && !levelsToCome) return flat;
+        // One second an action, so the time that comes back is the number of timed actions
+        return Math.round(
+            calculateLevelFromActions(
+                level,
+                xp,
+                count,
+                totalEfficiency + Math.max(0, gained - levelEfficiencyDeficit),
+                1,
+                xpEach,
+                table,
+                Math.max(0, levelEfficiencyDeficit - gained)
+            ).timeElapsed
+        );
+    }
+
+    /**
+     * Put a row's experience on the ledger, so the rows behind it start at the level it leaves.
+     * @param {Object} inventoryLookup - The queue's running ledger
+     * @param {Object} actionDetails - Action details from game data
+     * @param {Object} actionObj - The queued action
+     * @param {number} performed - Queued actions the row performs
+     */
+    bankRowExperience(inventoryLookup, actionDetails, actionObj, performed) {
+        const progress = this.rowSkillProgress(actionDetails, actionObj, inventoryLookup);
+        if (!progress) return;
+        const earned = (inventoryLookup.xpBySkill ??= {});
+        earned[progress.skillHrid] = (earned[progress.skillHrid] || 0) + progress.xpEach * performed;
+    }
+
+    /**
      * Calculate time for a single queued action
      * @param {Object} actionObj - Action object from dataManager cache
      * @param {Object} actionDetails - Action details from dataManager
@@ -2854,7 +2932,7 @@ class ActionTimeDisplay {
                 };
             }
 
-            const { actionTime, totalEfficiency } = timeData;
+            const { actionTime } = timeData;
 
             if (isInfinite) {
                 const artisanBonus = this.getArtisanBonusForAction(
@@ -2897,8 +2975,14 @@ class ActionTimeDisplay {
             }
 
             if (!isTrulyInfinite && count > 0) {
-                const avgActionsPerBaseAction = calculateEfficiencyMultiplier(totalEfficiency);
-                baseActionsNeeded = Math.ceil(count / avgActionsPerBaseAction);
+                baseActionsNeeded = this.baseActionsForRow(
+                    actionDetails,
+                    actionObj,
+                    count,
+                    timeData,
+                    inventoryLookup,
+                    options.actionContext ?? null
+                );
                 // Scoped by (id, currentCount), so this only ever subtracts for the action
                 // actually in progress — a queued action gets 0 back and is unaffected
                 const elapsedInCurrentUnit = dataManager.getElapsedSecondsInCurrentUnit(
@@ -3535,14 +3619,7 @@ class ActionTimeDisplay {
         }
 
         // Calculate time-consuming actions needed
-        let baseActionsNeeded;
-        if (!action.hasMaxCount && materialLimit !== null) {
-            // Material-limited infinite action - convert queued actions to time-consuming actions
-            baseActionsNeeded = Math.ceil(materialLimit / avgActionsPerBaseAction);
-        } else {
-            // Finite action or inventory-count infinite - remainingQueuedActions is queued actions
-            baseActionsNeeded = Math.ceil(remainingQueuedActions / avgActionsPerBaseAction);
-        }
+        const baseActionsNeeded = this.baseActionsForRow(actionDetails, action, remainingQueuedActions, stats);
         // Subtract what the in-progress base action has already run for. baseActionsNeeded
         // counts that unit as a whole one, so without this the ETA re-anchors to a fresh full
         // action on every reload/remount and walks later each time.
@@ -5516,6 +5593,8 @@ class ActionTimeDisplay {
             performed = Math.min(performed, Math.max(0, limit.maxActions));
         }
         if (performed <= 0) return 0;
+        if (options.ignoreCatalyst !== true)
+            this.bankRowExperience(inventoryLookup, actionDetails, actionObj, performed);
         const credit = () => {
             this.creditQueueActionOutputs(inventoryLookup, actionDetails, actionObj, performed, creditStochastic);
             return performed;
@@ -5915,7 +5994,7 @@ class ActionTimeDisplay {
                             currentAction
                         );
                         if (timeData) {
-                            const { actionTime, totalEfficiency } = timeData;
+                            const { actionTime } = timeData;
                             const limitResult = this.calculateMaterialLimit(
                                 actionDetails,
                                 inventoryLookup,
@@ -5944,8 +6023,13 @@ class ActionTimeDisplay {
                             if (materialLimit !== null) {
                                 // Material-limited infinite action - calculate time
                                 count = materialLimit; // Max queued actions based on materials
-                                const avgActionsPerBaseAction = calculateEfficiencyMultiplier(totalEfficiency);
-                                baseActionsNeeded = Math.ceil(count / avgActionsPerBaseAction);
+                                baseActionsNeeded = this.baseActionsForRow(
+                                    actionDetails,
+                                    currentAction,
+                                    count,
+                                    timeData,
+                                    inventoryLookup
+                                );
                                 const elapsedInCurrentUnit = dataManager.getElapsedSecondsInCurrentUnit(
                                     currentAction.id,
                                     currentAction.currentCount,
@@ -5983,13 +6067,16 @@ class ActionTimeDisplay {
                             currentAction
                         );
                         if (timeData) {
-                            const { actionTime, totalEfficiency } = timeData;
-
-                            // Calculate average queued actions per time-consuming action
-                            const avgActionsPerBaseAction = calculateEfficiencyMultiplier(totalEfficiency);
+                            const { actionTime } = timeData;
 
                             // Calculate time-consuming actions needed
-                            baseActionsNeeded = Math.ceil(count / avgActionsPerBaseAction);
+                            baseActionsNeeded = this.baseActionsForRow(
+                                actionDetails,
+                                currentAction,
+                                count,
+                                timeData,
+                                inventoryLookup
+                            );
                             const elapsedInCurrentUnit = dataManager.getElapsedSecondsInCurrentUnit(
                                 currentAction.id,
                                 currentAction.currentCount,
@@ -6186,7 +6273,7 @@ class ActionTimeDisplay {
                     const timeData = this.calculateActionTime(actionDetails, actionObj.actionHrid, actionObj);
                     if (!timeData) continue;
 
-                    const { actionTime, totalEfficiency } = timeData;
+                    const { actionTime } = timeData;
 
                     // Calculate material limit for infinite actions
                     if (isInfinite) {
@@ -6239,8 +6326,13 @@ class ActionTimeDisplay {
                         totalTime = Infinity;
                     } else {
                         // Calculate time-consuming actions needed
-                        const avgActionsPerBaseAction = calculateEfficiencyMultiplier(totalEfficiency);
-                        baseActionsNeeded = Math.ceil(count / avgActionsPerBaseAction);
+                        baseActionsNeeded = this.baseActionsForRow(
+                            actionDetails,
+                            actionObj,
+                            count,
+                            timeData,
+                            inventoryLookup
+                        );
                         totalTime = baseActionsNeeded * actionTime;
                         if (isReachable) accumulatedTime += totalTime;
                         actionTimeSeconds = totalTime;
