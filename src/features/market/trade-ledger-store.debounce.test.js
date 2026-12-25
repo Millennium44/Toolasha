@@ -310,17 +310,63 @@ describe('a login in a page that is already open', () => {
         db.broken = false;
         expect(qty(store.getRecords(), 100)).toBe(3);
         expect(store.updateHandler && store._held).toBeNull();
+        // Memory still holds all the first load read, so no "could not be read" warning
+        expect(store.hasUnreadRecords()).toBe(false);
     });
 
-    test('turned off during the read, nothing is recorded, and the next start finds it', async () => {
-        await otherTabRecords();
-        dm.listings = [wire(100, 5)];
+    test('a first load that could not read everything still says so after a re-read that fails too', async () => {
+        db.broken = true;
+        await store.initialize();
+        await settle();
+        expect(store.hasUnreadRecords()).toBe(true);
+        await Promise.all(dm.emit('character_initialized', { myMarketListings: [] }));
+        expect(store.hasUnreadRecords()).toBe(true);
+        db.broken = false;
+        await Promise.all(dm.emit('character_initialized', { myMarketListings: [] }));
+        expect(store.hasUnreadRecords()).toBe(false);
+    });
+
+    /** Listing 100 at 1 of 10; during a login's re-read its last 9 fill and it ends */
+    async function endsDuringRead() {
+        seed({ states: { 100: baseline(1) } });
+        dm.listings = [wire(100, 1)];
+        await store.initialize();
+        await settle();
         const login = dm.emit('character_initialized', { myMarketListings: dm.listings });
+        const ended = { ...wire(100, 10, FILLED), characterID: 'c1' };
+        dm.listings = [];
+        dm.emit('market_listings_updated', { myMarketListings: [], endMarketListings: [ended] });
+        expect(store.getRecords()).toEqual([]);
+        return login;
+    }
+
+    test('turned off during the read, a listing that ended meanwhile keeps its fill, once', async () => {
+        const login = await endsDuringRead();
         store.disable();
         await Promise.all(login);
-        expect(await stored()).toBe(2);
-        await store.initialize();
-        expect(await stored()).toBe(4);
+        expect(await stored()).toBe(9);
+    });
+
+    test.each([
+        ['the switch arriving at once', 0],
+        ['the id moving first, past the end of the read', 60],
+    ])('a character switch during the read keeps it under its own character: %s', async (_name, wait) => {
+        const login = await endsDuringRead();
+        dm.characterId = 'c2';
+        disk.set('tradeLedgerRecordsSplit_c2', { at: 1, records: 0 });
+        await sleep(wait);
+        if (wait) await settle();
+        await store.handleCharacterSwitch();
+        await Promise.all(login);
+        expect(await stored()).toBe(9);
+        expect(qty(disk.get(recordKey('c2', bucketOf({ t: Date.now() }))), 100)).toBe(0);
+        expect(store.getRecords()).toEqual([]);
+    });
+
+    test('a page closing during the read keeps it', async () => {
+        await endsDuringRead();
+        await closeAndOpenNewPage();
+        expect(qty(disk.get(dayKey(today)), 100)).toBe(9);
     });
 });
 
