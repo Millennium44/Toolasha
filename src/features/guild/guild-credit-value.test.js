@@ -168,7 +168,9 @@ vi.mock('../../utils/market-data.js', () => ({
     // book is empty, priced off the official value map the way the real resolver prices it
     getItemPriceInfo: (itemHrid, { mode, side, enhancementLevel = 0 } = {}) => {
         const custom = game.custom[itemHrid]?.[side ?? 'sell'];
-        if (custom !== undefined && enhancementLevel === 0) return { price: custom, estimated: false };
+        if (custom !== undefined && enhancementLevel === 0) {
+            return { price: custom, source: 'custom', estimated: false };
+        }
         const key = enhancementLevel > 0 ? `${itemHrid}:${enhancementLevel}` : itemHrid;
         return { price: game.prices[key]?.[mode] ?? 0, estimated: game.estimated[key]?.[mode] === true };
     },
@@ -791,6 +793,8 @@ describe('guild credit value — exchange advisor sell/rebuy math', () => {
         game.observers = {};
         game.inventory = [];
         game.books = {};
+        game.custom = {};
+        game.estimated = {};
         game.prices = {
             '/items/bronze_bar': { ask: 100, bid: 90 },
             '/items/iron_bar': { ask: 300, bid: 280 },
@@ -865,17 +869,56 @@ describe('guild credit value — exchange advisor sell/rebuy math', () => {
         expect(advisor.textContent).not.toContain('12 credits');
     });
 
-    test('sell proceeds price what was actually typed, not that amount scaled by the conversion ratio again', () => {
-        // Selling all 12 Iron Bar at bid (280) prices 12 × 280 gold before tax —
+    test('sell proceeds price the items the exchange would take, not scaled by the conversion ratio again', () => {
+        // 12 typed is two whole exchanges of 5, so 10 Iron Bar at bid (280) before tax —
         // not 12 × 5 × 280, which is what multiplying by itemCount a second
         // time (on top of it already being folded into the raw count) produced.
         const modal = buildAdvisorModal('Trade Credit', { spriteId: 'iron_bar', quantity: 12 });
         game.observers['GuildPanel_exchangeModalContent'](modal);
 
         const advisor = modal.querySelector('.mwi-exchange-advisor');
-        const gross = 12 * 280;
+        const gross = 10 * 280;
         const net = gross - Math.floor(gross * MARKET_TAX);
         expect(advisor.textContent).toContain(formatKMB(net));
+    });
+
+    test('less than one exchange is said so rather than sold', () => {
+        const modal = buildAdvisorModal('Trade Credit', { spriteId: 'iron_bar', quantity: 4 });
+        game.observers['GuildPanel_exchangeModalContent'](modal);
+        expect(modal.querySelector('.mwi-exchange-advisor').textContent).toBe('One exchange takes 5 Iron Bar');
+    });
+
+    test('a custom price is used as it stands on both legs, not walked against the book', () => {
+        game.books = {
+            '/items/iron_bar': { bids: [{ price: 280, quantity: 1 }], asks: [] },
+            '/items/steel_bar': { asks: [{ price: 50, quantity: 1 }], bids: [] },
+        };
+        game.custom = { '/items/iron_bar': { sell: 1000 }, '/items/steel_bar': { buy: 40 } };
+        const modal = buildAdvisorModal('Trade Credit', { spriteId: 'iron_bar', quantity: 10 });
+        game.observers['GuildPanel_exchangeModalContent'](modal);
+
+        const text = modal.querySelector('.mwi-exchange-advisor').textContent;
+        const net = 10 * Math.floor(1000 * (1 - MARKET_TAX));
+        expect(text).toContain('your custom price for Iron Bar and Steel Bar');
+        expect(text).toContain(formatKMB(net));
+        expect(text).toContain(`${Math.floor(net / 40).toLocaleString()} credits`);
+        expect(text).not.toContain('not comparable');
+    });
+
+    test('a row nobody sells is marked and is not the one picked out', () => {
+        game.settings.guildCreditExchangeAdvisor = false;
+        game.estimated = { '/items/steel_bar': { ask: true } };
+        const modal = buildAdvisorModal('Trade Credit', { spriteId: 'iron_bar', quantity: 10 });
+        game.observers['GuildPanel_exchangeModalContent'](modal);
+
+        const rows = [...modal.querySelectorAll('.mwi-guild-credit-value tbody tr')];
+        expect(rows[0].textContent).toContain('Steel Bar');
+        expect(rows[0].textContent).toContain('not on sale');
+        expect(rows[0].textContent).toContain('~50');
+        expect(rows[0].getAttribute('style')).not.toContain('#4ade80');
+        expect(rows.filter((row) => row.textContent.includes('not on sale'))).toHaveLength(1);
+        expect(rows[1].getAttribute('style')).toContain('#4ade80');
+        game.estimated = {};
     });
 
     test('with no cached book the figures are still the top of book, and say so', () => {
@@ -904,7 +947,7 @@ describe('guild credit value — exchange advisor sell/rebuy math', () => {
         game.observers['GuildPanel_exchangeModalContent'](modal);
 
         const advisor = modal.querySelector('.mwi-exchange-advisor');
-        const gross = 2 * 280 + 10 * 200;
+        const gross = 2 * 280 + 8 * 200;
         const net = gross - Math.floor(gross * MARKET_TAX);
         expect(advisor.textContent).toContain(formatKMB(net));
         expect(advisor.textContent).toContain('order book depth');
@@ -920,7 +963,7 @@ describe('guild credit value — exchange advisor sell/rebuy math', () => {
         game.observers['GuildPanel_exchangeModalContent'](modal);
 
         const advisor = modal.querySelector('.mwi-exchange-advisor');
-        expect(advisor.textContent).toContain('bids for only 3 of 12 Iron Bar');
+        expect(advisor.textContent).toContain('bids for only 3 of 10 Iron Bar');
         expect(advisor.textContent).toContain('not comparable');
         expect(advisor.textContent).not.toContain('better');
     });

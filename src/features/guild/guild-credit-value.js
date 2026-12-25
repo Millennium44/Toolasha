@@ -1658,7 +1658,7 @@ class GuildCreditValue {
             const conv = (item.guildCreditConversions || []).find((c) => c.creditItemHrid === creditHrid);
             if (!conv) continue;
 
-            const { price: sellPrice, estimated } = getItemPriceInfo(hrid, { mode: 'ask', side: 'buy' });
+            const { price: sellPrice, estimated, source } = getItemPriceInfo(hrid, { mode: 'ask', side: 'buy' });
             const buyPrice = getItemPrice(hrid, { mode: 'bid', side: 'buy' });
             if (!sellPrice && !buyPrice) continue;
 
@@ -1676,6 +1676,8 @@ class GuildCreditValue {
                 buyGPC,
                 // Whether anything is actually on sale at `sellPrice`, or it is the game's value for an empty book
                 sellQuoted: sellGPC !== null && !estimated,
+                // The player's own price, which the order book has no say over
+                sellCustom: source === 'custom',
             });
         }
 
@@ -1694,8 +1696,13 @@ class GuildCreditValue {
         const buildTbody = () => {
             const sorted = [...rows].sort((a, b) => compareGoldPerCredit(a, b, sortKey));
             const tbody = document.createElement('tbody');
-            sorted.forEach((row, i) => {
-                const isTop = i === 0;
+            // By ask, the row picked out is the cheapest one can actually be bought at
+            const top = sortKey === 'ask' ? sorted.find((row) => row.sellQuoted) : sorted[0];
+            sorted.forEach((row) => {
+                const isTop = row === top;
+                const unsold = row.sellGPC !== null && !row.sellQuoted;
+                const unsoldNote = unsold ? ` <span style="color:#6b7280; font-size:10px;">not on sale</span>` : '';
+                const estimate = unsold ? '~' : '';
                 const tr = document.createElement('tr');
                 tr.style.cssText = `border-bottom:1px solid rgba(255,255,255,0.05); color:${isTop ? '#4ade80' : '#e0e0e0'};`;
                 const rate = row.creditCount === 1 ? `${row.itemCount} → 1` : `${row.itemCount} → ${row.creditCount}`;
@@ -1703,11 +1710,11 @@ class GuildCreditValue {
                 const heldNote =
                     held > 0 ? ` <span style="color:#6b7280; font-size:10px;">${formatKMB(held)}</span>` : '';
                 tr.innerHTML = `
-                    <td style="padding:4px 6px; text-align:left;">${row.name}${heldNote}</td>
+                    <td style="padding:4px 6px; text-align:left;">${row.name}${heldNote}${unsoldNote}</td>
                     <td style="padding:4px 6px; text-align:center; color:#9ca3af;">${rate}</td>
-                    <td style="padding:4px 6px; text-align:right; color:#9ca3af;">${row.sellPrice ? formatKMB(row.sellPrice) : '–'}</td>
+                    <td style="padding:4px 6px; text-align:right; color:#9ca3af;">${row.sellPrice ? estimate + formatKMB(row.sellPrice) : '–'}</td>
                     <td style="padding:4px 6px; text-align:right; color:#9ca3af;">${row.buyPrice ? formatKMB(row.buyPrice) : '–'}</td>
-                    <td style="padding:4px 6px; text-align:right; ${sortKey === 'bid' ? 'color:#9ca3af;' : `font-weight:${isTop ? '700' : '400'};`}">${row.sellGPC ? formatKMB(row.sellGPC) : '–'}</td>
+                    <td style="padding:4px 6px; text-align:right; ${sortKey === 'bid' ? 'color:#9ca3af;' : `font-weight:${isTop ? '700' : '400'};`}">${row.sellGPC ? estimate + formatKMB(row.sellGPC) : '–'}</td>
                     <td style="padding:4px 6px; text-align:right; ${sortKey === 'ask' ? 'color:#9ca3af;' : `font-weight:${isTop ? '700' : '400'};`}">${row.buyGPC ? formatKMB(row.buyGPC) : '–'}</td>
                 `;
                 tbody.appendChild(tr);
@@ -3536,15 +3543,19 @@ class GuildCreditValue {
         // data at that level must stay unknown instead of inheriting the base
         // item's bid.
         // Nor is the game's value for an item nobody bids on: it cannot be sold at that.
-        const sellPrice = quotedPrice(selectedRow.hrid, {
+        const sellQuote = getItemPriceInfo(selectedRow.hrid, {
             mode: 'bid',
             enhancementLevel: selectedEnhancementLevel,
         });
+        const sellPrice = sellQuote.estimated ? null : sellQuote.price;
         // The exchange only ever redeems whole conversions — a typed quantity
         // that is not a multiple of `itemCount` still floors to the last one
         // the game would actually honour.
         const perExchange = Math.max(1, selectedRow.itemCount || 1);
-        const directCredits = Math.floor(rawQuantity / perExchange) * selectedRow.creditCount;
+        const exchanges = Math.floor(rawQuantity / perExchange);
+        const directCredits = exchanges * selectedRow.creditCount;
+        // What the exchange would take; the rest stays in the inventory, so selling it is no part of the comparison
+        const quantity = exchanges * perExchange;
 
         if (!(sellPrice > 0) || !bestRow) {
             const best = bestRow ? `Best: <b style="color:#e0e0e0;">${bestRow.name}</b> — ` : '';
@@ -3553,17 +3564,35 @@ class GuildCreditValue {
             return;
         }
 
+        if (quantity === 0) {
+            advisor.innerHTML = `<div style="color:#6b7280; text-align:center;">One exchange takes ${formatWithSeparator(perExchange)} ${selectedRow.name}</div>`;
+            modalEl.querySelector(`.${CSS_CLASS}`)?.insertAdjacentElement('afterend', advisor);
+            return;
+        }
+
         // Both legs are batch-sized, so both are walked against the book rather
         // than multiplied by the top of it: the Max button fills this field with
         // everything held, and a thousand units quoted at the best bid is a
         // number the book cannot honour. Where no book has been seen the top of
-        // book is still all there is — the figures then say so.
-        const sale = quoteSaleAgainstBook(selectedRow.hrid, rawQuantity, sellPrice, selectedEnhancementLevel);
+        // book is still all there is — the figures then say so. A custom price is the
+        // player's own statement of what a leg trades at, as in the table above, so it
+        // is used as it stands.
+        const sellCustom = sellQuote.source === 'custom';
+        const sale = sellCustom
+            ? {
+                  net: quantity * floorPriceAfterTax(sellPrice, MARKET_TAX),
+                  filled: quantity,
+                  quantity,
+                  source: 'custom',
+              }
+            : quoteSaleAgainstBook(selectedRow.hrid, quantity, sellPrice, selectedEnhancementLevel);
         const net = sale.net;
 
         // How many batches of the best item can we buy with net proceeds?
         const bestBatchCost = bestRow.itemCount * bestRow.sellPrice;
-        const purchase = quotePurchaseAgainstBook(bestRow.hrid, net, bestRow.sellPrice);
+        const purchase = bestRow.sellCustom
+            ? { units: null, exhausted: false, source: 'custom' }
+            : quotePurchaseAgainstBook(bestRow.hrid, net, bestRow.sellPrice);
         const bestBatches = Math.floor(
             purchase.units === null ? net / bestBatchCost : purchase.units / Math.max(1, bestRow.itemCount || 1)
         );
@@ -3572,7 +3601,7 @@ class GuildCreditValue {
         // A leg the book could not answer in full makes the comparison a bound,
         // not a quote. The rows are still shown — they are what the visible book
         // says — but the verdict line refuses to rank on them.
-        const bookNote = describeBookShortfall(sale, purchase, selectedRow, bestRow, rawQuantity);
+        const bookNote = describeBookShortfall(sale, purchase, selectedRow, bestRow, quantity);
 
         const diffColor = creditDiff > 0 ? '#4ade80' : '#ff6b6b';
         const diffSign = creditDiff > 0 ? '+' : '';
@@ -3583,10 +3612,15 @@ class GuildCreditValue {
             : creditDiff > 0
               ? 'rgba(74,222,128,0.3)'
               : 'rgba(255,107,107,0.3)';
+        const customFor = [sellCustom && selectedRow, bestRow.sellCustom && bestRow].filter(Boolean);
+        const depth = sale.source === 'top' || purchase.source === 'top' ? ', top of book' : ', order book depth';
+        // With one leg on a custom price, the other still says what it was read from
+        const priced = customFor.length
+            ? `, your custom price for ${customFor.map((row) => row.name).join(' and ')}` +
+              (customFor.length === 1 ? `${depth} for the other` : '')
+            : depth;
         advisor.innerHTML = `
-            <div style="color:#9ca3af; margin-bottom:6px; font-size:11px;">Sell → rebuy best item (${Math.round(MARKET_TAX * 100)}% tax)${
-                sale.source === 'top' || purchase.source === 'top' ? ', top of book' : ', order book depth'
-            }</div>
+            <div style="color:#9ca3af; margin-bottom:6px; font-size:11px;">Sell → rebuy best item (${Math.round(MARKET_TAX * 100)}% tax)${priced}</div>
             <div style="display:flex; justify-content:space-between; margin-bottom:3px;">
                 <span style="color:#aaa;">Direct exchange</span>
                 <span style="color:#e0e0e0; font-weight:600;">${directCredits.toLocaleString()} credits</span>
