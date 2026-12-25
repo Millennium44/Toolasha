@@ -98,7 +98,7 @@ import taskRerollProtection from './task-reroll-protection.js';
 import { withOwedChanges } from './task-stored-list.js';
 import { getCowbellValue } from './task-profit-calculator.js';
 import { GAME_COLORS, stopButtonHover, styleGameButton } from '../../utils/game-look.js';
-import { findRerollOptions } from './task-reroll-options.js';
+import { findRerollOptions, hasMooPass } from './task-reroll-options.js';
 import { coinRerollPrice } from './task-reroll-prices.js';
 
 const CHIP_ID = 'mwi-task-reroll-walk-chip';
@@ -152,6 +152,9 @@ const FRAME_MS = 16;
 
 /** The same ladder in cowbells, which starts at one */
 const COWBELL_REROLL_CAP = 32;
+
+/** Free rerolls a MooPass gives each task */
+const FREE_REROLLS_PER_TASK = 1;
 
 /** The shield popup's defaults, so a character who never opened it is not blocked early */
 const DEFAULT_COIN_THRESHOLD = 320000;
@@ -210,6 +213,18 @@ export function nextRerollCosts(quest) {
         coin: coinRerollPrice(quest.coinRerollCount),
         cowbell: Math.min(Math.pow(2, cowbellCount), COWBELL_REROLL_CAP),
     };
+}
+
+/**
+ * Whether the game would offer this task's MooPass free reroll, from the task itself: each task has one
+ * (the client's MOO_PASS_FREE_TASK_REROLLS), counted in `mooPassRerollCount`, and while it is unspent the
+ * chooser shows nothing else. A task without that count is not guessed at.
+ * @param {Object|null} quest - The card's characterQuest
+ * @returns {boolean}
+ */
+function hasFreeRerollLeft(quest) {
+    const used = quest?.mooPassRerollCount;
+    return Number.isFinite(used) && used < FREE_REROLLS_PER_TASK && hasMooPass();
 }
 
 /**
@@ -1164,7 +1179,9 @@ class TaskRerollWalk {
         return {
             coin: live.coin ?? ladder?.coin ?? null,
             cowbell: live.cowbell ?? ladder?.cowbell ?? null,
-            free: live.free,
+            // A shut card can have its free reroll left too: judged on the paid prices alone it was discarded
+            // at the cap with the free one unspent
+            free: chooser.length ? live.free : hasFreeRerollLeft(quest),
             coinOffered: !offering || live.coin !== null,
             cowbellOffered: !offering || live.cowbell !== null,
         };
@@ -1255,7 +1272,8 @@ class TaskRerollWalk {
                 !now ||
                 now.signature !== this.paidFor.signature ||
                 now.coin !== this.paidFor.coin ||
-                now.cowbell !== this.paidFor.cowbell;
+                now.cowbell !== this.paidFor.cowbell ||
+                now.free !== this.paidFor.free;
             if (answered) {
                 const bill = this.pendingBill;
                 if (bill.kind === 'trash') {
@@ -1299,7 +1317,9 @@ class TaskRerollWalk {
             // remembers nothing: a memory that cannot name its owner is exactly
             // the cross-card poisoning this key exists to prevent.
             const questKey = quest?.id
-                ? `${quest.id}:${Number(quest.coinRerollCount) || 0}:${Number(quest.cowbellRerollCount) || 0}`
+                ? [quest.id, quest.coinRerollCount, quest.cowbellRerollCount, quest.mooPassRerollCount]
+                      .map((part) => part || 0)
+                      .join(':')
                 : null;
             //
             // Prices only: which options that chooser happened to be offering
@@ -1307,7 +1327,8 @@ class TaskRerollWalk {
             // a chooser that momentarily refused its coin button — which is how
             // it looks while the game answers a payment — into a card that
             // stayed "both reroll options blocked" for the rest of the walk.
-            if (questKey && chooser.some((option) => option.available)) {
+            // A chooser with nothing pressable still says there is no free reroll
+            if (questKey && chooser.length) {
                 this.chooserQuotes.set(questKey, { coin: costs.coin, cowbell: costs.cowbell, free: costs.free });
             } else if (questKey && !chooser.length && this.chooserQuotes.has(questKey)) {
                 costs = { ...this.chooserQuotes.get(questKey), coinOffered: true, cowbellOffered: true };
@@ -1515,7 +1536,7 @@ class TaskRerollWalk {
      * count, so either moving is proof the payment was answered.
      *
      * @param {HTMLElement} card - A task card
-     * @returns {{signature: string, coin: number, cowbell: number}}
+     * @returns {{signature: string, coin: number, cowbell: number, free: number}}
      * @private
      */
     _rerollFingerprint(card) {
@@ -1524,6 +1545,7 @@ class TaskRerollWalk {
             signature: cardTaskKey(card),
             coin: Number(quest?.coinRerollCount) || 0,
             cowbell: Number(quest?.cowbellRerollCount) || 0,
+            free: Number(quest?.mooPassRerollCount) || 0,
         };
     }
 
@@ -1710,7 +1732,12 @@ class TaskRerollWalk {
             (paid.questId !== null && paid.questId !== undefined && questForTaskCard(card)?.id === paid.questId);
         if (!samePlace) return false;
         const now = this._rerollFingerprint(card);
-        return now.signature === paid.signature && now.coin === paid.coin && now.cowbell === paid.cowbell;
+        return (
+            now.signature === paid.signature &&
+            now.coin === paid.coin &&
+            now.cowbell === paid.cowbell &&
+            now.free === paid.free
+        );
     }
 
     // --------------------------------------------------------------- the walk
@@ -2087,7 +2114,7 @@ class TaskRerollWalk {
         if (!card || !document.contains(card)) return 'gone';
         if (card.matches?.(PURPLES_GIFT)) return `gift|${this._giftPoints(card)}|${this._giftButton(card) ? 1 : 0}`;
         const f = this._rerollFingerprint(card);
-        return `${f.signature}|${f.coin}|${f.cowbell}|${this._backButton(card) ? 1 : 0}|${this._rerollButton(card) ? 1 : 0}`;
+        return `${f.signature}|${f.coin}|${f.cowbell}|${f.free}|${this._backButton(card) ? 1 : 0}|${this._rerollButton(card) ? 1 : 0}`;
     }
 
     /**

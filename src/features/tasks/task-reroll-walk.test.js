@@ -21,6 +21,7 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 const settings = vi.hoisted(() => ({ values: {}, callbacks: {} }));
 const stored = vi.hoisted(() => ({ values: {}, transactions: [] }));
 const market = vi.hoisted(() => ({ cowbellValue: 8000 }));
+const mooPass = vi.hoisted(() => ({ buffs: [] }));
 
 vi.mock('../../core/config.js', () => ({
     default: {
@@ -86,7 +87,7 @@ vi.mock('../../utils/adoption-consent.js', () => ({
     },
 }));
 vi.mock('../../core/data-manager.js', () => ({
-    default: { getCurrentCharacterId: () => 7, getMooPassBuffs: () => [] },
+    default: { getCurrentCharacterId: () => 7, getMooPassBuffs: () => mooPass.buffs },
 }));
 // A real little registry rather than a stub: `quests_updated` is what the walk
 // re-plans on, and the post-read sort was being cancelled by exactly that
@@ -343,6 +344,7 @@ beforeEach(() => {
     consent.target = null;
     consent.requested = 0;
     market.cowbellValue = 8000;
+    mooPass.buffs = [];
     walk.protectedHrids = new Set();
     walk.state = 'idle';
     walk.step = null;
@@ -1240,6 +1242,64 @@ describe('one press, one game click', () => {
     });
 });
 
+describe("a task's MooPass free reroll", () => {
+    // Nothing may be paid for: only free rerolls are wanted, which is what the lowest caps mean
+    const atCap = async (used) => {
+        stored.values.taskCapCoinThreshold_7 = 10000;
+        stored.values.taskCapCowbellThreshold_7 = 1;
+        const q = { ...quest(MILKING), mooPassRerollCount: used };
+        const list = board([{ name: 'Milking - Cow', buttons: AT_REST, quest: q }]);
+        await walk.start();
+        return { list, q };
+    };
+
+    test('is used before the task is discarded at the cap', async () => {
+        mooPass.buffs = [{}];
+        const { list, q } = await atCap(0);
+        expect(chipText()).toBe('▶ Reroll #1 — free, open the menu');
+        walk.advance();
+        setButtons(list, 1, ['Back', 'MooPass Free Reroll']);
+        vi.advanceTimersByTime(200);
+        expect(chipText()).toBe('▶ Reroll #1 — free');
+        walk.advance();
+        q.mooPassRerollCount = 1;
+        setButtons(list, 1, ['Back', '1', '10,000']);
+        vi.advanceTimersByTime(3000);
+        expect(chipText()).toContain('Close the menu on #1');
+        walk.advance();
+        setButtons(list, 1, AT_REST);
+        vi.advanceTimersByTime(200);
+        expect(chipText()).toContain('Trash #1');
+        expect(walk.tally).toMatchObject({ rerolled: 1, goldSpent: 0, cowbellsSpent: 0 });
+    });
+
+    test('is not promised once spent, or without a pass', async () => {
+        mooPass.buffs = [{}];
+        await atCap(1);
+        expect(chipText()).toContain('Trash #1');
+        walk.stop();
+        walk.hidden = false;
+        mooPass.buffs = [];
+        await atCap(0);
+        expect(chipText()).toContain('Trash #1');
+    });
+
+    test('a chooser that shows none is believed, so the menu is not opened again', async () => {
+        mooPass.buffs = [{}];
+        const { list } = await atCap(0);
+        walk.advance();
+        setButtons(list, 1, ['Back', '1', '10,000']);
+        // Out of both currencies as well: nothing in the menu can be pressed
+        for (const button of list.querySelectorAll('button')) button.disabled = button.textContent !== 'Back';
+        vi.advanceTimersByTime(3000);
+        expect(chipText()).toContain('Close the menu on #1');
+        walk.advance();
+        setButtons(list, 1, AT_REST);
+        vi.advanceTimersByTime(200);
+        expect(chipText()).toContain('Trash #1');
+    });
+});
+
 describe('a discarded slot is done with, not walked again', () => {
     /**
      * The game's answer to a discard: the slot keeps its place and a brand new
@@ -1896,6 +1956,23 @@ describe('a payment is billed when its reply proves it', () => {
         button.dispatchEvent(press);
         reply(q, 1);
         expect(earlier.goldSpent).toBe(0);
+    });
+});
+
+describe('a free reroll that brings the same task back', () => {
+    test('is answered by its own count, not waited out and handed to the player', async () => {
+        const q = { ...quest(MILKING), mooPassRerollCount: 0 };
+        const list = board([{ name: 'Milking - Cow', buttons: ['Back', 'MooPass Free Reroll'], quest: q }]);
+        await walk.start();
+        walk.advance();
+        expect(clicks).toEqual(['Milking - Cow:MooPass Free Reroll']);
+
+        q.mooPassRerollCount = 1;
+        setButtons(list, 1, ['Back', '1', '10,000']);
+        vi.advanceTimersByTime(3000);
+        expect(walk.state).toBe('ready');
+        expect(walk.step).toMatchObject({ kind: 'pay', manual: false });
+        expect(walk.tally).toMatchObject({ rerolled: 1, goldSpent: 0, cowbellsSpent: 0 });
     });
 });
 
