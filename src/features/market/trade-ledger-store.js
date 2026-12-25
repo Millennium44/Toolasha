@@ -535,6 +535,8 @@ class TradeLedgerStore {
          * one's memory or writing them under their keys.
          */
         this._generation = 0;
+        /** What waits while a login's re-read runs, oldest first (see {@link _afterReread}); null when none does */
+        this._held = null;
         /**
          * The character id `records` and `states` were loaded for, set where {@link load} marks the ledger loaded and
          * cleared by {@link handleCharacterSwitch}. The data manager moves its current id one macrotask before it
@@ -1145,17 +1147,50 @@ class TradeLedgerStore {
         }
 
         this.initHandler = (data) => {
-            if (Array.isArray(data?.myMarketListings)) {
+            if (!Array.isArray(data?.myMarketListings)) return undefined;
+            return this._afterReread(() => {
                 this.processListings(data.myMarketListings, true);
                 this._repairOverRecorded(data.myMarketListings);
-            }
+            });
         };
         this.updateHandler = (data) => {
-            this.handleMarketUpdate(data);
+            if (this._held) this._held.push(() => this.handleMarketUpdate(data));
+            else this.handleMarketUpdate(data);
         };
 
         dataManager.on('character_initialized', this.initHandler);
         dataManager.on('market_listings_updated', this.updateHandler);
+    }
+
+    /**
+     * Read a login's listings only after what is stored has been read again.
+     *
+     * A page that logs in again kept its baselines from before the connection dropped. Another tab may have had
+     * the game meanwhile and recorded fills; compared with the old baselines the login shows those fills a second
+     * time. Live updates that arrive during the read wait behind the login, in order. A read that fails or hangs
+     * leaves memory as it was, and the login is read against that. Turned off or switched meanwhile, nothing is
+     * recorded: the baselines have not moved, so the next load finds it.
+     * @param {() => void} readLogin - Reads the login's listings
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _afterReread(readLogin) {
+        if (this._held) {
+            this._held.push(readLogin);
+            return;
+        }
+        // Memory is still the departing character's: a load now would mix two ledgers
+        if (!this.isLoaded || this._departing()) {
+            readLogin();
+            return;
+        }
+        const held = [readLogin];
+        this._held = held;
+        const ticket = captureOwner(this);
+        await withTimeout(this.load(), MIGRATION_TIMEOUT_MS, undefined);
+        if (this._held === held) this._held = null;
+        if (!stillOurs(ticket)) return;
+        for (const read of held) read();
     }
 
     /**
@@ -2089,6 +2124,7 @@ class TradeLedgerStore {
      */
     disable() {
         this._movedFills = { from: 0, to: 0 };
+        this._held = null;
         noteTeardown(this);
         this._capsEpoch += 1;
         try {
