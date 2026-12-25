@@ -100,13 +100,13 @@ class ScrollSimulator {
             const held = this.owner === charId ? this.scrollsByLoadout : {};
             const next = { ...held };
             for (const [name, arr] of Object.entries(saved)) {
-                if (Array.isArray(arr) && !(name in held)) {
+                if (Array.isArray(arr) && !Object.hasOwn(held, name)) {
                     next[name] = new Set(arr);
                 }
             }
             // A selection saved here whose write has not landed is still this character's choice
             for (const [name, arr] of this._owedFor(charId).entries()) {
-                if (!(name in held)) next[name] = new Set(arr);
+                if (!Object.hasOwn(held, name)) next[name] = new Set(arr);
             }
             this.scrollsByLoadout = next;
             this.owner = charId;
@@ -159,7 +159,8 @@ class ScrollSimulator {
      */
     resolveSelection(actionTypeHrid) {
         const loadoutName = loadoutSnapshot.getSnapshotInfoForSkill(actionTypeHrid)?.name;
-        if (loadoutName && this.scrollsByLoadout[loadoutName]) {
+        // Own keys only: a loadout may be named "constructor"
+        if (loadoutName && Object.hasOwn(this.scrollsByLoadout, loadoutName)) {
             return {
                 key: loadoutName,
                 loadoutName,
@@ -181,7 +182,8 @@ class ScrollSimulator {
      * @returns {Set<string>}
      */
     getScrollsForLoadout(loadoutName) {
-        return this.scrollsByLoadout[loadoutName ?? DEFAULT_KEY] ?? new Set();
+        const key = loadoutName ?? DEFAULT_KEY;
+        return Object.hasOwn(this.scrollsByLoadout, key) ? this.scrollsByLoadout[key] : new Set();
     }
 
     /**
