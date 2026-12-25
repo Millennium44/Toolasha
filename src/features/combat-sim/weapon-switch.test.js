@@ -878,6 +878,54 @@ describe('ability levels follow Match', () => {
     });
 });
 
+describe('same total cost, nothing left for abilities', () => {
+    // The Steady Shot book is unpriced and Pestilent Shot has none in the bag
+    const run = (sellPrice, held) => {
+        const dto = slasher();
+        const data = gameData();
+        prices.sell['/items/taurus_slasher|10'] = sellPrice;
+        prices.sell['/items/maelstrom_plate_body|8'] = 0;
+        prices.sell['/items/expert_melee_charm|0'] = 0;
+        prices.buy['/items/cursed_bow|0'] = 5e6;
+        prices.buy['/items/kraken_tunic|0'] = 1e6;
+        prices.buy['/items/expert_ranged_charm|0'] = 5e4;
+        prices.buy['/items/critical_aura|0'] = 10000;
+        prices.buy['/items/pestilent_shot|0'] = 20000;
+        const items = Object.entries(held).map(([name, count]) => ({
+            itemHrid: `/items/${name}`,
+            itemLocationHrid: '/item_locations/inventory',
+            count,
+        }));
+        return buildKitForMatch(dto, ['/items/cursed_bow'], data, {
+            match: 'budget',
+            makeHoldings: () =>
+                new Holdings({ dto, isSelf: true, items, abilities: learned, details: data.itemDetailMap }),
+            pricing: { gameData: data, isSelf: true, taxRate: 0 },
+            maxLevel: 0,
+        });
+    };
+    const levels = (out) => out.budget.abilities.map((a) => [a.hrid.split('/').pop(), a.level, a.books]);
+
+    test.each([
+        ['the gear spends the budget exactly', 6_050_000, false],
+        ['the gear is over the budget but inside the tolerance', 5_800_000, false],
+        ['nothing fits', 1000, true],
+    ])('%s: books in the bag still raise their ability, and nothing more is bought', async (_, sell, overBudget) => {
+        const none = await run(sell, {});
+        expect(none.budget.overBudget).toBe(overBudget);
+        const out = await run(sell, { critical_aura: 185, steady_shot: 120 });
+        // 185 books take Critical Aura from Lv 20 to 94; (39000 - 9000) / 250 = 120 take Steady Shot to 40
+        expect(levels(out)).toEqual([
+            ['critical_aura', 94, 0],
+            ['pestilent_shot', 35, 0],
+            ['steady_shot', 40, 0],
+        ]);
+        expect(levels(none).map(([, level]) => level)).toEqual([20, 35, 10]);
+        expect(out.kit.dto.abilities.slice(0, 3).map((a) => a.level)).toEqual([94, 35, 40]);
+        expect(out.cost).toMatchObject({ buy: none.cost.buy, learn: 0, net: none.cost.net, unpricedBooks: [] });
+    });
+});
+
 describe('same total cost', () => {
     const pricing = (data) => ({ gameData: data, isSelf: true, taxRate: 0.04 });
 

@@ -1330,14 +1330,15 @@ export async function buildKitForMatch(dto, weapons, gameData, options) {
         const spend = cost.partial === 'atLeast' || cost.partial === 'both' ? Infinity : cost.buy + cost.learn;
         if (!best || spend < best.spend) best = { kit, cost, spend, hrid };
     }
+    const raised = raiseAbilitiesWithin(best.kit, gameData, 0, buyPrice);
     return {
-        kit: best.kit,
-        cost: best.cost,
+        kit: raised,
+        cost: raised === best.kit ? best.cost : priceSwitch(raised, pricing),
         budget: {
             ...(await budgetOf(best.hrid)).budget,
             overBudget: true,
             level: 0,
-            abilities: abilityLevels(best.kit),
+            abilities: abilityLevels(raised),
         },
     };
 }
@@ -1352,29 +1353,33 @@ function abilityLevels(kit) {
 /**
  * "Same total cost", abilities: what the budget leaves after the gear and the first books is split evenly across the
  * new abilities, and each is raised to the highest level whose further books fit its share at the buy price. What one
- * share cannot use is not passed to another, and an ability whose book is unpriced stays where it is.
+ * share cannot use is not passed to another. Books in the bag are free, so they raise an ability even when nothing is
+ * left; one whose book is unpriced is raised by those alone.
  *
  * @param {Object} kit - From {@link buildSwitchedKit}, built for `budget`
  * @param {Object} gameData
- * @param {number} remaining - Budget left
+ * @param {number} remaining - Budget left; at or below 0 only held books are used
  * @param {Function} buyPrice - (hrid, level) → number|null
  * @returns {Object} A new kit, or the same one when nothing is raised
  */
 function raiseAbilitiesWithin(kit, gameData, remaining, buyPrice) {
     const swaps = (kit.abilities || []).filter((swap) => swap.to);
     const top = maxAbilityLevel(gameData);
-    if (!swaps.length || !(remaining > 0) || !Number.isFinite(top)) return kit;
-    const share = remaining / swaps.length;
+    if (!swaps.length || !Number.isFinite(top)) return kit;
+    const share = Math.max(0, remaining) / swaps.length;
     let out = null;
     for (const swap of swaps) {
         const { hrid, level, heldLevel, fromXp, heldBooks, books } = swap.to;
         const price = buyPrice(abilityBookHrid(hrid), 0);
-        if (price == null || books == null) continue;
+        if (books == null) continue;
         let best = level;
         let bestBooks = books;
         for (let next = level + 1; next <= top; next++) {
             const need = abilityBooks(hrid, gameData, { fromLevel: heldLevel, fromXp, toLevel: next, heldBooks });
-            if (need == null || (need - books) * price > share) break;
+            if (need == null) break;
+            // Books already held cost nothing, whatever the budget and even when the book has no price
+            const extra = need - books;
+            if (extra > 0 && (price == null || extra * price > share)) break;
             best = next;
             bestBooks = need;
         }
