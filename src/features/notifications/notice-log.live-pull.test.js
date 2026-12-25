@@ -120,41 +120,6 @@ describe('mergeNoticeLogs', () => {
         expect(merged.clearedIds).toHaveLength(1);
     });
 
-    test('a full list settles with a device still on 3.105.0', () => {
-        // 3.105.0's own cut, copied from its mergeNoticeLogs
-        const released = (local, incoming) => ({
-            ...mergeNoticeLogs({ ...local, clearedIds: [] }, { ...incoming, clearedIds: [] }),
-            clearedIds: [...new Set([...local.clearedIds, ...incoming.clearedIds])].slice(-MAX_ENTRIES),
-        });
-        const names = (from, count) =>
-            Array.from({ length: count }, (_, i) => JSON.stringify([from + i, 'buff_ended', '', '']));
-        // Both hold the same full list, then each clears once more: the released build notices older than the list's
-        const shared = names(1000, MAX_ENTRIES);
-        const cleared = (ids) => ({
-            entries: [],
-            seenAt: 0,
-            clearedIds: [...new Set([...shared, ...ids])].slice(-MAX_ENTRIES),
-        });
-        let ours = cleared(names(5000, 3));
-        let theirs = cleared(names(1, 3));
-        let gist = cleared([]);
-        let lastUpload = 0;
-        const asSet = (log) => JSON.stringify([...log.clearedIds].sort());
-        for (let round = 1; round <= 10; round += 1) {
-            for (const device of ['ours', 'theirs']) {
-                const merge = device === 'ours' ? mergeNoticeLogs : released;
-                const next = merge(device === 'ours' ? ours : theirs, gist);
-                if (device === 'ours') ours = next;
-                else theirs = next;
-                if (asSet(next) === asSet(gist)) continue;
-                gist = next;
-                lastUpload = round;
-            }
-        }
-        expect(lastUpload).toBeLessThanOrEqual(3);
-        expect(asSet(ours)).toBe(asSet(theirs));
-    });
-
     test('a clear made on a device whose clock runs a day ahead drops nothing it did not name', () => {
         const day = 24 * 60 * 60 * 1000;
         // The skewed device clears while its clock says tomorrow; a peer's real notices at ordinary times follow

@@ -160,11 +160,36 @@ function lastCleared(...lists) {
 }
 
 /**
+ * The names a merge of two logs keeps: all of them while they fit. Past `MAX_ENTRIES`, the first copy's list stays
+ * and the other adds what fits, plus the names that hide a notice either copy still holds, in place of the oldest
+ * names that hide nothing. A name that hides nothing is not worth an upload, and two devices that each cut a full
+ * list to their own order would each drop a different name for ever.
+ * @param {Object|null|undefined} local - One copy
+ * @param {Object|null|undefined} incoming - The other
+ * @param {Set<string>} all - Every name either copy holds
+ * @returns {string[]} At most `MAX_ENTRIES`
+ */
+function namesToKeep(local, incoming, all) {
+    if (all.size <= MAX_ENTRIES) return [...all];
+    const hides = new Set(
+        [...(local?.entries || []), ...(incoming?.entries || [])].filter(Boolean).map((entry) => noticeId(entry))
+    );
+    const own = lastCleared(local?.clearedIds);
+    const held = new Set(own);
+    const news = lastCleared(incoming?.clearedIds).filter((id) => !held.has(id));
+    const spare = news.filter((id) => !hides.has(id)).slice(0, MAX_ENTRIES - own.length);
+    const ids = [...own, ...spare, ...news.filter((id) => hides.has(id))];
+    let over = ids.length - MAX_ENTRIES;
+    return ids.filter((id) => hides.has(id) || over-- <= 0).slice(-MAX_ENTRIES);
+}
+
+/**
  * Two copies of one character's log, as the one log they are.
  *
  * Entries are unioned (an entry is the same notice when its time, event key, subject and text all match: two
  * different notices can share a millisecond and an event key), the read mark is the later
- * of the two, and a clear names what it cleared in `clearedIds`, the last `MAX_ENTRIES` of them. Nothing is cleared
+ * of the two, and a clear names what it cleared in `clearedIds`, at most `MAX_ENTRIES` of them ({@link namesToKeep}),
+ * while a notice either copy names is left out even where the kept list is too short for the name. Nothing is cleared
  * by age: a notice no clear has named may be one another device recorded and nobody has seen, so a copy from more
  * than that many clears back brings its oldest notices back instead. Trimmed to the newest `MAX_ENTRIES`.
  * @param {Object|null|undefined} local - One copy (`{entries, seenAt, clearedIds?}`)
@@ -172,8 +197,8 @@ function lastCleared(...lists) {
  * @returns {Object} The merged log
  */
 export function mergeNoticeLogs(local, incoming) {
-    const clearedIds = lastCleared(local?.clearedIds, incoming?.clearedIds);
-    const cleared = new Set(clearedIds);
+    const cleared = new Set([local, incoming].flatMap((log) => (Array.isArray(log?.clearedIds) ? log.clearedIds : [])));
+    const clearedIds = namesToKeep(local, incoming, cleared);
     const seen = new Map();
     for (const entry of [
         ...(Array.isArray(local?.entries) ? local.entries : []),
