@@ -293,7 +293,12 @@ export function toOPanelConfig(settings, geometry = null) {
     return {
         config,
         is_locked: settings?.locked !== false,
-        position: geometry ? { top: geometry.top ?? 0, left: geometry.left ?? 0 } : undefined,
+        // A panel resized or folded but never moved has no place on record; writing 0, 0 for it moved the panel to
+        // the top left corner when the layout was applied
+        position:
+            Number.isFinite(geometry?.left) && Number.isFinite(geometry?.top)
+                ? { top: geometry.top, left: geometry.left }
+                : undefined,
         size: geometry?.width ? { width: geometry.width, height: geometry.height } : undefined,
         zoom_levels: zoomLevels,
         // The layout whole, beside the twenty rows OPanel has names for. MCS

@@ -17,6 +17,7 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const store = vi.hoisted(() => ({ data: new Map(), transactions: [] }));
+const frame = vi.hoisted(() => ({ record: null, saved: [] }));
 
 vi.mock('../../core/config.js', () => ({
     default: {
@@ -72,10 +73,10 @@ vi.mock('../../utils/panel-geometry.js', () => ({
     wasCollapsed: async () => false,
     savedSize: async () => null,
     restoreGeometry: async () => {},
-    saveGeometry: async () => {},
+    saveGeometry: async (_key, geometry) => frame.saved.push(geometry),
     clearGeometry: async () => {},
     clearSize: async () => {},
-    allGeometry: async () => ({ overlayPanel: { left: 10, top: 20, width: 500, height: 300 } }),
+    allGeometry: async () => ({ overlayPanel: frame.record ?? { left: 10, top: 20, width: 500, height: 300 } }),
 }));
 vi.mock('../../utils/floating-panel.js', () => ({
     panelHeightCap: (px, fraction = 0.8) =>
@@ -1109,5 +1110,27 @@ describe('the Save as… name input', () => {
         expect(save).toHaveBeenCalledTimes(1);
         expect(input.isConnected).toBe(false);
         save.mockRestore();
+    });
+});
+
+describe('the panel frame a layout remembers', () => {
+    afterEach(() => {
+        frame.record = null;
+    });
+
+    test.each([
+        ['resized but never moved', { width: 500, height: 300 }],
+        ['only ever folded', { collapsed: true }],
+        ['moved but never resized', { left: 40, top: 50 }],
+    ])('a panel %s is not sent to the top left corner by switching to its layout', async (_what, record) => {
+        frame.record = record;
+        wear(dungeonLayout());
+        expect(await overlayPanel.saveNamedLayout('Dungeon')).toBe(true);
+        frame.saved.length = 0;
+
+        expect(await overlayPanel.applyNamedLayout('Dungeon')).toBe(true);
+
+        const { collapsed: _collapsed, ...expected } = record;
+        expect(Object.assign({}, ...frame.saved)).toEqual(expected);
     });
 });
