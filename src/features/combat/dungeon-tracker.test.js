@@ -1515,6 +1515,63 @@ describe('per-wave timing', () => {
         expect(run.avgWaveTime).toBe(10_000);
     });
 
+    test('a missed completion runs waves into one entry, and the average still divides by the waves', () => {
+        const t0 = Date.parse('2026-08-04T10:00:00.000Z');
+        vi.useFakeTimers();
+        vi.setSystemTime(t0);
+        beTracking({ startTime: t0, currentWave: 1, wavesCompleted: 0, maxWaves: 10, waveTimes: [] });
+
+        // Waves 2 and 3 never report: wave 4's completion carries 30s for three waves
+        for (const wave of [1, 4, 5]) {
+            vi.setSystemTime(t0 + wave * 10_000);
+            tracker.onActionCompleted({ endCharacterAction: { actionHrid: DEN, wave, isDone: false } });
+        }
+
+        expect(tracker.waveTimes).toEqual([10_000, 30_000, 10_000]);
+        const run = tracker.getCurrentRun();
+        expect(run.avgWaveTime).toBe(10_000);
+        expect(run.estimatedTimeRemaining).toBe(50_000);
+    });
+
+    test('a run joined part-way divides by the waves it timed, not by the wave number', () => {
+        const t0 = Date.parse('2026-08-04T10:00:00.000Z');
+        vi.useFakeTimers();
+        vi.setSystemTime(t0);
+        beTracking({
+            startTime: t0,
+            currentWave: 6,
+            wavesCompleted: 0,
+            maxWaves: 10,
+            waveTimes: [],
+            joinedMidRun: true,
+            joinedAtWave: 6,
+        });
+
+        for (const wave of [6, 7]) {
+            vi.setSystemTime(t0 + (wave - 5) * 10_000);
+            tracker.onActionCompleted({ endCharacterAction: { actionHrid: DEN, wave, isDone: false } });
+        }
+
+        expect(tracker.getCurrentRun().avgWaveTime).toBe(10_000);
+    });
+
+    test('the stored average of a run with a missed completion divides by the waves too', async () => {
+        const t0 = Date.parse('2026-08-04T10:00:00.000Z');
+        vi.useFakeTimers();
+        vi.setSystemTime(t0);
+        beTracking({ startTime: t0, currentWave: 1, wavesCompleted: 0, maxWaves: 3, waveTimes: [] });
+        const completions = [];
+        const listener = (run, completed) => completed && completions.push(completed);
+        tracker.onUpdate(listener);
+
+        vi.setSystemTime(t0 + 30_000);
+        tracker.onActionCompleted({ endCharacterAction: { actionHrid: DEN, wave: 3, isDone: true } });
+        await vi.advanceTimersByTimeAsync(60_000);
+        tracker.offUpdate(listener);
+
+        expect(completions[0]?.avgWaveTime).toBe(10_000);
+    });
+
     test('wave 1 is timed from the run start, not a combatStartTime hours stale', async () => {
         // In continuous queued combat, combatStartTime is when the session's
         // fighting began — here 2.6 hours before this run. The old code

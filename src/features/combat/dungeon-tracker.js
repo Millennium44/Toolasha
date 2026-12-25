@@ -450,6 +450,7 @@ class DungeonTracker {
             maxWaves: this.currentRun.maxWaves,
             wavesCompleted: this.currentRun.wavesCompleted,
             waveTimes: [...this.waveTimes],
+            timedWaves: this.currentRun.timedWaves,
             waveStartTime: this.waveStartTime?.getTime() || null,
             lastWaveEndTime: this.lastWaveEndTime,
             keyCountsMap: this.currentRun.keyCountsMap || {},
@@ -677,6 +678,7 @@ class DungeonTracker {
             currentWave: saved.currentWave,
             maxWaves: saved.maxWaves,
             wavesCompleted: saved.wavesCompleted,
+            timedWaves: saved.timedWaves,
             keyCountsMap: saved.keyCountsMap || {},
             hibernationDetected: saved.hibernationDetected || false,
             joinedMidRun: saved.joinedMidRun === true,
@@ -2335,14 +2337,21 @@ class DungeonTracker {
         const waveEndTime = Date.now();
         const noWaveDoneYet = !(this.currentRun.wavesCompleted > 0);
         const waveStart = this.lastWaveEndTime ?? (noWaveDoneYet ? this.currentRun.startTime : null);
-        if (Number.isFinite(waveStart)) {
-            this.waveTimes.push(waveEndTime - waveStart);
-        }
-        this.lastWaveEndTime = waveEndTime;
-
         // Update waves completed
         // BUGFIX: Wave 50 completion sends wave: 0, so use currentWave instead
         const actualWaveNumber = action.wave === 0 ? this.currentRun.currentWave : action.wave;
+        if (Number.isFinite(waveStart)) {
+            // A missed completion runs several waves into one entry, so the waves the entries cover
+            // are counted beside them: the average divides by those, not by the number of entries.
+            // A run joined part-way first times only the waves from the one it was joined at.
+            const done = this.currentRun.wavesCompleted || 0;
+            const joinedAt = this.currentRun.joinedMidRun ? (this.currentRun.joinedAtWave ?? actualWaveNumber) : 1;
+            const covered = actualWaveNumber - (done > 0 ? done : joinedAt - 1);
+            this.currentRun.timedWaves =
+                (this.currentRun.timedWaves ?? this.waveTimes.length) + (covered > 1 ? covered : 1);
+            this.waveTimes.push(waveEndTime - waveStart);
+        }
+        this.lastWaveEndTime = waveEndTime;
         this.currentRun.wavesCompleted = actualWaveNumber;
 
         // Save state after wave completion
@@ -2569,9 +2578,8 @@ class DungeonTracker {
 
         // Calculate statistics (wave times can be empty when completion came from a chat message)
         const hasWaveTimes = completedWaveTimes.length > 0;
-        const avgWaveTime = hasWaveTimes
-            ? completedWaveTimes.reduce((sum, time) => sum + time, 0) / completedWaveTimes.length
-            : 0;
+        const timedWaves = completedRunData.timedWaves ?? completedWaveTimes.length;
+        const avgWaveTime = hasWaveTimes ? completedWaveTimes.reduce((sum, time) => sum + time, 0) / timedWaves : 0;
         const fastestWave = hasWaveTimes ? Math.min(...completedWaveTimes) : 0;
         const slowestWave = hasWaveTimes ? Math.max(...completedWaveTimes) : 0;
 
@@ -3083,8 +3091,8 @@ class DungeonTracker {
         const currentWaveElapsed = this.waveStartTime ? now - this.waveStartTime.getTime() : 0;
 
         // Calculate average wave time so far
-        const avgWaveTime =
-            this.waveTimes.length > 0 ? this.waveTimes.reduce((sum, time) => sum + time, 0) / this.waveTimes.length : 0;
+        const timedWaves = this.currentRun.timedWaves ?? this.waveTimes.length;
+        const avgWaveTime = this.waveTimes.length > 0 ? this.waveTimes.reduce((sum, t) => sum + t, 0) / timedWaves : 0;
 
         // Calculate ETA
         const remainingWaves = this.currentRun.maxWaves - this.currentRun.wavesCompleted;
