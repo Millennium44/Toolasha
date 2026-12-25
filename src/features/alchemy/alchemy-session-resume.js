@@ -141,6 +141,58 @@ export function idleInGapMs(session, span) {
 }
 
 /**
+ * What a session has counted so far, to tell later what a resumed gap added.
+ * @param {Object} session - A stored alchemy session
+ * @returns {Object} A copy of its counters
+ */
+export function sessionCounters(session) {
+    return structuredClone({
+        totalAttempts: session?.totalAttempts,
+        totalCoinsEarned: session?.totalCoinsEarned,
+        results: session?.results,
+        catalystsUsed: session?.catalystsUsed,
+    });
+}
+
+/**
+ * Note on a resumed session which part of it was made while the character was offline.
+ *
+ * The login's own item changes hold that part too, so a reader that counts both (gold sources) has to take
+ * exactly it off the session. By its length alone a gap that got a rare output, or none, is counted wrong.
+ * Kept as `offlineGaps`: `{from, to}` as the login names them and the counters the gap added.
+ * @param {Object} session - The resumed session, with the gap counted in
+ * @param {Object} before - Its `sessionCounters` from before
+ * @param {{offlineAt: number, loginAt: number}|null} span - From `readOfflineSpan`; null when it was not offline
+ * @returns {boolean} Whether anything was noted
+ */
+export function noteOfflineGap(session, before, span) {
+    if (!session || !span || !(span.loginAt > span.offlineAt)) return false;
+    const added = (field) => (Number(session[field]) || 0) - (Number(before?.[field]) || 0);
+    const results = {};
+    for (const [hrid, result] of Object.entries(session.results || {})) {
+        const was = before?.results?.[hrid];
+        const count = (Number(result?.count) || 0) - (Number(was?.count) || 0);
+        const totalValue = (Number(result?.totalValue) || 0) - (Number(was?.totalValue) || 0);
+        if (count > 0) results[hrid] = { count, totalValue };
+    }
+    const catalystsUsed = {};
+    for (const [hrid, count] of Object.entries(session.catalystsUsed || {})) {
+        const used = (Number(count) || 0) - (Number(before?.catalystsUsed?.[hrid]) || 0);
+        if (used > 0) catalystsUsed[hrid] = used;
+    }
+    const gap = {
+        from: span.offlineAt,
+        to: span.loginAt,
+        totalAttempts: added('totalAttempts'),
+        totalCoinsEarned: added('totalCoinsEarned'),
+        results,
+        catalystsUsed,
+    };
+    session.offlineGaps = [...(Array.isArray(session.offlineGaps) ? session.offlineGaps : []), gap];
+    return true;
+}
+
+/**
  * Holds a tracker's messages while it reads the stored history to resume from.
  *
  * A message handled during that read opened a session of its own, with no
@@ -304,5 +356,7 @@ export default {
     gapRows,
     idleInGapMs,
     moveResumePoint,
+    noteOfflineGap,
     readOfflineSpan,
+    sessionCounters,
 };

@@ -366,6 +366,39 @@ describe('coinify after the game was closed for hours', () => {
         expect(store.sessions[0].totalCoinsEarned).toBe(9 * COINS_PER_SUCCESS);
     });
 
+    test('what the closed hours added is noted under the login that counted it, and only that', async () => {
+        await closeMidRun();
+        comeBackAfter(8 * HOUR);
+        const { character, currentTimestamp } = game.login;
+        await loadPage(coinifyHistoryTracker);
+        await deliver(1);
+
+        const gap = {
+            from: Date.parse(character.lastOfflineTime),
+            to: Date.parse(currentTimestamp),
+            totalAttempts: 6,
+            totalCoinsEarned: 5 * COINS_PER_SUCCESS,
+            results: {},
+            catalystsUsed: { [PRIME]: 5 },
+        };
+        expect(store.sessions[0].offlineGaps).toEqual([gap]);
+
+        // Closed a second time: its own entry, holding only its own attempts
+        unloadPage();
+        playBatch(3);
+        comeBackAfter(3 * HOUR);
+        await loadPage(coinifyHistoryTracker);
+        expect(store.sessions[0].offlineGaps).toHaveLength(2);
+        expect(store.sessions[0].offlineGaps[1]).toMatchObject({ totalAttempts: 3, catalystsUsed: { [PRIME]: 3 } });
+    });
+
+    test('a plain reload notes nothing', async () => {
+        await closeMidRun();
+        await loadPage(coinifyHistoryTracker);
+        expect(store.sessions[0].totalAttempts).toBe(9);
+        expect(store.sessions[0].offlineGaps).toBeUndefined();
+    });
+
     test('past the offline limit the run ends where the game stopped, and a new session goes on', async () => {
         await closeMidRun();
         comeBackAfter(25 * HOUR, 0);
@@ -597,6 +630,11 @@ describe('transmute after a long close', () => {
         expect(open().results[GARNET].count).toBe(103);
         expect(open().results[GEM].count).toBe(52);
         expect(open().totalSuccesses).toBe(155);
+        // The closed hours alone, without the batch before them or the one held during the read
+        const [{ totalAttempts, results }] = open().offlineGaps;
+        expect(totalAttempts).toBe(300);
+        expect(results[GARNET].count).toBe(100);
+        expect(results[GEM].count).toBe(50);
     });
 
     test('a listing collected while the history is read is not output', async () => {

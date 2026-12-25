@@ -754,6 +754,67 @@ function offlineLoginsOf(offlineWindows, productionDays) {
 }
 
 /**
+ * The offline stretches an alchemy run recorded exactly, of the logins the offline row counted.
+ *
+ * None when they cannot be parts of the run: a hand-corrected import can hold fewer attempts than they do.
+ * @param {Object} session - A stored alchemy session
+ * @param {Map<string, Object>} offlineLogins - From `offlineLoginsOf`
+ * @returns {Array<Object>} Its `offlineGaps` entries, each login once
+ */
+function bookedAlchemyGaps(session, offlineLogins) {
+    const gaps = new Map();
+    for (const gap of Array.isArray(session?.offlineGaps) ? session.offlineGaps : []) {
+        const key = `${gap?.from}|${gap?.to}`;
+        if (offlineLogins.has(key) && !gaps.has(key)) gaps.set(key, gap);
+    }
+    const booked = [...gaps.values()];
+    const attempts = booked.reduce((sum, gap) => sum + num(gap.totalAttempts), 0);
+    return attempts > num(session?.totalAttempts) ? [] : booked;
+}
+
+/**
+ * One offline stretch of an alchemy run as a session of its own, to be valued by the same rule.
+ * @param {Object} session - The run
+ * @param {Object} gap - One of its `offlineGaps`
+ * @returns {Object}
+ */
+function alchemyGapSession(session, gap) {
+    return {
+        kind: session.kind,
+        inputItemHrid: session.inputItemHrid,
+        enhancementLevel: session.enhancementLevel,
+        bulkMultiplier: session.bulkMultiplier,
+        totalAttempts: num(gap.totalAttempts),
+        totalCoinsEarned: num(gap.totalCoinsEarned),
+        results: gap.results || {},
+        catalystsUsed: gap.catalystsUsed || {},
+    };
+}
+
+/**
+ * Spread what a run made outside its recorded offline stretches over the days it ran outside them.
+ *
+ * An offline window the run has no record of (an older build resumed it) still takes its share by time.
+ * @param {number} value - The run's net without the gaps
+ * @param {number} from - Its start, epoch ms
+ * @param {number} to - Its end, epoch ms
+ * @param {Array<Object>} gaps - The recorded stretches, already taken off `value`
+ * @param {Array<Array<number>>} offline - `[from, to]` offline windows
+ * @param {Function} onDay - `(dayId, value)`
+ */
+function spreadAroundGaps(value, from, to, gaps, offline, onDay) {
+    if (gaps.length === 0) return spreadOnline(value, from, to, offline, onDay);
+    const length = onlinePieces(
+        from,
+        to,
+        gaps.map((gap) => [gap.from, gap.to])
+    ).reduce((sum, [start, end]) => sum + (end - start), 0);
+    // Nothing but gaps: what is left belongs to the moment the run began
+    if (!(length > 0)) return onDay(localDayId(from), value);
+    return spreadOnline(value * ((to - from) / length), from, to, offline, onDay);
+}
+
+/**
  * How the offline row counted a gap's level change.
  *
  * Read from the login's own record: its figure is kept as it was, while a level can gain or lose its price
@@ -2245,6 +2306,7 @@ export function attributeGoldSources(input) {
     // it is exact for the common one-day session. A session recorded before
     // the trackers kept an end has no span at all, and `daySharesOfSpan` gives
     // it its start day whole — which is what it always got.
+    const offlineLogins = offlineLoginsOf(offlineWindows, productionDays);
     let unpricedAlchemySessions = 0;
     for (const session of alchemySessions || []) {
         const t = num(session?.startTime);
@@ -2256,10 +2318,25 @@ export function attributeGoldSources(input) {
             continue;
         }
         // A run resumed after a login took in what it made while offline, and the offline row counts that whole
-        spreadOnline(net, t, end, offlineWindows, (day, value) => add(day, 'alchemy', value));
+        const gaps = bookedAlchemyGaps(session, offlineLogins);
+        const offline = gaps.reduce(
+            (sum, gap) =>
+                sum +
+                num(
+                    alchemySessionNet(
+                        alchemyGapSession(session, gap),
+                        price,
+                        basisPrice,
+                        bulkOf,
+                        alchemyFeeOf,
+                        holdingPrice
+                    )
+                ),
+            0
+        );
+        spreadAroundGaps(net - offline, t, end, gaps, offlineWindows, (day, value) => add(day, 'alchemy', value));
     }
 
-    const offlineLogins = offlineLoginsOf(offlineWindows, productionDays);
     let unpricedEnhancementSessions = 0;
     let partlyPricedEnhancementSessions = 0;
     for (const session of enhancementSessions || []) {

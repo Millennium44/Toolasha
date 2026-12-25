@@ -722,6 +722,28 @@ describe('attributeGoldSources', () => {
         expect(alchemy([[at(-2), at(-1)]]).alchemy).toBe(1000);
         // A session with no recorded end is its start instant, which was online
         expect(alchemy([[at(3), at(7)]], { lastActivityTime: undefined }).alchemy).toBe(1000);
+
+        // Recorded exactly, the four hours leave with what they made: 18 of the 20 cheese on 40 of the 100 logs
+        const gap = { from: at(3), to: at(7), totalAttempts: 40, results: { '/items/cheese': { count: 18 } } };
+        const value = (attempts, cheese) => cheese * price('/items/cheese', 0) - attempts * price('/items/log', 0);
+        const online = value(60, 2);
+        expect(alchemy([[at(3), at(7)]], { offlineGaps: [gap] }).alchemy).toBeCloseTo(online, 6);
+        expect(alchemy([[at(3), at(7)]], { offlineGaps: [gap, gap] }).alchemy).toBeCloseTo(online, 6);
+        // A login the offline row does not hold keeps its part here
+        expect(alchemy([], { offlineGaps: [gap] }).alchemy).toBe(1000);
+        // A second window with no record of its own still goes by time: two of the six online hours
+        expect(
+            alchemy(
+                [
+                    [at(3), at(7)],
+                    [at(8), at(10)],
+                ],
+                { offlineGaps: [gap] }
+            ).alchemy
+        ).toBeCloseTo((online * 4) / 6, 6);
+        // A hand-lowered import holding fewer attempts than the gap: by time again
+        const lowered = { offlineGaps: [gap], totalAttempts: 30 };
+        expect(alchemy([[at(3), at(7)]], lowered).alchemy).toBeCloseTo(value(30, 20) * 0.6, 6);
     });
 
     test('offline income is its own row', () => {
