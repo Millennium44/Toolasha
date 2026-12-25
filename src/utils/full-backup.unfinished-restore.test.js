@@ -50,11 +50,16 @@ function fakeLocks() {
     const tails = new Map();
     const held = new Set();
     return {
-        request: async (name, { ifAvailable }, run) => {
+        request: async (name, { ifAvailable, signal }, run) => {
             if (ifAvailable && held.has(name)) return run(null);
             const before = tails.get(name);
             const mine = (async () => {
-                await before;
+                await Promise.race([
+                    before,
+                    new Promise((_, reject) =>
+                        signal?.addEventListener('abort', () => reject(new DOMException('gave up', 'AbortError')))
+                    ),
+                ]);
                 held.add(name);
                 try {
                     return await run({ name });
@@ -213,6 +218,47 @@ describe('the marker', () => {
         release();
         await running;
         expect(await waiting).toEqual({ busy: false, marker: null });
+    });
+
+    test('of a restore pressed while another tab was starting reads as busy in a third', async () => {
+        vi.stubGlobal('navigator', { locks: fakeLocks() });
+        // The starting tab's look for a marker, answered late
+        let answer;
+        const starting = navigator.locks.request('toolasha-full-restore', {}, () => new Promise((r) => (answer = r)));
+        let release;
+        let atLast;
+        const reached = new Promise((resolve) => (atLast = resolve));
+        fake.beforePut = (store) => {
+            if (store !== 'dungeonRuns') return undefined;
+            atLast();
+            return new Promise((resolve) => (release = resolve));
+        };
+        await vi.waitFor(() => expect(answer).toBeTypeOf('function'));
+        const running = restore();
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        answer();
+        await starting;
+        await reached;
+        expect(await unfinishedRestore()).toEqual({ busy: true, marker: null });
+        release();
+        expect((await running).complete).toBe(true);
+    });
+
+    test('a lock another tab never gives back holds a restore up for seconds, not for good', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.stubGlobal('navigator', { locks: fakeLocks() });
+            void navigator.locks.request('toolasha-full-restore', {}, () => new Promise(() => {}));
+            await vi.advanceTimersByTimeAsync(0);
+            const running = restore();
+            await vi.advanceTimersByTimeAsync(4900);
+            expect(fake.calls).toEqual([]);
+            await vi.advanceTimersByTimeAsync(200);
+            expect((await running).complete).toBe(true);
+            expect(fake.calls.filter((call) => call === 'begin')).toHaveLength(1);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     test('a refused lock stops neither the restore nor the check', async () => {

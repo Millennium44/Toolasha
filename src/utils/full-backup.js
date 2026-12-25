@@ -833,6 +833,9 @@ export const UNFINISHED_RESTORE_KEY = 'toolasha_local_unfinishedRestore';
 /** Held by the tab running a restore, so another tab starting meanwhile does not take its marker for a leftover */
 const RESTORE_LOCK = 'toolasha-full-restore';
 
+/** How long a restore waits for the lock: a starting tab holds it for one read, another restore for much longer */
+const RESTORE_LOCK_WAIT_MS = 5000;
+
 /** @returns {LockManager|null} The page's locks, or null where there are none */
 function pageLocks() {
     const locks = typeof navigator !== 'undefined' ? navigator.locks : null;
@@ -840,18 +843,27 @@ function pageLocks() {
 }
 
 /**
- * Run a restore holding {@link RESTORE_LOCK}. A lock that is taken or refused never stops the restore.
+ * Run a restore holding {@link RESTORE_LOCK}. A lock that is refused, or still taken after
+ * {@link RESTORE_LOCK_WAIT_MS}, never stops the restore. Waited for rather than asked for once: another tab holds it
+ * for a moment while it starts, and a restore running without it reads as cut short in the next tab that opens.
  * @param {() => Promise<*>} run - The restore
  * @returns {Promise<*>} Its result
  */
 async function holdingRestoreLock(run) {
     let started = null;
     const start = () => (started ??= run());
+    const patience = new AbortController();
+    const timer = setTimeout(() => patience.abort(), RESTORE_LOCK_WAIT_MS);
     try {
-        await pageLocks()?.request(RESTORE_LOCK, { ifAvailable: true }, start);
+        await pageLocks()?.request(RESTORE_LOCK, { signal: patience.signal }, () => {
+            clearTimeout(timer);
+            return start();
+        });
     } catch (error) {
         // The restore's own failure is thrown below; anything else is the lock's, and the restore goes on without it
         if (!started) console.warn('[FullBackup] Restoring without a lock:', error);
+    } finally {
+        clearTimeout(timer);
     }
     return start();
 }
