@@ -1063,14 +1063,18 @@ function protectionUnitPrice(itemHrid, enhancedHrid) {
 /**
  * Unit price of the protection stack in the slot. The game spends an exact stack (hrid + level), so
  * an enhanced (+N) copy is priced at its own level through the enhanced-copy lookup, and a level
- * with no quote is unpriced (0), never the +0 price. A +0 stack is {@link protectionUnitPrice}.
+ * with no quote is unpriced (0), never the +0 price. So is a level nobody lists when the mode buys at the
+ * ask: a lone bid is not what one costs to buy. A +0 stack is {@link protectionUnitPrice}.
  * @param {string} itemHrid - Protection item hrid
  * @param {string} [enhancedHrid] - The item being enhanced
  * @param {number} [level=0] - The slot stack's enhancement level
  * @returns {number} Coins per unit, 0 when unpriced
  */
 function slotProtectionPrice(itemHrid, enhancedHrid, level = 0) {
-    if (level > 0) return priceAtLevel(itemHrid, level).price || 0;
+    if (level > 0) {
+        const priced = priceAtLevel(itemHrid, level);
+        return priced.bidOnly ? 0 : priced.price || 0;
+    }
     return protectionUnitPrice(itemHrid, enhancedHrid);
 }
 
