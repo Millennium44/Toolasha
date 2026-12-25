@@ -38,6 +38,9 @@ import {
 } from '../../utils/formatters.js';
 import { getItemPrices } from '../../utils/market-data.js';
 import { sweepProtectFrom } from '../../utils/enhancement-protect-sweep.js';
+import { describeActionContextSource } from '../../utils/action-context.js';
+import { findProducingAction } from '../../utils/production-index.js';
+import { escapeHtml } from '../../utils/html-escape.js';
 import { parseItemCount } from '../../utils/number-parser.js';
 import { MARKET_TAX } from '../../utils/profit-constants.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
@@ -1138,6 +1141,18 @@ export function calculateMinimumSellPrice(totalCost, totalTimeSeconds, hourlyRat
 }
 
 /**
+ * Whose teas a crafted base item was costed with, as a small line under its row's label.
+ * @param {string} itemHrid - The base item
+ * @returns {string} HTML, '' when nothing crafts the item
+ */
+function craftTeasNote(itemHrid) {
+    const type = findProducingAction(itemHrid, { primaryOnly: true })?.action?.type;
+    if (!type) return '';
+    const { teas } = describeActionContextSource(type);
+    return `<div style="font-size: 0.85em; opacity: 0.75;">${escapeHtml(teas)}</div>`;
+}
+
+/**
  * Build HTML for enhancement tooltip section
  * @param {Object} enhancementData - Enhancement analysis from calculateEnhancementPath()
  * @returns {string} HTML string
@@ -1302,7 +1317,7 @@ export function buildEnhancementTooltipHTML(enhancementData) {
         const rows = [];
 
         // Base item row
-        const baseItemLabel = optimalStrategy.baseAskIsCrafted ? 'Craft Item' : 'Buy Item';
+        const baseItemLabel = optimalStrategy.baseAskIsCrafted ? `Craft Item${craftTeasNote(itemHrid)}` : 'Buy Item';
         rows.push({
             name: toolashaConfig.isFeatureEnabled('enhanceSim_baseItemCraftingCost') ? baseItemLabel : 'Base Item',
             count: 1,

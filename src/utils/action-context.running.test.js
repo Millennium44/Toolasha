@@ -33,6 +33,7 @@ vi.mock('../features/combat/loadout-snapshot.js', () => ({
         getSnapshotDrinksForSkill: vi.fn(),
         findSnapshotForSkill: vi.fn(),
         getSnapshotById: vi.fn(),
+        getSnapshotInfoForSkill: vi.fn(),
         equipmentMapOf: vi.fn(),
         resolveEquipment: vi.fn(),
     },
@@ -111,6 +112,7 @@ describe('a running action of the same type', () => {
         expect(describeActionContextSource(ENHANCING)).toEqual({
             key: `running:${ENHANCING}:0`,
             label: 'No loadout: the gear you wear now',
+            teas: 'with the teas you have on now',
         });
     });
 
@@ -135,6 +137,7 @@ describe('a running action of the same type', () => {
         expect(describeActionContextSource(ENHANCING)).toEqual({
             key: `running:${ENHANCING}:99999:unloaded`,
             label: "The gear you wear now (this run's loadout is not loaded)",
+            teas: 'with the teas you have on now',
         });
     });
 
@@ -196,6 +199,30 @@ describe('a queued row passes its own id', () => {
 
         expect(resolveLoadoutContext(ENHANCING, 99999).equipment).toBe(DEFAULT_EQ);
         expect(resolveLoadoutContext(ENHANCING, undefined).equipment).toBe(DEFAULT_EQ);
+    });
+});
+
+describe('whose teas the context counts', () => {
+    const teas = () => describeActionContextSource(ENHANCING).teas;
+    beforeEach(() => {
+        queue();
+        loadoutSnapshot.getSnapshotInfoForSkill.mockReturnValue({ name: 'All Skills', isDefault: true });
+    });
+
+    test("the loadout's own", () => {
+        expect(teas()).toBe('with your All Skills teas');
+    });
+
+    test('the slotted ones when the loadout names no teas', () => {
+        loadoutSnapshot.getSnapshotDrinksForSkill.mockReturnValue(null);
+        expect(resolveActionContext(ENHANCING).equipment).toBe(DEFAULT_EQ);
+        expect(teas()).toBe('with the teas you have on now');
+    });
+
+    test('none when the loadout names one that is out of stock', () => {
+        loadoutSnapshot.getSnapshotDrinksForSkill.mockReturnValue([{ itemHrid: '/items/no_stock_tea' }]);
+        expect(resolveActionContext(ENHANCING).drinks).toEqual([]);
+        expect(teas()).toBe('with no teas');
     });
 });
 

@@ -32,6 +32,7 @@ import column, {
     BENCH_CHIP_CLASS,
     onPricingSettingChange,
 } from './enhance-profit-column.js';
+import { describeActionContextSource } from '../../utils/action-context.js';
 import { getArtisanBonus } from '../../utils/artisan-bonus.js';
 import { getProductionCostDetailed } from '../../utils/enhancement-pricing.js';
 import { findProducingAction } from '../../utils/production-index.js';
@@ -164,11 +165,15 @@ export function craftLines(itemHrid, askPrice) {
               ? 'Buying is cheaper than crafting'
               : '');
 
+    // Teas change how many materials a craft takes, so the hover says whose were counted
+    const producer = findProducingAction(itemHrid, { primaryOnly: true });
+    const teas = describeActionContextSource(producer?.action?.type).teas;
+
     const lines = [];
     if (oneStep.status === 'ok') {
         lines.push({
             text: `craft ${formatKMB(oneStep.cost, 2)} (1 step)`,
-            title: `Cost to craft from its direct inputs, bought\n${versus(oneStep.cost)}`,
+            title: `Cost to craft from its direct inputs, bought, ${teas}\n${versus(oneStep.cost)}`,
             color: colorFor(oneStep.cost),
         });
     } else {
@@ -187,7 +192,7 @@ export function craftLines(itemHrid, askPrice) {
         } else {
             lines.push({
                 text: `best ${formatKMB(best.cost, 2)} (${steps} steps)`,
-                title: `Cost of the cheapest craft-or-buy chain\n${versus(best.cost)}`,
+                title: `Cost of the cheapest craft-or-buy chain, ${teas}\n${versus(best.cost)}`,
                 color: colorFor(best.cost),
             });
         }

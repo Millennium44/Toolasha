@@ -709,7 +709,7 @@ describe('the base item, when crafting it is cheaper than buying it', () => {
 
             expect(data.optimalStrategy.baseAskIsCrafted).toBe(true);
             expect(data.optimalStrategy.baseAskPrice).toBe(10);
-            expect(buildEnhancementTooltipHTML(data)).toContain('Craft Item');
+            expect(buildEnhancementTooltipHTML(data)).toMatch(/Craft Item<div[^>]*>with no teas<\/div>/);
         } finally {
             undo();
         }
