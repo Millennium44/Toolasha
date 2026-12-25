@@ -4292,7 +4292,6 @@ class Storage {
             // transaction is opened in this tick, and they run concurrently.
             flushes.push(
                 (async () => {
-                    let writtenKeys;
                     // Whether the bulk transaction reported at all. A store that
                     // did not answer within the write timeout is a store
                     // something is holding, and the per-key retry below would
@@ -4326,7 +4325,7 @@ class Storage {
                             }
                         })
                     );
-                    writtenKeys = new Set(written.flat());
+                    const writtenKeys = new Set(written.flat());
                     const wedged = this._writeTimeouts > timeoutsBefore;
                     /** Keys whose last try found no connection, and so were not tried */
                     const untried = new Set(bulkAttempt.offline ? items.map((item) => item.key) : []);
