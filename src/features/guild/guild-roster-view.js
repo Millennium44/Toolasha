@@ -829,7 +829,13 @@ export const guildRosterPanel = createPanel({
         const shown = filterRosterRows(contributing, rosterFilterText);
         const card = panelCard(body, `Contribution (${contributing.length} of ${rows.length} measured)`);
         if (!contributing.length) {
-            card.appendChild(panelNote('No member has two samples in the last week yet.'));
+            card.appendChild(
+                panelNote(
+                    rows.some((member) => Number.isFinite(member.delta7d))
+                        ? 'No guild XP earned in the last week by the members watched.'
+                        : 'No member has two samples in the last week yet.'
+                )
+            );
         } else {
             const search = document.createElement('input');
             search.type = 'text';

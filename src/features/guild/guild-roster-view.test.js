@@ -714,6 +714,22 @@ describe('the panel and tile', () => {
         expect(button).toBeUndefined();
     });
 
+    test('a week watched in which nobody earned anything is not called unwatched', () => {
+        const flat = series([
+            [160, 500],
+            [1, 500],
+        ]);
+        tracker.members = [{ characterID: 'a', name: 'Alice' }];
+        tracker.series = { a: flat };
+        guildRosterPanel.show({ remember: false });
+        expect(guildRosterPanel.panel.textContent).toContain('No guild XP earned in the last week');
+        expect(guildRosterPanel.panel.textContent).not.toContain('No member has two samples');
+
+        tracker.series = { a: series([[1, 500]]) };
+        guildRosterPanel.render();
+        expect(guildRosterPanel.panel.textContent).toContain('No member has two samples in the last week yet.');
+    });
+
     test('says so plainly when there is no guild yet', () => {
         tracker.guildName = null;
         guildRosterPanel.show({ remember: false });
