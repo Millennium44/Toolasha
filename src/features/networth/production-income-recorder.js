@@ -44,6 +44,7 @@ import storage from '../../core/storage.js';
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { calculateOfflineEconomics } from '../../utils/offline-economics-calculator.js';
+import { expectedValueCalculator } from '../../utils/bundle-bridge.js';
 import { createChunkedHistory, timeChunkId } from '../../utils/chunked-history.js';
 import { getItemPrice } from '../../utils/market-data.js';
 import { parseItemHash } from '../../utils/item-hash.js';
@@ -427,6 +428,10 @@ class ProductionIncomeRecorder {
         // Started mid-session: the queue already carries each action's counter
         this._seedCounts(dataManager.getCurrentActions?.());
         await this.load();
+        if (!this.isActive) return;
+        // This starts after the page has drawn, long after the one `character_initialized` that carried this
+        // login's offline summary has fired. The data manager keeps that payload, so it is read from there
+        this._recordOffline(dataManager.characterData);
     }
 
     /** Stop recording and drop the listeners. */
@@ -680,17 +685,25 @@ class ProductionIncomeRecorder {
             // The login snapshot already includes every completion made while no
             // page was connected; only what completes from here on is recorded
             this._seedCounts(data?.characterActions ?? dataManager.getCurrentActions?.());
+            this._recordOffline(data);
+        } catch (error) {
+            console.error('[ProductionIncome] Reading the offline summary failed:', error);
+        }
+    }
+
+    /**
+     * Record the offline session a login payload carries, once however often the payload is read.
+     * @param {Object|null} data - The `init_character_data` payload
+     */
+    _recordOffline(data) {
+        try {
             if (!config.getSetting('networth_goldSources')) return;
 
             const offlineItems = data?.offlineItems || [];
             if (offlineItems.length === 0) return;
-
-            const economics = calculateOfflineEconomics({
-                offlineItems,
-                currentTimestamp: data.currentTimestamp,
-                lastOfflineTime: data.character?.lastOfflineTime,
-            });
-            if (!Number.isFinite(economics?.profit) || economics.profit === 0) return;
+            // A payload kept from before a switch is not the arriving character's session
+            const owner = data.character?.id;
+            if (owner !== undefined && owner !== null && String(owner) !== String(this._currentCharId())) return;
 
             const when = Date.parse(data.currentTimestamp);
             const day = localDayId(Number.isFinite(when) ? when : Date.now());
@@ -704,6 +717,15 @@ class ProductionIncomeRecorder {
             // saved — under their key.
             const generation = this._generation;
             const record = async () => {
+                // A session is valued once and kept, so not before the chests it may hold have their values
+                await expectedValueCalculator()?.initialize?.();
+                if (this._generation !== generation) return;
+                const economics = calculateOfflineEconomics({
+                    offlineItems,
+                    currentTimestamp: data.currentTimestamp,
+                    lastOfflineTime: data.character?.lastOfflineTime,
+                });
+                if (!Number.isFinite(economics?.profit) || economics.profit === 0) return;
                 await this.load();
                 if (this._generation !== generation) return;
                 const row = this._rowFor(day);

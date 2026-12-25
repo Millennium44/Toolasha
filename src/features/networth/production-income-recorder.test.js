@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
     charId: 'char1',
@@ -19,6 +19,8 @@ const state = vi.hoisted(() => ({
     parsedDrinks: null,
     parsedEquipment: null,
     talismanBonuses: null,
+    login: null,
+    containers: null,
 }));
 
 vi.mock('../../core/storage.js', () => ({
@@ -47,9 +49,16 @@ vi.mock('../../core/data-manager.js', () => ({
         },
         getActionDrinkSlots: (type) => state.drinkSlots[type] || [],
         getInventory: () => state.inventory,
+        get characterData() {
+            return state.login;
+        },
         on: vi.fn(),
         off: vi.fn(),
     },
+}));
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    expectedValueCalculator: () => state.containers,
 }));
 vi.mock('../../utils/offline-economics-calculator.js', () => ({
     calculateOfflineEconomics: ({ offlineItems }) => ({
@@ -521,6 +530,75 @@ describe('offline income', () => {
     test('a login with no offline session records nothing', async () => {
         recorder._onCharacterInitialized({ offlineItems: [], currentTimestamp: new Date().toISOString() });
         expect(state.saved).toBeNull();
+    });
+});
+
+describe('offline income of the login that opened the page', () => {
+    // The recorder is started once the page has drawn, after `character_initialized` has already fired
+    const login = (id = 'char1') => ({
+        offlineItems: [{ itemHrid: '/items/cheese', offlineCount: 3 }],
+        currentTimestamp: new Date().toISOString(),
+        character: { id, lastOfflineTime: new Date(Date.now() - 3600_000).toISOString() },
+    });
+    const offline = () => state.saved?.rows.find((entry) => entry.d === TODAY)?.offlineProfit ?? 0;
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+    beforeEach(() => {
+        recorder.cleanup();
+        recorder._forget();
+    });
+    afterEach(() => {
+        recorder.cleanup();
+        state.login = null;
+        state.containers = null;
+    });
+
+    test('is recorded when the recorder starts, and once however often it is read', async () => {
+        state.login = login();
+        await recorder.initialize();
+        await vi.waitFor(() => expect(offline()).toBe(1000));
+
+        // Turned off and on again, and the same login delivered as an event
+        state.stored = state.saved.rows;
+        recorder.cleanup();
+        await recorder.initialize();
+        recorder._onCharacterInitialized(state.login);
+        await settle();
+        expect(offline()).toBe(1000);
+        expect(Object.keys(state.saved.rows.at(-1).offlineSessions)).toHaveLength(1);
+    });
+
+    test('is not recorded from a login of another character, or with recording off', async () => {
+        state.login = login('char2');
+        await recorder.initialize();
+        await settle();
+        recorder.cleanup();
+        state.login = login();
+        state.settingOn = false;
+        await recorder.initialize();
+        await settle();
+        expect(state.saved).toBeNull();
+    });
+
+    test('is recorded for a character whose predecessor’s rows are still held', async () => {
+        // Read while not recording, so nothing cleared them at the switch; the load itself drops them
+        await recorder.load();
+        state.charId = 'char2';
+        state.login = login('char2');
+        await recorder.initialize();
+        await vi.waitFor(() => expect(offline()).toBe(1000));
+        expect(state.saved.charId).toBe('char2');
+    });
+
+    test('waits for the chest values it will be priced with', async () => {
+        let ready;
+        state.containers = { initialize: () => new Promise((resolve) => (ready = resolve)) };
+        state.login = login();
+        await recorder.initialize();
+        await settle();
+        expect(state.saved).toBeNull();
+        ready(true);
+        await vi.waitFor(() => expect(offline()).toBe(1000));
     });
 });
 
