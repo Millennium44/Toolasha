@@ -1609,7 +1609,9 @@ class TaskRerollWalk {
             bill.tally.rerolled += 1;
             if (currency === 'coin') bill.tally.goldSpent += bill.cost;
             else bill.tally.cowbellsSpent += bill.cost;
-            for (const open of this.openBills) if (same(open)) open.before += 1;
+            // Sent at the count this one was charged at, and the game refuses a request whose count has moved on.
+            // Kept open, it was billed at its old price for the next, dearer reroll
+            this.openBills = this.openBills.filter((open) => !same(open) || open.before > bill.before);
             settled.push(bill);
         }
     }

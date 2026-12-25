@@ -1860,15 +1860,16 @@ describe('a payment is billed when its reply proves it', () => {
         expect(walk.summary).toContain('spent 10.0K🪙');
     });
 
-    test('a card pressed twice is billed once for one rise and twice for two', async () => {
+    test('a card pressed twice at one price is billed once, whatever the count does later', async () => {
         const { list, q } = await payUnanswered();
         vi.advanceTimersByTime(10000);
         userPress(list, 1, '10,000');
 
         reply(q, 1);
         expect(walk.tally).toMatchObject({ goldSpent: 10000, rerolled: 1 });
+        // The game refuses the second press, sent at a count that has moved on: this rise was somebody else's
         reply(q, 2);
-        expect(walk.tally).toMatchObject({ goldSpent: 20000, rerolled: 2 });
+        expect(walk.tally).toMatchObject({ goldSpent: 10000, rerolled: 1 });
     });
 
     test("the player's own press after a given-up payment is not billed to the walk", async () => {
@@ -1978,6 +1979,33 @@ describe('a free reroll that brings the same task back', () => {
         expect(walk.state).toBe('ready');
         expect(walk.step).toMatchObject({ kind: 'pay', manual: false });
         expect(walk.tally).toMatchObject({ rerolled: 1, goldSpent: 0, cowbellsSpent: 0 });
+    });
+});
+
+describe('a payment pressed twice and charged once', () => {
+    test('does not lend its old price to the next reroll of the task', async () => {
+        await walk.initialize();
+        const q = quest(MILKING);
+        const list = board([{ name: 'Milking - Cow', buttons: ['Back', '10,000'], quest: q }]);
+        const lands = (count) => {
+            q.coinRerollCount = count;
+            setButtons(list, 1, ['Back', count === 1 ? '20,000' : '40,000']);
+            emit('quests_updated', { endCharacterQuests: [q] });
+            vi.advanceTimersByTime(300);
+        };
+        await walk.start();
+        walk.advance();
+        // Never answered, so the player is asked for the press, which counts
+        vi.advanceTimersByTime(9000);
+        expect(walk.step).toMatchObject({ kind: 'pay', manual: true });
+        userPress(list, 1, '10,000');
+        lands(1);
+        expect(walk.tally).toMatchObject({ rerolled: 1, goldSpent: 10000 });
+
+        walk.advance();
+        lands(2);
+        expect(walk.tally).toMatchObject({ rerolled: 2, goldSpent: 30000 });
+        expect(walk.openBills).toEqual([]);
     });
 });
 
