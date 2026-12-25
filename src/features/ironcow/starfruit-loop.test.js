@@ -629,15 +629,51 @@ describe('crediting what is already on hand', () => {
             holdingsCredited: true,
         });
 
-        expect(credited.forageActions).toBe(1600 - 300);
+        // 1,300 decomposes left to feed, 300 of them from the bag: 1,000 to forage
+        expect(credited.forageActions).toBe(1600 - 300 - 300);
         expect(credited.decomposeActions).toBe(1600 - 300);
         // Coinify is sized off the total essence the batch needs, held or
         // freshly decomposed, so holding essence does not touch it.
         expect(credited.coinifyActions).toBe(batch.coinifyActions);
         expect(credited.credits).toEqual([
             { item: 'starfruit', name: 'Star Fruit', amount: 300, actionsSaved: 300 },
-            { item: 'essence', name: 'Foraging Essence', amount: 900, actionsSaved: 300 },
+            { item: 'essence', name: 'Foraging Essence', amount: 900, actionsSaved: 600 },
         ]);
+    });
+
+    test('essence alone takes off the foraging that fed its decomposes: no fruit is grown for nothing', async () => {
+        const loop = await calculateStarfruitLoop();
+        const batch = balanceBatch(loop, 16);
+        const credit = (starfruitHeld, essenceHeld) =>
+            applyHoldings(batch, loop, { starfruitHeld, essenceHeld, holdingsCredited: true });
+
+        // Enough essence for every coinify: nothing to decompose, so nothing to forage either
+        const covered = credit(0, 999_999);
+        expect([covered.forageActions, covered.decomposeActions, covered.coinifyActions]).toEqual([0, 0, 480]);
+        expect(covered.hours).toBeCloseTo(480 / 180, 8);
+
+        // Against a search of every smaller pair of legs: the fewest actions that still feed all the coinifies
+        for (const [fruit, essence] of [
+            [0, 0],
+            [0, 900],
+            [7, 901],
+            [300, 900],
+            [1500, 2400],
+            [2000, 10],
+        ]) {
+            const made = credit(fruit, essence);
+            let least = Infinity;
+            for (let decompose = 0; decompose <= 1600; decompose++) {
+                const essenceMade = decompose * loop.decomposeBulk * loop.essencePerFruit + essence;
+                // As sized from scratch, all the essence the batch planned for is covered
+                if (essenceMade < batch.essence - loop.decomposeBulk * loop.essencePerFruit) continue;
+                const forage = Math.max(0, Math.ceil((decompose - fruit) / loop.fruitPerForageAction));
+                least = Math.min(least, forage + decompose);
+            }
+            const total = made.forageActions + made.decomposeActions;
+            expect(total).toBeGreaterThanOrEqual(least);
+            expect(total).toBeLessThanOrEqual(least + 2);
+        }
     });
 
     test('holding more than a leg needs zeros that leg rather than going negative', async () => {

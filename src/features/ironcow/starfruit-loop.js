@@ -435,9 +435,10 @@ export function balanceBatch(loop, hours) {
  *
  * The walk should queue what is missing, not the loop from scratch: Star Fruit
  * on hand needs no foraging, and foraging essence on hand needs no decomposing.
- * Crediting only ever shrinks the leg that *consumes* the held item — coinify
- * is untouched either way, since `balanceBatch` already sized it to the total
- * essence the batch needs, held or freshly decomposed.
+ * Coinify is untouched either way, since `balanceBatch` already sized it to the
+ * total essence the batch needs, held or freshly decomposed. Essence on hand
+ * also takes off the foraging that would have fed the decomposes it replaces:
+ * fruit nobody decomposes earns nothing and only keeps the queue busy longer.
  *
  * Never below zero: holdings larger than a leg zero that leg (`Math.min`
  * caps how many actions get credited at how many the leg had), and a leg the
@@ -483,6 +484,13 @@ export function applyHoldings(batch, loop, state) {
     const credits = [];
 
     const starfruitHeld = state?.starfruitHeld || 0;
+    const essenceHeld = state?.essenceHeld || 0;
+    const decomposeSaved =
+        essenceHeld > 0 && essencePerDecomposeAction > 0
+            ? Math.min(decomposeActions, Math.floor(essenceHeld / essencePerDecomposeAction))
+            : 0;
+    decomposeActions -= decomposeSaved;
+
     if (starfruitHeld > 0 && fruitPerForageAction > 0) {
         const actionsSaved = Math.min(forageActions, Math.floor(starfruitHeld / fruitPerForageAction));
         if (actionsSaved > 0) {
@@ -496,18 +504,19 @@ export function applyHoldings(batch, loop, state) {
         }
     }
 
-    const essenceHeld = state?.essenceHeld || 0;
-    if (essenceHeld > 0 && essencePerDecomposeAction > 0) {
-        const actionsSaved = Math.min(decomposeActions, Math.floor(essenceHeld / essencePerDecomposeAction));
-        if (actionsSaved > 0) {
-            decomposeActions -= actionsSaved;
-            credits.push({
-                item: 'essence',
-                name: loop.items?.essenceName || 'essence',
-                amount: essenceHeld,
-                actionsSaved,
-            });
-        }
+    if (decomposeSaved > 0) {
+        // Only the fruit the remaining decomposes eat still has to be foraged
+        const fruitNeeded = Math.max(0, decomposeActions * decomposeBulk - starfruitHeld);
+        const forageNeeded =
+            fruitPerForageAction > 0 ? Math.ceil(fruitNeeded / fruitPerForageAction - 1e-9) : forageActions;
+        const forageSaved = Math.max(0, forageActions - forageNeeded);
+        forageActions -= forageSaved;
+        credits.push({
+            item: 'essence',
+            name: loop.items?.essenceName || 'essence',
+            amount: essenceHeld,
+            actionsSaved: decomposeSaved + forageSaved,
+        });
     }
 
     if (!credits.length) return { ...batch, forageActions, decomposeActions, credits, holdingsNote: '' };
