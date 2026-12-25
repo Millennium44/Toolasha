@@ -22,6 +22,7 @@ import {
     calculateSaleTax,
 } from './profit-helpers.js';
 import { getItemPrice, getItemPriceInfo } from './market-data.js';
+import { getShopCoinCost } from './game-lookups.js';
 import { calculateBonusRevenue } from './bonus-revenue-calculator.js';
 import { alchemyProfitCalculator, expectedValueCalculator } from './bundle-bridge.js';
 import { runningAction } from './combat-actions.js';
@@ -578,6 +579,24 @@ function calculateGatheringGoldPerHour(actionDetails, buffs, playerLevel, otherE
 }
 
 /**
+ * The Buy-side price of something an action consumes, as the action tile prices it (`resolveItemPrice`): a custom
+ * price first, else the shop's coin price when the shop sells it for no more than the market, else the market.
+ * @param {string} itemHrid - Item HRID
+ * @returns {{price: number|null, estimated: boolean}}
+ */
+function inputBuyPrice(itemHrid) {
+    // Coins have no market price but a face value of 1
+    if (itemHrid === '/items/coin') return { price: 1, estimated: false };
+    const market = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy' });
+    if (market.source === 'custom') return market;
+    const shopCost = getShopCoinCost(itemHrid);
+    if (shopCost > 0 && (market.price === null || shopCost <= market.price)) {
+        return { price: shopCost, estimated: false };
+    }
+    return market;
+}
+
+/**
  * Calculate Gold/hour for a production action with a specific tea combination
  * @param {Object} actionDetails - Action details from game data
  * @param {Object} buffs - Parsed tea buffs
@@ -637,21 +656,12 @@ function calculateProductionGoldPerHour(actionDetails, buffs, playerLevel, other
 
     // Add upgrade item cost (NOT affected by Artisan Tea)
     if (actionDetails.upgradeItemHrid) {
-        let upgradePrice = getItemPrice(actionDetails.upgradeItemHrid, { context: 'profit', side: 'buy' }) || 0;
-        // Special case: Coins have no market price but have face value of 1
-        if (actionDetails.upgradeItemHrid === '/items/coin' && upgradePrice === 0) {
-            upgradePrice = 1;
-        }
-        inputCost += upgradePrice; // Always 1 upgrade item, no artisan reduction
+        inputCost += inputBuyPrice(actionDetails.upgradeItemHrid).price || 0; // Always 1 upgrade item, no artisan reduction
     }
 
     // Add regular input item costs (affected by Artisan Tea)
     for (const input of actionDetails.inputItems || []) {
-        let price = getItemPrice(input.itemHrid, { context: 'profit', side: 'buy' }) || 0;
-        // Special case: Coins have no market price but have face value of 1
-        if (input.itemHrid === '/items/coin' && price === 0) {
-            price = 1;
-        }
+        const price = inputBuyPrice(input.itemHrid).price || 0;
         const effectiveCount = input.count * artisanReduction;
         inputCost += price * effectiveCount;
     }
@@ -1054,8 +1064,8 @@ export function skillGoldHasUnpricedMaterials(
 function actionHasUnpricedInputs(actionDetails) {
     const consumed = [actionDetails.upgradeItemHrid, ...(actionDetails.inputItems || []).map((i) => i.itemHrid)];
     return consumed.some((itemHrid) => {
-        if (!itemHrid || itemHrid === '/items/coin') return false;
-        const info = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy' });
+        if (!itemHrid) return false;
+        const info = inputBuyPrice(itemHrid);
         return info.price === null || info.estimated;
     });
 }
@@ -1080,7 +1090,7 @@ export function actionProcessedOutputUnpriced(actionDetails, gameData) {
 export function actionHasUnpricedMaterials(actionDetails, isGathering, gameData, { skipProcessing = false } = {}) {
     const isPriced = (itemHrid, side) => {
         if (itemHrid === '/items/coin') return true;
-        const info = getItemPriceInfo(itemHrid, { context: 'profit', side });
+        const info = side === 'buy' ? inputBuyPrice(itemHrid) : getItemPriceInfo(itemHrid, { context: 'profit', side });
         return info.price !== null && !info.estimated;
     };
 

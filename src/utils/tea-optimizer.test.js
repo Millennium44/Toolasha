@@ -21,7 +21,7 @@ const state = vi.hoisted(() => ({
     characterData: {},
     experienceContexts: [],
 }));
-const prices = vi.hoisted(() => ({ byHrid: {}, estimated: new Set(), calls: {} }));
+const prices = vi.hoisted(() => ({ byHrid: {}, estimated: new Set(), custom: new Set(), calls: {} }));
 
 // The code under test reads the live singleton through the bridge (split build); hand it the mocked module.
 vi.mock('./bundle-bridge.js', async (importOriginal) => {
@@ -95,7 +95,8 @@ vi.mock('./market-data.js', () => ({
     getItemPriceInfo: (itemHrid) => {
         if (!(itemHrid in prices.byHrid)) return { price: null, source: null, estimated: false };
         const estimated = prices.estimated.has(itemHrid);
-        return { price: prices.byHrid[itemHrid], source: estimated ? 'value' : 'book', estimated };
+        const source = prices.custom.has(itemHrid) ? 'custom' : estimated ? 'value' : 'book';
+        return { price: prices.byHrid[itemHrid], source, estimated };
     },
 }));
 
@@ -136,6 +137,7 @@ beforeEach(() => {
     state.experienceContexts = [];
     prices.byHrid = {};
     prices.estimated = new Set();
+    prices.custom = new Set();
     prices.calls = {};
     alchemyCalc.decompose = null;
     alchemyCalc.coinify = null;
@@ -784,6 +786,65 @@ describe('skillGoldHasUnpricedMaterials, inputs only', () => {
         };
         expect(skillGoldHasUnpricedMaterials('Milking', 50)).toBe(true);
         expect(skillGoldHasUnpricedMaterials('Milking', 50, null, { inputsOnly: true })).toBe(false);
+    });
+});
+
+describe('an input the shop sells for coins is bought where it is cheaper, as the action tile buys it', () => {
+    const POT = '/items/cheese_pot';
+    const MILK = '/items/verdant_milk';
+    const OUT = '/items/verdant_pot';
+    const HRID = '/actions/cheesesmithing/verdant_pot';
+
+    beforeEach(() => {
+        state.gameData = {
+            ...state.gameData,
+            shopItemDetailMap: {
+                '/shop_items/cheese_pot': {
+                    hrid: '/shop_items/cheese_pot',
+                    category: '/shop_categories/general',
+                    itemHrid: POT,
+                    costs: [{ itemHrid: '/items/coin', count: 5000 }],
+                },
+            },
+            actionDetailMap: {
+                [HRID]: {
+                    hrid: HRID,
+                    type: '/action_types/cheesesmithing',
+                    baseTimeCost: 36e9, // 100 an hour
+                    levelRequirement: { level: 1 },
+                    upgradeItemHrid: POT,
+                    inputItems: [
+                        { itemHrid: MILK, count: 3 },
+                        { itemHrid: '/items/coin', count: 10 },
+                    ],
+                    outputItems: [{ itemHrid: OUT, count: 1 }],
+                },
+            },
+        };
+        prices.byHrid = { [POT]: 9000, [MILK]: 100, [OUT]: 20000 };
+    });
+
+    const goldPerHour = () =>
+        calculateSkillPerformance('cheesesmithing', new Map(), [], 1, new Set([HRID])).goldPerHour;
+    const sale = 20000 * (1 - MARKET_TAX);
+
+    test('the shop price is charged when it is below the market, never when it is above', () => {
+        expect(goldPerHour()).toBeCloseTo(100 * (sale - 5000 - 310), 6);
+        prices.byHrid[POT] = 4000;
+        expect(goldPerHour()).toBeCloseTo(100 * (sale - 4000 - 310), 6);
+    });
+
+    test('a custom price wins over the shop', () => {
+        prices.custom.add(POT);
+        expect(goldPerHour()).toBeCloseTo(100 * (sale - 9000 - 310), 6);
+    });
+
+    test('an input only the shop sells is priced, so it is neither free nor flagged', () => {
+        delete prices.byHrid[POT];
+        const action = state.gameData.actionDetailMap[HRID];
+        expect(goldPerHour()).toBeCloseTo(100 * (sale - 5000 - 310), 6);
+        expect(actionHasUnpricedMaterials(action, false, state.gameData)).toBe(false);
+        expect(skillGoldHasUnpricedMaterials('Cheesesmithing', 50, null, { inputsOnly: true })).toBe(false);
     });
 });
 
