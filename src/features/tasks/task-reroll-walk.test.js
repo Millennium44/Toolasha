@@ -1233,7 +1233,7 @@ describe('one press, one game click', () => {
         // The reroll lands on a protected task, chooser still open
         list.children[0].querySelector('[class*="RandomTask_name"]').textContent = 'Brewing - Coffee';
         const questFiber = document.getElementById('root')._reactRootContainer.current.child;
-        questFiber.memoizedProps.characterQuest = quest(KEEPER);
+        rerollLands(questFiber, KEEPER, 0, 0);
         vi.advanceTimersByTime(3000);
 
         expect(chipText()).toBe('▶ Close the menu on #1 (protected)');
@@ -1900,6 +1900,7 @@ describe('a payment is billed when its reply proves it', () => {
 });
 
 describe('a click that only changed the label', () => {
+    afterEach(() => walk.cleanup());
     const click = () => document.querySelector('.mwi-task-reroll-walk-advance').click();
 
     test('does not let a quick second click pay the new price', async () => {
@@ -1966,7 +1967,6 @@ describe('a click that only changed the label', () => {
             click();
             expect(clicks).toEqual(['Milking - Cow:10,000']);
             expect(walk.tally).toMatchObject({ goldSpent: 10000, rerolled: 1 });
-            walk.cleanup();
         }
     );
 
@@ -1982,7 +1982,28 @@ describe('a click that only changed the label', () => {
         vi.advanceTimersByTime(60);
         click();
         expect(clicks).toEqual(['Milking - Cow:10,000', 'Milking - Verdant Cow:20,000']);
-        walk.cleanup();
+    });
+
+    test('a paid reroll that brings the same task at the top price waits too', async () => {
+        // The cap is raised past 320K, and the reroll brings the same task and goal back
+        stored.values.taskCapCoinThreshold_7 = 640000;
+        await walk.initialize();
+        const q = quest(MILKING, 5);
+        const list = board([{ name: 'Milking - Cow', buttons: ['Back', '320,000'], quest: q }]);
+        await walk.start();
+        vi.advanceTimersByTime(1000);
+        click();
+        expect(clicks).toEqual(['Milking - Cow:320,000']);
+        q.coinRerollCount = 6;
+        setButtons(list, 1, ['Back', '320,000']);
+        emit('quests_updated', { endCharacterQuests: [q] });
+        vi.advanceTimersByTime(130);
+        expect(walk.step).toMatchObject({ kind: 'pay', cost: 320000 });
+        click();
+        expect(clicks).toHaveLength(1);
+        vi.advanceTimersByTime(700);
+        click();
+        expect(clicks).toHaveLength(2);
     });
 
     test('opening the menu does not let the same double click pay', async () => {
@@ -2020,7 +2041,6 @@ describe('a click that only changed the label', () => {
         vi.advanceTimersByTime(700);
         click();
         expect(clicks).toHaveLength(2);
-        walk.cleanup();
     });
 });
 

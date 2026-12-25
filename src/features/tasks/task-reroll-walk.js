@@ -2064,14 +2064,16 @@ class TaskRerollWalk {
 
     /**
      * What a press on this step would do: its words, and the task it would do it to, since a reroll can bring
-     * another task under the same words.
+     * another task under the same words. The reroll counts tell apart a paid reroll that brings the same task at
+     * the top price.
      * @param {Object} step - The planned step
      * @returns {string}
      * @private
      */
     _offerKey(step) {
-        const questId = step.card ? (questForTaskCard(step.card)?.id ?? '') : '';
-        return [step.kind, step.label, step.signature, questId].join('|');
+        const quest = step.card ? questForTaskCard(step.card) : null;
+        const counts = [quest?.id, quest?.coinRerollCount, quest?.cowbellRerollCount];
+        return [step.kind, step.label, step.signature, ...counts].join('|');
     }
 
     /**
