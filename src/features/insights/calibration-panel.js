@@ -37,7 +37,6 @@ import {
 } from '../../utils/enhancement-scale-bug.js';
 import {
     summarizeCalibration,
-    calibrationVerdict,
     dailySeries,
     deviationPercent,
     median,
@@ -743,7 +742,8 @@ function drawRecent(body, all) {
                 isCombat ? combatZoneLabel(record) : `${titleCase(record.actionType)} ×${record.actionCount}`,
                 `${perHour(record.predicted)} → ${perHour(actualOf(record))}  ${gap ? gap.text : ''}` +
                     (isCombat && record.fingerprintMatch !== true ? ' ⚠' : ''),
-                verdictColor(calibrationVerdict([record], { noiseOf: noiseOfRecord, minSamples: 1 })),
+                // One run is not judged, so it wears no verdict color
+                undefined,
                 tooltip
             )
         );

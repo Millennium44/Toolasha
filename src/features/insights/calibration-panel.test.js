@@ -807,6 +807,18 @@ describe('the combat card’s verdicts', () => {
     });
 });
 
+describe('the recent runs', () => {
+    test('a single run is left uncolored, however far off', () => {
+        store.records = [pair('milking', 1_000_000, 100_000, 1)];
+        calibrationPanel.show({ remember: false });
+
+        const probe = document.createElement('span');
+        probe.style.color = '#e8ecf5';
+        const figure = [...calibrationPanel.panel.querySelectorAll('span')].find((el) => el.textContent.includes('→'));
+        expect(figure.style.color).toBe(probe.style.color);
+    });
+});
+
 describe('combat has no verdict', () => {
     const fights = (count, actual = 500_000) =>
         Array.from({ length: count }, (_, i) => ({
