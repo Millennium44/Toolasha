@@ -170,7 +170,7 @@ function queueText(queue) {
     if (queue.state === 'overdue') return { text: 'Past estimate', color: ROW_COLORS.dim };
     if (queue.state === 'untimed') return { text: 'Queue length unknown', color: ROW_COLORS.dim };
     if (queue.offlineCap) return { text: 'Offline limit', color: ROW_COLORS.bad };
-    return { text: 'Idle', color: ROW_COLORS.bad };
+    return { text: queue.probably ? 'Probably done' : 'Idle', color: ROW_COLORS.bad };
 }
 
 /**

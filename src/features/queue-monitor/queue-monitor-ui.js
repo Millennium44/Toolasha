@@ -16,7 +16,7 @@ import { saveGeometry, restoreGeometry, clearSize } from '../../utils/panel-geom
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import { readHiddenCharacters, hideCharacter, showAllCharacters, isHiddenNow } from '../../utils/hidden-characters.js';
 import queueSnapshot from './queue-snapshot.js';
-import { queueTimeLeft } from './queue-projection.js';
+import { queueTimeLeft, rowEndBounds } from './queue-projection.js';
 import { offlineCapTrusted } from './queue-cap-trust.js';
 import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
 
@@ -434,6 +434,7 @@ class QueueMonitorUI {
                 isLowerBound,
                 offlineStopSeconds,
                 pastEstimate,
+                probablyFinished,
             } = queueTimeLeft(snap, elapsed, seenAt, capTrusted);
             const stopsAtOfflineCap = offlineStopSeconds !== undefined;
             const isStale = ageMs > STALE_THRESHOLD;
@@ -473,6 +474,8 @@ class QueueMonitorUI {
                 timeDisplay = '∞';
             } else if (pastEstimate) {
                 timeDisplay = 'Past estimate';
+            } else if (probablyFinished) {
+                timeDisplay = 'Probably done';
             } else if (remaining <= 0 && stopsAtOfflineCap) {
                 // Stopped, not finished: work is left that runs once the character is played again
                 timeDisplay = 'Offline limit';
@@ -493,7 +496,9 @@ class QueueMonitorUI {
                 ? ` title="Stops at the offline progress limit (${snap.offlineHourCap}h after leaving)"`
                 : pastEstimate
                   ? ' title="Running past the estimate: enhancing can take more attempts than average"'
-                  : '';
+                  : probablyFinished
+                    ? ' title="Past three times the estimate: enhancing runs rarely last this long"'
+                    : '';
             html += `<span style="color:#aaa; font-size:11px; white-space:nowrap;"${capTitle}>${timeDisplay}</span>`;
             html += `<span style="color:${GAME_COLORS.textDim}; font-size:10px;">${isExpanded ? '▾' : '▸'}</span>`;
             // Hiding is by hand, in two presses, and deletes nothing; the live character is never listed here
@@ -516,7 +521,8 @@ class QueueMonitorUI {
                 let remainingElapsed = Math.max(0, stopsAtOfflineCap ? Math.min(elapsed, offlineStopSeconds) : elapsed);
                 // Every row ahead is finished (so the next untimed row is the one running), and whether
                 // an untimed row has started: nothing behind it can be dated then
-                // The same time spent through the longest each row can run: only a row it covers is surely done
+                // The same time spent through each row's likely and longest run: probably and surely done
+                let likelyElapsed = remainingElapsed;
                 let surelyElapsed = remainingElapsed;
                 let priorDone = true;
                 let noEstimate = false;
@@ -531,14 +537,14 @@ class QueueMonitorUI {
                     } else if (action.estimatedSeconds !== null) {
                         const actionRemaining = Math.max(0, action.estimatedSeconds - remainingElapsed);
                         remainingElapsed = Math.max(0, remainingElapsed - action.estimatedSeconds);
-                        const longest =
-                            action.longestSeconds === null
-                                ? Infinity
-                                : Math.max(action.estimatedSeconds, action.longestSeconds ?? 0);
+                        const { likely, longest } = rowEndBounds(action);
                         const isDone = surelyElapsed >= longest;
+                        const isLikelyDone = likelyElapsed >= likely;
                         surelyElapsed = Math.max(0, surelyElapsed - longest);
+                        likelyElapsed = Math.max(0, likelyElapsed - likely);
                         if (actionRemaining > 0) actionTimeStr = timeReadable(actionRemaining);
-                        else actionTimeStr = isDone ? 'Done' : 'Past estimate';
+                        else if (isDone) actionTimeStr = 'Done';
+                        else actionTimeStr = isLikelyDone ? 'Probably done' : 'Past estimate';
                         if (actionRemaining > 0) priorDone = false;
                     } else {
                         actionTimeStr = '?';

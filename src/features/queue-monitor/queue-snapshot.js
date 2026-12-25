@@ -103,9 +103,10 @@ function restartedSince(held, snapshot) {
 
 /**
  * An empty reading of a queue that ran out before this tab saw it (offline, or between beats) is dated at
- * the held queue's projected end, not now: the briefing's "idle since" reads that end, and dating it now
- * would reset hours of idle time to the first beat after login. The end is `projectedQueueEnd`'s, the same
- * one the idle alert keyed its claim on (offline cap included), so the re-dated reading is the same spell.
+ * the held queue's average end, not now: the briefing's "idle since" reads that date, and dating it now
+ * would reset hours of idle time to the first beat after login. An enhancing queue's idle alert is keyed on the
+ * later likely end (`projectedQueueEnd`); once that has passed it is kept as `idleClaimEnd`, so the re-dated
+ * reading is still the spell already announced.
  * @param {Object} snapshot - The reading just built
  * @param {Object|undefined} held - The last reading for this character
  * @param {number} [seenAt] - This device's last look at the character's queue
@@ -113,9 +114,13 @@ function restartedSince(held, snapshot) {
  */
 function emptiedAtProjectedEnd(snapshot, held, seenAt = 0) {
     if (snapshot.actions.length !== 0 || !held?.actions?.length) return snapshot;
-    const end = projectedQueueEnd(held, seenAt, offlineCapTrusted())?.end;
+    const likelyEnd = projectedQueueEnd(held, seenAt, offlineCapTrusted())?.end;
+    if (!likelyEnd) return snapshot;
+    // The offline cap, when it is earlier, is already the likely end
+    const end = Math.min(likelyEnd, held.timestamp + (Number(held.totalQueueSeconds) || 0) * 1000);
     if (!(end > held.timestamp) || !(end < snapshot.timestamp)) return snapshot;
-    return { ...snapshot, timestamp: end };
+    const claimed = likelyEnd > end && likelyEnd < snapshot.timestamp ? { idleClaimEnd: likelyEnd } : {};
+    return { ...snapshot, ...claimed, timestamp: end };
 }
 
 /**

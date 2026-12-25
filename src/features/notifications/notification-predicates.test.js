@@ -435,9 +435,11 @@ describe('an alt whose enhancing run is past its estimate', () => {
         actions: [{ estimatedSeconds: 600, isInfinite: false, longestSeconds }],
     });
 
-    test('is not announced as idle while it may still be running', () => {
-        expect(newlyIdleCharacters([alt(null)], 1e9, new Map())).toEqual([]);
+    test('is announced at three averages or its longest run, whichever is first', () => {
+        expect(newlyIdleCharacters([alt(null)], 1000 + 1_799_000, new Map())).toEqual([]);
+        expect(newlyIdleCharacters([alt(null)], 1000 + 1_800_000, new Map())[0].idleSince).toBe(1000 + 1_800_000);
         expect(newlyIdleCharacters([alt(1200)], 1000 + 700_000, new Map())).toEqual([]);
         expect(newlyIdleCharacters([alt(1200)], 1000 + 1_200_000, new Map())).toHaveLength(1);
+        expect(newlyIdleCharacters([alt(108_000)], 1000 + 1_800_000, new Map())).toHaveLength(1);
     });
 });

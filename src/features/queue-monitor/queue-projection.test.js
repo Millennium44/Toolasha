@@ -149,18 +149,33 @@ describe('an enhancing row can run past its average', () => {
         ...extra,
     });
 
-    test('past the estimate with no bound: no end, and never finished', () => {
-        expect(projectedQueueEnd(queue(null))).toBeNull();
+    test('past the estimate with no bound: the queue ends at three averages, and only probably', () => {
+        // Three hours for the enhancing row, then the half hour behind it
+        expect(projectedQueueEnd(queue(null)).end).toBe(1_000_000 + 12600 * 1000);
         expect(queueTimeLeft(queue(null), 5399)).toEqual({ seconds: 1, isLowerBound: false });
         expect(queueTimeLeft(queue(null), 5400)).toEqual({ seconds: 0, isLowerBound: false, pastEstimate: true });
-        expect(queueTimeLeft(queue(null), 9e6).pastEstimate).toBe(true);
+        expect(queueTimeLeft(queue(null), 12599).pastEstimate).toBe(true);
+        expect(queueTimeLeft(queue(null), 9e6)).toEqual({ seconds: 0, isLowerBound: false, probablyFinished: true });
     });
 
-    test('a bounded row ends when its longest run would have', () => {
+    test('a longest run inside three averages ends it surely', () => {
         // Two hours at worst, then the half hour behind it
         expect(projectedQueueEnd(queue(7200)).end).toBe(1_000_000 + 9000 * 1000);
         expect(queueTimeLeft(queue(7200), 8999).pastEstimate).toBe(true);
         expect(queueTimeLeft(queue(7200), 9000)).toEqual({ seconds: 0, isLowerBound: false });
+    });
+
+    test('a longest run past three averages is surely done only when it has passed', () => {
+        // Thirty hours asked for against a one hour average
+        const long = queue(108_000);
+        expect(projectedQueueEnd(long).end).toBe(1_000_000 + 12600 * 1000);
+        expect(queueTimeLeft(long, 12600).probablyFinished).toBe(true);
+        expect(queueTimeLeft(long, 109_800)).toEqual({ seconds: 0, isLowerBound: false });
+    });
+
+    test('two enhancing rows each get three of their own averages', () => {
+        const two = { ...queue(null), totalQueueSeconds: 7200, actions: [enhancing(null), enhancing(null)] };
+        expect(projectedQueueEnd(two).end).toBe(1_000_000 + 21600 * 1000);
     });
 
     test('the offline cap still ends it, and is not named before it is reached', () => {

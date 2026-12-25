@@ -23,30 +23,50 @@ export function offlineCapEnd(snapshot, seenAt = 0) {
 }
 
 /**
- * The longest a snapshot's timed work can take. An enhancing row stores its average time and, in `longestSeconds`,
- * how long it runs if luck is against it (null: no bound); every other row takes what it is estimated at.
- * @param {Object} snapshot - From queue-snapshot.js
- * @returns {number} Seconds, Infinity when a row has no bound
+ * How many times its average an enhancing row is given before it is taken to be over. Attempt counts are spread
+ * about exponentially, so about 95% of runs from a fresh item end inside three averages (a run started one level
+ * short of its target has a longer tail, about 90%).
  */
-function longestQueueSeconds(snapshot) {
-    let longest = Number(snapshot?.totalQueueSeconds) || 0;
+const LIKELY_END_AVERAGES = 3;
+
+/**
+ * How long one timed row may take. An enhancing row stores its average time and, in `longestSeconds`, how long it
+ * runs if luck is against it (null: no bound); every other row takes what it is estimated at.
+ * @param {Object} row - A snapshot row
+ * @returns {{likely: number, longest: number}} Seconds: `likely` is the earlier of the longest run and three
+ *   averages, when the row is taken to be over; `longest` is when it surely is (Infinity: never surely)
+ */
+export function rowEndBounds(row) {
+    const estimated = Number(row?.estimatedSeconds) || 0;
+    if (row?.longestSeconds !== null && !Number.isFinite(row?.longestSeconds)) {
+        return { likely: estimated, longest: estimated };
+    }
+    const longest = row.longestSeconds === null ? Infinity : Math.max(estimated, row.longestSeconds);
+    return { likely: Math.min(longest, estimated * LIKELY_END_AVERAGES), longest };
+}
+
+/**
+ * The snapshot's counted time with each enhancing row stretched to one of its `rowEndBounds`.
+ * @param {Object} snapshot - From queue-snapshot.js
+ * @param {'likely'|'longest'} bound
+ * @returns {number} Seconds, Infinity when asking for the longest of a queue with an unbounded row
+ */
+function queueSeconds(snapshot, bound) {
+    let seconds = Number(snapshot?.totalQueueSeconds) || 0;
     for (const row of Array.isArray(snapshot?.actions) ? snapshot.actions : []) {
         if (row?.isInfinite) break;
-        if (row?.longestSeconds === null) return Infinity;
-        if (Number.isFinite(row?.longestSeconds)) {
-            longest += Math.max(0, row.longestSeconds - (Number(row.estimatedSeconds) || 0));
-        }
+        seconds += rowEndBounds(row)[bound] - (Number(row?.estimatedSeconds) || 0);
     }
-    return longest;
+    return seconds;
 }
 
 /**
  * When a switched-away character's queue is projected to stop: its counted time run out, or the offline hour
  * cap if that comes first. The one definition every reader of the end shares (the idle alert's claim key, the
  * briefing, the re-dated empty reading), so one idle spell has one date. Null when no end can be said: an
- * endless action, untimed counted work, or no timestamp. An enhancing row can run past its average, so a queue
- * holding one ends when that row's longest run would have, and never while it may still be going. An empty reading (an empty `actions` list) ended at its
- * own timestamp.
+ * endless action, untimed counted work, or no timestamp. An enhancing row can run past its average, so it is
+ * counted to its likely end (`rowEndBounds`): the queue has then probably, not surely, run out. An empty reading
+ * (an empty `actions` list) ended at its own timestamp.
  * The cap is applied only when `capTrusted` (see `offlineCapTrusted` in queue-cap-trust.js): without queue
  * snapshot sync a character played on another device would read as stopped at the cap while it runs.
  * @param {Object} snapshot - From queue-snapshot.js
@@ -60,10 +80,9 @@ export function projectedQueueEnd(snapshot, seenAt = 0, capTrusted = false) {
     if (Array.isArray(snapshot.actions) && snapshot.actions.length === 0) {
         return { end: snapshot.timestamp, offlineCap: false };
     }
-    const workEnd = snapshot.timestamp + longestQueueSeconds(snapshot) * 1000;
+    const workEnd = snapshot.timestamp + queueSeconds(snapshot, 'likely') * 1000;
     const capEnd = capTrusted ? offlineCapEnd(snapshot, seenAt) : null;
     if (capEnd !== null && capEnd < workEnd) return { end: capEnd, offlineCap: true };
-    if (!Number.isFinite(workEnd)) return null;
     return { end: workEnd, offlineCap: false };
 }
 
@@ -80,14 +99,15 @@ export function projectedQueueEnd(snapshot, seenAt = 0, capTrusted = false) {
  * `projectedQueueEnd`), and then carries `offlineStopSeconds`: how long after the snapshot the cap stops it.
  * Queues with an endless or untimed row are left as they are.
  *
- * `pastEstimate` is true when the estimate has run out but an enhancing row may still be going: zero seconds left
- * is then not an end.
+ * `pastEstimate` is true when the estimate has run out but an enhancing row is likely still going: zero seconds
+ * left is then not an end. `probablyFinished` is true past the likely end of a row that could still be going.
  *
  * @param {Object} snapshot - From queue-snapshot.js
  * @param {number} elapsedSeconds - Seconds since the snapshot was taken
  * @param {number} [seenAt] - Epoch ms of this device's last look at the queue (0 when never)
  * @param {boolean} [capTrusted] - Whether the offline cap may be applied (false: uncapped)
- * @returns {{seconds: number, isLowerBound: boolean, offlineStopSeconds?: number, pastEstimate?: boolean}} Counted seconds left (never
+ * @returns {{seconds: number, isLowerBound: boolean, offlineStopSeconds?: number, pastEstimate?: boolean,
+ *   probablyFinished?: boolean}} Counted seconds left (never
  *   negative), whether untimed work means the real time left is at least that long, and, only when the offline
  *   cap ends the queue, the seconds after the snapshot at which it does
  */
@@ -115,8 +135,11 @@ export function queueTimeLeft(snapshot, elapsedSeconds, seenAt = 0, capTrusted =
                 return { seconds: Math.max(0, offlineStopSeconds - elapsed), isLowerBound, offlineStopSeconds };
             }
         }
-        if (total > 0 && elapsed >= total && elapsed < longestQueueSeconds(snapshot)) {
-            return { seconds: 0, isLowerBound, pastEstimate: true };
+        if (total > 0 && elapsed >= total) {
+            if (elapsed < queueSeconds(snapshot, 'likely')) return { seconds: 0, isLowerBound, pastEstimate: true };
+            if (elapsed < queueSeconds(snapshot, 'longest')) {
+                return { seconds: 0, isLowerBound, probablyFinished: true };
+            }
         }
     }
     return { seconds: Math.max(0, total - elapsed), isLowerBound };

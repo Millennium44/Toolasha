@@ -334,7 +334,8 @@ export function newlyIdleCharacters(snapshots, now, announced, seenAtOf = null, 
         if (!isQueueExhausted(snapshot, now, seenAt, capTrusted)) continue;
         const projected = projectedQueueEnd(snapshot, seenAt, capTrusted);
         const queued = Array.isArray(snapshot.actions) && snapshot.actions.length > 0;
-        const idleSince = queued ? projected.end : snapshot.timestamp;
+        // An emptied reading re-dated to an enhancing queue's average end keeps the end its alert was keyed on
+        const idleSince = queued ? projected.end : (snapshot.idleClaimEnd ?? snapshot.timestamp);
         if (announced?.get(snapshot.characterId) === idleSince) continue;
 
         results.push({

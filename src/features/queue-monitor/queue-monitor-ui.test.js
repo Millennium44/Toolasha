@@ -719,6 +719,15 @@ describe('an enhancing run past its estimate', () => {
         expect(queueMonitorUI._idleCount.idle).toBe(0);
     });
 
+    test('past three averages says probably done, and counts as idle', async () => {
+        const text = await show(null, 4);
+
+        expect(text).not.toContain('Past estimate');
+        // On the character and on the row
+        expect(text.match(/Probably done/g)).toHaveLength(2);
+        expect(queueMonitorUI._idleCount.idle).toBe(1);
+    });
+
     test('is Done once even its longest run would have ended', async () => {
         const text = await show(5400, 2);
 
