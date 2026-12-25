@@ -394,6 +394,13 @@ const KEY_PRICING_LABELS = {
 /** The running action type that puts the panel on its Labyrinth tab */
 const LABYRINTH_ACTION_TYPE = '/action_types/labyrinth';
 
+/** The characterSetting key holding the entry screen's pick for each supply */
+const LAB_PICK_SETTING = {
+    torch: 'labyrinthTorchHrid',
+    shroud: 'labyrinthShroudHrid',
+    beacon: 'labyrinthBeaconHrid',
+};
+
 const PANEL_TABS = [
     { id: 'combat', label: 'Combat' },
     { id: 'labyrinth', label: 'Labyrinth' },
@@ -4155,9 +4162,10 @@ class ConsumablesPanel {
         for (const kind of SUPPLY_KINDS) {
             const capacity = labCapacity(info, kind);
             if (!(capacity > 0)) continue;
-            // The tier the last run actually carried names the item; what is
-            // held, then the basic tier, stand in before any run has said
-            const hrid = lab?.[`${kind}ItemHrid`] || bestOwnedTier(counts, kind, hrids) || hrids[kind][0];
+            // The tier picked on the entry screen is the only one the next run takes. With no pick, the last
+            // run's, then what is held, then the basic tier stand in
+            const picked = dataManager.characterData?.characterSetting?.[LAB_PICK_SETTING[kind]];
+            const hrid = picked || lab?.[`${kind}ItemHrid`] || bestOwnedTier(counts, kind, hrids) || hrids[kind][0];
             // What recent runs actually spent beats the capacity, which is
             // only what a run *can* spend: a rushed run, a preserving torch
             // tier, a run that stops short - all of it is in the record and

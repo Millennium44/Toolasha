@@ -1842,6 +1842,19 @@ describe('the labyrinth buy all', () => {
         expect(consumablesPanel.bodyEl.textContent).not.toContain('unpriced');
     });
 
+    test('a supply is named by the tier picked for the next run, not the last run’s', () => {
+        game.characterData.labyrinth = { isActive: false, torchItemHrid: '/items/basic_torch' };
+        game.characterData.characterSetting = { labyrinthTorchHrid: '/items/expert_torch' };
+        game.inventory = [
+            { itemHrid: '/items/basic_torch', itemLocationHrid: '/item_locations/inventory', count: 5000 },
+        ];
+
+        const names = consumablesPanel._labNeedsPerRun().map((need) => need.itemHrid);
+
+        expect(names).toContain('/items/expert_torch');
+        expect(names).not.toContain('/items/basic_torch');
+    });
+
     describe('the crates a restock is sized for', () => {
         const crates = () =>
             consumablesPanel
