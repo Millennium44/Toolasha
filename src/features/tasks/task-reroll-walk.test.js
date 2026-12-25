@@ -252,6 +252,12 @@ const quest = (actionHrid, coinSpent = 0, cowbellSpent = 0) => ({
     cowbellRerollCount: cowbellSpent,
 });
 
+/** A reroll landing on a card: another task under the same quest id, with the counts the game now has */
+function rerollLands(questFiber, actionHrid, coinSpent, cowbellSpent) {
+    const { id } = questFiber.memoizedProps.characterQuest;
+    questFiber.memoizedProps.characterQuest = { ...quest(actionHrid, coinSpent, cowbellSpent), id };
+}
+
 /** Let the walk's own awaits settle — storage is mocked, so these are microtasks */
 const flush = async () => {
     for (let i = 0; i < 10; i++) await Promise.resolve();
@@ -1137,7 +1143,7 @@ describe('one press, one game click', () => {
         list.children[0].querySelector('[class*="RandomTask_name"]').textContent = 'Cooking - Stew';
         setButtons(list, 1, ['Back', '20,000']);
         const questFiber = document.getElementById('root')._reactRootContainer.current.child;
-        questFiber.memoizedProps.characterQuest = quest('/actions/cooking/stew', 1, 0);
+        rerollLands(questFiber, '/actions/cooking/stew', 1, 0);
         vi.advanceTimersByTime(3000);
 
         expect(chipText()).toContain('Reroll #1 — 20.0K🪙');
@@ -1288,11 +1294,7 @@ describe('a discarded slot is done with, not walked again', () => {
         walk.advance();
         // The reroll lands: the chooser stays open, quoting the doubled price
         list.children[0].querySelector('[class*="RandomTask_name"]').textContent = 'Brewing - Coffee';
-        document.getElementById('root')._reactRootContainer.current.child.memoizedProps.characterQuest = quest(
-            MILKING,
-            1,
-            0
-        );
+        rerollLands(document.getElementById('root')._reactRootContainer.current.child, MILKING, 1, 0);
         setButtons(list, 1, ['Back', '20,000']);
         vi.advanceTimersByTime(3000);
         expect(walk.tally.goldSpent).toBe(10000);
@@ -1610,7 +1612,7 @@ describe('what the walk spent', () => {
         // The reroll lands, and what arrived is a task the player keeps
         list.children[0].querySelector('[class*="RandomTask_name"]').textContent = 'Brewing - Coffee';
         const questFiber = document.getElementById('root')._reactRootContainer.current.child;
-        questFiber.memoizedProps.characterQuest = quest(KEEPER, 1, 0);
+        rerollLands(questFiber, KEEPER, 1, 0);
         vi.advanceTimersByTime(3000);
 
         // The game leaves the chooser open after a reroll; closing it on a card
@@ -1637,7 +1639,7 @@ describe('what the walk spent', () => {
 
         list.children[0].querySelector('[class*="RandomTask_name"]').textContent = 'Brewing - Coffee';
         const questFiber = document.getElementById('root')._reactRootContainer.current.child;
-        questFiber.memoizedProps.characterQuest = quest(MILKING, 1, 0);
+        rerollLands(questFiber, MILKING, 1, 0);
         vi.advanceTimersByTime(3000);
 
         expect(walk.tally.goldSpent).toBe(10000);
@@ -1655,7 +1657,7 @@ describe('what the walk spent', () => {
 
         list.children[0].querySelector('[class*="RandomTask_name"]').textContent = 'Brewing - Coffee';
         const questFiber = document.getElementById('root')._reactRootContainer.current.child;
-        questFiber.memoizedProps.characterQuest = quest(MILKING, 0, 1);
+        rerollLands(questFiber, MILKING, 0, 1);
         vi.advanceTimersByTime(3000);
 
         expect(walk.tally.goldSpent).toBe(0);
@@ -1733,7 +1735,7 @@ describe('what the walk spent', () => {
         walk.advance();
         list.children[0].querySelector('[class*="RandomTask_name"]').textContent = 'Brewing - Coffee';
         const questFiber = document.getElementById('root')._reactRootContainer.current.child;
-        questFiber.memoizedProps.characterQuest = quest(MILKING, 1, 0);
+        rerollLands(questFiber, MILKING, 1, 0);
         vi.advanceTimersByTime(3000);
         expect(walk.tally.goldSpent).toBe(10000);
         expect(walk.state).toBe('ready');
@@ -1816,6 +1818,84 @@ describe('a payment is billed when its reply proves it', () => {
         reply(q, 1);
 
         expect(walk.tally.goldSpent).toBe(0);
+    });
+
+    /** Show another quest on a card's node, the node itself kept, as React does when it reuses one */
+    function reuseNode(slot, next) {
+        let fiber = document.getElementById('root')._reactRootContainer.current.child;
+        for (let i = 1; i < slot; i++) fiber = fiber.sibling;
+        fiber.memoizedProps = { characterQuest: next };
+    }
+
+    test("a paid card's node reused for a task already rerolled three times bills nothing by itself", async () => {
+        const { q } = await payUnanswered();
+        reuseNode(1, quest(MILKING, 3));
+        vi.advanceTimersByTime(3000);
+        expect(walk.tally).toMatchObject({ goldSpent: 0, rerolled: 0 });
+
+        // The paid task's own count is what bills it
+        reply(q, 1);
+        expect(walk.tally).toMatchObject({ goldSpent: 10000, rerolled: 1 });
+    });
+
+    test('a node reused for the same work under another id does not hold the walk up as unanswered', async () => {
+        await payUnanswered();
+        reuseNode(1, quest(MILKING));
+        vi.advanceTimersByTime(3000);
+        expect(walk.state).toBe('ready');
+        expect(walk.step).toMatchObject({ kind: 'pay', manual: false });
+    });
+
+    test('a paid card that moved to another node is billed from there', async () => {
+        await walk.initialize();
+        const q = quest(MILKING);
+        const other = quest(KEEPER, 5);
+        board([
+            { name: 'Milking - Cow', buttons: ['Back', '10,000'], quest: q },
+            { name: 'Brewing - Coffee', buttons: AT_REST, quest: other },
+        ]);
+        await walk.start();
+        walk.advance();
+        reuseNode(1, other);
+        reuseNode(2, { ...q, coinRerollCount: 1 });
+        vi.advanceTimersByTime(3000);
+        expect(walk.tally).toMatchObject({ goldSpent: 10000, rerolled: 1 });
+        expect(walk.openBills).toEqual([]);
+    });
+
+    /** A walk that ended as done with its one payment unanswered: the card left the board before any reply */
+    async function doneWithOpenBill() {
+        const { list, q } = await payUnanswered();
+        const card = list.children[0];
+        card.remove();
+        vi.advanceTimersByTime(3000);
+        if (walk.step?.kind === 'sort') walk.advance();
+        expect(walk.state).toBe('done');
+        expect(walk.openBills).toHaveLength(1);
+        list.append(card);
+        return { list, q, earlier: walk.tally };
+    }
+
+    test('the same task paid in a new walk is billed to that walk, not the one that ended as done', async () => {
+        const { q, earlier } = await doneWithOpenBill();
+        await walk.start();
+        walk.advance();
+        expect(clicks).toHaveLength(2);
+        reply(q, 1);
+
+        expect(earlier).toMatchObject({ goldSpent: 0, rerolled: 0 });
+        expect(walk.tally).toMatchObject({ goldSpent: 10000, rerolled: 1 });
+        expect(walk.openBills).toEqual([]);
+    });
+
+    test("the player's own press after a walk that ended as done is not billed to it", async () => {
+        const { list, q, earlier } = await doneWithOpenBill();
+        const button = [...list.children[0].querySelectorAll('button')].find((b) => b.textContent === '10,000');
+        const press = new window.MouseEvent('click', { bubbles: true });
+        Object.defineProperty(press, 'isTrusted', { value: true });
+        button.dispatchEvent(press);
+        reply(q, 1);
+        expect(earlier.goldSpent).toBe(0);
     });
 });
 
@@ -2257,7 +2337,7 @@ describe('the cap the walk obeys is the cap as it stands now', () => {
 
         list.children[0].querySelector('[class*="RandomTask_name"]').textContent = 'Cooking - Stew';
         const questFiber = document.getElementById('root')._reactRootContainer.current.child;
-        questFiber.memoizedProps.characterQuest = quest('/actions/cooking/stew', 1, 1);
+        rerollLands(questFiber, '/actions/cooking/stew', 1, 1);
         setButtons(list, 1, ['Back', 'Pay 2', 'Pay 20,000']);
         vi.advanceTimersByTime(3000);
 

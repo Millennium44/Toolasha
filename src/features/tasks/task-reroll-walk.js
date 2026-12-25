@@ -1559,6 +1559,8 @@ class TaskRerollWalk {
             questId !== null &&
             ['coin', 'cowbell'].includes(bill.currency)
         ) {
+            // A payment an earlier walk left open on this task can no longer be told from this one
+            this.openBills = this.openBills.filter((open) => open.questId !== questId || open.tally === this.tally);
             Object.assign(bill, { tracked: true, questId, before: this.paidFor[bill.currency], tally: this.tally });
             this.openBills.push(bill);
         }
@@ -1667,15 +1669,30 @@ class TaskRerollWalk {
      * refused, and offering the Pay button again at its stale pre-payment
      * price. The quest id is the slot's own and survives the remount.
      *
-     * @returns {HTMLElement|null} The card, or null when the slot itself is gone
+     * The other way round, React may reuse the node for another task: a task keeps its id through every
+     * reroll, so a node showing another id is no longer the paid card, and its counts are not the payment's.
+     *
+     * @returns {HTMLElement|null} The card, or null when the paid task is not on the board
      * @private
      */
     _paidCard() {
         const paid = this.paidFor;
         if (!paid) return null;
-        if (document.contains(paid.card)) return paid.card;
+        if (document.contains(paid.card) && this._mayBePaidCard(paid.card)) return paid.card;
         if (paid.questId === null || paid.questId === undefined) return null;
         return this._cards().find((card) => questForTaskCard(card)?.id === paid.questId) || null;
+    }
+
+    /**
+     * Whether the paid node may still show the paid task: its quest id is the same, or one of the two is unreadable.
+     * @param {HTMLElement} card - The node the payment was made on
+     * @returns {boolean}
+     * @private
+     */
+    _mayBePaidCard(card) {
+        const paidId = this.paidFor.questId ?? null;
+        const id = questForTaskCard(card)?.id ?? null;
+        return paidId === null || id === null || id === paidId;
     }
 
     /**
@@ -1689,7 +1706,7 @@ class TaskRerollWalk {
         const paid = this.paidFor;
         if (!paid) return false;
         const samePlace =
-            paid.card === card ||
+            (paid.card === card && this._mayBePaidCard(card)) ||
             (paid.questId !== null && paid.questId !== undefined && questForTaskCard(card)?.id === paid.questId);
         if (!samePlace) return false;
         const now = this._rerollFingerprint(card);
@@ -2035,6 +2052,8 @@ class TaskRerollWalk {
             this.state = 'ready';
         } else {
             this.state = this.message ? 'stopped' : 'done';
+            // As in `stop()`: what is still open may be answered yet, and a press from here on is the player's own
+            for (const bill of this.openBills) bill.givenUp = true;
             this.summary = this._summaryText();
             this.summaryTally = this.tally;
             // This walk's own account replaces the one it displaced
