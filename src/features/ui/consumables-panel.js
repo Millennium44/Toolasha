@@ -1680,7 +1680,7 @@ class ConsumablesPanel {
     _keysPerClearText(perRun) {
         const shown = Math.round(perRun * 10) / 10;
         const spread = this._aboutRuns(perRun)
-            ? ` Each clear pays ${Math.floor(perRun)} or ${Math.ceil(perRun)} chests, so runs covered are an average.`
+            ? ' A share that is not whole is paid as whole chests by chance, so runs covered are an average.'
             : '';
         return `A clear spends one entry key per chest it pays, about ${formatWithSeparator(shown)} a clear here.${spread}`;
     }

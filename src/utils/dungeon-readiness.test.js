@@ -663,3 +663,12 @@ describe('a small party spends several keys per clear', () => {
         expect(model.keyShortfalls[0]?.short ?? 0).toBe(Math.max(0, need - held));
     });
 });
+
+test('a need made from a share of a chest is copied out as about, a whole one is not', () => {
+    const members = [{ name: 'bun', keysHeld: 4 }];
+    const [share] = keyShortfalls({ members, runsPlanned: 10, keysPerRun: 1.25 });
+    const [whole] = keyShortfalls({ members, runsPlanned: 10, keysPerRun: 5 });
+
+    expect(formatKeyShortfall(share)).toBe('bun needs about 9 more keys (has 4 of about 13)');
+    expect(formatKeyShortfall(whole)).toBe('bun needs 46 more keys (has 4 of 50)');
+});

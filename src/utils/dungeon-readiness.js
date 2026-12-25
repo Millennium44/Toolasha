@@ -393,7 +393,10 @@ export function memberReadiness({
  *   members first, by shortfall descending; members whose count is unknown last
  */
 export function keyShortfalls({ members = [], runsPlanned = 1, keysPerRun } = {}) {
-    const needs = keysForRuns(Math.max(0, Math.floor(Number(runsPlanned) || 0)), perRunOf(keysPerRun));
+    const perRun = perRunOf(keysPerRun);
+    const needs = keysForRuns(Math.max(0, Math.floor(Number(runsPlanned) || 0)), perRun);
+    // A share that is not whole makes the need an average, and the line says so
+    const about = Math.abs(perRun - Math.round(perRun)) > 1e-9;
 
     const rows = [];
     for (const member of members || []) {
@@ -405,6 +408,7 @@ export function keyShortfalls({ members = [], runsPlanned = 1, keysPerRun } = {}
             has,
             needs,
             short: has === null ? null : needs - has,
+            ...(about ? { about } : {}),
         });
     }
 
@@ -428,8 +432,10 @@ export function keyShortfalls({ members = [], runsPlanned = 1, keysPerRun } = {}
  */
 export function formatKeyShortfall(row) {
     if (!row) return '';
-    if (row.short === null) return `${row.name} key count unknown (needs ${row.needs})`;
-    return `${row.name} needs ${row.short} more key${row.short === 1 ? '' : 's'} (has ${row.has} of ${row.needs})`;
+    const about = row.about ? 'about ' : '';
+    if (row.short === null) return `${row.name} key count unknown (needs ${about}${row.needs})`;
+    const keys = `${about}${row.short} more key${row.short === 1 ? '' : 's'}`;
+    return `${row.name} needs ${keys} (has ${row.has} of ${about}${row.needs})`;
 }
 
 /**

@@ -1327,6 +1327,20 @@ describe('the readiness card is not stale', () => {
         expect(read.footnotes.join(' ')).toMatch(/your drop quantity bonus for everyone/);
     });
 
+    test('a whole share is stated exactly and a fractional one as about, on every line', () => {
+        const drawn = () => consumablesPanel._readinessSection(players(9000, true)).textContent;
+
+        partyAtTheDoor(10);
+        const half = drawn();
+        expect(half).toContain('held · covers about 4');
+        expect(half).toContain('about 4 runs');
+        expect(half).toContain('Me in about 4 runs');
+
+        partyAtTheDoor(100);
+        game.characterData.partyInfo.partySlotMap = { 1: { characterID: 'char1', characterName: 'Me' } };
+        expect(drawn()).not.toContain('about');
+    });
+
     test('a solo run spends five keys a clear', () => {
         partyAtTheDoor(10);
         delete game.characterData.partyInfo.partySlotMap[2];
