@@ -51,7 +51,7 @@ export function rowEndBounds(row) {
  * @param {'likely'|'longest'} bound
  * @returns {number} Seconds, Infinity when asking for the longest of a queue with an unbounded row
  */
-function queueSeconds(snapshot, bound) {
+export function queueSeconds(snapshot, bound) {
     let seconds = Number(snapshot?.totalQueueSeconds) || 0;
     for (const row of Array.isArray(snapshot?.actions) ? snapshot.actions : []) {
         if (row?.isInfinite) break;

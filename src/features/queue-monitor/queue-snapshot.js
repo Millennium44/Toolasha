@@ -14,7 +14,7 @@ import { resolveLoadoutContext } from '../../utils/action-context.js';
 import { actionTimeDisplay } from '../../utils/bundle-bridge.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { normalizeLegacySnapshot } from './queue-snapshot-legacy.js';
-import { projectedQueueEnd } from './queue-projection.js';
+import { projectedQueueEnd, queueSeconds } from './queue-projection.js';
 import { offlineCapTrusted } from './queue-cap-trust.js';
 
 const STORE_NAME = 'queueSnapshots';
@@ -80,7 +80,8 @@ const RESTART_TOLERANCE_MS = 60_000;
 /**
  * Whether a queue of the same shape is further from done than the held one was: a counted action
  * cancelled and queued again with the same goal (a count that went down), or an end that moved by more
- * than the tolerance either way (a buff ending or starting, new gear, a restart that kept its count), so
+ * than the tolerance either way (a buff ending or starting, new gear, a restart that kept its count), or a
+ * longest end (an enhancing row's `longestSeconds`) that did the same or gained or lost its bound, so
  * another tab never shows an overstated or understated time left for up to an hour. An ordinary tick, where the
  * count rises and the end holds, and rate jitter inside the tolerance, are not restarts.
  * @param {Object} held
@@ -98,7 +99,13 @@ function restartedSince(held, snapshot) {
     if (!(Number(held.totalQueueSeconds) > 0) || !(Number(snapshot.totalQueueSeconds) > 0)) return false;
     const heldEnd = held.timestamp + (Number(held.totalQueueSeconds) || 0) * 1000;
     const end = snapshot.timestamp + (Number(snapshot.totalQueueSeconds) || 0) * 1000;
-    return Math.abs(end - heldEnd) > RESTART_TOLERANCE_MS;
+    if (Math.abs(end - heldEnd) > RESTART_TOLERANCE_MS) return true;
+    // The bounds shrink as the row runs, so they are compared as ends, over the whole queue: a waiting row's bound
+    // holds still while the clock moves. A row without one is bounded by its average
+    const heldLongest = held.timestamp + queueSeconds(held, 'longest') * 1000;
+    const longest = snapshot.timestamp + queueSeconds(snapshot, 'longest') * 1000;
+    // Equal also covers two queues nothing bounds
+    return longest !== heldLongest && Math.abs(longest - heldLongest) > RESTART_TOLERANCE_MS;
 }
 
 /**
