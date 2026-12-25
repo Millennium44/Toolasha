@@ -452,6 +452,14 @@ class TaskRerollWalk {
         /** A payment the player pressed, billed only once the server answers it */
         this.pendingBill = null;
         /**
+         * Paid rerolls pressed and not yet proven by the quest's reroll count, oldest first. One outlives the
+         * wait for it: the reply can arrive after the walk has given up, or after the card has left the board.
+         */
+        this.openBills = [];
+        /** The tallies `summary` and `priorSummary` were written from, so a late payment can rewrite them */
+        this.summaryTally = null;
+        this.priorTally = null;
+        /**
          * What each card's own open chooser quoted, by task signature.
          *
          * The ladder is a prediction and the chooser is the truth, and when the
@@ -617,7 +625,8 @@ class TaskRerollWalk {
         // reads the board again once the game has answered for the click the
         // player made, so the next label describes the task that actually
         // arrived rather than the one that was there before.
-        const questHandler = () => {
+        const questHandler = (data) => {
+            this._billFromQuests(data?.endCharacterQuests);
             if (this.state !== 'waiting' || this.loadingStart) return;
             // The timer stays as the fallback; the reply additionally lets the board's redraw cut it short
             this._replanSoon(UI_SETTLE_MS);
@@ -635,14 +644,13 @@ class TaskRerollWalk {
         // asked for. Capture phase, read-only — it never blocks or redirects
         // the click, it only does the walk's bookkeeping alongside it.
         const spendHandler = (event) => {
-            if (this.state !== 'ready' || !this.step?.manual) return;
             if (!event.isTrusted) return;
             // Re-derived rather than trusted from the plan: the board redraws
             // between the plan and the press, and the confirm step never had a
             // button to carry in the first place
-            const button = this._buttonFor(this.step);
-            if (!button || !(button === event.target || button.contains(event.target))) return;
-            this._manualPressed();
+            const button = this.state === 'ready' && this.step?.manual ? this._buttonFor(this.step) : null;
+            if (button && (button === event.target || button.contains(event.target))) this._manualPressed();
+            else this._forgetBillsUnder(event.target);
         };
         document.addEventListener('click', spendHandler, true);
         this.unregisterHandlers.push(() => document.removeEventListener('click', spendHandler, true));
@@ -1239,16 +1247,16 @@ class TaskRerollWalk {
                 now.coin !== this.paidFor.coin ||
                 now.cowbell !== this.paidFor.cowbell;
             if (answered) {
-                const { kind, currency, cost } = this.pendingBill;
-                if (kind === 'trash') {
+                const bill = this.pendingBill;
+                if (bill.kind === 'trash') {
                     this.tally.trashed += 1;
-                    this._retireDiscardedSlot(this.pendingBill);
-                } else {
+                    this._retireDiscardedSlot(bill);
+                } else if (!bill.tracked) {
                     this.tally.rerolled += 1;
-                    if (Number.isFinite(cost) && cost > 0) {
-                        if (currency === 'coin') this.tally.goldSpent += cost;
-                        else if (currency === 'cowbell') this.tally.cowbellsSpent += cost;
-                    }
+                } else if (now) {
+                    // A paid reroll is proven by its count alone. A card gone from the board proves nothing:
+                    // the reply that raises the count, if there is one, bills it (`_billFromQuests`)
+                    this._billUpTo(this.paidFor.questId, bill.currency, now[bill.currency]);
                 }
                 this.pendingBill = null;
             }
@@ -1424,11 +1432,12 @@ class TaskRerollWalk {
                     }
                     // The card never moved, so the press evidently never took —
                     // the shield's lockdown ate it, or the game refused it.
-                    // Nothing was spent (the bill only lands when the card
-                    // moves), so forget the payment — and hand this card's next
+                    // Nothing is billed unless a late reply raises the count,
+                    // so stop waiting on the payment — and hand this card's next
                     // attempt to the player, whose real press always counts —
                     // rather than stopping the walk or pressing into the void.
                     this.manualFor.add(questKey || signature);
+                    if (this.pendingBill) this.pendingBill.givenUp = true;
                     this.paidFor = null;
                     this.pendingBill = null;
                 }
@@ -1531,6 +1540,86 @@ class TaskRerollWalk {
             ...this._rerollFingerprint(planned.card),
         };
         this.paidWaits = 0;
+
+        const bill = this.pendingBill;
+        const { questId } = this.paidFor;
+        if (
+            bill.kind === 'reroll' &&
+            bill.cost > 0 &&
+            questId !== null &&
+            ['coin', 'cowbell'].includes(bill.currency)
+        ) {
+            Object.assign(bill, { tracked: true, questId, before: this.paidFor[bill.currency], tally: this.tally });
+            this.openBills.push(bill);
+        }
+    }
+
+    /**
+     * Bill the open payments a quest's reroll count proves, oldest first. One rise in the count pays for one
+     * press, so a card pressed twice and charged once is billed once.
+     * @param {number|string} questId
+     * @param {'coin'|'cowbell'} currency
+     * @param {number} count - The quest's reroll count in that currency now
+     * @returns {Array<Object>} The bills just settled
+     * @private
+     */
+    _billUpTo(questId, currency, count) {
+        const settled = [];
+        const same = (bill) => bill.questId === questId && bill.currency === currency;
+        for (;;) {
+            const bill = this.openBills.find((open) => same(open) && count > open.before);
+            if (!bill) return settled;
+            this.openBills.splice(this.openBills.indexOf(bill), 1);
+            bill.tally.rerolled += 1;
+            if (currency === 'coin') bill.tally.goldSpent += bill.cost;
+            else bill.tally.cowbellsSpent += bill.cost;
+            for (const open of this.openBills) if (same(open)) open.before += 1;
+            settled.push(bill);
+        }
+    }
+
+    /**
+     * Bill from a `quests_updated`, whatever the walk is doing: the walk may have stopped waiting, finished, or
+     * started again, and the task may be leaving the board in this same message. A summary already written is
+     * written again.
+     * @param {Array<Object>|null|undefined} quests - `endCharacterQuests`
+     * @private
+     */
+    _billFromQuests(quests) {
+        if (!this.openBills.length || !Array.isArray(quests)) return;
+        const settled = [];
+        for (const quest of quests) {
+            for (const currency of ['coin', 'cowbell']) {
+                const count = Number(quest?.[`${currency}RerollCount`]) || 0;
+                settled.push(...this._billUpTo(quest?.id, currency, count));
+            }
+        }
+        if (!settled.length) return;
+        for (const { tally } of settled) {
+            if (this.summary && tally === this.summaryTally) this.summary = this._summaryText(tally);
+            if (this.priorSummary && tally === this.priorTally) this.priorSummary = this._summaryText(tally);
+            // Stopped with nothing proven yet, so no summary was written
+            if (this.state === 'idle' && !this.summary && tally === this.tally) {
+                this.summary = this._summaryText(tally);
+                this.summaryTally = tally;
+                this.priorSummary = '';
+            }
+        }
+        if (this.widget) this._render();
+    }
+
+    /**
+     * The player pressed a card's Pay button themselves: a payment the walk gave up on for that task can no
+     * longer be told from theirs, so it is forgotten rather than billed with the player's own reroll.
+     * @param {EventTarget} target - What was clicked
+     * @private
+     */
+    _forgetBillsUnder(target) {
+        if (!this.openBills.some((bill) => bill.givenUp)) return;
+        const card = this._cards().find((each) => each.contains(target));
+        if (!card || !findRerollOptions(card).some((option) => option.button?.contains(target))) return;
+        const questId = questForTaskCard(card)?.id;
+        this.openBills = this.openBills.filter((bill) => !(bill.givenUp && bill.questId === questId));
     }
 
     /**
@@ -1645,7 +1734,10 @@ class TaskRerollWalk {
         this.pendingGift = null;
         this.giftWaits = 0;
         // A new walk is what finally replaces the last one's summary; until it ends, the hover keeps it
-        if (this.summary) this.priorSummary = this.summary;
+        if (this.summary) {
+            this.priorSummary = this.summary;
+            this.priorTally = this.summaryTally;
+        }
         this.summary = '';
         this.rearmSignature = null;
         this.message = '';
@@ -1840,8 +1932,11 @@ class TaskRerollWalk {
         const didSomething = ['claimed', 'gifts', 'kept', 'rerolled', 'trashed'].some((key) => t[key] > 0);
         if (inProgress && !this.loadingStart && didSomething) {
             this.summary = this._summaryText();
+            this.summaryTally = this.tally;
             this.priorSummary = '';
         }
+        // What was in flight may still be answered; a press the player makes from here on is their own
+        for (const bill of this.openBills) bill.givenUp = true;
         // Bumped so a start still awaiting its thresholds cannot come back and
         // re-arm the walk this call just cancelled
         this.startGeneration += 1;
@@ -1922,6 +2017,7 @@ class TaskRerollWalk {
         } else {
             this.state = this.message ? 'stopped' : 'done';
             this.summary = this._summaryText();
+            this.summaryTally = this.tally;
             // This walk's own account replaces the one it displaced
             this.priorSummary = '';
         }
@@ -2351,6 +2447,7 @@ class TaskRerollWalk {
         // A walk that stopped early still spent whatever it spent, and that
         // account outlives the widget the same way a finished one's does
         this.summary = this._summaryText();
+        this.summaryTally = this.tally;
         this.priorSummary = '';
         this._render();
         return false;
@@ -2365,12 +2462,13 @@ class TaskRerollWalk {
      * module's one stopping rule is still the shield popup's. It exists because
      * the alternative was reading it off your coin balance afterwards.
      *
+     * @param {Object} [tally] - A walk's counts; this walk's by default
      * @returns {string} `120K🪙 + 3🔔`, or empty when nothing has been paid
      */
-    spendLabel() {
+    spendLabel(tally = this.tally) {
         const parts = [];
-        if (this.tally.goldSpent > 0) parts.push(coinLabel(this.tally.goldSpent));
-        if (this.tally.cowbellsSpent > 0) parts.push(cowbellLabel(this.tally.cowbellsSpent));
+        if (tally.goldSpent > 0) parts.push(coinLabel(tally.goldSpent));
+        if (tally.cowbellsSpent > 0) parts.push(cowbellLabel(tally.cowbellsSpent));
         return parts.join(' + ');
     }
 
@@ -2379,11 +2477,11 @@ class TaskRerollWalk {
      * @returns {string}
      * @private
      */
-    _summaryText() {
-        const { kept, rerolled, trashed } = this.tally;
-        const claimed = this.tally.claimed || 0;
-        const gifts = this.tally.gifts || 0;
-        const spent = this.spendLabel();
+    _summaryText(tally = this.tally) {
+        const { kept, rerolled, trashed } = tally;
+        const claimed = tally.claimed || 0;
+        const gifts = tally.gifts || 0;
+        const spent = this.spendLabel(tally);
         return (
             (claimed ? `${claimed} claimed, ` : '') +
             (gifts ? `${gifts} gift${gifts === 1 ? '' : 's'} claimed, ` : '') +
@@ -3114,6 +3212,9 @@ class TaskRerollWalk {
         this.summary = '';
         this.priorSummary = '';
         this.rearmSignature = null;
+        this.openBills = [];
+        this.summaryTally = null;
+        this.priorTally = null;
         this.pendingClaim = null;
         this.claimWaits = 0;
         this.pendingGift = null;

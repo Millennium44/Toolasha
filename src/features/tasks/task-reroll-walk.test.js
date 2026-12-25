@@ -129,8 +129,8 @@ const walk = taskRerollWalkFeature.walk;
 const { default: taskRerollProtection } = await import('./task-reroll-protection.js');
 
 /** Deliver a websocket message to whatever the walk registered for it */
-const emit = (event) => {
-    for (const handler of ws.handlers[event] || []) handler({});
+const emit = (event, data = {}) => {
+    for (const handler of ws.handlers[event] || []) handler(data);
 };
 
 const MILKING = '/actions/milking/cow';
@@ -362,6 +362,7 @@ beforeEach(() => {
     walk.summary = '';
     walk.paidFor = null;
     walk.pendingBill = null;
+    walk.openBills = [];
     walk.chooserQuotes.clear();
     document.body.replaceChildren();
 });
@@ -1711,7 +1712,8 @@ describe('what the walk spent', () => {
 
         await walk.start();
         walk.advance();
-        // The board moves under the plan: the card is gone
+        // The game takes the coin, and the board moves under the plan: the card is gone
+        walk._billFromQuests([{ id: walk.paidFor.questId, coinRerollCount: 1 }]);
         list.replaceChildren();
         vi.advanceTimersByTime(3000);
         walk.advance();
@@ -1739,6 +1741,79 @@ describe('what the walk spent', () => {
 
         expect(chipText()).toContain('spent 10.0K🪙');
         expect(chipText()).not.toContain('9 kept');
+    });
+});
+
+describe('a payment is billed when its reply proves it', () => {
+    afterEach(() => walk.cleanup());
+
+    /** Press Pay once on a one-card board, the walk listening for the game's replies */
+    async function payUnanswered() {
+        await walk.initialize();
+        const q = quest(MILKING);
+        const list = board([{ name: 'Milking - Cow', buttons: ['Back', '10,000'], quest: q }]);
+        await walk.start();
+        walk.advance();
+        expect(clicks).toEqual(['Milking - Cow:10,000']);
+        return { list, q };
+    }
+
+    const reply = (q, coinRerollCount, extra = {}) =>
+        emit('quests_updated', { endCharacterQuests: [{ ...q, coinRerollCount, ...extra }] });
+
+    test('a reply arriving after the walk gave up waiting is billed, once', async () => {
+        const { q } = await payUnanswered();
+        vi.advanceTimersByTime(10000);
+        expect(chipText()).toContain("Press #1's highlighted");
+        expect(walk.tally.goldSpent).toBe(0);
+
+        reply(q, 1);
+        reply(q, 1);
+
+        expect(walk.tally).toMatchObject({ goldSpent: 10000, rerolled: 1 });
+        expect(chipText()).toContain('spent 10.0K🪙');
+    });
+
+    test('a task leaving the board before the answer is not billed on that alone', async () => {
+        const { list, q } = await payUnanswered();
+        list.replaceChildren();
+        vi.advanceTimersByTime(3000);
+        expect(walk.tally).toMatchObject({ goldSpent: 0, rerolled: 0 });
+        expect(walk.summary).not.toContain('spent');
+
+        // Discarded with no payment taken: the count has not moved
+        reply(q, 0, { status: '/quest_status/discarded' });
+        expect(walk.tally.goldSpent).toBe(0);
+
+        // The reply that does carry the payment bills it, and the finished summary says so
+        reply(q, 1, { status: '/quest_status/claimed' });
+        expect(walk.tally.goldSpent).toBe(10000);
+        expect(walk.summary).toContain('spent 10.0K🪙');
+    });
+
+    test('a card pressed twice is billed once for one rise and twice for two', async () => {
+        const { list, q } = await payUnanswered();
+        vi.advanceTimersByTime(10000);
+        userPress(list, 1, '10,000');
+
+        reply(q, 1);
+        expect(walk.tally).toMatchObject({ goldSpent: 10000, rerolled: 1 });
+        reply(q, 2);
+        expect(walk.tally).toMatchObject({ goldSpent: 20000, rerolled: 2 });
+    });
+
+    test("the player's own press after a given-up payment is not billed to the walk", async () => {
+        const { list, q } = await payUnanswered();
+        vi.advanceTimersByTime(10000);
+        walk.stop();
+
+        const button = [...list.children[0].querySelectorAll('button')].find((b) => b.textContent === '10,000');
+        const press = new window.MouseEvent('click', { bubbles: true });
+        Object.defineProperty(press, 'isTrusted', { value: true });
+        button.dispatchEvent(press);
+        reply(q, 1);
+
+        expect(walk.tally.goldSpent).toBe(0);
     });
 });
 
