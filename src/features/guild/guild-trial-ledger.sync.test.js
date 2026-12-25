@@ -208,11 +208,11 @@ describe('trials from before per-trial figures', () => {
         for (const copy of [mixed, other, third]) expect(merge(orders[0], copy)).toEqual(orders[0]);
     });
 
-    test('where the old trials cross, one share is kept and no total is raised', () => {
+    test('where the old trials cross, the local share is kept and no total is raised', () => {
         const a = old(chaos(), badger());
         const b = old(chaos(), fight(WEEK + 20 * HOUR, 'X', [player('Zed', 1)]));
-        expect(merge(a, b)).toEqual(merge(b, a));
         expect(totals(merge(a, b))).toEqual(totals(a));
+        expect(totals(merge(b, a))).toEqual(totals(b));
     });
 });
 
@@ -270,7 +270,7 @@ describe('trial ledger, random trials on two devices', () => {
 });
 
 describe('trial ledger, random unnamed and old trials on three devices', () => {
-    test('the devices settle on one record, and no trial is doubled or total raised', () => {
+    test('the devices settle, keep their own fights, and no trial is doubled or total raised', () => {
         let seed = 5;
         const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
         const int = (n) => Math.floor(rnd() * n);
@@ -287,6 +287,7 @@ describe('trial ledger, random unnamed and old trials on three devices', () => {
         for (let run = 0; run < 100; run++) {
             const seen = new Set();
             let oldTrials = 0;
+            const own = [];
             const devices = [0, 1, 2].map(() => {
                 let cycle = cycleOf();
                 parties.forEach((_, party) => {
@@ -298,6 +299,7 @@ describe('trial ledger, random unnamed and old trials on three devices', () => {
                         oldTrials += 1;
                     }
                 });
+                own.push(cycle.trials.map((trial) => trial.memberKeys.join()));
                 return cycle;
             });
             let cloud = cycleOf();
@@ -306,9 +308,18 @@ describe('trial ledger, random unnamed and old trials on three devices', () => {
                 cloud = merge(cloud, devices[i]);
             };
             for (const i of [0, 1, 2, 0, 1, 2]) sync(i);
-            expect(devices[1]).toEqual(devices[0]);
-            expect(devices[2]).toEqual(devices[0]);
-            expect(merge(cloud, devices[0])).toEqual(cloud);
+            // Copies whose old trials cross keep their own share, so only clean runs end identical
+            if (oldTrials < 2) {
+                expect(devices[1]).toEqual(devices[0]);
+                expect(devices[2]).toEqual(devices[0]);
+            }
+            const before = structuredClone(devices);
+            for (const i of [0, 1, 2]) sync(i);
+            expect(devices).toEqual(before);
+            devices.forEach((device, i) => {
+                const parties = device.trials.map((trial) => trial.memberKeys.join());
+                expect(parties).toEqual(expect.arrayContaining(own[i]));
+            });
             if (oldTrials) expect(cloud.trials.length).toBeLessThanOrEqual(seen.size);
             else expect(cloud.trials).toHaveLength(seen.size);
             for (const tally of Object.values(cloud.members)) {
@@ -316,5 +327,56 @@ describe('trial ledger, random unnamed and old trials on three devices', () => {
                 expect(tally.damage).toBeLessThanOrEqual(300);
             }
         }
+    });
+});
+
+describe('old trials of one week that cross between two copies', () => {
+    const KEY = `guildTrialLedger_Guild__${WEEK}`;
+    const registration = () => mergeForKey('guildHistory', KEY);
+    // Four fights a cycle apart; "old" is one saved before trials kept per-member figures
+    const nth = (n) => fight(WEEK + HOUR + n * 5 * HOUR, `e${n}`, [player(`P${n}`, 100 + n), player(`Q${n}`, 1)]);
+    const week = (old, fresh) => {
+        const cycle = cycleOf(...[...old, ...fresh].map(nth));
+        for (const trial of cycle.trials) {
+            if (old.some((n) => trial.encounter === `e${n}`)) delete trial.memberFigures;
+        }
+        return cycle;
+    };
+    const held = (cycle) => cycle.trials.map((trial) => trial.encounter).sort();
+    const a = () => week([0], [2]);
+    const b = () => week([2], [3]);
+    const c = () => week([0, 1], [2, 3]);
+
+    test('a merge or a pull never drops a trial this device has', () => {
+        const ab = merge(a(), b());
+        expect(held(ab)).toEqual(['e0', 'e2', 'e3']);
+        expect(held(merge(c(), ab))).toEqual(['e0', 'e1', 'e2', 'e3']);
+        expect(held(registration().foldPull(c(), ab))).toEqual(['e0', 'e1', 'e2', 'e3']);
+        expect(held(merge(ab, c()))).toEqual(held(ab));
+    });
+
+    test('a pull that takes this device as newer still keeps its own trials', () => {
+        // The sync hands the download first only to a fold that is its own pull fold; this one must not be
+        expect(registration().mergeForPull).not.toBe(registration().merge);
+    });
+
+    test('a share held whole by the other copy is still taken from the other copy', () => {
+        expect(held(merge(week([0], []), week([0, 1], [])))).toEqual(['e0', 'e1']);
+        expect(held(merge(week([0], []), week([1], [])))).toEqual(['e0', 'e1']);
+    });
+});
+
+describe('two fights at once, one with no encounter', () => {
+    const party = (...names) => names.map((name) => player(name, 100));
+    test('parties of two or more need two names in common', () => {
+        const unnamed = fight(WEEK + HOUR + 1000, null, party('A', 'B'));
+        const other = fight(WEEK + HOUR, 'Badger', party('B', 'E', 'F', 'G'));
+        expect(cycleOf(unnamed, other).trials).toHaveLength(2);
+        expect(merge(cycleOf(unnamed), cycleOf(other)).trials).toHaveLength(2);
+    });
+
+    test('a lone watcher still joins the fight that names them', () => {
+        const unnamed = fight(WEEK + HOUR + 1000, null, party('A'));
+        expect(cycleOf(fight(WEEK + HOUR, 'Badger', party('A', 'E')), unnamed).trials).toHaveLength(1);
     });
 });
