@@ -84,15 +84,25 @@ const unhandedRecords = new Set();
 let unhandedHooked = false;
 
 /**
+ * On a reload, Chromium lands nothing first opened at `pagehide`; what is opened at `beforeunload` does land. The
+ * page may still stay (the unload can be called off), so only do here what a page that stays can live with.
+ */
+function onBeforeUnload(listener) {
+    if (typeof window !== 'undefined') window.addEventListener?.('beforeunload', listener);
+}
+
+/**
  * A plain save waits its turn behind the one before it, which answers only when its debounced write lands, and a
  * page closed in that wait had never handed the newer save to storage. Write those as the page closes.
  */
 function hookUnhanded() {
     if (unhandedHooked || typeof storage.onBeforeTeardown !== 'function') return;
     unhandedHooked = true;
-    storage.onBeforeTeardown(() => {
+    const write = () => {
         for (const record of unhandedRecords) record._writeUnhandedBeforeTeardown();
-    });
+    };
+    storage.onBeforeTeardown(write);
+    onBeforeUnload(write);
 }
 
 /**
@@ -120,9 +130,12 @@ function hookAtomicLifecycle() {
     if (atomicLifecycleHooked) return;
     atomicLifecycleHooked = true;
     if (typeof storage.onBeforeTeardown === 'function') {
-        storage.onBeforeTeardown(() => {
+        const write = () => {
             for (const record of atomicRecords) record._writeBeforeTeardown();
-        });
+        };
+        storage.onBeforeTeardown(write);
+        // The close's own write, not `_releaseDeferred()`: that one awaits `prepare` before it opens its transaction
+        onBeforeUnload(write);
     }
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
         document.addEventListener('visibilitychange', () => {
