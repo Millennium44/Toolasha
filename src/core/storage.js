@@ -2059,11 +2059,14 @@ class Storage {
         // Only over its own kind: a queued replacement (a clear) folded in here would be folded back over the disk
         if (!retry && keepFailed && (!beneath || (beneath.keepFailed && !beneath.over))) {
             const both = beneath ? foldValues(fold, key, beneath.value, value) : value;
-            kept = { value: both, storeName, fold, listeners, commit, keepFailed, holdsFailed: true };
+            const held = beneath ? { commit: beneath.commit, own: value } : null;
+            kept = { value: both, storeName, fold, listeners, commit, keepFailed, holdsFailed: true, held };
         }
         const carry = kept ? this._carry(timerKey, kept) : null;
         if (retry && beneath) beneath.commit.tried = true;
-        const told = retry ? this._entryListeners(key, retry) : listeners;
+        // What would be queued is marked landed by this very transaction, even one committing after the watchdog
+        const own = retry || (kept !== beneath ? kept : null);
+        const told = own ? this._entryListeners(key, own) : listeners;
         const folded = beneath ? foldOverQueued(fold, key, value, beneath).fold : fold;
         let success;
         try {
@@ -3070,6 +3073,11 @@ class Storage {
             this._flushFailures.delete(timerKey);
             for (const resolve of queued.resolvers || []) resolve(true);
         }
+        // A newer queued value holding this one's now stands alone: what landed must not be written again
+        if (queued?.held?.commit === entry.commit) {
+            queued.value = queued.held.own;
+            queued.held = null;
+        }
         const carried = entry.part?.carried;
         if (carried && !carried.commit.landed) this._noteCommitted(key, carried);
         tellWriter(entry.listeners, 'onLanded', key);
@@ -3115,6 +3123,7 @@ class Storage {
         queued.beneath = entry.beneath;
         queued.keepFailed = entry.keepFailed;
         queued.holdsFailed = entry.holdsFailed;
+        queued.held = entry.held;
     }
 
     /**
@@ -3162,7 +3171,11 @@ class Storage {
 
         // A queued value holding a write that failed is not stood for by this one (see `set`)
         const holdsFailed = keepFailed && Boolean(existing?.keepFailed && existing.holdsFailed && !existing.over);
-        if (holdsFailed && !existing.commit.landed) value = foldValues(fold, key, existing.value, value);
+        let held = null;
+        if (holdsFailed && !existing.commit.landed) {
+            held = { commit: existing.commit, own: value };
+            value = foldValues(fold, key, existing.value, value);
+        }
 
         const beneath = this._foldBeneath(timerKey, fold, existing, overInFlight);
         const composed = beneath ? foldOverQueued(fold, key, value, beneath) : null;
@@ -3192,6 +3205,7 @@ class Storage {
             listeners,
             keepFailed,
             holdsFailed,
+            held,
             // Shared by every retry of this write, so a late commit is recognized whichever one is queued by then
             commit: { landed: false, asked },
         });
@@ -3320,6 +3334,7 @@ class Storage {
                             commit: pending.commit,
                             keepFailed: pending.keepFailed,
                             holdsFailed: pending.keepFailed,
+                            held: pending.held,
                         });
                     }
 
