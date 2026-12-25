@@ -1361,6 +1361,15 @@ describe('a record damaged on disk is left out of a backup and named', () => {
     test.each([
         ['settings', 'enhancementTracker_sessions', ['enhancementTracker_sessionTombstones']],
         ['settings', 'script_settingsMap_c1', ['settings_changedAt_script_settingsMap_c1']],
+        [
+            'settings',
+            'script_settingsMap_c1',
+            [
+                'settings_key_migrations_applied_script_settingsMap_c1',
+                'settings_key_migrations_v2_script_settingsMap_c1',
+                'settings_default_rewrites_v1_script_settingsMap_c1',
+            ],
+        ],
         ['marketListings', 'marketListingTimestamps_c1', ['marketListingGraves_c1']],
         [
             'marketListings',
@@ -1376,11 +1385,17 @@ describe('a record damaged on disk is left out of a backup and named', () => {
 
         await importEverything({
             formatVersion: 1,
-            stores: { [store]: { ...carried, other: 1 } },
+            stores: { [store]: { ...carried, other: 1, [`settings_key_migrations_applied_${record}1`]: 1 } },
             leftOut: [{ store, records: 1, keys: [record] }],
         });
 
-        expect(Object.fromEntries(db.get(store))).toEqual({ [record]: { healthy: 1 }, ...mine, other: 1 });
+        expect(Object.fromEntries(db.get(store))).toEqual({
+            [record]: { healthy: 1 },
+            ...mine,
+            other: 1,
+            // Another map's own
+            [`settings_key_migrations_applied_${record}1`]: 1,
+        });
     });
 
     test('a left-out list it cannot read is ignored, not thrown on', async () => {

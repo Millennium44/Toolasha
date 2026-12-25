@@ -656,6 +656,13 @@ export function leftOutText(leftOut) {
 const SETTING_STAMPS_PREFIX = 'settings_changedAt_';
 
 /**
+ * What each settings map has had applied once, per map (`core/settings-storage.js`): key migrations, their older
+ * batch flags included, and default rewrites. Written beside a map it does not describe, one would stop the changes
+ * that map still needs.
+ */
+const MAP_HISTORY_PREFIXES = ['settings_key_migrations_', 'settings_default_rewrites_'];
+
+/**
  * Records whose deletions live under other keys, beyond the pairs above: for a record a backup was saved without,
  * the carried keys that would act on the copy this device holds. `per` says the key continues with the record's
  * own suffix. Literal names, duplicated for the same reason as {@link TOMBSTONE_COMPANIONS}.
@@ -709,6 +716,11 @@ function leftOutKeys(storeName, leftOut, entries) {
         for (const key of records) {
             const map = key.startsWith(SETTING_STAMPS_PREFIX) ? key.slice(SETTING_STAMPS_PREFIX.length) : null;
             if (map && !records.has(map) && Object.hasOwn(entries || {}, map)) records.delete(key);
+        }
+        const maps = [...records].filter((key) => key.startsWith('script_settingsMap'));
+        for (const key of maps.length > 0 ? Object.keys(entries || {}) : []) {
+            if (!MAP_HISTORY_PREFIXES.some((prefix) => key.startsWith(prefix))) continue;
+            if (maps.some((map) => key.endsWith(`_${map}`))) acting.add(key);
         }
     }
     return { records, acting };
