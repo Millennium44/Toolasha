@@ -314,6 +314,8 @@ export async function displayEnhancementStats(panel, itemHrid) {
  * @param {number} mirrorPrice - What one Philosopher's Mirror costs
  * @param {number} [toLevel] - Level the summary is taken to (default: the last level in `costs`)
  * @param {number} [blessedChance=0] - Chance a mirror success is +2 (Blessed Tea), see `cheapestWithMirror`
+ * @param {boolean} [baseAssumed=false] - The copy's price is the untradable-cape setting's answer, so 0 is
+ *   what it counts as and not a missing price
  * @returns {{levels: Array<{mirrorCost: number|null, isMirrorCheaper: boolean}|undefined>,
  *   mirrorStartLevel: number|null, totalSavings: number, toLevel: number,
  *   savingsLevel: number|null}} `levels` is indexed like `costs`; `mirrorCost` is on the Total
@@ -322,10 +324,17 @@ export async function displayEnhancementStats(panel, itemHrid) {
  *   worse than no quote. `mirrorStartLevel` and `totalSavings` cover levels up to `toLevel` only;
  *   `totalSavings` is the saving at `savingsLevel`, the highest mirror-cheaper level up to it
  */
-export function mirrorCostColumn(costs, basePrice, mirrorPrice, toLevel = costs.length, blessedChance = 0) {
+export function mirrorCostColumn(
+    costs,
+    basePrice,
+    mirrorPrice,
+    toLevel = costs.length,
+    blessedChance = 0,
+    baseAssumed = false
+) {
     const cap = Number.isFinite(toLevel) ? Math.max(1, Math.min(costs.length, Math.floor(toLevel))) : costs.length;
     const levels = new Array(costs.length);
-    if (!(basePrice > 0) || !(mirrorPrice > 0)) {
+    if (!(basePrice > 0 || (baseAssumed && basePrice === 0)) || !(mirrorPrice > 0)) {
         for (let level = 3; level <= costs.length; level++) {
             levels[level - 1] = { mirrorCost: null, isMirrorCheaper: false };
         }
@@ -547,7 +556,13 @@ function generateCostsByLevelTable(
     // A mirror on a refined item eats plain copies of its unrefined base (`baseItemHrids[0]`), so those are
     // what the route buys: charging refined copies made the mirror look dearer than it is
     const mirrorCopyHrid = itemDetails.baseItemHrids?.[0] || itemDetails.hrid;
-    const basePrice = mirrorCopyHrid ? priceBase(mirrorCopyHrid).price || 0 : 0;
+    const mirrorCopy = mirrorCopyHrid ? priceBase(mirrorCopyHrid) : null;
+    const basePrice = mirrorCopy?.price || 0;
+    // An untradable cape's copy is what the cape setting says, 0 on "nothing": accepted as the tooltip accepts
+    // it, while a copy nothing prices still has no quote
+    const baseAssumed = Boolean(mirrorCopy?.assumed);
+    // A copy that counts as less than it costs makes every mirror route a floor and every saving a ceiling
+    const baseFloor = Boolean(mirrorCopy?.partial);
     // The banner and the sweep's mirror line quote the route to the player's target, not +20
     const summaryTo = targetLevel >= 1 && targetLevel <= 20 ? targetLevel : 20;
     const column = mirrorCostColumn(
@@ -555,7 +570,8 @@ function generateCostsByLevelTable(
         basePrice,
         mirrorPrice,
         summaryTo,
-        blessedMirrorChance(params)
+        blessedMirrorChance(params),
+        baseAssumed
     );
     if (isPhilosopherMirror) {
         column.levels.forEach((entry, index) => {
@@ -568,7 +584,8 @@ function generateCostsByLevelTable(
     const mirrorStartLevel = column.mirrorStartLevel;
     const totalSavings = column.totalSavings;
     const mirrorSummary = {
-        priced: basePrice > 0 && mirrorPrice > 0,
+        priced: (basePrice > 0 || baseAssumed) && mirrorPrice > 0,
+        baseFloor,
         // Not always one run from the start level: a protect-from threshold or a success-rate
         // bracket can make the mirror dearer at a level between two where it is cheaper
         cheaperLevels: column.levels.flatMap((entry, index) =>
@@ -597,7 +614,7 @@ function generateCostsByLevelTable(
             `<div style="color: #fff; font-size: 0.85em; margin-top: 4px;">• Use mirrors starting at <strong>+${mirrorStartLevel}</strong></div>`
         );
         lines.push(
-            `<div style="color: #88ff88; font-size: 0.85em;">• Total savings to +${column.savingsLevel ?? column.toLevel}: <strong>${formatLargeNumber(Math.round(totalSavings))}</strong> coins</div>`
+            `<div style="color: #88ff88; font-size: 0.85em;">• Total savings to +${column.savingsLevel ?? column.toLevel}: ${baseFloor ? 'at most ' : ''}<strong>${formatLargeNumber(Math.round(totalSavings))}</strong> coins</div>`
         );
         lines.push(
             `<div style="color: #aaa; font-size: 0.75em; margin-top: 4px; font-style: italic;">Rows highlighted in gold show where mirror is cheaper</div>`
@@ -709,12 +726,16 @@ function generateCostsByLevelTable(
                     `<td style="padding: 6px 4px; text-align: right; color: #666;" title="The base item, the mirror, or an input of the plan has no market price">no quote</td>`
                 );
             } else if (data.mirrorCost !== undefined) {
-                const mirrorCostFormatted = Math.round(data.mirrorCost).toLocaleString();
+                const floorMark = baseFloor ? '≥ ' : '';
+                const floorNote = baseFloor
+                    ? ' title="The base copies the mirror uses up count as less than they cost (untradable cape setting or an unpriced input), so this is a floor"'
+                    : '';
+                const mirrorCostFormatted = floorMark + Math.round(data.mirrorCost).toLocaleString();
                 const isCheaper = data.isMirrorCheaper;
                 const color = isCheaper ? '#FFD700' : '#888';
                 const symbol = isCheaper ? '✨ ' : '';
                 lines.push(
-                    `<td style="padding: 6px 4px; text-align: right; color: ${color}; font-weight: ${isCheaper ? 'bold' : 'normal'};">${symbol}${mirrorCostFormatted}</td>`
+                    `<td style="padding: 6px 4px; text-align: right; color: ${color}; font-weight: ${isCheaper ? 'bold' : 'normal'};"${floorNote}>${symbol}${mirrorCostFormatted}</td>`
                 );
             } else {
                 // Levels 1-2 cannot use mirrors
@@ -1123,7 +1144,7 @@ export function mirrorSummaryLine(summary, coins) {
             contiguous || levels.length === 0
                 ? `use mirrors starting at <strong>+${summary.mirrorStartLevel}</strong>`
                 : `mirrors are cheaper at <strong>${levelRanges(levels)}</strong>`;
-        text = `Philosopher's Mirror: ${where} — saves <strong>${coins(summary.totalSavings)}</strong> to +${toLevel}.`;
+        text = `Philosopher's Mirror: ${where} — saves ${summary.baseFloor ? 'at most ' : ''}<strong>${coins(summary.totalSavings)}</strong> to +${toLevel}.`;
     }
     return (
         '<div class="mwi-protsweep-mirror" style="color:#FFD700; font-size:0.8em; margin-top:2px;" ' +

@@ -34,7 +34,7 @@ vi.mock('../../utils/enhancement-input-pricing.js', async () => {
                 ? { price: best.q.price, itemHrid: best.h, unpriced: false, estimated: false }
                 : { price: null, itemHrid: null, unpriced: true, estimated: false };
         },
-        priceBase: (hrid) => via(hrid),
+        priceBase: (hrid) => state.baseQuotes[hrid] ?? via(hrid),
     };
 });
 import * as mathjs from 'mathjs';
@@ -48,6 +48,8 @@ const state = vi.hoisted(() => ({
         '/items/gouda_sword': 50_000,
         '/items/brie_sword': 50_000,
     },
+    // Base-copy quotes that are not the market's (an untradable cape), in `priceBase`'s own shape
+    baseQuotes: {},
     blessedTeaBonus: 0.01,
     guzzlingBonus: 1,
     conservation: 0,
@@ -294,5 +296,62 @@ describe('the Mirror Cost column of a refined item', () => {
             delete state.prices[REFINED];
             delete state.prices[MIRROR];
         }
+    });
+});
+
+describe("the Mirror Cost column of a refined cape whose plain copy is the cape setting's", () => {
+    const MIRROR = '/items/philosophers_mirror';
+    const CAPE = '/items/gatherer_cape';
+    const REFINED = '/items/gatherer_cape_refined';
+    // What `priceBase` answers for a plain cape on the "nothing" setting, and for an item nothing prices
+    const ASSUMED_ZERO = { price: null, unpriced: true, estimated: false, partial: true, assumed: true };
+    const MISSING = { price: null, unpriced: true, estimated: false };
+
+    async function draw(copyQuote, { mirrorPrice = 100 } = {}) {
+        state.items[CAPE] = { ...state.items['/items/cheese_sword'], hrid: CAPE };
+        state.items[REFINED] = { ...state.items['/items/cheese_sword'], hrid: REFINED, baseItemHrids: [CAPE] };
+        state.baseQuotes[CAPE] = copyQuote;
+        state.prices[MIRROR] = mirrorPrice;
+        document.body.innerHTML = '';
+        const panel = document.createElement('div');
+        panel.innerHTML =
+            '<div><span>Target Level</span><input type="number" value="12"></div>' +
+            '<div><span>Protect From Level</span><input type="number" value="0"></div>' +
+            '<div class="protectionItemInputContainer"><svg><use href="/static/media/items_sprite.abc.svg#philosophers_mirror"></use></svg></div>';
+        document.body.appendChild(panel);
+        await displayEnhancementStats(panel, REFINED);
+        const row = [...panel.querySelectorAll('tr')]
+            .map((r) => [...r.querySelectorAll('td')])
+            .find((cells) => cells[0]?.textContent.trim() === '+12');
+        delete state.items[CAPE];
+        delete state.items[REFINED];
+        delete state.baseQuotes[CAPE];
+        delete state.prices[MIRROR];
+        return { cell: row.at(-1).textContent, text: panel.textContent };
+    }
+
+    test('an assumed 0 is quoted and marked as a floor', async () => {
+        const { cell, text } = await draw(ASSUMED_ZERO);
+        expect(cell).toMatch(/≥ [\d,]+/);
+        expect(text).toContain('Total savings to +');
+        expect(text).toContain('at most');
+        expect(text).not.toContain('no quote');
+    });
+
+    test('a priced copy is quoted without the mark', async () => {
+        const { cell, text } = await draw({ price: 10, unpriced: false, estimated: false });
+        expect(cell).toMatch(/\d/);
+        expect(cell).not.toContain('≥');
+        expect(text).not.toContain('at most');
+    });
+
+    test.each([
+        ['a copy nothing prices', MISSING, 100],
+        ['a custom price of 0', { ...MISSING, custom: true }, 100],
+        ['an unpriced mirror', ASSUMED_ZERO, 0],
+    ])('%s still has no quote', async (_name, copy, mirrorPrice) => {
+        const { cell, text } = await draw(copy, { mirrorPrice });
+        expect(cell).toBe('no quote');
+        expect(text).toContain('no quote — the base item or the mirror has no market price');
     });
 });
