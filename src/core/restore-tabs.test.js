@@ -345,6 +345,25 @@ describe('a backup restored in one tab, with another open', () => {
         expect(frozen.storage.isRestoreInProgress()).toBe(false);
     });
 
+    test('and of one whose end it was closed too soon to hear', async () => {
+        const frozen = await openTab();
+        const mine = await openTab();
+        const session = await mine.storage.restoreTabs.announce(['settings']);
+        fake.data.set('k', 'backup');
+        session.landed('settings', ['k']);
+        void session.end();
+        const { now } = Date;
+        vi.spyOn(Date, 'now').mockImplementation(() => now() + 1);
+        void frozen.storage.closeForTeardown();
+        await wait(10);
+        vi.spyOn(frozen.storage, 'openDatabase').mockImplementation(async () => {
+            frozen.storage.db = fake.db;
+        });
+        await frozen.storage.reopenAfterRestore();
+        expect(await frozen.storage.set('k', 'memory', 'settings', true)).toBe(false);
+        expect(fake.data.get('k')).toBe('backup');
+    });
+
     test('one whose note for frozen pages cannot be written still counts as restored', async () => {
         const mine = await openTab();
         const real = mine.storage.putAll.bind(mine.storage);

@@ -39,6 +39,8 @@ export class RestoreTabs {
         this._own = null;
         /** Other tabs' restores this one holds its writes for, by id */
         this._theirs = new Map();
+        /** When a restore this page was closed in the middle of began, as far as it heard; null when none */
+        this._cutOffSince = null;
         this._reload = false;
         this._listeners = new Set();
         /** Another tab restored something under this page, and whether the listeners have been told */
@@ -77,6 +79,8 @@ export class RestoreTabs {
      */
     close() {
         if (this._own) this._post({ type: 'end', id: this._own.id });
+        // Its last words may be on their way still: it can have ended before this page closed
+        for (const { since } of this._theirs.values()) this._cutOffSince = Math.min(this._cutOffSince ?? since, since);
         for (const id of [...this._theirs.keys()]) if (this._forget(id)) this._storage.dropHold();
         if (!this._channel) return;
         this._channel.onmessage = null;
@@ -98,7 +102,7 @@ export class RestoreTabs {
         if (this._channel && (await this._mayBeRunning())) await new Promise((r) => setTimeout(r, this.hearMs));
         const probed = await this._storage.tryGet(LAST_RESTORE_KEY, 'settings');
         const last = probed?.found ? probed.value : null;
-        if (last?.at >= since && Array.isArray(last.keys))
+        if (last?.at >= Math.min(since, this._cutOffSince ?? since) && Array.isArray(last.keys))
             for (const [store, keys] of last.keys) this._latch(store, keys);
         this._tell();
     }
@@ -216,6 +220,7 @@ export class RestoreTabs {
         if (this._theirs.has(id)) return;
         let timer = null;
         const theirs = {
+            since: Date.now(),
             letGo: this._storage.holdWrites(new Map(stores.map((store) => [store, null]))),
             heard: () => {
                 clearTimeout(timer);
