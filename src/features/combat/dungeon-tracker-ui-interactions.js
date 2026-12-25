@@ -212,6 +212,8 @@ class DungeonTrackerUIInteractions {
             this.container.style.minWidth = this.state.isCollapsed
                 ? 'min(250px, calc(100vw - 20px))'
                 : 'min(480px, calc(100vw - 20px))';
+            // Narrower again: a spot that left 100px of the wide panel on screen may leave none of this one
+            this.keepOnScreen({ fit: true });
         }
     }
 

@@ -222,3 +222,22 @@ describe('dungeon tracker resize grip', () => {
         expect(interactions.userSize).toBeNull();
     });
 });
+
+describe('returning a dragged tracker to auto size', () => {
+    test('one widened and pushed past the left edge stays reachable', () => {
+        const { container, interactions } = setup({ position: { x: -800, y: 30 } });
+        // The auto-sized panel is narrower than the 900 px it was dragged out to
+        container.getBoundingClientRect = () => {
+            const left = parseFloat(container.style.left) || 0;
+            const width = container.style.width ? 900 : 480;
+            return { left, top: 30, width, height: 400, right: left + width, bottom: 430 };
+        };
+        Object.assign(container.style, { left: '-800px', top: '30px', width: 'min(900px, 100vw)' });
+        interactions.setupResize();
+        interactions.userSize = { width: 900, height: 400 };
+
+        container.querySelector('.toolasha-resize-grip').dispatchEvent(new MouseEvent('dblclick'));
+
+        expect(container.getBoundingClientRect().right).toBeGreaterThanOrEqual(100);
+    });
+});
