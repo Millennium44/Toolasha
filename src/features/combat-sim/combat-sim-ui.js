@@ -293,6 +293,7 @@ import {
     balancedScore,
     profitScale,
     DEATH_POINTS_PER_PER_HOUR,
+    bestOfManyZ,
 } from './trigger-tuning.js';
 import {
     renderTriggerResultsHtml,
@@ -733,6 +734,26 @@ export function profitNoiseGold(row, baseline) {
     });
     return (pctNoise / 100) * scale;
 }
+
+/**
+ * Whether one metric of an ability order moved further than its share of a table of orders lets luck move it. The
+ * section and the budget plan name the best of every order tried, so each is held to the bar for that many.
+ * @param {Object} row - An ability order's result row
+ * @param {string} key - A key of `deltas`: profit, xp, dps, encounters or deaths
+ * @param {number} bar - Standard errors to clear, from `bestOfManyZ`
+ * @param {Object} baseline - Baseline metrics
+ * @returns {boolean}
+ */
+function orderMetricClears(row, key, bar, baseline) {
+    if (row?.significantBy?.[key] === false) return false;
+    // Profit is judged in gold against its gross-scaled error, as `significantDeltas` does
+    const noise = key === 'profit' ? profitNoiseGold(row, baseline) : row?.noise?.[key];
+    if (!Number.isFinite(noise)) return true;
+    const change =
+        key === 'profit' ? (row.metrics?.profitPerHour ?? NaN) - (baseline?.profitPerHour ?? NaN) : row.deltas?.[key];
+    return Math.abs(change) > bar * noise;
+}
+
 /**
  * One standard error of an order row's Balanced score gain, in score points. The four rate terms are percent
  * changes (profit against `profitScale`, the unit `noise.profit` is in), so each one's error reads as points; the
@@ -19750,7 +19771,7 @@ class CombatSimUI {
     /**
      * The free extra line a budget plan gets from the Ability order section: the best order under the plan's
      * own objective, when it beats the current order outside the noise (the Ability order section's rule,
-     * `SIGNIFICANCE_Z` standard errors). It is display-only: `plan.picks` is untouched, so "Confirm together"
+     * `bestOfManyZ` standard errors for the orders tried). It is display-only: `plan.picks` is untouched, so "Confirm together"
      * simulates the purchases alone.
      *
      * Combining reuses `conflictKeys`: a level upgrade keeps the set of abilities and combines with an
@@ -19774,17 +19795,13 @@ class CombatSimUI {
             isScore
                 ? balancedScore(abilityOrderMetrics(r.metrics), abilityOrderMetrics(baseline))
                 : metric.gain(r, baseline);
+        const bar = bestOfManyZ(orderRows.length);
         const clearsNoise = (r, gain) => {
             if (isScore) {
                 const noise = balancedScoreNoise(r, baseline);
-                return noise !== null && gain > SIGNIFICANCE_Z * noise;
+                return noise !== null && gain > bar * noise;
             }
-            if (metric.key === 'profit') {
-                // Absolute gold against a gross-scaled error; the row's percent verdict is of net profit
-                const noise = profitNoiseGold(r, baseline);
-                return noise === null ? true : Math.abs(gain) > SIGNIFICANCE_Z * noise;
-            }
-            return r.significantBy?.[metric.key] ?? true;
+            return orderMetricClears(r, metric.key, bar, baseline);
         };
         const ranked = orderRows
             .map((r) => ({ r, gain: gainOf(r) }))
@@ -22317,14 +22334,17 @@ class CombatSimUI {
             const value = rank === 'xp' ? n.xp : rank === 'eph' ? n.encounters : n.dps;
             return Number.isFinite(value) ? value : null;
         };
+        const orderBar = bestOfManyZ(orderRows.length);
         return orderRows
             .map((r) => {
+                // The gold table's rows are judged here too, one purchase at a time
+                const bar = r.candidate?.abilityOrder ? orderBar : SIGNIFICANCE_Z;
                 const gain = gainOf(r);
                 const noise = noiseOf(r);
                 // A gain of exactly 0 (an order that fought the same fights) is not a measurement in doubt
                 const within =
                     Number.isFinite(gain) && Number.isFinite(noise) && gain !== 0
-                        ? Math.abs(gain) <= SIGNIFICANCE_Z * noise
+                        ? Math.abs(gain) <= bar * noise
                         : false;
                 return { r, gain, noise, within };
             })
@@ -22336,7 +22356,7 @@ class CombatSimUI {
      * The Ability order section: every simulated order of the equipped abilities ranked by one gain, the
      * current order as a baseline row. Orders cost nothing, so there is no Cost, Repay, ROI or Gold/… here.
      * Noise is the sim's own standard error for the delta (`row.noise`, a % of the metric; see
-     * `rateDeltaNoisePct`), and a gain inside `SIGNIFICANCE_Z` of it is labeled "within noise".
+     * `rateDeltaNoisePct`), and a gain inside `bestOfManyZ` of it, for the orders tried, is labeled "within noise".
      * Empty string when the option did not run and there are no order rows.
      * @param {Array<Object>} orderRows - Result rows of type 'ability_order'
      * @param {Object} results - The analysis (baseline, context, abilityOrder stamp)
@@ -22383,13 +22403,14 @@ class CombatSimUI {
                 : rank === 'balanced'
                   ? `${value > 0 ? '+' : value < 0 ? '−' : ''}${Math.abs(value).toFixed(2)} pts`
                   : pct(value);
-        // The ± is the 95% range, SIGNIFICANCE_Z standard errors: the bar `within` is judged on
+        // The ± is the 95% range for this many orders: the bar `within` is judged on
+        const bar = bestOfManyZ(orderRows.length);
         const fmtNoise = (value) =>
             rank === 'profit'
-                ? `±${formatKMB(Math.round(SIGNIFICANCE_Z * value))}`
+                ? `±${formatKMB(Math.round(bar * value))}`
                 : rank === 'balanced'
-                  ? `±${(SIGNIFICANCE_Z * value).toFixed(2)} pts`
-                  : `±${(SIGNIFICANCE_Z * value).toFixed(2)}%`;
+                  ? `±${(bar * value).toFixed(2)} pts`
+                  : `±${(bar * value).toFixed(2)}%`;
 
         const measured = this._abilityOrderRanking(orderRows, baseline, rank);
 
@@ -22502,7 +22523,7 @@ class CombatSimUI {
         const th = 'padding:3px 6px; text-align:right; border-bottom:1px solid #333; color:#888; font-weight:600;';
         const cell = (e, value, fmt, key) => {
             if (!Number.isFinite(value)) return `<td style="${td} color:#666;">—</td>`;
-            const significant = e.r.significantBy?.[key] ?? true;
+            const significant = orderMetricClears(e.r, key, bar, baseline);
             // Fewer deaths is the good direction
             const good = key === 'deaths' ? -value : value;
             const color = !significant ? '#888' : good > 0 ? '#8bc34a' : good < 0 ? '#f44336' : '#888';
@@ -22549,6 +22570,7 @@ class CombatSimUI {
             this._upgradeView() === 'cards'
                 ? this._orderCards({
                       entries,
+                      bar,
                       rank,
                       rankLabel,
                       baseline,
@@ -22576,7 +22598,7 @@ class CombatSimUI {
                 `Free to apply: set it in the game. Rank by ` +
                 `<select class="toolasha-select" id="mwi-csim-order-rank" style="background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder}; ` +
                 `border-radius:3px; padding:1px 4px; font-size:11px; font-family:inherit;">${options}</select>` +
-                `<span style="margin-left:6px;">± is the 95% range of the ranked gain.</span></div>` +
+                `<span style="margin-left:6px;">± is the 95% range of the ranked gain for all the orders tried together.</span></div>` +
                 (verdict ? note(verdict, '#9ab') : '') +
                 verifyNote +
                 (partial
@@ -23427,7 +23449,20 @@ class CombatSimUI {
      * @returns {string} HTML
      * @private
      */
-    _orderCards({ entries, rank, rankLabel, baseline, nameOf, verdictOf, currentName, fmtGain, fmtNoise, money, pct }) {
+    _orderCards({
+        entries,
+        bar,
+        rank,
+        rankLabel,
+        baseline,
+        nameOf,
+        verdictOf,
+        currentName,
+        fmtGain,
+        fmtNoise,
+        money,
+        pct,
+    }) {
         const results = this._upgradeResultsData;
         const canVerify = this._canVerifyResults(results);
         const HEADLINE_METRIC = { profit: 'profit', xp: 'xp', dps: 'dps', eph: 'encounters' };
@@ -23446,7 +23481,7 @@ class CombatSimUI {
             const { pending, note } = this._cardVerifyState(results, r, rank, verdict);
             const metricFigure = (label, key, value, fmt) => {
                 if (!Number.isFinite(value)) return figure(label, '—', 'muted');
-                const significant = r.significantBy?.[key] ?? true;
+                const significant = orderMetricClears(r, key, bar, baseline);
                 const tone = significant ? signTone(value, { lowerIsBetter: key === 'deaths' }) : 'muted';
                 return figure(label, fmt(value), tone);
             };
@@ -23475,7 +23510,7 @@ class CombatSimUI {
                             'Noise',
                             Number.isFinite(e.noise) ? fmtNoise(e.noise) : UNKNOWN_TEXT,
                             'muted',
-                            'The 95% range of the ranked gain.'
+                            'The 95% range of the ranked gain for all the orders tried together.'
                         ),
                     ],
                 ],

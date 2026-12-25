@@ -35,6 +35,7 @@ import {
     saleTaxRateOf,
     valuePerMillion,
 } from './upgrade-advisor.js';
+import { bestOfManyZ } from './trigger-tuning.js';
 import { affectsSkill, isCombatOnlyItem } from './skilling-gear-candidates.js';
 import { ABILITY_ORDER_HRID, consistentAbilityOrders, zeroCooldownAbilities } from './ability-order.js';
 import {
@@ -923,6 +924,23 @@ function chooseRowPerLoadout(rows, baseline, contextFights) {
 }
 
 /**
+ * How many different rows {@link chooseRowPerLoadout} could have put together: the ways each loadout had, multiplied
+ * over the loadouts.
+ * @param {Array<Object>} rows - One row per option
+ * @param {Object} baseline - The analysis baseline
+ * @param {Array<Object>} [contextFights] - The run's fights, parallel to `baseline.fights`
+ * @returns {number} At least 1
+ */
+function optionCombinations(rows, baseline, contextFights) {
+    let combinations = 1;
+    for (const indexes of groupFightsByLoadout(baseline, contextFights).values()) {
+        const ways = rows.filter((row) => indexes.some((i) => row.fights[i]?.applied)).length;
+        combinations *= Math.max(1, ways);
+    }
+    return combinations;
+}
+
+/**
  * The listed fields of an object that are set.
  * @param {Object} source - Any object
  * @param {Array<string>} keys - Fields to copy
@@ -1018,7 +1036,10 @@ export function mergeCheckedAbilityRows(analysis, gameData) {
         const runClearChance = fights.reduce((product, fight) => product * fight.winRate, 1);
         const expectedAttempts = fights.reduce((sum, fight) => sum + expectedFightAttempts(fight.winRate), 0);
         const attemptsDelta = expectedAttempts - baseline.expectedAttempts;
-        const noise = attemptsNoise(applied, baseline.fights);
+        // The row is the luckiest way onto the bar in every loadout, so its error is widened to the bar the best of
+        // that many combinations has to clear: `SIGNIFICANCE_Z` times it is then that bar, for the mark and the ± alike
+        const widened = bestOfManyZ(optionCombinations(rows, baseline, analysis.context?.fights)) / SIGNIFICANCE_Z;
+        const noise = attemptsNoise(applied, baseline.fights) * widened;
         const avgWinDelta = applied.reduce((sum, fight) => sum + fight.winRateDelta, 0) / (applied.length || 1);
         const cost = rows[0].cost;
 
@@ -1329,7 +1350,6 @@ export function extractAbilityOrderSection(analysis, gameData) {
                 attemptsDelta,
                 attemptsDeltaNoise: noise,
                 runClearDelta: clear - baseClear,
-                significant: Math.abs(attemptsDelta) > SIGNIFICANCE_Z * noise,
             });
         }
         orders.sort((a, b) => a.attemptsDelta - b.attemptsDelta);
@@ -1339,5 +1359,36 @@ export function extractAbilityOrderSection(analysis, gameData) {
             orders,
         });
     }
-    return { analysis: rest, section: { groups } };
+    return { analysis: rest, section: judgeAbilityOrders({ groups }) };
+}
+
+/**
+ * How many standard errors an order in the Ability order section has to clear. The section's header names the best
+ * order of every loadout, so all the orders it holds count.
+ * @param {{groups?: Array<Object>}|null} section
+ * @returns {number}
+ */
+export function abilityOrderBar(section) {
+    return bestOfManyZ((section?.groups || []).reduce((sum, group) => sum + (group?.orders?.length || 0), 0));
+}
+
+/**
+ * Mark which orders of a section measured a real change, on {@link abilityOrderBar}. Judged from the change and its
+ * error, so a section remembered from an older build is marked by the same rule as a new one.
+ * @param {{groups?: Array<Object>}|null} section
+ * @returns {Object|null} The section with every order's `significant` set
+ */
+export function judgeAbilityOrders(section) {
+    if (!Array.isArray(section?.groups)) return section ?? null;
+    const bar = abilityOrderBar(section);
+    return {
+        ...section,
+        groups: section.groups.map((group) => ({
+            ...group,
+            orders: (group.orders || []).map((order) => ({
+                ...order,
+                significant: Math.abs(order.attemptsDelta) > bar * order.attemptsDeltaNoise,
+            })),
+        })),
+    };
 }

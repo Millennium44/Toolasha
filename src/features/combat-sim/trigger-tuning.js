@@ -892,6 +892,30 @@ export function tCritical(df) {
     return df > T_95.length ? 1.96 : T_95[Math.floor(df) - 1];
 }
 
+/** Chance that a table of changes which all do nothing still names one of them as better */
+const TABLE_ALPHA = 0.05;
+
+/** Standard normal quantile of `1 - p` for a small tail `p` (Abramowitz & Stegun 26.2.23, within 0.0005) */
+function upperNormalQuantile(p) {
+    const t = Math.sqrt(-2 * Math.log(p));
+    return (
+        t - (2.515517 + 0.802853 * t + 0.010328 * t * t) / (1 + 1.432788 * t + 0.189269 * t * t + 0.001308 * t * t * t)
+    );
+}
+
+/**
+ * How many standard errors a change has to clear when it is the best of several that were tried. One change is held
+ * to the usual 1.96. The best of 23 that all do nothing clears 1.96 about one time in five, so the bar rises with
+ * the number tried and the chance of naming any false winner in the whole table stays at 5% or less (a union
+ * bound: nothing is assumed about how the changes are correlated).
+ * @param {number} tried - How many changes were compared
+ * @returns {number} 1.96 for one or two, 2.85 for 23, 3.33 for 115
+ */
+export function bestOfManyZ(tried) {
+    const count = Number(tried);
+    return count > 2 ? Math.max(1.96, upperNormalQuantile(TABLE_ALPHA / count)) : 1.96;
+}
+
 /**
  * The bound a paired gain must clear to be believed: the 95% t critical value for its own number of seeds times
  * its standard error. The verify verdicts and the ± they print both read this, so they cannot drift apart.

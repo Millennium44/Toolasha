@@ -10,12 +10,23 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as upgradeAdvisor from './upgrade-advisor.js';
 import { renderLabTriggerResultsHtml, verifyChipHtml } from './lab-trigger-view.js';
+import { judgeAbilityOrders } from './lab-swap-check.js';
 import { getSettingDefinition } from '../../core/settings-schema.js';
 
 const game = vi.hoisted(() => ({ monsters: [], skipLevels: {}, players: [], characterId: 'me' }));
 const settings = vi.hoisted(() => ({ autoVerify: false }));
 const verify = vi.hoisted(() => ({ lab: null, trigger: null, labCalls: [], triggerCalls: [] }));
 const sim = vi.hoisted(() => ({ cancelled: 0 }));
+/** What a remembered-results read answers with; null reads the (empty) storage */
+const resultsStore = vi.hoisted(() => ({ payload: null }));
+
+vi.mock('./upgrade-results-store.js', async (importOriginal) => {
+    const original = await importOriginal();
+    return {
+        ...original,
+        loadUpgradeResults: async (...args) => resultsStore.payload ?? original.loadUpgradeResults(...args),
+    };
+});
 
 vi.mock('../../core/config.js', () => ({
     default: {
@@ -746,14 +757,51 @@ describe('the Lab Sim Verify controls', () => {
             draw(true);
             const rows = [...orderEl().querySelectorAll('[data-order-row]')];
             const cells = (tr) => [...tr.querySelectorAll('td')];
-            // -0.5 at 0.4 SE is 1.25 SE: past one standard error, inside the 95% range of ±0.78
-            expect(rows.map((tr) => cells(tr).at(-1).textContent)).toEqual(['±0.8', '±0.4', '±0.4']);
+            // -0.5 at 0.4 SE is 1.25 SE: past one standard error, inside the range for three orders, ±0.85
+            expect(rows.map((tr) => cells(tr).at(-1).textContent)).toEqual(['±0.9', '±0.4', '±0.4']);
             expect(rows[0].textContent).toContain('within noise');
             expect(cells(rows[0])[1].getAttribute('style')).toContain('color:#888');
             expect(rows[2].textContent).not.toContain('within noise');
             const header = [...orderEl().querySelectorAll('th')].find((th) => th.textContent === 'Noise');
             expect(header.getAttribute('title')).toContain('95% range');
             expect(orderEl().innerHTML).not.toContain('standard error');
+        });
+
+        test('the header names a best order only when it clears the bar for every order tried', async () => {
+            // 23 orders, the best 2.5 errors out: past the 1.96 of a single comparison, within what luck gives the
+            // best of 23. Saved by an older build, which marked it as a gain
+            const noisy = Array.from({ length: 22 }, (_, i) => order([`o${i}`], 0.01 * (i + 1), 0.4, false));
+            const saved = (delta) => ({
+                savedAt: 1,
+                orderSection: {
+                    groups: [
+                        {
+                            loadoutName: 'Lab',
+                            currentName: 'A → B → C',
+                            orders: [order([B, A, C], delta, 0.4, true), ...noisy],
+                        },
+                    ],
+                },
+            });
+            const restore = async (payload) => {
+                resultsStore.payload = payload;
+                await ui._restoreUpgradeResults({ replace: true });
+            };
+            await restore(saved(-1.0));
+            expect(orderEl().textContent).toContain('Every order is within noise of your current one');
+            expect(orderEl().textContent).not.toContain('best −');
+            await restore(saved(-1.3));
+            expect(orderEl().textContent).toContain('best −1.3 attempts');
+            resultsStore.payload = null;
+        });
+
+        test('auto-verify re-runs an order the raised bar no longer calls a gain', () => {
+            const orders = [order([B, A, C], -1.0, 0.4, true), order([C, B, A], +0.1, 0.4, false)].concat(
+                Array.from({ length: 21 }, (_, i) => order([`o${i}`], 0.2, 0.4, false))
+            );
+            const s = judgeAbilityOrders({ groups: [{ loadoutName: 'Lab', currentName: 'A → B → C', orders }] });
+            ui._registerVerifyLive('order', { raw: raw(), section: s }, 'me');
+            expect(ui._closeCallItems('order').map((item) => item.key)).toEqual([`0|${[B, A, C].join('>')}`]);
         });
 
         test('a remembered section has no button and says to re-run', () => {

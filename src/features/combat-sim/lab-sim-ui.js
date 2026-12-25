@@ -154,7 +154,9 @@ import {
     describeCheckedSwap,
     dropRowsCoveredByCheckedAbilities,
     evaluateSkillingSwaps,
+    abilityOrderBar,
     groupFightsByLoadout,
+    judgeAbilityOrders,
     mergeCheckedAbilityRows,
     resolveEquipmentHrid,
     resolveSwapHrid,
@@ -1190,7 +1192,8 @@ const ATTEMPTS_DELTA_TITLE =
 
 /** The hover of the Ability order Noise column */
 const ORDER_NOISE_TITLE =
-    'The 95% range of the change in expected attempts: a change inside it is within noise, and is shown grey';
+    'The 95% range of the change in expected attempts for all the orders tried together, wider the more there ' +
+    'are: a change inside it is within noise, and is shown grey';
 
 /**
  * What the Combat levels table scores on: expected attempts saved and the average win-rate change, both higher
@@ -9371,6 +9374,9 @@ class LabSimUI {
         const noteStyle = 'font-size:9px; margin-left:4px; padding:0 3px; border-radius:2px; vertical-align:middle;';
         const note = (text, color = '#aaa') =>
             `<div style="color:${color}; font-size:11px; margin:4px 0;">${text}</div>`;
+        // The ± printed is the bar `significant` is judged on
+        const bar = abilityOrderBar(section);
+        const noiseText = (se) => (Number.isFinite(se) ? `±${(bar * se).toFixed(1)}` : UNKNOWN_TEXT);
 
         const bestOrderOf = (list) => list.find((o) => o.attemptsDelta < 0 && o.significant) || list[0] || null;
         // Verify: one button per loadout group, because each group is its own ranking of its own permutations
@@ -9422,14 +9428,7 @@ class LabSimUI {
                                 !e.significant ? 'muted' : signTone(e.runClearDelta),
                                 'Change in the chance of clearing this loadout\u2019s fights in one go'
                             ),
-                            figure(
-                                'Noise',
-                                Number.isFinite(e.attemptsDeltaNoise)
-                                    ? `\u00B1${attemptsRange(e.attemptsDeltaNoise).toFixed(1)}`
-                                    : UNKNOWN_TEXT,
-                                'muted',
-                                ORDER_NOISE_TITLE
-                            ),
+                            figure('Noise', noiseText(e.attemptsDeltaNoise), 'muted', ORDER_NOISE_TITLE),
                         ],
                     ],
                     verdict: verdict ? { ...verdict, stopped: Boolean(verdict.partial) } : null,
@@ -9504,11 +9503,7 @@ class LabSimUI {
                           : '') +
                     `</td><td style="${td} color:${color};">${attemptsText(e.attemptsDelta)}</td>` +
                     `<td style="${td} color:${clearColor};">${clearText(e.runClearDelta)}</td>` +
-                    `<td style="${td} color:#888;">${
-                        Number.isFinite(e.attemptsDeltaNoise)
-                            ? `±${attemptsRange(e.attemptsDeltaNoise).toFixed(1)}`
-                            : UNKNOWN_TEXT
-                    }</td></tr>`;
+                    `<td style="${td} color:#888;">${noiseText(e.attemptsDeltaNoise)}</td></tr>`;
             }
             const title =
                 groups.length > 1
@@ -10700,7 +10695,7 @@ class LabSimUI {
             } else if (payload.data?.results?.length) this._renderUpgradeResults(payload.data, container);
             else container.innerHTML = '';
             // A payload from before the section was remembered carries none
-            this._upgradeOrderSection = payload.orderSection || null;
+            this._upgradeOrderSection = judgeAbilityOrders(payload.orderSection);
             this._rememberedOrderSection = this._upgradeOrderSection;
             this._drawUpgradeAbilityOrder();
         } catch (error) {

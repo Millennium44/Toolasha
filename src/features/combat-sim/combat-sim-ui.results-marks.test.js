@@ -845,7 +845,7 @@ vi.mock('../../utils/key-cost.js', async (importOriginal) => ({
     getKeyCostInfo: () => ({ unitCost: null, estimated: false }),
 }));
 
-const { default: ui, profitGapMark, unpricedCostFloorMark } = await import('./combat-sim-ui.js');
+const { default: ui, profitGapMark, unpricedCostFloorMark, UPGRADE_PLAN_METRICS } = await import('./combat-sim-ui.js');
 
 beforeEach(() => {
     mocks.store.clear();
@@ -1328,5 +1328,59 @@ describe('folded header status line', () => {
         expect(line().style.display).toBe('none');
         ui._simHistory = [];
         errors.mockRestore();
+    });
+});
+
+describe('Ability order: the best of many orders is held to the bar for that many', () => {
+    const BASE = { dps: 1000, xpPerHour: 1e6, profitPerHour: 1e6, encountersPerHour: 100, deathsPerHour: 0 };
+    // One standard error is 1% on every metric; the row's own verdict was judged as a single comparison
+    const orderRow = (name, dps) => ({
+        candidate: { type: 'ability_order', abilityOrder: true, order: [name], description: `Order: ${name}` },
+        cost: 0,
+        deltas: { dps, xp: 0, profit: 0, encounters: 0, deaths: 0 },
+        noise: { dps: 1, xp: 1, profit: 1, encounters: 1, deaths: 1 },
+        significantBy: { dps: Math.abs(dps) > 1.96, xp: false, profit: false, encounters: false, deaths: false },
+        metrics: { ...BASE, dps: 1000 * (1 + dps / 100) },
+    });
+    const table = (best) => [orderRow('best', best), ...Array.from({ length: 22 }, (_, i) => orderRow(`o${i}`, 0.1))];
+    const render = (rows) => {
+        ui._abilityOrderRank = 'dps';
+        const holder = document.createElement('div');
+        holder.innerHTML = ui._renderAbilityOrderSection(rows, {
+            baseline: BASE,
+            results: rows,
+            abilityOrder: { ran: true, expected: rows.length, stopped: false },
+        });
+        return holder;
+    };
+    const plan = () => ({ metric: UPGRADE_PLAN_METRICS.find((metric) => metric.key === 'dps'), picks: [] });
+    afterEach(() => {
+        ui._abilityOrderRank = null;
+    });
+
+    test('2.5 errors out: a gain for one order tried, luck for the best of 23', () => {
+        const alone = render(table(2.5).slice(0, 1));
+        expect(alone.textContent).toContain('best +2.50% ');
+        expect(alone.textContent).toContain('±1.96%');
+
+        const many = render(table(2.5));
+        expect(many.textContent).toContain('Every order is within noise of your current one');
+        const row = [...many.querySelectorAll('[data-order-row]')].find((tr) => tr.textContent.includes('best'));
+        expect(row.textContent).toContain('within noise');
+        expect(row.textContent).toContain('±2.85%');
+        // The DPS cell is grey with it
+        expect(row.querySelectorAll('td')[3].getAttribute('style')).toContain('color:#888');
+        expect(ui._planAbilityOrder(plan(), table(2.5), BASE).appended).toBe(false);
+    });
+
+    test('4 errors out is still named, in the section and in the budget plan', () => {
+        const holder = render(table(4));
+        expect(holder.textContent).toContain('best +4.00% ');
+        expect(ui._planAbilityOrder(plan(), table(4), BASE).appended).toBe(true);
+    });
+
+    test('a gold row judged by the same ranking keeps the single-comparison bar', () => {
+        const gold = table(2.5).map((row) => ({ ...row, candidate: { type: 'equipment', slot: 'head' } }));
+        expect(ui._abilityOrderRanking(gold, BASE, 'dps')[0].within).toBe(false);
     });
 });
