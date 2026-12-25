@@ -7,10 +7,10 @@
  * reappears, or a panel showing the pre-pull list until the next read.
  */
 
-import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { learnServerClock, resetServerClock } from '../../core/server-clock.js';
 
-const store = vi.hoisted(() => ({ data: new Map(), pullListeners: [], writeListeners: [] }));
+const store = vi.hoisted(() => ({ data: new Map(), pullListeners: [], writeListeners: [], waiting: null }));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: { getCurrentCharacterId: () => 'char-1', on: () => {}, off: () => {} },
@@ -20,14 +20,18 @@ vi.mock('../../core/storage.js', () => ({
     default: {
         onWrite: (listener) => store.writeListeners.push(listener),
         tryGet: async (key) => {
-            const value = store.data.get(key);
+            const value = structuredClone(store.data.get(key));
             return value === undefined ? { found: false, value: null } : { found: true, value };
         },
         parseJSON: (raw) => (typeof raw === 'string' ? JSON.parse(raw) : raw),
         setJSON: async (key, value, storeName, immediate, options = {}) => {
-            const stored = store.data.get(key);
-            const next = options.fold ? options.fold(stored, value) : value;
-            store.data.set(key, JSON.parse(JSON.stringify(next)));
+            const land = () => {
+                const next = options.fold ? options.fold(store.data.get(key), value) : value;
+                store.data.set(key, JSON.parse(JSON.stringify(next)));
+            };
+            // A debounced write: a test holding writes lands them itself, against what is stored by then
+            if (store.waiting) store.waiting.push(land);
+            else land();
         },
     },
 }));
@@ -68,6 +72,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
     store.data.clear();
+    store.waiting = null;
     _resetNoticeLog();
 });
 
@@ -231,49 +236,55 @@ describe('a save folds under what a pull wrote', () => {
     });
 });
 
-describe('clears that outlast the list of cleared notices', () => {
-    beforeEach(() => learnServerClock(Date.now()));
-    afterEach(() => resetServerClock());
-
-    test('a clear made before the server clock is known leaves names only, no mark', async () => {
+describe('what a clear covers, and what other tabs see', () => {
+    test('a notice another device recorded before this one cleared, and never synced, is kept', async () => {
+        learnServerClock(Date.now());
+        await loadNoticeLog();
+        appendNotice({ ...entry(1000, 'mine') });
+        await clearNotices();
         resetServerClock();
-        await loadNoticeLog();
-        appendNotice({ key: 'a', category: 'buffs', subject: '', text: 'a', urgency: 'normal', at: 10 });
-        await clearNotices();
 
-        expect(store.data.get(noticeLogKey('char-1')).clearedUpTo).toBeUndefined();
+        const cleared = store.data.get(noticeLogKey('char-1'));
+        const merged = mergeNoticeLogs(cleared, { entries: [entry(400, 'theirs')], seenAt: 0 });
+
+        expect(merged.entries.map((e) => e.key)).toEqual(['theirs']);
     });
-    const many = (from) => Array.from({ length: MAX_ENTRIES }, (_, i) => entry(from + i, `k${from + i}`));
-    const fill = (list) => {
-        for (const one of list) appendNotice({ ...one, at: one.at });
-    };
 
-    test('a copy from before two large clears brings nothing back', async () => {
+    test('a notice pulled in while the clear is waiting to be written is not named by it', async () => {
         await loadNoticeLog();
-        fill(many(1000));
+        appendNotice({ ...entry(10, 'held') });
         await flush();
-        const stale = JSON.parse(JSON.stringify(store.data.get(noticeLogKey('char-1'))));
-        await clearNotices();
-        fill(many(5000));
-        await clearNotices();
+        const key = noticeLogKey('char-1');
 
-        const merged = mergeNoticeLogs(store.data.get(noticeLogKey('char-1')), stale);
+        store.waiting = [];
+        const clearing = clearNotices();
+        await flush();
+        store.data.set(key, { entries: [entry(10, 'held'), entry(20, 'pulled')], seenAt: 0 });
+        store.waiting.forEach((land) => land());
+        await clearing;
 
-        expect(merged.entries).toEqual([]);
+        expect(store.data.get(key).entries.map((e) => e.key)).toEqual(['pulled']);
     });
 
-    test('a notice newer than the clear survives it, and the mark survives a merge with an older record', () => {
-        const merged = mergeNoticeLogs(
-            { entries: [], seenAt: 0, clearedUpTo: 100 },
-            {
-                entries: [{ ...entry(50, 'old'), st: 100 }, { ...entry(150, 'new'), st: 150 }, entry(20, 'untimed')],
-                seenAt: 0,
-            }
-        );
+    test('a stored notice this tab never read is cleared with the rest', async () => {
+        await loadNoticeLog();
+        const key = noticeLogKey('char-1');
+        store.data.set(key, { entries: [entry(10, 'unread')], seenAt: 0 });
 
-        // A notice without server time is judged by name only: its device's clock may run slow
-        expect(merged.entries.map((e) => e.key)).toEqual(['untimed', 'new']);
-        expect(merged.clearedUpTo).toBe(100);
+        await clearNotices();
+        await flush();
+
+        expect(store.data.get(key).entries).toEqual([]);
+        expect(store.data.get(key).clearedIds).toHaveLength(1);
+    });
+
+    test('a bulk write that lists no keys is read again', async () => {
+        await loadNoticeLog();
+        store.data.set(noticeLogKey('char-1'), { entries: [entry(10, 'theirs')], seenAt: 0 });
+        for (const listener of store.writeListeners) listener({ storeName: 'settings', keys: null, origin: 'remote' });
+        await flush();
+
+        expect(readNotices().map((e) => e.key)).toEqual(['theirs']);
     });
 
     test('a clear in another tab empties this one', async () => {
@@ -282,7 +293,11 @@ describe('clears that outlast the list of cleared notices', () => {
         await flush();
         const key = noticeLogKey('char-1');
         // What the other tab's clear left in storage
-        store.data.set(key, { entries: [], seenAt: 20, clearedUpTo: 11 });
+        store.data.set(key, {
+            entries: [],
+            seenAt: 20,
+            clearedIds: [JSON.stringify([10, 'a', '', 'a'])],
+        });
 
         for (const listener of store.writeListeners) listener({ storeName: 'settings', keys: [key], origin: 'remote' });
         await flush();

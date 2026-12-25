@@ -37,7 +37,6 @@
 
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
-import { clockOffsetMs, serverNow, serverTimeOf } from '../../core/server-clock.js';
 import { registerSyncMerge, onSyncPullApplied } from '../../utils/sync-merge-registry.js';
 
 /** Entries kept per character; the oldest fall off the end */
@@ -67,7 +66,6 @@ function createState(characterId = null) {
         entries: [],
         seenAt: 0,
         clearedIds: [],
-        clearedUpTo: 0,
         loading: null,
         dirty: false,
         generation: 0,
@@ -174,48 +172,20 @@ function lastCleared(...lists) {
 }
 
 /**
- * The mark a clear of these notices leaves: the server time of the newest one that was stamped with it. A notice
- * recorded before the server's clock was learned, or by an older build, moves no mark, since a fast device's own
- * time would drop other devices' later notices. Never past the server's now.
- * @param {number} held - The mark so far
- * @param {Array<Object>} cleared - The notices being cleared
- * @returns {number} Epoch ms, 0 for none
- */
-function clearMark(held, cleared) {
-    const newest = cleared.reduce((max, entry) => Math.max(max, Number(entry?.st) || 0), 0);
-    return Math.max(held || 0, Math.min(newest, serverNow()));
-}
-
-/**
- * Whether a clear's mark covers a notice. Only one stamped with the server's time is judged by it: a device's own
- * clock may run slow, and a notice it has just recorded would read as older than the mark. The rest go by name.
- * @param {Object} entry - A log entry
- * @param {number} clearedUpTo - The mark
- * @returns {boolean} True when the notice is cleared
- */
-function underMark(entry, clearedUpTo) {
-    const st = Number(entry?.st) || 0;
-    return st > 0 && st <= clearedUpTo;
-}
-
-/**
  * Two copies of one character's log, as the one log they are.
  *
  * Entries are unioned (an entry is the same notice when its time, event key, subject and text all match: two
  * different notices can share a millisecond and an event key), the read mark is the later
- * of the two, and a clear is two things. `clearedIds` names the cleared notices, the newest `MAX_ENTRIES` of them.
- * `clearedUpTo` is the mark from {@link clearMark}: any server-timed notice up to it is cleared too, so a copy from
- * before several clears cannot bring the first ones back after their names have fallen off the list. Builds up to
- * 3.105.0 read the names and drop the mark when they save; a newer build puts its own back when it next merges.
- * Trimmed to the newest `MAX_ENTRIES`.
- * @param {Object|null|undefined} local - One copy (`{entries, seenAt, clearedIds?, clearedUpTo?}`)
+ * of the two, and a clear names what it cleared in `clearedIds`, the newest `MAX_ENTRIES` of them. Nothing is cleared
+ * by age: a notice no clear has named may be one another device recorded and nobody has seen, so a copy from more
+ * than that many clears back brings its oldest notices back instead. Trimmed to the newest `MAX_ENTRIES`.
+ * @param {Object|null|undefined} local - One copy (`{entries, seenAt, clearedIds?}`)
  * @param {Object|null|undefined} incoming - The other
  * @returns {Object} The merged log
  */
 export function mergeNoticeLogs(local, incoming) {
     const clearedIds = lastCleared(local?.clearedIds, incoming?.clearedIds);
     const cleared = new Set(clearedIds);
-    const clearedUpTo = Math.max(Number(local?.clearedUpTo) || 0, Number(incoming?.clearedUpTo) || 0);
     const seen = new Map();
     for (const entry of [
         ...(Array.isArray(local?.entries) ? local.entries : []),
@@ -223,13 +193,12 @@ export function mergeNoticeLogs(local, incoming) {
     ]) {
         if (!entry) continue;
         const id = noticeId(entry);
-        if (cleared.has(id) || underMark(entry, clearedUpTo)) continue;
+        if (cleared.has(id)) continue;
         seen.set(id, entry);
     }
     const entries = [...seen.values()].sort((a, b) => (a?.at || 0) - (b?.at || 0)).slice(-MAX_ENTRIES);
     const merged = { entries, seenAt: Math.max(Number(local?.seenAt) || 0, Number(incoming?.seenAt) || 0) };
     if (clearedIds.length > 0) merged.clearedIds = clearedIds;
-    if (clearedUpTo > 0) merged.clearedUpTo = clearedUpTo;
     return merged;
 }
 
@@ -315,18 +284,12 @@ export async function loadNoticeLog() {
  */
 function adoptSaved(shared, saved) {
     const merged = mergeNoticeLogs(
-        {
-            entries: shared.entries,
-            seenAt: shared.seenAt,
-            clearedIds: shared.clearedIds,
-            clearedUpTo: shared.clearedUpTo,
-        },
+        { entries: shared.entries, seenAt: shared.seenAt, clearedIds: shared.clearedIds },
         saved
     );
     shared.entries = merged.entries;
     shared.seenAt = merged.seenAt;
     shared.clearedIds = merged.clearedIds || [];
-    shared.clearedUpTo = merged.clearedUpTo || 0;
 }
 
 /**
@@ -337,11 +300,9 @@ function adoptSaved(shared, saved) {
  * transactions for a record nobody is reading yet.
  *
  * @param {Object} shared - The character record that initiated the write
- * @param {Object} [options] - `clearing`: this write is a clear, so what the write finds stored is named in the
- *   clear too, whether or not this device had read it
  * @returns {Promise<void>} When the write has been handed to storage
  */
-async function persist(shared, { clearing = false } = {}) {
+async function persist(shared) {
     if (!shared.characterId) return;
     // Nothing is written before the saved log has been read back. A notice can
     // arrive first — the websocket is talking while IndexedDB is still
@@ -356,32 +317,11 @@ async function persist(shared, { clearing = false } = {}) {
                 entries: shared.entries,
                 seenAt: shared.seenAt,
                 ...(shared.clearedIds.length > 0 ? { clearedIds: shared.clearedIds } : {}),
-                ...(shared.clearedUpTo > 0 ? { clearedUpTo: shared.clearedUpTo } : {}),
             },
             'settings',
             false,
             // Another device's notices may have been pulled in since this one was read: the write keeps them
-            {
-                fold: (stored, value) =>
-                    mergeNoticeLogs(
-                        stored,
-                        clearing
-                            ? {
-                                  ...value,
-                                  clearedIds: lastCleared(
-                                      value.clearedIds,
-                                      (Array.isArray(stored?.entries) ? stored.entries : [])
-                                          .filter(Boolean)
-                                          .map(noticeId)
-                                  ),
-                                  clearedUpTo: clearMark(
-                                      value.clearedUpTo,
-                                      Array.isArray(stored?.entries) ? stored.entries : []
-                                  ),
-                              }
-                            : value
-                    ),
-            }
+            { fold: (stored, value) => mergeNoticeLogs(stored, value) }
         );
         // A refused write answers false without throwing: the record stays dirty, so a character switch keeps it
         // in memory and the next save carries it
@@ -413,8 +353,6 @@ export function appendNotice({ key, category, subject, text, urgency, channels =
 
     const entry = {
         at,
-        // Only once the server's clock is known: see `clearMark`
-        ...(clockOffsetMs() === null ? {} : { st: serverTimeOf(at) }),
         key: String(key ?? ''),
         category: String(category ?? 'other'),
         subject: String(subject ?? ''),
@@ -501,13 +439,45 @@ export async function clearNotices() {
     // merge underneath, so the write is allowed even if the read never happened
     shared.loadedFor = shared.characterId;
     shared.generation += 1;
-    // What is cleared is the notices held here, and (in the write's fold) whatever is stored
-    const ids = shared.entries.filter(Boolean).map(noticeId);
-    shared.clearedIds = newestCleared(shared.clearedIds, ids);
-    shared.clearedUpTo = clearMark(shared.clearedUpTo, shared.entries);
+    // What is cleared is what was held or stored at the press, and nothing that arrives after it: a notice pulled
+    // while the write waits to land has not been seen
+    const key = noticeLogKey(shared.characterId);
+    const stored = storage.tryGet(key, 'settings');
+    shared.clearedIds = newestCleared(shared.clearedIds, shared.entries.filter(Boolean).map(noticeId));
     shared.entries = [];
     shared.seenAt = Date.now();
-    await persist(shared, { clearing: true });
+    shared.dirty = true;
+    // Written at once, so a read that never answers cannot leave the log standing; what the read adds goes after
+    const written = persist(shared);
+    nameStored(shared, key, stored);
+    await written;
+}
+
+/**
+ * Add to a clear what was stored at the press but not held here, and write it again.
+ * @param {Object} shared - The character record that was cleared
+ * @param {string} key - Its storage key
+ * @param {Promise<{found: boolean, value: *}|null>} stored - A read begun at the press
+ */
+async function nameStored(shared, key, stored) {
+    try {
+        const probe = await stored;
+        const saved = probe?.found ? storage.parseJSON(probe.value, key, null) : null;
+        if (!Array.isArray(saved?.entries)) return;
+        // One appended since the press is not part of it, even if the read already sees it
+        const since = new Set(shared.entries.map(noticeId));
+        const named = new Set(shared.clearedIds);
+        const unheld = saved.entries
+            .filter(Boolean)
+            .map(noticeId)
+            .filter((id) => !since.has(id) && !named.has(id));
+        if (unheld.length === 0) return;
+        shared.clearedIds = newestCleared(shared.clearedIds, unheld);
+        shared.dirty = true;
+        await persist(shared);
+    } catch (error) {
+        console.error('[NoticeLog] Could not read the notice log to clear it:', error);
+    }
 }
 
 /**
@@ -534,12 +504,12 @@ dataManager.on?.('character_switching', () => {
  * Read the stored copy under what memory holds, when something else wrote this character's log, so the panel shows
  * it (and a clear made elsewhere empties it) without a reload. Memory and storage are both folded, so nothing is
  * lost either way.
- * @param {Array<string>} keys - The settings keys written
+ * @param {Array<string>|null} keys - The settings keys written, or null when a bulk write did not list them
  */
 async function adoptWritten(keys) {
     const characterId = currentCharacterId();
     const key = noticeLogKey(characterId);
-    if (!keys.includes(key)) return;
+    if (keys && !keys.includes(key)) return;
     const shared = registry().characters.get(characterId);
     // Not read yet: the load reads what the pull wrote
     if (!shared || shared.loadedFor !== characterId || shared.loading) return;
@@ -557,6 +527,8 @@ onSyncPullApplied(async (written) => {
 
 // Another open tab
 storage.onWrite?.(({ storeName, keys, origin }) => {
-    if (origin !== 'remote' || storeName !== 'settings' || !Array.isArray(keys)) return;
-    adoptWritten(keys).catch((error) => console.error('[NoticeLog] Could not read another tab’s write:', error));
+    if (origin !== 'remote' || storeName !== 'settings') return;
+    adoptWritten(Array.isArray(keys) ? keys : null).catch((error) =>
+        console.error('[NoticeLog] Could not read another tab’s write:', error)
+    );
 });
