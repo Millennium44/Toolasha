@@ -169,9 +169,10 @@ let logins;
 /**
  * The page is closed at `offline` and comes back at `online` to this queue row.
  * @param {Object} login - `{ offline, online, items, action, running }`; `running`: the queue row by the time
- *   the tracker starts, when an attempt has finished since the login. `samePage`: only the connection dropped
+ *   the tracker starts, when an attempt has finished since the login. `samePage`: only the connection dropped.
+ *   `unseen`: the tracker is off
  */
-async function reload({ offline, online, items, action, running = action, samePage = false }) {
+async function reload({ offline, online, items, action, running = action, samePage = false, unseen = false }) {
     if (!samePage) cleanupEnhancementHandlers();
     at(online);
     state.characterData = {
@@ -182,7 +183,7 @@ async function reload({ offline, online, items, action, running = action, samePa
     };
     state.actions = running ? [running] : [];
     if (samePage) state.handlers.character_initialized?.(state.characterData);
-    else setupEnhancementHandlers();
+    else if (!unseen) setupEnhancementHandlers();
     await settle();
     const { lastOfflineTime } = state.characterData.character;
     const { currentTimestamp } = state.characterData;
@@ -497,6 +498,76 @@ describe('enhancing attempts made while the page was closed', () => {
         expect(session().gapAttempts).toBe(0);
     });
 
+    describe('a login the Offline row recorded with the tracker off', () => {
+        /** The tracker sees nothing of this login; the recorder books it */
+        const unseen = async (login) => {
+            await reload({ ...login, action: null, unseen: true });
+            cleanupEnhancementHandlers();
+        };
+        const missedLogin = { offline: '2026-12-25T05:00:00Z', online: '2026-12-25T05:30:00Z' };
+
+        beforeEach(async () => {
+            await startRun(0);
+            at('2026-12-25T04:10:00Z');
+            await live(1, 1);
+        });
+
+        test('is not counted again by the login after it', async () => {
+            await unseen({ ...missedLogin, items: offlineRows(5, 1, 4) });
+            await reload({
+                offline: '2026-12-25T06:00:00Z',
+                online: '2026-12-25T06:30:00Z',
+                items: offlineRows(2, 4, 3),
+                action: row(3, 8),
+            });
+            expect(rows()).toMatchObject({ enhancing: value(1) - value(0) - ATTEMPT, unvalued: 0 });
+            await live(4, 9);
+            expect(rows()).toMatchObject({ both: value(4) - value(0) - 9 * ATTEMPT, unvalued: 0 });
+            // A login recorded without its levels is read as before
+            expect(rows({ levels: false }).both).toBe(value(4) - value(0) - 9 * ATTEMPT + value(4) - value(1));
+        });
+
+        test('nor by the attempts after a quick refresh, at a level unpriced since or from old stretches', async () => {
+            await unseen({ ...missedLogin, items: offlineRows(5, 1, 4) });
+            await reload({
+                offline: missedLogin.offline,
+                online: '2026-12-25T05:32:00Z',
+                items: [],
+                action: row(4, 6),
+            });
+            // Nothing seen since: the run stands where it was last seen, and the change is not in it
+            expect(rows().both).toBe(value(4) - value(0) - 6 * ATTEMPT);
+            await live(3, 7);
+            const both = value(3) - value(0) - 7 * ATTEMPT;
+            expect(rows()).toMatchObject({ both, unvalued: 0 });
+
+            const old = structuredClone(session());
+            old.pastActiveSpans = [{ start: old.startTime - 7200_000, end: old.startTime - 3600_000 }];
+            expect(rows({ sessions: [old] }).both).toBeCloseTo(both, 6);
+            state.noPrice.add(`${BRUSH}:4`);
+            expect(rows()).toMatchObject({ both, unvalued: 0 });
+        });
+
+        test('when it ended the run it is not in the run, however late that is closed', async () => {
+            await unseen({ ...missedLogin, items: offlineRows(5, 1, 4) });
+            at('2026-12-27T04:00:00Z');
+            await tracker.finalizeCurrentSession();
+            expect(rows().both).toBe(value(4) - value(0) - 6 * ATTEMPT);
+        });
+
+        test('and once when the next login does not say what level it started at', async () => {
+            await unseen({ ...missedLogin, items: offlineRows(5, 1, 4) });
+            await reload({
+                offline: '2026-12-25T06:00:00Z',
+                online: '2026-12-25T06:30:00Z',
+                items: offlineRows(2, 4, 3, [{ itemHrid: BRUSH, enhancementLevel: 0, count: 3, offlineCount: -1 }]),
+                action: row(3, 8),
+            });
+            await live(4, 9);
+            expect(rows().enhancing).toBe(value(1) - value(0) + value(4) - value(3) - 2 * ATTEMPT);
+        });
+    });
+
     test('a run carried on from another device before the absence is cut at the level it left at', async () => {
         await startRun(0);
         await live(2, 1);
@@ -611,7 +682,9 @@ describe('enhancing attempts made while the page was closed', () => {
         expect(rows({ booked: false })).toMatchObject(whole);
 
         delete session().offlineGaps;
-        expect(rows()).toMatchObject({ enhancing: whole.enhancing });
+        expect(rows({ levels: false })).toMatchObject({ enhancing: whole.enhancing });
+        // With the login's levels kept, the change comes off the run without its gap
+        expect(rows().both).toBe(value(1) - value(0) - 10 * ATTEMPT);
     });
 
     test('an extension or a merge after the gap keeps the levels it left', async () => {

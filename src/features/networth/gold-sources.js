@@ -818,6 +818,69 @@ function levelPricer(session, price, basisPrice) {
 }
 
 /**
+ * The offline level changes of a session's item that the offline row holds and the session has no gap for:
+ * logins the tracker never saw (switched off, or its page not started). A run still going across one took the
+ * change in without knowing, so what the row counted comes off the run ({@link offlineMove}).
+ *
+ * Only between the first and last thing seen of a stretch: past its last recorded attempt the change is not
+ * in the run. Told by the middle of the absence, since the login's times are the server's clock and the
+ * stretch's this device's. A gap whose level before is only the last one seen reaches back over the logins
+ * before it already.
+ * @param {Object} session - A stored enhancement session
+ * @param {Array<Object>} stretches - `{ start, end, open }`; `open` marks the one still open
+ * @param {Map<string, Object>} offlineLogins - From {@link offlineLoginsOf}
+ * @param {Array<Object>} booked - From {@link bookedOfflineGaps}
+ * @returns {Array<Object>} As gaps: `{ leg, from, to, startLevel, endLevel, charged, counted }`
+ */
+function missedOfflineMoves(session, stretches, offlineLogins, booked) {
+    const recorded = getOfflineGaps(session);
+    const seen = new Set(recorded.map((gap) => `${gap?.from}|${gap?.to}`));
+    const moves = [];
+    for (const [key, items] of offlineLogins) {
+        const counted = items[session.itemHrid];
+        if (!Number.isFinite(counted?.from) || !Number.isFinite(counted.to) || seen.has(key)) continue;
+        const [from, to] = key.split('|').map(Number);
+        const middle = (from + to) / 2;
+        const stretch = stretches.find(({ start, end, open }) => {
+            const gaps = booked.length > 0 ? recorded.filter((gap) => gap?.leg === start) : [];
+            // Not the time it was closed: a run that ended while nobody watched is closed later than it was seen
+            const lastSeen = open ? Math.max(num(session.lastAttempt?.timestamp), num(session.lastUpdateTime)) : end;
+            return middle > start && middle < Math.max(lastSeen, ...gaps.map((gap) => gap.from));
+        });
+        if (!stretch) continue;
+        const covered = booked.some(
+            (gap) => gap.leg === stretch.start && !gap.levelKnown && middle > gap.end && middle < gap.from
+        );
+        if (covered) continue;
+        moves.push({
+            leg: stretch.start,
+            from,
+            to,
+            startLevel: counted.from,
+            endLevel: counted.to,
+            charged: 0,
+            counted,
+        });
+    }
+    return moves;
+}
+
+/**
+ * The stretches of a session, with the open one marked, for {@link missedOfflineMoves}.
+ * @param {Object} session - A stored enhancement session
+ * @param {number} start - The session's start, epoch ms
+ * @returns {Array<{start: number, end: number, open: boolean}>}
+ */
+function stretchesOf(session, start) {
+    const past = Array.isArray(session?.pastActiveSpans) ? session.pastActiveSpans : [];
+    const segmentStart = num(session.segmentStartTime) || start;
+    return [
+        ...past.map((span) => ({ start: num(span?.start), end: num(span?.end), open: false })),
+        { start: segmentStart, end: sessionSpanEnd(session, segmentStart), open: true },
+    ];
+}
+
+/**
  * What a session's offline gaps put into its single-span net that the offline row holds: their level
  * changes less what the session was charged for them. For a session whose old stretches carry no levels,
  * which cannot be cut into legs.
@@ -841,13 +904,25 @@ function offlineGapNet(gaps, value) {
  * @param {Object} leg - `{ start, end, startLevel, endLevel, cost }`
  * @param {Array<Object>} gaps - From {@link bookedOfflineGaps}
  * @param {Function} value - `(level) => number|null`
+ * @param {Array<Object>} [missed] - From {@link missedOfflineMoves}. What the leg had spent by then is not known,
+ *   so it is not cut there: the change comes off the part it fell in
  * @returns {Array<Object>} The legs on each side of every gap, or the leg itself
  */
-function cutAtOfflineGaps(leg, gaps, value) {
+function cutAtOfflineGaps(leg, gaps, value, missed = []) {
     const parts = [];
     let open = { ...leg };
     // The leg's spend already in a finished part or left to the offline row
     let settled = 0;
+    let waiting = missed.filter((move) => move.leg === leg.start);
+    // The changes up to a point come off the part that ends there
+    const takeMissed = (until) => {
+        const net = offlineGapNet(
+            waiting.filter((move) => move.to <= until),
+            value
+        );
+        waiting = waiting.filter((move) => move.to > until);
+        return net;
+    };
     for (const gap of gaps) {
         if (gap.leg !== leg.start) continue;
         const { cut, move } = offlineMove(gap, value);
@@ -862,12 +937,12 @@ function cutAtOfflineGaps(leg, gaps, value) {
             end: Math.max(open.start, gap.end),
             startLevel: open.startLevel,
             endLevel: gap.startLevel,
-            cost: spent - settled,
+            cost: spent - settled + takeMissed(gap.from),
         });
         settled = spent + gap.charged;
         open = { ...leg, start: gap.start, end: Math.max(gap.start, leg.end), startLevel: gap.endLevel };
     }
-    return [...parts, { ...open, cost: leg.cost - settled }];
+    return [...parts, { ...open, cost: leg.cost - settled + takeMissed(Infinity) }];
 }
 
 /**
@@ -902,7 +977,13 @@ export function enhancementLegNets(session, start, price, basisPrice = price, of
     if (sessionHasUnpricedInput(session)) return null;
     const past = Array.isArray(session?.pastActiveSpans) ? session.pastActiveSpans : [];
     const gaps = bookedOfflineGaps(session, offlineLogins);
-    if ((past.length === 0 && gaps.length === 0) || !past.every(spanHasLeg) || !session?.itemHrid) return null;
+    const missed = missedOfflineMoves(session, stretchesOf(session, start), offlineLogins, gaps);
+    if (
+        (past.length === 0 && gaps.length === 0 && missed.length === 0) ||
+        !past.every(spanHasLeg) ||
+        !session?.itemHrid
+    )
+        return null;
 
     const value = levelPricer(session, price, basisPrice);
     const segmentStart = num(session.segmentStartTime) || start;
@@ -917,7 +998,7 @@ export function enhancementLegNets(session, start, price, basisPrice = price, of
             endLevel: num((gaps.length > 0 ? standingLevel(session) : session.currentLevel) ?? session.startLevel),
             cost: num(session.totalCost) - num(session.segmentStartCost),
         },
-    ].flatMap((leg) => cutAtOfflineGaps(leg, gaps, value));
+    ].flatMap((leg) => cutAtOfflineGaps(leg, gaps, value, missed));
 
     const entries = [];
     const unpricedDays = new Set();
@@ -2184,7 +2265,8 @@ export function attributeGoldSources(input) {
             if (shares.some(({ day }) => inWindow.has(day))) unpricedEnhancementSessions += 1;
             continue;
         }
-        const offline = offlineGapNet(gaps, levelPricer(session, price, basisPrice));
+        const missed = missedOfflineMoves(session, stretchesOf(session, t), offlineLogins, gaps);
+        const offline = offlineGapNet([...gaps, ...missed], levelPricer(session, price, basisPrice));
         for (const { day, share } of shares) add(day, 'enhancement', (net - offline) * share);
     }
 

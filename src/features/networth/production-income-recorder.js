@@ -99,7 +99,7 @@ const rowChunkId = (row) => timeChunkId(dayStart(row?.d), 'month');
  * @property {number} [offlineBase] - Offline income recorded before sessions were kept apart
  * @property {Object<string, Object<string, Object<number, number|null>>>} [offlineLevels] - By id in
  *   `offlineSessions`: what each level of an enhanced item was counted at (`countedLevels` of
- *   offline-economics-calculator.js). Absent for a session with none, or recorded by an older build
+ *   offline-economics-calculator.js), and the level change itself. Absent for a session with none, or recorded by an older build
  * @property {Object<string, boolean>} [offlinePartial] - Ids of `offlineSessions` whose figure left an
  *   unpriced item out (`isPartial` from the offline economics). Absent means every session was whole, which
  *   is how an older record reads; an older build ignores it and copies it along with the row
