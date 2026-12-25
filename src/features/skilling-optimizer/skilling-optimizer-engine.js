@@ -252,6 +252,10 @@ function getRelevantStatsForSkill(skillName) {
         'skillingEfficiency',
         'skillingRareFind',
         'skillingEssenceFind',
+        // Experience (charms, Necklace of Wisdom, capes) and what makes teas stronger (Guzzling Pouch)
+        `${key}Experience`,
+        'skillingExperience',
+        'drinkConcentration',
     ]);
     if (GATHERING_SKILLS.has(key)) fields.add('gatheringQuantity');
     return fields;

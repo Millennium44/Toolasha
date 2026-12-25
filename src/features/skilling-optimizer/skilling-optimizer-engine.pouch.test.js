@@ -1,9 +1,9 @@
-/** The drink slots the optimizer's tea search gets. */
+/** The drink slots the optimizer's tea search gets, and the experience gear the Simulator can pick. */
 
 import { beforeEach, describe, expect, test } from 'vitest';
 import dataManager from '../../core/data-manager.js';
 import { findOptimalTeas } from '../../utils/tea-optimizer.js';
-import { buildAchievableEquipment, optimizeSkill } from './skilling-optimizer-engine.js';
+import { buildAchievableEquipment, getItemsForSlot, optimizeSkill } from './skilling-optimizer-engine.js';
 
 const POUCH = '/item_locations/pouch';
 const gear = (name, type, noncombatStats, combatStats = {}, level = 1) => ({
@@ -106,5 +106,19 @@ describe('the pouch the optimal teas are searched with', () => {
     test('is none when none is owned, or only one that helps no tea', () => {
         expect(optimalTeas([]).equipment.has(POUCH)).toBe(false);
         expect(optimalTeas([['/items/small_pouch', 0]]).equipment.has(POUCH)).toBe(false);
+    });
+});
+
+describe('the gear the Simulator can pick', () => {
+    const names = (slot, skill = 'Cooking') => getItemsForSlot(`/item_locations/${slot}`, skill).map((i) => i.name);
+
+    test('includes what adds experience to the skill, and only to that skill', () => {
+        expect(names('charm')).toEqual(['cooking_charm']);
+        expect(names('charm', 'Milking')).toEqual(['milking_charm']);
+        expect(names('neck')).toEqual(['necklace_of_wisdom']);
+    });
+
+    test('includes the pouch that makes teas stronger, not one that only holds food', () => {
+        expect(names('pouch')).toEqual(['guzzling_pouch']);
     });
 });
