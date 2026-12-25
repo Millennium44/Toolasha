@@ -1089,3 +1089,40 @@ describe('restating a claim beside another tab', () => {
         expect(after['goal:gone']).toBeUndefined();
     });
 });
+
+describe('restating beside another tab, and putting back only what is missing', () => {
+    test('a claim restated to nothing is released without dropping the other tab’s', async () => {
+        await reserve('craftingPlan:/items/bow', [{ itemHrid: LOGS, count: 10 }]);
+        const stored = structuredClone(mockStorage.storeFor('settings').get(KEY));
+        stored['goal:theirs'] = { label: 'Theirs', updatedAt: Date.now(), lines: [{ itemHrid: LOGS, count: 70 }] };
+        mockStorage.storeFor('settings').set(KEY, stored);
+
+        expect(restate('craftingPlan:/items/bow', [])).toBe(true);
+        await flushReservationWrites();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        const after = mockStorage.storeFor('settings').get(KEY);
+        expect(after['goal:theirs']?.lines).toEqual([{ itemHrid: LOGS, count: 70 }]);
+        expect(after['craftingPlan:/items/bow']).toBeUndefined();
+        expect(after[RELEASED_KEY]['craftingPlan:/items/bow']).toBeGreaterThan(0);
+    });
+
+    test('missingOnly claims for an owner holding nothing, and neither restates nor releases the others', async () => {
+        await reserve('goal:held', [{ itemHrid: LOGS, count: 10 }]);
+        await reserve('goal:empty', [{ itemHrid: LOGS, count: 20 }]);
+        const held = structuredClone(allReservations()['goal:held']);
+
+        await reserveMany(
+            [
+                { ownerId: 'goal:held', lines: [{ itemHrid: LOGS, count: 999 }] },
+                { ownerId: 'goal:empty', lines: [] },
+                { ownerId: 'goal:new', lines: [{ itemHrid: LOGS, count: 30 }] },
+            ],
+            { missingOnly: true }
+        );
+
+        expect(allReservations()['goal:held']).toEqual(held);
+        expect(allReservations()['goal:empty'].lines[0].count).toBe(20);
+        expect(allReservations()['goal:new'].lines[0].count).toBe(30);
+    });
+});

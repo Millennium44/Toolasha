@@ -94,6 +94,8 @@ vi.mock('../../core/data-manager.js', () => ({
             houseRoomDetailMap: { '/house_rooms/observatory': { name: 'Observatory' } },
         }),
         getSkills: () => [{ skillHrid: '/skills/enhancing', level: 90, experience: 90_000 }],
+        getHouseRoomLevel: (roomHrid) => character.rooms?.[roomHrid] || 0,
+        getInventory: () => character.items || [],
         on: () => {},
         off: () => {},
     },
@@ -2194,5 +2196,40 @@ describe('goal claims are let go without a pricing', () => {
         ledger.swept = [];
         await goalPlannerPanel.removeGoal('a');
         expect(ledger.swept.at(-1).live).toEqual(['goal:b']);
+    });
+
+    test('a house or piece counts as reached only at the asked level or above', async () => {
+        const cape = (id, enhancementLevel) => ({
+            id,
+            type: 'equipment',
+            itemHrid: '/items/sinister_cape',
+            enhancementLevel,
+        });
+        const row = (enhancementLevel, itemLocationHrid = '/item_locations/inventory', count = 1) => ({
+            itemHrid: '/items/sinister_cape',
+            enhancementLevel,
+            itemLocationHrid,
+            count,
+        });
+        character.rooms = { '/house_rooms/library': 6 };
+        character.items = [
+            row(7, '/item_locations/back'),
+            row(10, '/item_locations/market_listing'),
+            row(10, undefined, 0),
+        ];
+        store.data.goalPlannerGoals_char1 = [
+            house('room-done', 6),
+            house('room-open', 7),
+            cape('cape-done', 7),
+            cape('cape-open', 8),
+        ];
+        try {
+            ledger.swept = [];
+            await goalPlannerPanel.initialize();
+            expect(ledger.swept.at(-1).live).toEqual(['goal:room-open', 'goal:cape-open']);
+        } finally {
+            character.rooms = undefined;
+            character.items = undefined;
+        }
     });
 });

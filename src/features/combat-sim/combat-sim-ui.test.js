@@ -6966,6 +6966,7 @@ describe('upgrade row handoff', () => {
         expect(buy.savable).toBe(false);
         expect(buy.house).toEqual({
             houseRoomHrid: '/house_rooms/dojo',
+            rooms: ['/house_rooms/dojo'],
             targetLevel: 5,
             cost: 4_000_000,
             label: 'Dojo Lv5',
@@ -7515,6 +7516,10 @@ describe('upgrade row handoff', () => {
 
             // A bare row is for the item on the button; the bill is not counted against a goal for it
             expect(asked).toEqual([{ enhancing: '/items/cedar_lumber' }]);
+            container.querySelector('button').setAttribute('data-buy-rooms', '["/house_rooms/dojo"]');
+            container.querySelector('button').click();
+            expect(asked[1]).toEqual({ rooms: ['/house_rooms/dojo'] });
+            opened.pop();
             expect(opened).toEqual([
                 [
                     { itemHrid: '/items/cedar_lumber', count: 300 },

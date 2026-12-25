@@ -879,13 +879,15 @@ export function restate(ownerId, lines, { label = '', actions = [] } = {}) {
     const current = record.get()[ownerId];
     if (!current) return false;
     const clean = cleanLines(lines);
-    if (!clean.length) {
-        release(ownerId).catch((error) => console.error('[InventoryReservations] Releasing failed:', error));
-        return true;
+    if (clean.length && JSON.stringify(current.lines) === JSON.stringify(clean)) return false;
+    if (clean.length) {
+        record.get()[ownerId] = { label: String(label || current.label), updatedAt: Date.now(), lines: clean };
+        claimActions.set(ownerId, new Set(actions));
+    } else {
+        // Nothing left to claim: released here rather than by `release`, which overwrites the stored ledger
+        delete record.get()[ownerId];
+        tombstone(record.get(), ownerId, Date.now());
     }
-    if (JSON.stringify(current.lines) === JSON.stringify(clean)) return false;
-    record.get()[ownerId] = { label: String(label || current.label), updatedAt: Date.now(), lines: clean };
-    claimActions.set(ownerId, new Set(actions));
     notifyChanged();
     // Folded, not overwritten: another tab of this character may have claimed since this one read the ledger,
     // and only this owner's claim is being restated (newest per owner wins, releases stay released)
