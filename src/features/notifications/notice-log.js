@@ -147,23 +147,11 @@ function noticeId(entry) {
 }
 
 /**
- * When the notice a cleared identity names was recorded.
- * @param {string} id - From {@link noticeId}
- * @returns {number} Epoch ms, 0 for an identity that cannot be read
- */
-function clearedTime(id) {
-    try {
-        return Number(JSON.parse(id)?.[0]) || 0;
-    } catch {
-        return 0;
-    }
-}
-
-/**
- * The identities of cleared notices, each once, capped to those of the newest notices. By notice time and not by
- * list order: a log another device still holds is its newest notices, so an older clear taking the places of a
- * later one would bring back the notices that one cleared. Oldest first, so builds up to 3.105.0, which keep the
- * end of the list, keep the newest too.
+ * The identities of cleared notices, each once, capped to the last of the list.
+ *
+ * In list order, as builds up to 3.105.0 cut it, and not by notice time: a full list cut by another rule than the
+ * device on the older build uses never agrees with it, and the two upload to each other for good. The price is that
+ * an older clear can push out a later one, so a cleared notice can come back.
  * @param {...*} lists - Identity lists; anything else is skipped
  * @returns {string[]} At most `MAX_ENTRIES`
  */
@@ -176,7 +164,7 @@ function lastCleared(...lists) {
  *
  * Entries are unioned (an entry is the same notice when its time, event key, subject and text all match: two
  * different notices can share a millisecond and an event key), the read mark is the later
- * of the two, and a clear names what it cleared in `clearedIds`, the newest `MAX_ENTRIES` of them. Nothing is cleared
+ * of the two, and a clear names what it cleared in `clearedIds`, the last `MAX_ENTRIES` of them. Nothing is cleared
  * by age: a notice no clear has named may be one another device recorded and nobody has seen, so a copy from more
  * than that many clears back brings its oldest notices back instead. Trimmed to the newest `MAX_ENTRIES`.
  * @param {Object|null|undefined} local - One copy (`{entries, seenAt, clearedIds?}`)
@@ -443,7 +431,7 @@ export async function clearNotices() {
     // while the write waits to land has not been seen
     const key = noticeLogKey(shared.characterId);
     const stored = storage.tryGet(key, 'settings');
-    shared.clearedIds = newestCleared(shared.clearedIds, shared.entries.filter(Boolean).map(noticeId));
+    shared.clearedIds = lastCleared(shared.clearedIds, shared.entries.filter(Boolean).map(noticeId));
     shared.entries = [];
     shared.seenAt = Date.now();
     shared.dirty = true;
@@ -472,7 +460,7 @@ async function nameStored(shared, key, stored) {
             .map(noticeId)
             .filter((id) => !since.has(id) && !named.has(id));
         if (unheld.length === 0) return;
-        shared.clearedIds = newestCleared(shared.clearedIds, unheld);
+        shared.clearedIds = lastCleared(shared.clearedIds, unheld);
         shared.dirty = true;
         await persist(shared);
     } catch (error) {
