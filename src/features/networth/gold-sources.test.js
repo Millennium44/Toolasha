@@ -2012,7 +2012,7 @@ describe('gains the market cannot price are worth what net worth carries them at
     test('a chest’s unquoted contents are no longer an unpriced gap', () => {
         const result = attributeGoldSources({
             ...window,
-            basisPrice: (itemHrid) => (itemHrid === '/items/purple_chest' ? 1000 : null),
+            carriedAt: (itemHrid) => (itemHrid === '/items/purple_chest' ? { value: 1000, partial: false } : null),
             chestDays: [
                 {
                     d: '2026-08-20',
@@ -2407,10 +2407,10 @@ describe('the deeper cost-basis fallback', () => {
             openings: { '/items/purdoras_box_combat': { count: 3, gained: { '/items/coin': 900_000 } } },
         };
         const price = (hrid) => (hrid === '/items/coin' ? 1 : null);
-        const basis = (hrid) => (hrid === '/items/purdoras_box_combat' ? 220_000 : price(hrid, 0));
+        const carried = (hrid) => (hrid === '/items/purdoras_box_combat' ? { value: 220_000, partial: false } : null);
 
         expect(chestOpeningDayValue(row, price).unpricedChests).toBe(3);
-        const day = chestOpeningDayValue(row, price, basis);
+        const day = chestOpeningDayValue(row, price, carried);
         expect(day.unpricedChests).toBe(0);
         expect(day.value).toBe(900_000 - 3 * 220_000);
     });
@@ -2467,89 +2467,85 @@ describe('chest openings spend their chest key', () => {
             '/items/pirate_chest': '/items/pirate_chest_key',
             '/items/pirate_refinement_chest': '/items/pirate_chest_key',
         })[hrid] ?? null;
+    const carriedOf = (pricer) => (hrid) => (pricer(hrid) === null ? null : { value: pricer(hrid), partial: false });
     const open = (chest, count = 2) => ({
         d: '2026-08-20',
         openings: { [chest]: { count, gained: { '/items/cheese': 40 } } },
     });
 
     test('a dungeon chest opening subtracts the value of its key', () => {
-        const day = chestOpeningDayValue(open('/items/pirate_chest'), price, price, keyOf);
+        const day = chestOpeningDayValue(open('/items/pirate_chest'), price, carriedOf(price), keyOf);
         expect(day.value).toBe(4000 - 2000 - 2 * 300);
         expect(day.unpricedKeys).toBe(0);
     });
 
     test('a refinement chest is charged a chest key too', () => {
-        const day = chestOpeningDayValue(open('/items/pirate_refinement_chest'), price, price, keyOf);
+        const day = chestOpeningDayValue(open('/items/pirate_refinement_chest'), price, carriedOf(price), keyOf);
         expect(day.value).toBe(4000 - 1000 - 2 * 300);
     });
 
     test('a treasure chest with no key is unchanged', () => {
-        const day = chestOpeningDayValue(open('/items/purple_chest'), price, price, keyOf);
+        const day = chestOpeningDayValue(open('/items/purple_chest'), price, carriedOf(price), keyOf);
         expect(day.value).toBe(4000 - 2000);
         expect(day.unpricedKeys).toBe(0);
     });
 
     test('an unpriced key is counted, never booked as free', () => {
         const noKey = (hrid) => (hrid === '/items/pirate_chest_key' ? null : price(hrid));
-        const day = chestOpeningDayValue(open('/items/pirate_chest', 3), noKey, noKey, keyOf);
+        const day = chestOpeningDayValue(open('/items/pirate_chest', 3), noKey, carriedOf(noKey), keyOf);
         expect(day.unpricedKeys).toBe(3);
         expect(day.value).toBe(4000 - 3000);
     });
 
-    test('a chest carried at expected value already has its key netted, so it is not charged twice', () => {
-        const noChest = (hrid) => (hrid === '/items/pirate_chest' ? null : price(hrid));
-        const basis = (hrid) => (hrid === '/items/pirate_chest' ? 900 : price(hrid));
-        const day = chestOpeningDayValue(open('/items/pirate_chest'), noChest, basis, keyOf);
-        expect(day.value).toBe(4000 - 2 * 900);
-        expect(day.unpricedKeys).toBe(0);
+    test('a chest carried at 0 is taken off at 0, and only its key is a cost', () => {
+        const carried = (hrid) => ({ value: hrid === '/items/pirate_chest' ? 0 : market[hrid], partial: false });
+        const day = chestOpeningDayValue(open('/items/pirate_chest', 3), price, carried, keyOf);
+        expect(day.value).toBe(4000 - 3 * 300);
+        expect(day).toMatchObject({ unpricedChests: 0, unpricedKeys: 0, partlyPricedChests: 0 });
+    });
+
+    test('a chest or key carried at a minimum is taken off at it and counted once', () => {
+        const partly = (which) => (hrid) => ({ value: market[hrid], partial: which.includes(hrid) });
+        const row = open('/items/pirate_chest', 3);
+        for (const which of [
+            ['/items/pirate_chest'],
+            ['/items/pirate_chest_key'],
+            ['/items/pirate_chest', '/items/pirate_chest_key'],
+        ]) {
+            const day = chestOpeningDayValue(row, price, partly(which), keyOf);
+            expect(day.value).toBe(4000 - 3 * (1000 + 300));
+            expect(day.partlyPricedChests).toBe(3);
+        }
     });
 });
 
 describe('chest key charge through the attribution', () => {
-    test('a chest priced only by the holding fallback is not charged its key again', () => {
-        const chest = '/items/pirate_chest';
-        const market = (hrid) => ({ '/items/cheese': 100, '/items/pirate_chest_key': 150 })[hrid] ?? null;
-        const result = attributeGoldSources({
-            from: D19,
-            to: D20 + 3600_000,
-            price: market,
-            // Net worth carries the chest at EV less its key; the cost basis is the gross EV
-            holdingPrice: (hrid) => (hrid === chest ? 300 : market(hrid)),
-            basisPrice: (hrid) => (hrid === chest ? 450 : market(hrid)),
-            chestKeyOf: (hrid) => (hrid === chest ? '/items/pirate_chest_key' : null),
-            series: [
-                { t: D18, total: 0 },
-                { t: D20, total: 100000 },
-            ],
-            chestDays: [{ d: localDayId(D19), openings: { [chest]: { count: 2, gained: { '/items/cheese': 40 } } } }],
-        });
-
-        expect(result.totals.sources.chests).toBe(4000 - 2 * 450);
-        expect(result.unpricedChestKeys).toBe(0);
-    });
-
-    test('a key net worth holds for less than it takes off the chest is not charged at the higher price', () => {
-        // Net worth read at the bid: the key in the bag is worth 50, while the 3 chests were carried at 450 less
-        // the 150 a key costs to buy. Each opening loses 300 + 50, not 450
+    test('a chest is taken off at what net worth carried it at, and a minimum is disclosed for the window', () => {
+        // Net worth carried each chest at its contents (450) less the key as bought (150), and the key in the bag
+        // at the bid (50): each opening lost 350
         const chest = '/items/pirate_chest';
         const market = (hrid) => ({ '/items/cheese': 100, '/items/pirate_chest_key': 50 })[hrid] ?? null;
-        const chests = (deducted) =>
+        const opening = { [chest]: { count: 3, gained: { '/items/cheese': 40 } } };
+        const result = (partial) =>
             attributeGoldSources({
                 from: D19,
                 to: D20 + 3600_000,
                 price: market,
-                holdingPrice: (hrid) => (hrid === chest ? 300 : market(hrid)),
                 basisPrice: (hrid) => (hrid === chest ? 450 : market(hrid)),
+                carriedAt: (hrid) =>
+                    hrid === chest ? { value: 300, partial } : { value: market(hrid), partial: false },
                 chestKeyOf: (hrid) => (hrid === chest ? '/items/pirate_chest_key' : null),
-                chestKeyDeducted: () => deducted,
                 chestDays: [
-                    { d: localDayId(D19), openings: { [chest]: { count: 3, gained: { '/items/cheese': 40 } } } },
+                    { d: localDayId(D18), openings: opening },
+                    { d: localDayId(D19), openings: opening },
                 ],
-            }).totals.sources.chests;
-        expect(chests(150)).toBe(4000 - 3 * (300 + 50));
-        // Held for more than was taken off
-        expect(chests(20)).toBe(4000 - 3 * (430 + 50));
-        expect(chests(null)).toBe(4000 - 3 * 450);
+            });
+        expect(result(false).totals.sources.chests).toBe(4000 - 3 * (300 + 50));
+        expect(result(false).partlyPricedChests).toBe(0);
+        // The figure is the same, and only the opening inside the window is disclosed
+        expect(result(true).totals.sources.chests).toBe(4000 - 3 * (300 + 50));
+        expect(result(true).partlyPricedChests).toBe(3);
+        expect(result(true).unpricedChests).toBe(0);
     });
 
     test('a chest with a real market quote is charged its key', () => {

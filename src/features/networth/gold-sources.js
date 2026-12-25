@@ -1292,59 +1292,40 @@ export function marketMovement(snapshots) {
 /**
  * What a day of chest opening did to the account.
  *
- * An unopened chest is already carried in net worth at its expected value, so
- * opening it exchanges one valuation for another and the only thing that moves
- * is the gap between them: the loot at market, less the chests' own price.
+ * An unopened chest is already carried in net worth, so opening it exchanges one valuation for another and the
+ * only thing that moves is the gap between them: the loot, less what net worth carried the chest at, less what it
+ * carried the spent chest key at. A dungeon chest valued on its contents is carried net of its key, so its own
+ * figure already says so and the key still in the bag comes off here once.
  *
- * A chest with no price of its own cannot be netted against anything, so the
- * whole opening is left out and counted rather than reported as pure gross
- * income — the mistake the production recorder had to be fixed for. A gained
- * item with no price is counted too, and the day's figure is short by it.
+ * What net worth carried is taken as it was, also when it is a minimum (a content with no price) or 0 (a key
+ * dearer than the contents): anything else would show a gain or loss net worth never had. An opening resting on a
+ * minimum is counted, so the row can be marked an estimate.
+ *
+ * A chest nothing can value cannot be netted against anything, so the whole opening is left out and counted rather
+ * than reported as pure gross income. A gained item with no price is counted too, and the day's figure is short by
+ * it. A key nothing can price is counted, and the opening is kept without it.
  *
  * @param {Object} row - A recorder row `{d, openings: {chestHrid: {count, gained}}}`
- * Opening a dungeon chest also consumes its chest key. Net worth carries a
- * chest it can only value by expected value at that value less the key (so the
- * key is already spent in the carrying figure and charging it again would count
- * it twice), but a chest carried at a market price has no such deduction, and
- * the key leaving the inventory is a real loss on top of it. So the key is
- * charged exactly when the chest is priced by the market. A key nothing can
- * price is counted, and the opening is kept without it.
- *
- * The key net worth takes off a chest and the key it holds can be at different
- * prices (net worth read at the bid, keys costed at the ask or as crafted), so
- * what they differ by is charged too: it is what the two together really lost.
- *
- * @param {Function} price - `(itemHrid, enhancementLevel) => number|null`
- * @param {Function} [basisPrice] - Cost-basis pricer, defaults to `price`
+ * @param {Function} price - `(itemHrid, enhancementLevel) => number|null`, for the loot
+ * @param {Function} [carriedAt] - `(itemHrid) => {value: number, partial: boolean}|null`, what net worth carries a
+ *   chest or key at; defaults to `price`
  * @param {Function} [chestKeyOf] - `(chestHrid) => keyHrid|null`, the key a chest takes to open
- * @param {Function} [marketPrice] - The raw market quote, with no holding fallback: `price` may fall back to net
- *   worth's own valuation, which would make every chest look market-priced
- * @param {Function} [chestKeyDeducted] - `(keyHrid) => number|null`, what net worth takes off a chest for its key
- * @returns {{value: number, unpricedItems: number, unpricedChests: number, unpricedKeys: number}} The day
+ * @returns {{value: number, unpricedItems: number, unpricedChests: number, unpricedKeys: number,
+ *   partlyPricedChests: number}} The day
  */
-export function chestOpeningDayValue(
-    row,
-    price,
-    basisPrice = price,
-    chestKeyOf = () => null,
-    marketPrice = price,
-    chestKeyDeducted = () => null
-) {
+export function chestOpeningDayValue(row, price, carriedAt = wholePrices(price), chestKeyOf = () => null) {
     let value = 0;
     let unpricedItems = 0;
     let unpricedChests = 0;
     let unpricedKeys = 0;
+    let partlyPricedChests = 0;
 
     for (const [chestHrid, entry] of Object.entries(row?.openings || {})) {
         const count = num(entry?.count);
         if (count <= 0) continue;
 
-        // The chest is the cost basis of its own opening, so the deeper
-        // fallback applies: a labyrinth box with no market price still has an
-        // expected value, and netting the contents against that is the
-        // "expected vs real return" the row is for
-        const chestPrice = basisPrice(chestHrid, 0);
-        if (!Number.isFinite(chestPrice)) {
+        const chest = carriedAt(chestHrid);
+        if (!chest) {
             unpricedChests += count;
             continue;
         }
@@ -1361,21 +1342,27 @@ export function chestOpeningDayValue(
             loot += unit * amount;
         }
 
-        value += loot - chestPrice * count;
-
         const keyHrid = chestKeyOf(chestHrid);
-        if (keyHrid && Number.isFinite(marketPrice(chestHrid, 0))) {
-            const keyPrice = basisPrice(keyHrid, 0);
-            if (Number.isFinite(keyPrice)) value -= keyPrice * count;
-            else unpricedKeys += count;
-        } else if (keyHrid) {
-            const held = basisPrice(keyHrid, 0);
-            const deducted = chestKeyDeducted(keyHrid);
-            if (Number.isFinite(held) && Number.isFinite(deducted)) value -= (held - deducted) * count;
-        }
+        const key = keyHrid ? carriedAt(keyHrid) : null;
+        if (keyHrid && !key) unpricedKeys += count;
+
+        value += loot - (chest.value + (key?.value || 0)) * count;
+        if (chest.partial || key?.partial) partlyPricedChests += count;
     }
 
-    return { value, unpricedItems, unpricedChests, unpricedKeys };
+    return { value, unpricedItems, unpricedChests, unpricedKeys, partlyPricedChests };
+}
+
+/**
+ * A plain pricer as a `carriedAt` lookup: every price it knows is whole.
+ * @param {Function} price - `(itemHrid, enhancementLevel) => number|null`
+ * @returns {Function} `(itemHrid) => {value: number, partial: boolean}|null`
+ */
+function wholePrices(price) {
+    return (itemHrid) => {
+        const value = price(itemHrid, 0);
+        return Number.isFinite(value) ? { value, partial: false } : null;
+    };
 }
 
 /**
@@ -2011,6 +1998,8 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  * @param {Function} [input.basisPrice] - Cost-basis fallback for what was consumed
  * @param {Function} [input.holdingPrice] - What net worth carries an item at, for
  *   gains (drops, rewards, chest contents) the market cannot price
+ * @param {Function} [input.carriedAt] - `(itemHrid) => {value, partial}|null`, what net worth carries an opened
+ *   chest and its key at, and whether that is a minimum
  * @param {Function} [input.bulkOf] - `(itemHrid) => number|null`, an alchemy item's bulk multiplier
  * @param {Function} [input.alchemyFeeOf] - `(itemHrid, kind, bulk) => number`, one alchemy attempt's coin fee
  * @param {number} [input.marketTax] - Sell tax rate
@@ -2027,6 +2016,7 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  *   partlyPricedEnhancementSessions: number,
  *   unpricedProductionActions: number,
  *   partialOfflineSessions: number,
+ *   partlyPricedChests: number,
  *   unpricedSourceItems: Object<string, Array<string>>,
  *   combatBasis: {lootLogDays: number, sessionDays: number, liveDays: number, archiveDays: number,
  *     uncoveredDays: number, sessions: number, emptySessions: number, sessionsHeld: number,
@@ -2058,17 +2048,17 @@ export function attributeGoldSources(input) {
         archivedSessionCount = combatSessions.length,
         price = () => null,
         // Cost-basis lookups fall further than income ones: an alchemy input
-        // or an opened chest with no market price can still have a material
-        // cost or an expected value, and "what did this consume" is exactly
-        // the question those answer. Defaults to the plain pricer.
+        // with no market price can still have a material cost or an expected
+        // value, and "what did this consume" is exactly the question those answer. Defaults to the plain pricer.
         basisPrice = price,
         // What net worth carries an item at, for gains the market cannot price
         // — see `createHoldingPricer`. Defaults to the plain pricer.
         holdingPrice = price,
         // Which chest key a chest takes to open: `(chestHrid) => keyHrid|null`
         chestKeyOf = () => null,
-        // What net worth takes off an unopened chest for that key: `(keyHrid) => number|null`
-        chestKeyDeducted = () => null,
+        // What net worth carries an opened chest and its key at: `(itemHrid) => {value, partial}|null`.
+        // Defaults to the gain pricer, every price of it whole
+        carriedAt = null,
         // An alchemy item's bulk multiplier, for sessions that did not record one: `(itemHrid) => number|null`
         bulkOf = () => null,
         // The coins one alchemy attempt costs: `(itemHrid, kind, bulk) => number`
@@ -2233,14 +2223,17 @@ export function attributeGoldSources(input) {
     let unpricedChestItems = 0;
     let unpricedChests = 0;
     let unpricedChestKeys = 0;
+    let partlyPricedChests = 0;
+    const chestCarriedAt = carriedAt || wholePrices(dropPrice);
     for (const row of chestDays || []) {
         if (!row?.d) continue;
-        const day = chestOpeningDayValue(row, dropPrice, basisPrice, chestKeyOf, price, chestKeyDeducted);
+        const day = chestOpeningDayValue(row, dropPrice, chestCarriedAt, chestKeyOf);
         add(row.d, 'chests', day.value);
         if (!inWindow.has(row.d)) continue;
         unpricedChestItems += day.unpricedItems;
         unpricedChests += day.unpricedChests;
         unpricedChestKeys += day.unpricedKeys;
+        partlyPricedChests += day.partlyPricedChests;
     }
 
     // Alchemy and enhancement runs are spread over the days they ran, for the
@@ -2570,6 +2563,8 @@ export function attributeGoldSources(input) {
         unpricedChestItems,
         unpricedChests,
         unpricedChestKeys,
+        // Openings whose chest or key net worth itself only carries at a minimum
+        partlyPricedChests,
         unpricedMarketFills,
         // Per priced row (see PRICED_SOURCE_KINDS), the distinct items in the window that had no price and were
         // counted at nothing: `{combat: ['/items/x', '/items/y+3'], ...}`, a key absent or [] when none

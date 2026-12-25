@@ -84,6 +84,7 @@ vi.mock('../../utils/performance-monitor.js', () => ({
 }));
 vi.mock('./networth-calculator.js', () => ({
     calculateNetworth: async () => null,
+    networthCarriedValue: () => null,
     networthUnitValue: () => 0,
     GUILD_RATE_UNKNOWN_NOTE: 'no exchange rate yet — open the Guild Shop exchange to read it',
 }));

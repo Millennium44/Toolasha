@@ -583,6 +583,22 @@ export function networthBaseValue(itemHrid, side) {
 }
 
 /**
+ * What net worth carries one of a base item at, and whether that is a minimum. Unlike `networthUnitValue` this
+ * tells an item worth 0 (a chest whose key costs more than its contents) from one nothing can value.
+ *
+ * Exported for the gold attribution's chest row, which takes off an opened chest exactly what the total held.
+ *
+ * @param {string} itemHrid - Item HRID
+ * @returns {{value: number, partial: boolean}|null} null when nothing can value it
+ */
+export function networthCarriedValue(itemHrid) {
+    const { price, partial } = priceWithPartial(itemHrid, 0);
+    const value = price || 0;
+    if (value === 0 && !partial && !(valuedOnContents(itemHrid, 0)?.value > 0)) return null;
+    return { value, partial };
+}
+
+/**
  * Calculate value for currency items
  * @param {string} itemHrid - Item HRID
  * @param {Function} [creditRates] - One run's credit rate tables (see createCreditRateMemo)

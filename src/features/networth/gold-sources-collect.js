@@ -46,7 +46,7 @@ import combatLootRecorder from './combat-loot-recorder.js';
 import itemFlowRecorder from './item-flow-recorder.js';
 import { withBookedOfflineWindows } from './gold-sources.js';
 import { getItemPrice } from '../../utils/market-data.js';
-import { calculateCraftingCostDetailed, networthUnitValue } from './networth-calculator.js';
+import { calculateCraftingCostDetailed, networthCarriedValue, networthUnitValue } from './networth-calculator.js';
 import expectedValueCalculator from '../market/expected-value-calculator.js';
 import { getUntradableCapeValue } from '../enhancement/untradable-cape-value.js';
 import { getAlchemyCoinCost } from '../../utils/alchemy-fees.js';
@@ -54,7 +54,6 @@ import { MARKET_TAX } from '../../utils/profit-constants.js';
 import { isUntradableCape } from '../../utils/untradable-cape.js';
 import { characterKey } from '../../utils/character-key.js';
 import { DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
-import { getKeyUnitCost } from '../../utils/key-cost.js';
 
 /**
  * Where the task reroll tracker keeps the tasks that have left the board, and
@@ -208,6 +207,28 @@ export function createHoldingPricer(price = createPricer()) {
         }
         cache.set(key, value);
         return value;
+    };
+}
+
+/**
+ * What net worth carries an opened chest or its key at, with whether that is a minimum. Memoised like
+ * `createPricer`; a lookup that throws reads as unpriced.
+ *
+ * @returns {Function} `(itemHrid) => {value: number, partial: boolean}|null`
+ */
+export function createCarriedPricer() {
+    const cache = new Map();
+    return (itemHrid) => {
+        if (!itemHrid) return null;
+        if (cache.has(itemHrid)) return cache.get(itemHrid);
+        let carried = null;
+        try {
+            carried = networthCarriedValue(itemHrid);
+        } catch {
+            carried = null;
+        }
+        cache.set(itemHrid, carried);
+        return carried;
     };
 }
 
@@ -374,7 +395,7 @@ export async function collectGoldSourceInputs({ price = createPricer() } = {}) {
         holdingPrice: createHoldingPricer(price),
         chestKeyOf: (chestHrid) =>
             dataManager.getItemDetails?.(chestHrid)?.openKeyItemHrid || DUNGEON_CHEST_CHEST_KEYS[chestHrid] || null,
-        chestKeyDeducted: getKeyUnitCost,
+        carriedAt: createCarriedPricer(),
         bulkOf: (itemHrid) => dataManager.getItemDetails?.(itemHrid)?.alchemyDetail?.bulkMultiplier ?? null,
         alchemyFeeOf: (itemHrid, kind, bulk) => getAlchemyCoinCost(dataManager.getItemDetails?.(itemHrid), kind, bulk),
         marketTax: MARKET_TAX,

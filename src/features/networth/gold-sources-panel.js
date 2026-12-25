@@ -103,6 +103,8 @@ export function sourceShortMark(attribution, key) {
     // Welcome Back sessions leave unpriced items out on either side (gained or consumed), so the net is
     // an estimate in neither direction
     if (key === 'offline' && attribution?.partialOfflineSessions > 0) return '~ ';
+    // Opened chests come off at what net worth carried them at, here a minimum: a cost that is understated
+    if (key === 'chests' && attribution?.partlyPricedChests > 0) return '~ ';
     const kind = PRICED_SOURCE_KINDS[key];
     if (!kind || !(attribution?.unpricedSourceItems?.[key]?.length > 0)) return '';
     return kind === 'income' ? '≥ ' : '~ ';
@@ -116,7 +118,8 @@ export function sourceShortMark(attribution, key) {
  */
 export function netShortMark(attribution) {
     return Object.keys(PRICED_SOURCE_KINDS).some((key) => attribution?.unpricedSourceItems?.[key]?.length > 0) ||
-        attribution?.partialOfflineSessions > 0
+        attribution?.partialOfflineSessions > 0 ||
+        attribution?.partlyPricedChests > 0
         ? '~ '
         : '';
 }
@@ -141,6 +144,7 @@ export function unpricedSourceLines(attribution) {
     }
     const partial = attribution?.partialOfflineSessions || 0;
     if (partial > 0) lines.push(offlinePartialLine(partial));
+    if (attribution?.partlyPricedChests > 0) lines.push(chestPartialLine(attribution.partlyPricedChests));
     return lines;
 }
 
@@ -150,6 +154,14 @@ export function unpricedSourceLines(attribution) {
  */
 function offlinePartialLine(count) {
     return `${SOURCE_META.offline.label}: ${plural(count, 'Welcome Back session')} had an item with no price that counted as nothing, so this row is only an estimate`;
+}
+
+/**
+ * @param {number} count - Chests opened in the window that net worth carried at a minimum
+ * @returns {string} The line the panel, the hover and the copied text share
+ */
+function chestPartialLine(count) {
+    return `${SOURCE_META.chests.label}: ${plural(count, 'chest')} had contents or a key not fully priced, so net worth held ${count === 1 ? 'it' : 'them'} at a minimum and this row takes off that same minimum`;
 }
 
 /**
@@ -702,9 +714,11 @@ export function buildTotalsTable(attribution) {
                     ? `\n${mark.trim()} ${
                           key === 'offline'
                               ? offlinePartialLine(attribution.partialOfflineSessions)
-                              : unpricedSourceLines({
-                                    unpricedSourceItems: { [key]: attribution.unpricedSourceItems[key] },
-                                })[0]
+                              : key === 'chests'
+                                ? chestPartialLine(attribution.partlyPricedChests)
+                                : unpricedSourceLines({
+                                      unpricedSourceItems: { [key]: attribution.unpricedSourceItems[key] },
+                                  })[0]
                       }.`
                     : ''),
             basis,
