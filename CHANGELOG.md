@@ -63,7 +63,7 @@ The watchlist, treasure tracker, transmute walk and Combat Sim key costs show â‰
 
 ### Deleted history stays deleted
 
-- Loot log runs, net worth points, archived listings and cleared notices no longer come back after a deletion, also when two devices' clocks disagree.
+- Loot log runs, net worth points and archived listings no longer come back after a deletion, also when two devices' clocks disagree.
 - Listings imported soon after a deletion are no longer lost later.
 - An old game tab no longer erases newer party and whisper history.
 
