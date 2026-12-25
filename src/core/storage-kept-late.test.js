@@ -265,7 +265,8 @@ describe('a kept write that commits late', () => {
 
     test('marks everything a committed write stood on, however deep', async () => {
         fake.holds.refuse = true;
-        await storage.set('record', { a: 1 }, 'settings', true, options);
+        // A queued clear stays a level of its own under what is refused after it
+        storage.set('record', {}, 'settings', false);
         await storage.set('record', { b: 2 }, 'settings', true, options);
         fake.holds.refuse = false;
         const first = storage.pendingWrites.get('settings:record').over[0];
@@ -348,6 +349,79 @@ describe('a kept write that commits late', () => {
         await release();
         fake.holds.refuse = true;
         await storage.set('record', { c: 3 }, 'settings', true, retry);
+        fake.holds.refuse = false;
+        await vi.advanceTimersByTimeAsync(30_000);
+
+        expect(fake.data.get('record')).toEqual({ a: 1, b: 2, c: 3 });
+    });
+
+    test('goes with a flush while the immediate write carrying it is still out', async () => {
+        const real = fake.db.transaction;
+        let abort;
+        storage.db.transaction = () => {
+            storage.db.transaction = real;
+            const store = { get: () => ({}), put: () => ({}) };
+            const transaction = { objectStore: () => store };
+            abort = () => transaction.onabort();
+            return transaction;
+        };
+        storage.set('record', { a: 1 }, 'settings', true, options);
+        await vi.advanceTimersByTimeAsync(10);
+        storage.set('record', { b: 2 }, 'settings', false, options);
+        // The flush's report comes after the abort, as one behind it in the store would
+        const release = slow();
+        const flushed = storage.flushAll();
+        await vi.advanceTimersByTimeAsync(10);
+        abort();
+        await vi.advanceTimersByTimeAsync(10);
+        await release();
+        await flushed;
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(fake.data.get('record')).toEqual({ a: 1, b: 2 });
+    });
+
+    test.each([
+        ['immediate', true],
+        ['debounced', false],
+    ])('keeps one level however many %s saves are refused', async (_name, immediate) => {
+        const landed = vi.fn();
+        fake.holds.refuse = true;
+        for (let i = 0; i < 20; i += 1) {
+            storage.set('record', { [`f${i}`]: i }, 'settings', immediate, { ...options, onLanded: landed });
+            await vi.advanceTimersByTimeAsync(immediate ? 10 : 3100);
+        }
+        const queued = storage.pendingWrites.get('settings:record');
+        expect((queued.over?.length || 0) + (queued.held?.parts.length || 0)).toBeLessThanOrEqual(1);
+
+        fake.holds.refuse = false;
+        await storage.flushAll();
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(Object.keys(fake.data.get('record'))).toHaveLength(20);
+    });
+
+    test('keeps a queued clear under the flattened levels', async () => {
+        fake.data.set('record', { old: 1 });
+        fake.holds.refuse = true;
+        storage.set('record', {}, 'settings', false);
+        for (const value of [{ a: 1 }, { b: 2 }, { c: 3 }]) {
+            await storage.set('record', value, 'settings', true, options);
+        }
+        fake.holds.refuse = false;
+        await storage.flushAll();
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(fake.data.get('record')).toEqual({ a: 1, b: 2, c: 3 });
+    });
+
+    test('keeps what a refused level stands on after its own timer fails', async () => {
+        fake.holds.refuse = true;
+        await storage.set('record', { a: 1 }, 'settings', true, options);
+        storage.pendingWrites.get('settings:record').opaque = true;
+        await storage.set('record', { b: 2 }, 'settings', true, options);
+        await vi.advanceTimersByTimeAsync(3100);
+        await storage.set('record', { c: 3 }, 'settings', true, options);
         fake.holds.refuse = false;
         await vi.advanceTimersByTimeAsync(30_000);
 
