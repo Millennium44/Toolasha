@@ -212,7 +212,9 @@ export const SOURCE_META = {
         label: 'Alchemy',
         measured: true,
         source: 'Alchemy session stores',
-        note: 'Recorded transmute, decompose and coinify results, less the items and catalysts consumed.',
+        note:
+            'Recorded transmute, decompose and coinify results, less the items and catalysts consumed. ' +
+            'Time spent offline is left to the offline row.',
     },
     enhancement: {
         label: 'Enhancement',
@@ -1958,13 +1960,14 @@ export function attributeGoldSources(input) {
     for (const session of alchemySessions || []) {
         const t = num(session?.startTime);
         if (!t) continue;
-        const shares = daySharesOfSpan(t, sessionSpanEnd(session, t));
+        const end = sessionSpanEnd(session, t);
         const net = alchemySessionNet(session, price, basisPrice, bulkOf);
         if (net === null) {
-            if (shares.some(({ day }) => inWindow.has(day))) unpricedAlchemySessions += 1;
+            if (spanInWindow(t, end)) unpricedAlchemySessions += 1;
             continue;
         }
-        for (const { day, share } of shares) add(day, 'alchemy', net * share);
+        // A run resumed after a login took in what it made while offline, and the offline row counts that whole
+        spreadOnline(net, t, end, offlineWindows, (day, value) => add(day, 'alchemy', value));
     }
 
     let unpricedEnhancementSessions = 0;

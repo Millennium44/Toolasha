@@ -674,6 +674,33 @@ describe('attributeGoldSources', () => {
         expect(result.totals.sources.combat).toBeGreaterThan(0);
     });
 
+    test('what an alchemy run made while offline is left to the offline row', () => {
+        // Ten hours at a steady net of 100 an hour, four of them offline; the offline row has those four
+        const start = dayStart('2026-08-20') + 3600_000;
+        const at = (hour) => start + hour * 3600_000;
+        const session = {
+            startTime: start,
+            lastActivityTime: at(10),
+            inputItemHrid: '/items/log',
+            totalAttempts: 100,
+            results: { '/items/cheese': { count: 20 } },
+        };
+        const alchemy = (offline, over = {}) =>
+            attributeGoldSources({
+                from: D18,
+                to: D20,
+                price,
+                alchemySessions: [{ ...session, ...over }],
+                productionDays: [{ d: '2026-08-20', offlineProfit: 400 }],
+                combatLootDays: [{ d: '2026-08-20', runs: {}, offline }],
+            }).totals.sources;
+        expect(alchemy([])).toMatchObject({ alchemy: 1000, offline: 400 });
+        expect(alchemy([[at(3), at(7)]]).alchemy).toBeCloseTo(600, 6);
+        expect(alchemy([[at(-2), at(-1)]]).alchemy).toBe(1000);
+        // A session with no recorded end is its start instant, which was online
+        expect(alchemy([[at(3), at(7)]], { lastActivityTime: undefined }).alchemy).toBe(1000);
+    });
+
     test('offline income is its own row', () => {
         const result = attributeGoldSources({
             ...base,
