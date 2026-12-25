@@ -661,13 +661,17 @@ export function calculatePlayerStats(playerData, durationSeconds = null) {
     const keyDataBid = calculateKeyCosts(playerData.loot, duration, { side: 'bid' });
     // Keys bought at the ask because nobody bids for them. A crafted key is priced from its materials instead,
     // and a custom price or an Iron Cow value is not read off the book at all
-    const keysBidFromAsk = keyDataBid.breakdown.filter(
-        (row) =>
-            row.keyCost?.cheaper !== 'craft' &&
-            !ironCowBook(row.itemHrid) &&
-            !(marketAPI.getPrice(row.itemHrid)?.bid > 0) &&
-            getItemPriceInfo(row.itemHrid, { mode: 'bid', context: 'profit', side: 'buy' })?.source !== 'custom'
-    ).length;
+    const offBook = (row) =>
+        Boolean(ironCowBook(row.itemHrid)) ||
+        getItemPriceInfo(row.itemHrid, { mode: 'bid', context: 'profit', side: 'buy' })?.source === 'custom';
+    const hasBid = (row) => marketAPI.getPrice(row.itemHrid)?.bid > 0;
+    const crafted = (row) => row.keyCost?.cheaper === 'craft';
+    const keysBidFromAsk = keyDataBid.breakdown.filter((row) => !crafted(row) && !offBook(row) && !hasBid(row)).length;
+    // Keys the key setting itself priced at bid, for the panel's ask-cost cases to say so
+    const keysAtBid =
+        keyData.pricingMode === 'bid'
+            ? keyBreakdown.filter((row) => crafted(row) || (!offBook(row) && hasBid(row))).length
+            : 0;
 
     // Calculate total experience
     const totalExp = calculateTotalExperience(playerData.experience);
@@ -703,6 +707,7 @@ export function calculatePlayerStats(playerData, durationSeconds = null) {
         dailyKeyCostsBid: keyDataBid.dailyCost,
         unpricedKeysBid: keyDataBid.unpriced,
         keysBidFromAsk,
+        keysAtBid,
         keyBreakdown,
         // Keys the run used that nothing prices: left out of the key costs, so the profit reads high
         unpricedKeys: keyData.unpriced,

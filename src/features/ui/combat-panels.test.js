@@ -40,7 +40,7 @@ vi.mock('../../core/config.js', () => ({
     default: {
         Z_FLOATING_PANEL: 1100,
         getSetting: (key, fallback) => state.settings[key] ?? fallback ?? false,
-        getSettingValue: (key, fallback) => fallback,
+        getSettingValue: (key, fallback) => state.settings[key] ?? fallback,
     },
 }));
 vi.mock('../../core/data-manager.js', () => ({
@@ -1450,5 +1450,29 @@ describe('the bid cost cases', () => {
         expect(own.dailyKeyCosts).toBe(3_600_000);
         spy.mockRestore();
         loaded.mockRestore();
+    });
+
+    test('an ask-cost case says when the key setting priced its keys at bid', () => {
+        const spy = vi.spyOn(marketAPI, 'getPrice').mockImplementation((hrid) => books[hrid] || null);
+        state.openable = { '/items/chimerical_chest': true };
+        state.stats = { durationSeconds: 86400, totalEncounters: 1, players: [player] };
+        profitPanel.show();
+        expect(profitPanel.panel.textContent).toContain('Revenue (Ask) - Cost (Ask)');
+        profitPanel.hide();
+
+        state.settings.profitCalc_keyPricingMode = 'bid';
+        profitPanel.show();
+        const text = profitPanel.panel.textContent;
+        expect(text).toContain('Revenue (Bid) - Cost (Ask, keys at bid)');
+        expect(text).toContain('Revenue (Ask) - Cost (Ask, keys at bid)');
+        expect(text).toContain('Revenue (Bid) - Cost (Bid)');
+        profitPanel.hide();
+
+        // Nobody bids for either key: both were charged the ask, so nothing is "at bid"
+        spy.mockImplementation((hrid) => (books[hrid] ? { ...books[hrid], bid: null } : null));
+        profitPanel.show();
+        expect(profitPanel.panel.textContent).toContain('Revenue (Ask) - Cost (Ask)');
+        expect(profitPanel.panel.textContent).not.toContain('keys at bid');
+        spy.mockRestore();
     });
 });

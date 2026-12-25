@@ -2243,6 +2243,9 @@ function profitCases(stats) {
         keysFromAsk: stats.keysBidFromAsk || 0,
     });
 
+    // Keys follow their own pricing setting, so an ask-cost case says when that setting priced them at bid
+    const askCost = stats.keysAtBid > 0 ? 'Ask, keys at bid' : 'Ask';
+
     // All four ways round the book, each once. Lazy, Mid and Patient are the
     // three worth a name; Ask - Ask is the fourth corner — everything at the
     // asking price, which is the optimistic reading and the one HWhat shows
@@ -2254,7 +2257,7 @@ function profitCases(stats) {
             title: 'Lazy Profit',
             shorthand: 'Bid - Ask',
             color: ROW_COLORS.good,
-            equation: 'Revenue (Bid) - Cost (Ask)',
+            equation: `Revenue (Bid) - Cost (${askCost})`,
             revenue: revenue.bid,
             cost: cost.ask,
         },
@@ -2284,7 +2287,7 @@ function profitCases(stats) {
             title: 'Ask - Ask',
             shorthand: '',
             color: '#c79ae8',
-            equation: 'Revenue (Ask) - Cost (Ask)',
+            equation: `Revenue (Ask) - Cost (${askCost})`,
             revenue: revenue.ask,
             cost: cost.ask,
         },
