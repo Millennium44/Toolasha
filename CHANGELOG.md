@@ -34,7 +34,7 @@ The watchlist, treasure tracker, transmute walk and Combat Sim key costs show â‰
 ### Refined capes and mirrors are priced right
 
 - Refined capes no longer overcount the plain capes a Philosopher's Mirror route uses, so their value and your net worth can drop.
-- The enhancing panel's Mirror Cost for refined items now counts plain copies instead of refined ones.
+- The enhancing panel's Mirror Cost for refined items now counts plain copies instead of refined ones, and shows â‰¥ when a cape's copy counts as nothing.
 - The enhancement tracker's luck line, factors and expected cost are right on short runs, and queued enhancing limits by protections more accurately.
 
 ### Crafting profit times every step of a chain
@@ -46,13 +46,14 @@ The watchlist, treasure tracker, transmute walk and Combat Sim key costs show â‰
 ### Weapon Switch and skilling goals give better advice
 
 - Weapon Switch no longer puts a skilling charm on a combat kit, and only offers abilities your Intelligence level lets you learn.
-- The Lab Sim's skilling goal plan counts selling a piece shared by several skills once, and no longer calls a goal unreachable when a stronger upgrade for the same slot gets there.
+- The Lab Sim's skilling goal plan counts selling a piece shared by several skills once, shows matching steps and totals when you stop it, and no longer calls a goal unreachable when a stronger upgrade for the same slot gets there.
 
 ### Smaller fixes to crafting, volume and Iron Bell figures
 
 - The achievement finisher counts all five Expert charms a Master charm needs.
 - Volume stats no longer split bought and sold using prices from before a gap, or an empty side of the book.
 - Craft & Enhance says when a row's traded volume was not looked up, and dungeon token tooltips when a craft suggestion's price is estimated.
+- Calibration's median outcome no longer leans low on short enhancing runs.
 - The Iron Bell helper no longer queues foraging the essence you hold already covers.
 
 ### Smaller fixes on screen
