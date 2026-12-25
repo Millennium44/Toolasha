@@ -3068,6 +3068,8 @@ class GuildTrials {
     constructor() {
         this.initialized = false;
         this._lifetime = 0;
+        /** The last switch-off's stand-down, which a switch-on waits for — see _watchInfoSetting() */
+        this._standingDown = null;
         /** Unregisters the `guildTrialsInfo` listener that outlives cleanup — see _watchInfoSetting() */
         this.unwatchInfoSetting = null;
         this.unregister = [];
@@ -3355,6 +3357,7 @@ class GuildTrials {
 
         this.characterId = dataManager.getCurrentCharacterId?.() ?? null;
         const characterId = this.characterId;
+        const lifetime = this._lifetime;
         this.guildName = this._resolveGuildName();
         guildTrialRecorder.setGuildName(this.guildName);
         guildTrialAbilities.setGuildName?.(this.guildName);
@@ -3397,7 +3400,8 @@ class GuildTrials {
         this.workBases = { ...storedBases, ...this.workBases };
         this._purgeWorkBases();
 
-        if (this.characterId !== characterId) return;
+        // Nor a run switched off during those reads: a later one does its own
+        if (this.characterId !== characterId || this._lifetime !== lifetime) return;
         this._adoptAutoOpenedKey(autoOpened);
         this._adoptStored(stored);
         // The login payload was noted before the record was in hand
@@ -3442,10 +3446,11 @@ class GuildTrials {
      * before the gate in `initialize` for the same reason, and the previous one
      * is dropped first so re-initialising cannot stack them.
      *
-     * Turning it off takes the blocks down rather than merely stopping their
-     * refresh: `_render` returns early on the same setting, so what was already
-     * injected would otherwise stay on screen indefinitely, contradicting the
-     * checkbox that turned it off.
+     * Turning it off stands the whole feature down, as a character switch does,
+     * rather than merely stopping the blocks' refresh: `_render` returns early on
+     * the same setting, so what was already injected would otherwise stay on
+     * screen, and the Damage button, the recorder and the trial history ran on
+     * under a master switch that said off.
      * @returns {void}
      * @private
      */
@@ -3453,22 +3458,36 @@ class GuildTrials {
         this.unwatchInfoSetting?.();
         this.unwatchInfoSetting = config.onSettingChange('guildTrialsInfo', (enabled) => {
             if (enabled) {
-                this.initialize().catch((error) => {
+                this._startAfterStandDown().catch((error) => {
                     console.error('[GuildTrials] Starting up after the setting was turned on failed:', error);
                 });
                 return;
             }
+            // Only a running feature: a repeated "off" must not hand back `guildLoadoutCapture`'s
+            // owner count a second time, which would take its listeners from the guild roster
+            if (this.initialized) this._standingDown = standDownGuildTrials();
             try {
                 document.querySelectorAll(`.${CSS_CLASS}`).forEach((el) => el.remove());
-                restoreFightGrids();
                 document.querySelectorAll(`.${BOX_ROW_CLASS}`).forEach((row) => {
                     if (!row.querySelector(`.${CSS_CLASS}`)) row.remove();
                 });
-                this.blockHtml.clear();
             } catch (error) {
                 console.error('[GuildTrials] Taking the trial blocks down failed:', error);
             }
         });
+    }
+
+    /**
+     * Start again once a switch-off has finished: the trace's stand-down is async, and its tail would
+     * wipe the state of a trace started under it.
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _startAfterStandDown() {
+        await this._standingDown;
+        // Switched off again while that was finishing
+        if (!config.getSetting('guildTrialsInfo', true)) return;
+        await this.initialize();
     }
 
     /**
@@ -7540,24 +7559,30 @@ class GuildTrials {
 
 const guildTrials = new GuildTrials();
 
+/**
+ * Stand the feature down, for a character switch or for its own setting going off.
+ *
+ * Async because the diagnostic trace has to flush the departing character's
+ * pending lines under their keys and empty its memory before the arriving
+ * character's initialize() reads their own manifest — a trace left in hand
+ * makes `_restore()` short-circuit and the two characters share one trace.
+ * @returns {Promise<void>}
+ */
+async function standDownGuildTrials() {
+    try {
+        closeTrialInputCapture();
+        guildTrials.cleanup();
+        await guildTrialTrace.disable?.();
+    } catch (error) {
+        console.error('[Guild Trials] Disable failed part-way:', error);
+        guildTrials.initialized = false;
+    }
+}
+
 export default {
     name: 'Guild Trials',
     initialize: () => guildTrials.initialize(),
-    // Async because the diagnostic trace has to flush the departing character's
-    // pending lines under their keys and empty its memory before the arriving
-    // character's initialize() reads their own manifest — a trace left in hand
-    // makes `_restore()` short-circuit and the two characters share one trace.
-    cleanup: async () => {
-        try {
-            closeTrialInputCapture();
-            guildTrials.cleanup();
-            await guildTrialTrace.disable?.();
-        } catch (error) {
-            console.error('[Guild Trials] Disable failed part-way:', error);
-        } finally {
-            guildTrials.initialized = false;
-        }
-    },
+    cleanup: standDownGuildTrials,
 };
 
 export { guildTrials };

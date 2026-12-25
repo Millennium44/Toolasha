@@ -2828,11 +2828,57 @@ describe('the panel, end to end', () => {
         expect(document.querySelectorAll('.mwi-trial-info')).toHaveLength(0);
     });
 
-    test('switching it back on draws again without a reload', () => {
+    test('switching it off mid-session takes the Damage button away and stops listening', async () => {
+        const recorder = (await import('./guild-trial-recorder.js')).default;
+        const cleanedUp = vi.spyOn(recorder, 'cleanup');
+        document.body.innerHTML =
+            '<div class="GuildPanel_guildPanel__z"><div class="TabsComponent_tabsContainer__t">' +
+            '<div role="tablist" class="MuiTabs-flexContainer"><button role="tab">Overview</button></div></div></div>';
+        guildTrials._ensureScoreboardTabButton();
+        const button = () => document.querySelector('[data-mwi-scoreboard-tab]');
+        expect(button()).not.toBeNull();
+
+        flipSetting('guildTrialsInfo', false);
+
+        expect(button()).toBeNull();
+        expect(game.wsHandlers['guild_updated']).toBeUndefined();
+        expect(game.wsHandlers['guild_trial_signup_updated']).toBeUndefined();
+        expect(guildTrials.samplerId).toBeNull();
+        expect(cleanedUp).toHaveBeenCalledTimes(1);
+
+        // Notified "off" again (a settings resave): the loadout capture's owner count is handed back once
+        flipSetting('guildTrialsInfo', false);
+        expect(cleanedUp).toHaveBeenCalledTimes(1);
+        cleanedUp.mockRestore();
+    });
+
+    test('off and on again at once ends with one running feature', async () => {
+        const trace = (await import('./guild-trial-trace.js')).default;
+        let finish;
+        trace.disable = vi.fn(() => new Promise((resolve) => (finish = resolve)));
+        const started = vi.spyOn(trace, 'initialize');
+        try {
+            flipSetting('guildTrialsInfo', false);
+            flipSetting('guildTrialsInfo', true);
+            await Promise.resolve();
+            // The trace still standing down would wipe one started under it
+            expect(started).not.toHaveBeenCalled();
+            finish();
+            await vi.waitFor(() => expect(guildTrials.initialized).toBe(true));
+            expect(started).toHaveBeenCalledTimes(1);
+            expect(game.wsHandlers['guild_updated']).toBeDefined();
+        } finally {
+            delete trace.disable;
+            started.mockRestore();
+        }
+    });
+
+    test('switching it back on draws again without a reload', async () => {
         fire(buildTab([{ name: 'Trial Chameleon', level: 140, bar: '618,000 / 618,000' }]));
         flipSetting('guildTrialsInfo', false);
 
         flipSetting('guildTrialsInfo', true);
+        await vi.waitFor(() => expect(guildTrials.initialized).toBe(true));
         fire(buildTab([{ name: 'Trial Chameleon', level: 140, bar: '618,000 / 618,000' }]));
 
         expect(document.querySelectorAll('.mwi-trial-info').length).toBeGreaterThan(0);
