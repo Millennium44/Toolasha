@@ -23,7 +23,7 @@ import { classTagIconHTML } from './class-weapon.js';
 import { BOARD_COLORS, escapeText } from './damage-board.js';
 import { BUTTON_LOOK, GAME_COLORS, GAME_FRAME } from './game-look.js';
 import { registerEscapeClose } from './panel-escape.js';
-import { PLAYER_PALETTE, pickedColor, playerColor, setPlayerColor } from './player-colors.js';
+import { PLAYER_PALETTE, pickedColor, playerColor, previewPlayerColor, setPlayerColor } from './player-colors.js';
 import { markToolashaSurface } from './surface-marker.js';
 
 /** Carried by every marker; its value is the player's name */
@@ -137,8 +137,10 @@ let current = null;
 /** Close the menu, if one is open */
 export function closePlayerMenu() {
     if (!current) return;
-    const { element, escape, outside } = current;
+    const { element, escape, outside, commit } = current;
     current = null;
+    // A picker dragged but not finished ends here: keep what is on screen
+    commit();
     escape?.release();
     document.removeEventListener('mousedown', outside, true);
     element.remove();
@@ -195,6 +197,14 @@ export function openPlayerMenu(anchor, name, onChange = () => {}) {
     title.style.cssText = `font-weight:700; color:${playerColor(name)}; overflow:hidden; text-overflow:ellipsis;`;
     menu.appendChild(title);
 
+    // The custom color being dragged, not yet saved
+    let dragged = null;
+    const commit = () => {
+        if (dragged === null) return;
+        setPlayerColor(name, dragged);
+        dragged = null;
+    };
+
     if (classes) {
         const set = classOverrideFor(name);
         const heading = document.createElement('div');
@@ -244,8 +254,15 @@ export function openPlayerMenu(anchor, name, onChange = () => {}) {
         custom.value = set || playerColor(name);
         custom.title = 'Any color. One too dark to read is lightened.';
         custom.style.cssText = 'width:20px; height:16px; padding:0; border:none; background:none; cursor:pointer;';
+        // `input` fires for every step of a drag: show it, and save once when the pick ends
         custom.addEventListener('input', () => {
-            setPlayerColor(name, custom.value);
+            dragged = custom.value;
+            previewPlayerColor(name, dragged);
+            changed();
+        });
+        custom.addEventListener('change', () => {
+            dragged = custom.value;
+            commit();
             changed();
         });
         row.appendChild(custom);
@@ -258,6 +275,7 @@ export function openPlayerMenu(anchor, name, onChange = () => {}) {
         row.addEventListener('click', (event) => {
             const button = event.target.closest('button');
             if (!button || button.dataset.color === undefined) return;
+            dragged = null;
             setPlayerColor(name, button.dataset.color || null);
             closePlayerMenu();
             changed();
@@ -284,6 +302,6 @@ export function openPlayerMenu(anchor, name, onChange = () => {}) {
         if (!menu.contains(event.target)) closePlayerMenu();
     };
     document.addEventListener('mousedown', outside, true);
-    current = { element: menu, escape: registerEscapeClose(closePlayerMenu), outside };
+    current = { element: menu, escape: registerEscapeClose(closePlayerMenu), outside, commit };
     return menu;
 }

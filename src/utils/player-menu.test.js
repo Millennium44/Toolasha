@@ -15,9 +15,11 @@ const opts = vi.hoisted(() => ({ settings: { combatPlayerColors: true, combatCla
 vi.mock('../core/config.js', () => ({
     default: { getSetting: (key) => opts.settings[key] ?? false, Z_POPUP: 9000 },
 }));
-vi.mock('../core/storage.js', () => ({
-    default: { get: async (_key, _store, fallback) => fallback, set: async () => {} },
-}));
+const writes = vi.hoisted(() => ({ set: null }));
+vi.mock('../core/storage.js', () => {
+    writes.set = vi.fn(async () => true);
+    return { default: { get: async (_key, _store, fallback) => fallback, set: writes.set } };
+});
 // The weapon sprite needs game data; a text chip is what the menu falls back to
 vi.mock('./class-weapon.js', () => ({ classTagIconHTML: () => '' }));
 
@@ -168,5 +170,55 @@ describe('the menu', () => {
         openPlayerMenu(document.body, 'Abe');
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         expect(menu()).toBeNull();
+    });
+});
+
+describe('the custom color picker', () => {
+    const drag = (input, ...values) => {
+        for (const value of values) {
+            input.value = value;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+    };
+    const open = (onChange) => {
+        openPlayerMenu(document.body, 'Abe', onChange);
+        return menu().querySelector('input[type="color"]');
+    };
+
+    test('a drag previews every step and saves once when the pick ends', async () => {
+        const redraw = vi.fn();
+        const input = open(redraw);
+        writes.set.mockClear();
+
+        drag(input, '#ff0000', '#00ff00', '#ffee58');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(writes.set).not.toHaveBeenCalled();
+        expect(pickedColor('Abe')).toBe('#ffee58');
+        expect(redraw).toHaveBeenCalledTimes(3);
+
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(writes.set).toHaveBeenCalledTimes(1);
+        closePlayerMenu();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(writes.set).toHaveBeenCalledTimes(1);
+    });
+
+    test('closing the menu mid-pick saves what is shown', async () => {
+        const input = open(() => {});
+        writes.set.mockClear();
+        drag(input, '#ffee58');
+        closePlayerMenu();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(writes.set).toHaveBeenCalledTimes(1);
+        expect(pickedColor('Abe')).toBe('#ffee58');
+    });
+
+    test('a swatch chosen after a drag wins over the dragged color', async () => {
+        const input = open(() => {});
+        drag(input, '#ffee58');
+        menu().querySelector(`[data-color="${PLAYER_PALETTE[1]}"]`).click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(pickedColor('Abe')).toBe(PLAYER_PALETTE[1]);
     });
 });

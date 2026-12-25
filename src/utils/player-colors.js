@@ -56,6 +56,9 @@ export const PANEL_GROUND = '#0e1016';
 /** WCAG AA for normal text */
 export const MIN_CONTRAST = 4.5;
 
+/** nameKey → the color being dragged in a picker, shown but not yet saved */
+const previews = new Map();
+
 /** Names remembered for the page session; a bound, not a feature */
 const MAX_HELD = 2000;
 
@@ -151,7 +154,8 @@ export function hashName(name) {
  * @returns {string|null}
  */
 export function pickedColor(name) {
-    const value = picked.get(name);
+    const stored = picked.get(name);
+    const value = previews.get(nameKey(name)) ?? stored;
     return value ? legibleColor(value) : null;
 }
 
@@ -219,12 +223,24 @@ export function playerColor(name) {
 }
 
 /**
+ * Show a color for a player without saving it, while a picker is being dragged. The next
+ * {@link setPlayerColor} for the name replaces it.
+ * @param {string} name - Player name
+ * @param {string} color - Any hex color
+ */
+export function previewPlayerColor(name, color) {
+    const hex = normalizeHex(color);
+    if (hex) previews.set(nameKey(name), hex);
+}
+
+/**
  * Pick a color for a player, or clear the pick with null.
  * @param {string} name - Player name
  * @param {string|null} color - Any hex color, or null
  * @returns {Promise<void>}
  */
 export async function setPlayerColor(name, color) {
+    previews.delete(nameKey(name));
     if (color === null) held.delete(nameKey(name));
     await picked.set(name, color === null ? null : normalizeHex(color));
 }
@@ -238,4 +254,5 @@ export function loadPlayerColors() {
 export function _resetPlayerColors() {
     picked.reset();
     held.clear();
+    previews.clear();
 }
