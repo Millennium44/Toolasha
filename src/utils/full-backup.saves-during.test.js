@@ -134,6 +134,14 @@ describe('two saves of a key a restore is holding', () => {
         ['a delete, then a debounced set', () => saves.delete(), () => storage.set('k', 'newer'), 'newer'],
         ['a delete, then a set', () => saves.delete(), () => storage.set('k', 'newer', 'settings', true), 'newer'],
         ['a debounced set, then a delete', () => storage.set('k', 'memory'), () => saves.delete(), undefined],
+        ['a change, then a debounced set', () => saves.update(), () => storage.set('k', 'newer'), 'newer'],
+        ['a change, then a set', () => saves.update(), () => storage.set('k', 'newer', 'settings', true), 'newer'],
+        [
+            'a debounced set, then a change',
+            () => storage.set('k', 'memory'),
+            () => storage.update('k', (was) => `${was} changed`),
+            'memory changed',
+        ],
         ['a bulk write, then a set', () => saves.putAll(), () => storage.set('k', 'newer', 'settings', true), 'newer'],
         [
             'a merging set, then a debounced one',
@@ -166,6 +174,43 @@ describe('two saves of a key a restore is holding', () => {
             { a: 1, b: 2 },
         ],
     ];
+
+    test('a page closed and back keeps every save it was holding', async () => {
+        fake.data.set('k', { old: 0 });
+        storage.restoreTabs._hold('r', ['settings']);
+        void storage.set('k', { a: 1 }, 'settings', true, map);
+        void storage.set('other', 'queued');
+        void storage.update('other', (was) => `${was} changed`);
+        void storage.setMany({ several: 1 });
+        await settle();
+        void storage.closeForTeardown();
+        void storage.set('k', { b: 2 }, 'settings', true, map);
+        void storage.set('k', { c: 3 }, 'settings', false, map);
+        await settle();
+        expect([...fake.data.keys()]).toEqual(['k', 'other']);
+        expect(fake.data.get('k')).toEqual({ old: 0 });
+        vi.spyOn(storage, 'openDatabase').mockImplementation(async () => {
+            storage.db = fake.db;
+        });
+        await storage.reopenAfterRestore();
+        await settle();
+        expect(Object.fromEntries(fake.data)).toEqual({ k: { old: 0, a: 1, b: 2, c: 3 }, other: 'queued', several: 1 });
+        storage._dbNulledReason = null;
+    });
+
+    test('a merging save made while the page closes is not replaced by a later one', async () => {
+        fake.data.set('k', { old: 0 });
+        void storage.closeForTeardown();
+        void storage.set('k', { b: 2 }, 'settings', true, map);
+        void storage.set('k', { c: 3 }, 'settings', false, map);
+        vi.spyOn(storage, 'openDatabase').mockImplementation(async () => {
+            storage.db = fake.db;
+        });
+        await storage.reopenAfterRestore();
+        await settle();
+        expect(fake.data.get('k')).toEqual({ old: 0, b: 2, c: 3 });
+        storage._dbNulledReason = null;
+    });
 
     test.each(cases)('%s: both count, in the order made', async (_name, first, second, want) => {
         if (want && typeof want === 'object') fake.data.set('k', { old: 0 });

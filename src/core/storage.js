@@ -1992,7 +1992,9 @@ class Storage {
         const asked = ++this._askedCount;
         if (!fold || options.retry === true) this._replaceWaiting(`${storeName}:${key}`, asked);
         if (this._closingForTeardown) {
-            return this._debouncedSave(key, value, storeName, fold, listeners, true, asked, keepFailed);
+            return immediate
+                ? this._queueHeld(key, value, storeName, fold, listeners, asked, keepFailed)
+                : this._debouncedSave(key, value, storeName, fold, listeners, true, asked, keepFailed);
         }
 
         const retry =
@@ -2582,7 +2584,6 @@ class Storage {
             console.warn(`[Storage] Database not available, cannot update key: ${key}`);
             return null;
         }
-        if (this._heldWrite(storeName, [key])) await this._waitOutHolds(storeName, [key]);
         if (this._refuseDuringRestore(key, storeName, 'save')) return null;
 
         this._emitWrite(storeName, [key], 'local');
@@ -2596,11 +2597,19 @@ class Storage {
         const queued = this._absorbCarried(key, timerKey, superseded);
         const beneath = queued || inFlight;
         const carry = this._carry(timerKey, beneath);
-        let result;
+        let result = null;
+        let refused = false;
         try {
-            result = await this._guardedWrite('update', key, storeName, null, () =>
-                this._runUpdate(key, mutate, storeName, queued, listenersOf(options), inFlight, asked)
-            );
+            // With the queue taken over already: what is queued during the wait is newer, and lands after this
+            if (this._heldWrite(storeName, [key])) {
+                await this._waitOutHolds(storeName, [key]);
+                refused = this._refuseDuringRestore(key, storeName, 'save');
+            }
+            if (!refused && !this._closingForTeardown) {
+                result = await this._guardedWrite('update', key, storeName, null, () =>
+                    this._runUpdate(key, mutate, storeName, queued, listenersOf(options), inFlight, asked)
+                );
+            }
         } finally {
             this._releaseCarry(timerKey, carry);
         }
@@ -2608,7 +2617,10 @@ class Storage {
         // The queued value was the newest word on the key; a failed update must not drop it.
         // Unless it commits after all, having only been slow: then it is on disk, and is dropped (`_noteCommitted`).
         // Or a replacement was asked for meanwhile: it is the newest word now, and the old value must not follow it.
-        if (!result && beneath && !beneath.commit.landed && !carry.superseded) this._requeue(key, beneath);
+        // Or a restore replaced the key: then it is as old as what the latch dropped from the queue.
+        if (!result && !refused && beneath && !beneath.commit.landed && !carry.superseded) {
+            this._requeue(key, beneath);
+        }
         return result;
     }
 
