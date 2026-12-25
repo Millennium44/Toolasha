@@ -538,3 +538,18 @@ describe('expected values that finish after the first pass', () => {
         expect(chest().dataset.askValue).toBe(String(500 * 3));
     });
 });
+
+describe('the badge check over tiles', () => {
+    test('asks once per already drawn tile, and not at all for a tile about to be drawn', async () => {
+        inventoryBadgeManager.clearProcessedTracking();
+        const check = vi.spyOn(inventoryBadgeManager, 'itemHasBadges');
+        inventoryBadgeManager.lastRenderTime = 0;
+        await inventoryBadgeManager.renderAllBadges();
+        expect(check).not.toHaveBeenCalled();
+
+        inventoryBadgeManager.lastRenderTime = 0;
+        await inventoryBadgeManager.renderAllBadges();
+        expect(check.mock.calls.length).toBe(document.querySelectorAll('[class*="Item_itemContainer"]').length);
+        check.mockRestore();
+    });
+});

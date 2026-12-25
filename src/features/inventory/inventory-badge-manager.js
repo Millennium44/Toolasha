@@ -449,11 +449,8 @@ class InventoryBadgeManager {
             for (const itemElem of itemElems) {
                 // Check if already processed AND badges still exist
                 // React can destroy inner content while keeping container reference
-                const wasProcessed = this.processedItems.has(itemElem);
-                const hasBadges = this.itemHasBadges(itemElem);
-
                 // Skip only if processed AND badges still exist
-                if (wasProcessed && hasBadges) {
+                if (this.processedItems.has(itemElem) && this.itemHasBadges(itemElem)) {
                     continue;
                 }
 
@@ -1339,11 +1336,7 @@ class InventoryBadgeManager {
      * @returns {boolean} True if item has any badge elements
      */
     itemHasBadges(itemElem) {
-        return !!(
-            itemElem.querySelector('.mwi-badge-price-bid') ||
-            itemElem.querySelector('.mwi-badge-price-ask') ||
-            itemElem.querySelector('.mwi-stack-price')
-        );
+        return itemElem.querySelector('.mwi-badge-price-bid, .mwi-badge-price-ask, .mwi-stack-price') !== null;
     }
 
     /**

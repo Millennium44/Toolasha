@@ -1271,4 +1271,32 @@ describe('InventorySort — a translated client (category headings not in Englis
         expect(items.get('apple').style.order).toBe('0');
         expect(items.get('cheese').style.order).toBe('1');
     });
+
+    test('an unsorted pass clears the order without reading what each tile holds', async () => {
+        const inv = el('div', 'Inventory_items__6SXv0');
+        inv.append(
+            translatedGrid('食物', [
+                ['cheese', 1],
+                ['apple', 9],
+            ])
+        );
+        document.body.appendChild(inv);
+        inventorySort.currentInventoryElem = inv;
+        await inventorySort.applyCurrentSort();
+        expect(itemsByHrid(inv).get('apple').style.order).toBe('0');
+
+        const reads = vi.spyOn(inventorySort, 'gridCategoryHrid');
+        inventorySort.currentMode = 'none';
+        await inventorySort.applyCurrentSort();
+        expect(reads).not.toHaveBeenCalled();
+        for (const item of itemsByHrid(inv).values()) expect(item.style.order).toBe('');
+        expect(inv.querySelector('[class*="Inventory_label"]').style.order).not.toBe('');
+
+        // and a sort chosen next reads them again
+        inventorySort.currentMode = 'ask';
+        await inventorySort.applyCurrentSort();
+        expect(reads).toHaveBeenCalled();
+        expect(itemsByHrid(inv).get('apple').style.order).toBe('0');
+        reads.mockRestore();
+    });
 });

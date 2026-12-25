@@ -775,15 +775,20 @@ class InventorySort {
         // DOM (2026-09 patch) nests them inside the selected TabsComponent panel instead, and only
         // that panel renders any tiles.
         const grids = inventoryElem.querySelectorAll('[class*="Inventory_itemGrid"]');
-        const selectedTabIconId = this.selectedTabIconId(inventoryElem);
+        // What a grid holds only matters to a sort. Unsorted (the default), reading every tile's icon to find out
+        // was the most expensive part of a pass that runs twice per inventory change
+        const sorting = this.currentMode !== 'none';
+        const selectedTabIconId = sorting ? this.selectedTabIconId(inventoryElem) : null;
 
         for (const grid of grids) {
-            const categoryButton = grid.querySelector('[class*="Inventory_categoryButton"]');
-            const shouldSort = this.shouldSortCategory(
-                categoryButton,
-                selectedTabIconId,
-                categoryButton ? this.gridCategoryHrid(grid) : null
-            );
+            const categoryButton = sorting ? grid.querySelector('[class*="Inventory_categoryButton"]') : null;
+            const shouldSort =
+                sorting &&
+                this.shouldSortCategory(
+                    categoryButton,
+                    selectedTabIconId,
+                    categoryButton ? this.gridCategoryHrid(grid) : null
+                );
 
             // Ensure category label stays at top
             const label = grid.querySelector('[class*="Inventory_label"]');
@@ -794,7 +799,7 @@ class InventorySort {
             // Get all item elements
             const itemElems = grid.querySelectorAll('[class*="Item_itemContainer"]');
 
-            if (shouldSort && this.currentMode !== 'none') {
+            if (shouldSort) {
                 // Sort by price (prices already calculated by badge manager)
                 this.sortItemsByPrice(itemElems, this.currentMode);
             } else {
