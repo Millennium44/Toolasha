@@ -78,6 +78,21 @@ export function sessionLastActivity(session) {
     return Number.isFinite(last) ? Math.max(last, Number(session.startedAt) || 0) : Number(session.startedAt) || 0;
 }
 
+/**
+ * Whether two sessions are one trial's: they began within {@link SESSION_MAX_AGE_MS} of each other, or the later
+ * began before the earlier had been silent that long.
+ *
+ * The silence is the rule every reset here goes by. A trial is a skilling hour and then a combat hour, so a session
+ * begun at a reload in the combat hour can start more than an hour after the one it continues.
+ * @param {Object} a - A session
+ * @param {Object} b - Another
+ * @returns {boolean}
+ */
+function sameTrial(a, b) {
+    const [earlier, later] = a.startedAt <= b.startedAt ? [a, b] : [b, a];
+    return later.startedAt - Math.max(earlier.startedAt, sessionLastActivity(earlier)) <= SESSION_MAX_AGE_MS;
+}
+
 /** An explicit trial-start signal younger than this is the same trial starting */
 export const TRIAL_START_GRACE_MS = 5 * 60 * 1000;
 
@@ -446,8 +461,8 @@ export function dropRenamedPlayerDuplicates(players) {
  *
  * Called when a storage read lands after the session has already started
  * collecting — a reload mid-trial, or the guild's name arriving and moving the
- * session onto its own key. Both copies are the same trial's whenever they
- * start within the trial hour of each other, and then neither may lose a
+ * session onto its own key. When both copies are the same trial's
+ * ({@link sameTrial}), neither may lose a
  * capture: the live entry wins per player, except that it may not demote an
  * authoritative stored kit to a stat-only sighting, and it may not replace a
  * *newer* authoritative kit with an older one. That last case is a re-capture
@@ -456,8 +471,8 @@ export function dropRenamedPlayerDuplicates(players) {
  * regardless of which was actually read more recently, so a device pulling a
  * stale sync could silently revert a player's corrected kit back to the one
  * it replaced. `capturedAt` is compared for that case only; everything else
- * keeps the plain "live wins" rule. Sessions further apart than the trial
- * hour are different trials and the later one stands alone.
+ * keeps the plain "live wins" rule. Of two different trials' sessions the
+ * later stands alone.
  *
  * @param {Object|null} stored - From storage
  * @param {Object|null} live - Held in memory
@@ -466,7 +481,7 @@ export function dropRenamedPlayerDuplicates(players) {
 export function mergeSessions(stored, live) {
     if (!live) return stored;
     if (!stored) return live;
-    if (Math.abs(live.startedAt - stored.startedAt) > SESSION_MAX_AGE_MS) {
+    if (!sameTrial(live, stored)) {
         return live.startedAt >= stored.startedAt ? live : stored;
     }
 
@@ -511,7 +526,7 @@ export function mergeSessions(stored, live) {
  * other's socket-read kit is the bug this module's session fold was written
  * against.
  *
- * Sessions whose starts are further apart than {@link SESSION_MAX_AGE_MS} are
+ * Sessions that are not one trial's ({@link sameTrial}) are
  * two different trials, and the later one stands alone rather than being
  * contaminated by the other's roster — {@link mergeSessions}'s own rule.
  *
@@ -530,7 +545,7 @@ export function mergeStoredSessions(local, incoming) {
     if (!incoming || !Number.isFinite(incoming.startedAt)) return local;
 
     const merged = mergeSessions(local, incoming);
-    if (Math.abs(incoming.startedAt - local.startedAt) > SESSION_MAX_AGE_MS) return merged;
+    if (!sameTrial(incoming, local)) return merged;
     return { ...merged, roster: normalizeRoster([...(local.roster || []), ...(incoming.roster || [])]) };
 }
 
@@ -1478,7 +1493,7 @@ class GuildTrialAbilities {
         if (!this.session || key !== sessionStorageKey(this.guildName, this.characterId)) return;
         if (generation !== (this._sessionGeneration || 0)) return;
         const live = kept ? { ...this.session, startedAt: stored.startedAt } : this.session;
-        if (Math.abs(live.startedAt - stored.startedAt) > SESSION_MAX_AGE_MS) return;
+        if (!sameTrial(live, stored)) return;
         const completedAt = this.session.completedAt;
         this.session = { ...mergeSessions(stored, live), completedAt };
     }

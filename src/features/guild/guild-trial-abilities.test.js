@@ -869,6 +869,72 @@ describe('the guild name arrives after the module does', () => {
     });
 });
 
+describe('a session continued in the combat hour is the skilling hour’s', () => {
+    const MIN = 60_000;
+    /** A trial ticked from its skilling whistle into the combat hour, with two kits read there */
+    async function trialSoFar() {
+        Object.assign(disk, { value: null, saved: null, keys: {}, queued: {}, hold: false });
+        game.characterId = 1;
+        const s = new GuildTrialAbilities();
+        await s.initialize('Milky');
+        s.noteTrialStart(NOW);
+        for (let minute = 1; minute < 70; minute++) s.noteTrialActivity(NOW + minute * MIN);
+        s.recordCapture(snap('Bob', 2, []), { at: NOW + 66 * MIN });
+        s.recordCapture(snap('Cleo', 3, []), { at: NOW + 69 * MIN });
+        return s;
+    }
+    const kits = (session) => Object.keys(session.players).sort();
+
+    test('a reload whose first kit lands before the guild’s name keeps every kit read before it', async () => {
+        await trialSoFar();
+        const reloaded = new GuildTrialAbilities();
+        await reloaded.initialize(null);
+        reloaded.recordCapture(snap('Dave', 4, []), { at: NOW + 70 * MIN });
+        await reloaded.setGuildName('Milky');
+
+        expect(kits(reloaded.session)).toEqual(['id:2', 'id:3', 'id:4']);
+        expect(kits(disk.keys[sessionStorageKey('Milky', 1)])).toEqual(['id:2', 'id:3', 'id:4']);
+        expect(reloaded.session.startedAt).toBe(NOW);
+    });
+
+    test('a pull of a device that opened in the combat hour loses neither side, and later kits still save', async () => {
+        const s = await trialSoFar();
+        const key = sessionStorageKey('Milky', 1);
+        const other = {
+            startedAt: NOW + 68 * MIN,
+            lastActivityAt: NOW + 69 * MIN,
+            guildName: 'Milky',
+            captureTier: null,
+            capturedTiers: [],
+            completedAt: null,
+            players: {
+                'id:9': {
+                    characterId: 9,
+                    name: 'Zed',
+                    abilities: [],
+                    abilitiesAuthoritative: true,
+                    capturedAt: NOW + 69 * MIN,
+                },
+            },
+        };
+        expect(kits(mergeStoredSessions(other, disk.keys[key]))).toEqual(['id:2', 'id:3', 'id:9']);
+        disk.keys[key] = mergeStoredSessions(disk.keys[key], other);
+        s.recordCapture(snap('Dave', 4, []), { at: NOW + 71 * MIN });
+
+        expect(kits(disk.keys[key])).toEqual(['id:2', 'id:3', 'id:4', 'id:9']);
+        expect(kits(s.session)).toEqual(['id:2', 'id:3', 'id:4', 'id:9']);
+    });
+
+    test('a trial silent past the limit before the next began is still another trial', async () => {
+        await trialSoFar();
+        const reloaded = new GuildTrialAbilities();
+        await reloaded.initialize(null);
+        reloaded.recordCapture(snap('Dave', 4, []), { at: NOW + 69 * MIN + SESSION_MAX_AGE_MS + 1 });
+        await reloaded.setGuildName('Milky');
+        expect(kits(reloaded.session)).toEqual(['id:4']);
+    });
+});
+
 describe('when a capture may end a session', () => {
     test('an old sheet folded in mid-trial does not restart the session', () => {
         // The adopt path hands over kits read minutes or an hour apart, all of
