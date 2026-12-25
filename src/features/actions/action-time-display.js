@@ -3970,10 +3970,10 @@ class ActionTimeDisplay {
             return settle(actions, estimatedFromLimit, bagLimit);
         }
 
+        // The unrounded expectation: the whole-number one is for display, and on a short climb it is up to 13% off
+        const expectedAttempts = predictions.expectedAttemptsExact ?? predictions.expectedAttempts;
         const realisticActions =
-            queuedActions === Infinity
-                ? predictions.expectedAttempts
-                : Math.min(queuedActions, predictions.expectedAttempts);
+            queuedActions === Infinity ? expectedAttempts : Math.min(queuedActions, expectedAttempts);
 
         return settle(realisticActions, estimatedFromLimit, bagLimit);
     }
@@ -5349,7 +5349,10 @@ class ActionTimeDisplay {
         // way, so this clamp agrees with the display rather than contradicting it; it stays
         // because a caller that passes a raw count (the edit menu's current-action block) must
         // still be charged only for what it can pay for.
-        let performed = Number.isFinite(timing.count) ? Math.max(0, Math.floor(timing.count)) : 0;
+        //
+        // Whole actions, except for enhancing: its count is an expected number of attempts, spent as expected.
+        let performed = Number.isFinite(timing.count) ? Math.max(0, timing.count) : 0;
+        if (actionDetails.type !== '/action_types/enhancing') performed = Math.floor(performed);
         // A caller that credits no expected yield also counts no expected self-return: the same
         // random roll cannot fund the next action here and be ignored on the credit side.
         const creditStochastic = options.creditStochastic !== false;
