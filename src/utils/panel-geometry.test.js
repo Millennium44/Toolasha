@@ -223,6 +223,16 @@ describe('holding a panel that is already on screen inside the window', () => {
         expect(panel.style.right).toBe('auto');
     });
 
+    test.each([
+        ['a folded header flush against the bottom', { left: 20, top: 764, width: 300, height: 36 }],
+        ['a narrow strip flush against the right edge', { left: 250, top: 100, width: 150, height: 200 }],
+    ])('%s fits, and is left where it is', (_name, rect) => {
+        const panel = panelAt(rect);
+
+        expect(clampPanelToViewport(panel)).toBe(null);
+        expect([panel.style.left, panel.style.top]).toEqual([`${rect.left}px`, `${rect.top}px`]);
+    });
+
     test('a panel wider than the screen is narrowed to it', () => {
         const panel = panelAt({ left: 0, top: 0, width: 720, height: 500 });
 

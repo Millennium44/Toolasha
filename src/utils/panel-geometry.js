@@ -193,7 +193,9 @@ export function clampPanelToViewport(panel, min) {
     const clamped = clampGeometry(
         { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
         viewport,
-        min
+        // Never a floor above what the panel measures: a small one (a minimized header, a narrow strip) that
+        // fits against an edge must not be moved as if it were as big as the default minimum
+        { width: Math.min(min?.width ?? 200, rect.width), height: Math.min(min?.height ?? 80, rect.height) }
     );
     if (!clamped) return null;
 
