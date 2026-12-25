@@ -1331,12 +1331,12 @@ function createThreeWayRecord({ merge, threeWay, ...options }) {
     /**
      * Hand an ask to storage. Synchronous up to `storage.set`, which queues it at once when the database is
      * open, so every flush from here on reaches it.
-     * @param {{key: string, value: *, line: ?Object, under: ?Object}} fields - What is asked
+     * @param {{key: string, value: *, line: ?Object, under: ?Object}} fields - What is asked (`view` is noted here)
      * @returns {Promise<boolean>} Whether a write that carries it landed
      */
     const land = (fields) => {
         const seq = ++lastSeq;
-        const ask = { ...fields, seq, folded: false, refused: false };
+        const ask = { ...fields, seq, view: epoch, folded: false, refused: false };
         unlanded.set(ask.key, ask);
         const fold = (stored) => {
             ask.refused = false;
@@ -1456,11 +1456,16 @@ function createThreeWayRecord({ merge, threeWay, ...options }) {
         const viewLine = trustMemory && copy ? line : null;
         const key = viewLine ? viewLine.key : keyNow();
         const waiting = unlanded.get(key);
+        // An ask of this same view (same line, no load or reset since) is carried or undone by this value, but
+        // what lies beneath it is not: that comes along. Any other ask goes beneath whole. Judged by the line
+        // alone, two asks without one read as the same view across a switch away and back, and the second save
+        // replaced the first in storage's queue, losing everything the first stood on
+        const sameView = waiting && waiting.line === viewLine && waiting.view === epoch;
         return land({
             key,
             value: copy ? copy.value : record.get(),
             line: viewLine,
-            under: waiting && waiting.line !== viewLine ? waiting : null,
+            under: !waiting ? null : sameView ? waiting.under : waiting,
         });
     };
     record.flushed = async () => {
