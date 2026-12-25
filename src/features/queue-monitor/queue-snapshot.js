@@ -267,6 +267,7 @@ class QueueSnapshot {
             const isInfinite = !action.hasMaxCount;
 
             let estimatedSeconds = null;
+            let isBounded = false;
             let boundedByMaterials = false;
 
             if (!isInfinite) {
@@ -322,15 +323,16 @@ class QueueSnapshot {
                 }
             } else {
                 // An unlimited row the materials bound ends when they run out, as a counted row capped by its
-                // materials does, so it is timed and the queue behind it is reachable. One nothing bounds (a
-                // gather, a fight) stays endless. A row behind an endless one never starts, so it is not asked.
+                // materials does, and an enhancing one also at its target level, so it is timed and the queue behind it
+                // is reachable. One nothing bounds (a gather, a fight) stays endless. A row behind an endless one never starts, so it is not asked.
                 const bounded =
-                    !hasInfiniteAction && ledger ? this._materialBound(engine, ledger, action, actionDetails) : null;
+                    !hasInfiniteAction && ledger ? this._bound(engine, ledger, action, actionDetails) : null;
                 if (bounded) {
                     estimatedSeconds = bounded.seconds;
                     engine.deductQueueActionMaterials(ledger, actionDetails, action, bounded.timing);
                     totalQueueSeconds += estimatedSeconds;
-                    boundedByMaterials = true;
+                    isBounded = true;
+                    boundedByMaterials = Boolean(bounded.timing.limitType);
                 } else {
                     hasInfiniteAction = true;
                 }
@@ -343,7 +345,7 @@ class QueueSnapshot {
                 currentCount: action.currentCount || 0,
                 hasMaxCount: action.hasMaxCount,
                 estimatedSeconds,
-                isInfinite: isInfinite && !boundedByMaterials,
+                isInfinite: isInfinite && !isBounded,
                 ...(boundedByMaterials ? { endsWithMaterials: true } : {}),
             });
         }
@@ -367,19 +369,22 @@ class QueueSnapshot {
     }
 
     /**
-     * How long an unlimited row runs before the materials it consumes run out, by the action bar's own costing.
+     * How long an unlimited row runs before its materials run out or, enhancing, before it reaches its target level,
+     * by the action bar's own costing.
      * @param {Object} engine - The action time display engine
      * @param {Object} ledger - The running inventory ledger the queue walk spends from
      * @param {Object} action - The queued action
      * @param {Object} actionDetails - Its game data
      * @returns {{seconds: number, timing: Object}|null} Null when nothing bounds the row (it is endless)
      */
-    _materialBound(engine, ledger, action, actionDetails) {
+    _bound(engine, ledger, action, actionDetails) {
         if (actionDetails.type === '/action_types/combat' || action.actionHrid.includes('/combat/')) return null;
         const timing = engine.calculateSingleQueueActionTime(action, actionDetails, ledger, {
             limitCountedByMaterials: true,
         });
-        if (!timing || timing.isTrulyInfinite || !timing.limitType) return null;
+        if (!timing || timing.isTrulyInfinite) return null;
+        // An enhancing row stopped by its target names no material limit
+        if (!timing.limitType && !(timing.isEnhancing && timing.count > 0)) return null;
         if (!Number.isFinite(timing.actionTimeSeconds) || timing.actionTimeSeconds < 0) return null;
         return { seconds: timing.actionTimeSeconds, timing };
     }

@@ -15,6 +15,7 @@ const game = vi.hoisted(() => ({
     itemDetails: {},
     inventory: [],
     engine: null,
+    predictions: null,
 }));
 
 vi.mock('../../core/connection-state.js', () => ({ default: { isConnected: () => true } }));
@@ -80,7 +81,7 @@ vi.mock('../market/alchemy-profit-calculator.js', () => ({
         calculateSuccessRateBreakdown: (base) => ({ total: base }),
     },
 }));
-vi.mock('../enhancement/enhancement-xp.js', () => ({ calculateEnhancementPredictions: () => null }));
+vi.mock('../enhancement/enhancement-xp.js', () => ({ calculateEnhancementPredictions: () => game.predictions }));
 
 const { default: queueSnapshot } = await import('./queue-snapshot.js');
 game.engine = (await import('../actions/action-time-display.js')).default;
@@ -124,6 +125,7 @@ beforeEach(() => {
     };
     game.inventory = [];
     game.currentActions = [];
+    game.predictions = null;
 });
 
 describe('the snapshot total agrees with the Queue Time Left tile', () => {
@@ -223,5 +225,60 @@ describe('an unlimited row the materials bound', () => {
         expect(snapshot.hasInfiniteAction).toBe(true);
         expect(snapshot.actions[1].isInfinite).toBe(true);
         expect(snapshot.totalQueueSeconds).toBe(0);
+    });
+});
+
+describe('an unlimited enhancing row with a target level', () => {
+    const ENHANCE = '/actions/enhancing/enhance';
+    const SWORD = '/items/sword';
+
+    /** @param {number} bars - Held, one to an attempt */
+    function enhanceToTarget(bars) {
+        game.itemDetails[SWORD] = {
+            itemHrid: SWORD,
+            name: 'Sword',
+            itemLevel: 1,
+            enhancementCosts: [{ itemHrid: LOG, count: 1 }],
+        };
+        game.actionDetails[ENHANCE] = { hrid: ENHANCE, name: 'Enhance', type: '/action_types/enhancing' };
+        game.predictions = { expectedAttempts: 25, expectedAttemptsExact: 25, perActionTime: 8 };
+        game.inventory = [stack(LOG, bars), stack(SWORD, 1)];
+        game.currentActions = [
+            {
+                ...counted(1, ENHANCE, 0),
+                hasMaxCount: false,
+                primaryItemHash: `1::/item_locations/inventory::${SWORD}::0`,
+                enhancingMaxLevel: 5,
+                enhancingProtectionMinLevel: 0,
+            },
+            counted(2, MILK, 3),
+        ];
+        return queueSnapshot._buildSnapshot('char1', 'Me');
+    }
+
+    test('ends when it reaches the target, and the row behind it is counted', () => {
+        const snapshot = enhanceToTarget(1000);
+
+        expect(snapshot.hasInfiniteAction).toBe(false);
+        expect(snapshot.actions[0]).toMatchObject({ isInfinite: false, estimatedSeconds: 200 });
+        // The materials are not what ends it
+        expect(snapshot.actions[0].endsWithMaterials).toBeUndefined();
+        expect(snapshot.totalQueueSeconds).toBe(230);
+    });
+
+    test('ends with its materials when they run out first', () => {
+        const snapshot = enhanceToTarget(10);
+
+        expect(snapshot.actions[0]).toMatchObject({ isInfinite: false, estimatedSeconds: 80, endsWithMaterials: true });
+        expect(snapshot.totalQueueSeconds).toBe(110);
+    });
+
+    test('stays endless when its attempts cannot be worked out', () => {
+        enhanceToTarget(1000);
+        game.predictions = null;
+        const snapshot = queueSnapshot._buildSnapshot('char1', 'Me');
+
+        expect(snapshot.hasInfiniteAction).toBe(true);
+        expect(snapshot.actions[0].isInfinite).toBe(true);
     });
 });
