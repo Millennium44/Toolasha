@@ -1228,18 +1228,25 @@ export function effectiveInventoryRows(rows, { excludeOwner = null, forAction = 
     const list = Array.isArray(rows) ? rows : [];
     if (!reservationsEnabled()) return list;
 
+    // What the others claim, read off the ledger once: a long bag against many goals was a pass per item
+    const asking = [excludeOwner].flat();
+    const drawnFor = [forAction].flat().filter(Boolean);
     // One budget per item+level, spent across however many rows carry it, so a
     // stack split over two rows is not decremented twice
     const budget = new Map();
+    for (const [ownerId, reservation] of Object.entries(allReservations())) {
+        if (asking.includes(ownerId) || (drawnFor.length && worksOn(ownerId, drawnFor))) continue;
+        for (const line of reservation?.lines || []) {
+            const key = `${line?.itemHrid}|${line?.enhancementLevel || 0}`;
+            budget.set(key, (budget.get(key) || 0) + Math.max(0, Number(line?.count) || 0));
+        }
+    }
     const out = [];
     for (const row of list) {
         if (!row?.itemHrid) continue;
         const level = row.enhancementLevel || 0;
         const key = `${row.itemHrid}|${level}`;
-        if (!budget.has(key)) {
-            budget.set(key, reservedElsewhere(row.itemHrid, level, { excludeOwner, forAction }));
-        }
-        const claimed = budget.get(key);
+        const claimed = budget.get(key) || 0;
         const count = row.count || 0;
         // A claim is on bag copies: a worn or listed copy can neither pay it nor be spent by a recipe, so it
         // passes through untouched and never uses up the budget. A row with no location is a bag row.
