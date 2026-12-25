@@ -431,6 +431,43 @@ describe('badges', () => {
         expect(badge.title).toContain('decompose');
         expect(badge.title).toContain('Buy and Sell sides');
     });
+
+    test('every tile style is read before the first tile moves, on a first sort and on a re-sort', async () => {
+        const names = Array.from({ length: 30 }, (_, i) => `item_${i}`);
+        const container = buildGrid(names);
+        const placed = container.children[3];
+        placed.style.position = 'absolute';
+        engine.answers = Object.fromEntries(names.map((name, i) => [`/items/${name}`, { transmute: priced(i, 1) }]));
+        marketSort.sortMode = 'alchemyProfit';
+
+        const steps = [];
+        // The test DOM leaves an unset position empty where a browser answers 'static'
+        const reading = vi.spyOn(globalThis, 'getComputedStyle').mockImplementation((element) => {
+            steps.push('read');
+            return { position: element.style.position || 'static' };
+        });
+        const append = container.appendChild.bind(container);
+        container.appendChild = (node) => {
+            steps.push('move');
+            return append(node);
+        };
+        try {
+            for (let sort = 0; sort < 2; sort++) {
+                steps.length = 0;
+                await marketSort.sortByProfitability();
+                expect(steps.filter((step) => step === 'move')).toHaveLength(30);
+                expect(steps.lastIndexOf('read')).toBeLessThan(steps.indexOf('move'));
+            }
+        } finally {
+            reading.mockRestore();
+        }
+
+        // A tile the game already positions keeps its own; the rest get one for the badge to sit against
+        expect(placed.style.position).toBe('absolute');
+        const others = [...container.children].filter((tile) => tile !== placed);
+        expect(others.every((tile) => tile.style.position === 'relative')).toBe(true);
+        expect(badges(container).filter(Boolean)).toHaveLength(30);
+    });
 });
 
 describe('pricing', () => {
