@@ -516,7 +516,10 @@ export async function runFoodOptimization(params, onProgress, options = {}) {
 
         const simResult = await runSimulation(
             { gameData, playerDTOs: dtos, zoneHrid, difficultyTier, communityBuffs, ...run },
-            null
+            null,
+            // The analysis took over when its baseline started; preempting on every food trial would cancel
+            // whatever else is simulating by now, a Lab room's badge for one
+            { preempt: false }
         );
         simCount++;
 

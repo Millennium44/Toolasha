@@ -591,6 +591,16 @@ describe('runFoodOptimization', () => {
         expect(new Set(checks.map((run) => run.seed)).size).toBe(3);
     });
 
+    test('no food trial cancels the other simulations running beside it', async () => {
+        const { p } = ladderParams(({ tier }) => (tier === 0 ? 50 : 0));
+        runSimulation.mockClear();
+
+        await runFoodOptimization(p, null, {});
+
+        expect(runSimulation.mock.calls.length).toBeGreaterThan(3);
+        for (const call of runSimulation.mock.calls) expect(call[2]).toMatchObject({ preempt: false });
+    });
+
     test('the deaths shown are the check run, and a short search is checked over at least 100 hours', async () => {
         const { p, runs } = ladderParams(({ tier }) => (tier === 0 ? 50 : 0), { hours: 10 });
 
