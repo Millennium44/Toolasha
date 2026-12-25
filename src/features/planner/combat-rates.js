@@ -327,7 +327,9 @@ export function combatRatesFromSnapshot(snapshot, { now = Date.now(), loadout = 
     const unpricedSuffix = (zone) => {
         const drops = zone.unpricedDrops?.length ? 'some drops not fully priced' : '';
         const costs = zone.unpricedCosts?.length ? 'some running costs unpriced, counted as free' : '';
-        return drops || costs ? ` (${[drops, costs].filter(Boolean).join('; ')})` : '';
+        const estimates = zone.estimatedCosts?.length ? 'some running costs estimated' : '';
+        const said = [drops, costs, estimates].filter(Boolean);
+        return said.length ? ` (${said.join('; ')})` : '';
     };
 
     const rates = snapshot.zones

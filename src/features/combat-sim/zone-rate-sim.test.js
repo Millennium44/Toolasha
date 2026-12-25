@@ -27,6 +27,7 @@ vi.mock('./combat-sim-runner.js', () => ({ runSimulation: vi.fn() }));
 
 const { prepareZoneRateRun, simulateZoneRate, zoneRateEntry, ZONE_RATE_SIM_HOURS } = await import('./zone-rate-sim.js');
 const adapter = await import('./combat-sim-adapter.js');
+const { gapMark, gapSentence, zoneSimRateFor, zoneSimRateKey } = await import('../../utils/all-zones-snapshot.js');
 
 const FLY = '/actions/combat/fly';
 const DEN = '/actions/combat/chimerical_den';
@@ -280,6 +281,41 @@ describe('a single-zone rate says what its profit left out', () => {
 
         expect(outcome.entry.unpricedDrops).toEqual(['/items/a']);
         expect(outcome.entry.unpricedCosts).toEqual(['/items/b', '/items/c']);
+    });
+
+    test('running costs priced only from the value map are stored too, read back and marked "~"', async () => {
+        const save = vi.fn(async () => true);
+        const price = (estimatedConsumables, unpricedConsumables = []) =>
+            calculateSimRevenue.mockReturnValueOnce({
+                netPerHour: 5,
+                revenuePerHour: 9,
+                unpricedDrops: [],
+                unpricedConsumables,
+                unpricedKeys: [],
+                estimatedConsumables,
+            });
+        const stored = async () => {
+            const { entry } = await simulateZoneRate({ zoneHrid: FLY }, { deps: { ...deps(), run, save } });
+            const key = zoneSimRateKey(entry.zoneHrid, entry.difficultyTier, entry.loadoutId);
+            return zoneSimRateFor({ [key]: entry }, entry.zoneHrid, entry.difficultyTier, entry.loadoutId).gaps;
+        };
+
+        price(['/items/ultra_wisdom_coffee', '/items/pirate_entry_key']);
+        const guessed = await stored();
+        expect(gapMark(guessed)).toBe('~');
+        expect(gapSentence(guessed)).toContain('ultra wisdom coffee, pirate entry key');
+        // Gross revenue has no costs in it
+        expect(gapMark(guessed, { revenue: true })).toBe('');
+        expect(gapSentence(guessed, { revenue: true })).toBe('');
+
+        // An unpriced cost is the stronger mark
+        price(['/items/a'], ['/items/b']);
+        expect(gapMark(await stored())).toBe('≤ ');
+
+        price([]);
+        const whole = await stored();
+        expect(whole).toEqual({ unpricedDrops: [], unpricedCosts: [] });
+        expect(gapMark(whole) + gapSentence(whole)).toBe('');
     });
 
     test('a revenue that cannot say leaves the fields off rather than claiming nothing was left out', async () => {

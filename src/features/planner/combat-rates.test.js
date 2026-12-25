@@ -560,5 +560,10 @@ describe('combatRatesFromSnapshot — a zone that could not price everything', (
 
         expect(rates[0].label).toContain('running costs unpriced');
         expect(rates[1].label).not.toContain('unpriced');
+
+        Object.assign(snap.zones[1], { unpricedCosts: [], estimatedCosts: ['/items/donut'] });
+        const estimated = combatRatesFromSnapshot(snap, { now: NOW }).rates;
+        expect(estimated[0].label).toContain('running costs estimated');
+        expect(estimated[0].label).not.toContain('unpriced');
     });
 });

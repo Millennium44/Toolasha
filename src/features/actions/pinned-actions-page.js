@@ -168,6 +168,7 @@ export function combatZoneRows(snapshot, currentFingerprint) {
                 profitPerHour: Number.isFinite(zone.profitPerHour) ? zone.profitPerHour : null,
                 unpricedDrops: zone.unpricedDrops,
                 unpricedCosts: zone.unpricedCosts,
+                estimatedCosts: zone.estimatedCosts,
                 expPerHour: Number.isFinite(zone.xpPerHour) ? zone.xpPerHour : null,
                 // What the run said it would sell each hour — the snapshot's
                 // profit figure is the sim's raw claim, and this is what lets
@@ -916,7 +917,7 @@ class PinnedActionsPage {
         const gaps = Array.isArray(action.unpricedDrops) && Array.isArray(action.unpricedCosts) ? action : undefined;
         const note = gapSentence(gaps);
         const unpriced = gapMark(gaps)
-            ? `<span style="color: #d9a441; font-size: 0.8em; margin-left: 6px;" title="${note}">unpriced items</span>`
+            ? `<span style="color: #d9a441; font-size: 0.8em; margin-left: 6px;" title="${note}">${gaps.unpricedDrops.length || gaps.unpricedCosts.length ? 'unpriced items' : 'estimated cost'}</span>`
             : '';
         const age = formatAge(action.simulatedAt);
         const simulated = age

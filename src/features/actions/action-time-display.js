@@ -1649,8 +1649,8 @@ class ActionTimeDisplay {
         }
         tally.total += total;
         tally.hasAny = true;
-        // What any row's figure left out, the total left out too
-        for (const key of ['unpricedDrops', 'unpricedCosts']) {
+        // What any row's figure left out or estimated, the total did too
+        for (const key of ['unpricedDrops', 'unpricedCosts', 'estimatedCosts']) {
             if (combat.gaps?.[key]?.length) tally[key] = [...(tally[key] || []), ...combat.gaps[key]];
         }
     }

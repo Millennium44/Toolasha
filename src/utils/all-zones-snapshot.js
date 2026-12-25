@@ -109,7 +109,8 @@ export async function loadAllZonesSnapshot() {
  *
  * @param {Object|null} revenue - From `calculateSimRevenue`
  * @returns {{unpricedDrops: string[], unpricedCosts: string[]}|{}} Empty when the revenue does not say, which a
- *   reader takes as "not known", never as "nothing left out"
+ *   reader takes as "not known", never as "nothing left out". `estimatedCosts` is added, only when there are any, for
+ *   the running costs priced from the game's value map alone
  */
 export function unpricedFields(revenue) {
     if (!Array.isArray(revenue?.unpricedDrops)) return {};
@@ -117,6 +118,7 @@ export function unpricedFields(revenue) {
         // A chest with some content nothing prices leaves that content out, so it is a floor as well
         unpricedDrops: [...revenue.unpricedDrops, ...(revenue.partialDrops || [])],
         unpricedCosts: [...(revenue.unpricedConsumables || []), ...(revenue.unpricedKeys || [])],
+        ...(revenue.estimatedConsumables?.length ? { estimatedCosts: [...revenue.estimatedConsumables] } : {}),
     };
 }
 
@@ -126,30 +128,32 @@ export function unpricedFields(revenue) {
  * @returns {{gaps?: {unpricedDrops: string[], unpricedCosts: string[]}}} Spread into the row read out
  */
 function storedGaps(record) {
-    const { unpricedDrops, unpricedCosts } = record;
+    const { unpricedDrops, unpricedCosts, estimatedCosts } = record;
     if (!Array.isArray(unpricedDrops) || !Array.isArray(unpricedCosts)) return {};
-    return { gaps: { unpricedDrops, unpricedCosts } };
+    const estimated = Array.isArray(estimatedCosts) && estimatedCosts.length ? { estimatedCosts } : {};
+    return { gaps: { unpricedDrops, unpricedCosts, ...estimated } };
 }
 
 /**
  * The mark in front of a simulated figure that left something out, as the Combat Sim's own tables draw it:
- * "≥" for unpriced drops (a floor), "≤" for unpriced running costs (a ceiling), "?" for both. Revenue has no
- * costs in it, so only drops mark it.
- * @param {{unpricedDrops?: string[], unpricedCosts?: string[]}|undefined} gaps - Undefined when not known
+ * "≥" for unpriced drops (a floor), "≤" for unpriced running costs (a ceiling), "?" for both, else "~" for
+ * a running cost that is only an estimate. Revenue has no costs in it, so only drops mark it.
+ * @param {{unpricedDrops?: string[], unpricedCosts?: string[], estimatedCosts?: string[]}|undefined} gaps - Undefined when not known
  * @param {{revenue?: boolean}} [options] - The figure is gross revenue
- * @returns {string} '≥ ', '≤ ', '? ' or ''
+ * @returns {string} '≥ ', '≤ ', '? ', '~' or ''
  */
 export function gapMark(gaps, { revenue = false } = {}) {
     const drops = Boolean(gaps?.unpricedDrops?.length);
     const costs = !revenue && Boolean(gaps?.unpricedCosts?.length);
     if (drops && costs) return '? ';
     if (drops) return '≥ ';
-    return costs ? '≤ ' : '';
+    if (costs) return '≤ ';
+    return !revenue && gaps?.estimatedCosts?.length ? '~' : '';
 }
 
 /**
  * The same, in words, for a tooltip.
- * @param {{unpricedDrops?: string[], unpricedCosts?: string[]}|undefined} gaps - Undefined when not known
+ * @param {{unpricedDrops?: string[], unpricedCosts?: string[], estimatedCosts?: string[]}|undefined} gaps - Undefined when not known
  * @param {{revenue?: boolean}} [options] - The figure is gross revenue
  * @returns {string} A sentence, or '' when nothing was left out
  */
@@ -161,6 +165,9 @@ export function gapSentence(gaps, { revenue = false } = {}) {
         parts.push(`No full price for ${names(gaps.unpricedDrops)}: what has none counts as 0.`);
     if (!revenue && gaps.unpricedCosts?.length) {
         parts.push(`No price for ${names(gaps.unpricedCosts)}: running costs counted as free.`);
+    }
+    if (!revenue && gaps.estimatedCosts?.length) {
+        parts.push(`No listing for ${names(gaps.estimatedCosts)}: that running cost is an estimate.`);
     }
     return parts.join(' ');
 }
