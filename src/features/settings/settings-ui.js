@@ -2287,7 +2287,7 @@ class SettingsUI {
                 // the sync gist's newer stamps, nor its other keys to the gist's
                 // copies, at the next automatic merge
                 syncManager.prepareFullRestore?.(payload);
-                const { restored, failed, complete } = await importEverything(payload);
+                const { restored, failed, complete, skipped = [] } = await importEverything(payload);
                 const total = Object.values(restored).reduce((sum, n) => sum + n, 0);
                 // The stores that landed are latched and restored whether or not
                 // the rest did; the sync merge must treat those as this device's
@@ -2303,6 +2303,14 @@ class SettingsUI {
                           'may undo parts of it. Check Settings after it runs.'
                         : '';
 
+                // A backup from a newer version can hold stores this one's database lacks
+                const skippedWarning = skipped.length
+                    ? '\n\nNot restored: ' +
+                      skipped.map((entry) => `${entry.store} (${entry.entries})`).join(', ') +
+                      '. This version of Toollennium has no place for that data. Keep the backup file, update ' +
+                      'Toollennium, then restore it again.'
+                    : '';
+
                 // "Restored 0 entries" used to be reported as success. A store
                 // whose transaction aborts writes nothing, and one bad key aborts
                 // the whole store — so the number that mattered was never the one
@@ -2315,6 +2323,7 @@ class SettingsUI {
                         `The restore did not finish. These stores did not take their data: ${detail}. ` +
                             `${total} entries were written elsewhere. The console has the detail; freeing disk ` +
                             'space and restoring again is the usual fix.' +
+                            skippedWarning +
                             syncWarning
                     );
                     return;
@@ -2323,6 +2332,7 @@ class SettingsUI {
                 const restoredMessage =
                     `Restored ${total} entries across ${Object.keys(restored).length} stores. ` +
                     'Reload now — changes made before reloading will not be kept.' +
+                    skippedWarning +
                     syncWarning;
                 alert(restoredMessage);
                 // Recorded after the alert closes, so an automatic reload's countdown starts when the

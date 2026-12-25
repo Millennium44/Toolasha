@@ -265,6 +265,7 @@ describe('exportEverythingJSON', () => {
             expected: {},
             failed: [],
             complete: true,
+            skipped: [],
             writtenKeys: {},
             latched: 0,
             latchedKeys: [],
@@ -1191,5 +1192,35 @@ describe('tombstoneCompanionKey', () => {
         );
         expect(tombstoneCompanionKey('settings', 'panelSizeMemory')).toBeNull();
         expect(tombstoneCompanionKey('dungeonRuns', 'enhancementTracker_sessions')).toBeNull();
+    });
+});
+
+describe('importEverything - what it could not place', () => {
+    beforeEach(() => {
+        seedDb();
+        Object.entries(storageDefaults()).forEach(([name, impl]) => storageMock[name].mockImplementation(impl));
+    });
+
+    test('a store this database lacks is named with its entry count, and the rest still lands', async () => {
+        const result = await importEverything({
+            formatVersion: 1,
+            stores: { settings: { theme: 'light' }, newerStore: { a: 1, b: 2 }, newerEmpty: {} },
+        });
+
+        expect(result.skipped).toEqual([{ store: 'newerStore', entries: 2 }]);
+        expect(result.restored).toEqual({ settings: 1 });
+        expect(db.has('newerStore')).toBe(false);
+    });
+
+    test('a restore with no database connection fails instead of reading as finished', async () => {
+        storageMock.listStores.mockImplementation(() => Promise.resolve([]));
+        storageMock.db = null;
+        try {
+            await expect(importEverything({ formatVersion: 1, stores: { settings: { a: 1 } } })).rejects.toThrow(
+                'not connected'
+            );
+        } finally {
+            delete storageMock.db;
+        }
     });
 });

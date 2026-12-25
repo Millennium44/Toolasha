@@ -2254,6 +2254,29 @@ describe('restoring a backup says whether it worked', () => {
         expect(said).toContain('changes made before reloading will not be kept');
     });
 
+    test('data this version has no place for is named, whether or not the rest finished', async () => {
+        const skipped = [{ store: 'newerStore', entries: 7 }];
+        mocks.importResult = {
+            restored: { settings: 12 },
+            expected: { settings: 12 },
+            failed: [],
+            complete: true,
+            skipped,
+        };
+        await restore({ formatVersion: 1, stores: { settings: {}, newerStore: {} } });
+        expect(globalThis.alert.mock.calls.at(-1)[0]).toContain('Not restored: newerStore (7)');
+
+        mocks.importResult = {
+            restored: { settings: 0 },
+            expected: { settings: 12 },
+            failed: [{ store: 'settings', expected: 12, written: 0 }],
+            complete: false,
+            skipped,
+        };
+        await restore({ formatVersion: 1, stores: { settings: {}, newerStore: {} } });
+        expect(globalThis.alert.mock.calls.at(-1)[0]).toContain('Not restored: newerStore (7)');
+    });
+
     test('a restore that latched stores is logged as a restore prompt naming them', async () => {
         reloadPrompts.length = 0;
         let promptsWhenAlertShown = null;

@@ -691,8 +691,11 @@ export async function exportEverything() {
  *   the caller read them when it decided the write (a sync pull's read before weighing): what the write-time fold
  *   keeps changes made since from. A key not named is read when the restore starts
  * @returns {Promise<{restored: Record<string, number>, expected: Record<string, number>,
- *   failed: Array<{store: string, expected: number, written: number}>, complete: boolean}>}
- *   What landed, what was meant to, and whether every store wrote its full count
+ *   failed: Array<{store: string, expected: number, written: number}>, complete: boolean,
+ *   skipped: Array<{store: string, entries: number}>}>}
+ *   What landed, what was meant to, and whether every store wrote its full count. `skipped` names the stores
+ *   holding data that this build's database does not have; they do not make `complete` false, so a caller that
+ *   tells the player what a restore did says them too
  */
 export async function importEverything(payload, options = {}) {
     if (!payload || payload.formatVersion !== FORMAT_VERSION) {
@@ -706,6 +709,8 @@ export async function importEverything(payload, options = {}) {
     const targetStoreNames = options.storeNames ?? Object.keys(payloadStores);
 
     const availableStores = await listBackupStores();
+    // Without a connection every store would read as unknown, and a restore that wrote nothing as a finished one
+    assertConnected(availableStores);
     const availableStoreSet = new Set(availableStores);
 
     // Validate the entire selection before writing its first store. A broken
@@ -727,6 +732,7 @@ export async function importEverything(payload, options = {}) {
     /** store -> keys this restore wrote, tombstone companions the reconciliation added included */
     const writtenKeys = {};
     const failed = [];
+    const skipped = [];
     const foldFailed = [];
     const writtenValues = {};
     /** store -> keys the restore actually wrote (and their tombstone companions), for the per-key latch */
@@ -748,6 +754,8 @@ export async function importEverything(payload, options = {}) {
 
             if (!availableStoreSet.has(storeName)) {
                 console.warn(`[FullBackup] Skipping unknown store in backup payload: ${storeName}`);
+                const entries = Object.keys(payloadStores[storeName] ?? {}).length;
+                if (entries > 0) skipped.push({ store: storeName, entries });
                 continue;
             }
 
@@ -849,6 +857,7 @@ export async function importEverything(payload, options = {}) {
         expected,
         failed,
         complete: failed.length === 0,
+        skipped,
         writtenKeys,
         latched,
         latchedKeys,
