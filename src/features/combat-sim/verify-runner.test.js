@@ -11,6 +11,8 @@ const sim = vi.hoisted(() => ({
     onLabRun: null,
     /** Lab: attempts a baseline run plays, by seed (the "new" trial count) */
     labAttempts: (seed) => 200 + (seed % 5),
+    // (marker, params) => wins of the next run, for a hard fight
+    labWins: null,
     /** Random seeds handed out by the mocked generator, in order */
     seeds: [],
     /** Items nothing priced, by candidate marker (a result carries them the way calculateSimRevenue reports them) */
@@ -57,6 +59,8 @@ vi.mock('./combat-sim-runner.js', () => ({
         });
         sim.onLabRun?.(marker, params);
         const attempts = params.precision ? params.precision.minTrials : sim.labAttempts(params.seed);
+        if (sim.labWins)
+            return { seed: params.seed, labyAttemptCount: attempts, encounters: sim.labWins(marker, params) };
         // The candidate wins more often than the base by a seed-independent margin
         const winRate = marker === 'good' ? 0.6 : marker === 'worse' ? 0.3 : 0.5;
         return { seed: params.seed, labyAttemptCount: attempts, encounters: Math.round(attempts * winRate) };
@@ -181,6 +185,7 @@ vi.mock('./lab-trigger-optimizer.js', () => ({
             pools: {},
             attempts,
             trials,
+            fights: results.map((r) => ({ wins: r.encounters, trials: r.labyAttemptCount })),
         };
     },
 }));
@@ -224,6 +229,8 @@ beforeEach(() => {
     sim.estimated = {};
     sim.price = 0;
     sim.deaths = null;
+    sim.labWins = null;
+    sim.labAttempts = (seed) => 200 + (seed % 5);
     vi.clearAllMocks();
 });
 
@@ -865,6 +872,53 @@ describe('verifyLabCandidates', () => {
     });
 });
 
+describe('the Lab verify on a hard fight', () => {
+    const lists = (base, good) => {
+        const left = { base: [...base], good: [...good] };
+        return (marker) => left[marker].shift();
+    };
+    const verify = async (wins, seeds) => {
+        sim.labWins = wins;
+        sim.labAttempts = () => 200;
+        const out = await verifyLabCandidates({
+            context: {
+                fights: [{ monsterHrid: '/monsters/a', monsterName: 'A', roomLevel: 10, dto: { hrid: 'p1' } }],
+                crates: [],
+                hours: 10,
+                communityBuffs: {},
+                labyrinthCombatBuffs: [],
+            },
+            rows: [
+                {
+                    candidate: { description: 'good', effect: 'good', appliesTo: [true] },
+                    fights: [{ applied: true }],
+                },
+            ],
+            seeds,
+        });
+        return out.rows[0];
+    };
+
+    test('wins are pooled over the seeds, so one unlucky seed does not multiply the saving', async () => {
+        // 24 wins of 800 against 40 of 800: 33.3 attempts against 20. Averaging each seed's own attempts said 40 saved
+        const row = await verify(lists([2, 10, 2, 10], [10, 10, 10, 10]), 4);
+        expect(row.mean).toBeGreaterThan(-20);
+        expect(row.mean).toBeLessThan(-3);
+    });
+
+    test('a fight neither setup wins more than a few times gets no verdict', async () => {
+        // The same handful on every seed left no spread at all, which read as certain
+        const row = await verify(lists([0, 0, 0, 0], [1, 1, 1, 1]), 4);
+        expect(row.verdict).toBe('not-confirmed');
+    });
+
+    test('ten wins are enough to judge', async () => {
+        const row = await verify(lists([1, 1, 1, 1], [10, 10, 10, 10]), 4);
+        expect(row.verdict).toBe('confirmed');
+        expect(row.mean).toBeCloseTo(20 - 200, 6);
+    });
+});
+
 describe('verifyTriggerChanges', () => {
     const tunable = {
         key: 't1',
@@ -974,6 +1028,14 @@ describe('verifyTriggerChanges', () => {
         );
         expect(out.rows[0].seeds).toBe(2);
         expect(JSON.parse(JSON.stringify(out))).toEqual(out);
+
+        // A hard fight won a handful of times: the same few wins on every seed are not certainty
+        sim.labWins = (marker, params) => (params.playerDTOs[0].abilities[0].triggers[0].value === 30 ? 1 : 2);
+        const hard = (await verifyTriggerChanges({ result: labResult, seeds: 2, hoursMultiplier: 1 })).rows[0];
+        expect(hard.verdict).toBe('not-confirmed');
+        // Wins pooled over the seeds: twice the wins is half the attempts, and the saving is the two's difference
+        expect(hard.baselineAttempts).toBeCloseTo(2 * hard.tunedAttempts, 6);
+        expect(hard.mean).toBeCloseTo(hard.baselineAttempts - hard.tunedAttempts, 6);
     });
 });
 

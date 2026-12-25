@@ -507,8 +507,72 @@ export async function verifyCombatCandidates({
     return { rows: settled, metric, unit, seeds, hoursPerSeed, stopped: stopped() };
 }
 
-/** Win rate of a labyrinth sim: wins over attempts played */
-const winRateOf = (result) => (Number(result?.encounters) || 0) / (Number(result?.labyAttemptCount) || 1);
+/**
+ * Fewest wins a fight needs, both setups together, before its change in expected attempts can be judged. With a
+ * handful the figure swings by hundreds of attempts on one win, and the error drawn from it says nothing.
+ */
+const MIN_WINS_TO_JUDGE = 10;
+
+/**
+ * Whether some fight's record differs between the setups on too few wins to judge the row by.
+ * @param {Array<Array<{base: Object, cand: Object}|null>>} seeds - Finished seeds
+ * @returns {boolean}
+ */
+function tooFewWins(seeds) {
+    return (seeds[0] || []).some((reached, i) => {
+        if (!reached) return false;
+        const base = seeds.reduce((sum, fights) => sum + fights[i].base.wins, 0);
+        const cand = seeds.reduce((sum, fights) => sum + fights[i].cand.wins, 0);
+        return base !== cand && base + cand < MIN_WINS_TO_JUDGE;
+    });
+}
+
+/** Wins and attempts played of a labyrinth sim */
+const recordOf = (result) => ({
+    wins: Number(result?.encounters) || 0,
+    trials: Number(result?.labyAttemptCount) || 0,
+});
+
+/**
+ * One setup's expected attempts over a set of seeds, from each fight's wins pooled over all of them.
+ * @param {Array<Array<{base: Object, cand: Object}|null>>} seeds - Per seed, per fight; null where the row does
+ *   not reach the fight
+ * @param {string} side - `base` or `cand`
+ * @returns {number}
+ */
+function pooledAttempts(seeds, side) {
+    return (seeds[0] || []).reduce((sum, reached, i) => {
+        if (!reached) return sum;
+        let wins = 0;
+        let trials = 0;
+        for (const fights of seeds) {
+            wins += fights[i][side].wins;
+            trials += fights[i][side].trials;
+        }
+        // Never won reads as half a win: the rate it is known to be under, not one in a thousand
+        return sum + expectedFightAttempts(Math.max(wins, 0.5) / Math.max(trials, 1));
+    }, 0);
+}
+
+/** The change in pooled expected attempts, candidate minus baseline */
+const pooledAttemptsChange = (seeds) => pooledAttempts(seeds, 'cand') - pooledAttempts(seeds, 'base');
+
+/**
+ * One figure per seed whose mean is the change in expected attempts and whose spread is that figure's error
+ * (jackknife: what the pooled figure moves by when a seed is left out).
+ *
+ * One over a win rate is not linear: a seed that happened to win a hard fight twice instead of six times counts
+ * for three times the attempts, so averaging each seed's own attempts read a fight won 1% of the time as two and
+ * a half times the saving it had. Pooling the wins first does not.
+ * @param {Array<Array<{base: Object, cand: Object}|null>>} seeds - As `pooledAttempts`, finished seeds only
+ * @returns {Array<number>} One per seed
+ */
+export function attemptsChangePerSeed(seeds) {
+    const n = seeds.length;
+    const all = pooledAttemptsChange(seeds);
+    if (n < 2) return seeds.map(() => all);
+    return seeds.map((_, k) => n * all - (n - 1) * pooledAttemptsChange(seeds.filter((__, j) => j !== k)));
+}
 
 /**
  * Re-measure Lab Sim all-fights rows on a fresh seed block, on expected attempts to clear (lower is better).
@@ -517,8 +581,8 @@ const winRateOf = (result) => (Number(result?.encounters) || 0) / (Number(result
  * `deriveSeed(deriveSeed(fresh, k), i)`, for `context.hours * hoursMultiplier / seeds` hours and no precision;
  * its attempt count becomes the trial count every candidate on that fight and seed must match
  * (`pairedTrialRule`), so the pairing is taken from this new baseline and never from the analysis' old
- * `pairing.rules`. A row's per-seed figure is the sum, over the fights it applies to, of the change in expected
- * attempts. Rows may be several-fights-per-loadout rows or Ability order rows; a fight a row does not apply to
+ * `pairing.rules`. A row's figure is the sum, over the fights it applies to, of the change in expected attempts,
+ * from the wins of every seed pooled (`attemptsChangePerSeed`). Rows may be several-fights-per-loadout rows or Ability order rows; a fight a row does not apply to
  * contributes nothing and is not simulated. Token buff rows and combat-level rows (with their `alongside`
  * boosts) are rebuilt as the analysis built them.
  * @param {Object} params
@@ -648,15 +712,15 @@ export async function verifyLabCandidates({
         }
 
         const state = { failed: null };
-        const diffs = await Promise.all(
+        const measured = await Promise.all(
             Array.from({ length: seeds }, async (_, k) => {
-                const deltas = await Promise.all(
+                const pairs = await Promise.all(
                     fights.map(async (fight, i) => {
-                        if (!reach[r][i]) return 0;
-                        if (state.failed || stopped()) return null;
+                        if (!reach[r][i]) return null;
+                        if (state.failed || stopped()) return undefined;
                         try {
                             const base = await baselines[k][i];
-                            if (!base || stopped()) return null;
+                            if (!base || stopped()) return undefined;
                             const rule = pairedTrialRule(base);
                             const result = await simulate(
                                 dtoFor.get(i),
@@ -666,31 +730,25 @@ export async function verifyLabCandidates({
                                 rule,
                                 buffs
                             );
-                            if (!result) return null;
+                            if (!result) return undefined;
                             report(`Verify: ${description ?? key}`);
-                            return expectedFightAttempts(winRateOf(result)) - expectedFightAttempts(winRateOf(base));
+                            return { base: recordOf(base), cand: recordOf(result) };
                         } catch (error) {
-                            if (isCancel(error, stopped)) return null;
+                            if (isCancel(error, stopped)) return undefined;
                             console.error('[VerifyRunner] Lab simulation failed:', error);
                             state.failed = state.failed || error;
-                            return null;
+                            return undefined;
                         }
                     })
                 );
                 // A seed counts only when every fight the row reaches finished on it
-                return deltas.some((d) => d === null) ? null : deltas.reduce((sum, d) => sum + d, 0);
+                return pairs.some((pair) => pair === undefined) ? null : pairs;
             })
         );
         if (state.failed) return failure(state.failed);
-        return {
-            ...rowFromDiffs(
-                key,
-                diffs.filter((d) => d !== null),
-                false,
-                seeds
-            ),
-            description,
-        };
+        const finished = measured.filter(Boolean);
+        const out = { ...rowFromDiffs(key, attemptsChangePerSeed(finished), false, seeds), description };
+        return tooFewWins(finished) ? { ...out, verdict: 'not-confirmed' } : out;
     });
 
     const settled = await Promise.all(results);
@@ -843,7 +901,8 @@ export async function verifyTriggerChanges({
             rows: [{ key: 'triggers', mean: null, se: null, seeds: 0, verdict: 'error', error }],
         });
     }
-    const scored = rowFromDiffs('triggers', outcome.scoreDiffs, true, seeds);
+    const judged = rowFromDiffs('triggers', outcome.scoreDiffs, true, seeds);
+    const scored = outcome.tooFewWins ? { ...judged, verdict: 'not-confirmed' } : judged;
     const row = {
         ...scored,
         meetsMinGain: Number.isFinite(result.minGain) && scored.mean !== null ? scored.mean >= result.minGain : null,
@@ -1014,20 +1073,16 @@ async function measureLabTriggers({ ctx, setting, seeds, hoursPerSeed, fresh, li
         })
     );
     const done = pairs.filter(Boolean);
-    const origMetrics = done.map((p) => scopeMetrics(p.orig, [hrid]));
-    const baseScope = { attempts: mean(origMetrics.map((m) => m.attempts)) };
-    const scoreDiffs = done.map(
-        (p, i) =>
-            objectiveScore(scopeMetrics(p.tuned, [hrid]), baseScope, LAB_OBJECTIVE) -
-            objectiveScore(origMetrics[i], baseScope, LAB_OBJECTIVE)
-    );
+    // Attempts saved, from the wins of every seed pooled (see `attemptsChangePerSeed`)
+    const records = done.map((p) => p.orig.fights.map((base, i) => ({ base, cand: p.tuned.fights[i] })));
     return {
-        scoreDiffs,
+        scoreDiffs: attemptsChangePerSeed(records).map((change) => -change),
+        tooFewWins: tooFewWins(records),
         extra: {
             objective: LAB_OBJECTIVE,
             trials,
-            baselineAttempts: plain(baseScope.attempts),
-            tunedAttempts: plain(mean(done.map((p) => p.tuned.attempts))),
+            baselineAttempts: plain(done.length ? pooledAttempts(records, 'base') : null),
+            tunedAttempts: plain(done.length ? pooledAttempts(records, 'cand') : null),
         },
     };
 }
