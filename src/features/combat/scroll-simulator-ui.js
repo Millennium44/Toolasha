@@ -78,6 +78,26 @@ function createScrollIcon(buffTypeHrid, size = 16) {
     return svg;
 }
 
+/**
+ * Whether the loadout on screen is a combat one, which scrolls do nothing for.
+ *
+ * A combat and a skilling loadout may share a name and the panel shows no id, so the action type icon in
+ * the metadata row says which of them it is. With no icon to read, only a name no skilling loadout has
+ * counts as combat.
+ * @param {HTMLElement} navButtons
+ * @param {string|null} name - From {@link getLoadoutName}
+ * @returns {boolean}
+ */
+function isCombatLoadout(navButtons, name) {
+    const use = navButtons.parentElement?.querySelector('[class*="LoadoutsPanel_metadata"] svg use');
+    const icon = (use?.getAttribute('href') || use?.getAttribute('xlink:href') || '').split('#')[1];
+    if (icon === 'combat') return true;
+
+    const named = loadoutSnapshot.getAllSnapshots().filter((s) => s.name === name);
+    if (named.some((s) => s.actionTypeHrid === `/action_types/${icon}`)) return false;
+    return named.length > 0 && named.every((s) => s.actionTypeHrid === '/action_types/combat');
+}
+
 // ─── Popup ──────────────────────────────────────────────────────
 
 class ScrollSimPopup {
@@ -351,11 +371,8 @@ function injectButton(navButtons) {
     if (document.getElementById(BUTTON_ID)) return;
     if (!config.getSetting('simulateScrollEffects')) return;
 
-    const loadoutName = getLoadoutName(navButtons);
-
     // Hide for combat loadouts — scroll buffs don't apply to combat
-    const snapshot = loadoutSnapshot.getAllSnapshots().find((s) => s.name === loadoutName);
-    if (snapshot?.actionTypeHrid === '/action_types/combat') return;
+    if (isCombatLoadout(navButtons, getLoadoutName(navButtons))) return;
 
     const button = document.createElement('button');
     button.id = BUTTON_ID;
@@ -366,8 +383,7 @@ function injectButton(navButtons) {
         // Resolve at click time: the loadout can be switched in place without re-injection,
         // so the injection-time name may be stale
         const currentName = getLoadoutName(navButtons);
-        const currentSnapshot = loadoutSnapshot.getAllSnapshots().find((s) => s.name === currentName);
-        if (currentSnapshot?.actionTypeHrid === '/action_types/combat') return;
+        if (isCombatLoadout(navButtons, currentName)) return;
         popup.open(currentName);
     });
 
