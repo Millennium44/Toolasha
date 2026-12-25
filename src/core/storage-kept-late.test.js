@@ -223,6 +223,17 @@ describe('a kept write that commits late', () => {
             expect(fake.data.get('record')).toEqual({ a: 9, b: 2 });
         });
 
+        test('of two held saves over it, only the late one is left out', async () => {
+            const release = await timedOut();
+            const end = hold();
+            storage.set('record', { b: 2 }, 'settings', true, options);
+            storage.set('record', { c: 3 }, 'settings', true, options);
+            await release();
+            fake.data.set('record', { a: 9 });
+            await end();
+            expect(fake.data.get('record')).toEqual({ a: 9, b: 2, c: 3 });
+        });
+
         test.each([false, true])('an immediate save over a held one, failing, keeps both (late: %s)', async (late) => {
             const release = await heldThenTimedOut();
             fake.holds.refuse = true;

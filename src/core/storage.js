@@ -469,7 +469,8 @@ function foldOverQueued(fold, key, value, existing) {
     return {
         over,
         fold: (stored) => {
-            if (over.some((commit) => commit.landed)) return fold(stored, value);
+            // Its own landing only: one it stands on that landed is left out by its own fold, and it is still owed
+            if (existing.commit.landed) return fold(stored, value);
             const beneath = existing.fold ? foldForWrite(existing.fold, key, existing.value, stored) : existing.value;
             return fold(beneath === FOLD_DELETE ? undefined : beneath, value);
         },
@@ -499,7 +500,7 @@ function retryOver(key, part, beneath) {
             part.stoodDown =
                 guard.overtaken || (guard.seen === null ? !guard.audible : guard.seen !== storedText(stored));
             let base = stored;
-            part.carried = beneath && !over.some((commit) => commit.landed) ? beneath : null;
+            part.carried = beneath && !beneath.commit.landed ? beneath : null;
             if (part.carried) {
                 base = beneath.fold ? foldForWrite(beneath.fold, key, beneath.value, stored) : beneath.value;
             }
