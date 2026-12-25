@@ -619,7 +619,11 @@ describe('the guild leaderboard series is one account-wide record', () => {
         guildXPTracker.guildXPHistory = { Milky: structuredClone(series) };
         guildXPTracker.leaderboardXPHistory = { Rival: structuredClone(series) };
 
-        expect(guildXPTracker.getGuildStats('Rival')).toMatchObject({ lastXPH: 60_000, lastHourXPH: 60_000 });
+        expect(guildXPTracker.getGuildStats('Rival')).toMatchObject({
+            lastXPH: 60_000,
+            lastHourXPH: 60_000,
+            lastSpanMs: 20 * 60_000,
+        });
         expect(guildXPTracker.getGuildStats('Milky').lastXPH).toBeCloseTo(600_000, 6);
     });
 

@@ -225,6 +225,11 @@ describe('leaderboard XP tracker', () => {
         // 60,000 an hour; the board moves at :20 and :40
         read('00:19', 100_000);
         expect(read('00:21', 120_000)).toMatchObject({ lastXPH: 60_000, lastHourXPH: 60_000, lastDayXPH: 60_000 });
+        // The note beside the rate names the span it was taken over
+        expect(leaderboardXPTracker.getPlayerStats('Millennium44', 'foraging')).toMatchObject({
+            lastSpanMs: 20 * 60_000,
+            daySpanMs: 20 * 60_000,
+        });
         expect(read('00:41', 140_000).lastXPH).toBe(60_000);
     });
 

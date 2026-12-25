@@ -270,9 +270,10 @@ export function calcStats(arr, minSpanMs = 0) {
         });
     }
 
-    const lastSpanMs = arr[arr.length - 1].t - arr[arr.length - 2].t;
-    const hourSpanMs = last1h.length >= 2 ? last1h[last1h.length - 1].t - last1h[0].t : 0;
-    const daySpanMs = last1d.length >= 2 ? last1d[last1d.length - 1].t - last1d[0].t : 0;
+    const spanOf = (prev, cur) => (cur.t > prev.t ? Math.max(cur.t - prev.t, minSpanMs) : 0);
+    const lastSpanMs = spanOf(arr[arr.length - 2], arr[arr.length - 1]);
+    const hourSpanMs = last1h.length >= 2 ? spanOf(last1h[0], last1h[last1h.length - 1]) : 0;
+    const daySpanMs = last1d.length >= 2 ? spanOf(last1d[0], last1d[last1d.length - 1]) : 0;
 
     return { lastXPH, lastHourXPH, lastDayXPH, lastSpanMs, hourSpanMs, daySpanMs, chart };
 }
