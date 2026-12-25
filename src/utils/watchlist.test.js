@@ -308,6 +308,8 @@ describe('watchlistTotals', () => {
             held: 1,
             askMinimum: false,
             bidMinimum: false,
+            askEstimated: false,
+            bidEstimated: false,
         });
     });
 
@@ -338,6 +340,33 @@ describe('watchlistTotals', () => {
         expect(watchlistTotals(valueWatchlist(entries, lookups)).askMinimum).toBe(true);
     });
 
+    test('a held item on the game value makes that side an estimate, unless the vendor pays more', () => {
+        const lookups = {
+            quantityOf: (hrid) => (hrid === '/items/unheld' ? 0 : 3),
+            pricesFor: (hrid) =>
+                hrid === '/items/listed'
+                    ? { ask: 50, bid: 40, askEstimated: false, bidEstimated: false }
+                    : { ask: 100, bid: 90, askEstimated: true, bidEstimated: true },
+            vendorOf: (hrid) => (hrid === '/items/vendored' ? 500 : 0),
+        };
+        const rows = (...hrids) =>
+            valueWatchlist(
+                hrids.map((hrid) => ({ hrid })),
+                lookups
+            );
+        const marks = (row) => [row.askEstimated === true, row.bidEstimated === true];
+
+        expect(rows('/items/guess', '/items/vendored', '/items/listed').map(marks)).toEqual([
+            [true, true],
+            [true, false],
+            [false, false],
+        ]);
+        expect(marks(watchlistTotals(rows('/items/listed', '/items/guess')))).toEqual([true, true]);
+        expect(marks(watchlistTotals(rows('/items/listed', '/items/vendored')))).toEqual([true, false]);
+        // Its unit price is still a guess, but none of it is in the total
+        expect(marks(watchlistTotals(rows('/items/listed', '/items/unheld')))).toEqual([false, false]);
+    });
+
     test('an empty list is zero, not nothing', () => {
         expect(watchlistTotals([])).toEqual({
             ask: 0,
@@ -346,6 +375,8 @@ describe('watchlistTotals', () => {
             held: 0,
             askMinimum: false,
             bidMinimum: false,
+            askEstimated: false,
+            bidEstimated: false,
         });
     });
 });

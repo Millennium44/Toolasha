@@ -441,7 +441,7 @@ export function listedCounts(listings) {
  * @param {Array<Object>} entries - The list
  * @param {Object} lookups - How to resolve a row
  * @param {Function} lookups.quantityOf - `(hrid, enhancementLevel) => number`
- * @param {Function} lookups.pricesFor - `(hrid, enhancementLevel) => {ask, bid}|null`
+ * @param {Function} lookups.pricesFor - `(hrid, enhancementLevel) => {ask, bid, askEstimated, bidEstimated}|null`
  * @param {Function} [lookups.vendorOf] - `(hrid) => number`
  * @param {Function} [lookups.listedOf] - `(hrid, enhancementLevel) => {listed, unclaimed}`
  * @param {Function} [lookups.sellable] - `(hrid) => boolean`, whether the market trades it at all. One it does not
@@ -452,7 +452,8 @@ export function listedCounts(listings) {
  *   the identity, which is a gross comparison.
  * @returns {Array<Object>} Rows with `held`, `listed`, `unclaimed`, `quantity`,
  *   `ask`, `bid`, `flag`, `totalAsk`, `totalBid`. `quantity` is everything you
- *   own of the item wherever it is sitting; `held` is only the bag.
+ *   own of the item wherever it is sitting; `held` is only the bag. `askEstimated` and `bidEstimated` are set when
+ *   the side shown is the game's market value with no order behind it, so never on a bid the vendor price replaced.
  */
 export function valueWatchlist(entries, { quantityOf, pricesFor, vendorOf, listedOf, afterTax, sellable }) {
     return (entries || []).map((entry) => {
@@ -488,6 +489,8 @@ export function valueWatchlist(entries, { quantityOf, pricesFor, vendorOf, liste
             flag: floor.flag,
             totalAsk: ask * quantity,
             totalBid: floor.price * quantity,
+            ...(prices.askEstimated === true && ask > 0 && { askEstimated: true }),
+            ...(prices.bidEstimated === true && grossBid > 0 && !floor.flag && { bidEstimated: true }),
             ...(sellable?.(entry.hrid) === false && { unsellable: true }),
         };
     });
@@ -496,8 +499,10 @@ export function valueWatchlist(entries, { quantityOf, pricesFor, vendorOf, liste
 /**
  * What the whole list is worth.
  * @param {Array<Object>} rows - From `valueWatchlist`
- * @returns {{ask: number, bid: number, items: number, held: number, askMinimum: boolean, bidMinimum: boolean}}
- *   A side is a minimum when something you hold that the market trades has no price on it, so it added nothing
+ * @returns {{ask: number, bid: number, items: number, held: number, askMinimum: boolean, bidMinimum: boolean,
+ *   askEstimated: boolean, bidEstimated: boolean}}
+ *   A side is a minimum when something you hold that the market trades has no price on it, so it added nothing, and
+ *   an estimate when something you hold counts at the game's market value
  */
 export function watchlistTotals(rows) {
     return (rows || []).reduce(
@@ -510,8 +515,19 @@ export function watchlistTotals(rows) {
             held: totals.held + (row.quantity > 0 ? 1 : 0),
             askMinimum: totals.askMinimum || (row.quantity > 0 && !row.unsellable && !(row.totalAsk > 0)),
             bidMinimum: totals.bidMinimum || (row.quantity > 0 && !row.unsellable && !(row.totalBid > 0)),
+            askEstimated: totals.askEstimated || (row.quantity > 0 && row.askEstimated === true),
+            bidEstimated: totals.bidEstimated || (row.quantity > 0 && row.bidEstimated === true),
         }),
-        { ask: 0, bid: 0, items: 0, held: 0, askMinimum: false, bidMinimum: false }
+        {
+            ask: 0,
+            bid: 0,
+            items: 0,
+            held: 0,
+            askMinimum: false,
+            bidMinimum: false,
+            askEstimated: false,
+            bidEstimated: false,
+        }
     );
 }
 

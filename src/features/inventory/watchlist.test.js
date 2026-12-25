@@ -350,6 +350,45 @@ describe('a held item with no ask', () => {
     });
 });
 
+describe("a side priced from the game's market value", () => {
+    const show = () => {
+        watchItem('/items/cheese');
+        watchlistPanel.show();
+        watchlistPanel._render();
+        return watchlistPanel.headerTotal.textContent;
+    };
+
+    test('is marked ~ on the unit price, the row value and the header, the quoted side is not', () => {
+        game.prices['/items/cheese'] = { ask: 5000, bid: 4000, askEstimated: true, bidEstimated: false };
+        expect(show()).toMatch(/^~\S+ ask · [^~]* bid$/);
+        const spans = [...watchlistPanel.bodyEl.querySelectorAll('span, div')].map((el) => el.textContent);
+        expect(spans.filter((cell) => /^~\S+ · [^~]+$/.test(cell)).length).toBeGreaterThanOrEqual(2);
+        expect(watchlistPanel.headerTotal.title).toContain("game's market value");
+    });
+
+    test('is marked on the overlay tile too', () => {
+        game.prices['/items/cheese'] = { ask: 5000, bid: 4000, askEstimated: true, bidEstimated: false };
+        watchItem('/items/cheese');
+        const container = document.createElement('div');
+        registeredRows()
+            .find((entry) => entry.key === 'watchlist')
+            .render(container);
+        expect(container.textContent).toContain('~');
+        expect(container.title).toMatch(/worth ~\S+ at ask\.\n~ is the game's market value/);
+    });
+
+    test('says both when another held item has no price at all', () => {
+        game.prices['/items/cheese'] = { ask: 5000, bid: 4000, askEstimated: true, bidEstimated: false };
+        game.inventory = [...game.inventory, { itemHrid: '/items/rare_hat', count: 1 }];
+        game.prices['/items/rare_hat'] = null;
+        const hat = { ...itemDetailMap['/items/rare_hat'], isTradable: true };
+        game.data = { ...game.data, itemDetailMap: { ...itemDetailMap, '/items/rare_hat': hat } };
+        watchItem('/items/rare_hat');
+        expect(show()).toMatch(/^~/);
+        expect(watchlistPanel.headerTotal.title).toMatch(/no price is left out.*game's market value/);
+    });
+});
+
 describe('ticking a zone', () => {
     test('adds everything it drops, coins excluded', () => {
         watchlistPanel.show();

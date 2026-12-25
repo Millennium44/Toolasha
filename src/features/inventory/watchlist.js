@@ -45,7 +45,7 @@ import { getItemPrices } from '../../utils/market-data.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX } from '../../utils/profit-constants.js';
 import { formatWithSeparator, formatKMB } from '../../utils/formatters.js';
-import { MINIMUM_MARK } from '../../utils/chest-value-minimum.js';
+import { GUESS_MARK, MINIMUM_MARK } from '../../utils/chest-value-minimum.js';
 import { toCsv, csvFilename, downloadCsv } from '../../utils/csv-export.js';
 import { registerFloatingPanel, unregisterFloatingPanel, bringPanelToFront } from '../../utils/panel-z-index.js';
 import { makeDraggable, makeResizable, panelHeightCap } from '../../utils/floating-panel.js';
@@ -429,6 +429,33 @@ export const WATCHLIST_CSV_COLUMNS = [
     { key: 'flag', label: 'Flag' },
 ];
 
+/** What the "~" on a price or total says. */
+const ESTIMATE_TITLE = "~ is the game's market value: no order is listed on that side.";
+
+/**
+ * The mark in front of one side's total. An estimate can read high, so it outranks "at least", as elsewhere.
+ * @param {Object} totals - From `watchlistTotals`
+ * @param {'ask'|'bid'} side - Side of the total
+ * @returns {string}
+ */
+function totalMark(totals, side) {
+    if (totals[`${side}Estimated`]) return GUESS_MARK;
+    return totals[`${side}Minimum`] ? MINIMUM_MARK : '';
+}
+
+/**
+ * Hover text for the marks on these sides. A total can hold an estimate and miss a price at once.
+ * @param {Object} totals - From `watchlistTotals`
+ * @param {string[]} sides - Sides shown
+ * @returns {string} Empty when no side is marked
+ */
+function totalTitle(totals, sides) {
+    const lines = [];
+    if (sides.some((side) => totals[`${side}Minimum`])) lines.push('A held item with no price is left out.');
+    if (sides.some((side) => totals[`${side}Estimated`])) lines.push(ESTIMATE_TITLE);
+    return lines.join(' ');
+}
+
 /**
  * Every row, priced and counted.
  * @returns {Array<Object>} From `valueWatchlist`, sorted
@@ -788,10 +815,10 @@ class WatchlistPanel {
 
         this.headerCount.textContent = `${totals.held} / ${totals.items}`;
         this.headerCount.title = 'How many of the tracked items you hold any of.';
-        const askMark = totals.askMinimum ? MINIMUM_MARK : '';
-        const bidMark = totals.bidMinimum ? MINIMUM_MARK : '';
+        const askMark = totalMark(totals, 'ask');
+        const bidMark = totalMark(totals, 'bid');
         this.headerTotal.textContent = `${askMark}${formatKMB(totals.ask)} ask · ${bidMark}${formatKMB(totals.bid)} bid`;
-        this.headerTotal.title = askMark || bidMark ? 'A held item with no price is left out of a total marked ≥.' : '';
+        this.headerTotal.title = totalTitle(totals, ['ask', 'bid']);
         this._paintToggles();
 
         if (this.exportBtn) {
@@ -982,11 +1009,15 @@ class WatchlistPanel {
 
         const unit = this._cell(this._unitText(item));
         unit.style.color = item.flag ? ROW_COLORS.bad : COLORS.textDim;
-        if (item.flag) unit.title = FLAG_MEANING[item.flag];
+        const estimated = item.askEstimated || item.bidEstimated;
+        unit.title = [item.flag && FLAG_MEANING[item.flag], estimated && ESTIMATE_TITLE].filter(Boolean).join(' ');
 
-        const value = this._cell(`${formatKMB(item.totalAsk)} · ${formatKMB(item.totalBid)}`);
+        // A row you hold none of is worth exactly nothing, whatever its price is
+        const askMark = item.askEstimated && item.quantity > 0 ? GUESS_MARK : '';
+        const bidMark = item.bidEstimated && item.quantity > 0 ? GUESS_MARK : '';
+        const value = this._cell(`${askMark}${formatKMB(item.totalAsk)} · ${bidMark}${formatKMB(item.totalBid)}`);
         value.style.color = ROW_COLORS.gold;
-        value.title = `${formatWithSeparator(item.totalAsk)} at ask, ${formatWithSeparator(item.totalBid)} at bid after market tax.`;
+        value.title = `${formatWithSeparator(item.totalAsk)} at ask, ${formatWithSeparator(item.totalBid)} at bid after market tax.${askMark || bidMark ? ` ${ESTIMATE_TITLE}` : ''}`;
 
         const remove = document.createElement('button');
         remove.textContent = '✕';
@@ -1017,12 +1048,12 @@ class WatchlistPanel {
      * @returns {string}
      */
     _unitText(item) {
-        const ask = formatKMB(item.ask);
+        const ask = `${item.askEstimated ? GUESS_MARK : ''}${formatKMB(item.ask)}`;
         if (item.flag === 'no-market') return `${ask} · ${formatKMB(item.bid)} vendor`;
         if (item.flag === 'below-vendor') return `${ask} · ⚠ ${formatKMB(item.bid)} vendor`;
         if (item.flag === 'equals-vendor') return `${ask} · ${formatKMB(item.bid)} vend`;
 
-        return `${ask} · ${formatKMB(item.bid)}`;
+        return `${ask} · ${item.bidEstimated ? GUESS_MARK : ''}${formatKMB(item.bid)}`;
     }
 
     /**
@@ -1389,18 +1420,20 @@ registerRow({
 
         const totals = watchlistTotals(rows);
         const flagged = rows.filter((item) => item.flag === 'below-vendor').length;
-        const floor = totals.askMinimum ? MINIMUM_MARK : '';
+        const mark = totalMark(totals, 'ask');
+        const why = totalTitle(totals, ['ask']);
 
         row(container, [
             { text: 'Watch', color: ROW_COLORS.dim },
             { text: `${totals.held}/${totals.items}`, color: COLORS.text, bold: true },
-            { text: `${floor}${formatKMB(totals.ask)}`, color: ROW_COLORS.gold, push: true },
+            { text: `${mark}${formatKMB(totals.ask)}`, color: ROW_COLORS.gold, push: true },
             // The one thing on this list that is a call to action rather than a
             // figure, so it earns the space when there is any
             flagged ? { text: `⚠ ${flagged}`, color: ROW_COLORS.bad } : null,
         ]);
         container.title =
-            `${totals.held} of ${totals.items} tracked items held, worth ${floor}${formatWithSeparator(Math.round(totals.ask))} at ask.` +
+            `${totals.held} of ${totals.items} tracked items held, worth ${mark}${formatWithSeparator(Math.round(totals.ask))} at ask.` +
+            (why ? `\n${why}` : '') +
             (flagged ? `\n${flagged} would sell for more to the vendor than to the market.` : '');
     },
     onOpen: () => watchlistPanel.toggle(),
