@@ -470,7 +470,9 @@ class ChatCommands {
             return null;
         }
 
-        const lowerName = itemName.toLowerCase();
+        // Phone keyboards turn a typed ' into a curly one, and a doubled space is easy to type; item names have neither
+        const typed = itemName.replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ');
+        const lowerName = typed.toLowerCase();
 
         // Try exact match first
         if (this.itemData.itemNameToHrid[lowerName]) {
@@ -495,7 +497,7 @@ class ChatCommands {
         }
 
         // No matches - do best effort normalization for wiki
-        return itemName
+        return typed
             .split(' ')
             .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
             .join('_');

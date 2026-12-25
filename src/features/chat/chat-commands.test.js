@@ -196,6 +196,33 @@ describe('normalizeItemName', () => {
     });
 });
 
+describe('typed item names', () => {
+    test('a curly apostrophe and doubled spaces still find the item through Enter', async () => {
+        game.setting = true;
+        game.itemDetailMap = {
+            '/items/philosophers_stone': { name: "Philosopher's Stone" },
+            '/items/chaotic_flail_refined': { name: 'Chaotic Flail ★' },
+        };
+        const cmd = await makeInstance();
+        const opened = [];
+        cmd.gameCore = { handleOpenItemDictionary: (hrid) => opened.push(hrid) };
+        cmd.showError = vi.fn();
+        cmd.clearChatInput = () => {};
+
+        for (const value of ['/item philosopher\u2019s stone', '/item  Chaotic   Flail  ★']) {
+            cmd.handleKeydown({
+                key: 'Enter',
+                target: { value },
+                preventDefault: () => {},
+                stopPropagation: () => {},
+            });
+        }
+
+        expect(opened).toEqual(['/items/philosophers_stone', '/items/chaotic_flail_refined']);
+        expect(cmd.showError).not.toHaveBeenCalled();
+    });
+});
+
 describe('executeCommand', () => {
     let cmd;
     let openSpy;
