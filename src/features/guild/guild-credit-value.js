@@ -1453,6 +1453,20 @@ function findGuildCreditPickerMenu() {
     return null;
 }
 
+/**
+ * The credit an exchange window hands out, from the icons in it.
+ * @param {Element} modalEl - The exchange modal
+ * @param {Object} itemDetailMap - The game's items
+ * @returns {string|null} Credit hrid
+ */
+function creditHridFromIcons(modalEl, itemDetailMap) {
+    for (const svg of modalEl.querySelectorAll('svg')) {
+        const hrid = itemHridFromIcon(svg.parentElement, itemDetailMap);
+        if (hrid?.includes('guild_credit')) return hrid;
+    }
+    return null;
+}
+
 class GuildCreditValue {
     constructor() {
         this.initialized = false;
@@ -1630,11 +1644,13 @@ class GuildCreditValue {
 
         const titleEl = modalEl.querySelector('[class*="GuildPanel_header"]');
         const titleText = titleEl?.textContent?.trim() || '';
-        if (!titleText) return;
 
-        const creditHrid = Object.keys(gameData.itemDetailMap || {}).find(
-            (hrid) => hrid.includes('guild_credit') && gameData.itemDetailMap[hrid].name === titleText
-        );
+        // The title is the credit's name in the player's language, so off English it is read from the credit's icon
+        // on the receive side instead (no credit can be given, so it is the only credit icon in the window)
+        const creditHrid =
+            Object.keys(gameData.itemDetailMap || {}).find(
+                (hrid) => hrid.includes('guild_credit') && gameData.itemDetailMap[hrid].name === titleText
+            ) || creditHridFromIcons(modalEl, gameData.itemDetailMap);
         if (!creditHrid) return;
 
         const rows = [];

@@ -438,6 +438,42 @@ describe('guild credit value — exchange ranking table', () => {
     });
 });
 
+describe('guild credit value — a window in another language', () => {
+    test('the credit is read from its icon when the title is not its English name', () => {
+        game.settings = { guildCreditValue: true, guildCreditExchangeAdvisor: false, guildShrineUpgradePlanner: false };
+        game.observers = {};
+        game.prices = { '/items/bronze_bar': { ask: 100, bid: 90 }, '/items/iron_bar': { ask: 300, bid: 280 } };
+        const conversion = (creditItemHrid) => [{ creditItemHrid, itemCount: 1, creditCount: 1 }];
+        game.clientData = {
+            itemDetailMap: {
+                '/items/blue_guild_credit': { name: 'Blue Guild Credit' },
+                '/items/red_guild_credit': { name: 'Red Guild Credit' },
+                '/items/bronze_bar': {
+                    name: 'Bronze Bar',
+                    guildCreditConversions: conversion('/items/blue_guild_credit'),
+                },
+                '/items/iron_bar': {
+                    name: 'Iron Bar',
+                    guildCreditConversions: conversion('/items/red_guild_credit'),
+                },
+            },
+        };
+        guildCreditValue.cleanup();
+        guildCreditValue.initialize();
+
+        const modal = buildExchangeModal('红色公会积分');
+        // The give side's item, then the credit received
+        modal.insertAdjacentHTML(
+            'beforeend',
+            `<div class="ItemSelector_itemContainer_x"><svg><use href="/sprite.svg#iron_bar"></use></svg></div>
+             <div class="Item_itemContainer_x"><svg><use xlink:href="/sprite.svg#red_guild_credit"></use></svg></div>`
+        );
+        game.observers['GuildPanel_exchangeModalContent'](modal);
+        expect(rowTexts(modal)).toHaveLength(1);
+        expect(rowTexts(modal)[0]).toContain('Iron Bar');
+    });
+});
+
 describe('compareGoldPerCredit', () => {
     test('ask side (default) compares sellGPC ascending', () => {
         const cheap = { sellGPC: 50, buyGPC: 999 };
