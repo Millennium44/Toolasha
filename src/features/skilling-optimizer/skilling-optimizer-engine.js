@@ -348,9 +348,35 @@ export function getAlchemyItemOptions() {
         .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+const POUCH_LOCATION = '/item_locations/pouch';
+
+/**
+ * The owned pouch that serves teas best: most drink slots, then the most Drink Concentration.
+ * @param {Map<string, number>} enhancementLevels - Owned items, worn ones included
+ * @returns {{itemHrid: string, enhancementLevel: number}|null} null when no owned pouch adds either
+ */
+function bestOwnedPouch(enhancementLevels) {
+    const itemDetailMap = dataManager.getInitClientData()?.itemDetailMap || {};
+    const playerLevels = new Map((dataManager.getSkills() || []).map((s) => [s.skillHrid, s.level]));
+    let best = null;
+    for (const [itemHrid, enhancementLevel] of enhancementLevels) {
+        const detail = itemDetailMap[itemHrid];
+        if (detail?.equipmentDetail?.type !== '/equipment_types/pouch') continue;
+        if (!meetsLevelRequirements(detail, playerLevels)) continue;
+        const slots = Number(detail.equipmentDetail.combatStats?.drinkSlots) || 0;
+        const concentration = Number(detail.equipmentDetail.noncombatStats?.drinkConcentration) || 0;
+        if (!(slots > 0) && !(concentration > 0)) continue;
+        if (best && (slots < best.slots || (slots === best.slots && concentration <= best.concentration))) continue;
+        best = { itemHrid, enhancementLevel, slots, concentration };
+    }
+    return best && { itemHrid: best.itemHrid, enhancementLevel: best.enhancementLevel };
+}
+
 /**
  * Build the equipment a player can actually apply from optimizer results. A recommended item is
  * usable only when it exists in inventory; other slots retain the selected comparison loadout.
+ * Slots are ranked without teas, so no pouch is ever recommended: with no loadout to compare, the
+ * best owned one is worn, or the tea search would have a single drink slot.
  * @param {Object} slots
  * @param {Map<string, number>} enhancementLevels
  * @param {Map<string, Object>|null} loadoutItemMap
@@ -365,6 +391,10 @@ export function buildAchievableEquipment(slots, enhancementLevels, loadoutItemMa
             itemHrid: best.itemHrid,
             enhancementLevel: enhancementLevels.get(best.itemHrid),
         });
+    }
+    if (!loadoutItemMap?.size && !equipment.has(POUCH_LOCATION)) {
+        const pouch = bestOwnedPouch(enhancementLevels);
+        if (pouch) equipment.set(POUCH_LOCATION, pouch);
     }
     return equipment;
 }
