@@ -54,6 +54,7 @@ import { MARKET_TAX } from '../../utils/profit-constants.js';
 import { isUntradableCape } from '../../utils/untradable-cape.js';
 import { characterKey } from '../../utils/character-key.js';
 import { DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
+import { getKeyUnitCost } from '../../utils/key-cost.js';
 
 /**
  * Where the task reroll tracker keeps the tasks that have left the board, and
@@ -373,6 +374,7 @@ export async function collectGoldSourceInputs({ price = createPricer() } = {}) {
         holdingPrice: createHoldingPricer(price),
         chestKeyOf: (chestHrid) =>
             dataManager.getItemDetails?.(chestHrid)?.openKeyItemHrid || DUNGEON_CHEST_CHEST_KEYS[chestHrid] || null,
+        chestKeyDeducted: getKeyUnitCost,
         bulkOf: (itemHrid) => dataManager.getItemDetails?.(itemHrid)?.alchemyDetail?.bulkMultiplier ?? null,
         alchemyFeeOf: (itemHrid, kind, bulk) => getAlchemyCoinCost(dataManager.getItemDetails?.(itemHrid), kind, bulk),
         marketTax: MARKET_TAX,

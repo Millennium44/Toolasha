@@ -107,6 +107,7 @@ vi.mock('../enhancement/untradable-cape-value.js', () => ({
 }));
 
 const { collectGoldSourceInputs, createBasisPricer } = await import('./gold-sources-collect.js');
+const { getKeyUnitCost } = await import('../../utils/key-cost.js');
 
 const session = (start, names = ['Me']) => ({
     key: `${names.join(',')}|${start}`,
@@ -419,4 +420,9 @@ describe('a trade ledger still loading', () => {
             Object.assign(game, { ledgerReady: false, unread: null });
         }
     });
+});
+
+test('a chest key is taken off at the cost net worth takes off a chest for it', async () => {
+    const inputs = await collectGoldSourceInputs({ price: () => 0 });
+    expect(inputs.chestKeyDeducted).toBe(getKeyUnitCost);
 });

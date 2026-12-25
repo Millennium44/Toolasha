@@ -1310,14 +1310,26 @@ export function marketMovement(snapshots) {
  * charged exactly when the chest is priced by the market. A key nothing can
  * price is counted, and the opening is kept without it.
  *
+ * The key net worth takes off a chest and the key it holds can be at different
+ * prices (net worth read at the bid, keys costed at the ask or as crafted), so
+ * what they differ by is charged too: it is what the two together really lost.
+ *
  * @param {Function} price - `(itemHrid, enhancementLevel) => number|null`
  * @param {Function} [basisPrice] - Cost-basis pricer, defaults to `price`
  * @param {Function} [chestKeyOf] - `(chestHrid) => keyHrid|null`, the key a chest takes to open
  * @param {Function} [marketPrice] - The raw market quote, with no holding fallback: `price` may fall back to net
  *   worth's own valuation, which would make every chest look market-priced
+ * @param {Function} [chestKeyDeducted] - `(keyHrid) => number|null`, what net worth takes off a chest for its key
  * @returns {{value: number, unpricedItems: number, unpricedChests: number, unpricedKeys: number}} The day
  */
-export function chestOpeningDayValue(row, price, basisPrice = price, chestKeyOf = () => null, marketPrice = price) {
+export function chestOpeningDayValue(
+    row,
+    price,
+    basisPrice = price,
+    chestKeyOf = () => null,
+    marketPrice = price,
+    chestKeyDeducted = () => null
+) {
     let value = 0;
     let unpricedItems = 0;
     let unpricedChests = 0;
@@ -1356,6 +1368,10 @@ export function chestOpeningDayValue(row, price, basisPrice = price, chestKeyOf 
             const keyPrice = basisPrice(keyHrid, 0);
             if (Number.isFinite(keyPrice)) value -= keyPrice * count;
             else unpricedKeys += count;
+        } else if (keyHrid) {
+            const held = basisPrice(keyHrid, 0);
+            const deducted = chestKeyDeducted(keyHrid);
+            if (Number.isFinite(held) && Number.isFinite(deducted)) value -= (held - deducted) * count;
         }
     }
 
@@ -2051,6 +2067,8 @@ export function attributeGoldSources(input) {
         holdingPrice = price,
         // Which chest key a chest takes to open: `(chestHrid) => keyHrid|null`
         chestKeyOf = () => null,
+        // What net worth takes off an unopened chest for that key: `(keyHrid) => number|null`
+        chestKeyDeducted = () => null,
         // An alchemy item's bulk multiplier, for sessions that did not record one: `(itemHrid) => number|null`
         bulkOf = () => null,
         // The coins one alchemy attempt costs: `(itemHrid, kind, bulk) => number`
@@ -2217,7 +2235,7 @@ export function attributeGoldSources(input) {
     let unpricedChestKeys = 0;
     for (const row of chestDays || []) {
         if (!row?.d) continue;
-        const day = chestOpeningDayValue(row, dropPrice, basisPrice, chestKeyOf, price);
+        const day = chestOpeningDayValue(row, dropPrice, basisPrice, chestKeyOf, price, chestKeyDeducted);
         add(row.d, 'chests', day.value);
         if (!inWindow.has(row.d)) continue;
         unpricedChestItems += day.unpricedItems;

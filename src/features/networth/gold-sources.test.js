@@ -2528,6 +2528,30 @@ describe('chest key charge through the attribution', () => {
         expect(result.unpricedChestKeys).toBe(0);
     });
 
+    test('a key net worth holds for less than it takes off the chest is not charged at the higher price', () => {
+        // Net worth read at the bid: the key in the bag is worth 50, while the 3 chests were carried at 450 less
+        // the 150 a key costs to buy. Each opening loses 300 + 50, not 450
+        const chest = '/items/pirate_chest';
+        const market = (hrid) => ({ '/items/cheese': 100, '/items/pirate_chest_key': 50 })[hrid] ?? null;
+        const chests = (deducted) =>
+            attributeGoldSources({
+                from: D19,
+                to: D20 + 3600_000,
+                price: market,
+                holdingPrice: (hrid) => (hrid === chest ? 300 : market(hrid)),
+                basisPrice: (hrid) => (hrid === chest ? 450 : market(hrid)),
+                chestKeyOf: (hrid) => (hrid === chest ? '/items/pirate_chest_key' : null),
+                chestKeyDeducted: () => deducted,
+                chestDays: [
+                    { d: localDayId(D19), openings: { [chest]: { count: 3, gained: { '/items/cheese': 40 } } } },
+                ],
+            }).totals.sources.chests;
+        expect(chests(150)).toBe(4000 - 3 * (300 + 50));
+        // Held for more than was taken off
+        expect(chests(20)).toBe(4000 - 3 * (430 + 50));
+        expect(chests(null)).toBe(4000 - 3 * 450);
+    });
+
     test('a chest with a real market quote is charged its key', () => {
         const chest = '/items/pirate_chest';
         const market = (hrid) => ({ '/items/cheese': 100, [chest]: 450, '/items/pirate_chest_key': 150 })[hrid] ?? null;
