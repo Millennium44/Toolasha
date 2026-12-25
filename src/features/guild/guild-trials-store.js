@@ -1854,14 +1854,32 @@ function mergeTierSeenAt(a, b) {
 }
 
 /**
- * The later of two tiles' last badge reads, omitted when neither has one.
- * @param {Object} a - One side's tile
- * @param {Object} b - The other side's tile
- * @returns {{tierReadAt?: number}} Spreadable
+ * When a tile's Trials-tab badge was last read; for a card that never showed one, when it last stated points. An In
+ * Progress reading says nothing about it.
+ * @param {Object} tile - One side's tile
+ * @returns {number} Client ms, 0 for a card never read
  */
-function latestTierReadAt(a, b) {
-    const reads = [a?.tierReadAt, b?.tierReadAt].filter(Number.isFinite);
-    return reads.length ? { tierReadAt: Math.max(...reads) } : {};
+function cardReadAt(tile) {
+    if (Number.isFinite(tile?.tierReadAt)) return tile.tierReadAt;
+    const pointsAt = tile?.pointSamples?.[tile.pointSamples.length - 1]?.t;
+    return Number.isFinite(pointsAt) ? pointsAt : 0;
+}
+
+/**
+ * Two copies of one tile, the one whose card is believed first.
+ *
+ * What the Trials card says goes by when it was read, not by the bar: a trial nobody here joined has no bar sample at
+ * all, and a tab watching the bar may not have read the card since an earlier tier. A card stating nothing banked
+ * never outranks one that does, however new: the cards are zeroed once the cycle is over, and that zero is not what
+ * the trial reached.
+ * @param {Object} fresher - The copy to believe at a tie
+ * @param {Object} staler - The other
+ * @returns {[Object, Object]} The card to read, then the one to fill in from
+ */
+function cardOrder(fresher, staler) {
+    const banked = (tile) => tile?.tier > 0 || tile?.points > 0;
+    if (banked(fresher) !== banked(staler)) return banked(fresher) ? [fresher, staler] : [staler, fresher];
+    return cardReadAt(staler) > cardReadAt(fresher) ? [staler, fresher] : [fresher, staler];
 }
 
 /**
@@ -2170,6 +2188,8 @@ function mergeTrialRecordsCore(base, incoming) {
         const newest = (record) => record.samples?.[record.samples.length - 1]?.t ?? 0;
         const fresher = newest(tile) >= newest(existing) ? tile : existing;
         const staler = fresher === tile ? existing : tile;
+        const [cardOf, cardAfter] = cardOrder(fresher, staler);
+        const badgeOf = Number.isFinite(cardOf.tier) || !Number.isFinite(cardAfter.tier) ? cardOf : cardAfter;
 
         tiles[key] = {
             name: fresher.name || existing.name,
@@ -2182,8 +2202,8 @@ function mergeTrialRecordsCore(base, incoming) {
             // the next load by a character without one will claim it
             ...mergeLegacyPersonal(staler, fresher),
             personalByCharacter: mergePersonalByCharacter(staler, fresher),
-            level: Number.isFinite(fresher.level) ? fresher.level : existing.level,
-            tier: Number.isFinite(fresher.tier) ? fresher.tier : existing.tier,
+            level: Number.isFinite(cardOf.level) ? cardOf.level : cardAfter.level,
+            tier: badgeOf.tier,
             // Both halves of the socket statement travel together: a liveTier
             // paired with another record's target would defeat the staleness
             // check that the pairing exists for
@@ -2195,9 +2215,9 @@ function mergeTrialRecordsCore(base, incoming) {
             // was open — so dropping them here erased the sign-up count and the
             // game's stated points on the first render of every session, which
             // is exactly the data the payout block was found showing as zero.
-            points: Number.isFinite(fresher.points) ? fresher.points : staler.points,
-            signups: fresher.signups || staler.signups || null,
-            pointsByTier: { ...(staler.pointsByTier || {}), ...(fresher.pointsByTier || {}) },
+            points: Number.isFinite(cardOf.points) ? cardOf.points : cardAfter.points,
+            signups: cardOf.signups || cardAfter.signups || null,
+            pointsByTier: { ...(cardAfter.pointsByTier || {}), ...(cardOf.pointsByTier || {}) },
             // Both sides' tier-clear timestamps, earliest wins. Two records of
             // one week are two views of the same badges, and the merge that
             // runs when the guild's name arrives must not drop the half that
@@ -2212,8 +2232,9 @@ function mergeTrialRecordsCore(base, incoming) {
             // drop what only the other saw
             ...mergeTrialFacts(existing, tile),
             ...latestRunSeenAt(existing, tile),
-            // Latest wins: either side reading the badge is the card being watched
-            ...latestTierReadAt(existing, tile),
+            // The kept badge's own read time, never the other copy's: the stamp decides which cycle the badge is
+            // filed under, and a later read of a zeroed card would carry a finished cycle's badge into the next
+            ...(Number.isFinite(badgeOf.tierReadAt) ? { tierReadAt: badgeOf.tierReadAt } : {}),
             // The game's "+64%" by its own read time, never an older read over a newer
             ...latestLevelProgress(existing, tile),
             // …and the payload's end percent the same way

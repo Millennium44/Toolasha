@@ -1670,6 +1670,51 @@ describe('merging two records for one guild', () => {
     });
 });
 
+describe('what the Trials card says is merged by when the card was read', () => {
+    const at = trialWeekStart(Date.parse('2026-12-23T12:00:00Z')) + 3600_000;
+    const card = (tier) => ({
+        name: 'Milking',
+        kind: 'skilling',
+        tier,
+        level: 100 + tier * 10,
+        points: tier * 50,
+        signups: { signed: tier, total: 40 },
+    });
+    const bar = { name: 'Milking', kind: 'skilling', readings: [{ value: 5, max: 100 }] };
+    const merged = (a, b) => mergeTrialRecords(a, b).tiles['skilling::milking'];
+
+    test('a trial nobody here joined keeps the newer badge, whichever copy is folded into the other', () => {
+        const early = recordTileSample(null, card(5), at, 1);
+        const late = recordTileSample(null, card(12), at + 1800_000, 2);
+
+        for (const tile of [merged(early, late), merged(late, early)]) {
+            expect(tile).toMatchObject({ tier: 12, level: 220, points: 600, signups: { signed: 12, total: 40 } });
+            expect(tile.pointsByTier).toEqual({ 5: 250, 12: 600 });
+        }
+    });
+
+    test('a tab watching the bar does not put back the badge it read earlier', () => {
+        const watching = recordTileSample(recordTileSample(null, card(5), at, 1), bar, at + 2400_000, 1);
+        const late = recordTileSample(null, card(12), at + 1800_000, 2);
+
+        for (const tile of [merged(watching, late), merged(late, watching)]) {
+            expect(tile).toMatchObject({ tier: 12, level: 220, points: 600 });
+            expect(tile.samples).toHaveLength(1);
+        }
+    });
+
+    test('a card read zeroed after the cycle does not take the badge another copy read', () => {
+        const reached = recordTileSample(null, card(12), at, 1);
+        const zeroed = recordTileSample(null, { ...card(0), points: 0 }, at + 1800_000, 2);
+
+        for (const tile of [merged(reached, zeroed), merged(zeroed, reached)]) {
+            expect(tile).toMatchObject({ tier: 12, level: 220, points: 600 });
+            // Stamped with its own read, so it is filed with the cycle it was read in
+            expect(tile.tierReadAt).toBe(at);
+        }
+    });
+});
+
 describe('merging keeps both sides’ tier-clear timings', () => {
     test('a union, earliest sighting per tier', () => {
         // Two records of one week are two views of the same badges — the
