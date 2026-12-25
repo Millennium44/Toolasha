@@ -538,8 +538,7 @@ export function ownUseLine(comparison) {
  *   estimate
  */
 export function heldCraftCompare(profitData, actionDetail = null, { sellOf, held = null } = {}) {
-    // A mixed Invigoration figure divides the held value by its averaged Gourmet, which is not the average of the
-    // per-outcome divisions (about 0.4% off for Cooking and Brewing). Compare each outcome, then weigh the answers.
+    // An Invigoration figure is two outcomes: compare each, then weigh the answers by the items each one makes
     const runs = profitData?.outcomeRuns;
     if (Array.isArray(runs) && runs.length > 1) {
         const parts = runs.map(({ weight, value }) => ({

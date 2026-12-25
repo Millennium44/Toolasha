@@ -18,7 +18,7 @@ import {
     mixOutcomes,
     talismanStat,
 } from '../../utils/talisman-bonuses.js';
-import { MIN_ACTION_TIME_SECONDS } from '../../utils/profit-constants.js';
+import { MIN_ACTION_TIME_SECONDS, SECONDS_PER_HOUR } from '../../utils/profit-constants.js';
 import { resolveActionContext } from '../../utils/action-context.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import {
@@ -146,17 +146,61 @@ class ProfitCalculator {
                     return Promise.all(runs).then((values) => {
                         if (values.some((value) => !value)) return null;
                         const parts = values.map((value, index) => ({ weight: outcomes[index].weight, value }));
-                        const mixed = mixOutcomes(parts);
+                        const mixed = this.mixProfitOutcomes(parts);
                         // The outcomes behind the mix, for a reader whose arithmetic is not linear in them (the
                         // held-materials line divides by Gourmet). Not enumerable, so a spread or a further mix
-                        // never carries it and every other reader sees the same object as before.
-                        Object.defineProperty(mixed, 'outcomeRuns', { value: parts, enumerable: false });
+                        // never carries it and every other reader sees the same object as before. Its reader compares
+                        // figures per finished item, so each outcome weighs by the items it makes.
+                        const runs = parts.map(({ weight, value }) => ({
+                            weight: (weight * value.totalItemsPerHour) / mixed.totalItemsPerHour,
+                            value,
+                        }));
+                        Object.defineProperty(mixed, 'outcomeRuns', { value: runs, enumerable: false });
                         return mixed;
                     });
                 }
             }
         }
         return this.calculateProfitOutcome(itemHrid, options);
+    }
+
+    /**
+     * The weighted average of the Invigoration outcomes' profits.
+     *
+     * Hourly figures are weighted by each outcome's chance. A figure per craft (Gourmet copies, materials, profit) is
+     * weighted by the crafts each outcome makes: the doubled drinks give more efficiency, so more of the crafts
+     * finished in an hour carry their stronger Gourmet and Artisan. A reader that multiplies a figure per craft by the
+     * crafts per hour (the queue, tasks, the action totals) then gets the hourly figure back.
+     * @param {Array<{weight: number, value: Object}>} parts - Each outcome's chance and profit data
+     * @returns {Object} Profit data
+     */
+    mixProfitOutcomes(parts) {
+        const mixed = mixOutcomes(parts);
+        const craftsPerHour = (value) => value.actionsPerHour * value.efficiencyMultiplier;
+        const totalCrafts = parts.reduce((sum, { weight, value }) => sum + weight * craftsPerHour(value), 0);
+        if (!(totalCrafts > 0)) return mixed;
+        const pick = ({ gourmetBonus, artisanBonus, materialCosts, totalMaterialCost }) => ({
+            gourmetBonus,
+            artisanBonus,
+            materialCosts,
+            totalMaterialCost,
+        });
+        Object.assign(
+            mixed,
+            mixOutcomes(
+                parts.map(({ weight, value }) => ({
+                    weight: (weight * craftsPerHour(value)) / totalCrafts,
+                    value: pick(value),
+                }))
+            )
+        );
+        mixed.costPerItem = mixed.totalMaterialCost / (mixed.outputAmount * (1 + mixed.gourmetBonus));
+        mixed.profitPerItem = mixed.profitPerHour / mixed.totalItemsPerHour;
+        mixed.profitPerAction = calculateProfitPerAction(mixed.profitPerHour, totalCrafts);
+        // An upgrade chain's time differs between the outcomes, so the rate is the one that makes the same crafts
+        mixed.actionsPerHour = totalCrafts / mixed.efficiencyMultiplier;
+        if (mixed.upgradeChainCrafted) mixed.actionTime = SECONDS_PER_HOUR / mixed.actionsPerHour;
+        return mixed;
     }
 
     /**

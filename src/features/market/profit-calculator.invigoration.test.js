@@ -149,7 +149,8 @@ describe('calculateProfit with Invigoration', () => {
         const result = await profitCalculator.calculateProfit('/items/cooking_cheese', {
             actionContext: { equipment, drinks: [] },
         });
-        expect(result.outcomeRuns.map((run) => run.weight)).toEqual([0.5, 0.5]);
+        // By the items each makes in its share of the hour: 180 of 720, and 540 of 720
+        expect(result.outcomeRuns.map((run) => run.weight)).toEqual([0.25, 0.75]);
         expect(result.outcomeRuns.map((run) => run.value.gourmetBonus)).toEqual([0, 0.5]);
         expect(Object.keys(result)).not.toContain('outcomeRuns');
         expect({ ...result }.outcomeRuns).toBeUndefined();
@@ -184,11 +185,13 @@ describe('calculateProfit with Invigoration', () => {
             actionContext: { equipment, drinks: [] },
         });
 
-        // normal: 10 milk x (1 - 0.1) x 10 = 90; doubled: 10 x (1 - 0.2) x 10 = 80; 0.88 x 90 + 0.12 x 80 = 88.8
-        expect(result.totalMaterialCost).toBeCloseTo(88.8, 9);
+        // normal: 10 milk x (1 - 0.1) x 10 = 90 a craft; doubled: 10 x (1 - 0.2) x 10 = 80, at twice the crafts:
+        // (0.88 x 90 + 0.12 x 2 x 80) / (0.88 + 0.12 x 2)
+        const perCraft = (0.88 * 90 + 0.24 * 80) / 1.12;
+        expect(result.totalMaterialCost).toBeCloseTo(perCraft, 9);
         expect(result.materialCosts).toHaveLength(1);
-        expect(result.materialCosts[0].totalCost).toBeCloseTo(88.8, 9);
-        expect(result.materialCosts[0].amount).toBeCloseTo(0.88 * 9 + 0.12 * 8, 9);
+        expect(result.materialCosts[0].totalCost).toBeCloseTo(perCraft, 9);
+        expect(result.materialCosts[0].amount).toBeCloseTo(perCraft / 10, 9);
         const totals = calculateProductionActionTotalsFromBase({
             actionsCount: 1,
             actionsPerHour: result.actionsPerHour,
@@ -198,12 +201,45 @@ describe('calculateProfit with Invigoration', () => {
             materialCosts: result.materialCosts,
             totalTeaCostPerHour: 0,
         });
-        expect(totals.totalMaterialCost).toBeCloseTo(88.8, 9);
+        expect(totals.totalMaterialCost).toBeCloseTo(perCraft, 9);
+    });
+
+    test('an hour of crafts through the action totals earns the same as the hourly figure', async () => {
+        const { calculateProductionActionTotalsFromBase } = await vi.importActual('../../utils/profit-helpers.js');
+        const equipment = wearing({ invigoration: 0.12 });
+        mocks.efficiencyContext = (outcome) => outcomeContext(equipment, outcome);
+        mocks.initData.actionDetailMap['/actions/cooking/cheese'].inputItems = [{ itemHrid: '/items/milk', count: 10 }];
+        mocks.marketPrices['/items/milk'] = 10;
+
+        const result = await profitCalculator.calculateProfit('/items/cooking_cheese', {
+            actionContext: { equipment, drinks: [] },
+        });
+        const crafts = result.actionsPerHour * result.efficiencyMultiplier;
+        // 0.88 x 360 + 0.12 x 720 crafts; 0.88 x 360 x (98 - 90) + 0.12 x 720 x (147 - 80) coins, after 2% tax
+        expect(crafts).toBeCloseTo(403.2, 9);
+        expect(result.profitPerHour).toBeCloseTo(8323.2, 6);
+
+        const totals = calculateProductionActionTotalsFromBase({
+            actionsCount: crafts,
+            actionsPerHour: result.actionsPerHour,
+            efficiencyMultiplier: result.efficiencyMultiplier,
+            outputAmount: result.outputAmount,
+            outputPrice: result.outputPrice,
+            priceAfterTax: result.priceAfterTax,
+            gourmetBonus: result.gourmetBonus,
+            materialCosts: result.materialCosts,
+            totalTeaCostPerHour: result.totalTeaCostPerHour,
+        });
+        expect(totals.hoursNeeded).toBeCloseTo(1, 9);
+        expect(totals.totalProfit).toBeCloseTo(8323.2, 6);
+        expect(result.profitPerAction * crafts).toBeCloseTo(8323.2, 6);
+        expect(result.profitPerItem * result.totalItemsPerHour).toBeCloseTo(8323.2, 6);
+        expect(result.costPerItem * result.totalItemsPerHour).toBeCloseTo(result.totalMaterialCost * crafts, 6);
     });
 });
 
 describe('the held-materials line reads the real calculateProfit figure through the tooltip path', () => {
-    test('each outcome is compared before the mix, so a figure that lost its outcomes on the way reads differently', async () => {
+    test('each outcome is compared before the mix, and the mixed figure on its own says the same', async () => {
         const equipment = wearing({ invigoration: 0.5 });
         mocks.efficiencyContext = (outcome) => outcomeContext(equipment, outcome);
         mocks.initData.actionDetailMap['/actions/cooking/cheese'].inputItems = [{ itemHrid: '/items/milk', count: 10 }];
@@ -223,8 +259,8 @@ describe('the held-materials line reads the real calculateProfit figure through 
             0
         );
         expect(compared.net).toBeCloseTo(perOutcome, 9);
-        // The averaged figure gives a different answer, which is what a lost property would silently fall back to
+        // The mixed figures per craft are weighted by crafts, so a figure that lost its outcomes agrees
         const averaged = heldCraftCompare({ ...profitData }, null, { sellOf });
-        expect(Math.abs(averaged.net - compared.net)).toBeGreaterThan(1e-6);
+        expect(averaged.net).toBeCloseTo(compared.net, 9);
     });
 });
