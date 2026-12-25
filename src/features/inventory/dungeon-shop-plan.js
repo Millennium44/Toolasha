@@ -2,12 +2,14 @@
  * How to spend a stack of dungeon tokens: the arithmetic, with no DOM and no
  * network, so it can be tested on its own.
  *
- * Greedy by net gold per token, highest first, in whole items, each item held
- * to what the market could absorb from you in the chosen window. Greedy is not
- * the integer-knapsack optimum — at the boundary a cheaper, slightly worse item
- * can sometimes use tokens a dearer one strands — but the shop's items cost the
- * same few round numbers and the 1-token essence soaks up any remainder, so the
- * gap is at most one item's margin.
+ * The most net gold the tokens can buy, in whole items, each item held to what
+ * the market could absorb from you in the chosen window. Buying by gold per
+ * token alone is not that: 1,114 tokens on a 600-token item strand 514 that a
+ * slightly worse 1,000-token item would have used, which has cost up to a
+ * quarter of the gold. So the split is an exact bounded knapsack
+ * ({@link bestQuantities}), and buying by gold per token is what it is measured
+ * against, what wins a tie, and the fallback when the exact answer would take
+ * too long.
  */
 
 /** Opening window, in days, for the volume cap */
@@ -45,9 +47,120 @@ export function volumeCap(volume, { days, sharePercent, includeUnmeasured = fals
 }
 
 /**
+ * The most table cells the exact split may fill, a few milliseconds of work. Past it the plan buys by gold per
+ * token: that is less than one purchase short of the best split, and tokens for thousands of purchases make one small.
+ */
+export const MAX_SPLIT_CELLS = 2_000_000;
+
+const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+
+/**
+ * Buy by gold per token, best first: each item takes what it can of what the ones before it left.
+ * @param {Array<{cost: number, netValue: number, limit: number}>} items - Best gold/token first
+ * @param {number} tokens
+ * @returns {number[]} Purchases of each item
+ */
+function greedyQuantities(items, tokens) {
+    let remaining = tokens;
+    return items.map(({ cost, limit }) => {
+        const quantity = Math.max(0, Math.min(Math.floor(remaining / cost), limit));
+        remaining -= quantity * cost;
+        return quantity;
+    });
+}
+
+/**
+ * The purchases worth the most gold: a bounded knapsack, solved exactly.
+ *
+ * The items at the lowest cost are kept out of the table. Whatever the others leave, items that all cost the same
+ * are best bought dearest first, so their share follows from the tokens left. That keeps the table small: the
+ * lowest cost is usually the 1-token essence, and the rest share a divisor in the hundreds, which becomes the step.
+ *
+ * @param {Array<{cost: number, netValue: number, limit: number}>} items - Best gold/token first; every
+ *   `netValue` above 0; `limit` is the most purchases of it, or Infinity
+ * @param {number} tokens - Whole tokens to spend
+ * @returns {number[]} Purchases of each item; the gold-per-token ones when nothing beats them, or when the
+ *   exact answer would pass {@link MAX_SPLIT_CELLS}
+ */
+export function bestQuantities(items, tokens) {
+    const greedy = greedyQuantities(items, tokens);
+    const goldOf = (quantities) => quantities.reduce((sum, quantity, i) => sum + quantity * items[i].netValue, 0);
+    // Every item at its cap already: nothing left to rearrange
+    if (greedy.every((quantity, i) => quantity >= items[i].limit)) return greedy;
+    if (items.some((item) => !Number.isInteger(item.cost))) return greedy;
+
+    const lowest = Math.min(...items.map((item) => item.cost));
+    const fillers = items.map((_, i) => i).filter((i) => items[i].cost === lowest);
+    // Dearest first already: at one cost, gold per token and gold rank alike
+    const others = items.map((_, i) => i).filter((i) => items[i].cost !== lowest);
+    if (!others.length) return greedy;
+    const step = others.reduce((divisor, i) => gcd(items[i].cost, divisor), 0);
+    const cells = Math.floor(tokens / step) + 1;
+
+    // Each item as lots of 1, 2, 4 … purchases, which between them make every quantity up to its limit
+    const lots = [];
+    for (const i of others) {
+        let left = Math.min(items[i].limit, Math.floor(tokens / items[i].cost));
+        for (let size = 1; left > 0; size *= 2) {
+            const quantity = Math.min(size, left);
+            left -= quantity;
+            lots.push({ i, quantity, cells: (quantity * items[i].cost) / step, gold: quantity * items[i].netValue });
+        }
+    }
+    if (lots.length * cells > MAX_SPLIT_CELLS) return greedy;
+
+    // best[c]: the most gold from the table's items for at most c steps of tokens
+    const best = new Float64Array(cells);
+    const taken = lots.map((lot) => {
+        const took = new Uint8Array(cells);
+        for (let c = cells - 1; c >= lot.cells; c -= 1) {
+            const gold = best[c - lot.cells] + lot.gold;
+            if (gold > best[c]) {
+                best[c] = gold;
+                took[c] = 1;
+            }
+        }
+        return took;
+    });
+
+    let bestCell = 0;
+    let bestGold = -1;
+    for (let c = 0; c < cells; c += 1) {
+        let gold = best[c];
+        let left = tokens - c * step;
+        for (const i of fillers) {
+            const quantity = Math.min(Math.floor(left / lowest), items[i].limit);
+            left -= quantity * lowest;
+            gold += quantity * items[i].netValue;
+        }
+        if (gold > bestGold) {
+            bestGold = gold;
+            bestCell = c;
+        }
+    }
+    // A tie stays with gold per token; the margin is for float sums of the same gold in another order
+    if (!(bestGold > goldOf(greedy) * (1 + 1e-12))) return greedy;
+
+    const quantities = items.map(() => 0);
+    const left = tokens - bestCell * step;
+    greedyQuantities(
+        fillers.map((i) => items[i]),
+        left
+    ).forEach((quantity, k) => {
+        quantities[fillers[k]] = quantity;
+    });
+    for (let k = lots.length - 1, c = bestCell; k >= 0; k -= 1) {
+        if (!taken[k][c]) continue;
+        quantities[lots[k].i] += lots[k].quantity;
+        c -= lots[k].cells;
+    }
+    return quantities;
+}
+
+/**
  * Allocate tokens across the shop's items.
  *
- * Once the best items hit their volume caps, a plain greedy pass dumps the rest
+ * Once the best items hit their volume caps, the rest would go
  * into whatever is next in line — often a far worse item, at prices that will
  * recover as volume trades. `holdPercent` keeps those leftovers uncommitted
  * instead: an item only receives tokens if its gold/token is at least
@@ -71,7 +184,8 @@ export function volumeCap(volume, { days, sharePercent, includeUnmeasured = fals
  *   One row per offer, best gold/token first, each with `quantity`, `tokens`,
  *   `gold`, `goldPerToken`, `cap`, `measured` and `reason` — why the quantity is
  *   what it is (`volume`, `tokens`, `no-price`, `unprofitable`, `no-volume`,
- *   `below-threshold`, `skipped`, or `null` when neither bound was reached). `held` is
+ *   `below-threshold`, or `skipped`). `tokens` is an item under its cap:
+ *   the tokens ran out, or are worth more on the other rows. `held` is
  *   tokens withheld by the threshold; `leftover` is tokens nothing could buy
  *   even without it.
  */
@@ -107,6 +221,23 @@ export function planTokenSpend({ offers, tokens, caps, holdPercent = 0, skip = n
         break;
     }
     const bar = bestGoldPerToken * (Math.max(0, Number(holdPercent) || 0) / 100);
+
+    // What the plan spends on: buyable, and at or above the bar. A relative tolerance: two independently rounded
+    // ratios exactly on the bar (12 × 0.8 = 9.600000000000001 against 9.6) must count as meeting it.
+    const belowBar = (offer) => bar > 0 && offer.goldPerToken < bar * (1 - 1e-9);
+    const spendable = ranked.filter((offer) => {
+        if (skipped.has(offer.itemHrid) || !(offer.netValue > 0) || belowBar(offer)) return false;
+        return purchaseCapOf(offer, caps?.[offer.itemHrid] || { cap: 0 }) >= 1;
+    });
+    const bought = new Map();
+    bestQuantities(
+        spendable.map((offer) => ({
+            cost: offer.cost,
+            netValue: offer.netValue,
+            limit: purchaseCapOf(offer, caps[offer.itemHrid]),
+        })),
+        startingTokens
+    ).forEach((quantity, i) => bought.set(spendable[i], quantity));
 
     let remaining = startingTokens;
     let gold = 0;
@@ -148,9 +279,7 @@ export function planTokenSpend({ offers, tokens, caps, holdPercent = 0, skip = n
 
         const purchaseCap = purchaseCapOf(offer, capInfo);
 
-        // A relative tolerance: two independently rounded ratios exactly on the
-        // bar (12 × 0.8 = 9.600000000000001 against 9.6) must count as meeting it
-        if (bar > 0 && offer.goldPerToken < bar * (1 - 1e-9)) {
+        if (belowBar(offer)) {
             // Below the bar: not spent on for real, but report what it would have
             // taken, so the tokens read as held rather than vanishing from the total
             if (holdPool === null) holdPool = remaining;
@@ -162,12 +291,11 @@ export function planTokenSpend({ offers, tokens, caps, holdPercent = 0, skip = n
             return row;
         }
 
-        const affordable = Math.floor(remaining / offer.cost);
-        const quantity = Math.max(0, Math.min(affordable, purchaseCap));
+        const quantity = bought.get(offer) || 0;
         row.quantity = quantity;
         row.tokens = quantity * offer.cost;
         row.gold = quantity * offer.netValue;
-        row.reason = quantity >= purchaseCap ? 'volume' : quantity >= affordable ? 'tokens' : null;
+        row.reason = quantity >= purchaseCap ? 'volume' : 'tokens';
         remaining -= row.tokens;
         gold += row.gold;
         return row;

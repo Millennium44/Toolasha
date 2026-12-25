@@ -1,5 +1,11 @@
 import { describe, test, expect } from 'vitest';
-import { volumeCap, planTokenSpend, DEFAULT_CAP_DAYS, DEFAULT_CAP_SHARE_PERCENT } from './dungeon-shop-plan.js';
+import {
+    volumeCap,
+    planTokenSpend,
+    bestQuantities,
+    DEFAULT_CAP_DAYS,
+    DEFAULT_CAP_SHARE_PERCENT,
+} from './dungeon-shop-plan.js';
 
 const DEFAULTS = { days: DEFAULT_CAP_DAYS, sharePercent: DEFAULT_CAP_SHARE_PERCENT };
 
@@ -82,14 +88,19 @@ describe('planTokenSpend', () => {
         const caps = allCaps(100);
         caps['/items/kraken_fang'] = { cap: 1, measured: true };
         caps['/items/pirate_essence'] = { cap: 200, measured: true };
-        const plan = planTokenSpend({ offers: OFFERS, tokens: 10_500, caps });
+        const plan = planTokenSpend({ offers: OFFERS, tokens: 9500, caps });
         const byName = Object.fromEntries(plan.rows.map((r) => [r.name, r]));
         expect(byName['Kraken Fang']).toMatchObject({ quantity: 1, reason: 'volume' });
         expect(byName['Marksman Brooch']).toMatchObject({ quantity: 3, tokens: 6000 });
         expect(byName['Damaged Anchor']).toMatchObject({ quantity: 0, reason: 'tokens' });
         expect(byName['Pirate Essence']).toMatchObject({ quantity: 200, reason: 'volume' });
         expect(plan.spent).toBe(3000 + 6000 + 200);
-        expect(plan.leftover).toBe(10_500 - 9200);
+        expect(plan.leftover).toBe(9500 - 9200);
+
+        // With 10,500 the Fang would strand 1,300 tokens: five Brooches are worth 100,000 more
+        const more = planTokenSpend({ offers: OFFERS, tokens: 10_500, caps });
+        expect(more.rows.map((r) => r.quantity)).toEqual([0, 5, 0, 200]);
+        expect(more.rows[0].reason).toBe('tokens');
     });
 
     test('reports leftover tokens when every cap binds', () => {
@@ -268,5 +279,88 @@ describe('skipped items', () => {
         // Fang is the best left once the brooch is skipped, so the 80% bar does not hold it
         expect(row('/items/kraken_fang').quantity).toBe(1);
         expect(result).toMatchObject({ spent: 3000, held: 0, leftover: 4500 });
+    });
+});
+
+describe('the split is the best one, not gold per token first', () => {
+    const quantitiesOf = (plan) => Object.fromEntries(plan.rows.map((r) => [r.name, r.quantity]));
+
+    test('a dearer item is bought when the best gold per token would strand the tokens', () => {
+        // The Chimerical shop on the 2026-12-22 test server: 600 tokens at 2,400 a token leaves 514 for a cheap
+        // essence, while 1,000 tokens at 1,904 a token uses nearly all of them
+        const offers = [
+            { itemHrid: '/items/chimerical_essence', name: 'Essence', cost: 1, netValue: 405 },
+            { itemHrid: '/items/griffin_leather', name: 'Griffin Leather', cost: 600, netValue: 1_440_000 },
+            { itemHrid: '/items/manticore_sting', name: 'Manticore Sting', cost: 1000, netValue: 1_904_640 },
+        ];
+        const caps = Object.fromEntries(offers.map((o) => [o.itemHrid, { cap: 9, measured: true }]));
+        const plan = planTokenSpend({ offers, tokens: 1114, caps, skip: ['/items/chimerical_essence'] });
+        expect(quantitiesOf(plan)).toEqual({ 'Griffin Leather': 0, 'Manticore Sting': 1, Essence: 0 });
+        expect(plan).toMatchObject({ gold: 1_904_640, spent: 1000, held: 0, leftover: 114 });
+        expect(plan.rows.find((r) => r.name === 'Griffin Leather').reason).toBe('tokens');
+    });
+
+    test('an item below the hold threshold is not brought back to use the tokens up', () => {
+        const offers = [
+            { itemHrid: '/items/a', name: 'A', cost: 600, netValue: 1_440_000 },
+            { itemHrid: '/items/b', name: 'B', cost: 1000, netValue: 1_904_640 },
+        ];
+        const caps = { '/items/a': { cap: 9, measured: true }, '/items/b': { cap: 9, measured: true } };
+        const plan = planTokenSpend({ offers, tokens: 1114, caps, holdPercent: 80 });
+        expect(quantitiesOf(plan)).toEqual({ A: 1, B: 0 });
+        expect(plan).toMatchObject({ gold: 1_440_000, spent: 600, held: 0, leftover: 514 });
+    });
+
+    test('matches every split tried by hand, with duplicates, caps, several units a purchase and equal costs', () => {
+        let seed = 11;
+        const pick = (max) => {
+            seed = (seed * 1103515245 + 12345) % 2147483648;
+            return Math.floor((seed / 2147483648) * max);
+        };
+        let beatGreedy = 0;
+        for (let run = 0; run < 400; run += 1) {
+            const items = Array.from({ length: 1 + pick(4) }, () => ({
+                cost: [1, 2, 3, 3, 5, 7][pick(6)],
+                netValue: 1 + pick(40),
+                limit: pick(8) === 0 ? Infinity : pick(5),
+            })).sort((a, b) => b.netValue / b.cost - a.netValue / a.cost || a.cost - b.cost);
+            const tokens = pick(26);
+            const most = (i, left) => {
+                if (i === items.length) return 0;
+                let top = 0;
+                for (let n = 0; n <= items[i].limit && n * items[i].cost <= left; n += 1) {
+                    top = Math.max(top, n * items[i].netValue + most(i + 1, left - n * items[i].cost));
+                }
+                return top;
+            };
+            const quantities = bestQuantities(items, tokens);
+            quantities.forEach((n, i) => expect(n).toBeLessThanOrEqual(items[i].limit));
+            expect(quantities.reduce((sum, n, i) => sum + n * items[i].cost, 0)).toBeLessThanOrEqual(tokens);
+            expect(quantities.reduce((sum, n, i) => sum + n * items[i].netValue, 0)).toBe(most(0, tokens));
+            let left = tokens;
+            const greedy = items.reduce((sum, item) => {
+                const n = Math.min(item.limit, Math.floor(left / item.cost));
+                left -= n * item.cost;
+                return sum + n * item.netValue;
+            }, 0);
+            if (most(0, tokens) > greedy) beatGreedy += 1;
+        }
+        expect(beatGreedy).toBeGreaterThan(20);
+    });
+
+    test('a stack too large to solve exactly is bought by gold per token, not left unplanned', () => {
+        const items = [
+            { cost: 1999, netValue: 5000, limit: Infinity },
+            { cost: 1000, netValue: 2000, limit: Infinity },
+            { cost: 1, netValue: 1, limit: 10 },
+        ];
+        expect(bestQuantities(items, 100_000_000)).toEqual([50_025, 0, 10]);
+    });
+
+    test('no items, no tokens and nothing affordable all buy nothing', () => {
+        const items = [{ cost: 600, netValue: 5, limit: 3 }];
+        expect(bestQuantities([], 100)).toEqual([]);
+        expect(bestQuantities(items, 0)).toEqual([0]);
+        expect(bestQuantities(items, 599)).toEqual([0]);
     });
 });
