@@ -612,10 +612,57 @@ describe('a delete racing a merge', () => {
     test('deleteEntry does nothing when the id is not stored', async () => {
         await lootLogHistory.mergeAndSave([entry(1, '2026-08-01T10:00:00Z')]);
         storageMock.set.mockClear();
+        storageMock.delete.mockClear();
 
-        await lootLogHistory.deleteEntry(entry(999, '2026-08-01T10:00:00Z'));
+        // Another run: an entry is its action and its start, whatever its characterActionId
+        await lootLogHistory.deleteEntry(entry(999, '2026-08-01T10:30:00Z'));
 
         expect(storageMock.set).not.toHaveBeenCalled();
+        expect(storageMock.delete).not.toHaveBeenCalled();
+    });
+});
+
+describe('a deleted run stays deleted when another device still has it', () => {
+    const runs = () => [
+        entry(1, '2026-08-01T10:00:00Z'),
+        entry(2, '2026-08-01T11:00:00Z'),
+        entry(3, '2026-08-01T12:00:00Z'),
+    ];
+    const ids = async () => (await lootLogHistory.getHistoricalEntries(new Set())).map((e) => e.characterActionId);
+
+    /** A pull of `gist`, through the merges sync itself uses */
+    const pull = (gist) => {
+        for (const [key, incoming] of gist) {
+            const held = storageMock.store.get(key);
+            const next =
+                held === undefined ? incoming : mergeForKey('lootLogHistory', key).mergeForPull(held, incoming);
+            storageMock.store.set(key, structuredClone(next));
+        }
+        lootLogHistory._store.forget();
+    };
+
+    test.each([
+        ['the newest', 3],
+        ['the oldest', 1],
+        ['one in the middle', 2],
+    ])('%s run', async (_which, id) => {
+        await lootLogHistory.mergeAndSave(runs());
+        const gist = structuredClone([...storageMock.store]);
+
+        await lootLogHistory.deleteEntry(runs().find((run) => run.characterActionId === id));
+        pull(gist);
+
+        expect(await ids()).toEqual([3, 2, 1].filter((other) => other !== id));
+    });
+
+    test('the only run', async () => {
+        await lootLogHistory.mergeAndSave([runs()[0]]);
+        const gist = structuredClone([...storageMock.store]);
+
+        await lootLogHistory.deleteEntry(runs()[0]);
+        pull(gist);
+
+        expect(await ids()).toEqual([]);
     });
 });
 

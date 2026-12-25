@@ -307,10 +307,13 @@ class LootLogHistory {
      *   are carried over from the last snapshot instead of being re-serialised
      * @param {string} [charId] - Whose history — see `_load`'s note on why a caller
      *   spanning an await should pass this explicitly rather than rely on the default
+     * @param {Array} [deleted] - Entries taken out on purpose. The store cannot tell the newest or the oldest
+     *   going from the window sliding, so an unnamed one leaves no deletion behind and the next pull (or the
+     *   other tab) brings it back
      */
-    _save(entries, changedChunks, charId = this._charId()) {
+    _save(entries, changedChunks, charId = this._charId(), deleted = undefined) {
         if (!charId) return;
-        this._store.save(charId, entries, { changedChunks });
+        this._store.save(charId, entries, { changedChunks, deleted });
     }
 
     /**
@@ -467,10 +470,11 @@ class LootLogHistory {
             if (this._charId() !== charId) return;
 
             if (id === undefined || id === null) return;
+            const deleted = existing.filter((e) => lootEntryIdentity(e) === id);
+            if (deleted.length === 0) return;
             const filtered = existing.filter((e) => lootEntryIdentity(e) !== id);
-            if (filtered.length === existing.length) return;
 
-            this._save(filtered, undefined, charId);
+            this._save(filtered, undefined, charId, deleted);
         } catch (error) {
             // Never rejected, for the same reason `_mergeAndSave` never is: the
             // chain is what the next queued write extends.
