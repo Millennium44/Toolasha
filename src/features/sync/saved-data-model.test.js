@@ -1,0 +1,976 @@
+/**
+ * Saved histories against a simple model: two tabs and two devices, driven in random orders.
+ *
+ * Every tab is its own copy of the real storage, history and sync modules over a fake IndexedDB (one per device),
+ * and the devices share a fake gist. A seeded generator adds, advances, deletes and clears rows, switches
+ * character, reloads and crashes tabs, fails reads and writes, holds the database, sets the devices' clocks apart,
+ * pushes and pulls. When all is quiet every device must show what the model says: a row nobody deleted is there at
+ * its furthest copy, a deleted one is gone.
+ *
+ * Worst failure: a saved row lost, or a deleted one back. A failing case prints its seed and shortest sequence.
+ */
+/* global process */
+import { describe, test, expect, vi, beforeAll, afterAll } from 'vitest';
+import { createFakeBrowser } from '../../__fixtures__/fake-idb.js';
+
+vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
+vi.mock('../../core/settings-storage.js', () => ({ default: { reconcileKeyMigrationState: async () => {} } }));
+vi.mock('../../core/websocket.js', () => ({
+    default: { on: () => {}, off: () => {}, onSocketEvent: () => {}, offSocketEvent: () => {} },
+}));
+vi.mock('../../utils/yield-to-browser.js', () => ({ yieldToBrowser: async () => {} }));
+vi.mock('../../utils/toast.js', () => ({ showToast: () => null }));
+vi.mock('../../utils/choice-dialog.js', () => ({ askChoice: async () => null }));
+vi.mock('./pull-summary-panel.js', () => ({ openPullSummaryPanel: () => {} }));
+vi.mock('./sync-compress.js', () => ({
+    compressionAvailable: () => false,
+    gzipText: async (text) => text,
+    gunzipToText: async (text) => text,
+}));
+vi.mock('../../utils/adoption-consent.js', () => ({
+    getAdoptionTargetId: async () => null,
+    requestAdoptionConsent: () => Promise.resolve(null),
+}));
+
+/** The gist both devices share, with `writeSyncGist`'s contract as `sync-merge-push.test.js` states it */
+const gist = vi.hoisted(() => ({ state: null, etag: 0, revisions: [] }));
+vi.mock('./gist-client.js', () => {
+    class GistError extends Error {
+        constructor(kind, message) {
+            super(message);
+            this.kind = kind;
+        }
+    }
+    const files = () => ({ 'toolasha-sync.json': 100, 'toolasha-data-000.json': gist.state.payload.length });
+    const versionOf = (etag) => `v${etag}`;
+    const history = () => gist.revisions.map((revision) => revision.version).reverse();
+    return {
+        GistError,
+        clearRawFileCache: () => {},
+        chunkPayload: (text) => [text],
+        findSyncGist: async () => (gist.state ? 'g1' : null),
+        inspectSyncGist: async (_token, id) => ({ id, isSyncGist: Boolean(gist.state), server: null }),
+        readGistHead: async () => (gist.state ? versionOf(gist.etag) : null),
+        readSyncGist: async (_token, _id, { etag } = {}) => {
+            if (!gist.state) throw new GistError('not-found', 'no gist');
+            const current = `W/"${gist.etag}"`;
+            if (etag && etag === current) return { notModified: true, etag };
+            return {
+                manifest: gist.state.manifest,
+                payload: gist.state.payload,
+                etag: current,
+                files: files(),
+                history: history(),
+                version: versionOf(gist.etag),
+            };
+        },
+        readSyncGistRevision: async (_token, _id, version) => {
+            const revision = gist.revisions.find((entry) => entry.version === version);
+            if (!revision) throw new GistError('not-found', 'no such revision');
+            return { manifest: revision.manifest, payload: revision.payload, history: history(), version };
+        },
+        writeSyncGist: async (_token, id, manifest, chunks, _prev, known, options = {}) => {
+            const { unattended = false, isAhead = null } = options;
+            let listing = null;
+            if (gist.state) {
+                const current = `W/"${gist.etag}"`;
+                const same =
+                    (unattended && known?.fromWrite === true && known.version === versionOf(gist.etag)) ||
+                    known?.etag === current;
+                listing = same
+                    ? { syncSeq: known.syncSeq, exportedAt: null, version: known.version, fresh: false }
+                    : {
+                          syncSeq: gist.state.manifest.syncSeq ?? null,
+                          exportedAt: gist.state.manifest.exportedAt,
+                          version: versionOf(gist.etag),
+                          fresh: true,
+                      };
+            }
+            if (isAhead && listing?.fresh && isAhead(listing)) throw new GistError('behind', 'ahead');
+            const syncSeq =
+                listing?.syncSeq != null && listing.syncSeq >= manifest.syncSeq
+                    ? listing.syncSeq + 1
+                    : manifest.syncSeq;
+            const basedOn = gist.state && listing?.version ? listing.version : null;
+            gist.etag += 1;
+            gist.state = {
+                manifest: JSON.parse(JSON.stringify({ ...manifest, syncSeq, ...(basedOn ? { basedOn } : {}) })),
+                payload: chunks.join(''),
+            };
+            gist.revisions.push({ version: versionOf(gist.etag), ...gist.state });
+            const after = history();
+            const base = basedOn ? after.indexOf(basedOn) : -1;
+            const between = basedOn && base > 1 ? after.slice(1, base) : [];
+            return {
+                id: id ?? 'g1',
+                updatedAt: 'now',
+                etag: `W/"write-${gist.etag}"`,
+                files: files(),
+                syncSeq,
+                version: versionOf(gist.etag),
+                versionFromWrite: true,
+                manifest: gist.state.manifest,
+                basedOn,
+                intervening: between.slice(0, 5).reverse(),
+                interveningTruncated: between.length > 5,
+            };
+        },
+    };
+});
+
+const STORES = ['settings', 'alchemyHistory', 'lootLogHistory', 'marketListings', 'unifiedRuns'];
+const HOUR = 3_600_000;
+const START = Date.UTC(2026, 6, 10, 9);
+const CHARS = ['c1', 'c2'];
+
+/** mulberry32 */
+function randomOf(seed) {
+    let state = seed >>> 0;
+    return () => {
+        state = (state + 0x6d2b79f5) >>> 0;
+        let t = Math.imul(state ^ (state >>> 15), 1 | state);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+/** Let `promise` settle, moving the clock only as far as it needs */
+async function finish(promise, limitMs = 120_000) {
+    let done = false;
+    let failure;
+    let value;
+    Promise.resolve(promise).then(
+        (result) => {
+            value = result;
+            done = true;
+        },
+        (error) => {
+            failure = error;
+            done = true;
+        }
+    );
+    for (let turn = 0; turn < 60 && !done; turn += 1) await Promise.resolve();
+    for (let spent = 0; !done && spent < limitMs; spent += 50) await vi.advanceTimersByTimeAsync(50);
+    if (failure) throw failure;
+    if (!done) throw new Error('never settled');
+    return value;
+}
+
+/**
+ * How each history is used, through the calls its feature makes. `list` is what the tab shows; `rows` are
+ * `{id, rev}` for the model.
+ */
+const HISTORIES = {
+    alchemy: {
+        perCharacter: true,
+        open: async () => {
+            const { createAlchemySessionStore } = await import('../alchemy/alchemy-session-store.js');
+            return createAlchemySessionStore('transmuteSessions', 'Alchemy');
+        },
+        make: (id, at) => ({ id, startTime: at, totalAttempts: 1, itemHrid: '/items/x' }),
+        rowOf: (row) => ({ id: row.id, rev: row.totalAttempts }),
+        list: (store, tab) => store.load(tab.char),
+        put: async (store, tab, row) => {
+            const sessions = await store.load(tab.char);
+            const index = sessions.findIndex((entry) => entry.id === row.id);
+            if (index === -1) sessions.push(row);
+            else sessions[index] = row;
+            return store.save(tab.char, sessions);
+        },
+        advance: (row) => ({ ...row, totalAttempts: row.totalAttempts + 1 }),
+        remove: async (store, tab, row) => {
+            const char = tab.char;
+            const current = await store.load(char);
+            const deleted = current.filter((entry) => entry.id === row.id);
+            if (deleted.length === 0) return false;
+            return store.save(
+                char,
+                current.filter((entry) => entry.id !== row.id),
+                { deleted }
+            );
+        },
+        clear: (store, tab) => store.clear(tab.char),
+        leave: (store) => store.forget(),
+    },
+    loot: {
+        perCharacter: true,
+        open: async () => (await import('../actions/loot-log-history.js')).default,
+        make: (id, at) => ({
+            characterActionId: Number(id.replace(/\D/g, '')),
+            actionHrid: `/actions/${id}`,
+            startTime: new Date(at).toISOString(),
+            endTime: new Date(at + 1000).toISOString(),
+            actionCount: 1,
+            drops: {},
+        }),
+        rowOf: (row) => ({ id: row.actionHrid.split('/').pop(), rev: row.actionCount }),
+        list: (store) => store.getHistoricalEntries(new Set()),
+        put: async (store, tab, row) => {
+            await store.mergeAndSave([row]);
+            return !store._store.wasUnreadable(tab.char);
+        },
+        advance: (row) => ({
+            ...row,
+            actionCount: row.actionCount + 1,
+            endTime: new Date(Date.parse(row.endTime) + 1000).toISOString(),
+        }),
+        remove: (store, _tab, row) => store.deleteEntry(row),
+        clear: (store) => store.clearHistory(),
+    },
+    archive: {
+        perCharacter: true,
+        serverTimed: true,
+        open: async () => (await import('../market/listing-archive.js')).default,
+        make: (id, at) => ({
+            id: Number(id.replace(/\D/g, '')),
+            timestamp: at,
+            createdTimestamp: new Date(at).toISOString(),
+            itemHrid: '/items/x',
+            status: 'active',
+            filledQuantity: 1,
+        }),
+        rowOf: (row) => ({ id: `r${row.id}`, rev: row.filledQuantity }),
+        list: async (store, tab) => (await store.read(tab.char)) || [],
+        put: async (store, tab, row) => (await store.add(tab.char, [row])).ok,
+        advance: (row) => ({ ...row, filledQuantity: row.filledQuantity + 1 }),
+        remove: (store, tab, row) => store.remove(tab.char, [row.id]),
+        clear: (store, tab) => store.clear(tab.char),
+    },
+    dungeon: {
+        perCharacter: false,
+        serverTimed: true,
+        open: async () => (await import('../combat/dungeon-tracker-storage.js')).default,
+        make: (id, at) => ({
+            timestamp: new Date(at).toISOString(),
+            dungeonName: id,
+            dungeonHrid: `/actions/combat/${id}`,
+            tier: 0,
+            duration: 60_000 + Number(id.replace(/\D/g, '')),
+            source: 'tracker',
+        }),
+        rowOf: (row) => ({ id: row.dungeonName, rev: 1 }),
+        list: async (store) => (await store.getAllRunsOrNull({ includeAttempts: true })) || [],
+        put: (store, _tab, row) => store.saveTeamRun(`team${row.dungeonName}`, row),
+        advance: null,
+        remove: (store, _tab, row) => store.deleteRun(store.tabRunIdentity(row)),
+        clear: (store) => store.clearAllRuns(),
+    },
+    enhancement: {
+        perCharacter: true,
+        open: async () => ({ api: await import('../enhancement/enhancement-storage.js'), live: null }),
+        make: (id, at) => ({ id, itemHrid: '/items/x', startTime: at, lastUpdateTime: at, totalAttempts: 1 }),
+        rowOf: (row) => ({ id: row.id, rev: row.totalAttempts }),
+        list: async (store) => {
+            store.live = await store.api.loadSessions();
+            return Object.values(store.live);
+        },
+        put: async (store, _tab, row) => {
+            store.live = await store.api.loadSessions();
+            const readable = store.api.sessionsLoaded();
+            store.live[row.id] = row;
+            await store.api.saveSessions(store.live);
+            return readable;
+        },
+        advance: (row, at) => ({ ...row, totalAttempts: row.totalAttempts + 1, lastUpdateTime: at }),
+        remove: async (store, _tab, row) => {
+            store.live = await store.api.loadSessions();
+            await store.api.deleteSession(store.live, row.id);
+        },
+        clear: async (store) => {
+            store.live = await store.api.loadSessions();
+            for (const id of Object.keys(store.live)) delete store.live[id];
+            await store.api.saveSessions(store.live);
+        },
+    },
+};
+
+/** Ledger fills: recorded from listing events, never deleted by hand */
+HISTORIES.ledger = {
+    perCharacter: true,
+    serverTimed: true,
+    open: async () => {
+        const store = (await import('../market/trade-ledger-store.js')).default;
+        await store.initialize();
+        return store;
+    },
+    ready: (store, tab) => store.isLoaded && store._loadedFor === tab.char,
+    make: (id, at) => ({
+        id: Number(id.replace(/\D/g, '')),
+        characterID: null,
+        createdTimestamp: new Date(at).toISOString(),
+        itemHrid: '/items/x',
+        enhancementLevel: 0,
+        isSell: true,
+        price: 100,
+        orderQuantity: 1,
+        filledQuantity: 0,
+        status: '/market_listing_status/active',
+    }),
+    rowOf: (row) => ({ id: `r${row.listingId}`, rev: 1 }),
+    list: async (store) => store.getRecords(),
+    put: async (store, tab, row) => {
+        const open = { ...row, characterID: tab.char };
+        store.handleMarketUpdate({ endMarketListings: [open], myMarketListings: [open] });
+        store.handleMarketUpdate({
+            endMarketListings: [{ ...open, filledQuantity: 1, status: '/market_listing_status/filled' }],
+            myMarketListings: [],
+        });
+    },
+    advance: null,
+    remove: null,
+    clear: null,
+};
+
+const PARTY = 'tab2:ch:/chat_channel_types/party';
+/** Chat lines: this device's only, so tabs and characters but never sync */
+HISTORIES.chat = {
+    perCharacter: true,
+    open: async (tab) => {
+        const store = (await import('../chat/chat-history-persistence.js')).default;
+        store.enable(() => 500);
+        store.openFor = tab.char;
+        tab.storage.onBeforeTeardown(() => {
+            store.flushPending({ leaving: true })?.catch?.(() => {});
+        });
+        await store.load();
+        return store;
+    },
+    make: (id, at) =>
+        `<div class="ChatMessage_chatMessage__x" data-mwi-msg-id="${id}"><span>[${new Date(at).toLocaleString('en-US')}] </span>` +
+        `<span class="ChatMessage_name__1"><div class="CharacterName_name__1"><span>Someone</span></div></span><span>: ${id}</span></div>`,
+    rowOf: (row) => ({ id: /data-mwi-msg-id="([^"]+)"/.exec(row)[1], rev: 1 }),
+    list: async (store, tab) => {
+        if (store.openFor !== tab.char) {
+            store.enable(() => 500);
+            store.openFor = tab.char;
+            await store.load();
+        }
+        return store.messagesFor(PARTY) || [];
+    },
+    put: async (store, tab, row) => {
+        await HISTORIES.chat.list(store, tab);
+        store.record(PARTY, row);
+    },
+    leave: (store) => {
+        store.flushForTeardown();
+        store.reset();
+        store.openFor = null;
+    },
+    advance: null,
+    remove: null,
+    clear: null,
+};
+
+class Tab {
+    constructor(device, char) {
+        this.device = device;
+        this.char = char;
+        this.listeners = {};
+        /** Model changes this tab made that have not been seen to land */
+        this.unlanded = [];
+        this.running = new Set();
+    }
+
+    async open(kinds) {
+        vi.resetModules();
+        const tab = this;
+        vi.doMock('../../core/config.js', () => ({
+            default: {
+                getSetting: (key, fallback) => tab.device.settings[key] ?? fallback,
+                getKnownCharacters: async () => CHARS.map((id) => ({ id, name: id })),
+                onSettingChange: () => {},
+                offSettingChange: () => {},
+                onSettingsLoaded: () => () => {},
+            },
+        }));
+        vi.doMock('../../core/data-manager.js', () => ({
+            default: {
+                characterData: {},
+                getCurrentCharacterId: () => tab.char,
+                getCurrentCharacterName: () => tab.char,
+                getCurrentCharacterGameMode: () => 'standard',
+                getMarketListings: () => [],
+                on: (event, handler) => (tab.listeners[event] ||= []).push(handler),
+                off: () => {},
+            },
+        }));
+        this.storage = (await import('../../core/storage.js')).default;
+        const { db, holds } = this.device.browser.connect();
+        this.holds = holds;
+        this.storage.db = db;
+        this.storage.available = true;
+        this.storage.ready = Promise.resolve(true);
+        this.storage._reconnect = async () => {
+            this.storage.db = db;
+            return true;
+        };
+        this.storage._createWriteChannel = () => this.device.channel(this);
+        this.histories = {};
+        for (const kind of kinds) this.histories[kind] = await HISTORIES[kind].open(this);
+        if (this.histories.dungeon) {
+            const { runIdentity } = await import('../combat/dungeon-tracker-storage.js');
+            this.histories.dungeon.tabRunIdentity = runIdentity;
+        }
+        if (this.device.world.sync) this.sync = (await import('./sync-manager.js')).default;
+        // What the game's own messages teach a page about its clock
+        const clock = await import('../../core/server-clock.js');
+        clock.learnServerClock(Date.now() - this.device.clock);
+        return this;
+    }
+
+    emit(event) {
+        for (const handler of this.listeners[event] || []) handler({});
+    }
+
+    /** The page closes: what the entrypoint's `beforeunload` and `pagehide` do, or nothing at all for a crash */
+    async close({ crash = false } = {}) {
+        if (!crash) {
+            this.storage.flushAll().catch(() => {});
+            await this.storage.closeForTeardown('pagehide');
+        }
+        this.device.channels.delete(this);
+        this.storage.db = null;
+        this.storage._awaitConnection = async () => false;
+        this.storage.cleanupPendingWrites?.();
+        this.closed = true;
+    }
+}
+
+class Device {
+    constructor(world, name, clock) {
+        this.world = world;
+        this.name = name;
+        this.clock = clock;
+        this.browser = createFakeBrowser(STORES);
+        this.settings = {
+            sync_enabled: true,
+            sync_token: 'ghp_x',
+            sync_scope: 'everything',
+            market_tradeLedger: true,
+        };
+        this.channels = new Map();
+    }
+
+    /** Commit announcements between this browser's tabs */
+    channel(tab) {
+        const channel = {
+            onmessage: null,
+            postMessage: (data) => {
+                for (const [other, theirs] of this.channels) {
+                    if (other !== tab) queueMicrotask(() => theirs.onmessage?.({ data: structuredClone(data) }));
+                }
+            },
+            close: () => this.channels.delete(tab),
+        };
+        this.channels.set(tab, channel);
+        return channel;
+    }
+}
+
+/** One run of a list of operations */
+class World {
+    constructor({ kinds, sync, skew, tabsPerDevice }) {
+        gist.state = null;
+        gist.etag = 0;
+        gist.revisions = [];
+        this.kinds = kinds;
+        this.sync = sync;
+        this.now = START;
+        this.devices = [new Device(this, 'A', 0)];
+        if (sync) this.devices.push(new Device(this, 'B', skew));
+        this.tabsPerDevice = tabsPerDevice;
+        this.tabs = [];
+        /** `${kind}|${char}|${id}` -> what the model knows */
+        this.model = new Map();
+        this.log = [];
+        /** character -> the tab playing it */
+        this.playing = new Map();
+    }
+
+    async start() {
+        for (const device of this.devices) {
+            for (let index = 0; index < this.tabsPerDevice; index += 1) {
+                this.act(device);
+                this.tabs.push(await new Tab(device, 'c1').open(this.kinds));
+            }
+        }
+    }
+
+    /** Sit at a device: the one clock moves on by whatever the last one spent, and shows this device's time */
+    act(device) {
+        if (this.acting) this.now = Math.max(this.now, Date.now() - this.acting.clock);
+        this.acting = device;
+        vi.setSystemTime(this.now + device.clock);
+    }
+
+    pass(ms) {
+        this.now += ms;
+    }
+
+    /** Time goes by for every page: long enough for what is waiting to be written, then a jump over the rest */
+    async elapse(ms) {
+        const lived = Math.min(ms, 12_000);
+        await vi.advanceTimersByTimeAsync(lived);
+        this.act(this.acting);
+        this.pass(ms - lived);
+    }
+
+    key(kind, tab, id) {
+        return `${kind}|${HISTORIES[kind].perCharacter ? tab.char : '*'}|${id}`;
+    }
+
+    /** Note a change on the model, undone to "either way" if the tab dies before it lands */
+    note(tab, entry, change) {
+        Object.assign(entry, change);
+        tab.unlanded.push(entry);
+    }
+
+    async run(op) {
+        const tab = this.tabs[op.tab % this.tabs.length];
+        const { device } = tab;
+        await this.elapse(op.ms ?? 1000);
+        this.act(device);
+        const refusing = tab.holds.refuse || tab.holds.refuseReads;
+        const label = await this.step(op, tab);
+        // Asked for while the database refuses: it may never land, and the feature says so or tries again later
+        if (refusing && ['add', 'advance', 'delete', 'clear'].includes(op.t)) {
+            for (const entry of tab.unlanded) {
+                if (entry.state !== 'live' || entry.rev === 1) entry.state = 'either';
+                entry.revSoft = true;
+            }
+        }
+        const at = new Date(this.now).toISOString().slice(11, 23);
+        this.log.push(
+            `${at} ${device.name}${op.tab % this.tabs.length} ${op.t} ${label ?? '(nothing to do)'} wait ${op.wait ?? 0}`
+        );
+        if (op.wait) await vi.advanceTimersByTimeAsync(op.wait);
+        for (let turn = 0; turn < 40; turn += 1) await Promise.resolve();
+    }
+
+    /**
+     * The game lets one tab play a character: a tab that takes over from another (or another device) does so by
+     * loading the page
+     */
+    async takeOver(tab) {
+        if (this.playing.get(tab.char) === tab) return tab;
+        const index = this.tabs.indexOf(tab);
+        if (this.playing.has(tab.char)) await this.reload(tab, false);
+        const now = this.tabs[index];
+        this.playing.set(now.char, now);
+        return now;
+    }
+
+    async step(op, given) {
+        const tab = op.t === 'add' || op.t === 'advance' ? await this.takeOver(given) : given;
+        const kind = this.kinds[op.kind % this.kinds.length];
+        const history = HISTORIES[kind];
+        if ((op.t === 'delete' && !history?.remove) || (op.t === 'clear' && !history.clear)) return null;
+        for (let turn = 0; history.ready && !history.ready(tab.histories[kind], tab) && turn < 20; turn += 1) {
+            await vi.advanceTimersByTimeAsync(5);
+        }
+        const store = tab.histories[kind];
+        switch (op.t) {
+            case 'add': {
+                const id = `r${op.id}`;
+                // A listing or a dungeon run carries the server's time; the rest this device's
+                const row = history.make(id, history.serverTimed ? this.now : Date.now());
+                const entry = { rev: 1, state: 'live' };
+                if (this.model.has(this.key(kind, tab, id))) return null;
+                this.model.set(this.key(kind, tab, id), entry);
+                this.note(tab, entry, {});
+                const saved = await finish(history.put(store, tab, row));
+                if (saved === false) entry.state = 'either';
+                return `${kind} ${tab.char} ${id}`;
+            }
+            case 'advance':
+            case 'delete': {
+                const shown = await finish(history.list(store, tab));
+                if (shown.length === 0) return null;
+                const row = shown[op.pick % shown.length];
+                const { id, rev } = history.rowOf(row);
+                const entry = this.model.get(this.key(kind, tab, id));
+                if (!entry) throw new Error(`the tab shows a row nobody made: ${kind} ${id}`);
+                if (op.t === 'advance') {
+                    if (!history.advance) return null;
+                    const next = history.advance(row, Date.now());
+                    const to = rev + 1;
+                    if (entry.state === 'gone' && to > entry.goneRev) entry.state = 'either';
+                    // Built on a copy that was not the furthest: which of the two is kept is the history's own rule
+                    if (to <= entry.rev) entry.revSoft = true;
+                    if (to > entry.rev) this.note(tab, entry, { rev: to, soft: entry.soft });
+                    const saved = await finish(history.put(store, tab, next));
+                    if (saved === false) entry.revSoft = true;
+                    return `${kind} ${tab.char} ${id} to ${to}`;
+                }
+                // Another copy that went further than the one deleted outlives the deletion
+                const outlived = entry.rev > rev;
+                if (entry.state === 'live' && !outlived) this.note(tab, entry, { state: 'gone', goneRev: rev });
+                else if (outlived) entry.state = 'either';
+                if ((await finish(history.remove(store, tab, row))) === false) entry.state = 'either';
+                return `${kind} ${tab.char} ${id} at ${rev}`;
+            }
+            case 'clear': {
+                const shown = new Map(
+                    (await finish(history.list(store, tab))).map((row) => {
+                        const { id, rev } = history.rowOf(row);
+                        return [id, rev];
+                    })
+                );
+                const scope = `${kind}|${history.perCharacter ? tab.char : '*'}|`;
+                for (const [key, entry] of this.model) {
+                    if (!key.startsWith(scope) || entry.state === 'gone') continue;
+                    const rev = shown.get(key.slice(scope.length));
+                    // A clear by epoch also takes the rows this tab never saw
+                    if (rev === undefined || rev < entry.rev) entry.state = 'either';
+                    else this.note(tab, entry, { state: 'gone', goneRev: rev });
+                }
+                const cleared = await finish(history.clear(store, tab));
+                if (cleared === false) {
+                    for (const [key, entry] of this.model) if (key.startsWith(scope)) entry.state = 'either';
+                }
+                return `${kind} ${tab.char} ${cleared}`;
+            }
+            case 'switch': {
+                // As data-manager does: the departing character's writes first
+                await finish(tab.storage.flushAll());
+                tab.emit('character_switching');
+                for (const name of this.kinds) HISTORIES[name].leave?.(tab.histories[name]);
+                tab.char = CHARS[(CHARS.indexOf(tab.char) + 1) % CHARS.length];
+                tab.emit('character_switched');
+                return tab.char;
+            }
+            case 'reload':
+            case 'crash':
+                await this.reload(tab, op.t === 'crash');
+                return '';
+            case 'failReads':
+                tab.holds.refuseReads = true;
+                return '';
+            case 'failWrites':
+                tab.holds.refuse = true;
+                return '';
+            case 'heal':
+                this.heal(tab);
+                return '';
+            case 'block': {
+                if (tab.holds.start) return null;
+                tab.holds.start = new Promise((resolve) => {
+                    tab.unblock = resolve;
+                });
+                return '';
+            }
+            case 'push':
+            case 'pull': {
+                if (!tab.sync) return null;
+                return this.exchange(tab, op.t, op.startup);
+            }
+            default:
+                throw new Error(op.t);
+        }
+    }
+
+    async exchange(tab, what, startup = false) {
+        const outcome = await finish(
+            what === 'push'
+                ? tab.sync.push({ silent: true, unattended: true })
+                : tab.sync.pull({ silent: true, startup }),
+            400_000
+        );
+        const latched = tab.storage.restorePendingStores().length > 0 || tab.storage._restorePendingKeys.size > 0;
+        if (latched) {
+            // The page says to reload: what is done before that is not kept, so the player does
+            await this.reload(tab, false);
+        }
+        const label = `${outcome?.ok} ${outcome?.reason ?? ''}${latched ? ' (reloaded)' : ''}`;
+        return label;
+    }
+
+    heal(tab) {
+        tab.holds.refuseReads = false;
+        tab.holds.refuse = false;
+        if (tab.holds.start) {
+            tab.holds.start = null;
+            tab.unblock();
+        }
+    }
+
+    async reload(tab, crash) {
+        const faulty = tab.holds.refuse || tab.holds.refuseReads || Boolean(tab.holds.start);
+        const char = tab.char;
+        if (!crash && !faulty) await this.land(tab);
+        // Changes not known to have reached the disk may or may not have
+        for (const entry of tab.unlanded) entry.state = 'either';
+        tab.unlanded = [];
+        const closing = tab.close({ crash });
+        this.heal(tab);
+        await finish(closing);
+        const index = this.tabs.indexOf(tab);
+        this.tabs[index] = await new Tab(tab.device, char).open(this.kinds);
+    }
+
+    /** Wait until everything this tab was asked to save is on disk */
+    async land(tab) {
+        for (let round = 0; round < 12; round += 1) {
+            await vi.advanceTimersByTimeAsync(5_000);
+            await finish(tab.storage.flushAll());
+            if (tab.storage.pendingWriteCount() === 0) {
+                await vi.advanceTimersByTimeAsync(4_000);
+                await finish(tab.storage.flushAll());
+                if (tab.storage.pendingWriteCount() === 0) break;
+            }
+        }
+        tab.unlanded = [];
+    }
+
+    /** Everything heals, every tab closes in order, and the devices sync until nothing moves */
+    async settle() {
+        for (const tab of this.tabs) this.heal(tab);
+        for (const tab of [...this.tabs]) {
+            this.act(tab.device);
+            this.pass(60_000);
+            this.act(tab.device);
+            await this.reload(tab, false);
+        }
+        if (this.sync) {
+            for (let round = 0; round < 4; round += 1) {
+                for (const device of this.devices) {
+                    const tab = () => this.tabs.find((entry) => entry.device === device);
+                    this.act(device);
+                    this.pass(20 * 60_000);
+                    this.act(device);
+                    // A page load pulls first, and takes what an unattended push only merged into the upload
+                    await this.exchange(tab(), 'pull', true);
+                    await this.exchange(tab(), 'push');
+                    await this.land(tab());
+                }
+            }
+        }
+        for (const tab of [...this.tabs]) {
+            this.act(tab.device);
+            await this.reload(tab, false);
+        }
+    }
+
+    /** @returns {Promise<string[]>} Where a device disagrees with the model */
+    async verdict() {
+        const wrong = [];
+        this.compared = 0;
+        for (const tab of this.tabs) {
+            this.act(tab.device);
+            const name = `${tab.device.name}${this.tabs.indexOf(tab)}`;
+            for (const char of CHARS) {
+                if (tab.char !== char) {
+                    tab.emit('character_switching');
+                    for (const kind of this.kinds) HISTORIES[kind].leave?.(tab.histories[kind]);
+                    tab.char = char;
+                    tab.emit('character_switched');
+                }
+                for (const kind of this.kinds) {
+                    const history = HISTORIES[kind];
+                    if (history.ready) await vi.advanceTimersByTimeAsync(200);
+                    if (!history.perCharacter && char !== CHARS[0]) continue;
+                    const shown = new Map();
+                    for (const row of await finish(history.list(tab.histories[kind], tab))) {
+                        const { id, rev } = history.rowOf(row);
+                        if (shown.has(id)) wrong.push(`${name} ${kind} ${char} ${id} shown twice`);
+                        shown.set(id, rev);
+                    }
+                    const scope = `${kind}|${history.perCharacter ? char : '*'}|`;
+                    for (const [key, entry] of this.model) {
+                        if (!key.startsWith(scope) || entry.state === 'either') continue;
+                        const id = key.slice(scope.length);
+                        const rev = shown.get(id);
+                        this.compared += 1;
+                        if (entry.state === 'gone') {
+                            if (rev !== undefined) wrong.push(`${name} ${kind} ${char} ${id} BACK at ${rev}`);
+                        } else if (rev === undefined) wrong.push(`${name} ${kind} ${char} ${id} LOST`);
+                        else if (rev < entry.rev && !entry.revSoft)
+                            wrong.push(`${name} ${kind} ${char} ${id} OLD ${rev} of ${entry.rev}`);
+                    }
+                }
+            }
+        }
+        return wrong;
+    }
+}
+
+const WEIGHTS = {
+    add: 6,
+    advance: 5,
+    delete: 3,
+    clear: 0.25,
+    switch: 1,
+    reload: 1.2,
+    crash: 0.4,
+    failReads: 0.5,
+    failWrites: 0.6,
+    block: 0.4,
+    heal: 1.6,
+    push: 3,
+    pull: 3,
+};
+
+/** The operations of one seed, as plain data */
+function operationsOf(seed, { length, sync, weights = WEIGHTS }) {
+    const random = randomOf(seed);
+    const int = (n) => Math.floor(random() * n);
+    const choices = Object.entries(weights).filter(([t]) => sync || (t !== 'push' && t !== 'pull'));
+    const total = choices.reduce((sum, [, weight]) => sum + weight, 0);
+    const ops = [];
+    let deletes = 0;
+    // A history long enough that a handful of deletions is never refused as a mass delete
+    for (let id = 1; id <= 14; id += 1) ops.push({ t: 'add', tab: 0, kind: 0, id, ms: HOUR });
+    if (sync)
+        ops.push(
+            { t: 'push', tab: 0, kind: 0, ms: 1000, wait: 5000 },
+            { t: 'pull', tab: 2, kind: 0, ms: 1000, wait: 5000 }
+        );
+    for (let index = 0; index < length; index += 1) {
+        let at = random() * total;
+        let t = choices[0][0];
+        for (const [name, weight] of choices) {
+            at -= weight;
+            if (at < 0) {
+                t = name;
+                break;
+            }
+        }
+        if (t === 'delete' && (deletes += 1) > 5) t = 'add';
+        ops.push({
+            t,
+            tab: int(4),
+            kind: int(8),
+            pick: int(1000),
+            id: 100 + index,
+            startup: random() < 0.4,
+            ms: [5, 700, 4000, 60_000, 2 * HOUR][int(5)],
+            wait: [0, 0, 300, 3500, 12_000][int(5)],
+        });
+    }
+    return ops;
+}
+
+async function play(ops, options) {
+    const world = new World(options);
+    await world.start();
+    for (const op of ops) await world.run(op);
+    await world.settle();
+    return { wrong: await world.verdict(), world };
+}
+
+/** Remove operations while the same kind of failure remains */
+async function shrink(ops, options, matches) {
+    let best = ops;
+    for (let size = Math.max(1, Math.floor(best.length / 2)); size >= 1; size = Math.floor(size / 2)) {
+        for (let from = 0; from < best.length;) {
+            const candidate = [...best.slice(0, from), ...best.slice(from + size)];
+            let still = false;
+            try {
+                still = matches((await play(candidate, options)).wrong);
+            } catch {
+                still = false;
+            }
+            if (still) best = candidate;
+            else from += size;
+        }
+    }
+    return best;
+}
+
+const signature = (line) =>
+    line
+        .replace(/^(\w)\d+ /, '')
+        .replace(/ c\d r\d+ /, ' ')
+        .replace(/\d+/g, '#');
+
+const quiet = [];
+beforeAll(() => {
+    vi.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'],
+        now: START,
+    });
+    for (const level of ['warn', 'error', 'log', 'info']) {
+        quiet.push(vi.spyOn(console, level).mockImplementation(() => {}));
+    }
+});
+afterAll(() => {
+    for (const spy of quiet) spy.mockRestore();
+    vi.useRealTimers();
+});
+
+/** Disk faults off: chat has a known loss when a failed write meets a takeover of the same character */
+const NO_FAULTS = { failWrites: 0, failReads: 0, block: 0 };
+const skewOf = (seed) => [0, 0, 90_000, -90_000, 3 * HOUR, -3 * HOUR][seed % 6];
+const caseOf = (kinds, seed, sync, weights) => ({
+    options: { kinds, sync, skew: skewOf(seed), tabsPerDevice: 2 },
+    ops: operationsOf(seed, { length: 30, sync, weights: { ...WEIGHTS, ...weights } }),
+});
+
+describe('random orders end where the model says', () => {
+    // The loot, archive and chat seeds each failed on the code before the fixes they led to
+    test.each([
+        ['loot', 3, true, {}],
+        ['archive', 35, true, {}],
+        ['archive', 41, true, {}],
+        ['ledger', 3, true, {}],
+        ['chat', 32, false, NO_FAULTS],
+    ])('%s, seed %i', async (kind, seed, sync, weights) => {
+        const { ops, options } = caseOf([kind], seed, sync, weights);
+        const { wrong, world } = await play(ops, options);
+        expect(wrong, world.log.join('\n')).toEqual([]);
+        expect(world.compared).toBeGreaterThan(10);
+    });
+});
+
+// Longer runs by hand, for a change to any saved history, its sync or storage. Enhancement sessions with sync are
+// known to fail (they have no merge of their own yet); without sync they pass.
+const FUZZ = process.env.SAVED_DATA_FUZZ;
+
+describe.runIf(FUZZ)('long run (SAVED_DATA_FUZZ=kind:first:count[:nosync])', () => {
+    test('random orders', async () => {
+        const [kindList, first, count, mode] = FUZZ.split(':');
+        const kinds = kindList.split('+');
+        const budget = Number(process.env.SAVED_DATA_SECONDS || 50) * 1000;
+        const real = process.hrtime.bigint;
+        const began = real();
+        const elapsed = () => Number(real() - began) / 1e6;
+        const found = new Map();
+        let ran = 0;
+        let operations = 0;
+        const out = [];
+        const rows = { compared: 0, live: 0, gone: 0, either: 0 };
+        for (let seed = Number(first); seed < Number(first) + Number(count) && elapsed() < budget; seed += 1) {
+            const weights = JSON.parse(process.env.SAVED_DATA_WEIGHTS || '{}');
+            const { ops, options } = caseOf(kinds, seed, mode !== 'nosync', weights);
+            ran += 1;
+            operations += ops.length;
+            let wrong;
+            try {
+                const played = await play(ops, options);
+                wrong = played.wrong;
+                rows.compared += played.world.compared;
+                for (const entry of played.world.model.values()) rows[entry.state] += 1;
+            } catch (error) {
+                wrong = [`THROW ${error.stack.split('\n').slice(0, 4).join(' | ')}`];
+            }
+            if (wrong.length === 0) continue;
+            const sign = signature(wrong[0]);
+            const entry = found.get(sign) || { seeds: [], best: null };
+            entry.seeds.push(seed);
+            found.set(sign, entry);
+            if (entry.best || wrong[0].startsWith('THROW')) {
+                entry.best ??= wrong[0];
+                continue;
+            }
+            const small = await shrink(ops, options, (list) => list.some((line) => signature(line) === sign));
+            const again = await play(small, options);
+            entry.best = `skew ${options.skew}\n   ${again.world.log.join('\n   ')}\n   => ${again.wrong.join('; ')}`;
+        }
+        out.push(
+            `${kinds} ran ${ran} seeds, ${operations} operations, ${(elapsed() / 1000).toFixed(1)} s, rows ${JSON.stringify(rows)}`
+        );
+        for (const [sign, { seeds, best }] of found)
+            out.push(`\n### ${sign} x${seeds.length} seeds ${seeds.slice(0, 8)}\n${best}`);
+        process.stdout.write(`${out.join('\n')}\n`);
+    }, 600_000);
+});

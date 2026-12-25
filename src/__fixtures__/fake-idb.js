@@ -7,14 +7,16 @@
  * A fake IDBDatabase over one object store. Values are copied on the way in and out, as IndexedDB
  * does, so a record's live memory is never what "storage" holds.
  * @param {Record<string, *>} initial - Seed values by key
- * @returns {{db: object, data: Map<string, *>, holds: {start: ?Promise, answer: ?Promise, refuse: boolean}}} The fake, its backing
- *   data, and what it is waiting on: `refuse` aborts every write transaction, leaving the data as it was; `start`
+ * @param {{data?: Map<string, *>, holds?: Object}} [shared] - Another connection's data to open, and holds to share
+ * @returns {{db: object, data: Map<string, *>, holds: {start: ?Promise, answer: ?Promise, refuse: boolean,
+ *   refuseReads: boolean}}} The fake, its backing data, and what it is waiting on: `refuse` aborts every write
+ *   transaction, leaving the data as it was; `refuseReads` aborts every read-only one unanswered; `start`
  *   stops a transaction before it reads or writes anything, `answer` lets
  *   it reach the data and stops it reporting (a write that commits but whose report comes too late)
  */
-export function createFakeDb(initial) {
-    const data = new Map(Object.entries(initial).map(([key, value]) => [key, structuredClone(value)]));
-    const holds = { start: null, answer: null, refuse: false };
+export function createFakeDb(initial, shared = {}) {
+    const data = shared.data || new Map(Object.entries(initial).map(([key, value]) => [key, structuredClone(value)]));
+    const holds = shared.holds || { start: null, answer: null, refuse: false, refuseReads: false };
     const db = {
         objectStoreNames: ['settings'],
         transaction(_stores, mode) {
@@ -35,6 +37,22 @@ export function createFakeDb(initial) {
                         request.result = [...data.keys()].sort();
                         request.onsuccess?.();
                     });
+                    return request;
+                },
+                openCursor() {
+                    const request = { onsuccess: null, onerror: null, result: undefined };
+                    let rows = null;
+                    let at = 0;
+                    const step = () => {
+                        rows ??= [...data.entries()].sort(([one], [two]) => (one < two ? -1 : 1));
+                        const row = rows[at];
+                        at += 1;
+                        request.result = row
+                            ? { key: row[0], value: structuredClone(row[1]), continue: () => queue.push(step) }
+                            : null;
+                        request.onsuccess?.({ target: request });
+                    };
+                    queue.push(step);
                     return request;
                 },
                 put(value, key) {
@@ -59,6 +77,10 @@ export function createFakeDb(initial) {
                 txn.oncomplete?.();
             };
             const run = () => {
+                if (holds.refuseReads && mode !== 'readwrite') {
+                    queueMicrotask(() => txn.onabort?.());
+                    return;
+                }
                 // A request may queue another (a fold's put follows its get), so drain until empty
                 const before = new Map(data);
                 while (queue.length > 0) queue.shift()();
@@ -88,4 +110,26 @@ export function createFakeDb(initial) {
         },
     };
     return { db, data, holds };
+}
+
+/**
+ * One browser's database: several object stores, each serialized on its own, that any number of tabs open.
+ * @param {string[]} names - Object store names
+ * @returns {{stores: Map<string, Map<string, *>>, connect: function(): {db: object, holds: Object}}} The data by
+ *   store, and `connect`, one tab's connection with its own holds (see {@link createFakeDb})
+ */
+export function createFakeBrowser(names) {
+    const stores = new Map(names.map((name) => [name, new Map()]));
+    const connect = () => {
+        const holds = { start: null, answer: null, refuse: false, refuseReads: false };
+        const parts = new Map(names.map((name) => [name, createFakeDb({}, { data: stores.get(name), holds }).db]));
+        const db = {
+            objectStoreNames: Object.assign([...names], { contains: (name) => names.includes(name) }),
+            close() {},
+            transaction: (wanted, mode) =>
+                parts.get(Array.isArray(wanted) ? wanted[0] : wanted).transaction(wanted, mode),
+        };
+        return { db, holds };
+    };
+    return { stores, connect };
 }
