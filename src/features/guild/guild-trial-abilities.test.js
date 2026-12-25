@@ -934,15 +934,15 @@ describe('a session continued in the combat hour is the skilling hour’s', () =
         expect(kits(reloaded.session)).toEqual(['id:4']);
     });
 
-    /** The trial before, on another device: active through both its hours, one kit read, naming its boss */
+    /** A copy of yesterday's trial on another device, kept active until now by Battle Info read since */
     const trialBefore = () => ({
-        startedAt: NOW - 180 * MIN,
-        lastActivityAt: NOW - 60 * MIN,
+        startedAt: NOW - 24 * 60 * MIN,
+        lastActivityAt: NOW - 10 * MIN,
         guildName: 'Milky',
         captureTier: null,
         capturedTiers: [],
         completedAt: null,
-        players: { 'id:9': { ...snap('Zed', 9, []), capturedAt: NOW - 70 * MIN } },
+        players: { 'id:9': { ...snap('Zed', 9, []), capturedAt: NOW - 10 * MIN } },
         roster: [],
         trialKey: 'badger',
     });
@@ -1010,6 +1010,32 @@ describe('a session continued in the combat hour is the skilling hour’s', () =
         };
         expect(kits(mergeStoredSessions(disk.keys[key], other))).toEqual(['id:2', 'id:3', 'id:9']);
         expect(kits(mergeStoredSessions(other, disk.keys[key]))).toEqual(['id:2', 'id:3', 'id:9']);
+    });
+
+    test.each([
+        ['read 35 minutes after the end', 0, 120, 155],
+        ['read at the end, of a trial whose first kit came 60 minutes before it', -60, 115, 120],
+        ['read 60 minutes after the end, the first having come 60 minutes before the start', -60, 120, 180],
+    ])('a kit %s joins the ones read before a reload, and a second device’s', async (_when, first, last, late) => {
+        Object.assign(disk, { value: null, saved: null, keys: {}, queued: {}, hold: false });
+        game.characterId = 1;
+        const key = sessionStorageKey('Milky', 1);
+        const s = new GuildTrialAbilities();
+        await s.initialize('Milky');
+        s.recordCapture(snap('Bob', 2, []), { at: NOW + first * MIN });
+        for (let minute = 0; minute <= last; minute++) s.noteTrialActivity(NOW + minute * MIN);
+        s.recordCapture(snap('Cleo', 3, []), { at: NOW + last * MIN });
+
+        const other = { ...trialBefore(), startedAt: NOW + late * MIN, lastActivityAt: NOW + late * MIN };
+        expect(kits(mergeStoredSessions(disk.keys[key], other))).toEqual(['id:2', 'id:3', 'id:9']);
+        expect(kits(mergeStoredSessions(other, disk.keys[key]))).toEqual(['id:2', 'id:3', 'id:9']);
+
+        const reloaded = new GuildTrialAbilities();
+        await reloaded.initialize(null);
+        reloaded.recordCapture(snap('Dave', 4, []), { at: NOW + late * MIN });
+        await reloaded.setGuildName('Milky');
+        expect(kits(reloaded.session)).toEqual(['id:2', 'id:3', 'id:4']);
+        expect(kits(disk.keys[key])).toEqual(['id:2', 'id:3', 'id:4']);
     });
 });
 

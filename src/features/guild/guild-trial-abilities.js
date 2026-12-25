@@ -67,10 +67,11 @@ export const SESSION_KEY_PREFIX = 'guildTrialAbilities';
 export const SESSION_MAX_AGE_MS = 65 * 60 * 1000;
 
 /**
- * The furthest apart two sessions of one trial can begin: the trial's skilling hour and combat hour, and half an
- * hour of kits read before its start. Trials begin a day apart on the test server and a week apart on live.
+ * The furthest apart two sessions of one trial can begin: the trial's skilling hour and combat hour, with as long a
+ * silence as a session survives before and after them (kits read ahead of the start, or after the end). Trials
+ * begin a day apart on the test server and a week apart on live, so another trial's is always further.
  */
-export const TRIAL_SESSION_SPAN_MS = 150 * 60 * 1000;
+export const TRIAL_SESSION_SPAN_MS = 2 * 60 * 60 * 1000 + 2 * SESSION_MAX_AGE_MS;
 
 /**
  * When a session was last touched by the trial: its last tick or capture, or
@@ -90,7 +91,7 @@ export function sessionLastActivity(session) {
  *
  * The silence is the rule every reset here goes by. A trial is a skilling hour and then a combat hour, so a session
  * begun at a reload in the combat hour can start more than an hour after the one it continues. The span is what
- * silence cannot say: kits read after a trial keep its session active, up to the next trial's start.
+ * silence cannot say: Battle Info read through the day keeps the last trial's session active up to the next start.
  *
  * The stored `trialKey` is not compared. Only the combat hour names a boss, so a session in its skilling hour has
  * no key, or still has the last trial's (one begun by a capture keeps it): one trial's two hours can differ.
