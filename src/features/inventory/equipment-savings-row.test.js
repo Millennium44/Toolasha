@@ -206,6 +206,7 @@ vi.mock('../../utils/market-data.js', () => ({
     },
     // The profit resolver's book read: a one-sided quote fills the other side
     getItemPriceInfo: (hrid) => {
+        if (game.customBuy?.[hrid] !== undefined) return { price: game.customBuy[hrid], source: 'custom' };
         const quote = game.prices[`${hrid}:0`];
         const price = quote?.ask > 0 ? quote.ask : quote?.bid > 0 ? quote.bid : null;
         return { price, source: price === null ? null : 'book', estimated: false };
@@ -2395,6 +2396,18 @@ describe('house levels on the savings list', () => {
         const key = Object.keys(game.prices).find((hrid) => hrid.includes('lumber'));
         game.prices[key] = { ask: 2_000_000, bid: 2_000_000 };
         expect(watchedHouseGoals()[0].cost).toBe(130_000_000);
+    });
+
+    test('a custom material price costs the level, 0 included, as the house cost panel counts it', () => {
+        const key = Object.keys(game.prices)
+            .find((hrid) => hrid.includes('lumber'))
+            .split(':')[0];
+        try {
+            game.customBuy = { [key]: 0 };
+            expect(houseUpgradeCost('/house_rooms/mystical_study', 4)).toBe(10_000_000);
+        } finally {
+            delete game.customBuy;
+        }
     });
 
     test('a typed cost stands only while the market cannot say', async () => {
