@@ -85,17 +85,37 @@ export class RestoreTabs {
     }
 
     /**
-     * A page back from the back-forward cache: latch what was restored while it was frozen, then listen again.
-     * @param {number} since - When it was frozen, epoch ms
+     * A page that heard nothing for a while (frozen in the back-forward cache): hear of a restore running now, then
+     * latch what one that ended meanwhile restored. The caller holds every save until this is done.
+     *
+     * In that order: a restore that ends after the question was asked is heard, and one that ended before it has
+     * left its record. One is running if its lock is held; with no locks to ask, the answer is waited for.
+     * @param {number} since - From when it heard nothing, epoch ms
      * @returns {Promise<void>}
      */
     async catchUp(since) {
+        this.listen();
+        if (this._channel && (await this._mayBeRunning())) await new Promise((r) => setTimeout(r, this.hearMs));
         const probed = await this._storage.tryGet(LAST_RESTORE_KEY, 'settings');
         const last = probed?.found ? probed.value : null;
         if (last?.at >= since && Array.isArray(last.keys))
             for (const [store, keys] of last.keys) this._latch(store, keys);
         this._tell();
-        this.listen();
+    }
+
+    /**
+     * @returns {Promise<boolean>} False only when no tab is restoring
+     * @private
+     */
+    async _mayBeRunning() {
+        const locks = typeof navigator !== 'undefined' ? navigator.locks : null;
+        if (typeof locks?.query !== 'function') return true;
+        try {
+            // A restore still waiting for the lock says so itself once it has it
+            return ((await locks.query()).held ?? []).some((lock) => lock.name === RESTORE_LOCK);
+        } catch {
+            return true;
+        }
     }
 
     /**

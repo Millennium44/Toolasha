@@ -247,6 +247,50 @@ describe('a backup restored in one tab, with another open', () => {
         expect(frozen.storage.isRestoreInProgress()).toBe(false);
     });
 
+    describe.each(['running, by its lock', 'running, with no locks to ask', 'over'])(
+        'one back while it is %s',
+        (how) => {
+            test.each([
+                ['queued before', (storage) => storage.set('k', 'memory')],
+                ['made at once', null],
+            ])(
+                'a save %s does not go over the restored value, and one of another key is kept',
+                async (_name, before) => {
+                    const locks = {
+                        held: how.includes('lock') && !how.includes('no') ? [{ name: 'toolasha-full-restore' }] : [],
+                    };
+                    const real = navigator.locks;
+                    const query = async () => locks;
+                    vi.stubGlobal(
+                        'navigator',
+                        how.includes('no locks') ? {} : { locks: { request: real.request, query } }
+                    );
+                    const frozen = await openTab();
+                    await frozen.storage.closeForTeardown();
+                    void before?.(frozen.storage);
+                    const mine = await openTab();
+                    const session = await mine.storage.restoreTabs.announce(['settings']);
+                    fake.data.set('k', 'backup');
+                    session.landed('settings', ['k']);
+                    if (how === 'over') await session.end();
+                    vi.spyOn(frozen.storage, 'openDatabase').mockImplementation(async () => {
+                        frozen.storage.db = fake.db;
+                    });
+                    const back = frozen.storage.reopenAfterRestore();
+                    if (!before) void frozen.storage.set('k', 'memory', 'settings', true);
+                    void frozen.storage.set('other', 'memory', 'settings', true);
+                    await back;
+                    await wait(5);
+                    expect(fake.data.get('k')).toBe('backup');
+                    expect(frozen.storage.restoreTabs.needsReload()).toBe(true);
+                    await session.end();
+                    await wait(10);
+                    expect(Object.fromEntries(fake.data)).toMatchObject({ k: 'backup', other: 'memory' });
+                }
+            );
+        }
+    );
+
     test('a tab opened during a restore holds its saves too', async () => {
         const mine = await openTab();
         const session = await mine.storage.restoreTabs.announce(['settings']);

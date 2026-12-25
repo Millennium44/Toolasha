@@ -4576,8 +4576,9 @@ class Storage {
         // now, and the wait it suppresses is the one this needs.
         this._lastReconnectFailureAt = 0;
 
-        // Timers that ran out while it was frozen hold their writes until it is known what another tab restored
+        // Every save, one made from here on included, until it is known what another tab restored or is restoring
         this.holdQueue();
+        const letGo = this.holdWrites(null);
         try {
             await this.openDatabase();
             this.available = true;
@@ -4588,6 +4589,7 @@ class Storage {
             this.available = false;
             return false;
         } finally {
+            letGo();
             void this.endRestore();
         }
     }
@@ -4774,11 +4776,12 @@ class Storage {
      * runs is ordered behind it by IndexedDB, and landed on top of the restored value. Held, it goes ahead once the
      * restore says how its write ended: refused when the key is latched by then, written when the restore failed.
      * The restore's own writes (`bypassRestoreLatch`) never wait.
-     * @param {Map<string, Iterable<string>|null>} target - Store to the keys held, null for the whole store
+     * @param {Map<string, Iterable<string>|null>|null} target - Store to the keys held, null for the whole store; or
+     *   null for every store
      * @returns {() => void} Lets the waiting writes go; call it after latching what landed. Safe to call twice
      */
     holdWrites(target) {
-        const keys = new Map([...target].map(([name, held]) => [name, held === null ? null : new Set(held)]));
+        const keys = target && new Map([...target].map(([name, held]) => [name, held === null ? null : new Set(held)]));
         const hold = { keys, done: null };
         let settle;
         hold.done = new Promise((resolve) => (settle = resolve));
@@ -4798,6 +4801,7 @@ class Storage {
      */
     _heldWrite(storeName, keys) {
         for (const hold of this._writeHolds) {
+            if (!hold.keys) return hold;
             if (!hold.keys.has(storeName)) continue;
             const held = hold.keys.get(storeName);
             if (held === null || keys.some((key) => held.has(key))) return hold;
