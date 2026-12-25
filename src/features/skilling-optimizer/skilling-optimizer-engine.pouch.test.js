@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import dataManager from '../../core/data-manager.js';
 import { findOptimalTeas } from '../../utils/tea-optimizer.js';
+import { buildEnhancementLevelMap } from '../../utils/loadout-scraper.js';
 import { buildAchievableEquipment, getItemsForSlot, optimizeSkill } from './skilling-optimizer-engine.js';
 
 const POUCH = '/item_locations/pouch';
@@ -83,6 +84,16 @@ describe('the pouch the optimal teas are searched with', () => {
             ['/items/giant_pouch', 2],
         ]);
         expect(equipment.get(POUCH)).toEqual({ itemHrid: '/items/giant_pouch', enhancementLevel: 2 });
+        expect(teas).toHaveLength(3);
+    });
+
+    test('is found when it is worn, not in the bag', () => {
+        dataManager.characterItems = [
+            { itemHrid: '/items/giant_pouch', enhancementLevel: 3, count: 1, itemLocationHrid: POUCH },
+            { itemHrid: '/items/small_pouch', count: 1, itemLocationHrid: '/item_locations/inventory' },
+        ];
+        const { equipment, teas } = optimalTeas(buildEnhancementLevelMap());
+        expect(equipment.get(POUCH)).toEqual({ itemHrid: '/items/giant_pouch', enhancementLevel: 3 });
         expect(teas).toHaveLength(3);
     });
 
