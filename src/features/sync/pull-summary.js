@@ -406,7 +406,7 @@ function plural(count, word) {
  * The one line the pull toast carries.
  *
  * Only the outcomes that happened are named: a pull with nothing held should
- * not spend a clause saying so, and a zero next to "held unreadable" reads as a
+ * not spend a clause saying so, and a zero next to "held back" reads as a
  * warning that did not fire rather than as an absence.
  *
  * @param {Object|null} summary - From {@link buildPullSummary}
@@ -420,7 +420,7 @@ export function formatPullSummaryLine(summary) {
     if (summary.writtenWhole > 0) {
         parts.push(`${summary.writtenWholePartial ? 'at least ' : ''}${summary.writtenWhole} written whole`);
     }
-    if (summary.held > 0) parts.push(`${summary.held} held unreadable`);
+    if (summary.held > 0) parts.push(`${summary.held} held back`);
     if (summary.unchanged > 0) parts.push(`${summary.unchanged} already the same`);
 
     return parts.length ? `Pull applied: ${parts.join(', ')}.` : 'Pull applied: no records changed.';

@@ -194,8 +194,8 @@ function draw(body) {
                 'Held',
                 String(store.held),
                 store.held ? ROW_COLORS.bad : undefined,
-                'Kept this device’s copy because it could not be read. The downloaded entries are still ' +
-                    'waiting on the next pull.'
+                'Kept this device’s copy because it could not be read or combined. The downloaded entries are ' +
+                    'still waiting on the next pull.'
             )
         );
         if (store.overwritten) {

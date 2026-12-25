@@ -2833,7 +2833,7 @@ describe('what a pull says it reconciled', () => {
         await syncManager.pull();
 
         const toast = toasts.at(-1);
-        expect(toast.message).toContain('Pull applied: 1 record combined, 1 written whole, 1 held unreadable.');
+        expect(toast.message).toContain('Pull applied: 1 record combined, 1 written whole, 1 held back.');
         // The count is in that line, so the held fragment only names the record
         // and says what to do — it must not count them a second time
         expect(toast.message).toContain('The records kept from this device (chest tallies)');
