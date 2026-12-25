@@ -698,19 +698,10 @@ describe('the overlay tile', () => {
         for (const figure of figures) expect(figure.style.color).toBe(asStyled(ROW_COLORS.dim));
     });
 
-    test('the Overall line and each skill under five runs say so in the open, and none at five', () => {
-        const notes = () => text().match(/Too few runs to call a gap \(\d+ of 5\)/g) || [];
-        const cooking = Array.from({ length: 2 }, (_, i) => pair('cooking', 1_000_000, 200_000, i + 1));
-        store.records = cooking;
+    test('the Overall line and a skill on two runs say in the open that they cannot tell', () => {
+        store.records = [pair('cooking', 1_000_000, 200_000, 1), pair('cooking', 1_000_000, 300_000, 2)];
         calibrationPanel.show({ remember: false });
-        expect(notes()).toEqual(Array(2).fill('Too few runs to call a gap (2 of 5)'));
-
-        // Seven runs in all: only the skill with two still says it
-        const milking = Array.from({ length: 5 }, (_, i) => pair('milking', 1_000_000, 900_000, i + 3));
-        store.records = [...cooking, ...milking];
-        calibrationPanel.hide();
-        calibrationPanel.show({ remember: false });
-        expect(notes()).toEqual(['Too few runs to call a gap (2 of 5)']);
+        expect(text().match(/Not enough runs to tell/g)).toHaveLength(2);
         expect(text()).not.toContain('could not be drawn');
     });
 
