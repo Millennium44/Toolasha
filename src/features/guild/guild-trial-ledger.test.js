@@ -708,6 +708,23 @@ describe('foldLedgerCycles', () => {
         });
     });
 
+    test('on the test server, where anybody in the guild may take part, only the fights before a member joined are left out', () => {
+        const fight = (at) => ({
+            ...cycleOf(WEEK, [[player('Alice', { damage: 300 })]]),
+            participation: { badger: { names: ['Alice'], source: 'signup', at } },
+            cycleAt: at,
+            trials: [{ trialId: `t${at}`, encounter: 'badger', cycleAt: at, memberKeys: ['alice'] }],
+        });
+        const DAY = 86_400_000;
+        const joinedAt = new Map([['new', WEEK + 1.5 * DAY]]);
+        const rows = foldLedgerCycles([fight(WEEK + DAY), fight(WEEK + 2 * DAY)], {
+            rosterNames: ['New'],
+            joinedAt,
+            perCycle: true,
+        }).rows;
+        expect(rows.find((row) => row.name === 'New')).toMatchObject({ observable: 1, missed: 1, absent: true });
+    });
+
     test('a member measured by nothing gets a null share rather than a zero', () => {
         const folded = foldLedgerCycles([cycleOf(WEEK, [[player('Alice', { damage: 0 })]])]);
         expect(folded.rows[0].damageShare).toBeNull();

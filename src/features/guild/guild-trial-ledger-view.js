@@ -35,6 +35,7 @@ import {
     LEDGER_CSV_COLUMNS,
     LEDGER_WINDOWS,
     foldLedgerCycles,
+    memberKey,
     ledgerCsvRows,
     ledgerTotalsRow,
     loadLedgerCyclesDetailed,
@@ -157,6 +158,15 @@ function guildName() {
 /** @returns {string[]} Every member the XP tracker knows, for the no-show rows */
 function rosterNames() {
     return (guildXPTracker.getMemberList?.() || []).map((member) => member?.name).filter(Boolean);
+}
+
+/** @returns {Map<string, number>} When each current member joined the guild, by {@link memberKey}, where stated */
+function memberJoinTimes() {
+    return new Map(
+        (guildXPTracker.getMemberList?.() || [])
+            .map((member) => [memberKey(member?.name), Date.parse(member?.joinTime ?? '')])
+            .filter(([key, at]) => key && Number.isFinite(at))
+    );
 }
 
 /** @returns {Object} The {@link LEDGER_WINDOWS} entry the selector is on */
@@ -312,7 +322,10 @@ export function buildLedgerTable({
     windowCycles = selectedWindow().cycles,
     now = Date.now(),
 } = {}) {
-    const folded = foldLedgerCycles(cycles, { rosterNames: roster ?? rosterNames() });
+    const folded = foldLedgerCycles(cycles, {
+        rosterNames: roster ?? rosterNames(),
+        joinedAt: memberJoinTimes(),
+    });
     return {
         rows: sortLedgerRows(filterLedgerRows(folded.rows, filterText), sortKey, sortDirection),
         trialsRun: folded.trialsRun,

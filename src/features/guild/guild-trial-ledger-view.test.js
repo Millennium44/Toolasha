@@ -293,6 +293,47 @@ describe('buildLedgerTable', () => {
         });
     });
 
+    test('a member is not a no-show for weeks the game would not let them take part in', async () => {
+        const week = (n) => WEEK + n * 604_800_000;
+        const played = (n) => ({
+            ...cycle(week(n), 1, { alice: { name: 'Alice', damage: 9000 } }),
+            participation: {
+                badger: { names: ['Alice'], source: 'signup', at: week(n) },
+                milking: { names: ['Alice'], source: 'signup', at: week(n) },
+            },
+        });
+        const iso = (ms) => new Date(ms).toISOString();
+        world.members = [
+            { name: 'Alice', joinTime: iso(week(-9)) },
+            // The game takes only members who joined before the week started, so at its start is too late
+            { name: 'New', joinTime: iso(week(2)) },
+            { name: 'Midway', joinTime: iso(week(2) - 1) },
+            { name: 'Idle', joinTime: iso(week(-9)) },
+            { name: 'Undated' },
+        ];
+        world.cycles = [played(0), played(1), played(2)];
+        await refreshLedgerView();
+
+        const row = (name) => buildLedgerTable({ windowCycles: 4 }).rows.find((entry) => entry.name === name);
+        expect(row('New')).toMatchObject({ absent: false, noShow: false, observable: 0, unknownTrials: 0, missed: 0 });
+        expect(ledgerCellText(row('New'), 'name')).toBe('New');
+        expect(row('Midway')).toMatchObject({ absent: true, observable: 2, missed: 2 });
+        expect(row('Idle')).toMatchObject({ absent: true, observable: 6 });
+        expect(row('Undated')).toMatchObject({ absent: true, observable: 6 });
+    });
+
+    test('a member who left and came back keeps the weeks they did take part in', async () => {
+        world.members = [{ name: 'Alice', joinTime: new Date(WEEK + 9e9).toISOString() }];
+        world.cycles = [
+            {
+                ...cycle(WEEK, 1, { alice: { name: 'Alice', damage: 9000 } }),
+                participation: { badger: { names: ['Alice'], source: 'signup', at: WEEK } },
+            },
+        ];
+        await refreshLedgerView();
+        expect(buildLedgerTable().rows[0]).toMatchObject({ name: 'Alice', participated: 2, observable: 2 });
+    });
+
     test('a member the sign-up roster puts in an unwatched trial is counted, not accused', async () => {
         world.members = [{ name: 'Alice' }, { name: 'Bob' }, { name: 'Carol' }];
         world.cycles = [

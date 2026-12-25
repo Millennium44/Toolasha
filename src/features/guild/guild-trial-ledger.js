@@ -835,6 +835,25 @@ function readParticipation({ trials, rosters, rosterKeys, rosterMembers }, key, 
 }
 
 /**
+ * Whether a member who joined at a given time could have taken part in a cycle at all.
+ *
+ * Live, the game lets only members who joined before the guild week started take part (its
+ * `canMemberParticipate`: `joinTime < weekStart`). The test server lets anybody in, so there it is only
+ * whether they had joined by the cycle's last recorded fight.
+ *
+ * @param {Object} cycle - A cycle record
+ * @param {number|undefined} joinedAt - Epoch ms; not finite when unknown
+ * @param {boolean} perCycle - Whether a week holds several cycles (the test server)
+ * @returns {boolean} True when they could have, or when it cannot be told
+ */
+function couldTakePart(cycle, joinedAt, perCycle) {
+    if (!Number.isFinite(joinedAt) || !Number.isFinite(cycle?.weekStart)) return true;
+    if (!perCycle) return joinedAt < cycle.weekStart;
+    const places = cyclePlaces(cycle);
+    return joinedAt < (places.length ? Math.max(...places) : cycle.weekStart + WEEK_MS);
+}
+
+/**
  * Every cycle's tallies folded into one row per member.
  *
  * The window is applied by the caller — this folds whatever it is handed — and
@@ -849,10 +868,14 @@ function readParticipation({ trials, rosters, rosterKeys, rosterMembers }, key, 
  * @param {Array<Object>} cycles - Cycle records, any order
  * @param {Object} [options] - Context
  * @param {Array<string>} [options.rosterNames] - The guild's members, for no-show rows
+ * @param {Map<string, number>} [options.joinedAt] - {@link memberKey} → when they joined the guild, in ms. A
+ *   cycle they could not take part in ({@link couldTakePart}) is no part of their count, unless they did (somebody
+ *   who left and came back carries the later join time)
+ * @param {boolean} [options.perCycle] - Whether a week can hold more than one cycle; the test server, by default
  * @returns {{rows: Array<Object>, trialsRun: number, trialsKnown: number, cycles: number,
  *   totals: Object}} The table
  */
-export function foldLedgerCycles(cycles, { rosterNames = [] } = {}) {
+export function foldLedgerCycles(cycles, { rosterNames = [], joinedAt = new Map(), perCycle = isTestServer() } = {}) {
     const list = (cycles || []).filter(Boolean);
     const byMember = new Map();
     let trialsRun = 0;
@@ -921,6 +944,7 @@ export function foldLedgerCycles(cycles, { rosterNames = [] } = {}) {
         trialsKnown += participationOf('').known;
         for (const [key, counts] of evidence) {
             const cycleCounts = participationOf(key, cycle.members?.[key] || null);
+            if (!cycleCounts.participated && !couldTakePart(cycle, joinedAt.get(key), perCycle)) continue;
             counts.known += cycleCounts.known;
             counts.participated += cycleCounts.participated;
             counts.observable += cycleCounts.observable;
