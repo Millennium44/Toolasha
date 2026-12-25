@@ -43,6 +43,7 @@
 import { TRIAL_MAX_TIER } from './guild-trials-math.js';
 import { duplicateAuraWarnings } from '../../utils/party-lint.js';
 import { inferClass } from '../../utils/class-inference.js';
+import { nameKey } from './name-key.js';
 
 /** The utility ability whose absence loses a wipe that a party would have survived */
 export const REVIVE_HRID = '/abilities/revive';
@@ -139,9 +140,7 @@ export function parseRosterNames(text) {
  */
 export function resolveRosterKits(names, { captures = {}, loadouts = {}, abilityDetailMap = {} } = {}) {
     return (names || []).map((name) => {
-        const key = String(name || '')
-            .trim()
-            .toLowerCase();
+        const key = nameKey(name);
         const capture = captures?.[key] || null;
         const loadout = capture ? null : loadouts?.[key] || null;
         const held = capture || loadout;

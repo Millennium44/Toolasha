@@ -23,6 +23,7 @@ import { createRevisionGate } from '../../utils/leaderboard-revision.js';
 import { setScheduleHourOffset } from './guild-trial-schedule.js';
 import { noteServerTime, recordIdleCheck, resetIdleWeekState } from './guild-idle-week.js';
 import { loadoutIdChanges, signupFieldsFromGuildChar, signupFieldsFromUpdate } from './guild-trial-signups.js';
+import { nameMap } from './name-key.js';
 
 const STORE_NAME = 'guildHistory';
 /**
@@ -469,7 +470,7 @@ export function pruneDepartedMembers(history, currentIds) {
 export function mergeXPHistories(stored, memory) {
     const base = stored && typeof stored === 'object' ? stored : {};
     const fresh = memory && typeof memory === 'object' ? memory : {};
-    const out = {};
+    const out = nameMap();
     for (const name of new Set([...Object.keys(base), ...Object.keys(fresh)])) {
         const storedArr = Array.isArray(base[name]) ? base[name] : [];
         const memArr = Array.isArray(fresh[name]) ? fresh[name] : [];
@@ -504,7 +505,7 @@ export function mergeXPHistories(stored, memory) {
  */
 function trimXPHistoriesToWeek(map) {
     if (!map || typeof map !== 'object') return map;
-    const out = {};
+    const out = nameMap();
     for (const [name, series] of Object.entries(map)) {
         if (!Array.isArray(series) || series.length <= 2) {
             out[name] = series;
@@ -604,9 +605,9 @@ class GuildXPTracker {
         this.guildCreatedAt = null;
         this.guildType = null;
         this.currentWeekStartAt = null;
-        this.guildXPHistory = {}; // own guild's name → [{t, xp}], from its own messages
+        this.guildXPHistory = nameMap(); // own guild's name → [{t, xp}], from its own messages
         /** guildName → [{t, xp}] read off the global guild leaderboard, account-wide */
-        this.leaderboardXPHistory = {};
+        this.leaderboardXPHistory = nameMap();
         this.memberXPHistory = {}; // characterID → [{t, xp}]
         this.memberMeta = {}; // characterID → {name, gameMode, joinTime, invitedBy, ...}
         /**
@@ -648,9 +649,9 @@ class GuildXPTracker {
     _resolveLoad(probe, memory, key) {
         if (probe === null) {
             console.warn(`[GuildXPTracker] ${key} could not be read; keeping the in-memory copy`);
-            return memory && typeof memory === 'object' ? memory : {};
+            return nameMap(memory);
         }
-        return probe.found && probe.value && typeof probe.value === 'object' ? probe.value : {};
+        return nameMap(probe.found && probe.value && typeof probe.value === 'object' ? probe.value : null);
     }
 
     /**
@@ -758,7 +759,7 @@ class GuildXPTracker {
 
     /** @returns {Object<string, Array<{t: number, xp: number}>>} Every guild's combined series */
     _combinedHistories() {
-        const out = {};
+        const out = nameMap();
         for (const name of new Set([...Object.keys(this.guildXPHistory), ...Object.keys(this.leaderboardXPHistory)])) {
             out[name] = this._seriesOf(name);
         }
@@ -1005,7 +1006,7 @@ class GuildXPTracker {
         // Metadata is all the trials features need; history is the setting's own business
         if (!this._recordsHistory()) {
             // Another guild's history must not be merged into this one when tracking comes back
-            if (guildName !== previousGuildName) this.guildXPHistory = {};
+            if (guildName !== previousGuildName) this.guildXPHistory = nameMap();
             if (this.ownGuildID !== previousGuildID) this.memberXPHistory = {};
             return;
         }
@@ -1033,7 +1034,7 @@ class GuildXPTracker {
         // leave is rewritten only once the account-wide one has landed.
         const foreign = guildProbe === null ? [] : Object.keys(this.guildXPHistory).filter((n) => n !== guildName);
         if (foreign.length) {
-            const moved = {};
+            const moved = nameMap();
             for (const name of foreign) {
                 moved[name] = this.guildXPHistory[name];
                 delete this.guildXPHistory[name];
@@ -1213,7 +1214,7 @@ class GuildXPTracker {
         this.ownGuildLevel = typeof guild.level === 'number' ? guild.level : this.ownGuildLevel;
         this.guildCreatedAt = guild.createdAt;
         if (!this._recordsHistory()) {
-            if (previous && previous !== name) this.guildXPHistory = {};
+            if (previous && previous !== name) this.guildXPHistory = nameMap();
             this.guildType = guild.guildType || this.guildType;
             this.currentWeekStartAt = guild.currentWeekStartAt || this.currentWeekStartAt;
             this._notifyMetaChanged();
@@ -1804,8 +1805,8 @@ class GuildXPTracker {
         this.guildSnapshotID = null;
         this.ownGuildLevel = null;
         this.guildCreatedAt = null;
-        this.guildXPHistory = {};
-        this.leaderboardXPHistory = {};
+        this.guildXPHistory = nameMap();
+        this.leaderboardXPHistory = nameMap();
         this.memberXPHistory = {};
         this.memberMeta = {};
         this.memberMetaAt = null;

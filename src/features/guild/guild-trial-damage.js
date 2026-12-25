@@ -158,6 +158,7 @@ import {
     liveSessionRestoreEnabled,
     loadLiveSession,
 } from '../../utils/live-session-persist.js';
+import { nameMap } from './name-key.js';
 
 /** Below this the per-player rates are one exchange's luck rather than a rate */
 export const MIN_SECONDS = 5;
@@ -828,7 +829,7 @@ export function mergeWaveTallies({
         legacyUnnamed.add(name);
         return UNNAMED_ROW_NAME;
     };
-    const merged = { tally: {}, deaths: {}, support: {}, names: {}, unnamedPlayers: 0 };
+    const merged = { tally: nameMap(), deaths: nameMap(), support: nameMap(), names: nameMap(), unnamedPlayers: 0 };
     const claim = (name) => {
         merged.names[name] = name;
         return name;
@@ -1055,9 +1056,9 @@ class GuildTrialDamage {
          * see {@link _bankCurrentWave}. The live index-keyed maps above cover
          * only the wave in progress.
          */
-        this.bankedTally = {};
-        this.bankedDeaths = {};
-        this.bankedSupport = {};
+        this.bankedTally = nameMap();
+        this.bankedDeaths = nameMap();
+        this.bankedSupport = nameMap();
         /** The most slots one ended wave banked into the unnamed row — the row's player count */
         this.bankedUnnamed = 0;
         /**
@@ -1136,7 +1137,7 @@ class GuildTrialDamage {
          * are theirs whatever slot they hold, so they check a tile arrangement
          * of any wave of the same fight — see {@link _nameFromTiles}.
          */
-        this.nameVitals = {};
+        this.nameVitals = nameMap();
         /** Slot → `"mHP/mMP"` as this wave's ticks stated it, or null once stated two ways */
         this.waveVitals = {};
         /** Every slot this wave's ticks have carried */
@@ -1832,7 +1833,7 @@ class GuildTrialDamage {
                     });
                     continue;
                 }
-                const reported = grouped[trial.key] || (grouped[trial.key] = {});
+                const reported = grouped[trial.key] || (grouped[trial.key] = nameMap());
                 const row = reported[name] || (reported[name] = { damage: 0, healing: 0, taken: 0 });
                 row.damage += Number(entry?.damageDealt) || 0;
                 row.healing += Number(entry?.healingDone) || 0;
@@ -1945,7 +1946,7 @@ class GuildTrialDamage {
     _unnamedOnScreen() {
         const held = this.screenUnnamed;
         if (!held || held.trial !== this.encounter) return null;
-        const rows = {};
+        const rows = nameMap();
         const together = { damage: 0, healing: 0, taken: 0 };
         let count = 0;
         for (const { id, ...figures } of held.entries) {
@@ -2007,7 +2008,7 @@ class GuildTrialDamage {
      * @returns {Object}
      */
     _measuredByName() {
-        const out = {};
+        const out = nameMap();
         let report;
         try {
             report = this.breakdown();
@@ -2695,7 +2696,7 @@ class GuildTrialDamage {
 
         if (newFight) {
             // Another fight's members' maximums check nothing in this one
-            this.nameVitals = {};
+            this.nameVitals = nameMap();
             // A different battle is a different encounter until something says
             // otherwise. Carrying the last one over is how a Chameleon fight
             // gets filed under Hedgehog
@@ -2734,9 +2735,9 @@ class GuildTrialDamage {
                 // between trials, so a previous trial's own banked names sat
                 // there forever, folded into every later trial's own totals as
                 // if this trial had dealt them too.
-                this.bankedTally = {};
-                this.bankedDeaths = {};
-                this.bankedSupport = {};
+                this.bankedTally = nameMap();
+                this.bankedDeaths = nameMap();
+                this.bankedSupport = nameMap();
                 this.bankedUnnamed = 0;
                 this.team = {};
 
@@ -3805,9 +3806,9 @@ class GuildTrialDamage {
 
         this.tally = held(saved.tally);
         this.deaths = held(saved.deaths);
-        this.bankedTally = held(saved.bankedTally);
-        this.bankedDeaths = held(saved.bankedDeaths);
-        this.bankedSupport = held(saved.bankedSupport);
+        this.bankedTally = nameMap(held(saved.bankedTally));
+        this.bankedDeaths = nameMap(held(saved.bankedDeaths));
+        this.bankedSupport = nameMap(held(saved.bankedSupport));
         this.team = held(saved.team);
 
         const support = held(saved.support);
@@ -3874,7 +3875,7 @@ class GuildTrialDamage {
         this.waveVitals = { ...held(saved.waveVitals), ...this.waveVitals };
         this.waveSlots = new Set([...(Array.isArray(saved.waveSlots) ? saved.waveSlots : []), ...this.waveSlots]);
         this.waveTiles = this.waveTiles || (saved.waveTiles?.minis ? saved.waveTiles : null);
-        this.nameVitals = { ...held(saved.nameVitals), ...this.nameVitals };
+        this.nameVitals = nameMap({ ...held(saved.nameVitals), ...this.nameVitals });
         this.bankedUnnamed = Math.max(this.bankedUnnamed || 0, Number(saved.bankedUnnamed) || 0);
         this.countedSlots = new Set([
             ...(Array.isArray(saved.countedSlots) ? saved.countedSlots : []),

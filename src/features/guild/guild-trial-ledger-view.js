@@ -58,6 +58,7 @@ import {
 } from './guild-trial-accuracy.js';
 import { loadTrialRecord, loadTrialStats } from './guild-trials-store.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
+import { nameKey, nameMap } from './name-key.js';
 
 /** Ink per check status, so the checklist reads at a glance */
 const STATUS_COLOR = {
@@ -246,11 +247,9 @@ export async function refreshLedgerView() {
         state.accuracy = summarizeWeekAccuracy(stats?.trials);
         state.accuracyTrend = archivedAccuracyTrend(trialRecord?.history);
 
-        const kits = {};
+        const kits = nameMap();
         for (const entry of Object.values(record?.players || {})) {
-            const key = String(entry?.name || '')
-                .trim()
-                .toLowerCase();
+            const key = nameKey(entry?.name);
             if (!key) continue;
             kits[key] = {
                 name: entry.name,
@@ -973,7 +972,7 @@ function drawPlanner(body) {
     const abilityDetailMap = dataManager.getInitClientData?.()?.abilityDetailMap || {};
     const members = resolveRosterKits(names, { loadouts: state.loadouts, abilityDetailMap });
 
-    const onRoster = new Set(names.map((name) => name.toLowerCase()));
+    const onRoster = new Set(names.map(nameKey));
     const benchNames = Object.keys(state.loadouts).filter((key) => !onRoster.has(key));
     const bench = resolveRosterKits(
         benchNames.map((key) => state.loadouts[key]?.name || key),

@@ -21,6 +21,7 @@ import { saveCollapsed, wasCollapsed } from '../../utils/panel-geometry.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { fNum, rankBadge, addColumn, makeColumnSortable, readMemberName } from '../../utils/table-columns.js';
 import { parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
+import { nameMap } from './name-key.js';
 
 /** Whether the trial-signups block is folded; hydrated from storage, survives redraws */
 let trialSignupsCollapsed = false;
@@ -248,7 +249,7 @@ class GuildXPDisplay {
         this.initialized = false;
         this.unregisterObservers = [];
         this.timerRegistry = createTimerRegistry();
-        this._activityCellCache = {};
+        this._activityCellCache = nameMap();
         /** Overview blocks folded on this device; read once at initialize, so a redraw can apply them at once */
         this._folded = new Set();
     }
@@ -867,7 +868,7 @@ class GuildXPDisplay {
         if (!tbodyEl) return;
 
         const rows = Array.from(tbodyEl.children);
-        const nameToCharId = {};
+        const nameToCharId = nameMap();
         for (const member of memberList) {
             nameToCharId[member.name] = member.characterID;
         }

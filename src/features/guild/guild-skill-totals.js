@@ -12,6 +12,8 @@
  * whole guild.
  */
 
+import { nameKey } from './name-key.js';
+
 /**
  * A capture older than this is flagged as stale. Mirrors `STALE_AFTER_MS` in
  * `guild-member-skills.js`; kept local so this pure module imports nothing.
@@ -42,7 +44,7 @@ export function aggregateGuildSkills({
     now = Date.now(),
     staleAfterMs = SKILL_TOTALS_STALE_MS,
 }) {
-    const roster = [...new Set((memberNames || []).map((name) => String(name || '').toLowerCase()).filter(Boolean))];
+    const roster = [...new Set((memberNames || []).map((name) => nameKey(name)).filter(Boolean))];
     const bySkill = new Map();
     let counted = 0;
     let staleMembers = 0;

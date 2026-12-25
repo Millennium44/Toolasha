@@ -45,6 +45,7 @@ import storage from '../../core/storage.js';
 import { COMBAT_ENCOUNTERS } from './guild-trials-math.js';
 import { formatRelativeTime } from '../../utils/formatters.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
+import { nameKey } from './name-key.js';
 
 /** Object store the records live in — shared with the guild XP history */
 export const LOADOUT_STORE = 'guildHistory';
@@ -476,9 +477,7 @@ export function extractPartyLoadouts(data, { at = Date.now() } = {}) {
  * @returns {string} Stable key
  */
 export function loadoutKey(name) {
-    return String(name || '')
-        .trim()
-        .toLowerCase();
+    return nameKey(name);
 }
 
 /**

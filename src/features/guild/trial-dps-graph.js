@@ -26,6 +26,7 @@ import { isUnnamedRowName, UNNAMED_ROW_NAME } from './guild-trial-units.js';
 import { BOARD_COLORS, boardNoteHTML, escapeText } from '../../utils/damage-board.js';
 import { dpsGraphSVG, graphButtonsHTML, PARTY_COLOR } from '../../utils/dps-graph-svg.js';
 import { playerColor, resolveRosterColors } from '../../utils/player-colors.js';
+import { nameMap } from './name-key.js';
 
 /** Players drawn besides the party; a forty-name trial is unreadable as forty lines */
 export const TOP_PLAYERS = 5;
@@ -110,7 +111,7 @@ export function trialRates(snapshots, breakdown = null) {
         }
     }
 
-    const out = { xs: [], party: [], players: {}, totals: {}, boundaries: [] };
+    const out = { xs: [], party: [], players: nameMap(), totals: nameMap(), boundaries: [] };
     const byName = (reading) => {
         const map = new Map();
         for (const row of reading.players) {

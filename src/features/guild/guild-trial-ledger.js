@@ -81,6 +81,7 @@ import { isUnnamedRowName } from './guild-trial-units.js';
 import { getScheduleHourOffset } from './guild-trial-schedule.js';
 import { isTestServer } from '../../utils/game-server.js';
 import { registerSyncRetention } from '../../utils/sync-merge-registry.js';
+import { nameKey } from './name-key.js';
 
 /** Object store the ledger lives in — shared with the rest of the guild history */
 export const LEDGER_STORE = 'guildHistory';
@@ -400,9 +401,7 @@ function emptyTally(name) {
  * @returns {string} Tally key
  */
 export function memberKey(name) {
-    return String(name || '')
-        .trim()
-        .toLowerCase();
+    return nameKey(name);
 }
 
 /**
