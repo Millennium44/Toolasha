@@ -42,7 +42,6 @@ const TAB_OWNER = 'guild-credit';
 import { openShoppingList } from '../../utils/shopping-list.js';
 import { createCuratedRecord, mergeMaps } from '../../utils/persisted-record.js';
 import { heldInInventory } from '../../utils/dungeon-key-forecast.js';
-import { buildGoldPerCredit } from '../../utils/guild-credit-pricing.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { parseItemCount } from '../../utils/number-parser.js';
 import { walkForQuantity, walkForBudget, estimateFillSeconds } from '../../utils/order-book.js';
@@ -536,8 +535,6 @@ export function goldPerTokenFor(itemDetailMap, pricingMode = 'ask') {
         const valuation = explainGuildTokenValue(pricingMode, {
             clientData: { itemDetailMap },
             defaultRates: true,
-            // The buy side, as the materials the token stands in for are priced; a custom sell price is not a cost
-            goldPerCredit: buildGoldPerCredit(pricingMode, { side: 'buy' }),
         });
         return Number(valuation?.gold) > 0 ? valuation.gold : null;
     } catch {
@@ -2386,10 +2383,7 @@ class GuildCreditValue {
             const tokenHrid = Object.keys(itemDetailMap).find((hrid) => hrid.includes('guild_token'));
             const tokenRow = owedRow(tokenHrid, tokens.total);
             if (tokenRow.owed > 0) {
-                const tokenGold = describeGuildTokenGold(tokenRow.owed, 'ask', {
-                    // The rate the plan's total and its choice of path use
-                    goldPerCredit: buildGoldPerCredit('ask', { side: 'buy' }),
-                });
+                const tokenGold = describeGuildTokenGold(tokenRow.owed, 'ask');
                 const goldStr = tokenGold
                     ? ` <span style="color:#6b7280; font-weight:400;" title="${tokenGold.title.replace(/"/g, '&quot;')}">(${tokenGold.text})</span>`
                     : '';

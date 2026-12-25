@@ -881,10 +881,10 @@ export function calculateAllAbilitiesCost(characterAbilities, abilityCombatTrigg
  * @returns {{valuation: Object, rate: number|null}} The valuation, and the gold per token or null when unpriced
  */
 function guildTokenRate(pricingMode, creditRates = null) {
-    // Without a run's tables the valuation builds its own, as it always has. It also reads a side it does
-    // not recognise as ask, so only a side it takes as given may borrow the run's table for that side
-    const shareable = creditRates && GUILD_TOKEN_PRICING_SIDES.has(pricingMode);
-    const valuation = explainGuildTokenValue(pricingMode, shareable ? { goldPerCredit: creditRates(pricingMode) } : {});
+    // The same credit table the held credits are valued from. The valuation reads a side it does not
+    // recognise as ask, so the table is built for that side too
+    const side = GUILD_TOKEN_PRICING_SIDES.has(pricingMode) ? pricingMode : 'ask';
+    const valuation = explainGuildTokenValue(pricingMode, { goldPerCredit: goldPerCreditFor(side, creditRates) });
     if (valuation?.assumed) return { valuation, rate: null };
     return { valuation, rate: valuation?.gold > 0 ? valuation.gold : null };
 }
