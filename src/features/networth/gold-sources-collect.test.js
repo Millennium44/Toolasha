@@ -88,6 +88,10 @@ vi.mock('./networth-calculator.js', () => ({
         cost: itemHrid === '/items/culinary_cape' ? 300_000 : itemHrid === '/items/partial_cape' ? 120_000 : 0,
         partial: itemHrid === '/items/partial_cape',
     }),
+    networthCarriedValue: (itemHrid) => {
+        if (itemHrid === '/items/broken_chest') throw new Error('unreadable');
+        return itemHrid === '/items/partial_chest' ? { value: 7_000, partial: true } : null;
+    },
     networthUnitValue: (itemHrid) => ({ '/items/task_token': 40_000, '/items/coin': 1 })[itemHrid] ?? 0,
 }));
 vi.mock('../market/expected-value-calculator.js', () => ({
@@ -419,4 +423,11 @@ describe('a trade ledger still loading', () => {
             Object.assign(game, { ledgerReady: false, unread: null });
         }
     });
+});
+
+test('an opened chest is taken off at what net worth carries it at, minimum and all', async () => {
+    const { carriedAt } = await collectGoldSourceInputs({ price: () => 0 });
+    expect(carriedAt('/items/partial_chest')).toEqual({ value: 7_000, partial: true });
+    expect(carriedAt('/items/mystery_chest')).toBeNull();
+    expect(carriedAt('/items/broken_chest')).toBeNull();
 });

@@ -38,6 +38,7 @@ vi.mock('../../utils/background-work.js', () => ({
 }));
 vi.mock('./networth-calculator.js', () => ({
     calculateNetworth: steps.calculation,
+    networthCarriedValue: () => null,
     networthUnitValue: () => 0,
     GUILD_RATE_UNKNOWN_NOTE: 'unknown rate',
 }));

@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
     charId: 'char1',
@@ -188,7 +188,8 @@ describe('recording production', () => {
             inputItems: [{ itemHrid: '/items/milk', count: 2 }],
             upgradeItemHrid: '/items/rainbow_sword',
         };
-        state.prices['/items/rainbow_hilt'] = 5000;
+        state.pricesByLevel['/items/rainbow_hilt::3'] = 5000;
+        state.pricesByLevel['/items/rainbow_hilt::4'] = 5000;
         state.prices['/items/rainbow_sword'] = 100; // +0 price, should NOT be used
         state.pricesByLevel['/items/rainbow_sword::5'] = 1000; // +5 price, should be used
 
@@ -204,6 +205,64 @@ describe('recording production', () => {
         const row = state.saved.rows.find((entry) => entry.d === TODAY);
         // 2 milk (80) + one +5 upgrade stack (1000), not the +0 price (100)
         expect(row.inputValue).toBe(1080);
+    });
+
+    describe('the output carries the upgrade item level over', () => {
+        const SWORD = '/items/holy_sword';
+        const REFINED = '/items/holy_sword_refined';
+        const craft = async ({ level, currentCount = 1, retainAll = false, items, id = 31 }) => {
+            state.actionDetails['/actions/crafting/holy_sword_refined'] = {
+                type: '/action_types/crafting',
+                outputItems: [{ itemHrid: REFINED, count: 1 }],
+                inputItems: [{ itemHrid: '/items/milk', count: 1 }],
+                upgradeItemHrid: SWORD,
+                retainAllEnhancement: retainAll,
+            };
+            state.prices['/items/milk'] = 40;
+            await recorder._onActionCompleted({
+                endCharacterAction: {
+                    id,
+                    actionHrid: '/actions/crafting/holy_sword_refined',
+                    currentCount,
+                    primaryItemHash: `char1::/item_locations/inventory::${SWORD}::${level}`,
+                },
+                ...(items ? { endCharacterItems: items } : {}),
+            });
+            return state.saved.rows.find((entry) => entry.d === TODAY);
+        };
+        const made = (level) => ({ itemHrid: REFINED, enhancementLevel: level, count: 1 });
+        const spent = (level) => ({ itemHrid: SWORD, enhancementLevel: level, count: 0 });
+
+        test('a refined +10 comes out at +10, not as a loss of the whole enhancement', async () => {
+            state.prices[REFINED] = 1000;
+            state.pricesByLevel[`${SWORD}::10`] = 90_000;
+            state.pricesByLevel[`${REFINED}::10`] = 95_000;
+            const row = await craft({ level: 10, retainAll: true });
+            expect(row.outputValue - row.inputValue).toBe(95_000 - 90_000 - 40);
+        });
+
+        test('any other upgrade keeps 70%: the message says which of the two levels it was', async () => {
+            state.pricesByLevel[`${SWORD}::5`] = 900;
+            state.pricesByLevel[`${REFINED}::3`] = 1000;
+            state.pricesByLevel[`${REFINED}::4`] = 1600;
+            expect((await craft({ level: 5, items: [spent(5), made(4)] })).outputValue).toBe(1600);
+            // The next one made a +3
+            expect((await craft({ level: 5, currentCount: 2, items: [spent(5), made(3)] })).outputValue).toBe(2600);
+            // A batch of three that made both, and a message that lists nothing: by their chances
+            const both = await craft({ level: 5, currentCount: 5, items: [spent(5), made(3), made(4)] });
+            expect(both.outputValue).toBeCloseTo(2600 + 3 * 1300);
+        });
+
+        test('a carried-over level with no price leaves the action unvalued, never at the +0 price', async () => {
+            state.prices[REFINED] = 1000;
+            state.pricesByLevel[`${SWORD}::10`] = 90_000;
+            state.pricesByLevel[`${REFINED}::10`] = null;
+            expect(await craft({ level: 10, retainAll: true })).toMatchObject({
+                outputValue: 0,
+                inputValue: 0,
+                unpricedActions: 1,
+            });
+        });
     });
 
     test('an unpriced upgrade item leaves the action unvalued rather than free', async () => {
@@ -601,6 +660,54 @@ describe('offline income of the login that opened the page', () => {
         await recorder.initialize();
         await vi.waitFor(() => expect(offline()).toBe(1000));
         expect(state.saved.charId).toBe('char2');
+    });
+
+    test.each(['the chest values', 'the saved days'])(
+        'two logins back to back are both recorded, the second landing while the first waits for %s',
+        async (waitsFor) => {
+            state.stored = [{ d: TODAY, outputValue: 7, inputValue: 0, actions: 1, offlineProfit: 0 }];
+            const releases = [];
+            const gate = () => new Promise((resolve) => releases.push(resolve));
+            const storeLoad = recorder._store.load;
+            onTestFinished(() => {
+                recorder._store.load = storeLoad;
+            });
+            if (waitsFor === 'the chest values') state.containers = { initialize: gate };
+            else {
+                recorder._store.load = vi.fn(async (charId) => {
+                    await gate();
+                    return storeLoad(charId);
+                });
+            }
+            const second = login();
+            second.character.lastOfflineTime = new Date(Date.now() - 600_000).toISOString();
+
+            recorder._onCharacterInitialized(login());
+            await settle();
+            recorder._onCharacterInitialized(second);
+            await settle();
+            // In either order
+            for (const release of releases.splice(0).reverse()) release();
+            await settle();
+            for (const release of releases.splice(0)) release();
+            await vi.waitFor(() => expect(offline()).toBe(2000));
+
+            const row = state.saved.rows.find((entry) => entry.d === TODAY);
+            expect(Object.keys(row.offlineSessions)).toHaveLength(2);
+            expect(row.outputValue).toBe(7);
+        }
+    );
+
+    test('a session still waiting at a switch is not filed under the arriving character', async () => {
+        let ready;
+        state.containers = { initialize: () => new Promise((resolve) => (ready = resolve)) };
+        recorder._onCharacterInitialized(login());
+        recorder._forget();
+        state.charId = 'char2';
+        await recorder.load();
+        ready(true);
+        await settle();
+        expect(state.saved).toBeNull();
     });
 
     test('waits for the chest values it will be priced with', async () => {

@@ -209,7 +209,11 @@ describe('calculateOfflineEconomics', () => {
         test('says what each level of an enhanced item was counted at', () => {
             priced({ 0: 1000 });
             expect(calculate([cheese, brush(2, -1), brush(0, 1)]).countedLevels).toEqual({
-                '/items/cheese_brush': { 0: 1000, 2: null },
+                '/items/cheese_brush': { 0: 1000, 2: null, from: 2, to: 0 },
+            });
+            // Which copy changed level is not told beside others
+            expect(calculate([brush(4, -1), brush(5, 1), brush(0, -2)]).countedLevels).toEqual({
+                '/items/cheese_brush': { 0: 1000, 4: null, 5: null },
             });
             expect(calculate([cheese, brush(0, 3)]).countedLevels).toEqual({});
         });

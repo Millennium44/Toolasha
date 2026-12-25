@@ -535,6 +535,8 @@ class TradeLedgerStore {
          * one's memory or writing them under their keys.
          */
         this._generation = 0;
+        /** What waits while a login's re-read runs, oldest first (see {@link _afterReread}); null when none does */
+        this._held = null;
         /**
          * The character id `records` and `states` were loaded for, set where {@link load} marks the ledger loaded and
          * cleared by {@link handleCharacterSwitch}. The data manager moves its current id one macrotask before it
@@ -1145,17 +1147,67 @@ class TradeLedgerStore {
         }
 
         this.initHandler = (data) => {
-            if (Array.isArray(data?.myMarketListings)) {
+            if (!Array.isArray(data?.myMarketListings)) return undefined;
+            return this._afterReread(() => {
                 this.processListings(data.myMarketListings, true);
                 this._repairOverRecorded(data.myMarketListings);
-            }
+            });
         };
         this.updateHandler = (data) => {
-            this.handleMarketUpdate(data);
+            if (this._held) this._held.push(() => this.handleMarketUpdate(data));
+            else this.handleMarketUpdate(data);
         };
 
         dataManager.on('character_initialized', this.initHandler);
         dataManager.on('market_listings_updated', this.updateHandler);
+    }
+
+    /**
+     * Read a login's listings only after what is stored has been read again.
+     *
+     * A page that logs in again kept its baselines from before the connection dropped. Another tab may have had
+     * the game meanwhile and recorded fills; compared with the old baselines the login shows those fills a second
+     * time. Live updates that arrive during the read wait behind the login, in order. A read that fails or hangs
+     * leaves memory as it was, and the login is read against that. A ledger turned off, a character switch or the
+     * page closing meanwhile does not wait: see {@link _readHeld}.
+     * @param {() => void} readLogin - Reads the login's listings
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _afterReread(readLogin) {
+        if (this._held) {
+            this._held.push(readLogin);
+            return;
+        }
+        // Memory is still the departing character's: a load now would mix two ledgers
+        if (!this.isLoaded || this._departing()) {
+            readLogin();
+            return;
+        }
+        const held = [readLogin];
+        this._held = held;
+        await withTimeout(this.load({ reread: true }), MIGRATION_TIMEOUT_MS, undefined);
+        if (this._held === held) this._readHeld();
+    }
+
+    /**
+     * Read now what waits behind a login's re-read, in order, against what memory holds.
+     *
+     * Also called ahead of a teardown: a listing that ended during the read is in no later snapshot, so its fill
+     * would be lost for good. Without the re-read a fill another tab recorded can be recorded twice, which the
+     * repair cuts once the listing has ended.
+     * @private
+     */
+    _readHeld() {
+        const held = this._held || [];
+        this._held = null;
+        for (const read of held) {
+            try {
+                read();
+            } catch (error) {
+                console.error('[TradeLedger] Failed to read a waiting market update:', error);
+            }
+        }
     }
 
     /**
@@ -1171,8 +1223,11 @@ class TradeLedgerStore {
      * The first load after the upgrade splits the single key into day records
      * (see the module doc); every later load reads the day records and folds in
      * a single key that has come back from somewhere.
+     * @param {{reread?: boolean}} [options] - `reread` for a ledger already in memory: a read that fails then leaves
+     *   its answer about what could not be read as it was, since memory still holds what the first load read
+     * @returns {Promise<void>}
      */
-    async load() {
+    async load({ reread = false } = {}) {
         // The character is captured once, before the first read, and every key
         // below is built from it. `characterKey()` answers with whoever is
         // current at the moment it is called, so a switch landing between two
@@ -1267,8 +1322,10 @@ class TradeLedgerStore {
             );
         }
         this.isLoaded = true;
-        this.loadFailed = unreadable;
-        this.unreadDays = days;
+        if (!reread || !unreadable) {
+            this.loadFailed = unreadable;
+            this.unreadDays = days;
+        }
         this._loadedFor = charId;
         // A ledger at its cap evicts, and records its floor for sync, on the
         // load too: day records a pull wrote back before the floor was recorded
@@ -2088,6 +2145,7 @@ class TradeLedgerStore {
      * Stop recording (keeps stored data)
      */
     disable() {
+        this._readHeld();
         this._movedFills = { from: 0, to: 0 };
         noteTeardown(this);
         this._capsEpoch += 1;
@@ -2149,6 +2207,7 @@ dataManager.on('character_switched', () => {
 // The last chance for a row still held: the transaction has to open before the page's connection closes, which a
 // `pagehide` listener of this module's own would be too late for
 storage.onBeforeTeardown?.(() => {
+    tradeLedgerStore._readHeld();
     tradeLedgerStore._flushUnsaved({ force: true });
 });
 
