@@ -392,6 +392,24 @@ describe('coinify after the game was closed for hours', () => {
         expect(store.sessions[0].offlineGaps[1]).toMatchObject({ totalAttempts: 3, catalystsUsed: { [PRIME]: 3 } });
     });
 
+    test.each([
+        ['with successes', [3, 2, 3, 3]],
+        ['that all failed', [0, 0]],
+    ])('attempts made on another device before going offline, %s, are not noted as offline', async (_name, live) => {
+        await loadPage(coinifyHistoryTracker);
+        await deliver(3);
+        unloadPage();
+        // Eight minutes on a phone, one offline: short enough to resume without looking at the stacks
+        for (const successes of live) playBatch(successes);
+        game.closed = structuredClone(game.inventory);
+        playBatch(2);
+        comeBackAfter(9 * 60_000, 8 * 60_000);
+        await loadPage(coinifyHistoryTracker);
+
+        expect(store.sessions[0].totalAttempts).toBe(6 + 3 * live.length);
+        expect(store.sessions[0].offlineGaps).toBeUndefined();
+    });
+
     test('a plain reload notes nothing', async () => {
         await closeMidRun();
         await loadPage(coinifyHistoryTracker);

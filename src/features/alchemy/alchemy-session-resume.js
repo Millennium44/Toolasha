@@ -151,7 +151,30 @@ export function sessionCounters(session) {
         totalCoinsEarned: session?.totalCoinsEarned,
         results: session?.results,
         catalystsUsed: session?.catalystsUsed,
+        resumePoint: session?.resumePoint,
     });
+}
+
+/**
+ * Whether the login's own item changes hold everything a resumed gap added, and nothing made while the character
+ * was played on another device before it went offline.
+ * @param {Object} session - The resumed session, with the gap counted in
+ * @param {Object} before - Its `sessionCounters` from before
+ * @param {number} attempts - The attempts the gap added
+ * @param {{offlineItems: Array<Object>, inventory: Array<Object>}} span - From `readOfflineSpan`
+ * @returns {boolean}
+ */
+function gapIsTheLogins(session, before, attempts, span) {
+    const point = before?.resumePoint;
+    if (!point || !onlyOfflineChanges(point, span)) return false;
+    // Where the point does not measure the input, attempts that failed on the other device moved none of its stacks
+    if (point.hrids?.includes(session.inputItemHrid)) return true;
+    let spent = 0;
+    for (const row of span.offlineItems) {
+        if (row?.itemHrid !== session.inputItemHrid) continue;
+        if ((row.enhancementLevel || 0) === (session.enhancementLevel || 0)) spent -= Number(row.offlineCount) || 0;
+    }
+    return spent === attempts * (session.bulkMultiplier || 1);
 }
 
 /**
@@ -159,15 +182,17 @@ export function sessionCounters(session) {
  *
  * The login's own item changes hold that part too, so a reader that counts both (gold sources) has to take
  * exactly it off the session. By its length alone a gap that got a rare output, or none, is counted wrong.
- * Kept as `offlineGaps`: `{from, to}` as the login names them and the counters the gap added.
+ * Kept as `offlineGaps`: `{from, to}` as the login names them and the counters the gap added. Nothing is noted when
+ * part of the gap was played on another device: that part is in no login, and the gap is split by time instead.
  * @param {Object} session - The resumed session, with the gap counted in
  * @param {Object} before - Its `sessionCounters` from before
- * @param {{offlineAt: number, loginAt: number}|null} span - From `readOfflineSpan`; null when it was not offline
+ * @param {Object|null} span - From `readOfflineSpan`; null when it was not offline
  * @returns {boolean} Whether anything was noted
  */
 export function noteOfflineGap(session, before, span) {
     if (!session || !span || !(span.loginAt > span.offlineAt)) return false;
     const added = (field) => (Number(session[field]) || 0) - (Number(before?.[field]) || 0);
+    if (!gapIsTheLogins(session, before, added('totalAttempts'), span)) return false;
     const results = {};
     for (const [hrid, result] of Object.entries(session.results || {})) {
         const was = before?.results?.[hrid];
