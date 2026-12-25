@@ -345,3 +345,72 @@ describe('a session deleted on two devices', () => {
         }
     });
 });
+
+describe('uploads that stop', () => {
+    const upload = async (mine, theirs) => JSON.parse((await mergeForUpload(text(mine), text(theirs))).text).stores;
+    const OLD = NOW - 40 * DAY;
+
+    test('whichever side is the local one, the upload is the same, down to its order', async () => {
+        const last = (gapThrough) => ({ lastAttempt: { timestamp: 9, actionId: 1, gapThrough } });
+        const one = device(
+            [session('s3', 1, 100), session('s1', 3, 100, { note: 'one', gapAttempts: 2, ...last(4) })],
+            { ...dead('s9', NOW - 9, 2), 'restored:s4': NOW - 8 },
+            's1'
+        );
+        const two = device(
+            [session('s1', 3, 100, { note: 'two', ...last(7) }), session('s2', 1, 100), session('s3', 1, 100)],
+            { 'restored:s5': NOW - 3, ...dead('s8', NOW - 9, 2) },
+            's3'
+        );
+        const both = JSON.stringify(await upload(one, two));
+        expect(JSON.stringify(await upload(two, one))).toBe(both);
+        // ...and a third device with either copy has nothing to add
+        for (const other of [one, two])
+            expect(await addsToRemote(text(other), text(JSON.parse(both).settings))).toBe(false);
+        expect(JSON.stringify(await upload(one, JSON.parse(both).settings))).toBe(both);
+    });
+
+    test('a character nobody plays keeps an expired deletion on every device, and none of them sends it again', async () => {
+        const held = device([], dead('s1', OLD, 3));
+        expect(addsToRemote(text(held), text(held))).toBe(false);
+        expect((await upload(held, held)).settings[GRAVES]).toEqual(dead('s1', OLD, 3));
+    });
+
+    test.each([
+        ['an undone deletion', { 'restored:s1': OLD }, {}],
+        [
+            'the undoing before a newer deletion',
+            { 'restored:s1': OLD, ...dead('s1', NOW - 5, 3) },
+            dead('s1', NOW - 5, 3),
+        ],
+        ['the further of two deletions', { 'through:9:s1': OLD, ...dead('s1', NOW - 5, 3) }, dead('s1', NOW - 5, 3)],
+    ])('%s that an older build has pruned from the gist is not put back', async (_name, mine, gist) => {
+        expect(addsToRemote(text(device([], mine)), text(device([], gist)))).toBe(false);
+        expect((await upload(device([], mine), device([], gist))).settings[GRAVES]).toEqual(gist);
+    });
+
+    test('what a session was kept over is still known once a further copy replaces it', async () => {
+        const back = device([session('s1', 3, 100, { keptOver: NOW - 9 })]);
+        const further = device([session('s1', 4, 200)]);
+        for (const pair of [
+            [back, further],
+            [further, back],
+        ]) {
+            const { s1 } = (await fold(...pair))[SESSIONS];
+            expect(s1).toMatchObject({ totalAttempts: 4, keptOver: NOW - 9 });
+        }
+    });
+
+    test('an old undoing still goes up against the deletion it undid', async () => {
+        const mine = device([session('s1', 3, 100)], { 'restored:s1': OLD });
+        const { settings } = await upload(mine, device([], dead('s1', OLD - 5, 3)));
+        expect(Object.keys(settings[SESSIONS])).toEqual(['s1']);
+        expect(settings[GRAVES]).toEqual({ 'restored:s1': OLD });
+    });
+
+    test('how far an old deletion got still goes up where the gist only knows its time', async () => {
+        const mine = device([], { ...dead('s1', OLD, 3), 'restored:s1': OLD - 5 });
+        const { settings } = await upload(mine, device([session('s1', 4, OLD - 9)], { s1: OLD }));
+        expect(Object.keys(settings[SESSIONS])).toEqual(['s1']);
+    });
+});

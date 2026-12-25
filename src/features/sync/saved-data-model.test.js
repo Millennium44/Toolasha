@@ -1,5 +1,5 @@
 /**
- * Saved histories against a simple model: two tabs and two or three devices, driven in random orders.
+ * Saved histories against a simple model: two tabs and two to four devices, driven in random orders.
  *
  * Every tab is its own copy of the real storage, history and sync modules over a fake IndexedDB (one per device),
  * and the devices share a fake gist. A seeded generator adds, advances, deletes and clears rows, switches
@@ -308,6 +308,7 @@ const HISTORIES = {
             await store.api.saveCurrentSessionId(null);
         },
         leave: (store) => store.api.resetPendingSessionCache(),
+        resave: async (store) => store.api.saveSessions(await store.api.loadSessions()),
         // As the tracker does: the later one takes the other in
         merge: async (store, _tab, rows) => {
             store.live = await store.api.loadSessions();
@@ -519,17 +520,20 @@ class Device {
 
 /** One run of a list of operations */
 class World {
-    constructor({ kinds, sync, skew, tabsPerDevice, third, lastFirst = false }) {
+    constructor({ kinds, sync, skew, tabsPerDevice, devices = 2, lastFirst = false, jumps = 0, idle = false }) {
         gist.state = null;
         gist.etag = 0;
         gist.revisions = [];
         this.kinds = kinds;
         this.sync = sync;
         this.lastFirst = lastFirst;
+        this.jumps = jumps;
+        this.idle = idle;
         this.now = START;
         this.devices = [new Device(this, 'A', 0)];
         if (sync) this.devices.push(new Device(this, 'B', skew));
-        if (sync && third) this.devices.push(new Device(this, 'C', -skew / 2));
+        if (sync && devices > 2) this.devices.push(new Device(this, 'C', -skew / 2));
+        if (sync && devices > 3) this.devices.push(new Device(this, 'D', skew / 3));
         if (sync && OLD_BUILD) this.devices[1].old = true;
         this.tabsPerDevice = tabsPerDevice;
         this.tabs = [];
@@ -875,6 +879,43 @@ class World {
         }
     }
 
+    /**
+     * Nobody changes anything any more: pages load, save what they hold, and sync, while jumps of time make old
+     * deletions run out: none, a deletion's month, or also the two of one undone. The uploads must stop: a record the devices keep correcting for each other goes up for ever
+     * @param {number} rounds - Rounds after the last jump
+     * @returns {Promise<string[]>} What never came to rest
+     */
+    async quiet(rounds) {
+        const jumps = Array(this.jumps).fill(35);
+        const wrote = [];
+        for (let round = 0; round < jumps.length * 3 + rounds; round += 1) {
+            if (round % 3 === 0 && jumps[round / 3]) this.pass(jumps[round / 3] * 24 * HOUR);
+            for (const device of this.lastFirst ? [...this.devices].reverse() : this.devices) {
+                const tab = () => this.tabs.find((entry) => entry.device === device);
+                this.act(device);
+                this.pass(20 * 60_000);
+                this.act(device);
+                // Some devices play one character only, and one may be played on none: what has run out stays there
+                const index = this.devices.indexOf(device);
+                tab().char = CHARS[this.idle ? 1 : (index % 3 === 0 ? round : index) % 2];
+                await this.reload(tab(), false);
+                for (const kind of this.kinds) await finish(HISTORIES[kind].resave?.(tab().histories[kind]));
+                await this.land(tab());
+                for (const what of ['pull', 'push']) {
+                    const before = gist.etag;
+                    const was = gist.state?.payload;
+                    await this.exchange(tab(), what, what === 'pull');
+                    if (gist.etag === before) continue;
+                    wrote.push(round - jumps.length * 3);
+                    this.lastWrite = `${device.name} ${was} -> ${gist.state.payload}`;
+                }
+                await this.land(tab());
+            }
+        }
+        this.restedAt = Math.max(-jumps.length * 3, ...wrote);
+        return this.restedAt >= rounds - 6 ? [`NEVER settles: last upload in round ${this.restedAt} of ${rounds}`] : [];
+    }
+
     /** @returns {Promise<string[]>} Where a device disagrees with the model */
     async verdict() {
         const wrong = [];
@@ -988,7 +1029,9 @@ async function play(ops, options) {
     await world.start();
     for (const op of ops) await world.run(op);
     await world.settle();
-    return { wrong: await world.verdict(), world };
+    const wrong = await world.verdict();
+    if (options.quiet) wrong.push(...(await world.quiet(options.quiet)));
+    return { wrong, world };
 }
 
 /** Remove operations while the same kind of failure remains */
@@ -1050,39 +1093,64 @@ afterAll(() => {
 /** Disk faults off: chat has a known loss when a failed write meets a takeover of the same character */
 const NO_FAULTS = { failWrites: 0, failReads: 0, block: 0 };
 const skewOf = (seed) => [0, 0, 90_000, -90_000, 3 * HOUR, -3 * HOUR][seed % 6];
-const caseOf = (kinds, seed, sync, weights, third = false) => ({
+const caseOf = (kinds, seed, sync, weights, devices = 2) => ({
     // Which device syncs first once all are done
-    options: { kinds, sync, skew: skewOf(seed), tabsPerDevice: 2, third, lastFirst: seed % 4 > 1 },
-    ops: operationsOf(seed, { length: 30, sync, weights: { ...WEIGHTS, ...weights }, tabs: third ? 6 : 4 }),
+    options: {
+        kinds,
+        sync,
+        skew: skewOf(seed),
+        tabsPerDevice: 2,
+        devices,
+        lastFirst: seed % 4 > 1,
+        jumps: seed % 3,
+        idle: seed % 2 === 0,
+        quiet: Number(process.env.SAVED_DATA_QUIET || 0),
+    },
+    ops: operationsOf(seed, { length: 30, sync, weights: { ...WEIGHTS, ...weights }, tabs: devices * 2 }),
 });
 
 describe('random orders end where the model says', () => {
     // Each enhancement seed lost a session, or brought a deleted one back, before the sessions had a sync merge
     test.each([
-        ['loot', 3, true, {}, false],
-        ['loot', 3023, true, NO_FAULTS, false],
-        ['archive', 35, true, {}, false],
-        ['archive', 41, true, {}, false],
-        ['ledger', 3, true, {}, false],
-        ['chat', 32, false, NO_FAULTS, false],
-        ['enhancement', 5, true, NO_FAULTS, false],
-        ['enhancement', 142, true, NO_FAULTS, false],
-        ['enhancement', 63, true, { ...NO_FAULTS, restore: 3 }, true],
+        ['loot', 3, true, {}, 2],
+        ['loot', 3023, true, NO_FAULTS, 2],
+        ['archive', 35, true, {}, 2],
+        ['archive', 41, true, {}, 2],
+        ['ledger', 3, true, {}, 2],
+        ['chat', 32, false, NO_FAULTS, 2],
+        ['enhancement', 5, true, NO_FAULTS, 2],
+        ['enhancement', 142, true, NO_FAULTS, 2],
+        ['enhancement', 63, true, { ...NO_FAULTS, restore: 3 }, 3],
         // ...and these one merged by hand into another
-        ['enhancement', 126, true, { ...NO_FAULTS, restore: 3, merge: 3 }, false],
-        ['enhancement', 213, true, { ...NO_FAULTS, restore: 3, merge: 3 }, true],
-    ])('%s, seed %i', async (kind, seed, sync, weights, third) => {
-        const { ops, options } = caseOf([kind], seed, sync, weights, third);
+        ['enhancement', 126, true, { ...NO_FAULTS, restore: 3, merge: 3 }, 2],
+        ['enhancement', 213, true, { ...NO_FAULTS, restore: 3, merge: 3 }, 3],
+    ])('%s, seed %i', async (kind, seed, sync, weights, devices) => {
+        const { ops, options } = caseOf([kind], seed, sync, weights, devices);
         const { wrong, world } = await play(ops, options);
         expect(wrong, world.log.join('\n')).toEqual([]);
         expect(world.compared).toBeGreaterThan(10);
     });
 });
 
+describe('uploads stop once nobody changes anything', () => {
+    // Each went on for ever before the merge gave one answer on every device: over the order of the
+    // sessions, or over the expired deletions of a character played on none of them
+    test.each([
+        [8, 3],
+        [20, 3],
+        [14, 4],
+    ])('enhancement, seed %i, %i devices', async (seed, devices) => {
+        const { ops, options } = caseOf(['enhancement'], seed, true, { ...NO_FAULTS, restore: 3, merge: 3 }, devices);
+        const { wrong } = await play(ops, { ...options, quiet: 10 });
+        expect(wrong).toEqual([]);
+        expect(JSON.parse(gist.state.payload).syncScope).toBe('everything');
+    });
+});
+
 // Longer runs by hand, for a change to any saved history, its sync or storage
 const FUZZ = process.env.SAVED_DATA_FUZZ;
 
-describe.runIf(FUZZ)('long run (SAVED_DATA_FUZZ=kind:first:count[:nosync|three])', () => {
+describe.runIf(FUZZ)('long run (SAVED_DATA_FUZZ=kind:first:count[:nosync|three|four])', () => {
     test('random orders', async () => {
         const [kindList, first, count, mode] = FUZZ.split(':');
         const kinds = kindList.split('+');
@@ -1097,7 +1165,7 @@ describe.runIf(FUZZ)('long run (SAVED_DATA_FUZZ=kind:first:count[:nosync|three])
         const rows = { compared: 0, live: 0, gone: 0, either: 0 };
         for (let seed = Number(first); seed < Number(first) + Number(count) && elapsed() < budget; seed += 1) {
             const weights = JSON.parse(process.env.SAVED_DATA_WEIGHTS || '{}');
-            const { ops, options } = caseOf(kinds, seed, mode !== 'nosync', weights, mode === 'three');
+            const { ops, options } = caseOf(kinds, seed, mode !== 'nosync', weights, { three: 3, four: 4 }[mode] ?? 2);
             ran += 1;
             operations += ops.length;
             let wrong;
@@ -1110,7 +1178,7 @@ describe.runIf(FUZZ)('long run (SAVED_DATA_FUZZ=kind:first:count[:nosync|three])
                 wrong = [`THROW ${error.stack.split('\n').slice(0, 4).join(' | ')}`];
             }
             if (wrong.length === 0) continue;
-            for (const name of ['LOST', 'BACK', 'OLD', 'running', 'THROW']) {
+            for (const name of ['LOST', 'BACK', 'OLD', 'running', 'THROW', 'NEVER']) {
                 if (wrong.some((line) => line.includes(name))) rows[name] = (rows[name] || 0) + 1;
             }
             if (process.env.SAVED_DATA_COUNT) continue;
@@ -1124,7 +1192,7 @@ describe.runIf(FUZZ)('long run (SAVED_DATA_FUZZ=kind:first:count[:nosync|three])
             }
             const small = await shrink(ops, options, (list) => list.some((line) => signature(line) === sign));
             const again = await play(small, options);
-            entry.best = `skew ${options.skew}\n   ${again.world.log.join('\n   ')}\n   => ${again.wrong.join('; ')}`;
+            entry.best = `skew ${options.skew}\n   ${again.world.log.join('\n   ')}\n   => ${again.wrong.join('; ')}\n   ${process.env.SAVED_DATA_TRACE ? again.world.lastWrite : ''}`;
         }
         out.push(
             `${kinds} ran ${ran} seeds, ${operations} operations, ${(elapsed() / 1000).toFixed(1)} s, rows ${JSON.stringify(rows)}`

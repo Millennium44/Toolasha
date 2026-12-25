@@ -151,7 +151,8 @@ function addMark(map, id, { dead, cuts, restored }) {
  */
 export function writeMarks(marks) {
     const map = {};
-    for (const [id, mark] of marks) addMark(map, id, mark);
+    // In one order whoever folds them, so two devices' maps of the same marks are the same payload
+    for (const id of [...marks.keys()].sort()) addMark(map, id, marks.get(id));
     return map;
 }
 
@@ -257,6 +258,25 @@ export function resolveMarks(maps, records, keep = null) {
         out.set(id, { ...mark, dead: shown === undefined && mark.cuts.size > 0 });
     }
     return out;
+}
+
+/**
+ * This device's mark of an id the gist has one of too, less its old parts the gist lacks. A build that knows nothing
+ * of `restored:` and `through:` keys prunes each by its own age, also under a mark that is still new; put back, it
+ * would prune them again, and the two would upload for ever. A part that still decides something about the gist's
+ * mark stays: an undoing of one of its deletions, and how far a deletion got that it only knows the time of.
+ * @param {Mark} mark
+ * @param {Mark} theirs - The gist's
+ * @param {number} before - Epoch ms
+ * @returns {Mark}
+ */
+export function withoutOldParts(mark, theirs, before) {
+    const undoes = [...theirs.cuts.values()].some((at) => at <= mark.restored);
+    const restored = mark.restored < before && !theirs.restored && !undoes ? 0 : mark.restored;
+    const cuts = [...mark.cuts].filter(
+        ([n, at]) => at >= before || theirs.cuts.has(n) || theirs.cuts.get(Infinity) === at
+    );
+    return makeMark(cuts, restored, mark.dead);
 }
 
 /**

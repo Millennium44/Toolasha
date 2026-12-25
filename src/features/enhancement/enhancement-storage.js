@@ -65,8 +65,10 @@ import {
     readMarks,
     resolveMarks,
     withDeletion,
+    withoutOldParts,
     writeMarks,
 } from '../../utils/session-marks.js';
+import { stableStringify } from '../../utils/stable-stringify.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 
 const STORAGE_KEY = 'enhancementTracker_sessions';
@@ -119,6 +121,22 @@ function storedIsNewer(stored, held, rowOf = () => undefined) {
     return false;
 }
 
+/** What a session says of itself, less what a fold joins from every copy anyway */
+function ownContent(session) {
+    const { gapAttempts, offlineGaps, keptOver, lastAttempt, ...rest } = session;
+    const { gapThrough, ...last } = lastAttempt || {};
+    return stableStringify([rest, last]) + stableStringify([gapAttempts, offlineGaps, keptOver, gapThrough]);
+}
+
+/**
+ * {@link storedIsNewer} between devices: a tie is settled by what the copies say, so every device keeps the same one.
+ * With each keeping its own, or the one that happens to come second, they would replace each other's upload for ever.
+ */
+function newerAnywhere(a, b, rowOf) {
+    if (storedIsNewer(a, b, rowOf)) return true;
+    return !storedIsNewer(b, a, rowOf) && ownContent(a) > ownContent(b);
+}
+
 /**
  * Which copy of every session a fold keeps.
  *
@@ -128,10 +146,11 @@ function storedIsNewer(stored, held, rowOf = () => undefined) {
  * a list that still has it, or from the record the merge kept.
  * @param {[Object, Object]} maps - Both sides' sessions; not changed
  * @param {Array<Map<string, import('../../utils/session-marks.js').Mark>>} marks - The deletions each side's sessions are judged by
+ * @param {typeof storedIsNewer} [isNewer] - {@link newerAnywhere} between devices
  * @returns {{kept: Map<string, {session: Object, copies: Object[]}>, revived: Set<string>}} In the order of the first
  *   map, then the second, then the ones neither lists. `copies` are the other lists' copies too
  */
-function planCopies(maps, marks) {
+function planCopies(maps, marks, isNewer = storedIsNewer) {
     /**
      * Whether what was merged into this copy was deleted with it, or later. A part says when it was merged; one that
      * does not is told by its stamp, which `bury` puts alike on a session and on everything merged into it.
@@ -199,8 +218,12 @@ function planCopies(maps, marks) {
         const released = parts.get(id) || [];
         const copies = [...listed, ...released];
         // Nothing to tell two lists' copies apart: the second's, which is this tab's own
-        const best = listed.length > 0 ? listed.reduce((a, b) => (storedIsNewer(a, b, rowOf) ? a : b)) : released[0];
-        const session = released.reduce((a, b) => (storedIsNewer(b, a, rowOf) ? b : a), best);
+        const best = listed.length > 0 ? listed.reduce((a, b) => (isNewer(a, b, rowOf) ? a : b)) : released[0];
+        // ...and one that is listed before a record of it
+        const session = released.reduce(
+            (a, b) => ((listed.includes(a) ? storedIsNewer : isNewer)(b, a, rowOf) ? b : a),
+            best
+        );
         kept.set(id, { session, copies });
         const inside = mergedInto(session);
         for (const copy of copies) {
@@ -544,12 +567,12 @@ function adoptInPlace(held, stored) {
  * @param {Object} [storedGraves] - The ones that hide a stored session, when not the same
  * @returns {Object} `held`
  */
-function foldSessions(stored, held, graves, storedGraves = graves) {
+function foldSessions(stored, held, graves, storedGraves = graves, isNewer = storedIsNewer) {
     const marks = [readMarks(storedGraves), readMarks(graves)];
     // Stored order first, then this tab's new ones — the order a plain map fold gives,
     // and the one the panel numbers sessions by
     const maps = [stored === held ? null : stored, held];
-    const { kept, revived } = planCopies(maps, marks);
+    const { kept, revived } = planCopies(maps, marks, isNewer);
     const merged = new Map();
     for (const [id, { session, copies }] of kept) {
         const mine = held[id];
@@ -558,6 +581,9 @@ function foldSessions(stored, held, graves, storedGraves = graves) {
         const winner = isRow ? session : structuredClone(session);
         if (!isRow) delete winner.mergedAt;
         const out = mine !== null && typeof mine === 'object' ? mine : winner;
+        // Read before this tab's own copy takes on what the other says
+        const deleted = revived.has(id) ? marks.map((side) => side.get(id)?.at || 0) : [];
+        const keptOver = Math.max(0, ...deleted, ...copies.map((copy) => copy?.keptOver || 0));
         if (copies.length > 1 && typeof out === 'object') {
             const gap = gapsFor(session, copies);
             const offline = offlineGapsFor(session, copies);
@@ -572,8 +598,6 @@ function foldSessions(stored, held, graves, storedGraves = graves) {
                 out.lastAttempt = { ...out.lastAttempt, gapThrough: through };
             }
         }
-        const deleted = revived.has(id) ? marks.map((side) => side.get(id)?.at || 0) : [];
-        const keptOver = Math.max(0, ...deleted, ...copies.map((copy) => copy?.keptOver || 0));
         if (keptOver > 0) out.keptOver = keptOver;
         merged.set(id, out);
     }
@@ -922,7 +946,8 @@ function withArguments(local, incoming, context) {
  *
  * An expired tombstone of the other side is not news, and an upload carries none (as `chunked-history.js` ages
  * them): otherwise the gist would hand back for ever what every device has pruned. One that still hides a stored
- * copy is kept whatever its age, or that copy would come back.
+ * copy is kept whatever its age, or that copy would come back. So is one both sides hold: a device prunes only the
+ * character it plays, and an upload of the others' would look like a change for ever.
  * @param {Object} context - The fold context
  * @param {string} from - The base of the key being folded
  * @returns {Map<string, import('../../utils/session-marks.js').Mark>}
@@ -930,12 +955,24 @@ function withArguments(local, incoming, context) {
 function sharedMarks(context, from) {
     const now = serverNow();
     const sessions = sidesOf(context, STORAGE_KEY, from);
-    const marks = resolveMarks(sidesOf(context, TOMBSTONE_KEY, from), sessions, (id, mark, side) => {
+    const maps = sidesOf(context, TOMBSTONE_KEY, from);
+    const known = maps.map(readMarks);
+    if (context.forUpload) {
+        const mine = [...known[0]].map(([id, mark]) => {
+            const theirs = known[1].get(id);
+            return [id, theirs ? withoutOldParts(mark, theirs, now - TOMBSTONE_TTL_MS) : mark];
+        });
+        maps[0] = writeMarks(new Map(mine));
+    }
+    const marks = resolveMarks(maps, sessions, (id, mark, side) => {
         if (side === 0 && !context.forUpload) return true;
+        if (known[1 - side].has(id)) return true;
         if (mark.dead && sessions.some((map) => map?.[id])) return true;
-        return !(mark.at < now - TOMBSTONE_TTL_MS * (mark.dead ? 1 : 2));
+        // Of an undone one, this device adds none past the first month: a build that knows nothing of them prunes
+        // them then, and would take every one put back out again
+        return !(mark.at < now - TOMBSTONE_TTL_MS * (mark.dead || side === 0 ? 1 : 2));
     });
-    const { kept, revived } = planCopies(sessions, [marks, marks]);
+    const { kept, revived } = planCopies(sessions, [marks, marks], newerAnywhere);
     for (const id of revived) {
         if (marks.has(id)) marks.set(id, outlivedBy(marks.get(id), kept.get(id).session));
     }
@@ -955,7 +992,14 @@ const isMap = (value) => Boolean(value) && typeof value === 'object' && !Array.i
 function mergeSyncedSessions(local, incoming, context) {
     const graves = context?.sides ? writeMarks(sharedMarks(withArguments(local, incoming, context), STORAGE_KEY)) : {};
     const [base, held] = [local, incoming].map((value) => (isMap(value) ? structuredClone(value) : {}));
-    return foldSessions(base, held, graves);
+    const folded = foldSessions(base, held, graves, graves, newerAnywhere);
+    // One order on every device, by when the session began (its id says): a payload that differs in order alone is
+    // uploaded all the same, and each device's own order would be sent back and forth for ever
+    return Object.fromEntries(
+        Object.keys(folded)
+            .sort()
+            .map((id) => [id, folded[id]])
+    );
 }
 
 /**
@@ -968,14 +1012,15 @@ function mergeSyncedSessions(local, incoming, context) {
  */
 function mergeCurrentSession(local, incoming, context) {
     const maps = context?.sides ? sidesOf(context, STORAGE_KEY, CURRENT_SESSION_KEY).filter(isMap) : [];
-    if (maps.length === 0) return incoming;
+    // Never by which side is the local one: two devices would each put their own back
+    if (maps.length === 0) return context?.sides ? ([local, incoming].filter(Boolean).sort().pop() ?? null) : incoming;
     const marks = sharedMarks(context, CURRENT_SESSION_KEY);
     const furthest = (id) => {
         const copies = maps.map((map) => map[id]).filter((copy) => copy && !hides(marks.get(id), copy));
-        return copies.reduce((best, copy) => (best && !storedIsNewer(copy, best) ? best : copy), null);
+        return copies.reduce((best, copy) => (best && !newerAnywhere(copy, best) ? best : copy), null);
     };
     let best = null;
-    for (const id of [incoming, local]) {
+    for (const id of [incoming, local].sort().reverse()) {
         const session = id ? furthest(id) : null;
         if (!session || session.state === 'completed') continue;
         if (!best || activityOf(session) > activityOf(best.session)) best = { id, session };
