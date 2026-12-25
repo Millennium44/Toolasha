@@ -1869,12 +1869,22 @@ export function addSpanExcess({ live = [], entries = [], offline = [], add }) {
         if (!(extra > 1e-9 * Math.max(1, watched))) continue;
 
         // The rest belongs to the time nobody watched, and to the whole span
-        // when the watched stretches cover all of it
-        const unwatched = onlinePieces(
+        // when the watched stretches cover all of it. A short drop of the
+        // connection does not end a stretch, so the offline windows inside one
+        // are taken out of it: nobody watched those either
+        const pieces = onlinePieces(
             start,
             end,
-            mine.map((stretch) => [stretch.from, stretch.to])
+            mine.flatMap((stretch) => onlinePieces(stretch.from, stretch.to, offline))
         );
+        // A sliver beside a stretch is the wait for its next completion rather
+        // than time that made anything, so it takes a share only when there is
+        // nothing else for the rest to belong to
+        const missed = pieces.flatMap(([a, b]) => {
+            const online = onlinePieces(a, b, offline);
+            return [...onlinePieces(a, b, online), ...online.filter(([from, to]) => to - from > SAME_RUN_SLACK_MS)];
+        });
+        const unwatched = missed.length > 0 ? missed : pieces;
         const length = unwatched.reduce((sum, [a, b]) => sum + (b - a), 0);
         if (!(length > 0)) {
             spreadOnline(extra, start, end, offline, add);

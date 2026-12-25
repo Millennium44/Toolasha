@@ -1708,6 +1708,42 @@ describe('gathering recorded live beside the loot log', () => {
         expect(perDay(result)['2026-08-19']).toBe(0);
         expect(result.totals.sources.gathering).toBeCloseTo(400, 6);
     });
+
+    test('nor is it counted here when the connection dropped too briefly to end the live stretch', () => {
+        // One milk every 30 s from 1:00 to 2:00, the connection down 1:20 to 1:28. The stretch runs on across
+        // it, first completion to last, and the log opened afterwards holds all 120
+        const minute = 60_000;
+        const start = MIDNIGHT + HOUR;
+        const drop = [start + 20 * minute, start + 28 * minute];
+        const day = {
+            ...base,
+            lootEntries: [entry(start, start + HOUR, { '/items/milk': 120 })],
+            itemFlowDays: [live('2026-08-20', start + minute / 2, start + HOUR, { '/items/milk': 104 })],
+        };
+        const booked = (...offline) =>
+            attributeGoldSources({ ...day, combatLootDays: [{ d: '2026-08-20', runs: {}, offline }] }).totals.sources
+                .gathering;
+        expect(booked(drop)).toBeCloseTo(104 * 40, 6);
+        // Two drops in the same stretch
+        expect(booked([drop[0], drop[0] + 4 * minute], [drop[1], drop[1] + 4 * minute])).toBeCloseTo(104 * 40, 6);
+        // With no login in the Offline row the log's figure still counts whole
+        expect(booked()).toBeCloseTo(120 * 40, 6);
+    });
+
+    test('the wait around a drop between two stretches is not time that gathered anything', () => {
+        const minute = 60_000;
+        const start = MIDNIGHT + HOUR;
+        const row = live('2026-08-20', start, start + 20 * minute, { '/items/milk': 40 });
+        const stretches = row.gathering['7'].stretches;
+        stretches.push({ from: start + 32 * minute, to: start + HOUR, gained: { '/items/milk': 56 } });
+        const result = attributeGoldSources({
+            ...base,
+            lootEntries: [entry(start, start + HOUR, { '/items/milk': 120 })],
+            itemFlowDays: [row],
+            combatLootDays: [{ d: '2026-08-20', runs: {}, offline: [[start + 20.5 * minute, start + 31.5 * minute]] }],
+        });
+        expect(result.totals.sources.gathering).toBeCloseTo(96 * 40, 6);
+    });
 });
 
 describe('dungeon keys', () => {
@@ -1896,6 +1932,18 @@ describe('combat consumables recorded live beside the archived runs', () => {
             combatLootDays: [{ d: '2026-08-20', runs: {}, offline: [[start + 4 * HOUR, start + 8 * HOUR]] }],
         });
         expect(result.totals.sources.consumables).toBeCloseTo(-100, 6);
+    });
+
+    test('nor is food eaten in a drop too brief to end the live stretch', () => {
+        const start = MIDNIGHT + HOUR;
+        const drop = [start + HOUR / 2, start + HOUR / 2 + 8 * 60_000];
+        const result = attributeGoldSources({
+            ...base,
+            itemFlowDays: [live('2026-08-20', start + 60_000, start + HOUR, { [COFFEE]: 52 })],
+            combatSessions: [archived(start, 3600, 60)],
+            combatLootDays: [{ d: '2026-08-20', runs: {}, offline: [drop] }],
+        });
+        expect(result.totals.sources.consumables).toBeCloseTo(-52 * 25, 6);
     });
 });
 
