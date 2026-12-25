@@ -50,6 +50,14 @@ async function flush() {
     await vi.advanceTimersByTimeAsync(10);
 }
 
+/**
+ * @returns {Promise<void>} Once an update of the key has been given up on
+ */
+async function update() {
+    storage.update('record', (held) => ({ ...held, u: 1 }));
+    await vi.advanceTimersByTimeAsync(16_000);
+}
+
 describe('a kept write that commits late', () => {
     test('is not queued for another try', async () => {
         const release = slow();
@@ -247,5 +255,194 @@ describe('a kept write that commits late', () => {
             await flush();
             expect(fake.data.get('record')).toEqual({ a: late ? 9 : 1, b: 2 });
         });
+    });
+
+    test('leaves a newer failed value in place when only an older one landed', async () => {
+        const release = slow();
+        storage.set('record', { a: 1 }, 'settings', true, options);
+        await vi.advanceTimersByTimeAsync(50);
+        storage.set('record', { b: 2 }, 'settings', false, options);
+        fake.holds.refuse = true;
+        await vi.advanceTimersByTimeAsync(3100);
+        fake.holds.refuse = false;
+        await release();
+        storage.set('record', { c: 3 }, 'settings', false, options);
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(fake.data.get('record')).toEqual({ a: 1, b: 2, c: 3 });
+    });
+
+    test.each([
+        ['a flush', flush],
+        ['an update', update],
+    ])('is left out when %s resends it after an abort and hears late', async (_name, resend) => {
+        fake.holds.refuse = true;
+        await storage.set('record', { a: 1 }, 'settings', true, options);
+        await vi.advanceTimersByTimeAsync(3100);
+        fake.holds.refuse = false;
+        const release = slow();
+        await resend();
+        storage.set('record', { b: 2 }, 'settings', false, options);
+
+        await release();
+        fake.data.set('record', { a: 9 });
+        await vi.advanceTimersByTimeAsync(30_000);
+
+        expect(fake.data.get('record')).toEqual({ a: 9, b: 2 });
+    });
+
+    test('queues an immediate write that failed over a composed entry', async () => {
+        fake.holds.refuse = true;
+        storage.set('record', {}, 'settings', false);
+        storage.set('record', { a: 1 }, 'settings', false, options);
+        await vi.advanceTimersByTimeAsync(3100);
+        expect(await storage.set('record', { b: 2 }, 'settings', true, options)).toBe(false);
+        fake.holds.refuse = false;
+        await storage.flushAll();
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(fake.data.get('record')).toEqual({ a: 1, b: 2 });
+    });
+
+    test('keeps a failed value whose retry is still travelling when the next write is asked', async () => {
+        fake.holds.refuse = true;
+        await storage.set('record', { a: 1 }, 'settings', true, options);
+        let start;
+        fake.holds.start = new Promise((resolve) => {
+            start = resolve;
+        });
+        await vi.advanceTimersByTimeAsync(3100);
+        storage.set('record', { b: 2 }, 'settings', false, options);
+        start();
+        fake.holds.start = null;
+        await vi.advanceTimersByTimeAsync(10);
+        fake.holds.refuse = false;
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(fake.data.get('record')).toEqual({ a: 1, b: 2 });
+    });
+
+    test('keeps a queued value a failed update answered false for, when a newer one follows', async () => {
+        storage.set('record', { a: 1 }, 'settings', false, options);
+        fake.holds.refuse = true;
+        await storage.update('record', (held) => held);
+        fake.holds.refuse = false;
+        storage.set('record', { b: 2 }, 'settings', false, options);
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(fake.data.get('record')).toEqual({ a: 1, b: 2 });
+    });
+
+    test('is not queued again when its retry aborts after the first try committed', async () => {
+        const release = await timedOut();
+        // The retry waits behind the first transaction, then aborts
+        let start;
+        fake.holds.start = new Promise((resolve) => {
+            start = resolve;
+        });
+        await vi.advanceTimersByTimeAsync(3100);
+        await release();
+        fake.holds.start = null;
+        fake.holds.refuse = true;
+        start();
+        await vi.advanceTimersByTimeAsync(10);
+        fake.holds.refuse = false;
+
+        fake.data.set('record', { a: 9 });
+        storage.set('record', { b: 2 }, 'settings', false, options);
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(fake.data.get('record')).toEqual({ a: 9, b: 2 });
+    });
+
+    test('marks everything a committed write stood on, however deep', async () => {
+        fake.holds.refuse = true;
+        await storage.set('record', { a: 1 }, 'settings', true, options);
+        await storage.set('record', { b: 2 }, 'settings', true, options);
+        fake.holds.refuse = false;
+        const first = storage.pendingWrites.get('settings:record').over[0];
+        storage.set('record', { c: 3 }, 'settings', false, options);
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(first.landed).toBe(true);
+    });
+
+    test('still holds a retry that is out apart when the first try aborts after it was sent', async () => {
+        const release = slow();
+        fake.holds.refuse = true;
+        // The first try: nothing is written, and its abort is heard only when released
+        let abort;
+        const real = fake.db.transaction;
+        storage.db.transaction = () => {
+            storage.db.transaction = real;
+            const store = { get: () => ({}), put: () => ({}) };
+            const transaction = { objectStore: () => store };
+            abort = () => transaction.onabort();
+            return transaction;
+        };
+        fake.holds.refuse = false;
+        storage.set('record', { a: 1 }, 'settings', true, options);
+        await vi.advanceTimersByTimeAsync(16_000);
+        // The retry reaches the disk; its report is held
+        await vi.advanceTimersByTimeAsync(3100);
+        abort();
+        await vi.advanceTimersByTimeAsync(16_000);
+        storage.set('record', { b: 2 }, 'settings', false, options);
+
+        await release();
+        fake.data.set('record', { a: 9 });
+        await vi.advanceTimersByTimeAsync(30_000);
+
+        expect(fake.data.get('record')).toEqual({ a: 9, b: 2 });
+    });
+
+    test.each([
+        ['aborts', true, { a: 1, b: 2, c: 3 }],
+        ['commits late', false, { a: 9, b: 2, c: 3 }],
+    ])('goes under the queued value when its travelling write times out and %s', async (_name, lost, wanted) => {
+        const release = slow();
+        if (lost) fake.holds.refuse = true;
+        // The first write's transaction waits; a second is queued meanwhile
+        let start;
+        fake.holds.start = new Promise((resolve) => {
+            start = resolve;
+        });
+        storage.set('record', { a: 1 }, 'settings', false, options);
+        await vi.advanceTimersByTimeAsync(3100);
+        storage.set('record', { b: 2 }, 'settings', false, options);
+        await vi.advanceTimersByTimeAsync(2000);
+        // Re-asking keeps the second queued past the first one's watchdog
+        for (let waited = 0; waited < 14_000; waited += 2000) {
+            storage.set('record', { b: 2 }, 'settings', false, options);
+            await vi.advanceTimersByTimeAsync(2000);
+        }
+        storage.set('record', { c: 3 }, 'settings', false, options);
+        start();
+        fake.holds.start = null;
+        await vi.advanceTimersByTimeAsync(10);
+        fake.holds.refuse = false;
+        await release();
+        if (!lost) fake.data.set('record', { a: 9 });
+        await vi.advanceTimersByTimeAsync(30_000);
+
+        expect(fake.data.get('record')).toEqual(wanted);
+    });
+
+    test('goes beneath a retry when only an older write under it landed', async () => {
+        const retry = { fold: merge, retry: true };
+        const release = slow();
+        storage.set('record', { a: 1 }, 'settings', true, options);
+        await vi.advanceTimersByTimeAsync(10);
+        fake.holds.refuse = true;
+        storage.set('record', { b: 2 }, 'settings', true, options);
+        await vi.advanceTimersByTimeAsync(10);
+        fake.holds.refuse = false;
+        await release();
+        fake.holds.refuse = true;
+        await storage.set('record', { c: 3 }, 'settings', true, retry);
+        fake.holds.refuse = false;
+        await vi.advanceTimersByTimeAsync(30_000);
+
+        expect(fake.data.get('record')).toEqual({ a: 1, b: 2, c: 3 });
     });
 });
