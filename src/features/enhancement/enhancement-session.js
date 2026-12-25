@@ -262,6 +262,119 @@ export function addGapAttempts(session, count) {
 }
 
 /**
+ * The offline gaps recorded on a session: stretches the game kept enhancing with no page open, that the
+ * login's Welcome Back items hold whole (materials, coins, protections and the item's own level change).
+ * A session saved before the field has none.
+ *
+ * Each is `{ from, to, leg, startCount, count, end, start, startLevel, endLevel, spent, charged }`:
+ * - `from`, `to`: the login's own two times, epoch ms on the server's clock, which name the window
+ * - `leg`: when the session's stretch it fell in began ({@link openLegStart})
+ * - `startCount`, `count`: the queue action's attempt count before and after it
+ * - `end`, `start`: when this device last saw the run before it, and first saw it after
+ * - `startLevel`, `endLevel`: the item's level before and after
+ * - `spent`: the stretch's spend before it. Kept from the stretch's start, so a merge, which moves
+ *   `segmentStartCost`, leaves it right
+ * - `charged`: what the session itself was charged for it (the one-attempt gap that is scored)
+ * @param {Object} session - Enhancement session
+ * @returns {Array<Object>}
+ */
+export function getOfflineGaps(session) {
+    return Array.isArray(session?.offlineGaps) ? session.offlineGaps : [];
+}
+
+/**
+ * When the session's open stretch began: the key its offline gaps carry.
+ * @param {Object} session - Enhancement session
+ * @returns {number} Epoch ms
+ */
+export function openLegStart(session) {
+    return session.segmentStartTime || session.startTime;
+}
+
+/** What the session's open stretch has spent so far */
+function openLegSpend(session) {
+    return (session.totalCost || 0) - (session.segmentStartCost || 0);
+}
+
+/**
+ * The level the item stands at. `currentLevel` moves with recorded attempts, so after an offline gap of
+ * several attempts it keeps the level from before the gap until the next one lands; the gap says better.
+ * @param {Object} session - Enhancement session
+ * @returns {number}
+ */
+export function standingLevel(session) {
+    const leg = openLegStart(session);
+    const gap = getOfflineGaps(session)
+        .filter((entry) => entry?.leg === leg)
+        .reduce((latest, entry) => (!latest || entry.count > latest.count ? entry : latest), null);
+    // Decided by the attempt count: a session closed by hand is stamped with the time of the click
+    const nothingSince = gap && !(session.lastAttempt?.currentCount > gap.count);
+    return nothingSince ? gap.endLevel : session.currentLevel;
+}
+
+/**
+ * Record an offline gap on the session's open stretch, once per login.
+ * @param {Object} session - Session (mutated)
+ * @param {Object} gap
+ * @param {number} gap.from - The login's lastOfflineTime, epoch ms
+ * @param {number} gap.to - The login's currentTimestamp, epoch ms
+ * @param {number} gap.startCount - The last attempt count seen before it
+ * @param {number} gap.count - The attempt count the login came back with
+ * @param {number} gap.endLevel - The level the login came back with
+ * @param {number} [now] - Epoch ms
+ * @returns {Object|null} The recorded gap, or null when this login's is there already
+ */
+export function addOfflineGap(session, { from, to, startCount, count, endLevel }, now = Date.now()) {
+    const gaps = getOfflineGaps(session);
+    if (gaps.some((entry) => entry?.from === from && entry.to === to)) return null;
+    const leg = openLegStart(session);
+    // Two logins with no attempt recorded between them: the second gap begins where the first ended
+    const lastSeen = gaps
+        .filter((entry) => entry?.leg === leg)
+        .reduce((latest, entry) => Math.max(latest, entry.start || 0), session.lastAttempt?.timestamp || 0);
+    const gap = {
+        from,
+        to,
+        leg,
+        startCount,
+        count,
+        end: lastSeen || now,
+        start: now,
+        startLevel: standingLevel(session),
+        endLevel,
+        spent: openLegSpend(session),
+        charged: 0,
+    };
+    session.offlineGaps = [...gaps, gap];
+    return gap;
+}
+
+/**
+ * Note what the session was charged for a gap it scored itself, from its spend now.
+ * @param {Object} session - Session (mutated)
+ * @param {Object} gap - From {@link addOfflineGap}
+ */
+export function chargeOfflineGap(session, gap) {
+    // Found again by its window: a storage fold in between may have swapped the list
+    session.offlineGaps = getOfflineGaps(session).map((entry) =>
+        entry.from === gap.from && entry.to === gap.to
+            ? { ...entry, charged: Math.max(0, openLegSpend(session) - entry.spent) }
+            : entry
+    );
+}
+
+/**
+ * Every offline gap either list holds, one per login window; `kept`'s copy where both have it.
+ * @param {Array<Object>} kept
+ * @param {Array<Object>} other
+ * @returns {Array<Object>}
+ */
+export function unionOfflineGaps(kept, other) {
+    const held = new Set(kept.map((entry) => `${entry?.from}|${entry?.to}`));
+    return [...kept, ...other.filter((entry) => !held.has(`${entry?.from}|${entry?.to}`))];
+}
+
+/**
  * Write the unpriced-input flag onto a session whose stored data already shows one. A flag-less
  * legacy session later given a priced unit of the same input would otherwise total positive and
  * read as fully priced forever.
@@ -480,7 +593,7 @@ export function getActiveSpans(session) {
             start,
             end: Math.max(start, end),
             startLevel: Number.isFinite(session.segmentStartLevel) ? session.segmentStartLevel : session.startLevel,
-            endLevel: session.currentLevel,
+            endLevel: standingLevel(session),
             cost: (session.totalCost || 0) - (session.segmentStartCost || 0),
         });
     }
@@ -562,11 +675,12 @@ export function canResumeSession(session, run, { combineProtectionItems = false 
  * as duration, and gold sources booked both runs' figures across the wrong days.
  * @param {Object} session - Session reopened (mutated)
  * @param {number} now - Epoch ms
+ * @param {number} [startLevel] - The level the new stretch starts from
  */
-function startNewSegment(session, now) {
+function startNewSegment(session, now, startLevel = session.currentLevel) {
     session.pastActiveSpans = getActiveSpans(session);
     session.segmentStartTime = now;
-    session.segmentStartLevel = session.currentLevel;
+    session.segmentStartLevel = startLevel;
     session.segmentStartCost = session.totalCost || 0;
 }
 
@@ -864,6 +978,8 @@ export function foldSessions(ordered) {
         newest.mirrorCount = (newest.mirrorCount || 0) + (session.mirrorCount || 0);
         newest.hasUnpricedInput = newest.hasUnpricedInput === true || deriveUnpricedInput(session);
         newest.gapAttempts = getGapAttempts(newest) + getGapAttempts(session);
+        const offlineGaps = unionOfflineGaps(getOfflineGaps(newest), getOfflineGaps(session));
+        if (offlineGaps.length > 0) newest.offlineGaps = offlineGaps;
         newest.longestSuccessStreak = Math.max(newest.longestSuccessStreak || 0, session.longestSuccessStreak || 0);
         newest.longestFailureStreak = Math.max(newest.longestFailureStreak || 0, session.longestFailureStreak || 0);
 
@@ -1360,8 +1476,9 @@ export function extendSession(session, newTargetLevel, now = Date.now()) {
     // extension's own
     bankCurrentLeg(session);
     session.predictions = null;
-    // A new run on this session: its stretch starts now, not at the session's start
-    startNewSegment(session, now);
+    // A new run on this session: its stretch starts now, not at the session's start, and at the level the
+    // item stands at, which an offline gap can have moved since the last recorded attempt
+    startNewSegment(session, now, standingLevel(session));
     session.state = SessionState.TRACKING;
     session.targetLevel = newTargetLevel;
     session.endTime = null;

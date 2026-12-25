@@ -43,6 +43,7 @@
 import dataManager from '../../core/data-manager.js';
 import { readScoped, writeScoped } from '../../utils/character-key.js';
 import { createCuratedRecord } from '../../utils/persisted-record.js';
+import { getOfflineGaps, unionOfflineGaps } from './enhancement-session.js';
 
 const STORAGE_KEY = 'enhancementTracker_sessions';
 const TOMBSTONE_KEY = 'enhancementTracker_sessionTombstones';
@@ -292,8 +293,15 @@ function foldSessions(stored, held, graves, storedGraves = graves) {
                     // A gap one tab recorded is not lost to the other tab's newer copy
                     const gap = Math.max(gapOf(mine), gapOf(session));
                     const mineLast = mine.lastAttempt;
+                    const mineOffline = getOfflineGaps(mine);
                     if (storedIsNewer(session, mine)) adoptInPlace(mine, session);
                     if (gap > 0) mine.gapAttempts = gap;
+                    // The offline gaps likewise: recording one moves no stamp either
+                    const offline = unionOfflineGaps(
+                        getOfflineGaps(mine),
+                        unionOfflineGaps(mineOffline, getOfflineGaps(session))
+                    );
+                    if (offline.length > getOfflineGaps(mine).length) mine.offlineGaps = offline;
                     // ...nor the watermark that says how far it was counted: reconciliation moves
                     // no stamp, so a stale copy could otherwise win and count those attempts again
                     const through = gapWatermarkOf(mine.lastAttempt, mineLast, session.lastAttempt);

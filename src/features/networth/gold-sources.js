@@ -97,7 +97,12 @@
  */
 
 /** Milliseconds in a day */
-import { getMirrorUsage, getProtectionUsage } from '../enhancement/enhancement-session.js';
+import {
+    getMirrorUsage,
+    getOfflineGaps,
+    getProtectionUsage,
+    standingLevel,
+} from '../enhancement/enhancement-session.js';
 import { localDayKey, localDayStart } from './networth-calendar.js';
 import { stepBetween } from './networth-markers.js';
 import { ownPlayer } from '../../utils/combat-players.js';
@@ -732,6 +737,95 @@ function spanHasLeg(span) {
 }
 
 /**
+ * The offline gaps of an enhancement session that the offline row holds whole, in the order they happened.
+ *
+ * That row values the login's own item changes, which are the attempts' materials and the item's level
+ * change, so the enhancement row must not count them again. A gap whose window that row does not hold is
+ * left out here, and stays with the session. Two copies of one gap (each of two open tabs recorded it)
+ * overlap in attempts and count once.
+ * @param {Object} session - A stored enhancement session
+ * @param {Array<Array<number>>} offlineWindows - `[from, to]` epoch ms
+ * @returns {Array<Object>}
+ */
+function bookedOfflineGaps(session, offlineWindows) {
+    const booked = new Set((offlineWindows || []).map(([from, to]) => `${from}|${to}`));
+    const kept = [];
+    const gaps = getOfflineGaps(session).filter((gap) => booked.has(`${gap?.from}|${gap?.to}`));
+    for (const gap of gaps.sort((a, b) => a.leg - b.leg || a.count - b.count)) {
+        const before = kept.at(-1);
+        if (before?.leg === gap.leg && gap.startCount < before.count) continue;
+        kept.push(gap);
+    }
+    return kept;
+}
+
+/**
+ * A pricer for one session's item by level: the market, then the cost basis, else null.
+ * @param {Object} session - A stored enhancement session
+ * @param {Function} price - `(itemHrid, enhancementLevel) => number|null`
+ * @param {Function} basisPrice - Deeper cost-basis lookup
+ * @returns {Function} `(level) => number|null`
+ */
+function levelPricer(session, price, basisPrice) {
+    return (level) => {
+        let v = price(session.itemHrid, level);
+        if (!Number.isFinite(v)) v = basisPrice(session.itemHrid, level);
+        return Number.isFinite(v) ? v : null;
+    };
+}
+
+/**
+ * What a session's offline gaps put into its single-span net that the offline row holds: their level
+ * changes less what the session was charged for them. For a session whose old stretches carry no levels,
+ * which cannot be cut into legs.
+ * @param {Array<Object>} gaps - From {@link bookedOfflineGaps}
+ * @param {Function} value - `(level) => number|null`
+ * @returns {number} Coins
+ */
+function offlineGapNet(gaps, value) {
+    return gaps.reduce((sum, gap) => {
+        const from = value(gap.startLevel);
+        const to = value(gap.endLevel);
+        return sum + (from === null || to === null ? 0 : to - from) - gap.charged;
+    }, 0);
+}
+
+/**
+ * Cut a leg at the offline gaps in it, so what it gained and spent offline is in none of its parts.
+ *
+ * A gap at a level with no value is not cut out: the offline row leaves such a move out as well, and cutting
+ * there would leave a run unvalued that its own two ends can value. Only what the session was charged for
+ * that gap comes off.
+ * @param {Object} leg - `{ start, end, startLevel, endLevel, cost }`
+ * @param {Array<Object>} gaps - From {@link bookedOfflineGaps}
+ * @param {Function} value - `(level) => number|null`
+ * @returns {Array<Object>} The legs on each side of every gap, or the leg itself
+ */
+function cutAtOfflineGaps(leg, gaps, value) {
+    const parts = [];
+    let open = { ...leg };
+    // The leg's spend already in a finished part or left to the offline row
+    let settled = 0;
+    for (const gap of gaps) {
+        if (gap.leg !== leg.start) continue;
+        if (value(gap.startLevel) === null || value(gap.endLevel) === null) {
+            settled += gap.charged;
+            continue;
+        }
+        parts.push({
+            start: open.start,
+            end: Math.max(open.start, gap.end),
+            startLevel: open.startLevel,
+            endLevel: gap.startLevel,
+            cost: gap.spent - settled,
+        });
+        settled = gap.spent + gap.charged;
+        open = { ...leg, start: gap.start, end: Math.max(gap.start, leg.end), startLevel: gap.endLevel };
+    }
+    return [...parts, { ...open, cost: leg.cost - settled }];
+}
+
+/**
  * What a resumed or merged enhancement session added to the account, leg by leg, on the days
  * each leg ran.
  *
@@ -741,7 +835,8 @@ function spanHasLeg(span) {
  * stretch by duration rewrote days already shown — a cheap new leg took on an old leg's loss, and
  * a resume's empty stretch pulled new spending back onto the old days. A session without legs on
  * its stretches (never resumed or merged, or stored before they were kept) gets null and stays
- * on the single-span reading.
+ * on the single-span reading. So does one leg with an offline gap in it: the leg is cut there, and what
+ * happened in the gap is left to the offline row ({@link cutAtOfflineGaps}).
  *
  * @param {Object} session - A stored enhancement session
  * @param {number} start - The session's start, epoch ms
@@ -749,24 +844,22 @@ function spanHasLeg(span) {
  * @param {Function} [basisPrice] - Deeper cost-basis lookup, tried where the market is silent
  * A leg whose item cannot be priced at one of its levels is left out on its own; the legs that
  * can be valued are still booked, so a merge never erases history that was valued before it.
+ * @param {Array<Array<number>>} [offlineWindows] - The windows the offline row holds, `[from, to]` epoch ms
  *
  * @returns {{entries: Array<{day: string, amount: number}>, pricedLegs: number, unpricedLegs: number,
  *   unpricedDays: Array<string>}|null} Per-day amounts of the valued legs, how many legs were and
  *   were not valued, and the days the unvalued ones ran on (null: no legs)
  */
-export function enhancementLegNets(session, start, price, basisPrice = price) {
+export function enhancementLegNets(session, start, price, basisPrice = price, offlineWindows = []) {
     // The flag is the session's, not a leg's: which leg consumed the unpriced input is not recorded, so
     // no leg's spend can be trusted and the whole session is left to the single-span reading, which
     // reports it unvalued
     if (sessionHasUnpricedInput(session)) return null;
     const past = Array.isArray(session?.pastActiveSpans) ? session.pastActiveSpans : [];
-    if (past.length === 0 || !past.every(spanHasLeg) || !session?.itemHrid) return null;
+    const gaps = bookedOfflineGaps(session, offlineWindows);
+    if ((past.length === 0 && gaps.length === 0) || !past.every(spanHasLeg) || !session?.itemHrid) return null;
 
-    const value = (level) => {
-        let v = price(session.itemHrid, level);
-        if (!Number.isFinite(v)) v = basisPrice(session.itemHrid, level);
-        return Number.isFinite(v) ? v : null;
-    };
+    const value = levelPricer(session, price, basisPrice);
     const segmentStart = num(session.segmentStartTime) || start;
     const legs = [
         ...past.map((span) => ({ ...span, end: Math.max(span.start, num(span.end)) })),
@@ -776,10 +869,10 @@ export function enhancementLegNets(session, start, price, basisPrice = price) {
             startLevel: Number.isFinite(session.segmentStartLevel)
                 ? session.segmentStartLevel
                 : num(session.startLevel),
-            endLevel: num(session.currentLevel ?? session.startLevel),
+            endLevel: num((gaps.length > 0 ? standingLevel(session) : session.currentLevel) ?? session.startLevel),
             cost: num(session.totalCost) - num(session.segmentStartCost),
         },
-    ];
+    ].flatMap((leg) => cutAtOfflineGaps(leg, gaps, value));
 
     const entries = [];
     const unpricedDays = new Set();
@@ -2018,7 +2111,7 @@ export function attributeGoldSources(input) {
         const t = num(session?.startTime);
         if (!t) continue;
         // A resumed or merged run is valued leg by leg, each on its own days
-        const legs = enhancementLegNets(session, t, price, basisPrice);
+        const legs = enhancementLegNets(session, t, price, basisPrice, offlineWindows);
         if (legs) {
             // Every leg that can be valued is booked; one that cannot is left out on its own, and
             // the session counts as unpriced (none valued) or partly priced (some valued)
@@ -2030,12 +2123,16 @@ export function attributeGoldSources(input) {
             continue;
         }
         const shares = enhancementDayShares(session, t);
-        const net = enhancementSessionNet(session, price, basisPrice);
+        const gaps = bookedOfflineGaps(session, offlineWindows);
+        // Read at the level the last gap left the item at, which the recorded level may not show yet
+        const read = gaps.length > 0 ? { ...session, currentLevel: standingLevel(session) } : session;
+        const net = enhancementSessionNet(read, price, basisPrice);
         if (net === null) {
             if (shares.some(({ day }) => inWindow.has(day))) unpricedEnhancementSessions += 1;
             continue;
         }
-        for (const { day, share } of shares) add(day, 'enhancement', net * share);
+        const offline = offlineGapNet(gaps, levelPricer(session, price, basisPrice));
+        for (const { day, share } of shares) add(day, 'enhancement', (net - offline) * share);
     }
 
     // Every fill at today's valuation of what changed hands, the rule the other

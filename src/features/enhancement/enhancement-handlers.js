@@ -12,7 +12,13 @@ import { calculateSuccessXP, calculateFailureXP, calculateAdjustedAttemptCount }
 import { parseItemHash } from '../../utils/item-hash.js';
 import { runningAction } from '../../utils/combat-actions.js';
 import { priceAtLevel, priceGuarded, priceMirror } from '../../utils/enhancement-input-pricing.js';
-import { SessionState, getCurrentLegCounters, addGapAttempts } from './enhancement-session.js';
+import {
+    SessionState,
+    getCurrentLegCounters,
+    addGapAttempts,
+    addOfflineGap,
+    chargeOfflineGap,
+} from './enhancement-session.js';
 import { ENHANCEMENT_SOLVER_MAX_LEVEL } from '../../utils/game-maximums.js';
 
 // Id of the queue action the tracker last saw running as the enhance row. Read against
@@ -214,6 +220,32 @@ function isSameRun(session, active) {
 }
 
 /**
+ * Record the part of a reload gap that the login's Welcome Back items hold, so gold sources can leave it
+ * to the Offline row.
+ *
+ * Read off the login's own queue row, not the queue as it stands: an attempt that finished between the
+ * login and this module starting is not in those items, and a tracker switched on later in the page still
+ * finds that login's payload. A login that brought no items (a quick refresh) records nothing.
+ * @param {Object} session - The tracker's current session (mutated)
+ * @param {Object} active - The running enhance row
+ * @param {number} seenTo - The attempt count already accounted for
+ * @returns {Object|null} The recorded gap
+ */
+function recordOfflineGap(session, active, seenTo) {
+    const login = dataManager.characterData;
+    if (!(login?.offlineItems?.length > 0)) return null;
+    // The window exactly as the Offline row and the combat recorder name it
+    const from = Date.parse(login.character?.lastOfflineTime);
+    const to = Date.parse(login.currentTimestamp);
+    if (!(to > from)) return null;
+    const row = (login.characterActions || []).find((action) => action?.id === active.id);
+    if (!row || !(row.currentCount > seenTo)) return null;
+    const { itemHrid, level } = parseItemHash(row.primaryItemHash);
+    if (itemHrid !== session.itemHrid) return null;
+    return addOfflineGap(session, { from, to, startCount: seenTo, count: row.currentCount, endLevel: level });
+}
+
+/**
  * A page that comes up on a session already in progress: the game kept enhancing while no page
  * was connected, and the attempt that completed in that gap was never delivered as an
  * action_completed — the login snapshot already includes it. When the snapshot is exactly one
@@ -245,6 +277,7 @@ async function reconcileReloadGap(session, active) {
             // Remember how far the gap has been counted, so neither the next live attempt nor
             // another reload counts the same attempts again. The snapshot already includes its
             // own count, and the next live result is the one after it, so the whole delta is missed.
+            recordOfflineGap(session, active, seenTo);
             session.lastAttempt = { ...last, gapThrough: active.currentCount };
             addGapAttempts(session, delta);
             await enhancementTracker.saveSessions();
@@ -257,6 +290,7 @@ async function reconcileReloadGap(session, active) {
     if (delta !== 1) return;
 
     try {
+        const gap = recordOfflineGap(session, active, seenTo);
         await applyAttempt({
             session,
             action: active,
@@ -265,6 +299,10 @@ async function reconcileReloadGap(session, active) {
             newLevel: level,
             scored: true,
         });
+        if (gap) {
+            chargeOfflineGap(session, gap);
+            await enhancementTracker.saveSessions();
+        }
     } catch (error) {
         console.error('[EnhancementHandlers] Reconciling the reload gap failed:', error);
     }

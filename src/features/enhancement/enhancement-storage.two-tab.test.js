@@ -261,6 +261,29 @@ describe('two tabs saving the same sessions', () => {
         expect(c.sessions.s1).toMatchObject({ gapAttempts: 4, lastAttempt: { gapThrough: 14 } });
     });
 
+    test('an offline gap one tab recorded survives the other tab’s copy, once, on both sides', async () => {
+        const gap = (from, charged = 0) => ({ from, to: from + 50, leg: 1, startCount: 1, count: 2, charged });
+        settings().set(SESSIONS, { s1: session('s1', 100, 1), s2: session('s2', 100, 1) });
+        const a = await openTab();
+        const b = await openTab();
+
+        a.sessions.s1.offlineGaps = [gap(10), gap(200)];
+        await a.saveSessions(a.sessions);
+        await a.flushSessionWrites();
+        // B is newer, holds the first login's gap as it charged it, and never saw the second
+        Object.assign(b.sessions.s1, { lastUpdateTime: 300, totalAttempts: 5, offlineGaps: [gap(10, 332)] });
+        await b.saveSessions(b.sessions);
+        await b.flushSessionWrites();
+        expect(stored().s1).toMatchObject({ totalAttempts: 5, offlineGaps: [gap(10, 332), gap(200)] });
+
+        // A takes B's copy and agrees with it
+        await a.saveSessions(a.sessions);
+        await a.flushSessionWrites();
+        expect(a.sessions.s1.offlineGaps).toEqual([gap(10, 332), gap(200)]);
+        expect(stored().s1.offlineGaps).toEqual([gap(10, 332), gap(200)]);
+        expect(stored().s2).not.toHaveProperty('offlineGaps');
+    });
+
     test('a gap watermark from a different action is never taken', async () => {
         const withLast = (actionId) => ({
             ...session('s1', 100, 10),
