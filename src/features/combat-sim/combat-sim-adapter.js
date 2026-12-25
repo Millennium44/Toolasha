@@ -1013,6 +1013,9 @@ function decodeShykaiImport(jsonString, clientData) {
             dto.scrollBuffs = slotData.scrollBuffs.filter((typeHrid) => COMBAT_SCROLL_BUFF_TYPES.includes(typeHrid));
         }
 
+        // Moo Pass (Toolasha extension): only the exporter's own is ever written
+        if (slotData.mooPass === true) dto.mooPass = true;
+
         // Achievement combat buffs. Toolasha's own export (see
         // `buildShykaiExportPlayer`) carries the resolved buffs and their
         // off-set directly (`achievementCombatBuffs`/`achievementBuffsOff`),
@@ -1247,6 +1250,8 @@ export function buildShykaiExportPlayer(dto, name, gameData) {
         // never had.
         exportObj.achievementBuffsManual = Boolean(dto.achievementBuffsManual);
     }
+
+    if (dto.mooPass === true) exportObj.mooPass = true;
 
     if (Array.isArray(dto.scrollBuffs) && dto.scrollBuffs.length) {
         exportObj.scrollBuffs = [...dto.scrollBuffs];

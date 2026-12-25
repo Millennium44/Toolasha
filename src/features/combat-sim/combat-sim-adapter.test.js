@@ -1742,6 +1742,12 @@ describe('buildShykaiExportPlayer round trips through parseShykaiImport', () => 
         };
     }
 
+    test('Moo Pass survives Export then Import', () => {
+        const back = (dto) => parseShykaiImport(JSON.stringify(buildShykaiExportPlayer(dto, 'Milkman'))).players[0];
+        expect(back({ ...fullDTO(), mooPass: true }).mooPass).toBe(true);
+        expect(back(fullDTO()).mooPass).toBeUndefined();
+    });
+
     test('an unknown Intelligence level exports as a number plus a marker and re-imports as unknown', () => {
         const dto = { ...fullDTO(), intelligenceUnknown: true };
         const exportObj = buildShykaiExportPlayer(dto, 'Milkman');

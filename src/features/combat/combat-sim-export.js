@@ -620,6 +620,9 @@ export function constructSelfPlayer(characterObj, clientObj) {
     const selfTalismans = slottedCombatTalismansForSim(characterObj.characterTalismans);
     if (selfTalismans) playerObj.player.slottedTalismans = selfTalismans;
 
+    // Your own Moo Pass: its wisdom is in the sim's XP rate (a shared profile says nothing about a teammate's)
+    if (characterObj.mooPassBuffs?.length > 0) playerObj.mooPass = true;
+
     // Extract completed achievements
     playerObj.achievements = {};
     if (characterObj.characterAchievements) {
