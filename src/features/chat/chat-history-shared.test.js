@@ -829,6 +829,70 @@ describe('one game tab switching characters in place', () => {
         return snapshot;
     }
 
+    test('a line whose write still waits in storage survives turning the feature off and on', async () => {
+        const page = await openPage('101');
+        await page.persistence.load();
+        const storage = (await import('../../core/storage.js')).default;
+        const set = storage.set;
+        // The real storage holds a debounced write back, where no read sees it, until a newer one replaces it
+        const queued = vi
+            .spyOn(storage, 'set')
+            .mockImplementation((key, value, store, immediate) =>
+                immediate ? set(key, value, store, immediate) : new Promise(() => {})
+            );
+        try {
+            page.persistence.record(PARTY, line('Ada', 'just said', 1));
+            page.persistence.flush();
+            expect(stored(ownKey('101'), PARTY)).toEqual([]);
+
+            const snapshot = await switchTo(page, '101');
+
+            expect(texts(snapshot[PARTY])).toEqual(['just said']);
+        } finally {
+            queued.mockRestore();
+        }
+    });
+
+    describe('after another game tab took the same character over', () => {
+        /** An old tab that read Ada's record before a second tab opened on her and saved more of it. */
+        async function takenOver() {
+            const old = await openPage('101');
+            await old.persistence.load();
+            old.persistence.record(PARTY, line('Ada', 'before the second tab', 1));
+            await old.persistence.flush();
+
+            const second = await openPage('101');
+            await second.persistence.load();
+            second.persistence.record(PARTY, line('Ada', 'said in the second tab', 2));
+            second.persistence.record(WHISPER, line('Eve', 'whispered to the second tab', 3));
+            await second.persistence.flush();
+            return old;
+        }
+
+        test('the old tab switching away leaves what the second one saved', async () => {
+            await switchTo(await takenOver(), '202');
+
+            expect(stored(ownKey('101'), PARTY)).toEqual(['before the second tab', 'said in the second tab']);
+            expect(stored(ownKey('101'), WHISPER)).toEqual(['whispered to the second tab']);
+        });
+
+        test('so does one that only read the record, and one that still owes a public line', async () => {
+            shared.db[ownKey('101')] = { v: 1, savedAt: 1, tabs: { [PARTY]: [line('Ada', 'yesterday', 0)] }, live: {} };
+            const old = await openPage('101');
+            await old.persistence.load();
+            const second = await openPage('101');
+            await second.persistence.load();
+            second.persistence.record(PARTY, line('Ada', 'said in the second tab', 2));
+            await second.persistence.flush();
+            old.persistence.record(GLOBAL, line('Zed', 'a public line', 4));
+
+            await switchTo(old, '202');
+
+            expect(stored(ownKey('101'), PARTY)).toEqual(['yesterday', 'said in the second tab']);
+            expect(stored(pub(GLOBAL), GLOBAL)).toEqual(['a public line']);
+        });
+    });
+
     test('the departing character’s own tabs are written under its own key before the arriving one reads', async () => {
         const page = await openPage('101', 'g1');
         await page.persistence.load();

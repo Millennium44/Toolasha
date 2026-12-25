@@ -2578,8 +2578,10 @@ class ChatHistoryPersistence {
         this.writeOwed = false;
         /** @type {Map<string, {failures: number, at: number}>} Shared records backing off after a failed write */
         this.sharedRetry = new Map();
-        /** Whether the character's own record has something no landed write holds (set until the first write) */
+        /** Whether the character's own record has something no landed write holds (set until the first read or write) */
         this.ownStale = true;
+        /** @type {object|null} The own record's last write, while storage has not said it landed */
+        this.ownWrite = null;
         /** @type {Promise<boolean>|null} The split of the pre-split public record this session started, if any */
         this.migration = null;
         /** Reads in a row that failed, and the earliest time a socket line may start another; see `_noteLoadFailed`. */
@@ -3109,7 +3111,8 @@ class ChatHistoryPersistence {
             this.legacy = Object.keys(legacy).length ? legacy : null;
             // The character's own record still holds them in `tabs` until it is written.
             if (Object.keys(outOfPlace).length) this.dirty = true;
-            this.ownStale = true;
+            // Read a moment ago: only what was waiting before the read, or was just moved into `legacy`, is unwritten.
+            this.ownStale = this.dirty;
 
             // What this session has reported wins over what was stored.
             const storedLive = {};
@@ -3569,15 +3572,22 @@ class ChatHistoryPersistence {
         // record alone (a retry, a stale hand-off), with nothing of the character's
         // changed since its last write. A failing shared record must not rewrite it
         // on every retry.
+        // Nor may a tab that is leaving with nothing new in it: another tab may have taken this character over
+        // since (the game keeps one connection per character), and this copy, read before that, would replace
+        // the party and whisper lines the other tab has saved. A write still queued in storage is new: the next
+        // session's read would not see it.
         const ownChanged =
             this.ownStale || [...dirtyTabs].some((tabKey) => recordKeyFor(tabKey, context) === context.charKey);
         const writes = [];
-        if (!options.timer || ownChanged) {
+        if (ownChanged || (leaving ? this.ownWrite : !options.timer)) {
             const ownTabs = { ...(groups[context.charKey] || {}) };
             this.ownStale = false;
+            const write = {};
+            this.ownWrite = write;
             writes.push(
                 (async () => {
                     const ok = await this._writeOwn(context.charKey, ownTabs, immediate);
+                    if (this.ownWrite === write) this.ownWrite = null;
                     if (!ok && stillOurs(ticket)) this.ownStale = true;
                     return ok;
                 })()
@@ -4326,6 +4336,7 @@ class ChatHistoryPersistence {
         this.writeOwed = false;
         this.sharedRetry = new Map();
         this.ownStale = true;
+        this.ownWrite = null;
         // The split itself runs on to its end; it is storage only, and the next session must not wait on it.
         this.migration = null;
         clearLineMemos();
