@@ -71,8 +71,7 @@ const actionDetailMap = {
 };
 
 const { default: dataManager } = await import('../core/data-manager.js');
-const { getProductionCostDetailed, getProductionChainTime, getProductionChainActions } =
-    await import('./enhancement-pricing.js');
+const { getProductionCostDetailed, getProductionChainTime } = await import('./enhancement-pricing.js');
 
 function stock(id, itemHrid, count, itemLocationHrid = INV) {
     handlers.get('items_updated')({ endCharacterItems: [{ id, itemHrid, itemLocationHrid, count }] });
@@ -150,20 +149,15 @@ describe('worst-case Artisan rounds the inputs of a crafted item per craft', () 
     });
 });
 
-describe('one acquisition route for the cost, the chain time and the chain actions', () => {
+describe('one acquisition route for the cost and the chain time', () => {
     const WC = 'worst-case';
     // Upgrade bar: 270 crafted averaged, 300 crafted whole, 285 on the market
     test('worst-case buys the bar everywhere; the default crafts it everywhere', () => {
         expect(getProductionCostDetailed('/items/iron_blade', 'ask', 'profit', WC).cost).toBe(285);
         expect(getProductionChainTime('/items/iron_blade', WC)).toBe(4);
-        expect(getProductionChainActions('/items/iron_blade', WC)).toEqual(['/actions/crafting/iron_blade']);
 
         expect(getProductionCostDetailed('/items/iron_blade').cost).toBeCloseTo(270, 9);
         expect(getProductionChainTime('/items/iron_blade')).toBe(10);
-        expect(getProductionChainActions('/items/iron_blade')).toEqual([
-            '/actions/crafting/iron_blade',
-            '/actions/crafting/iron_bar',
-        ]);
         // the cache keeps the two modes apart
         expect(getProductionChainTime('/items/iron_blade', WC)).toBe(4);
     });

@@ -462,35 +462,6 @@ export function getProductionChainTime(itemHrid, artisanMode = null) {
 }
 
 /**
- * The actions {@link getProductionChainTime} adds up for an item, in order: the item's own producing action, then
- * its upgrade item's when crafting that is cheaper than buying it, and so on down the chain. The same walk and the
- * same condition, so a caller that wants what the chain teaches (not only how long it takes) sees the same actions.
- *
- * @param {string} itemHrid - Item HRID
- * @param {string|null} [artisanMode=null] - As for {@link getProductionChainTime}
- * @returns {string[]} Action hrids, empty when the item has no timed producing action
- */
-export function getProductionChainActions(itemHrid, artisanMode = null) {
-    const gameData = dataManager.getInitClientData();
-    if (!gameData?.actionDetailMap) return [];
-
-    const actions = [];
-    const seen = new Set();
-    let current = itemHrid;
-    while (current && !seen.has(current)) {
-        seen.add(current);
-        const found = findProducingAction(current, { primaryOnly: true, actionDetailMap: gameData.actionDetailMap });
-        const action = found?.action;
-        if (!action || !action.baseTimeCost) break;
-        actions.push(found.actionHrid);
-        if (!action.upgradeItemHrid) break;
-        if (!isUpgradeItemCrafted(action.upgradeItemHrid, artisanMode)) break;
-        current = action.upgradeItemHrid;
-    }
-    return actions;
-}
-
-/**
  * Whether an upgrade item is crafted rather than bought: the choice getProductionCostDetailed makes for the same
  * item on the profit Buy side.
  * @param {string} upgradeItemHrid - The upgrade item

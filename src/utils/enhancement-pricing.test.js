@@ -98,7 +98,6 @@ const {
     getProductionCost,
     getProductionCostDetailed,
     getProductionChainTime,
-    getProductionChainActions,
     TRAINEE_SHOP_PRICE,
 } = await import('./enhancement-pricing.js');
 
@@ -569,7 +568,7 @@ describe('a refined untradable cape is its refinement stones alone', () => {
     });
 });
 
-describe('getProductionChainActions', () => {
+describe('getProductionChainTime', () => {
     function chain() {
         game.items['/items/chain_x'] = { name: 'X' };
         game.items['/items/chain_y'] = { name: 'Y' };
@@ -592,17 +591,15 @@ describe('getProductionChainActions', () => {
         game.apiVersion++;
     }
 
-    test('lists the same actions the chain time adds up, down through a crafted upgrade item', () => {
+    test('adds up the actions down through a crafted upgrade item', () => {
         chain();
-        expect(getProductionChainActions('/items/chain_x')).toEqual(['/actions/make_chain_x', '/actions/make_chain_y']);
         expect(getProductionChainTime('/items/chain_x')).toBe(15);
     });
 
-    test('an upgrade item that is cheaper to buy ends the chain, as it does for the time', () => {
+    test('an upgrade item that is cheaper to buy ends the chain', () => {
         chain();
         game.prices['/items/chain_y:0'] = { ask: 100, bid: 90 };
         game.apiVersion++;
-        expect(getProductionChainActions('/items/chain_x')).toEqual(['/actions/make_chain_x']);
         expect(getProductionChainTime('/items/chain_x')).toBe(10);
     });
 
@@ -619,17 +616,15 @@ describe('getProductionChainActions', () => {
         game.buyMode = 'bid';
         expect(getProductionCostDetailed('/items/chain_x', 'bid').cost).toBe(300); // Y bought
         expect(getProductionChainTime('/items/chain_x')).toBe(10);
-        expect(getProductionChainActions('/items/chain_x')).toEqual(['/actions/make_chain_x']);
 
         // The reverse: cheaper to buy at ask, cheaper to craft at bid
         game.prices['/items/chain_y:0'] = { ask: 495, bid: 490 };
         game.apiVersion++;
         expect(getProductionCostDetailed('/items/chain_x', 'bid').cost).toBe(480); // Y crafted
         expect(getProductionChainTime('/items/chain_x')).toBe(15);
-        expect(getProductionChainActions('/items/chain_x')).toEqual(['/actions/make_chain_x', '/actions/make_chain_y']);
     });
 
-    test('an item nothing produces has no chain', () => {
-        expect(getProductionChainActions('/items/nothing_makes_this')).toEqual([]);
+    test('an item nothing produces has no chain time', () => {
+        expect(getProductionChainTime('/items/nothing_makes_this')).toBe(0);
     });
 });
