@@ -226,6 +226,45 @@ function line(label, value, color = COLORS.text, title = '') {
 }
 
 /**
+ * What feeds the decompose leg, in the counts the batch queues.
+ * @param {Object} batch - From `batchForSpec`
+ * @param {Object|null} loop - From `calculateStarfruitLoop`
+ * @param {string} fruit - The fruit's name
+ * @returns {string} The leg's tooltip
+ */
+function decomposeSource(batch, loop, fruit) {
+    const used = batch.decomposeActions * (loop?.decomposeBulk || 1);
+    if (batch.max) return `Uses ${formatWithSeparator(used)} of the ${fruit} you hold.`;
+    if (used <= 0) return 'No decompose in this plan.';
+    if (batch.forageActions <= 0) return `Uses ${formatWithSeparator(used)} of the ${fruit} you hold.`;
+    const held = batch.fill?.fruitHeld ?? batch.held?.fruit ?? 0;
+    const total = formatWithSeparator(Math.floor(batch.fruit));
+    return held > 0
+        ? `Sized to the ${total} ${fruit}: the ${formatWithSeparator(held)} you hold plus what the forage leg yields.`
+        : `Sized to the ${total} ${fruit} the forage leg yields.`;
+}
+
+/**
+ * What feeds the coinify leg, held essence included.
+ * @param {Object} batch - From `batchForSpec`
+ * @param {Object|null} loop - From `calculateStarfruitLoop`
+ * @param {string} essence - The essence's name
+ * @returns {string} The leg's tooltip
+ */
+function coinifySource(batch, loop, essence) {
+    const bulk = loop?.coinifyBulk || 1;
+    const held = batch.fill?.essenceHeld ?? batch.max?.essenceHeld ?? batch.held?.essence ?? 0;
+    const total = formatWithSeparator(Math.floor(batch.essence));
+    if (held > 0 && batch.decomposeActions <= 0) {
+        const used = formatWithSeparator(batch.coinifyActions * bulk);
+        return `Uses ${used} of the ${essence} you hold, ${bulk} to an action.`;
+    }
+    return held > 0
+        ? `Sized to the ${total} ${essence}: the ${formatWithSeparator(held)} you hold plus what the decompose leg yields, ${bulk} to an action.`
+        : `Sized to the ${total} ${essence} the decompose leg yields, ${bulk} to an action.`;
+}
+
+/**
  * Coins, said the way this panel says them.
  * @param {number|null|undefined} value - Coins
  * @returns {string} e.g. "1.2M", or "—"
@@ -1526,18 +1565,13 @@ class IronCowFarmPanel {
                 'Decompose',
                 formatWithSeparator(batch.decomposeActions),
                 COLORS.good,
-                batch.max
-                    ? `Uses ${formatWithSeparator(Math.floor(batch.fruit))} of the ${fruit} you hold.`
-                    : batch.fill
-                      ? `Sized to the ${formatWithSeparator(Math.floor(batch.fruit))} ${fruit}: the ${formatWithSeparator(batch.fill.fruitHeld)} you hold plus what the forage leg yields.`
-                      : `Sized to the ${formatWithSeparator(Math.floor(batch.fruit))} ${fruit} the forage leg yields.`
+                decomposeSource(batch, loop, fruit)
             ),
             line(
                 'Coinify',
                 formatWithSeparator(batch.coinifyActions),
                 COLORS.good,
-                `Sized to the ${formatWithSeparator(Math.floor(batch.essence))} ${essence} the decompose leg yields, ` +
-                    `${loop?.coinifyBulk || 1} to an action.`
+                coinifySource(batch, loop, essence)
             ),
             ...this._creditLines(shown)
         );

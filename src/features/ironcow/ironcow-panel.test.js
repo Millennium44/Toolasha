@@ -2251,3 +2251,57 @@ describe('queued action item labels', () => {
         expect(ironCowFarmPanel._actionLabel({ actionHrid: '/actions/missing' })).toBeNull();
     });
 });
+
+describe('the leg tooltips after the holdings credit', () => {
+    const tooltip = (name) =>
+        [...ironCowFarmPanel.panel.querySelectorAll('div[title]')].find((row) => row.firstChild?.textContent === name)
+            .title;
+
+    /** A bell target, so the batch comes from balanceBatch + applyHoldings. 10 bells here is 3,423 fruit */
+    const bellTarget = async (held) => {
+        plan.state = character({ holdingsCredited: true, ...held });
+        ironCowFarmPanel.show();
+        await ironCowFarmPanel.refresh();
+        ironCowFarmPanel._setBatchBells(10);
+    };
+
+    test('held fruit is named beside what the forage leg yields', async () => {
+        await bellTarget({ starfruitHeld: 1000 });
+
+        expect(tooltip('Decompose')).toBe(
+            'Sized to the 3,423 Star Fruit: the 1,000 you hold plus what the forage leg yields.'
+        );
+    });
+
+    test('held essence shrinks the fruit quoted and is named in the essence', async () => {
+        // 3,000 essence saves 1,000 of the 3,423 decomposes, and their foraging
+        await bellTarget({ essenceHeld: 3000 });
+
+        expect(tooltip('Decompose')).toBe('Sized to the 2,423 Star Fruit the forage leg yields.');
+        expect(tooltip('Coinify')).toBe(
+            'Sized to the 10,269 Foraging Essence: the 3,000 you hold plus what the decompose leg yields, 10 to an action.'
+        );
+    });
+
+    test('essence covering the whole plan quotes only what coinify takes of it', async () => {
+        await bellTarget({ essenceHeld: 50_000 });
+
+        expect(tooltip('Decompose')).toBe('No decompose in this plan.');
+        expect(tooltip('Coinify')).toBe('Uses 10,260 of the Foraging Essence you hold, 10 to an action.');
+    });
+
+    test('fruit covering every decompose is used from the bag, not said to be foraged', async () => {
+        await bellTarget({ starfruitHeld: 90_000 });
+
+        expect(tooltip('Decompose')).toBe('Uses 3,423 of the Star Fruit you hold.');
+    });
+
+    test('held fruit that fills more than the duration quotes only what the decompose takes', async () => {
+        plan.state = character({ holdingsCredited: true, starfruitHeld: 1_000_000 });
+        ironCowFarmPanel.show();
+        await ironCowFarmPanel.refresh();
+
+        // 16h holds 2,215 decomposes and their coinifies; the rest of the fruit stays in the bag
+        expect(tooltip('Decompose')).toMatch(/^Uses 2,\d{3} of the Star Fruit you hold\.$/);
+    });
+});
