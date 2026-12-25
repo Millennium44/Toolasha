@@ -986,13 +986,40 @@ async function planPass(params, shared, cap, reuse, retry) {
         if (aborted) break;
     }
 
-    const greedySims = shared.sims;
     let chosen = applied;
-    let improved = false;
-    if (!aborted && applied.length && current.clearRate >= goalRate - RATE_EPSILON) {
-        const better = await improvePlan({
+    // Short with every candidate weighed: a slot taken by a good-value row may have shut out the stronger one that
+    // reaches. (A capped run is not final: the retry with the full pool swaps instead.)
+    if (!aborted && !trimmed && applied.length && current.clearRate < goalRate - RATE_EPSILON) {
+        const swapped = await swapForReach({
             chosen: applied,
-            unchosen: pool.filter((row) => !applied.includes(row)),
+            rate: current.clearRate,
+            pool,
+            goalRate,
+            measure: (set) => {
+                report(0.98, {
+                    current: 1,
+                    total: 1,
+                    description: 'Short of the goal: trying stronger upgrades for the slots taken',
+                });
+                return run(set.reduce((acc, row) => applySkillingCandidate(acc, row.candidate, targetSkill), baseSetup))
+                    .clearRate;
+            },
+            abortSignal,
+            yieldFn,
+        });
+        if (abortSignal?.()) aborted = true;
+        else if (swapped) {
+            chosen = swapped.set;
+            current = { ...current, clearRate: swapped.rate };
+        }
+    }
+
+    const greedySims = shared.sims;
+    let improved = false;
+    if (!aborted && chosen.length && current.clearRate >= goalRate - RATE_EPSILON) {
+        const better = await improvePlan({
+            chosen,
+            unchosen: pool.filter((row) => !chosen.includes(row)),
             reaches: (set) => {
                 report(0.98, {
                     current: 1,
@@ -1012,44 +1039,47 @@ async function planPass(params, shared, cap, reuse, retry) {
         // A Stop during the improvement pass is a stopped search, not a best plan
         if (abortSignal?.()) aborted = true;
         if (better && !aborted) {
-            improved = true;
+            // Only the greedy set is "the greedy one" the summary line compares with
+            improved = chosen === applied;
             chosen = better;
-            // The steps are re-derived for the new set, in order, so each row's
-            // clear rate is the one after that step and the ones before it
-            steps.length = 0;
-            let walk = baseSetup;
-            let before = baselineRate;
-            const costs = costsTogether(chosen);
-            for (const row of chosen) {
-                walk = applySkillingCandidate(walk, row.candidate, targetSkill);
-                current = run(walk);
-                const step = {
-                    index: steps.length + 1,
-                    row,
-                    description: row.candidate?.description || 'Upgrade',
-                    cost: costs[steps.length],
-                    cumulative: sumCosts(costs.slice(0, steps.length + 1)),
-                    clearRate: current.clearRate,
-                    gain: current.clearRate - before,
-                    maxRoomLevel: null,
-                    floor: null,
-                };
-                before = current.clearRate;
-                if (measureMax) {
-                    report(0.98, {
-                        current: 1,
-                        total: 1,
-                        description: `Measuring the cheaper set, step ${steps.length + 1}`,
-                    });
-                    const found = await measureMax(walk);
-                    if (found?.aborted) aborted = true;
-                    else if (found?.cleared) {
-                        step.maxRoomLevel = found.maxLevel;
-                        step.floor = labyrinthFloorForLevel(found.maxLevel);
-                    }
+        }
+    }
+    if (chosen !== applied && !aborted) {
+        // The steps are re-derived for the new set, in order, so each row's
+        // clear rate is the one after that step and the ones before it
+        steps.length = 0;
+        let walk = baseSetup;
+        let before = baselineRate;
+        const costs = costsTogether(chosen);
+        for (const row of chosen) {
+            walk = applySkillingCandidate(walk, row.candidate, targetSkill);
+            current = run(walk);
+            const step = {
+                index: steps.length + 1,
+                row,
+                description: row.candidate?.description || 'Upgrade',
+                cost: costs[steps.length],
+                cumulative: sumCosts(costs.slice(0, steps.length + 1)),
+                clearRate: current.clearRate,
+                gain: current.clearRate - before,
+                maxRoomLevel: null,
+                floor: null,
+            };
+            before = current.clearRate;
+            if (measureMax) {
+                report(0.98, {
+                    current: 1,
+                    total: 1,
+                    description: `Measuring the final set, step ${steps.length + 1}`,
+                });
+                const found = await measureMax(walk);
+                if (found?.aborted) aborted = true;
+                else if (found?.cleared) {
+                    step.maxRoomLevel = found.maxLevel;
+                    step.floor = labyrinthFloorForLevel(found.maxLevel);
                 }
-                steps.push(step);
             }
+            steps.push(step);
         }
     }
 
@@ -1069,6 +1099,39 @@ async function planPass(params, shared, cap, reuse, retry) {
         trimmed,
         reuse: ranking,
     };
+}
+
+/**
+ * Raise a plan that fell short by swapping, one row at a time, the unchosen row that lifts the clear rate most in
+ * place of whatever it conflicts with, until the goal is met or no swap helps (within the simulation budget).
+ *
+ * @param {Object} params
+ * @param {Array<Object>} params.chosen - The greedy plan, in order
+ * @param {number} params.rate - Its clear rate
+ * @param {Array<Object>} params.pool - Every row weighed
+ * @param {number} params.goalRate
+ * @param {function(Array<Object>): number} params.measure - Simulates a set; its clear rate
+ * @param {Function} [params.abortSignal]
+ * @param {function(): Promise<void>} params.yieldFn
+ * @returns {Promise<{set: Array<Object>, rate: number}|null>} The stronger set, or null when none was found
+ */
+async function swapForReach({ chosen, rate, pool, goalRate, measure, abortSignal, yieldFn }) {
+    let best = { set: chosen, rate };
+    let budget = PLAN_IMPROVE_SIM_BUDGET;
+    while (best.rate < goalRate - RATE_EPSILON) {
+        const from = best;
+        for (const row of pool) {
+            if (from.set.includes(row)) continue;
+            if (budget-- <= 0 || abortSignal?.()) return best.set === chosen ? null : best;
+            await yieldFn();
+            const kept = from.set.filter((other) => !skillingCandidatesConflict(other.candidate, row.candidate));
+            const set = [...kept, row];
+            const reached = measure(set);
+            if (reached > best.rate + GAIN_EPSILON) best = { set, rate: reached };
+        }
+        if (best === from) break;
+    }
+    return best.set === chosen ? null : best;
 }
 
 /**

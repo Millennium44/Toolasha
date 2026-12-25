@@ -1291,6 +1291,60 @@ describe('a jewelry swap offered once per kit is one purchase', () => {
     });
 });
 
+describe('a slot taken by a good-value upgrade does not hide the one that reaches the goal', () => {
+    // top_a (+0.10) is the better value, top_b (+0.12) the only body piece strong enough with the legs
+    const rows = () => [
+        gearRow('/items/top_a', BODY, 100, 0.1),
+        gearRow('/items/top_b', BODY, 10_000, 0.12),
+        gearRow('/items/legs_a', LEGS, 100, 0.08, { currentHrid: '/items/old_legs' }),
+    ];
+    const plan = (goalRate, extra = {}) =>
+        planSkillingGoal({
+            baseSetup: baseSetup(),
+            rows: rows(),
+            evaluate,
+            goalRoomLevel: 50,
+            goalRate,
+            yieldFn: async () => {},
+            ...extra,
+        });
+
+    test('the plan swaps to the stronger piece and reaches the goal', async () => {
+        const result = await plan(0.7);
+        expect(result.reached).toBe(true);
+        expect(result.steps.map((s) => s.row.candidate.upgradeHrid).sort()).toEqual(['/items/legs_a', '/items/top_b']);
+        expect(result.steps.at(-1).clearRate).toBeCloseTo(0.7, 10);
+        expect(result.steps.at(-1).cumulative).toEqual(result.totals);
+        expect(result.totals.gold).toBe(10_100);
+        // Nothing cheaper than the greedy set was found: the greedy set never reached
+        expect(result.improved).toBe(false);
+    });
+
+    test('a goal no set reaches still says so, with the best any set reached', async () => {
+        const result = await plan(0.95);
+        expect(result.reached).toBe(false);
+        expect(result.finalRate).toBeCloseTo(0.7, 10);
+        expect(renderPlanHtml(result, { goalText: 'x' })).toContain(
+            'Not reachable even weighing all 3 candidates (best reached 70.0%)'
+        );
+    });
+
+    test('a Stop while swapping reports a stopped search on the steps taken', async () => {
+        let swapping = false;
+        const result = await plan(0.7, {
+            onProgress: (e) => {
+                if (e.description.startsWith('Short of the goal')) swapping = true;
+            },
+            abortSignal: () => swapping,
+        });
+        expect(swapping).toBe(true);
+        expect(result.aborted).toBe(true);
+        expect(result.reached).toBe(false);
+        expect(result.finalRate).toBeCloseTo(0.68, 10);
+        expect(result.steps.at(-1).clearRate).toBeCloseTo(0.68, 10);
+    });
+});
+
 describe('a plan that falls short retries with every candidate', () => {
     const slot = (i) => `/equipment_types/slot_${i}`;
     const BONUS = { '/items/small': 0.01, '/items/big': 0.3 };
@@ -1493,7 +1547,8 @@ describe('a plan that falls short retries with every candidate', () => {
             expect(result.reached).toBe(false);
             expect(result.finalRate).toBeCloseTo(0.7, 10);
             expect(result.steps.map((s) => s.row.candidate.upgradeHrid)).toEqual(['/items/a', '/items/b']);
-            expect(result.poolSize).toBe(2);
+            // The full-pool run swaps C back out for B, so it matches the capped run and is the one returned
+            expect(result.poolSize).toBe(3);
             expect(result.sims).toBe(calls.n);
             const html = renderPlanHtml(result, { goalText: '90%' });
             expect(html).toContain('Not reachable even weighing all 3 candidates (best reached 70.0%)');
