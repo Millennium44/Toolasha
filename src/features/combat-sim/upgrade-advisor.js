@@ -3777,6 +3777,8 @@ function enhancementMarketTrade(candidate) {
     const bought = priceAtLevel(candidate.currentHrid, candidate.upgradeLevel);
     // A cape's assumed value is what it is worth owned, not an offer to sell it: no trade to open
     if (bought.assumed || bought.partial) return null;
+    // Only a bid at the target, in a mode that buys at the ask: there is no copy to buy
+    if (bought.bidOnly) return null;
     const buy = bought.price;
     if (!(buy > 0)) return null;
     // The profit context, as `priceAtLevel` reads the buy: with no context the resolver reads the ask whatever the
@@ -4812,7 +4814,8 @@ function resolveUpgradeBuyPriceDirect(itemHrid, enhancementLevel, gameData, { is
         // The same side as the base-plus-enhance alternative below: the profit mode's buy price at this
         // level, not the raw ask, so the two rungs of the ladder cannot disagree about the rule
         const listed = priceAtLevel(itemHrid, enhancementLevel);
-        if (listed.price > 0) {
+        // A lone bid is not a listing: nobody sells one at it, however low it is
+        if (listed.price > 0 && !listed.bidOnly) {
             return { price: listed.price, source: 'market' };
         }
 
@@ -5331,11 +5334,11 @@ function advisorRouteComparison(candidate, gameData, isSelf) {
             patientTickPrice
         );
     // A Buy is priced by the advisor's own buy rule, so both models read one book the same way: the
-    // ask-inflation guard and shop floor at +0, the mode's side with its cross-fill above it. A
+    // ask-inflation guard and shop floor at +0, the mode's side above it (a lone bid is not an ask). A
     // production-cost figure with no quote behind it is the craft route's business, not a purchase
     const buy = (hrid, atLevel) => {
         const priced = atLevel > 0 ? priceAtLevel(hrid, atLevel) : priceBase(hrid, { useCraftingCost: false });
-        if (!(priced?.price > 0) || priced.partial || priced.assumed) return null;
+        if (!(priced?.price > 0) || priced.partial || priced.assumed || priced.bidOnly) return null;
         const book = getItemPrices(hrid, atLevel);
         const quoted = (book?.ask > 0 && !book.askEstimated) || (book?.bid > 0 && !book.bidEstimated);
         return quoted || !priced.estimated ? priced.price : null;
