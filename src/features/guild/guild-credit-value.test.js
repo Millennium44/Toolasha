@@ -993,6 +993,62 @@ describe('guild credit value — exchange advisor sell/rebuy math', () => {
         expect(advisor.textContent).not.toContain(formatKMB(baseNet));
     });
 
+    test.each([
+        ['typing', '60', 'input'],
+        ['the short form', '6K', 'input'],
+        ['the game rounding the box when it is left', '60', 'focusout'],
+    ])('the advice follows the amount: %s', async (_how, typed, eventName) => {
+        const modal = buildAdvisorModal('Trade Credit', { spriteId: 'iron_bar', quantity: 5 });
+        game.observers['GuildPanel_exchangeModalContent'](modal);
+        try {
+            expect(modal.querySelector('.mwi-exchange-advisor').textContent).toContain('Direct exchange');
+            const input = modal.querySelector('input');
+            input.value = typed;
+            input.dispatchEvent(new Event(eventName, { bubbles: true }));
+            const items = typed === '6K' ? 6000 : 60;
+            await vi.waitFor(() => {
+                const text = modal.querySelector('.mwi-exchange-advisor').textContent;
+                expect(text).toContain(`${(items / 5).toLocaleString()} credits`);
+                expect(text).toContain(formatKMB(items * Math.floor(280 * (1 - MARKET_TAX))));
+            });
+        } finally {
+            guildCreditValue.cleanup();
+        }
+    });
+
+    test('the Max button survives the redraw its own press causes, then sets the amount the advice reads', async () => {
+        game.inventory = [{ itemHrid: '/items/iron_bar', itemLocationHrid: '/item_locations/inventory', count: 63 }];
+        const modal = buildAdvisorModal('Trade Credit', { spriteId: 'iron_bar', quantity: 5 });
+        game.observers['GuildPanel_exchangeModalContent'](modal);
+        try {
+            const input = modal.querySelector('input');
+            const max = modal.querySelector('.mwi-exchange-max');
+            const before = modal.querySelector('.mwi-exchange-advisor');
+            input.dispatchEvent(new Event('focusout', { bubbles: true }));
+            await vi.waitFor(() => expect(modal.querySelector('.mwi-exchange-advisor')).not.toBe(before));
+            expect(modal.querySelector('.mwi-exchange-max')).toBe(max);
+
+            max.click();
+            expect(input.value).toBe('60');
+            await vi.waitFor(() =>
+                expect(modal.querySelector('.mwi-exchange-advisor').textContent).toContain('12 credits')
+            );
+        } finally {
+            guildCreditValue.cleanup();
+        }
+    });
+
+    test('typing after the feature is off draws nothing, and the Max button goes with it', async () => {
+        game.inventory = [{ itemHrid: '/items/iron_bar', itemLocationHrid: '/item_locations/inventory', count: 63 }];
+        const modal = buildAdvisorModal('Trade Credit', { spriteId: 'iron_bar', quantity: 5 });
+        game.observers['GuildPanel_exchangeModalContent'](modal);
+        guildCreditValue.cleanup();
+        modal.querySelector('input').dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        expect(modal.querySelector('.mwi-exchange-advisor')).toBeNull();
+        expect(modal.querySelector('.mwi-exchange-max')).toBeNull();
+    });
+
     test('switching only the enhancement badge text refreshes the same item sale value', async () => {
         game.clientData = {
             itemDetailMap: {

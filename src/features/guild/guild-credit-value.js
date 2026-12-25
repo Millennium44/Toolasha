@@ -1461,6 +1461,7 @@ class GuildCreditValue {
         this._shrineTabCleanup = null;
         this._advisorObserver = null; // Re-renders the exchange advisor when the selected item changes
         this._advisorTimer = null;
+        this._advisorAmountOff = null;
         this._planSaveTimer = null;
         // Keeps the shrine cost table and its Missing Mats button current while
         // the modal stays open — see `_armShrineObservers`.
@@ -1795,6 +1796,7 @@ class GuildCreditValue {
                     attributes: true,
                     attributeFilter: ['href', 'aria-label', 'class'],
                 });
+                this._watchExchangeAmount(modalEl, () => this._renderExchangeAdvisor(modalEl, creditHrid, rows));
             }
         }
 
@@ -2103,8 +2105,36 @@ class GuildCreditValue {
         this._pickerApply = null;
     }
 
-    /** Release the exchange advisor's selection observer and any pending re-render */
+    /**
+     * Redraw the exchange advice when the amount changes. Picking an item resets the window to one exchange, so
+     * advice drawn only then would go on quoting one exchange after the player typed (or pressed Max for) more.
+     * Leaving a box counts too: the game then rounds what was typed to whole exchanges held.
+     * @param {Element} modalEl - The exchange modal
+     * @param {Function} render - Redraws the advice
+     * @private
+     */
+    _watchExchangeAmount(modalEl, render) {
+        const onAmount = (event) => {
+            // The planner's own target boxes sit in the same window
+            if (event.target?.tagName !== 'INPUT' || event.target.closest('.mwi-shrine-planner')) return;
+            if (this._advisorTimer) clearTimeout(this._advisorTimer);
+            this._advisorTimer = setTimeout(() => {
+                this._advisorTimer = null;
+                if (modalEl.isConnected) render();
+            }, 50);
+        };
+        modalEl.addEventListener('input', onAmount);
+        modalEl.addEventListener('focusout', onAmount);
+        this._advisorAmountOff = () => {
+            modalEl.removeEventListener('input', onAmount);
+            modalEl.removeEventListener('focusout', onAmount);
+        };
+    }
+
+    /** Release the exchange advisor's selection observer, its amount listeners and any pending re-render */
     _disconnectAdvisorObserver() {
+        this._advisorAmountOff?.();
+        this._advisorAmountOff = null;
         this._advisorObserver?.disconnect();
         this._advisorObserver = null;
         if (this._advisorTimer) {
@@ -3378,23 +3408,30 @@ class GuildCreditValue {
      * @private
      */
     _injectExchangeMaxButton(modalEl, giveInput, rows, { selectedItemHrid, selectedItemName }) {
-        modalEl.querySelectorAll('.mwi-exchange-max').forEach((el) => el.remove());
-        if (!giveInput) return;
+        const old = [...modalEl.querySelectorAll('.mwi-exchange-max')];
+        const clearOld = () => old.forEach((el) => el.remove());
+        if (!giveInput) return clearOld();
 
         const row = selectedItemHrid
             ? rows.find((r) => r.hrid === selectedItemHrid)
             : rows.find((r) => r.name === selectedItemName);
-        if (!row?.hrid) return;
+        if (!row?.hrid) return clearOld();
 
         const held = heldInInventory(dataManager.getInventory?.() || [], row.hrid);
         const per = Math.max(1, row.itemCount || 1);
         const max = Math.floor(held / per) * per;
-        if (max <= 0) return;
+        if (max <= 0) return clearOld();
+
+        // An unchanged button stays: pressing it takes the focus off the amount box, which redraws the advice, and a
+        // button replaced between mouse-down and mouse-up never gets its click
+        const title = `Give ${formatWithSeparator(max)} — everything held, in whole exchanges of ${per}.`;
+        if (old.length === 1 && old[0].title === title && old[0].previousElementSibling === giveInput) return;
+        clearOld();
 
         const button = document.createElement('button');
         button.className = 'mwi-exchange-max';
         button.textContent = 'Max';
-        button.title = `Give ${formatWithSeparator(max)} — everything held, in whole exchanges of ${per}.`;
+        button.title = title;
         button.style.cssText =
             'margin-left:6px; padding:2px 8px; border-radius:4px; font-size:11px; cursor:pointer; ' +
             'background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.2); color:#e8ecf5; ' +
@@ -3425,7 +3462,8 @@ class GuildCreditValue {
         // batch number. Both input types: the marketplace's inputs moved to
         // type="text" in a game update, and this dialog may follow.
         const quantityInput = modalEl.querySelector('input[type="number"], input[type="text"]');
-        const rawQuantity = Math.max(1, parseInt(quantityInput?.value || '1', 10) || 1);
+        // The box takes the game's short forms ("10K") while it is being typed in
+        const rawQuantity = Math.max(1, Math.floor(parseItemCount(quantityInput?.value, 1)) || 1);
 
         this._injectExchangeMaxButton(modalEl, quantityInput, rows, { selectedItemHrid, selectedItemName });
 
@@ -4243,6 +4281,7 @@ class GuildCreditValue {
         document.querySelectorAll('.mwi-trial-copy-btn').forEach((el) => el.remove());
         document.querySelectorAll(`.${TIER_BADGE_CLASS}`).forEach((el) => el.remove());
         document.querySelectorAll('.mwi-exchange-advisor').forEach((el) => el.remove());
+        document.querySelectorAll('.mwi-exchange-max').forEach((el) => el.remove());
         document.querySelectorAll('.mwi-shrine-planner').forEach((el) => el.remove());
         this.initialized = false;
     }
