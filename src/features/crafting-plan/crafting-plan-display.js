@@ -86,6 +86,9 @@ function planOwner(itemHrid) {
  */
 let walkingOwner = null;
 
+/** The hook {@link walkingOwner}'s walk was started with: another surface's walk on the shared strip carries its own */
+let walkingHook = null;
+
 /** Invalidates pending button clicks and walk callbacks across disable/re-enable, even for the same character. */
 let planSession = 0;
 
@@ -107,7 +110,9 @@ function livePlanOwners() {
             if (owner) live.add(owner);
         }
     }
-    if (walkingOwner && craftingPlanWalk.active) live.add(walkingOwner);
+    if (walkingOwner && craftingPlanWalk.active && craftingPlanWalk.onStepAboutToRun === walkingHook) {
+        live.add(walkingOwner);
+    }
     const bill = openBillOwner?.();
     if (typeof bill === 'string' && bill.startsWith(RESERVATION_OWNER_PREFIX)) live.add(bill);
     return [...live];
@@ -1084,6 +1089,7 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
                 // away from it on the first step — so the claim it just made
                 // has to survive the sweep that panel's removal triggers
                 walkingOwner = planOwner(output.itemHrid);
+                walkingHook = craftingPlanWalk.onStepAboutToRun;
                 craftingPlanWalk.start(steps);
             });
             content.appendChild(walkButton);
@@ -1418,6 +1424,7 @@ class CraftingPlanDisplay {
         // too, where it fires before the id moves, so it releases against the
         // character whose bag the claims were on.
         walkingOwner = null;
+        walkingHook = null;
         sweepPlanClaims([]);
 
         this.panelObservers = new WeakMap();

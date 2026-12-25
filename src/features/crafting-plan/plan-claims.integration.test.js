@@ -365,4 +365,15 @@ describe('a claim ends with its plan for the panels already drawn', () => {
         expect(missingToBuy()).toEqual({});
         expect(shoppingList()).toEqual({});
     });
+
+    test('a walk another surface started does not keep the last plan’s claim', async () => {
+        world.bag = { '/items/log': 24, '/items/glue': 5 };
+        await openPanel('/actions/crafting/bow', 5);
+        await press('Start guided walk');
+        craftingPlanWalk.start([{ key: 'craft:x', kind: 'craft', actionHrid: '/actions/crafting/quiver' }], 'other');
+        expect(craftingPlanWalk.active).toBe(true);
+        await openPanel('/actions/crafting/quiver', 10);
+        expect(ledger.allReservations()).toEqual({});
+        expect(missingToBuy()).toEqual({ string: 20 });
+    });
 });
