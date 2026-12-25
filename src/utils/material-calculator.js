@@ -641,17 +641,105 @@ function runEnhancementCalc(itemDetails, startLevel, targetLevel, protectFromLev
     });
 }
 
+const PHILOSOPHERS_MIRROR_HRID = '/items/philosophers_mirror';
+
+/**
+ * The levels a run with a Philosopher's Mirror in the protection slot acts on, one action per level.
+ *
+ * From max(1, Protect From) up an action spends the mirror and always succeeds; below it the mirror is kept
+ * and the action is an ordinary attempt, counted here as if none fail. Every action needs a copy one level
+ * lower in the bag, so nothing runs on a +0 item (measured 2026-12-12).
+ * @param {number} startLevel - Current enhancement level
+ * @param {number} targetLevel - Target enhancement level
+ * @param {number} protectFromLevel - The panel's Protect From Level
+ * @param {number} [repeatCount] - Explicit action limit
+ * @returns {{mirrored: number[], ordinary: number[]}} Start level of each action, by kind
+ */
+function mirrorRunLevels(startLevel, targetLevel, protectFromLevel, repeatCount) {
+    const toTarget = startLevel >= 1 ? Math.max(0, targetLevel - startLevel) : 0;
+    const actions = Math.max(0, Math.min(toTarget, Math.floor(repeatCount ?? toTarget)));
+    const levels = Array.from({ length: actions }, (_, i) => startLevel + i);
+    const mirrorFrom = Math.max(1, protectFromLevel || 0);
+    return {
+        mirrored: levels.filter((level) => level >= mirrorFrom),
+        ordinary: levels.filter((level) => level < mirrorFrom),
+    };
+}
+
+/**
+ * The bill of a mirror run: a mirror and a copy one level lower (the unrefined base item for a refined one)
+ * per mirrored action, the enhancement costs of any ordinary action, and one unspent copy for each of those.
+ * @returns {Array<Object>} Lines like the other bills'; a copy above +0 carries its `enhancementLevel`
+ */
+function mirrorRunRequirements(itemHrid, startLevel, targetLevel, protectFromLevel, repeatCount, ownerId, copies) {
+    const itemDetailMap = dataManager.getInitClientData().itemDetailMap;
+    const itemDetails = itemDetailMap[itemHrid];
+    const { mirrored, ordinary } = mirrorRunLevels(startLevel, targetLevel, protectFromLevel, repeatCount);
+    const copyHrid = itemDetails.baseItemHrids?.[0] || itemHrid;
+    const inventory = dataManager.getInventory() || [];
+    const materials = [];
+
+    const add = (hrid, level, required) => {
+        const details = itemDetailMap[hrid];
+        if (!details || !(required > 0)) return;
+        const held = (level > 0 ? 0 : unclaimedBoughtCount(hrid)) + heldInBag(inventory, hrid, level);
+        // The items on the bench are not spare copies of themselves
+        const have = hrid === itemHrid && level === startLevel ? Math.max(0, held - copies) : held;
+        const available = ownerId ? effectiveInventory(hrid, level, { excludeOwner: ownerId, held: have }) : have;
+        const missing = Math.max(0, required - available);
+        const reserved = ownerId ? reservedElsewhere(hrid, level, { excludeOwner: ownerId }) : 0;
+        const reservedNote =
+            missing > 0 && have >= required ? shortfallNote(missing, hrid, level, { excludeOwner: ownerId }) : '';
+        materials.push({
+            itemHrid: hrid,
+            itemName: level > 0 ? `${details.name} +${level}` : details.name,
+            ...(level > 0 ? { enhancementLevel: level } : {}),
+            required,
+            have,
+            queued: 0,
+            available,
+            missing,
+            ...(reserved > 0 ? { reserved } : {}),
+            ...(reservedNote ? { reservedNote } : {}),
+            isTradeable: details.isTradable === true,
+            isUpgradeItem: false,
+        });
+    };
+
+    for (const cost of itemDetails.enhancementCosts || []) {
+        if (cost.itemHrid === '/items/coin') continue;
+        add(cost.itemHrid, 0, Math.ceil(cost.count * ordinary.length) * copies);
+    }
+    add(PHILOSOPHERS_MIRROR_HRID, 0, mirrored.length * copies);
+    // A copy that is only held is not spent, so one serves every item taken to the target
+    for (const level of ordinary) add(copyHrid, level - 1, 1);
+    for (const level of mirrored) add(copyHrid, level - 1, copies);
+
+    return materials;
+}
+
 /**
  * Whole attempts the enhancement bill covers when Repeat is infinite: the expected attempts, rounded up.
  * @param {string} itemHrid - Item HRID being enhanced
  * @param {number} startLevel - Current enhancement level
  * @param {number} targetLevel - Target enhancement level
  * @param {number} protectFromLevel - Level at which protection begins (0 = never)
+ * @param {string|null} [protectionItemHrid] - With a Philosopher's Mirror: one action per level, none at +0
  * @returns {number|null} Whole attempts, or null when the item cannot be computed
  */
-export function calculateEnhancementWholeAttempts(itemHrid, startLevel, targetLevel, protectFromLevel) {
+export function calculateEnhancementWholeAttempts(
+    itemHrid,
+    startLevel,
+    targetLevel,
+    protectFromLevel,
+    protectionItemHrid = null
+) {
     const itemDetails = dataManager.getInitClientData()?.itemDetailMap?.[itemHrid];
     if (!itemDetails) return null;
+    if (protectionItemHrid === PHILOSOPHERS_MIRROR_HRID) {
+        const { mirrored, ordinary } = mirrorRunLevels(startLevel, targetLevel, protectFromLevel);
+        return mirrored.length + ordinary.length;
+    }
     const calc = runEnhancementCalc(itemDetails, startLevel, targetLevel, protectFromLevel);
     return Math.ceil(calc.attempts - 1e-9);
 }
@@ -691,6 +779,18 @@ export function calculateEnhancementMaterialRequirements(
     }
 
     const copyCount = Math.max(1, Math.floor(Number(copies)) || 1);
+
+    if (protectionItemHrid === PHILOSOPHERS_MIRROR_HRID) {
+        return mirrorRunRequirements(
+            itemHrid,
+            startLevel,
+            targetLevel,
+            protectFromLevel,
+            repeatCount,
+            ownerId,
+            copyCount
+        );
+    }
 
     const enhancementCosts = itemDetails.enhancementCosts || [];
     if (enhancementCosts.length === 0) {
@@ -752,8 +852,7 @@ export function calculateEnhancementMaterialRequirements(
     }
 
     // Add protection item if applicable
-    // Skip Philosopher's Mirror — special mechanic, not consumed as standard protection
-    if (calc.protectionCount > 0 && protectionItemHrid && protectionItemHrid !== '/items/philosophers_mirror') {
+    if (calc.protectionCount > 0 && protectionItemHrid) {
         // Protections scale with the attempts bought for, as the materials do: expected protections
         // per expected attempt, times the attempts shown (no change when the attempts are the expected ones)
         const protectionPerCopy =
