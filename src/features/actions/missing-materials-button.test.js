@@ -44,6 +44,7 @@ const state = vi.hoisted(() => ({
     dataListeners: [],
     ignoreQueue: false,
     characterId: 'char1',
+    settingListeners: {},
 }));
 
 // The bill's coin total prices through market-data, whose real module wants a socket at load
@@ -55,7 +56,7 @@ vi.mock('../../utils/market-data.js', () => ({
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInventory: () => state.inventory,
-        getInitClientData: () => ({ itemDetailMap: state.items, actionDetailMap: {} }),
+        getInitClientData: () => ({ itemDetailMap: state.items, actionDetailMap: state.actionDetailMap ?? {} }),
         getActionDetails: () => null,
         getItemDetails: (hrid) => state.items[hrid] || null,
         getCurrentActions: () => state.currentActions,
@@ -71,6 +72,10 @@ vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (key) =>
             key === 'actions_missingMaterialsButton_ignoreQueue' ? state.ignoreQueue : state.settingsEnabled,
+        onSettingChange: (key, callback) => {
+            state.settingListeners[key] = callback;
+            return () => delete state.settingListeners[key];
+        },
     },
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
@@ -78,7 +83,7 @@ vi.mock('../../core/websocket.js', () => ({
     default: { on: (...args) => state.wsOn(...args), off: (...args) => state.wsOff(...args) },
 }));
 vi.mock('../../utils/action-panel-helper.js', () => ({
-    findActionInput: () => null,
+    findActionInput: (panel) => panel.querySelector('input.w-count'),
     attachInputListeners: () => {},
     performInitialUpdate: () => {},
     onActionPanelsRefresh: () => () => {},
@@ -87,7 +92,7 @@ vi.mock('../../utils/action-panel-helper.js', () => ({
         panel: null,
         nameElement: null,
         actionName: '',
-        actionHrid: null,
+        actionHrid: state.panelActionHrid ?? null,
         actionDetails: null,
     }),
 }));
@@ -391,6 +396,52 @@ describe('enhancement missing-material reservation handoff', () => {
         expect(ledger.claims.missingMats['/items/protection_scroll|0']).toBe(1);
         expect(tab.getAttribute('data-missing-quantity')).toBe('0');
         expect(state.enhancementCalls.at(-1)[6]).toBe('missingMats');
+    });
+
+    test('turning the setting off takes the button off the open panel, and on brings it back', async () => {
+        missingMaterials.initialize();
+        await vi.advanceTimersByTimeAsync(600);
+        expect(document.querySelector('#mwi-missing-mats-button')).not.toBeNull();
+
+        state.settingsEnabled = false;
+        state.settingListeners.actions_missingMaterialsButton?.(false);
+        expect(document.querySelector('#mwi-missing-mats-button')).toBeNull();
+
+        state.settingsEnabled = true;
+        state.settingListeners.actions_missingMaterialsButton?.(true);
+        expect(document.querySelector('#mwi-missing-mats-button')).not.toBeNull();
+
+        missingMaterials.cleanup();
+        expect(state.settingListeners).toEqual({});
+    });
+
+    test('a production panel already open loses and regains the button with the setting', () => {
+        state.panelActionHrid = '/actions/crafting/plank';
+        state.actionDetailMap = {
+            [state.panelActionHrid]: {
+                type: '/action_types/crafting',
+                inputItems: [{ itemHrid: '/items/protection_scroll', count: 1 }],
+            },
+        };
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            '<div class="SkillActionDetail_skillActionDetail__x"><input class="w-count" value="3"></div>'
+        );
+        const panel = document.body.lastElementChild;
+        const button = () => panel.querySelector('#mwi-missing-mats-button');
+        missingMaterials.initialize();
+        state.settingListeners.actions_missingMaterialsButton(true);
+        expect(button()).not.toBeNull();
+
+        state.settingsEnabled = false;
+        state.settingListeners.actions_missingMaterialsButton(false);
+        expect(button()).toBeNull();
+
+        state.settingsEnabled = true;
+        state.settingListeners.actions_missingMaterialsButton(true);
+        expect(button()).not.toBeNull();
+        state.panelActionHrid = null;
+        state.actionDetailMap = {};
     });
 
     test.each(['display', 'revalidation'])(

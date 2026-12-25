@@ -107,6 +107,8 @@ const currentMaterialsTabs = [];
 let domObserverUnregister = null;
 let enhancementDomObserverUnregister = null;
 let unsubscribeRefresh = null;
+/** Unregisters the two setting listeners */
+let settingUnsubscribes = [];
 let processedPanels = new WeakSet();
 let processedEnhancingPanels = new WeakSet();
 let enhancingPanelWatchers = [];
@@ -318,16 +320,36 @@ export function initialize() {
     // A catalyst picked in the profit display's what-if joins the bill
     alchemyWhatIfUnsubscribe = onCatalystWhatIfChange(() => scheduleAlchemyUpdate());
 
+    // Either setting changes what an open panel should show, and nothing else would redraw it
+    settingUnsubscribes = ['actions_missingMaterialsButton', 'actions_missingMaterialsButton_ignoreQueue'].map((key) =>
+        config.onSettingChange?.(key, redrawOpenPanels)
+    );
+
     // Process existing panels
     processActionPanels();
     processExistingEnhancingPanels();
     document.querySelectorAll(ALCHEMY_PANEL_SELECTOR).forEach((panel) => processAlchemyPanel(panel));
 }
 
+/** Redraw the button on every panel now open, after one of its settings changed */
+function redrawOpenPanels() {
+    document.querySelectorAll('[class*="SkillActionDetail_skillActionDetail"]').forEach((panel) => {
+        const input = findActionInput(panel);
+        if (input) updateButtonForPanel(panel, input.value);
+    });
+    document
+        .querySelectorAll('[class*="SkillActionDetail_enhancingComponent"]')
+        .forEach((panel) => updateEnhancementButton(panel));
+    scheduleAlchemyUpdate();
+}
+
 /**
  * Cleanup function
  */
 export function cleanup() {
+    for (const unsubscribe of settingUnsubscribes) unsubscribe?.();
+    settingUnsubscribes = [];
+
     if (domObserverUnregister) {
         domObserverUnregister();
         domObserverUnregister = null;
