@@ -22,7 +22,8 @@
  *
  * Daily volume at the target level reads the pooled market history that is already set up, one lookup per
  * row, so it is requested for the rows currently on screen and cached per item and level. A volume that
- * could not be measured is "?", apart from a measured 0.
+ * could not be measured is "?", apart from a measured 0. A row past the first {@link VOLUME_ROWS} is never asked
+ * for: it reads "?" too, and its tooltips say why, rather than "…" for a lookup that is not coming.
  */
 
 import config from '../../core/config.js';
@@ -68,6 +69,10 @@ const COMMAND_NAME = 'Craft & Enhance';
 const MAX_ROWS = 100;
 /** Rows whose volume is looked up; the rest are off the first screen */
 const VOLUME_ROWS = 40;
+/** Why a row past them has no volume, and what that means for its hourly figures */
+const NOT_LOOKED_UP_NOTE =
+    `Traded volume is looked up for the first ${VOLUME_ROWS} rows only, so this row's hourly figures are not held to ` +
+    'what the market trades. Filter or sort the table to bring it up.';
 
 /** The skills whose pages carry the button: the ones that make gear */
 const BUTTON_SKILLS = PRODUCTION_SKILLS.filter((skill) =>
@@ -1046,6 +1051,11 @@ class CraftEnhanceBoard {
                 .join('\n');
             return td;
         };
+        // A full hourly figure nothing will hold to the market says so
+        const markNotAsked = (td, volumeAt) => {
+            if (index >= VOLUME_ROWS && !volumeAt && !td.title) td.title = NOT_LOOKED_UP_NOTE;
+            return td;
+        };
         const inputNote = shownT.unpricedInputs.length
             ? `No price for: ${shownT.unpricedInputs.map((input) => input.itemHrid.split('/').pop().replace(/_/g, ' ')).join(', ')}`
             : '';
@@ -1085,23 +1095,28 @@ class CraftEnhanceBoard {
         tr.appendChild(markSwitched(enhanceCell));
         tr.appendChild(markSwitched(goldCell(shownT.saleAfterTax, `No real sell quote at +${target}`, false)));
         tr.appendChild(markSwitched(goldCell(shownT.profitPerUnit, reasonText(shownT))));
-        tr.appendChild(profitPerHourCell(uncappedT, targetVolume, target, targetEntry));
+        tr.appendChild(markNotAsked(profitPerHourCell(uncappedT, targetVolume, target, targetEntry), targetVolume));
         tr.appendChild(goldCell(b.profitPerUnit, reasonText(b)));
         // +0 is one of Best's candidate levels, so its volume is looked up too; until it lands +0 stays uncapped
-        tr.appendChild(profitPerHourCell(b, this.volumes.get(`${row.itemHrid}:0`), 0));
+        const baseVolume = this.volumes.get(`${row.itemHrid}:0`);
+        tr.appendChild(markNotAsked(profitPerHourCell(b, baseVolume, 0), baseVolume));
         tr.appendChild(bestLevelCell(row, (lvl) => this.volumes.get(`${row.itemHrid}:${lvl}`)));
         tr.appendChild(markSwitched(goldCell(shownT.craftXpPerHour, 'Not known', false)));
         tr.appendChild(markSwitched(goldCell(shownT.enhanceXpPerHour, 'Not known', false)));
 
         const volume = this.volumes.get(`${row.itemHrid}:${target}`);
+        const notAsked = !volume && index >= VOLUME_ROWS;
         const volumeCell = !volume
-            ? cell('…', { textAlign: 'right', color: MUTED })
+            ? cell(notAsked ? '?' : '…', { textAlign: 'right', color: MUTED })
             : volume.known
               ? cell(formatKMB(Math.round(volume.unitsPerDay)), { textAlign: 'right' })
               : cell('?', { textAlign: 'right', color: MUTED });
-        volumeCell.setAttribute('data-ce-volume', volume ? (volume.known ? 'known' : 'unknown') : 'pending');
+        const volumeState = volume ? (volume.known ? 'known' : 'unknown') : notAsked ? 'not-asked' : 'pending';
+        volumeCell.setAttribute('data-ce-volume', volumeState);
         volumeCell.title = !volume
-            ? 'Looking up traded volume'
+            ? notAsked
+                ? NOT_LOOKED_UP_NOTE
+                : 'Looking up traded volume'
             : volume.known
               ? `About ${Math.round(volume.unitsPerDay)} traded a day at +${target}`
               : 'Traded volume could not be measured (not a measured 0)';

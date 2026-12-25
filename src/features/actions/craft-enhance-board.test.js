@@ -586,6 +586,30 @@ describe('volume', () => {
     });
 });
 
+describe('rows past the ones whose volume is looked up', () => {
+    test('say the volume was not looked up and that the hourly figure is uncapped, never "looking up"', async () => {
+        state.rows = Array.from({ length: 42 }, (_, i) =>
+            row(`gear_${i}`, { target: level({ profitPerHour: 1e6 - i }) })
+        );
+        // The last one has no full figure: its cell keeps its own reason
+        state.rows[41] = row('gear_41', { target: unpricedLevel(['sale']) });
+        board.initialize();
+        board.open();
+        await flush();
+        const volumeCell = (i) => state.panel.panel.querySelector(`[data-ce-row$="/gear_${i}"] [data-ce-volume]`);
+        const hourCell = (i) => state.panel.panel.querySelector(`[data-ce-row$="/gear_${i}"]`).children[7];
+
+        expect(state.volumeCalls).toHaveLength(40);
+        expect(volumeCell(39).getAttribute('data-ce-volume')).toBe('unknown');
+        expect(hourCell(39).title).toBe('');
+        expect(volumeCell(40).getAttribute('data-ce-volume')).toBe('not-asked');
+        expect(volumeCell(40).textContent).toBe('?');
+        expect(volumeCell(40).title).toContain('first 40 rows only');
+        expect(hourCell(40).title).toContain('not held to what the market trades');
+        expect(hourCell(41).title).toBe('no sale quote');
+    });
+});
+
 describe('volume lookups that outlive their run', () => {
     test('a stale lookup cannot clear the marker of a newer one for the same key', async () => {
         board.initialize();
