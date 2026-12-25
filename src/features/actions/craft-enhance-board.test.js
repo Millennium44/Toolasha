@@ -814,6 +814,24 @@ describe('protection copies crafted at craft cost', () => {
         expect(title('ring')).toContain('2.5 copies of sinister ring crafted at craft cost');
     });
 
+    test('a plan taken for its hour and not its cost is named in the Enhance cell', async () => {
+        const enhance = run({
+            selfCopyCrafts: 0,
+            forTheHour: true,
+            protectFrom: 7,
+            protectionItemHrid: '/items/mirror_of_protection',
+        });
+        state.rows = [
+            row('sword', { route: { route: 'craft', offered: false, enhance } }),
+            row('ring', { route: { route: 'craft', offered: false, enhance: { ...enhance, protectFrom: 0 } } }),
+        ];
+        openBoard();
+        await flush();
+        const title = (name) => state.panel.panel.querySelectorAll(`[data-ce-row$="/${name}"] td`)[4].title;
+        expect(title('sword')).toContain('Protects from +7 with mirror of protection: not the cheapest');
+        expect(title('ring')).toContain('Uses no protection: not the cheapest');
+    });
+
     test('a run that crafts none says nothing about it', async () => {
         state.rows = [row('sword', { route: { route: 'craft', offered: false, enhance: run({ selfCopyCrafts: 0 }) } })];
         openBoard();

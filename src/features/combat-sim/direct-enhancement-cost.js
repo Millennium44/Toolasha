@@ -64,6 +64,8 @@ export function enhancementSweepParams(itemHrid) {
  *   item, the Mirror of Protection, its listed protection items) costs exactly what this answers, never the shared
  *   rule's craft cost or inflation-guard figure; null or 0 means it cannot be bought. For a caller that only deals in
  *   real book prices. `selfCopyCraftCost` is then ignored.
+ * @param {boolean} [options.everyPlan=false] - Add `otherPlans`: the same run on every other protect-from plan that
+ *   is fully priced, each in this shape. The cheapest is not always the best hour
  * @returns {{cost: number, seconds: number, xp: number, xpKnown: boolean, attempts: number, protectFrom: number,
  *   protectionItemHrid: string|null, selfCopyCrafts: number}|null} `selfCopyCrafts` is the expected number of copies
  *   the plan spends that were priced at craft cost (0 when none); null when it cannot be quoted (no recipe, a material with no price,
@@ -74,7 +76,7 @@ export function quoteDirectEnhancement(
     startLevel,
     targetLevel,
     gameData,
-    { params, selfCopyCraftCost = null, protectionPriceOf = null } = {}
+    { params, selfCopyCraftCost = null, protectionPriceOf = null, everyPlan = false } = {}
 ) {
     // Genuine no-op: nothing to enhance
     if (targetLevel <= startLevel) {
@@ -201,29 +203,34 @@ export function quoteDirectEnhancement(
             epiphany: enhancingParams.epiphany || 0,
             protectionOptions,
             hasMissingPrices: materials.hasMissingPrices || materials.hasPartialPrices,
+            everyPlan,
         });
 
         // The cheapest plan spends a protection whose price is a floor: the quote is a partial bill, so unknown
         // (in the crafted-copy case only the non-self option can be a floor, so a plan spending the self copy stands)
-        const spendsSelf = craftCopy !== null && plan?.protectionItemHrid === itemHrid;
-        if (plan && protPartial && plan.protectFrom > 0 && plan.protectionItemHrid && !spendsSelf) return null;
-
+        const spendsSelf = (entry) => craftCopy !== null && entry?.protectionItemHrid === itemHrid;
+        const isFloor = (entry) =>
+            protPartial && entry.protectFrom > 0 && entry.protectionItemHrid && !spendsSelf(entry);
         // Nothing about the run could be priced — unknown, not free
-        if (!plan) return null;
-        return {
-            cost: Math.max(0, Math.round(plan.cost)),
-            seconds: plan.seconds,
-            xp: plan.xp,
+        if (!plan || isFloor(plan)) return null;
+        const quoteOf = (entry) => ({
+            cost: Math.max(0, Math.round(entry.cost)),
+            seconds: entry.seconds,
+            xp: entry.xp,
             xpKnown: true,
-            attempts: plan.attempts,
-            protectFrom: plan.protectFrom,
-            protectionItemHrid: plan.protectionItemHrid,
+            attempts: entry.attempts,
+            protectFrom: entry.protectFrom,
+            protectionItemHrid: entry.protectionItemHrid,
             // Copies of the item itself bought at craft cost are crafts the player also makes
             selfCopyCrafts:
-                spendsSelf && plan.protectFrom > 0 && protectionOptions.find((o) => o.itemHrid === itemHrid)?.crafted
-                    ? Number(plan.protections) || 0
+                spendsSelf(entry) &&
+                entry.protectFrom > 0 &&
+                protectionOptions.find((o) => o.itemHrid === itemHrid)?.crafted
+                    ? Number(entry.protections) || 0
                     : 0,
-        };
+        });
+        if (!everyPlan) return quoteOf(plan);
+        return { ...quoteOf(plan), otherPlans: plan.others.filter((other) => !isFloor(other)).map(quoteOf) };
     } catch {
         return null;
     }

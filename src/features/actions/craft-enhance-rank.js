@@ -783,6 +783,7 @@ export function buildCraftEnhanceRow({
                 enhance: {
                     ...candidate.enhance,
                     marketOnly: undefined,
+                    otherPlans: undefined,
                     cost: mix(Number(candidate.enhance.cost), Number(fresh?.cost), share),
                     seconds: mix(Number(candidate.enhance.seconds), Number(fresh?.seconds), share),
                     xp: mix(Number(candidate.enhance.xp), Number(fresh?.xp), share),
@@ -847,14 +848,15 @@ export function buildCraftEnhanceRow({
     // to a level (the item itself, the base first, a held base), each run crafted or market-only, are all scored on
     // their complete hourly result and the best hour is kept: a route cheaper in gold can be the worse hour once its
     // extra crafting time is counted, so no route is dropped on cost first. An unpriced route is never a candidate.
-    // Ties keep the earlier option: market-only before crafted, the item itself before the base, a fresh route
-    // before a held one.
+    // `otherPlans` are the protect-from plans that cost more than the cheapest but take less time, rated the same way.
+    // Ties keep the earlier option: market-only before crafted, the cheapest plan before a dearer one, the item itself
+    // before the base, a fresh route before a held one.
     const hasAlternative = (run) => Boolean(run) && Object.prototype.hasOwnProperty.call(run, 'marketOnly');
     const marketOf = (run) => (hasAlternative(run) ? run.marketOnly : run);
     const variantsOf = (run) => {
         if (!run) return [];
-        if (!hasAlternative(run)) return [run];
-        return run.marketOnly ? [run.marketOnly, run] : [run];
+        const quoted = hasAlternative(run) && run.marketOnly ? [run.marketOnly, run] : [run];
+        return [...quoted, ...(run.otherPlans ?? []).map((plan) => ({ ...plan, forTheHour: true }))];
     };
     const full = (rated) => rated.result.status === 'ok' && Number.isFinite(rated.result.profitPerHour);
     const rateLevel = (level, inputs) => {

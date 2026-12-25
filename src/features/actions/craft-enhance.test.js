@@ -149,7 +149,9 @@ const {
     craftEnhancePriceStamp,
     craftEnhanceStateKey,
     craftEnhanceFingerprint,
+    plansWorthRating,
 } = await import('./craft-enhance.js');
+const { capBestVariant } = await import('./craft-enhance-rank.js');
 
 const skill = { skillHrid: '/skills/cheesesmithing', label: 'Cheesesmithing' };
 
@@ -1425,6 +1427,44 @@ describe('held-base candidates and the stock the ordinary split already used', (
         game.inventory = [stack('/items/griffin_leather', 1_000_000), stack('/items/ring', 20, 3)];
         const row = await rank();
         expect(row.route.route).not.toBe('held-base');
+    });
+});
+
+describe('protect-from plans that cost more than the cheapest', () => {
+    const rank = async () => (await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' }))[0];
+    const plan = (cost, seconds, over = {}) => ({ cost, seconds, xp: 400, xpKnown: true, protectFrom: 3, ...over });
+    const sell = 9000 * 0.96 - 1970;
+
+    test('the quicker plan is taken when its whole hour earns more, though it costs more', async () => {
+        const cheap = plan(1500, 600, { protectFrom: 0 });
+        game.enhanceQuotes['/items/sword'] = { ...cheap, otherPlans: [plan(5000, 500), plan(2500, 60)] };
+        const row = await rank();
+        expect(row.target.enhanceCost).toBe(2500);
+        expect(row.target.profitPerHour).toBeCloseTo((sell - 2500) * (3600 / 96), 6);
+        expect(row.route.enhance.protectFrom).toBe(3);
+        expect(row.route.enhance.forTheHour).toBe(true);
+        // Held to one sale an hour, the cheapest plan is the better one again
+        expect(capBestVariant(row.sweep.at(-1), { known: true, unitsPerDay: 24 }).entry.enhanceCost).toBe(1500);
+    });
+
+    test('a quicker plan that costs too much, and a loss at any speed, stay on the cheapest', async () => {
+        game.enhanceQuotes['/items/sword'] = { ...plan(1500, 600), otherPlans: [plan(6600, 60)] };
+        expect((await rank()).target.enhanceCost).toBe(1500);
+        clearCraftEnhanceCache();
+        game.enhanceQuotes['/items/sword'] = { ...plan(9000, 600), otherPlans: [plan(9500, 60)] };
+        const row = await rank();
+        expect(row.target.enhanceCost).toBe(9000);
+        expect(row.route.enhance.forTheHour).toBeUndefined();
+    });
+
+    test('a plan beaten on both gold and time is dropped, counting the crafts of its copies', () => {
+        const cheap = plan(100, 600);
+        const quick = plan(200, 60);
+        const crafting = plan(150, 10, { extraCraftSeconds: 900 });
+        expect(plansWorthRating([cheap, null], [plan(300, 60), quick, crafting, plan(100, 600), null])).toEqual([
+            quick,
+        ]);
+        expect(plansWorthRating([], [])).toEqual([]);
     });
 });
 

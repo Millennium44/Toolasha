@@ -114,6 +114,32 @@ describe('quoteDirectEnhancement', () => {
     });
 });
 
+describe('quoteDirectEnhancement with every plan', () => {
+    const MIRROR = '/items/mirror_of_protection';
+    beforeEach(() => {
+        state.materials = { cost: 100, hasCost: true, hasMissingPrices: false };
+        state.protection = { price: 2000, itemHrid: MIRROR, partial: false };
+    });
+
+    test('the dearer plans come beside the cheapest, none of them cheaper, one of them quicker', () => {
+        const only = quoteDirectEnhancement(SWORD, 0, 8, gameData);
+        const { otherPlans, ...cheapest } = quoteDirectEnhancement(SWORD, 0, 8, gameData, { everyPlan: true });
+        expect(cheapest).toEqual(only);
+        // No protection, and protecting from +2 to +8: eight plans in all
+        expect(otherPlans).toHaveLength(7);
+        expect(otherPlans.every((plan) => plan.cost >= cheapest.cost)).toBe(true);
+        expect(otherPlans.some((plan) => plan.seconds < cheapest.seconds)).toBe(true);
+        expect(new Set([cheapest, ...otherPlans].map((plan) => plan.protectFrom)).size).toBe(8);
+    });
+
+    test('plans that spend a partly priced protection are left out', () => {
+        state.protection = { price: 5_000_000, itemHrid: MIRROR, partial: true };
+        const quote = quoteDirectEnhancement(SWORD, 0, 8, gameData, { everyPlan: true });
+        expect(quote.protectFrom).toBe(0);
+        expect(quote.otherPlans).toEqual([]);
+    });
+});
+
 describe('quoteDirectEnhancement with the own copy at craft price', () => {
     const MIRROR = '/items/mirror_of_protection';
     const base = (extra = {}) => ({ ...extra });

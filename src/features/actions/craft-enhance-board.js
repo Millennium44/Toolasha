@@ -234,8 +234,8 @@ function bestLevelCell(row, volumeOf) {
         return `+${item.level}: ${figure}${route}${volumeNote}${mark}`;
     });
     const note =
-        'Each level is crafted, enhanced from +0 and sold at that level, on its cheapest route. Only +0, the usual ' +
-        'breakpoints and the target are considered, each held to the volume the market trades at that level.';
+        'Each level is crafted, enhanced from +0 and sold at that level, on the route with the best hour. Only +0, the ' +
+        'usual breakpoints and the target are considered, each held to the volume the market trades at that level.';
     if (!best) {
         const td = cell('—', { textAlign: 'right', color: MUTED });
         td.setAttribute('data-ce-missing', 'true');
@@ -338,6 +338,22 @@ function selfCopyTooltip(row) {
         `than buying one): that many extra crafts per item, ${Math.round(Number(run.extraCraftSeconds) || 0)} s more ` +
         'per item in the hourly figures.'
     );
+}
+
+/**
+ * The Enhance cell's note when the hour is best on a protect-from plan that is not the cheapest: which one it is, since
+ * the player has to set it. Empty on the cheapest plan.
+ * @param {Object} row - A ranking row
+ * @returns {string}
+ */
+function planTooltip(row) {
+    const run = row.route?.enhance;
+    if (!run?.forTheHour) return '';
+    const plan =
+        run.protectFrom > 0
+            ? `Protects from +${run.protectFrom} with ${(run.protectionItemHrid || '').split('/').pop().replace(/_/g, ' ')}`
+            : 'Uses no protection';
+    return `${plan}: not the cheapest way to enhance, but quicker, and the whole hour earns more.`;
 }
 
 class CraftEnhanceBoard {
@@ -1092,7 +1108,9 @@ class CraftEnhanceBoard {
             via.style.cssText = `color: ${MUTED}; font-size: 10px;`;
             enhanceCell.appendChild(via);
         }
-        const routeNote = [routeTooltip(shownRow, target), selfCopyTooltip(shownRow)].filter(Boolean).join('\n');
+        const routeNote = [routeTooltip(shownRow, target), planTooltip(shownRow), selfCopyTooltip(shownRow)]
+            .filter(Boolean)
+            .join('\n');
         if (routeNote) enhanceCell.title = routeNote;
         tr.appendChild(markSwitched(enhanceCell));
         tr.appendChild(markSwitched(goldCell(shownT.saleAfterTax, `No real sell quote at +${target}`, false)));

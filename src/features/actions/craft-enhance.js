@@ -280,6 +280,28 @@ export function withSelfCopyCrafts(quote, selfCopy) {
 }
 
 /**
+ * The other protect-from plans of a run that could be the better hour: each costs more than the ones quicker than it
+ * is quicker by, so a plan beaten on both gold and time by another is dropped. Gold is net of what crafted
+ * protection copies yield beside themselves, and time counts the crafting of those copies.
+ *
+ * @param {Array<Object|null>} runs - The runs already offered (the cheapest plans)
+ * @param {Array<Object|null>} plans - The other plans, in the same shape
+ * @returns {Array<Object>} The plans worth rating
+ */
+export function plansWorthRating(runs, plans) {
+    const gold = (run) => run.cost - (Number(run.extraCraftNet) || 0);
+    const time = (run) => run.seconds + (Number(run.extraCraftSeconds) || 0);
+    const kept = runs.filter(Boolean);
+    const extra = [];
+    for (const plan of plans.filter(Boolean).sort((a, b) => gold(a) - gold(b) || time(a) - time(b))) {
+        if (kept.some((run) => gold(run) <= gold(plan) && time(run) <= time(plan))) continue;
+        kept.push(plan);
+        extra.push(plan);
+    }
+    return extra;
+}
+
+/**
  * Whether a recipe is a refinement whose base can be enhanced first: the refined item's own refinement action,
  * which keeps every enhancement level of the base it upgrades. Anything else has no base route.
  *
@@ -438,22 +460,30 @@ export function rankCraftEnhance({
         const enhanceFrom = (itemHrid, startLevel, selfCopy = null, level = targetLevel) => {
             const key = `${itemHrid}:${startLevel}:${level}:${selfCopy ? `${selfCopy.cost}|${selfCopy.seconds}|${selfCopy.xp}|${selfCopy.otherNet ?? 0}` : ''}`;
             if (!enhanceByItem.has(key)) {
-                const quoteWith = (copy) =>
-                    enhanceWithDrinks(
-                        quoteDirectEnhancement(itemHrid, startLevel, level, gameData, {
-                            params,
-                            selfCopyCraftCost: copy?.cost ?? null,
-                        }),
-                        drinkCost
-                    );
-                const crafted = selfCopy ? quoteWith(selfCopy) : null;
+                const quoteWith = (copy) => {
+                    const quote = quoteDirectEnhancement(itemHrid, startLevel, level, gameData, {
+                        params,
+                        selfCopyCraftCost: copy?.cost ?? null,
+                        everyPlan: true,
+                    });
+                    if (!quote) return { run: null, others: [] };
+                    const { otherPlans = [], ...cheapest } = quote;
+                    const finish = (plan) => {
+                        const run = enhanceWithDrinks(plan, drinkCost);
+                        return run && copy ? withSelfCopyCrafts(run, copy) : run;
+                    };
+                    return { run: finish(cheapest), others: otherPlans.map(finish) };
+                };
+                const crafted = selfCopy ? quoteWith(selfCopy) : { run: null, others: [] };
                 const market = quoteWith(null);
-                // The crafted-copy quote carries the market-only one beside it: which is the better hour depends on
-                // the sale and the craft, so the level's rating (rateLevel) keeps whichever earns more an hour
-                enhanceByItem.set(
-                    key,
-                    crafted ? { ...withSelfCopyCrafts(crafted, selfCopy), marketOnly: market } : market
-                );
+                // The crafted-copy quote carries the market-only one beside it, and both the dearer but quicker
+                // protect-from plans: which is the best hour depends on the sale and the craft, so the level's rating
+                // (rateLevel) keeps whichever earns more an hour
+                const run = crafted.run ? { ...crafted.run, marketOnly: market.run } : market.run;
+                const otherPlans = run
+                    ? plansWorthRating([market.run, crafted.run], [...market.others, ...crafted.others])
+                    : [];
+                enhanceByItem.set(key, otherPlans.length > 0 ? { ...run, otherPlans } : run);
             }
             return enhanceByItem.get(key);
         };
