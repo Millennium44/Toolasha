@@ -39,6 +39,8 @@ import {
     setupIsBuyable,
     transmuteSetups,
     craftBonus,
+    ironCowInputPrice,
+    setupIsOffMarket,
 } from '../collection/collection-optimizer.js';
 import { getItemPriceInfo, getPricingMode } from '../../utils/market-data.js';
 import { getCustomPrice } from '../settings/custom-price-overrides.js';
@@ -437,15 +439,7 @@ export async function findItemRoutes(itemHrid, { cancelled = () => false } = {})
     const offMarketPrice = (hrid, side = 'sell') =>
         ironCow ? (getCustomPrice(hrid, 0, side) ?? getIronCowValue(hrid)?.price ?? null) : null;
     // Whether any of these outputs is credited at such a price (the target is kept, coins are not a choice)
-    // An Iron Cow cannot buy an input: it counts one it holds or can craft at its vendor/coinify value, and any
-    // one at a price the player typed in. An input valued only at vendor, with none held and no recipe, is out of reach
-    const inputPrice = (hrid) => {
-        const custom = getCustomPrice(hrid, 0, 'buy');
-        if (custom !== null && custom !== undefined) return custom;
-        return heldCount(hrid) > 0 || profitCalculator.findProductionAction?.(hrid)
-            ? offMarketPrice(hrid, 'buy')
-            : null;
-    };
+    const inputPrice = (hrid) => ironCowInputPrice(hrid);
     const hasChosenCredit = (hrids) =>
         [...hrids].some((hrid) => hrid !== itemHrid && hrid !== COIN_HRID && offMarketPrice(hrid, 'sell') !== null);
     const tradable = target.isTradable === true;
@@ -849,35 +843,6 @@ function decomposeSetups(sourceHrid, outputs, opts) {
     return candidates
         .map((result) => (result ? decomposeRoute(sourceHrid, result, outputs, opts) : null))
         .filter(Boolean);
-}
-
-/**
- * How many of an item the player holds in the bag, unenhanced.
- * @param {string} hrid
- * @returns {number} 0 also when the inventory has not loaded
- */
-function heldCount(hrid) {
-    return (dataManager.getInventory?.() || [])
-        .filter(
-            (item) =>
-                item.itemHrid === hrid &&
-                !(item.enhancementLevel > 0) &&
-                (!item.itemLocationHrid || item.itemLocationHrid === '/item_locations/inventory')
-        )
-        .reduce((sum, item) => sum + (item.count || 0), 0);
-}
-
-/**
- * Whether an alchemy setup needs nothing an Iron Cow can only price at the market: its catalyst and every
- * tea it drinks have a value the player chose (vendor or coinify). A setup with neither always passes.
- * @param {(hrid: string) => number|null} offMarketPrice
- * @returns {(result: Object|null) => boolean}
- */
-export function setupIsOffMarket(offMarketPrice) {
-    return (result) =>
-        [result?.winningCatalystHrid, ...(result?.consumableCosts ?? []).map((cost) => cost?.itemHrid)]
-            .filter(Boolean)
-            .every((hrid) => offMarketPrice(hrid) !== null);
 }
 
 /**

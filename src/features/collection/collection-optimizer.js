@@ -38,7 +38,8 @@ import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
 import { capProfitRateCached, hasMeasuredVolume, prefetchLiquidity } from '../../utils/liquidity-cap.js';
 import { LIQUIDITY_HORIZON_DAYS } from '../planner/market-liquidity.js';
-import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { isIronCowCharacter, getIronCowValue } from '../../utils/ironcow-valuation.js';
+import { getCustomPrice } from '../settings/custom-price-overrides.js';
 import { getShopCoinOnlyCost } from '../../utils/game-lookups.js';
 import { canStartAction } from '../../utils/efficiency.js';
 import { resolveActionContext } from '../../utils/action-context.js';
@@ -140,6 +141,80 @@ export function weeklySellable(hrid) {
     const bounded = capProfitRateCached({ goldPerHour: 1, sells: [{ itemHrid: hrid, unitsPerHour: probe }] });
     if (!bounded?.capped) return Infinity;
     return Math.max(0, Number(bounded.limit?.throttle) || 0) * probe * 24 * LIQUIDITY_HORIZON_DAYS;
+}
+
+/**
+ * How many of an item the player holds in the bag, unenhanced.
+ * @param {string} hrid
+ * @returns {number} 0 also when the inventory has not loaded
+ */
+function heldCount(hrid) {
+    return (dataManager.getInventory?.() || [])
+        .filter(
+            (item) =>
+                item.itemHrid === hrid &&
+                !(item.enhancementLevel > 0) &&
+                (!item.itemLocationHrid || item.itemLocationHrid === '/item_locations/inventory')
+        )
+        .reduce((sum, item) => sum + (item.count || 0), 0);
+}
+
+/**
+ * What an input costs an Iron Cow, which cannot buy one: a price the player typed in, else the vendor or
+ * coinify value it chose for one it holds or can craft. An input valued only at vendor, with none held and
+ * no recipe, is out of reach.
+ * @param {string} hrid
+ * @returns {number|null} Null when there is no such price
+ */
+export function ironCowInputPrice(hrid) {
+    const custom = getCustomPrice(hrid, 0, 'buy');
+    if (custom !== null && custom !== undefined) return custom;
+    if (!(heldCount(hrid) > 0 || profitCalculator.findProductionAction?.(hrid))) return null;
+    return getIronCowValue(hrid)?.price ?? null;
+}
+
+/** The catalyst and every tea an alchemy setup uses */
+const setupInputs = (result) =>
+    [result?.winningCatalystHrid, ...(result?.consumableCosts ?? []).map((cost) => cost?.itemHrid)].filter(Boolean);
+
+/**
+ * Whether an alchemy setup needs nothing an Iron Cow can only price at the market: its catalyst and every
+ * tea it drinks have a value the player chose (vendor or coinify). A setup with neither always passes.
+ * @param {(hrid: string) => number|null} offMarketPrice
+ * @returns {(result: Object|null) => boolean}
+ */
+export function setupIsOffMarket(offMarketPrice) {
+    return (result) => setupInputs(result).every((hrid) => offMarketPrice(hrid) !== null);
+}
+
+/**
+ * The same rule for a plan, where stock counts too: a catalyst or tea that fails it may still be used while
+ * the ones held last.
+ * @param {Object|null} result
+ * @returns {boolean}
+ */
+function ironCowCanRun(result) {
+    return setupInputs(result).every((hrid) => ironCowInputPrice(hrid) !== null || heldCount(hrid) > 0);
+}
+
+/**
+ * Count the held stock a setup's actions use up, for the catalyst and teas that are only there while held.
+ * @param {Map<string, {perSource: number, held: number}>} uses - Added to
+ * @param {Object} result - A calculator result
+ * @param {number} actions - Alchemy actions per source
+ */
+function addStockUses(uses, result, actions) {
+    const add = (hrid, perAction) => {
+        if (!hrid || !(perAction > 0) || ironCowInputPrice(hrid) !== null) return;
+        const entry = uses.get(hrid) || { perSource: 0, held: heldCount(hrid) };
+        entry.perSource += actions * perAction;
+        uses.set(hrid, entry);
+    };
+    // A catalyst goes with each success, a tea with the time the action takes
+    add(result?.winningCatalystHrid, Number(result?.successRate) || 0);
+    for (const cost of result?.consumableCosts ?? []) {
+        add(cost?.itemHrid, (Number(cost?.drinksPerHour) || 0) / Number(result?.actionsPerHour));
+    }
 }
 
 /** How old a cached order book may be and still say what buying costs */
@@ -763,11 +838,14 @@ export async function buildCollectionRoutes({ cancelled = () => false } = {}) {
     if (cancelled()) return null;
 
     const decomposeResults = new Map();
+    // An Iron Cow cannot buy a catalyst or tea: a setup needing one it has no way to get is not offered
+    const usable = (result) => !ironCow || ironCowCanRun(result);
     const getDecompose = (hrid) => {
         if (!decomposeResults.has(hrid)) {
             let result = null;
             try {
                 result = alchemyProfitCalculator.calculateDecomposeProfit(hrid) ?? null;
+                if (result && !usable(result)) result = null;
             } catch (error) {
                 console.error('[CollectionOptimizer] Decompose failed for', hrid, error);
             }
@@ -785,7 +863,7 @@ export async function buildCollectionRoutes({ cancelled = () => false } = {}) {
             let list = [];
             try {
                 list = (alchemyProfitCalculator.calculateCandidateResults?.('decompose', hrid) ?? []).filter(
-                    setupIsBuyable
+                    (result) => setupIsBuyable(result) && usable(result)
                 );
             } catch (error) {
                 console.error('[CollectionOptimizer] Decompose setups failed for', hrid, error);
@@ -845,7 +923,11 @@ export async function buildCollectionRoutes({ cancelled = () => false } = {}) {
             if (yields.size === 0) continue;
             // The alchemy-wide bonus drops each step rolls: credited, never a target
             const bonus = new Set();
+            const uses = new Map();
             for (const step of chain.steps) {
+                const result = variant.get(step.itemHrid);
+                const basis = ironCow ? alchemyRunBasis(result) : null;
+                if (basis) addStockUses(uses, result, step.reach / basis.bulk);
                 for (const drop of variant.get(step.itemHrid)?.dropRevenues || []) {
                     if (drop?.itemHrid && (drop.isEssence || drop.isRare)) bonus.add(drop.itemHrid);
                 }
@@ -866,6 +948,7 @@ export async function buildCollectionRoutes({ cancelled = () => false } = {}) {
                 kept,
                 bonus,
                 partlyUnpriced: chain.partlyUnpriced,
+                ...(uses.size > 0 ? { uses } : {}),
                 ...(variant.setup ? { setup: variant.setup } : {}),
             };
 

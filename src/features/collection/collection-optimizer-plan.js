@@ -296,7 +296,7 @@ export function buyCost(units, { ask, listings = null, weekly = Infinity, alread
  *   `via` the route object priced.
  *   Null when the step needs more of a bought source than the market offers
  */
-export function evaluateOption(itemHrid, counts, route, { sellable, buyQuote } = {}) {
+export function evaluateOption(itemHrid, counts, route, { sellable, buyQuote, used } = {}) {
     const step = pointsStep(counts.get(itemHrid) || 0);
     if (!step || !route) return null;
     const base = { itemHrid, route: route.route, via: route, from: step.count, to: step.threshold, gain: step.gain };
@@ -361,6 +361,12 @@ export function evaluateOption(itemHrid, counts, route, { sellable, buyQuote } =
     // every one of them is charged and credited
     const batch = Math.max(1, Math.floor(Number(route.batch)) || 1);
     const units = Math.ceil(step.needed / perSource / batch - 1e-9) * batch;
+    // A catalyst or tea that only the held stock provides (`route.uses`) lasts so far and no further
+    const spent = new Map();
+    for (const [hrid, { perSource: each, held }] of route.uses || []) {
+        if (units * each + (used?.(hrid) || 0) > held + 1e-9) return null;
+        spent.set(hrid, units * each);
+    }
     let collateral = 0;
     const credits = new Map();
     for (const [hrid, expected] of route.yields) {
@@ -417,6 +423,7 @@ export function evaluateOption(itemHrid, counts, route, { sellable, buyQuote } =
         credits,
         sold,
         bought,
+        spent,
     };
 }
 
@@ -436,7 +443,7 @@ export function evaluateOption(itemHrid, counts, route, { sellable, buyQuote } =
 export function bestOptions(
     counts,
     index,
-    { maxSeconds = Infinity, sellable, buyQuote, sort = DEFAULT_SORT, onOption } = {}
+    { maxSeconds = Infinity, sellable, buyQuote, used, sort = DEFAULT_SORT, onOption } = {}
 ) {
     const limit = Number(maxSeconds) > 0 ? Number(maxSeconds) : Infinity;
     const compare = compareOptions(sort);
@@ -444,7 +451,7 @@ export function bestOptions(
     for (const [itemHrid, routes] of index) {
         let best = null;
         for (const route of routes) {
-            const option = evaluateOption(itemHrid, counts, route, { sellable, buyQuote });
+            const option = evaluateOption(itemHrid, counts, route, { sellable, buyQuote, used });
             if (!option || !Number.isFinite(option.goldPerPoint)) continue;
             if (!(option.seconds <= limit)) continue;
             onOption?.(option);
@@ -476,12 +483,16 @@ function planState(counts, sellable, buyQuote) {
     const quote = buyQuote
         ? (purchase, units) => buyQuote(purchase, units, boughtSoFar.get(purchase.hrid) || 0)
         : undefined;
+    // Held stock earlier steps drank or burned
+    const spentSoFar = new Map();
+    const used = (hrid) => spentSoFar.get(hrid) || 0;
     const apply = (option) => {
+        for (const [hrid, units] of option.spent || []) spentSoFar.set(hrid, used(hrid) + units);
         for (const [hrid, added] of option.credits) working.set(hrid, (working.get(hrid) || 0) + added);
         for (const [hrid, units] of option.sold) soldSoFar.set(hrid, (soldSoFar.get(hrid) || 0) + units);
         for (const [hrid, units] of option.bought) boughtSoFar.set(hrid, (boughtSoFar.get(hrid) || 0) + units);
     };
-    return { working, room, quote, apply };
+    return { working, room, quote, used, apply };
 }
 
 /**
@@ -500,7 +511,11 @@ function replayPlan(counts, picks, { maxSeconds, sellable, buyQuote }) {
     let seconds = 0;
     let points = 0;
     for (const { itemHrid, route } of picks) {
-        const option = evaluateOption(itemHrid, state.working, route, { sellable: state.room, buyQuote: state.quote });
+        const option = evaluateOption(itemHrid, state.working, route, {
+            sellable: state.room,
+            buyQuote: state.quote,
+            used: state.used,
+        });
         if (!option || !Number.isFinite(option.goldPerPoint) || !(option.seconds <= limit)) return null;
         state.apply(option);
         gold += option.gold;
@@ -586,7 +601,7 @@ export function planTarget(
     { maxSteps = 300, maxSeconds = Infinity, sellable, buyQuote, sort = DEFAULT_SORT } = {}
 ) {
     const state = planState(counts, sellable, buyQuote);
-    const { working, room, quote } = state;
+    const { working, room, quote, used } = state;
     const start = totalCollectionPoints(working);
     const want = Math.max(0, Math.floor(Number(targetPoints) || 0));
     const weight = validSort(sort) === 'fastest' ? ['seconds', 'gold'] : ['gold', 'seconds'];
@@ -610,6 +625,7 @@ export function planTarget(
             maxSeconds,
             sellable: room,
             buyQuote: quote,
+            used,
             sort,
             onOption,
         });
@@ -626,7 +642,7 @@ export function planTarget(
     const capped =
         !reached &&
         steps.length >= maxSteps &&
-        bestOptions(working, index, { maxSeconds, sellable: room, buyQuote: quote, sort }).length > 0;
+        bestOptions(working, index, { maxSeconds, sellable: room, buyQuote: quote, used, sort }).length > 0;
 
     if (reached && steps.length > 0) {
         const opts = { maxSeconds, sellable, buyQuote, sort };
