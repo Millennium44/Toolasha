@@ -87,4 +87,65 @@ describe('a kept write that commits late', () => {
 
         expect(fake.data.get('record')).toEqual({ a: 9, b: 2 });
     });
+
+    /**
+     * A first kept write of `{ a: 1 }` the watchdog gives up on.
+     * @returns {Promise<function(): Promise<void>>} Lets its report through
+     */
+    async function timedOut() {
+        const release = slow();
+        const saved = storage.set('record', { a: 1 }, 'settings', true, options);
+        await vi.advanceTimersByTimeAsync(16_000);
+        expect(await saved).toBe(false);
+        return release;
+    }
+
+    test.each([
+        ['its timer', () => vi.advanceTimersByTimeAsync(3100)],
+        ['a flush', () => (storage.flushAll(), vi.advanceTimersByTimeAsync(10))],
+    ])('is left out of a holder already sent by %s when the report comes', async (_name, send) => {
+        const release = await timedOut();
+        storage.set('record', { b: 2 }, 'settings', false, options);
+        // The holder's transaction waits behind the slow one
+        let start;
+        fake.holds.start = new Promise((resolve) => {
+            start = resolve;
+        });
+        await send();
+
+        await release();
+        fake.data.set('record', { a: 9 });
+        fake.holds.start = null;
+        start();
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(fake.data.get('record')).toEqual({ a: 9, b: 2 });
+    });
+
+    test('is left out of a second holder too', async () => {
+        const release = await timedOut();
+        storage.set('record', { b: 2 }, 'settings', false, options);
+        fake.holds.start = new Promise(() => {});
+        await vi.advanceTimersByTimeAsync(20_000);
+        fake.holds.start = null;
+        storage.set('record', { c: 3 }, 'settings', false, options);
+
+        await release();
+        fake.data.set('record', { a: 9 });
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(fake.data.get('record')).toEqual({ a: 9, b: 2, c: 3 });
+    });
+
+    test('still goes out with its holder when it never commits', async () => {
+        fake.holds.refuse = true;
+        await storage.set('record', { a: 1 }, 'settings', true, options);
+        storage.set('record', { b: 2 }, 'settings', false, options);
+        await vi.advanceTimersByTimeAsync(3100);
+        storage.set('record', { c: 3 }, 'settings', false, options);
+        fake.holds.refuse = false;
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(fake.data.get('record')).toEqual({ a: 1, b: 2, c: 3 });
+    });
 });

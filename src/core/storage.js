@@ -423,6 +423,35 @@ function foldValues(fold, key, older, newer) {
 }
 
 /**
+ * What a queued write is made of, for a newer one holding it (see `holdingFold`).
+ * @param {Object} entry - The queued write
+ * @returns {Array<{commit: Object, value: *}>} Oldest first
+ */
+function partsOf(entry) {
+    return [...(entry.held?.parts || []), { commit: entry.commit, value: entry.held ? entry.held.own : entry.value }];
+}
+
+/**
+ * The fold of a queued write holding older ones that failed. What it writes is decided in its transaction: a part
+ * that committed after all, late, is on disk with everything before it, and perhaps under another tab's newer
+ * write, so it is left out.
+ * @param {string} key - Storage key, for the log
+ * @param {Function} fold - The writer's fold
+ * @param {{parts: Array<{commit: Object, value: *}>, own: *}} held - The older values, and the newest one
+ * @returns {Function} `fold(stored)`; the queued value it is passed is not used
+ */
+function holdingFold(key, fold, held) {
+    return (stored) => {
+        const from = held.parts.findLastIndex((part) => part.commit.landed) + 1;
+        const values = [...held.parts.slice(from).map((part) => part.value), held.own];
+        return fold(
+            stored,
+            values.reduce((older, newer) => foldValues(fold, key, older, newer))
+        );
+    };
+}
+
+/**
  * A fold asked for while a plain write of the key is queued. The plain write is a replacement (a reset, a purge)
  * that has not landed yet, so the fold goes into that value, not the disk, which would hand back exactly what it
  * took out. Unless the queued write turns out to have landed after all (it was queued again after a timeout, and
@@ -2059,8 +2088,9 @@ class Storage {
         // Only over its own kind: a queued replacement (a clear) folded in here would be folded back over the disk
         if (!retry && keepFailed && (!beneath || (beneath.keepFailed && !beneath.over))) {
             const both = beneath ? foldValues(fold, key, beneath.value, value) : value;
-            const held = beneath ? { commit: beneath.commit, own: value } : null;
-            kept = { value: both, storeName, fold, listeners, commit, keepFailed, holdsFailed: true, held };
+            const held = beneath ? { parts: partsOf(beneath), own: value } : null;
+            const late = held ? holdingFold(key, fold, held) : fold;
+            kept = { value: both, storeName, fold: late, listeners, commit, keepFailed, holdsFailed: true, held };
         }
         const carry = kept ? this._carry(timerKey, kept) : null;
         if (retry && beneath) beneath.commit.tried = true;
@@ -2407,7 +2437,10 @@ class Storage {
             // A write tried before may have landed in that slow try, or with a write that carried it: a later try
             // checks before writing. Its first try writes at once.
             const recheck = Boolean(commit?.tried);
-            if (commit) commit.tried = true;
+            if (commit) {
+                commit.tried = true;
+                commit.aborted = false;
+            }
             /**
              * Resolve once, whichever of request/transaction reports first.
              * A quota failure fires both `request.onerror` and the transaction's
@@ -2493,6 +2526,7 @@ class Storage {
                 // only signal is a request error the browser may not deliver
                 transaction.onabort = () => {
                     console.error(`[Storage] Save transaction aborted for key ${key}:`, transaction.error);
+                    if (commit) commit.aborted = true;
                     tellWriter(listeners, 'onRolledBack', key);
                     settle(false, transaction.error);
                 };
@@ -3073,11 +3107,6 @@ class Storage {
             this._flushFailures.delete(timerKey);
             for (const resolve of queued.resolvers || []) resolve(true);
         }
-        // A newer queued value holding this one's now stands alone: what landed must not be written again
-        if (queued?.held?.commit === entry.commit) {
-            queued.value = queued.held.own;
-            queued.held = null;
-        }
         const carried = entry.part?.carried;
         if (carried && !carried.commit.landed) this._noteCommitted(key, carried);
         tellWriter(entry.listeners, 'onLanded', key);
@@ -3172,8 +3201,13 @@ class Storage {
         // A queued value holding a write that failed is not stood for by this one (see `set`)
         const holdsFailed = keepFailed && Boolean(existing?.keepFailed && existing.holdsFailed && !existing.over);
         let held = null;
-        if (holdsFailed && !existing.commit.landed) {
-            held = { commit: existing.commit, own: value };
+        if (holdsFailed) {
+            // A value never handed to a transaction, or whose last one aborted, cannot land late: no part of its own
+            if (existing.commit.tried && !existing.commit.aborted) {
+                held = { parts: partsOf(existing), own: value };
+            } else if (existing.held) {
+                held = { parts: existing.held.parts, own: foldValues(fold, key, existing.held.own, value) };
+            }
             value = foldValues(fold, key, existing.value, value);
         }
 
@@ -3200,7 +3234,7 @@ class Storage {
             resolvers,
             since,
             generation,
-            fold: composed ? composed.fold : fold,
+            fold: composed ? composed.fold : held ? holdingFold(key, fold, held) : fold,
             over: composed ? composed.over : null,
             listeners,
             keepFailed,
