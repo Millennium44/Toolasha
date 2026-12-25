@@ -846,7 +846,8 @@ export function buildSwitchedKit(dto, weaponHrid, gameData, options = {}) {
                     hrid !== worn.hrid &&
                     meetsLevelRequirements(d, dto) &&
                     pieceFits(d, family, element) &&
-                    (hasCombatStats(d) || gearSlot === CHARM)
+                    // A skilling charm (Cooking, Milking) focuses no combat skill: no fight can feel it
+                    (hasCombatStats(d) || (gearSlot === CHARM && Boolean(d.equipmentDetail.combatStats?.focusTraining)))
             )
             .map(([hrid]) => hrid);
         const ref = gearFollowsWeapon

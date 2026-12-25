@@ -505,6 +505,45 @@ describe('the switched kit', () => {
         expect(kit.learns).toEqual([]);
     });
 
+    test('held: a skilling charm in the bag never stands in for the combat charm the new style needs', () => {
+        const dto = slasher();
+        const data = gameData();
+        // The game's shape: a skilling charm has empty combat stats and requires a skill no combat build states
+        data.itemDetailMap['/items/grandmaster_cooking_charm'] = {
+            name: 'Grandmaster Cooking Charm',
+            itemLevel: 100,
+            isTradable: true,
+            equipmentDetail: {
+                type: CHARM,
+                combatStats: {},
+                noncombatStats: { cookingExperience: 0.08 },
+                levelRequirements: [{ skillHrid: '/skills/cooking', level: 125 }],
+            },
+        };
+        data.itemDetailMap['/items/expert_stamina_charm'] = {
+            ...data.itemDetailMap['/items/expert_melee_charm'],
+            name: 'Stamina Charm',
+            equipmentDetail: { type: CHARM, combatStats: { focusTraining: '/skills/stamina' }, levelRequirements: [] },
+        };
+        const row = (itemHrid) => ({
+            itemHrid,
+            enhancementLevel: 3,
+            count: 3,
+            itemLocationHrid: '/item_locations/inventory',
+        });
+        const build = (items) =>
+            buildSwitchedKit(dto, '/items/cursed_bow', data, {
+                match: 'held',
+                holdings: new Holdings({ dto, isSelf: true, items, abilities: learned, details: data.itemDetailMap }),
+            });
+        const cooking = build([row('/items/grandmaster_cooking_charm')]);
+        expect(cooking.dto.equipment[CHARM]).toEqual({ hrid: '/items/expert_ranged_charm', enhancementLevel: 0 });
+        expect(cooking.buys.map((b) => b.hrid)).toContain('/items/expert_ranged_charm');
+        // A held charm of a combat skill every style trains still serves
+        const stamina = build([row('/items/grandmaster_cooking_charm'), row('/items/expert_stamina_charm')]);
+        expect(stamina.dto.equipment[CHARM]).toEqual({ hrid: '/items/expert_stamina_charm', enhancementLevel: 3 });
+    });
+
     test('equivalent tier keeps ★ for ★: a worn ★ +10 switches to the ★ bow held at +10', () => {
         const dto = slasher({ refined: true });
         const pick = weaponsForStyle(dto, gameData(), 'ranged', { match: 'equivalent', makeHoldings: self(dto) });
