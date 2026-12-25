@@ -78,7 +78,7 @@ export function unpricedTitle(names) {
     const unpriced = names.filter((name) => !name.startsWith(PARTIAL_TAG) && !name.startsWith(KEY_TAG));
     const lines = [];
     if (unpriced.length > 0) lines.push(`Not included, no market price: ${list(unpriced)}`);
-    if (partial.length > 0) lines.push(`Counted on real-priced contents only: ${list(partial)}`);
+    if (partial.length > 0) lines.push(`Counted, but not fully priced from orders: ${list(partial)}`);
     if (keyless.length > 0) lines.push(`Chest key has no price and is not taken off: ${list(keyless)}`);
     return lines.join('\n');
 }

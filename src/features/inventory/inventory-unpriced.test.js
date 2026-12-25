@@ -11,7 +11,7 @@ describe('summarizeTileValues with a partially priced tile', () => {
         );
         expect(total).toBe(3500);
         expect(unpriced).toHaveLength(1);
-        expect(unpricedTitle(unpriced)).toBe('Counted on real-priced contents only: Small Treasure Chest');
+        expect(unpricedTitle(unpriced)).toBe('Counted, but not fully priced from orders: Small Treasure Chest');
     });
 
     test('a really priced tile adds no flag, and a missing price keeps its own wording', () => {
@@ -21,7 +21,7 @@ describe('summarizeTileValues with a partially priced tile', () => {
             'askValue'
         );
         expect(unpricedTitle(unpriced)).toBe(
-            'Not included, no market price: Gem\nCounted on real-priced contents only: Chest'
+            'Not included, no market price: Gem\nCounted, but not fully priced from orders: Chest'
         );
     });
 });
