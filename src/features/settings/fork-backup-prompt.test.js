@@ -38,7 +38,7 @@ describe('the first-run backup', () => {
         await prompt.maybeShow();
         expect(state.files[0]).toMatch(/-incomplete\.json$/);
         expect(state.toasts[0]).toContain('xpHistory (3 records)');
-        expect(state.toasts[0]).toContain('only with this version or a newer one');
+        expect(state.toasts[0]).toContain('needs this version or a newer one');
     });
 
     test('a whole backup says nothing', async () => {

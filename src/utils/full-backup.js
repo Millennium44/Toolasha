@@ -15,6 +15,12 @@ import { isLiveSafeKey, isLivePullSafeKey } from './sync-merge-registry.js';
 const FORMAT_VERSION = 1;
 
 /**
+ * A backup saved without some records (`leftOut`). Its own number so that a build which does not know `leftOut`
+ * refuses the file: it would write the carried companions of a missing record over this device's healthy ones.
+ */
+const INCOMPLETE_FORMAT_VERSION = 2;
+
+/**
  * Whether a parsed backup value can contain a map of stores or record keys.
  * Values inside a record remain unrestricted, including arrays of history.
  * @param {*} value
@@ -796,6 +802,8 @@ export async function exportEverythingJSON({ leftOut = [] } = {}) {
         first = false;
     }
 
+    // Known only now that every store has been read
+    if (leftOut.length > 0) parts[0] = `{"formatVersion":${INCOMPLETE_FORMAT_VERSION},`;
     parts.push(leftOut.length > 0 ? `},"leftOut":${JSON.stringify(leftOut)}}` : '}}');
     return parts.join('');
 }
@@ -822,7 +830,7 @@ export async function exportEverything() {
     }
 
     return {
-        formatVersion: FORMAT_VERSION,
+        formatVersion: leftOut.length > 0 ? INCOMPLETE_FORMAT_VERSION : FORMAT_VERSION,
         exportedAt: new Date().toISOString(),
         stores,
         ...(leftOut.length > 0 ? { leftOut } : {}),
@@ -990,8 +998,10 @@ export async function importEverything(payload, options = {}) {
  * @returns {Promise<Object>} As {@link importEverything}
  */
 async function importStores(payload, options, mark = { id: null }) {
-    if (!payload || payload.formatVersion !== FORMAT_VERSION) {
-        throw new Error(`[FullBackup] Unsupported or missing formatVersion (expected ${FORMAT_VERSION})`);
+    if (![FORMAT_VERSION, INCOMPLETE_FORMAT_VERSION].includes(payload?.formatVersion)) {
+        throw new Error(
+            `[FullBackup] Unsupported or missing formatVersion (expected ${FORMAT_VERSION} or ${INCOMPLETE_FORMAT_VERSION})`
+        );
     }
 
     const payloadStores = payload.stores;

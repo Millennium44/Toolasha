@@ -474,7 +474,7 @@ describe('importEverything formatVersion rejection', () => {
     });
 
     test('throws when formatVersion does not match the supported version', async () => {
-        await expect(importEverything({ formatVersion: 2, stores: {} })).rejects.toThrow(/formatVersion/);
+        await expect(importEverything({ formatVersion: 3, stores: {} })).rejects.toThrow(/formatVersion/);
     });
 
     test('throws when payload is missing entirely', async () => {
@@ -1274,6 +1274,11 @@ describe('a record damaged on disk is left out of a backup and named', () => {
         expect(parsed.leftOut).toEqual(want);
         expect(leftOut).toEqual(want);
         expect((await exportEverything()).leftOut).toEqual(want);
+        // Builds that do not know `leftOut` accept only 1, so they refuse it
+        expect(parsed.formatVersion).toBe(2);
+        expect((await exportEverything()).formatVersion).toBe(2);
+        damaged = {};
+        expect((await importEverything(parsed)).complete).toBe(true);
         expect(leftOutText(leftOut)).toBe('xpHistory (1 record)');
     });
 
@@ -1281,6 +1286,8 @@ describe('a record damaged on disk is left out of a backup and named', () => {
         damaged = {};
         expect(JSON.parse(await exportEverythingJSON())).not.toHaveProperty('leftOut');
         expect(await exportEverything()).not.toHaveProperty('leftOut');
+        expect(JSON.parse(await exportEverythingJSON()).formatVersion).toBe(1);
+        expect((await exportEverything()).formatVersion).toBe(1);
         expect(leftOutText(undefined)).toBe('');
     });
 
