@@ -183,6 +183,14 @@ Task cards and statistics show ⚠ when the sale price behind a profit is a gues
 - Searching for cheaper food no longer cancels Lab sims running at the same time.
 - Drop luck takes half the time and far less memory, and the page does less work on an unsorted bag and on order book updates.
 
+### Saves hold up when the page closes or the disk refuses
+
+- A save still waiting when you close or reload the page is now written, and one that failed is no longer lost when a newer one follows.
+- Prices and order books seen while the market stays open are saved as you go, instead of only once updates pause.
+- XP history is written to disk about ten times less often while you play.
+- Overlay layouts changed in two tabs at the same moment no longer undo each other, and a list edit made just before a quick character switch is kept.
+- Saved parties keep details a newer version added.
+
 <!-- shipped in 3.105.0 -->
 
 ### Right prices for items new to the market
