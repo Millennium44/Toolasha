@@ -748,9 +748,37 @@ function mergeParticipation(held, fresh) {
  * @returns {{known: number, participated: number, observable: number}} The counts
  */
 export function cycleParticipation(cycle, key, tally = null) {
+    return participationReader(cycle)(key, tally);
+}
+
+/**
+ * {@link cycleParticipation} for one cycle and any number of members.
+ *
+ * The rosters' names are keyed once here, not once per member asked about: the overlay tile folds the whole
+ * window every second, and a full guild over half a year was re-reading every roster name for every member.
+ *
+ * @param {Object} cycle - A cycle record
+ * @returns {function(string, Object|null=): {known: number, participated: number, observable: number}}
+ *   Reads one member, by {@link memberKey} and their row in this cycle
+ */
+function participationReader(cycle) {
     const trials = Array.isArray(cycle?.trials) ? cycle.trials : [];
     const rosters = cycle?.participation && typeof cycle.participation === 'object' ? cycle.participation : {};
     const rosterKeys = Object.keys(rosters);
+    const rosterMembers = new Map(
+        rosterKeys.map((rosterKey) => [rosterKey, new Set((rosters[rosterKey]?.names || []).map(memberKey))])
+    );
+    return (key, tally = null) => readParticipation({ trials, rosters, rosterKeys, rosterMembers }, key, tally);
+}
+
+/**
+ * One member's counts in one cycle; see {@link cycleParticipation} for what they mean.
+ * @param {Object} evidence - The cycle's trials and rosters, from {@link participationReader}
+ * @param {string} key - From {@link memberKey}
+ * @param {Object|null} tally - The member's row in this cycle, if any
+ * @returns {{known: number, participated: number, observable: number}} The counts
+ */
+function readParticipation({ trials, rosters, rosterKeys, rosterMembers }, key, tally) {
     const seenTrials = Number(tally?.trials) || 0;
 
     // Nothing states who ran what: the watched fights are all this cycle knows
@@ -759,9 +787,8 @@ export function cycleParticipation(cycle, key, tally = null) {
         return { known: trials.length, participated: seenTrials, observable: seenTrials };
     }
 
-    const named = (names) => (names || []).some((name) => memberKey(name) === key);
     let participated = 0;
-    for (const rosterKey of rosterKeys) if (named(rosters[rosterKey]?.names)) participated += 1;
+    for (const rosterKey of rosterKeys) if (rosterMembers.get(rosterKey).has(key)) participated += 1;
 
     // A watched fight whose trial a roster covers is that trial, already counted
     // above — but the fight is the stronger evidence of the two, so a member the
@@ -779,7 +806,7 @@ export function cycleParticipation(cycle, key, tally = null) {
               seenTrials > 0;
         const covered = trial?.encounter && rosters[trial.encounter];
         if (covered) {
-            const inRoster = named(rosters[trial.encounter]?.names);
+            const inRoster = Boolean(rosterMembers.get(trial.encounter)?.has(key));
             const seen = (coveredCycles[trial.encounter] ||= []);
             const another =
                 seen.length > 0 &&
@@ -890,9 +917,10 @@ export function foldLedgerCycles(cycles, { rosterNames = [] } = {}) {
     for (const cycle of list) {
         // `known` is a fact about the cycle rather than about anybody in it, so
         // it is read once off a key nobody can have
-        trialsKnown += cycleParticipation(cycle, '').known;
+        const participationOf = participationReader(cycle);
+        trialsKnown += participationOf('').known;
         for (const [key, counts] of evidence) {
-            const cycleCounts = cycleParticipation(cycle, key, cycle.members?.[key] || null);
+            const cycleCounts = participationOf(key, cycle.members?.[key] || null);
             counts.known += cycleCounts.known;
             counts.participated += cycleCounts.participated;
             counts.observable += cycleCounts.observable;
