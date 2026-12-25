@@ -181,7 +181,7 @@ vi.mock('../../core/data-manager.js', () => ({
         }),
         getItemDetails: () => null,
         getSkills: () => [],
-        getInventory: () => [],
+        getInventory: () => game.inventory || [],
         // The scoped-storage helpers key on the character; without these the
         // panel's own restore throws before it can read anything back
         getCurrentCharacterId: () => game.characterId,
@@ -5558,9 +5558,9 @@ describe('the Skilling tab’s room levels, goal planner and Sim together', () =
         });
 
         /** Run Analyze Upgrades for Cooking with the shared advisor stubbed out. */
-        const analyze = async () => {
+        const analyze = async (dtoExtra = {}) => {
             game.players = [{ hrid: 'p1' }];
-            game.editedDTOs = { p1: dto() };
+            game.editedDTOs = { p1: { ...dto(), ...dtoExtra } };
             const filter = ui.panel.querySelector('#mwi-labsim-skilling-filter');
             filter.value = '/skills/cooking';
             ui.panel.querySelector('#mwi-labsim-skilling-useskip').checked = false;
@@ -5576,6 +5576,43 @@ describe('the Skilling tab’s room levels, goal planner and Sim together', () =
 
         beforeEach(() => {
             game.levelPenalty = 0.01;
+        });
+
+        test.each([
+            ['the live character', { hrid: 'p1' }, '1.1K gold'],
+            ['an imported profile', { hrid: 'p2' }, '700 gold'],
+        ])('one held piece two rows read at two levels, for %s', async (_name, extra, shown) => {
+            game.inventory = [{ itemHrid: '/items/x', enhancementLevel: 5, count: 1 }];
+            try {
+                await analyze(extra);
+                const context = ui._skillingAnalysis;
+                const row = (hrid, skillKey, enhancementLevel, price) =>
+                    tableRow({
+                        cost: 1000 - price,
+                        costType: 'gold',
+                        metricType: 'clearRate',
+                        candidate: {
+                            description: hrid,
+                            type: 'skilling_gear',
+                            skillKey,
+                            slot: '/equipment_types/body',
+                            upgradeHrid: hrid,
+                            currentHrid: '/items/x',
+                        },
+                        costDetail: { credits: [{ hrid: '/items/x', enhancementLevel, price }], credit: price },
+                    });
+                context.analysisResult.results = [
+                    row('/items/a', '/skills/milking', 0, 400),
+                    row('/items/b', '/skills/cooking', 5, 900),
+                ];
+                ui._skillingChecked = [0, 1];
+                await ui._onSkillingCombine();
+
+                const cost = ui.panel.querySelector('[data-combo-cost]').textContent;
+                expect(cost).toBe(shown);
+            } finally {
+                game.inventory = null;
+            }
         });
 
         test('Analyze Upgrades measures the shortlist in room levels when asked', async () => {

@@ -514,6 +514,47 @@ describe('one worn piece given up by several skills is sold once', () => {
         expect(await costOf([milkTop, other])).toBe(1200);
     });
 
+    test('one held piece two kits read at two levels is sold once, at the held level', async () => {
+        const stale = top('/items/top_b', '/skills/foraging', 900);
+        stale.costDetail.credits[0].enhancementLevel = 5;
+        const held = (...levels) =>
+            levels.map((enhancementLevel) => ({ itemHrid: '/items/old_body', enhancementLevel, count: 1 }));
+        const third = top('/items/top_a', '/skills/woodcutting', 1200);
+        third.costDetail.credits[0].enhancementLevel = 7;
+        const costOf = async (rows, inventory) =>
+            (await simulateCombination({ rows, baseSetup: baseSetup(), evaluate, roomLevel: 50, inventory })).costs
+                .gold;
+        // Gross 1,000 each; old_body +0 fetches 400, +5 900 (net 100), +7 1,200
+        const two = () => [milkTop, stale];
+        // Rows as quoted: milking 600, foraging's quote of 100 on top of it
+        expect(await costOf(two(), held(0))).toBe(1600);
+        expect(await costOf(two().reverse(), held(0))).toBe(1600);
+        expect(await costOf(two(), held(5))).toBe(1100);
+        // Two real copies still count separately, as does an inventory that does not know the piece
+        expect(await costOf(two(), held(0, 5))).toBe(700);
+        expect(await costOf(two(), [])).toBe(700);
+        expect(await costOf(two(), null)).toBe(700);
+        expect(await costOf(two(), [{ itemHrid: '/items/old_body', enhancementLevel: 0, count: 3 }])).toBe(700);
+        // A level not held at all: one held copy, credited at the highest quote
+        expect(await costOf(two(), held(9))).toBe(1100);
+        // Three reads of two copies (+0, +5): the +7 report is not a third sale
+        expect(await costOf([milkTop, third, stale], held(0, 5))).toBe(1700);
+
+        const plan = await planSkillingGoal({
+            baseSetup: baseSetup(),
+            rows: two(),
+            evaluate,
+            goalRoomLevel: 50,
+            goalRate: 0.7,
+            inventory: held(0),
+            yieldFn: async () => {},
+        });
+        expect(plan.reached).toBe(true);
+        expect(plan.totals.gold).toBe(1600);
+        expect(plan.steps.at(-1).cumulative).toEqual(plan.totals);
+        expect(plan.steps.reduce((sum, step) => sum + step.cost.gold, 0)).toBe(1600);
+    });
+
     test('an unpriced row stays unpriced and takes no sale from a priced one', async () => {
         const unpriced = { ...forageTop, cost: null };
         const combo = await simulateCombination({

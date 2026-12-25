@@ -553,23 +553,62 @@ function rowSales(row) {
 }
 
 /**
+ * The gold the shared pieces fetch, over every level one item was quoted at.
+ *
+ * Kits can read one physical piece at different levels (a saved loadout's stale level), so the levels are
+ * matched to the copies held: those held at the quoted level first, then the highest, never more levels than
+ * copies. With no inventory, or an item it does not know, each quoted level is taken as a copy of its own (the
+ * rule of the advisor's `capCreditsToOwnedCopies`).
+ *
+ * @param {Map<number, number>} levels - Quoted level → the dearest sale quoted for it
+ * @param {string} hrid - The piece
+ * @param {Array<Object>|null} inventory - The live character's items, null to match nothing
+ * @returns {number} Gold
+ */
+function creditedSales(levels, hrid, inventory) {
+    const held = (inventory || []).filter((item) => item?.itemHrid === hrid && item.count !== 0);
+    if (!held.length) return [...levels.values()].reduce((sum, price) => sum + price, 0);
+    const unused = held.flatMap((item) =>
+        Array(Math.min(Number(item.count) || 1, levels.size)).fill(item.enhancementLevel || 0)
+    );
+    let copies = unused.length;
+    let total = 0;
+    const unmatched = [];
+    for (const [level, price] of [...levels].sort((a, b) => b[0] - a[0])) {
+        const at = unused.indexOf(level);
+        if (at < 0) {
+            unmatched.push(price);
+            continue;
+        }
+        unused.splice(at, 1);
+        copies--;
+        total += price;
+    }
+    return total + unmatched.slice(0, copies).reduce((sum, price) => sum + price, 0);
+}
+
+/**
  * What each of several rows costs when they are bought together, in order.
  *
  * Each row's own cost is net of selling the piece it replaces. One piece can be worn in several skills' kits, so
  * two rows for different skills can each count on the same sale; it is sold once, as the merged rows already
- * price it. Later rows get back only what their quote exceeds the ones before it by.
+ * price it. A row gets back whatever its sales do not add to what the rows before it already fetch.
  *
  * @param {Array<Object>} rows - Skilling analysis rows, in the order taken
+ * @param {Array<Object>|null} [inventory] - The live character's items; null for an imported profile's rows
  * @returns {Array<{gold: number|null, tokens: number, cowbells: number}>} Parallel to `rows`; sum with `sumCosts`
  */
-export function costsTogether(rows) {
+export function costsTogether(rows, inventory = null) {
     const sold = new Map();
     return rows.map((row) => {
         const cost = rowCost(row);
         for (const [key, price] of rowSales(row)) {
-            const before = sold.get(key) || 0;
-            cost.gold += Math.min(price, before);
-            sold.set(key, Math.max(price, before));
+            const [hrid, level] = key.split('@');
+            const levels = sold.get(hrid) || new Map();
+            sold.set(hrid, levels);
+            const before = creditedSales(levels, hrid, inventory);
+            levels.set(Number(level), Math.max(price, levels.get(Number(level)) || 0));
+            cost.gold += price - (creditedSales(levels, hrid, inventory) - before);
         }
         return cost;
     });
@@ -654,10 +693,19 @@ export function resolveSlotConflicts(rows) {
  * @param {number|Object} params.roomLevel - What the table was measured at
  * @param {string|null} [params.targetSkill]
  * @param {function(SkillingSetup): Promise<Object>} [params.measureMax] - Room-level search of a setup
+ * @param {Array<Object>|null} [params.inventory] - The live character's items, see `costsTogether`
  * @returns {Promise<Object>} `{ kept, dropped, baseline, clearRate, clearRateDelta, xpPerRoom,
  *   xpPerRoomDelta, costs, goldPerPct, maxRoomLevel, floor }`
  */
-export async function simulateCombination({ rows, baseSetup, evaluate, roomLevel, targetSkill = null, measureMax }) {
+export async function simulateCombination({
+    rows,
+    baseSetup,
+    evaluate,
+    roomLevel,
+    targetSkill = null,
+    measureMax,
+    inventory = null,
+}) {
     const { kept, dropped } = resolveSlotConflicts(rows);
     let setup = baseSetup;
     for (const row of kept) setup = applySkillingCandidate(setup, row.candidate, targetSkill);
@@ -665,7 +713,7 @@ export async function simulateCombination({ rows, baseSetup, evaluate, roomLevel
     const baseline = evaluate(baseSetup, roomLevel);
     const combined = evaluate(setup, roomLevel);
     const clearRateDelta = combined.clearRate - baseline.clearRate;
-    const costs = sumCosts(costsTogether(kept));
+    const costs = sumCosts(costsTogether(kept, inventory));
 
     let maxRoomLevel = null;
     let floor = null;
@@ -806,6 +854,7 @@ export const PLAN_IMPROVE_SIM_BUDGET = 120;
  *   returns; `current` and `total` are the detail within the current step
  * @param {function(SkillingSetup): Promise<Object>} [params.measureMax] - Room-level search of a setup
  * @param {function(): Promise<void>} [params.yieldFn]
+ * @param {Array<Object>|null} [params.inventory] - The live character's items, see `costsTogether`
  * @returns {Promise<Object>} `{ steps, reached, aborted, baselineRate, finalRate, totals, poolSize, sims,
  *   improved, improveSims }`, plus `weighedAll` (the full pool's size) when a retry ran
  */
@@ -852,6 +901,7 @@ async function planPass(params, shared, cap, reuse, retry) {
         abortSignal = null,
         measureMax = null,
         yieldFn = defaultYield,
+        inventory = null,
     } = params;
 
     // The first run owns the bar up to 60%, the retry the rest up to 95%. Within a run: ranking is the
@@ -946,7 +996,7 @@ async function planPass(params, shared, cap, reuse, retry) {
                     result,
                     rate: result.clearRate,
                     gain,
-                    cost: costsTogether([...applied, row]).at(-1),
+                    cost: costsTogether([...applied, row], inventory).at(-1),
                 });
             }
         }
@@ -963,7 +1013,7 @@ async function planPass(params, shared, cap, reuse, retry) {
             row: chosen.row,
             description: chosen.row.candidate?.description || 'Upgrade',
             cost: chosen.cost,
-            cumulative: sumCosts(costsTogether(applied)),
+            cumulative: sumCosts(costsTogether(applied, inventory)),
             clearRate: current.clearRate,
             gain: chosen.gain,
             maxRoomLevel: null,
@@ -1035,6 +1085,7 @@ async function planPass(params, shared, cap, reuse, retry) {
             budget: () => PLAN_IMPROVE_SIM_BUDGET - (shared.sims - greedySims),
             abortSignal,
             yieldFn,
+            inventory,
         });
         // A Stop during the improvement pass is a stopped search, not a best plan
         if (abortSignal?.()) aborted = true;
@@ -1051,7 +1102,7 @@ async function planPass(params, shared, cap, reuse, retry) {
         steps.length = 0;
         let walk = baseSetup;
         let before = baselineRate;
-        const costs = costsTogether(chosen);
+        const costs = costsTogether(chosen, inventory);
         for (const row of chosen) {
             walk = applySkillingCandidate(walk, row.candidate, targetSkill);
             current = run(walk);
@@ -1091,7 +1142,7 @@ async function planPass(params, shared, cap, reuse, retry) {
             aborted,
             baselineRate,
             finalRate: current.clearRate,
-            totals: sumCosts(costsTogether(chosen)),
+            totals: sumCosts(costsTogether(chosen, inventory)),
             poolSize: pool.length,
             sims: shared.sims,
             improved,
@@ -1150,11 +1201,12 @@ async function swapForReach({ chosen, rate, pool, goalRate, measure, abortSignal
  * @param {function(): number} params.budget - Simulations left
  * @param {Function} [params.abortSignal]
  * @param {function(): Promise<void>} params.yieldFn
+ * @param {Array<Object>|null} params.inventory - See `costsTogether`
  * @returns {Promise<Array<Object>|null>} A cheaper set, or null when none was found
  */
-async function improvePlan({ chosen, unchosen, reaches, budget, abortSignal, yieldFn }) {
+async function improvePlan({ chosen, unchosen, reaches, budget, abortSignal, yieldFn, inventory }) {
     const price = (set) => {
-        const total = sumCosts(costsTogether(set));
+        const total = sumCosts(costsTogether(set, inventory));
         return {
             gold: total.unpriced ? Infinity : total.gold,
             tokens: total.tokens,

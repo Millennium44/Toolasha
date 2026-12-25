@@ -7287,9 +7287,20 @@ class LabSimUI {
      * thing the table did.
      * @private
      */
-    _buildSkillingContext({ dto, roomLevel, crateHrids, skillEquipmentMap, targetSkill, gameData, analysisResult }) {
+    _buildSkillingContext({
+        dto,
+        roomLevel,
+        crateHrids,
+        skillEquipmentMap,
+        targetSkill,
+        gameData,
+        analysisResult,
+        isSelf = false,
+    }) {
         return {
             analysisResult,
+            // Whether the live inventory says how many copies of a replaced piece there are to sell
+            isSelf,
             roomLevel,
             targetSkill,
             gameData,
@@ -7441,6 +7452,7 @@ class LabSimUI {
                     floor > 0 ? uniformRoomLevels(goalLevel, context.skills, SKILLING_SKILL_HRIDS) : context.roomLevel,
                 goalRate,
                 targetSkill: context.targetSkill,
+                inventory: context.isSelf ? dataManager.getInventory() : null,
                 abortSignal,
                 onProgress,
                 measureMax: showLevels
@@ -7492,6 +7504,7 @@ class LabSimUI {
                 evaluate: context.evaluate,
                 roomLevel: context.roomLevel,
                 targetSkill: context.targetSkill,
+                inventory: context.isSelf ? dataManager.getInventory() : null,
                 measureMax: showLevels
                     ? createSetupLevelSearch({
                           evaluate: context.evaluate,
@@ -12465,6 +12478,7 @@ class LabSimUI {
                     targetSkill,
                     gameData,
                     analysisResult,
+                    isSelf: Boolean(selfHrid) && dto.hrid === selfHrid,
                 });
                 // One physical item that serves several rooms becomes one row,
                 // before anything ranks or measures the per-skill halves of it
