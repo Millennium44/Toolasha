@@ -15,7 +15,7 @@ import { unclaimedBoughtCount } from '../../utils/material-calculator.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { createAutofillManager } from '../../utils/marketplace-autofill.js';
 import { testerShopEnabled } from '../../utils/tester-shop.js';
-import { missingMaterialsButton } from '../../utils/bundle-bridge.js';
+import { goalPlanner, missingMaterialsButton } from '../../utils/bundle-bridge.js';
 import domObserver from '../../core/dom-observer.js';
 import { addStyles, removeStyles } from '../../utils/dom.js';
 import {
@@ -220,14 +220,21 @@ function supportsHasSelector() {
  */
 const TAB_OWNER = 'house-cost';
 
+/** The room whose bill is being drawn or shopped for */
+let billRoom = null;
+
 /**
  * Units of a material this house bill can count on: the bag, plus what the player's own buy orders have bought
- * and not yet claimed (as every other missing-materials figure counts them), less other plans' claims.
+ * and not yet claimed (as every other missing-materials figure counts them), less other plans' claims (a
+ * goal for this room claims the same materials, so it is not one of them).
  * @param {string} itemHrid - Material
  * @returns {number} Units
  */
 function heldForHouse(itemHrid) {
-    return effectiveInventory(itemHrid, 0, { held: heldInInventory(itemHrid) + unclaimedBoughtCount(itemHrid) });
+    return effectiveInventory(itemHrid, 0, {
+        excludeOwner: goalPlanner()?.houseClaimOwners?.(billRoom) || null,
+        held: heldInInventory(itemHrid) + unclaimedBoughtCount(itemHrid),
+    });
 }
 
 /**
@@ -451,6 +458,7 @@ class HouseCostDisplay {
      */
     async addCostColumn(costsSection, houseRoomHrid, modalContent) {
         const generation = ++this._refreshGen;
+        billRoom = houseRoomHrid;
         const previousTargetLevel =
             this._costContext?.houseRoomHrid === houseRoomHrid ? this._costContext.targetLevel : null;
         // Remove any existing augmentation first
@@ -922,6 +930,7 @@ class HouseCostDisplay {
 
         const costData = await houseCostCalculator.calculateCumulativeCost(houseRoomHrid, currentLevel, targetLevel);
         if (gen !== this._refreshGen) return false;
+        billRoom = houseRoomHrid;
 
         // Build into a detached fragment, then clear+append in one synchronous swap
         const fragment = document.createDocumentFragment();
@@ -1477,6 +1486,7 @@ class HouseCostDisplay {
 
         const { houseRoomHrid, currentLevel, targetLevel } = this._costContext;
         const costData = await houseCostCalculator.calculateCumulativeCost(houseRoomHrid, currentLevel, targetLevel);
+        billRoom = houseRoomHrid;
         const updatedMaterials = this.getMissingMaterials(costData);
 
         for (const tab of this.currentMaterialsTabs) {

@@ -2115,3 +2115,17 @@ describe('the list follows the press, not the write', () => {
         expect(goalPlannerPanel.formType).toBe('gold');
     });
 });
+
+describe('whose reservations a house room’s are', () => {
+    test('every goal for that room, and no other', () => {
+        goalPlannerPanel.goals = [
+            { id: 'a', type: 'house', roomHrid: '/house_rooms/library', targetLevel: 4 },
+            { id: 'b', type: 'house', roomHrid: '/house_rooms/garden', targetLevel: 4 },
+            { id: 'c', type: 'skill', roomHrid: '/house_rooms/library' },
+            { id: 'd', type: 'house', roomHrid: '/house_rooms/library', targetLevel: 8 },
+        ];
+        expect(goalPlannerPanel.houseClaimOwners('/house_rooms/library')).toEqual(['goal:a', 'goal:d']);
+        goalPlannerPanel.goals = [];
+        expect(goalPlannerPanel.houseClaimOwners('/house_rooms/library')).toEqual([]);
+    });
+});

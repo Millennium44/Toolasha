@@ -456,6 +456,18 @@ class GoalPlannerPanel {
         else this.show();
     }
 
+    /**
+     * Whose reservations are for one house room: its goals', whose claims the House panel must not count
+     * against that room.
+     * @param {string} roomHrid - House room
+     * @returns {Array<string>} Ledger owner ids
+     */
+    houseClaimOwners(roomHrid) {
+        return this.goals
+            .filter((goal) => goal.type === 'house' && goal.roomHrid === roomHrid)
+            .map((goal) => `${RESERVATION_OWNER_PREFIX}${goal.id}`);
+    }
+
     /** Feature-registry entry point: read the goals back and reopen if left open */
     async initialize() {
         const current = this._currentOperation();
