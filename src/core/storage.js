@@ -707,6 +707,8 @@ class Storage {
         this.restoreTabs = new RestoreTabs(this);
         /** Writes made to wait while a restore writes over their keys (see `holdWrites`) */
         this._writeHolds = new Set();
+        /** The waits of writes standing behind a hold (see `_waitOutHolds`) */
+        this._heldWriters = new Set();
         /** Keys already warned about under the latch, so the console is not flooded */
         this._restoreWarned = new Set();
         this._reconnecting = false; // Guard against concurrent reconnection attempts
@@ -2004,15 +2006,17 @@ class Storage {
             }
         }
 
-        // A debounced write is queued below, and waits when its timer fires
-        if (immediate && this._heldWrite(storeName, [key])) await this._waitOutHolds(storeName, [key]);
-
         // A restore can finish while this caller is waiting for a connection.
         if (this._refuseDuringRestore(key, storeName, 'save')) {
             if (retry) this._dropRetryGuard(retry.commit.guard);
             return false;
         }
 
+        if (immediate && this._heldWrite(storeName, [key])) {
+            // The queue keeps it in order with what is asked for meanwhile, and lands it when the restore is over
+            if (retry) this._dropRetryGuard(retry.commit.guard);
+            return this._queueHeld(key, value, storeName, fold, listeners, asked, keepFailed);
+        }
         if (immediate) {
             return this._writeNow(key, value, storeName, fold, listeners, retry, asked, keepFailed);
         } else {
@@ -2020,6 +2024,31 @@ class Storage {
             if (retry) this._dropRetryGuard(retry.commit.guard);
             return this._debouncedSave(key, value, storeName, fold, listeners, true, asked, keepFailed);
         }
+    }
+
+    /**
+     * Queue an immediate write a restore is holding (see `holdWrites`). Waiting it out instead let a newer debounced
+     * save be queued meanwhile, which the older one then took for a queued value to supersede.
+     *
+     * Written when asked for, it would have gone over what was queued, and later folds over it: so they do here.
+     * @param {string} key - Storage key
+     * @param {*} value - Value to store
+     * @param {string} storeName - Object store name
+     * @param {Function|null} fold - See `set`
+     * @param {Object|null} listeners - See `listenersOf`
+     * @param {number} asked - When it was asked for (see `_askedCount`)
+     * @param {boolean} keepFailed - See `set`
+     * @returns {Promise<boolean>} Whether it was written
+     * @private
+     */
+    _queueHeld(key, value, storeName, fold, listeners, asked, keepFailed) {
+        const timerKey = `${storeName}:${key}`;
+        const older = this.pendingWrites.get(timerKey);
+        // `over` is what marks a queued fold as one the next goes over instead of replacing (see `_foldBeneath`)
+        if (older?.fold) older.over ??= [];
+        const written = this._debouncedSave(key, value, storeName, fold, listeners, true, asked, keepFailed);
+        if (fold) this.pendingWrites.get(timerKey).over ??= [];
+        return written;
     }
 
     /**
@@ -3443,21 +3472,30 @@ class Storage {
         if (keys.some((key) => this._refuseDuringRestore(key, storeName, 'save'))) return false;
         this._emitWrite(storeName, keys.length > WRITE_CHANNEL_KEYS_MAX ? null : keys, 'local');
 
-        if (this._closingForTeardown) {
-            const results = await Promise.all(keys.map((key) => this._debouncedSave(key, entries[key], storeName)));
+        const queue = async (names) => {
+            const results = await Promise.all(names.map((key) => this._debouncedSave(key, entries[key], storeName)));
             return results.every((result) => result !== false);
-        }
+        };
+        if (this._closingForTeardown) return queue(keys);
 
         if (!this.db && !(await this._awaitConnection())) {
             console.warn(`[Storage] Database not available, cannot save keys: ${keys.join(', ')}`);
             return false;
         }
-        if (this._heldWrite(storeName, keys)) await this._waitOutHolds(storeName, keys);
         if (keys.some((key) => this._refuseDuringRestore(key, storeName, 'save'))) return false;
 
+        // Before a restore's hold is waited out: what is queued after that is newer than this, and lands after it
         const superseded = keys.map((key) => this._supersedePending(`${storeName}:${key}`));
         for (const key of keys) this._replaceKey(`${storeName}:${key}`);
-        const written = await this._putAllWritten(storeName, entries);
+        if (this._heldWrite(storeName, keys)) {
+            await this._waitOutHolds(storeName, keys);
+            if (this._closingForTeardown) {
+                for (const entry of superseded) for (const resolve of entry?.resolvers || []) resolve(false);
+                return queue(keys.filter((key) => !this.pendingWrites.has(`${storeName}:${key}`)));
+            }
+        }
+        const refused = keys.some((key) => this._refuseDuringRestore(key, storeName, 'save'));
+        const written = refused ? [] : await this._putAllWritten(storeName, entries);
         const success = written.length === keys.length;
         for (const entry of superseded) for (const resolve of entry?.resolvers || []) resolve(success);
         return success;
@@ -3483,11 +3521,7 @@ class Storage {
             console.warn(`[Storage] Database not available, cannot delete key: ${key}`);
             return false;
         }
-        if (!options.bypassRestoreLatch && this._heldWrite(storeName, [key])) {
-            await this._waitOutHolds(storeName, [key]);
-        }
         if (refused()) return false;
-        this._emitWrite(storeName, [key], 'local');
 
         // A queued debounced write to this key predates the delete, and used to
         // land three seconds after it — so a prune, or a "clear this character's
@@ -3497,6 +3531,12 @@ class Storage {
         this._replaceKey(`${storeName}:${key}`);
         for (const resolve of superseded?.resolvers || []) resolve(false);
 
+        // After the supersede: what is queued while a restore holds this is newer, and lands after it
+        if (!options.bypassRestoreLatch && this._heldWrite(storeName, [key])) {
+            await this._waitOutHolds(storeName, [key]);
+            if (refused()) return false;
+        }
+        this._emitWrite(storeName, [key], 'local');
         return this._guardedWrite('delete', key, storeName, false, () => this._runDelete(key, storeName, asked));
     }
 
@@ -4601,6 +4641,9 @@ class Storage {
         this._restoreDepth -= 1;
         if (this._restoreDepth > 0) return;
         this._restoreInProgress = false;
+        // The writes that waited go first: what is queued was asked for after them. Each opens its transaction in the
+        // turn its own wait ends, and began waiting on it before this does
+        if (this._heldWriters.size > 0) await Promise.allSettled([...this._heldWriters]);
         await this.flushAll();
     }
 
@@ -4759,9 +4802,17 @@ class Storage {
      * @returns {Promise<void>}
      * @private
      */
-    async _waitOutHolds(storeName, keys) {
-        for (let hold = this._heldWrite(storeName, keys); hold; hold = this._heldWrite(storeName, keys))
-            await hold.done;
+    _waitOutHolds(storeName, keys) {
+        const waiting = (async () => {
+            try {
+                for (let hold = this._heldWrite(storeName, keys); hold; hold = this._heldWrite(storeName, keys))
+                    await hold.done;
+            } finally {
+                this._heldWriters.delete(waiting);
+            }
+        })();
+        this._heldWriters.add(waiting);
+        return waiting;
     }
 
     /**

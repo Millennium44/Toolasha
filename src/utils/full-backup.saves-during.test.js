@@ -120,3 +120,65 @@ describe('a save made while a restore writes the same key', () => {
         expect(fake.data.get('k')).toBe('memory');
     });
 });
+
+describe('two saves of a key a restore is holding', () => {
+    const union = (stored, value) => ({ ...stored, ...value });
+    const map = { fold: union };
+    const failed = { fold: union, keepFailed: true };
+    /** What is stored when each is made in order with nothing holding them, for the last column */
+    const cases = [
+        ['a set, then a debounced set', () => saves.set(), () => storage.set('k', 'newer'), 'newer'],
+        ['a set, then a set', () => saves.set(), () => storage.set('k', 'newer', 'settings', true), 'newer'],
+        ['several keys, then a debounced set', () => saves.setMany(), () => storage.set('k', 'newer'), 'newer'],
+        ['several keys, then a set', () => saves.setMany(), () => storage.set('k', 'newer', 'settings', true), 'newer'],
+        ['a delete, then a debounced set', () => saves.delete(), () => storage.set('k', 'newer'), 'newer'],
+        ['a delete, then a set', () => saves.delete(), () => storage.set('k', 'newer', 'settings', true), 'newer'],
+        ['a debounced set, then a delete', () => storage.set('k', 'memory'), () => saves.delete(), undefined],
+        ['a bulk write, then a set', () => saves.putAll(), () => storage.set('k', 'newer', 'settings', true), 'newer'],
+        [
+            'a merging set, then a debounced one',
+            () => storage.set('k', { a: 1 }, 'settings', true, map),
+            () => storage.set('k', { b: 2 }, 'settings', false, map),
+            { old: 0, a: 1, b: 2 },
+        ],
+        [
+            'a debounced merging set, then an immediate one',
+            () => storage.set('k', { a: 1 }, 'settings', false, map),
+            () => storage.set('k', { b: 2 }, 'settings', true, map),
+            { old: 0, a: 1, b: 2 },
+        ],
+        [
+            'one kept should it fail, then a debounced one',
+            () => storage.set('k', { a: 1 }, 'settings', true, failed),
+            () => storage.set('k', { b: 2 }, 'settings', false, failed),
+            { old: 0, a: 1, b: 2 },
+        ],
+        [
+            'a delete, then a merging set',
+            () => saves.delete(),
+            () => storage.set('k', { b: 2 }, 'settings', false, map),
+            { b: 2 },
+        ],
+        [
+            'several keys, then a merging set kept should it fail',
+            () => storage.setMany({ k: { a: 1 } }),
+            () => storage.set('k', { b: 2 }, 'settings', true, failed),
+            { a: 1, b: 2 },
+        ],
+    ];
+
+    test.each(cases)('%s: both count, in the order made', async (_name, first, second, want) => {
+        if (want && typeof want === 'object') fake.data.set('k', { old: 0 });
+        const letGo = storage.holdWrites(new Map([['settings', null]]));
+        storage.holdQueue();
+        void first();
+        await settle();
+        void second();
+        await settle();
+        letGo();
+        await storage.endRestore();
+        await settle();
+        expect(fake.data.get('k')).toEqual(want);
+        expect(storage.pendingWrites.size).toBe(0);
+    });
+});
