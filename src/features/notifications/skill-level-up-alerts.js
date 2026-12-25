@@ -67,6 +67,8 @@ class SkillLevelUpAlerts {
     constructor() {
         /** When watching began, so replayed chat history can be told from live */
         this.startedAt = 0;
+        /** `skillHrid:level` already told. A level is reached once, so a replayed line is never news again */
+        this.announced = new Set();
         this.unregisterHandlers = [];
         this.characterSwitchingHandler = null;
         /** Whether the listeners and timers are already up; a second initialize would double them */
@@ -137,12 +139,17 @@ class SkillLevelUpAlerts {
         const level = Number(meta.level);
         if (!meta.skillHrid || !Number.isFinite(level)) return;
 
+        // The client replays channel history on a reconnect, long after the service's cooldown has run out
+        const milestone = `${meta.skillHrid}:${level}`;
+        if (this.announced.has(milestone)) return;
+
         const name = skillName(meta.skillHrid);
-        notificationService.notify(
-            `${EVENT_KEY_PREFIX}:${meta.skillHrid}:${level}`,
+        const result = notificationService.notify(
+            `${EVENT_KEY_PREFIX}:${milestone}`,
             `You reached level ${level} ${name}!`,
             { title: 'Level up', setting: MASTER_SETTING }
         );
+        if (result?.fired) this.announced.add(milestone);
     }
 
     /**
@@ -158,6 +165,7 @@ class SkillLevelUpAlerts {
         this.unregisterHandlers = [];
         this.isInitialized = false;
         this.startedAt = 0;
+        this.announced.clear();
     }
 }
 
