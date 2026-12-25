@@ -1205,7 +1205,8 @@ const compareTuples = (a, b) => {
  * Readiness of a resolution that offers several actions: picks one for this character and returns that
  * action's readiness with `actionHrid` set (and `dropRate` for a rare-drop target).
  *
- * Rare drop (candidates carry `dropRate`): the highest drop rate whose level is met; ties go to the lower
+ * Rare drop (candidates carry `dropRate`): the most drops an hour whose level is met, at the character's own
+ * speed and efficiency (`ctx.actionsPerHourFor`), else the highest drop rate; ties go to the lower
  * level, then a gathering action (no inputs) before a production one. Any-of production: the met candidate
  * worth crafting and selling back (`ctx.sellPrice`, `ctx.dailyVolume`; see {@link resaleRank}), else the one
  * whose inputs are cheapest to complete. With no level met, the one fewest levels short (then the lowest level), shortfall shown.
@@ -1219,6 +1220,10 @@ function candidateReadiness(res, ctx, out) {
             const bonus = Number(ctx.rareFindFor(raw.actionHrid));
             if (Number.isFinite(bonus) && bonus > 0)
                 cand = { ...raw, dropRate: Math.min(1, raw.dropRate * (1 + bonus / 100)) };
+        }
+        if (rare && typeof ctx.actionsPerHourFor === 'function') {
+            const actions = Number(ctx.actionsPerHourFor(raw.actionHrid));
+            if (actions > 0) cand = { ...cand, perHour: cand.dropRate * actions };
         }
         const ready = actionReadiness({ ...cand, kind: 'production' }, ctx, emptyReadiness());
         // Any-of production on a market character: the player crafts it and sells it back
@@ -1234,6 +1239,9 @@ function candidateReadiness(res, ctx, out) {
     if (met.length > 0) {
         met.sort((a, b) => {
             if (rare) {
+                // Drops an hour: a likelier drop from a slower action can be the worse way
+                const rate = (b.cand.perHour ?? 0) - (a.cand.perHour ?? 0);
+                if (rate) return rate;
                 if (a.cand.dropRate !== b.cand.dropRate) return b.cand.dropRate - a.cand.dropRate;
                 if (a.cand.level !== b.cand.level) return a.cand.level - b.cand.level;
                 if (a.cand.gathering !== b.cand.gathering) return a.cand.gathering ? -1 : 1;
@@ -1273,6 +1281,9 @@ function candidateReadiness(res, ctx, out) {
             net: Number.isFinite(base) ? base - resale : null,
         });
     }
-    if (rare) out.dropRate = chosen.cand.dropRate;
+    if (rare) {
+        out.dropRate = chosen.cand.dropRate;
+        if (chosen.cand.perHour) out.perHour = chosen.cand.perHour;
+    }
     return out;
 }

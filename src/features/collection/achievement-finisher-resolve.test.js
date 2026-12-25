@@ -480,3 +480,23 @@ describe('equip: a live-typical character (main combat stat 150, the others lowe
         expect(unpriced.unpriced).toHaveLength(4);
     });
 });
+
+test('a rare drop is ranked by drops an hour, not the odds per action', () => {
+    const action = (actionHrid, dropRate) => ({
+        actionHrid,
+        skillHrid: '/skills/milking',
+        level: 1,
+        inputs: [],
+        gathering: true,
+        dropRate,
+    });
+    const res = { kind: 'production', candidates: [action('/actions/fast', 0.001), action('/actions/slow', 0.002)] };
+    const actionsPerHourFor = (hrid) => (hrid === '/actions/fast' ? 900 : 300);
+
+    const skillLevels = new Map([['/skills/milking', 50]]);
+    const ready = readiness(res, context({ actionsPerHourFor, skillLevels }));
+    expect(ready.actionHrid).toBe('/actions/fast');
+    expect(ready.perHour).toBeCloseTo(0.9);
+    // With no readable speed the odds decide, as before
+    expect(readiness(res, context({ skillLevels })).actionHrid).toBe('/actions/slow');
+});
