@@ -67,14 +67,23 @@ export const TICK_THROTTLE_MS = 10 * 1000;
  * @param {Function} [sources.itemDetails] - `dataManager.getItemDetails`
  * @returns {{name: string, secondsLeft: number}|null} The first to run out, or null when nothing is being used
  */
-export function soonestCombatConsumable({
+export function soonestCombatConsumable(sources) {
+    return firstToRunOut(combatConsumables(sources));
+}
+
+/**
+ * This character's consumable forecasts, in slot order.
+ * @param {Object} [sources] - As {@link soonestCombatConsumable}
+ * @returns {Array<Object>} Empty when there is no reading
+ */
+function combatConsumables({
     latest = () => combatStatsDataCollector.getLatestData(),
     stats = calculatePlayerStats,
     itemDetails = (hrid) => dataManager.getItemDetails?.(hrid),
 } = {}) {
     const data = latest();
     const player = (data?.players || []).find((entry) => entry?.isCurrentPlayer);
-    if (!player) return null;
+    if (!player) return [];
 
     const computed = stats(player, data.durationSeconds || 0);
     const concentration = player?.combatStats?.drinkConcentration || 0;
@@ -87,13 +96,15 @@ export function soonestCombatConsumable({
         return { ...entry, consumptionRate: perDay / 86400, consumedPerDay: Math.ceil(perDay) };
     });
 
-    return firstToRunOut(forecastAll(breakdown, null, { keepOrder: true }));
+    return forecastAll(breakdown, null, { keepOrder: true });
 }
 
 class CombatConsumableAlerts {
     constructor() {
         /** Whether the next crossing under the threshold should fire */
         this.armed = true;
+        /** The item the last announcement named; its own restock re-arms, whatever else is low by then */
+        this.announcedItem = null;
         this.timers = createTimerRegistry();
         this.unregisterHandlers = [];
         this.characterSwitchingHandler = null;
@@ -152,8 +163,16 @@ class CombatConsumableAlerts {
         // supply still low at the next tick after the reconnect is said once
         if (!connectionState.isConnected()) return;
 
-        const soonest = soonestCombatConsumable(sources);
+        const forecasts = combatConsumables(sources);
+        const soonest = firstToRunOut(forecasts);
         if (!soonest) return;
+
+        // A second supply already low when the first was announced would otherwise never be: restocking the
+        // named one leaves the soonest under the threshold, so the bit alone never re-arms
+        if (!this.armed && this.announcedItem !== null) {
+            const named = forecasts.find((entry) => entry.itemHrid === this.announcedItem);
+            if (!named || named.secondsLeft > this.thresholdSeconds()) this.armed = true;
+        }
 
         const next = thresholdCrossing({
             armed: this.armed,
@@ -179,7 +198,10 @@ class CombatConsumableAlerts {
         // on every crossing regardless of delivery — no toast host mounted yet,
         // most likely, right after a fresh load — left a supply that ran low
         // into no channel un-retried until it was restocked and ran low again.
-        if (result?.fired) this.armed = next.armed;
+        if (result?.fired) {
+            this.armed = next.armed;
+            this.announcedItem = soonest.itemHrid;
+        }
     }
 
     /**
@@ -194,6 +216,7 @@ class CombatConsumableAlerts {
         this.unregisterHandlers = [];
         this.timers.clearAll?.();
         this.armed = true;
+        this.announcedItem = null;
     }
 }
 

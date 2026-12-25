@@ -251,6 +251,43 @@ describe('the crossing', () => {
     });
 });
 
+describe('two supplies low at once', () => {
+    const supplies = (cheese, tea) => {
+        game.latest = {
+            durationSeconds: 100,
+            players: [
+                {
+                    isCurrentPlayer: true,
+                    breakdown: [
+                        eating('/items/cheese', 'Cheese', cheese, 1),
+                        eating('/items/tea', 'Tea', tea, 1),
+                    ],
+                },
+            ],
+        };
+    };
+
+    test('the second is announced once the first is restocked, not never', () => {
+        supplies(600, 900);
+        alerts.check();
+        alerts.check();
+        expect(game.notified.map((n) => n.message.split(' ')[0])).toEqual(['Cheese']);
+
+        supplies(1_000_000, 900);
+        alerts.check();
+        alerts.check();
+        expect(game.notified.map((n) => n.message.split(' ')[0])).toEqual(['Cheese', 'Tea']);
+    });
+
+    test('a swap of which is soonest says nothing while the named one is still low', () => {
+        supplies(600, 900);
+        alerts.check();
+        supplies(600, 500);
+        alerts.check();
+        expect(game.notified).toHaveLength(1);
+    });
+});
+
 describe('offline', () => {
     test('says nothing while the tab is offline and keeps the alert due for the reconnect', () => {
         game.latest = {
