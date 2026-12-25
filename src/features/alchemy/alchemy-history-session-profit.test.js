@@ -211,6 +211,25 @@ describe('Break-even Input says when it is only a bound', () => {
         expect(text).toContain('¶');
     });
 
+    test.each([
+        ['transmute', transmuteHistoryViewer],
+        ['decompose', decomposeHistoryViewer],
+    ])('%s: an output priced for part of the run keeps the part that was priced', (kind, viewer) => {
+        // 2 of 8 landed right after a reload, before the market loaded; the other 6 were priced at 1,000
+        const partly = session({
+            results: { [OUTPUT_HRID]: { count: 8, totalValue: 6000, priceEach: 1000, unpriced: true } },
+        });
+        const detail = viewer.computeSessionProfit(partly);
+        expect(detail.revenue).toBe(5760);
+        expect(detail.revenueUnpriced).toBe(true);
+
+        const [cell] = profitCells(viewer, kind, [partly]);
+        expect(cell).toContain('¶');
+        const [group] = viewer.computeInputItemTotals();
+        expect(group.revenue).toBe(5760);
+        expect(group.net).toBe(detail.profit);
+    });
+
     test('decompose: an unpriced catalyst gives an upper bound', () => {
         mocks.prices[PRIME_HRID] = null;
         expect(breakEvenCell(decomposeHistoryViewer, 'decompose', [session()]).startsWith('≤')).toBe(true);

@@ -1566,6 +1566,9 @@ class TransmuteHistoryViewer {
             // The same pre-flag 0 with no shop value either is "could not price", never "worth nothing"
             if (isHistoryResultUnpriced(result)) {
                 revenueUnpriced = true;
+                // The flag stays once any part could not be priced (the first batch after a reload, before the
+                // market loads); what was priced is still earned, and is the figure the Results column shows
+                revenue += calculateValueAfterTax(result.totalValue || 0);
                 continue;
             }
             revenue += taxedHistoryTotal(result.totalValue || 0, result.count || 0);
