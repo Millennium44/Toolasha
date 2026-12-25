@@ -133,8 +133,8 @@ class TabVersionSync {
         this.generation = 0;
         /** Bumped whenever a countdown is cancelled or restarted, so a flush from an earlier one cannot reload */
         this.countdown = 0;
-        /** Older builds already answered, so two tabs cannot trade announcements forever */
-        this.answered = new Set();
+        /** When each older build was last answered: one reply serves a burst of tabs announcing together */
+        this.answered = new Map();
         this.onVisibility = () => this._onVisibility();
         this.onPageHide = () => this._closeChannel();
         this.onPageShow = (event) => {
@@ -228,10 +228,12 @@ class TabVersionSync {
         const mine = this._myBuild();
         if (isStrictlyNewer(other, mine)) {
             // A tab still on an older build (its reload loaded the old script) cannot learn of this one
-            // unless told. Answer once per older build; a newer announcement is never answered.
+            // unless told. Only an older build is answered, and an older tab never answers back, so this cannot
+            // loop. A tab listens for ANNOUNCE_DELAY_MS before it announces: one announcing sooner than that
+            // after a reply heard the reply, and a later one (a reload that loaded the old script) needs its own.
             const olderId = `${other.kind}:${other.key}`;
-            if (!this.answered.has(olderId)) {
-                this.answered.add(olderId);
+            if (!(Date.now() - this.answered.get(olderId) < ANNOUNCE_DELAY_MS)) {
+                this.answered.set(olderId, Date.now());
                 this._announce();
             }
             return;

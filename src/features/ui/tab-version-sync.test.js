@@ -363,6 +363,16 @@ describe('endings', () => {
         expect(channel.posted).toHaveLength(2);
     });
 
+    test('the same older build announcing again later, as after a reload, is told again', async () => {
+        const channel = state.channels.at(-1);
+        await vi.advanceTimersByTimeAsync(30 * 1000); // past this tab's own startup announcement
+        const before = channel.posted.length;
+        hear('3.15.0');
+        await vi.advanceTimersByTimeAsync(30 * 1000);
+        hear('3.15.0');
+        expect(channel.posted.length - before).toBe(2);
+    });
+
     test('an older tab that hears the reply follows the usual rules: one reload, then the notice', async () => {
         feature.cleanup();
         state.version = '3.15.0';
