@@ -198,6 +198,23 @@ describe('a run already going when the script comes up', () => {
     });
 });
 
+describe('a session is forecast for what is in the protection slot', () => {
+    test("hands the tracker the Philosopher's Mirror a run is using", async () => {
+        const mirror = attempt(5, 78);
+        mirror.endCharacterAction.secondaryItemHash = '30404::/item_locations/inventory::/items/philosophers_mirror::0';
+
+        await state.handlers.action_completed(mirror);
+
+        expect(trackerMock.startSession).toHaveBeenLastCalledWith(
+            '/items/enchanted_cloak_refined',
+            5,
+            15,
+            2,
+            '/items/philosophers_mirror'
+        );
+    });
+});
+
 describe('the run ending in the queue', () => {
     const enhanceRow = (extra = {}) => ({
         actionHrid: '/actions/enhancing/enhance',

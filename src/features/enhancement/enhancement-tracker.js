@@ -119,9 +119,10 @@ class EnhancementTracker {
      * @param {number} startLevel - Starting enhancement level
      * @param {number} targetLevel - Target enhancement level
      * @param {number} protectFrom - Level to start using protection (0 = never)
+     * @param {string|null} [protectionItemHrid] - Item in the protection slot; a Philosopher's Mirror changes the forecast
      * @returns {Promise<string>} New session ID
      */
-    async startSession(itemHrid, startLevel, targetLevel, protectFrom = 0) {
+    async startSession(itemHrid, startLevel, targetLevel, protectFrom = 0, protectionItemHrid = null) {
         const gameData = dataManager.getInitClientData();
         if (!gameData) {
             throw new Error('Game data not available');
@@ -139,7 +140,9 @@ class EnhancementTracker {
         const session = createSession(itemHrid, itemName, startLevel, targetLevel, protectFrom);
 
         // Calculate predictions
-        const predictions = calculateEnhancementPredictions(itemHrid, startLevel, targetLevel, protectFrom);
+        const predictions = calculateEnhancementPredictions(itemHrid, startLevel, targetLevel, protectFrom, {
+            protectionItemHrid,
+        });
         session.predictions = predictions;
 
         // Store session
@@ -179,9 +182,10 @@ class EnhancementTracker {
      * Extend a completed session to a new target level
      * @param {string} sessionId - Session ID to extend
      * @param {number} newTargetLevel - New target level
+     * @param {string|null} [protectionItemHrid] - Item in the protection slot of the run
      * @returns {Promise<boolean>} True if extended successfully
      */
-    async extendSessionTarget(sessionId, newTargetLevel) {
+    async extendSessionTarget(sessionId, newTargetLevel, protectionItemHrid = null) {
         if (!this.sessions[sessionId]) {
             return false;
         }
@@ -201,7 +205,8 @@ class EnhancementTracker {
             session.itemHrid,
             session.currentLevel,
             newTargetLevel,
-            session.protectFrom
+            session.protectFrom,
+            { protectionItemHrid }
         );
         // extendSession banked the old leg's prediction; a failed calculation leaves the new one empty
         session.predictions = predictions || null;
@@ -245,9 +250,10 @@ class EnhancementTracker {
      * Reopen an ended session as the current one, counting only active time from here on.
      * @param {string} sessionId - Session ID
      * @param {number|null} [startedAt] - When the new run's first attempt began, when known
+     * @param {string|null} [protectionItemHrid] - Item in the protection slot of the new run
      * @returns {Promise<boolean>} True when resumed
      */
-    async resumeSessionById(sessionId, startedAt = null) {
+    async resumeSessionById(sessionId, startedAt = null, protectionItemHrid = null) {
         const session = this.sessions[sessionId];
         if (!session || session.state !== SessionState.COMPLETED) return false;
         // The resumed run is its own leg, predicted from the stats the player has now; when that
@@ -260,7 +266,8 @@ class EnhancementTracker {
                     session.itemHrid,
                     session.currentLevel,
                     session.targetLevel,
-                    session.protectFrom
+                    session.protectFrom,
+                    { protectionItemHrid }
                 ) || null;
         } catch (error) {
             console.error('[EnhancementTracker] Predicting the resumed leg failed:', error);

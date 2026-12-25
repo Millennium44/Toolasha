@@ -5,6 +5,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import { calculateEnhancement } from '../../utils/enhancement-calculator.js';
+import { MIRROR_ITEM_HRID, mirrorRunSteps } from '../../utils/mirror-route.js';
 import { getEnhancingParams, describeParamsSource } from '../../utils/enhancement-config.js';
 import { MIN_ACTION_TIME_SECONDS } from '../../utils/profit-constants.js';
 import { multipliesActionExperience } from '../../utils/action-experience.js';
@@ -316,6 +317,46 @@ export function getEnhancingSpeedBreakdown(itemHrid) {
 }
 
 /**
+ * The forecast of a run with a Philosopher's Mirror in the protection slot: one attempt per level. Steps below
+ * Protect From are ordinary attempts where a failure ends the run, so they are counted as if none fail. It carries
+ * no spread (`attemptsVariance`, `minAttempts`), so no finished run is read as a percentile of it.
+ *
+ * @param {Object} result - The ordinary chain's result, for the time per action and the ordinary success rates
+ * @param {Object} run - {itemHrid, startLevel, targetLevel, rawProtectFrom, params}
+ * @returns {Object} The same shape as {@link calculateEnhancementPredictions}
+ */
+function mirrorPrediction(result, { itemHrid, startLevel, targetLevel, rawProtectFrom, params }) {
+    const steps = mirrorRunSteps({ itemHrid, startLevel, targetLevel, protectFrom: rawProtectFrom });
+    const successRates = result.successRates.map((rate) => ({ ...rate }));
+    const levelExpectations = {};
+    steps.forEach((step, index) => {
+        if (step.mirrored && successRates[step.level]) successRates[step.level].actualRate = 100;
+        if (index > 0) levelExpectations[step.level] = [index, 0];
+    });
+    const ordinary = steps.some((step) => !step.mirrored);
+    return {
+        expectedAttempts: steps.length,
+        expectedProtections: 0,
+        expectedAttemptsExact: steps.length,
+        expectedProtectionsExact: 0,
+        levelExpectations,
+        expectedTime: steps.length * result.perActionTime,
+        perActionTime: result.perActionTime,
+        successMultiplier: result.successMultiplier,
+        successRates,
+        paramsNote: [
+            ordinary
+                ? "Philosopher's Mirror: one attempt per level if no step below Protect From fails"
+                : "Philosopher's Mirror: one attempt per level",
+            describeParamsSource(params),
+        ]
+            .filter(Boolean)
+            .join(' · '),
+        benchEdited: (params.manualOverrides?.length || 0) > 0,
+    };
+}
+
+/**
  * Calculate enhancement predictions using character stats
  * @param {string} itemHrid - Item HRID being enhanced
  * @param {number} startLevel - Starting enhancement level
@@ -326,10 +367,12 @@ export function getEnhancingSpeedBreakdown(itemHrid) {
  *   predict with (a queued row's loadout); the per-skill default pick when omitted
  * @param {boolean} [options.timeFromContext=false] - Time the attempts from the context's own
  *   detected speed rather than the live buff maps (set when the context is not the worn gear)
+ * @param {string|null} [options.protectionItemHrid=null] - The item in the protection slot. A Philosopher's Mirror
+ *   makes the run one attempt per level instead of the ordinary chain
  * @returns {Object|null} Prediction data or null if cannot calculate
  */
 export function calculateEnhancementPredictions(itemHrid, startLevel, targetLevel, rawProtectFrom, options = {}) {
-    const { actionContext = null, timeFromContext = false } = options;
+    const { actionContext = null, timeFromContext = false, protectionItemHrid = null } = options;
     // The game's rule: Protect From below +2 never protects ("Must Be ≥ 2 To Be Effective", kept as typed), and
     // one above the target never fires. The action's enhancingProtectionMinLevel arrives as typed, so a 1 counted
     // a protection on every +1 failure and a level above the target made the calculator throw (no prediction)
@@ -374,6 +417,10 @@ export function calculateEnhancementPredictions(itemHrid, startLevel, targetLeve
 
         if (!result) {
             return null;
+        }
+
+        if (protectionItemHrid === MIRROR_ITEM_HRID) {
+            return mirrorPrediction(result, { itemHrid, startLevel, targetLevel, rawProtectFrom, params });
         }
 
         // What it takes to reach each level short of the target, on these stats: a session that

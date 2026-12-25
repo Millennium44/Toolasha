@@ -521,7 +521,9 @@ describe('auto-resume predicts the resumed leg on its own', () => {
         calculateEnhancementPredictions.mockReturnValueOnce({ expectedAttempts: 90 });
         await enhancementTracker.resumeSessionById('session_7');
 
-        expect(calculateEnhancementPredictions).toHaveBeenCalledWith('/items/sword', 3, 8, 5);
+        expect(calculateEnhancementPredictions).toHaveBeenCalledWith('/items/sword', 3, 8, 5, {
+            protectionItemHrid: null,
+        });
         expect(seven.predictions).toEqual({ expectedAttempts: 90 });
         expect(seven.legPredictions[0].predictions).toEqual({ expectedAttempts: 400 });
     });
@@ -576,5 +578,32 @@ describe('finding a completed session to extend', () => {
         // A new run to +8, picked up mid-run after a reload, with the sword at +5
         const action = { id: 'a-new', enhancingMaxLevel: 8 };
         expect(enhancementTracker.findExtendableSession('/items/sword', 5, action)).toBe('session_recent');
+    });
+});
+
+describe("a run with a Philosopher's Mirror is forecast as one", () => {
+    const MIRROR = '/items/philosophers_mirror';
+
+    test('a new, a resumed and an extended session all hand the slot item to the forecast', async () => {
+        mocks.loadSessions.mockResolvedValue({});
+        mocks.loadCurrentSessionId.mockResolvedValue(null);
+        enhancementTracker.isInitialized = false;
+        enhancementTracker.sessions = {};
+        await enhancementTracker.initialize();
+        calculateEnhancementPredictions.mockClear();
+        const options = { protectionItemHrid: MIRROR };
+
+        const id = await enhancementTracker.startSession('/items/sword', 3, 8, 5, MIRROR);
+        expect(calculateEnhancementPredictions).toHaveBeenLastCalledWith('/items/sword', 3, 8, 5, options);
+
+        const session = enhancementTracker.sessions[id];
+        session.state = SessionState.COMPLETED;
+        await enhancementTracker.resumeSessionById(id, null, MIRROR);
+        expect(calculateEnhancementPredictions).toHaveBeenLastCalledWith('/items/sword', 3, 8, 5, options);
+
+        session.state = SessionState.COMPLETED;
+        session.currentLevel = 8;
+        await enhancementTracker.extendSessionTarget(id, 10, MIRROR);
+        expect(calculateEnhancementPredictions).toHaveBeenLastCalledWith('/items/sword', 8, 10, 5, options);
     });
 });

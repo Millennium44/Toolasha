@@ -45,6 +45,7 @@ vi.mock('../../utils/enhancement-config.js', () => ({
 }));
 
 import { calculateEnhancementPredictions, calculateSuccessXP, getEnhancingActionTime } from './enhancement-xp.js';
+import { attemptTailProbability } from './attempt-percentile.js';
 
 const enhancing = (buffs) => ({ '/action_types/enhancing': buffs });
 
@@ -56,6 +57,39 @@ beforeEach(() => {
     state.characterData = {
         characterSkills: [{ skillHrid: '/skills/enhancing', level: 60 }],
     };
+});
+
+describe("a forecast with a Philosopher's Mirror in the slot", () => {
+    const forecast = (start, target, protectFrom) =>
+        calculateEnhancementPredictions('/items/test_sword', start, target, protectFrom, {
+            protectionItemHrid: '/items/philosophers_mirror',
+        });
+
+    test('is one attempt per level from Protect From up, every one certain', () => {
+        const prediction = forecast(10, 13, 5);
+
+        expect(prediction).toMatchObject({
+            expectedAttempts: 3,
+            expectedAttemptsExact: 3,
+            expectedProtections: 0,
+            expectedProtectionsExact: 0,
+        });
+        expect(prediction.levelExpectations).toEqual({ 11: [1, 0], 12: [2, 0] });
+        expect(prediction.successRates.slice(10, 13).map((rate) => rate.actualRate)).toEqual([100, 100, 100]);
+        expect(prediction.expectedTime).toBeCloseTo(3 * prediction.perActionTime, 6);
+        expect(prediction.paramsNote).toBe("Philosopher's Mirror: one attempt per level");
+        // No spread to read a finished run against
+        expect(attemptTailProbability(prediction, 3)).toBeNull();
+    });
+
+    test('counts the steps below Protect From as if none fail, and says so', () => {
+        const prediction = forecast(3, 8, 5);
+
+        expect(prediction.expectedAttempts).toBe(5);
+        expect(prediction.successRates[4].actualRate).toBeLessThan(100);
+        expect(prediction.successRates[5].actualRate).toBe(100);
+        expect(prediction.paramsNote).toContain('if no step below Protect From fails');
+    });
 });
 
 describe('calculateSuccessXP', () => {
