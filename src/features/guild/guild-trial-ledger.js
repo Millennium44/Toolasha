@@ -533,6 +533,38 @@ const MEMBER_FIGURES = ['damage', 'healing', 'damageTaken', 'deaths', 'manaSpent
 /** How much a basis is trusted: the game's own totals over the stream's estimate */
 const BASIS_RANK = { stream: 0, game: 1 };
 
+/** How far two clients' clocks may put one fight's start and end apart */
+export const SAME_FIGHT_CLOCK_MS = 2 * 60_000;
+
+/**
+ * Whether two entries are one fight read twice, for a pair where at least one side never learned its
+ * encounter: their parties overlap, and so do their times or they share a fight start.
+ *
+ * Neither alone is enough. A cycle's combat trials share the hour, and only their members tell them apart;
+ * the same members fight again another day. A member is in one combat fight at a time, so readings that
+ * overlap and name at least half of the smaller party in common are one fight. Two known encounters are
+ * matched by name only.
+ *
+ * @param {Object} held - A cycle's trial entry
+ * @param {Object} contribution - A contribution, or another entry
+ * @returns {number|null} How long the two readings overlap, or null when they are not one fight
+ */
+function unnamedOverlap(held, contribution) {
+    if (held?.encounter && contribution.encounter) return null;
+    const names = (entry) =>
+        entry?.memberKeys || (entry?.members || []).map((member) => memberKey(member.name)).filter(Boolean);
+    const theirs = new Set(names(held));
+    const ours = names(contribution);
+    const shared = ours.filter((key) => theirs.has(key)).length;
+    const smaller = Math.min(theirs.size, ours.length);
+    if (!smaller || shared * 2 < smaller) return null;
+    const from = (entry) => entry.at - (Number(entry.seconds) || 0) * 1000;
+    const overlap = Math.min(held.at, contribution.at) - Math.max(from(held), from(contribution));
+    if (overlap >= -SAME_FIGHT_CLOCK_MS) return overlap;
+    // A short watch closed long after the fight ends nowhere near a full one, but both heard it start
+    return Math.abs(held.cycleAt - contribution.cycleAt) <= SAME_FIGHT_CLOCK_MS ? 0 : null;
+}
+
 /**
  * The trial a contribution restates, if the cycle already holds it.
  *
@@ -545,7 +577,11 @@ const BASIS_RANK = { stream: 0, game: 1 };
  *
  * On the test server a guild runs several cycles a week, so there the same
  * encounter is one trial only within one cycle ({@link sameTrialCycle}); a
- * later cycle of it is a trial of its own.
+ * later cycle of it is a trial of its own. Where either reading has no fight start, their end times stand
+ * in for it, so an unanchored day is never taken for another day's fight.
+ *
+ * A fight one side could not put an encounter to is matched by {@link unnamedOverlap}, the longest
+ * overlap winning.
  *
  * @param {Array<Object>} trials - The cycle's trial entries
  * @param {Object} contribution - From {@link sessionContribution}
@@ -554,13 +590,24 @@ const BASIS_RANK = { stream: 0, game: 1 };
  */
 function heldTrialIndex(trials, contribution, perCycle) {
     const byId = trials.findIndex((trial) => trial?.trialId === contribution.trialId);
-    if (byId !== -1 || !contribution.encounter) return byId;
-    return trials.findIndex(
-        (trial) =>
-            trial?.encounter &&
-            trial.encounter === contribution.encounter &&
-            (!perCycle || sameTrialCycle(trial.cycleAt, contribution.cycleAt))
-    );
+    if (byId !== -1) return byId;
+    if (contribution.encounter) {
+        const inCycle = (trial) =>
+            Number.isFinite(trial.cycleAt) && Number.isFinite(contribution.cycleAt)
+                ? sameTrialCycle(trial.cycleAt, contribution.cycleAt)
+                : !(Math.abs(trial.at - contribution.at) > TRIAL_CYCLE_SPAN_MS);
+        const named = trials.findIndex(
+            (trial) => trial?.encounter === contribution.encounter && (!perCycle || inCycle(trial))
+        );
+        if (named !== -1) return named;
+    }
+    let longest = -1;
+    let longestOverlap = -Infinity;
+    trials.forEach((trial, index) => {
+        const overlap = unnamedOverlap(trial, contribution);
+        if (overlap !== null && overlap > longestOverlap) [longest, longestOverlap] = [index, overlap];
+    });
+    return longest;
 }
 
 /**
@@ -586,6 +633,47 @@ function supersedes(held, contribution) {
 }
 
 /**
+ * A trial entry with whatever another reading of it knew and it does not: the encounter and the fight's start.
+ * @param {Object} entry - The reading kept
+ * @param {Object|null} other - The reading it replaces, or the one not kept
+ * @returns {Object} The entry itself when there is nothing to add
+ */
+function withName(entry, other) {
+    const encounter = !entry.encounter && other?.encounter;
+    const cycleAt = !Number.isFinite(entry.cycleAt) && Number.isFinite(other?.cycleAt);
+    if (!encounter && !cycleAt) return entry;
+    return {
+        ...entry,
+        ...(encounter ? { encounter: other.encounter } : {}),
+        ...(cycleAt ? { cycleAt: other.cycleAt } : {}),
+    };
+}
+
+/**
+ * Add one trial's per-member figures to a cycle's tallies, in place.
+ * @param {Object} members - Tallies by member key
+ * @param {Array<Object>|null} figures - What each member did
+ * @param {number} seconds - The trial's length
+ * @param {number} at - When it ended
+ */
+function addToTallies(members, figures, seconds, at) {
+    for (const member of figures || []) {
+        const key = memberKey(member.name);
+        if (!key) continue;
+        const tally = members[key] || emptyTally(member.name);
+        // The freshest spelling wins: a name is re-scraped every trial and the
+        // latest reading is the one the player is using
+        tally.name = member.name;
+        tally.trials += 1;
+        for (const field of MEMBER_FIGURES) tally[field] += member[field] || 0;
+        tally.seconds += seconds || 0;
+        tally.firstSeen = Number.isFinite(tally.firstSeen) ? Math.min(tally.firstSeen, at) : at;
+        tally.lastSeen = Number.isFinite(tally.lastSeen) ? Math.max(tally.lastSeen, at) : at;
+        members[key] = tally;
+    }
+}
+
+/**
  * Fold one trial's contribution into a cycle record.
  *
  * Idempotent on the trial: the same recording folded twice, or a second
@@ -605,21 +693,20 @@ function supersedes(held, contribution) {
  *   knows about members who joined after the first trial was folded.
  * @param {boolean} [evidence.perCycle] - Whether one week can hold an encounter more than once;
  *   the test server's several cycles a week, by default
- * @param {function(Object, Object): boolean} [evidence.replaces] - Whether a contribution replaces the held
- *   entry for the same trial; {@link supersedes} by default
  * @returns {Object} The updated cycle
  */
-export function accrueTrial(
-    cycle,
-    contribution,
-    { participation = null, perCycle = isTestServer(), replaces = supersedes } = {}
-) {
+export function accrueTrial(cycle, contribution, { participation = null, perCycle = isTestServer() } = {}) {
     if (!contribution?.trialId) return cycle;
 
     const trials = Array.isArray(cycle?.trials) ? cycle.trials : [];
     const heldAt = heldTrialIndex(trials, contribution, perCycle);
     const held = heldAt === -1 ? null : trials[heldAt];
-    if (held && !replaces(held, contribution)) return cycle;
+    if (held && !supersedes(held, contribution)) {
+        // The reading not kept may still be the one that knew which trial this was
+        const named = withName(held, contribution);
+        if (named === held) return cycle;
+        return { ...cycle, trials: trials.map((trial, index) => (index === heldAt ? named : trial)) };
+    }
 
     const members = {};
     for (const [key, tally] of Object.entries(cycle?.members || {})) members[key] = { ...tally };
@@ -636,28 +723,7 @@ export function accrueTrial(
         }
     }
 
-    for (const member of contribution.members || []) {
-        const key = memberKey(member.name);
-        if (!key) continue;
-        const tally = members[key] || emptyTally(member.name);
-        // The freshest spelling wins: a name is re-scraped every trial and the
-        // latest reading is the one the player is using
-        tally.name = member.name;
-        tally.trials += 1;
-        tally.damage += member.damage || 0;
-        tally.healing += member.healing || 0;
-        tally.damageTaken += member.damageTaken || 0;
-        tally.deaths += member.deaths || 0;
-        tally.manaSpent += member.manaSpent || 0;
-        tally.starvedMs += member.starvedMs || 0;
-        tally.lowManaMs += member.lowManaMs || 0;
-        tally.seconds += contribution.seconds || 0;
-        tally.firstSeen = Number.isFinite(tally.firstSeen)
-            ? Math.min(tally.firstSeen, contribution.at)
-            : contribution.at;
-        tally.lastSeen = Number.isFinite(tally.lastSeen) ? Math.max(tally.lastSeen, contribution.at) : contribution.at;
-        members[key] = tally;
-    }
+    addToTallies(members, contribution.members, contribution.seconds, contribution.at);
 
     const entry = {
         trialId: contribution.trialId,
@@ -688,7 +754,7 @@ export function accrueTrial(
     };
 
     const nextTrials = [...trials];
-    if (held) nextTrials[heldAt] = entry;
+    if (held) nextTrials[heldAt] = withName(entry, held);
     else nextTrials.push(entry);
 
     return {
@@ -738,14 +804,114 @@ function canonicalCycle(cycle) {
     return { ...cycle, members: byKey(cycle?.members), participation: byKey(cycle?.participation), trials };
 }
 
+/** What a tally adds up, and so what can be taken apart again */
+const TALLY_SUMS = ['trials', 'seconds', ...MEMBER_FIGURES];
+
+/** A sum or difference of figures, rid of what floating point leaves behind */
+const settled = (value) => Math.round(value * 1000) / 1000;
+
+/** JSON with every object's keys in one order */
+const stable = (value) =>
+    JSON.stringify(value, (key, held) =>
+        held && typeof held === 'object' && !Array.isArray(held)
+            ? Object.fromEntries(Object.entries(held).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+            : held
+    );
+
 /**
- * Two copies of one cycle record as one, for a sync.
+ * What of a cycle's tallies the trials saved before they kept per-member figures account for: the tallies
+ * less every trial that has them.
  *
- * Each device only records the fights it watched, so one copy written over the other loses trials. The
- * incoming trials are folded in by {@link accrueTrial}'s own rules: one trial counts once, and the better
- * reading of it stands. Two readings of the same basis and damage go to `incoming`, so both devices settle on
- * one of them. A trial archived before it kept its per-member figures cannot be re-added to the
- * tallies, so the side holding such a trial alone is the one folded onto.
+ * @param {Object} cycle - A cycle record
+ * @returns {{trials: Array<Object>, members: Object}} Those trials, and their members' share
+ */
+function oldShare(cycle) {
+    const trials = (cycle.trials || []).filter((trial) => trial?.trialId && !Array.isArray(trial.memberFigures));
+    const members = {};
+    for (const [key, tally] of Object.entries(cycle.members || {})) members[key] = { ...tally };
+    for (const trial of cycle.trials || []) {
+        for (const figures of trial?.memberFigures || []) {
+            const tally = members[memberKey(figures?.name)];
+            if (!tally) continue;
+            tally.trials -= 1;
+            tally.seconds -= Number(trial.seconds) || 0;
+            for (const field of MEMBER_FIGURES) tally[field] -= Number(figures[field]) || 0;
+        }
+    }
+    for (const [key, tally] of Object.entries(members)) {
+        if (!(tally.trials > 0)) delete members[key];
+        else for (const field of TALLY_SUMS) tally[field] = settled(tally[field] || 0);
+    }
+    return { trials, members };
+}
+
+/** The order two old shares that cannot be added are chosen between: more trials, then more damage, then a fixed tie-break */
+function compareShares(a, b) {
+    const damage = (share) => Object.values(share.members).reduce((sum, tally) => sum + tally.damage, 0);
+    const text = (share) => stable([share.trials.map(stable).sort(), share.members]);
+    return a.trials.length - b.trials.length || damage(a) - damage(b) || text(a).localeCompare(text(b));
+}
+
+/**
+ * The old shares of two copies as one.
+ *
+ * Where no old trial of one is a trial of the other, the two shares cover different fights and add up. Where
+ * one copy's old trials are all among the other's, the larger share already holds them. Otherwise, or where an
+ * old trial says neither its encounter nor who was in it, the mixtures cannot be taken apart, and one is kept.
+ *
+ * @param {{trials: Array<Object>, members: Object}} a - From {@link oldShare}
+ * @param {{trials: Array<Object>, members: Object}} b - The other copy's
+ * @param {boolean} perCycle - Whether a week can hold an encounter more than once
+ * @returns {{trials: Array<Object>, members: Object}} The share to add newer trials to
+ */
+function joinShares(a, b, perCycle) {
+    const [larger, smaller] = compareShares(a, b) >= 0 ? [a, b] : [b, a];
+    const comparable = [a, b].every(
+        (share) => share.trials.length && share.trials.every((trial) => trial.encounter || trial.memberKeys?.length)
+    );
+    if (!comparable) return larger;
+    const shared = smaller.trials.filter((trial) => heldTrialIndex(larger.trials, trial, perCycle) !== -1).length;
+    if (shared) return larger;
+
+    const members = {};
+    for (const share of [larger, smaller]) {
+        for (const [key, tally] of Object.entries(share.members)) {
+            const held = members[key];
+            if (!held) {
+                members[key] = { ...tally };
+                continue;
+            }
+            for (const field of TALLY_SUMS) held[field] = settled(held[field] + tally[field]);
+        }
+    }
+    return { trials: [...larger.trials, ...smaller.trials], members };
+}
+
+/**
+ * The order two readings of one trial are preferred in: the game's totals over the stream's, then the fuller
+ * damage, the longer watch, the higher tier and the larger party, then a fixed tie-break.
+ */
+function compareReadings(a, b) {
+    return (
+        (BASIS_RANK[a.basis] ?? 0) - (BASIS_RANK[b.basis] ?? 0) ||
+        (Number(a.totals?.damage) || 0) - (Number(b.totals?.damage) || 0) ||
+        (Number(a.seconds) || 0) - (Number(b.seconds) || 0) ||
+        (a.tier ?? -1) - (b.tier ?? -1) ||
+        a.memberFigures.length - b.memberFigures.length ||
+        stable(a).localeCompare(stable(b))
+    );
+}
+
+/**
+ * Two copies of one cycle record as one, for a sync. The answer is the same whichever copy is which.
+ *
+ * Each device only records the fights it watched, so one copy written over the other loses trials. Every
+ * trial that kept its per-member figures is gathered from both, one reading of each fight stands
+ * ({@link compareReadings}), and the tallies are added up afresh from those.
+ *
+ * A trial saved before that kept no figures: what it added is only in its copy's tallies, mixed with every
+ * other such trial's. Those shares are added where they cover different fights ({@link joinShares}); where
+ * the two copies' old trials cross, one share is kept and the other copy's own old trial is left out.
  *
  * @param {Object|null} local - This device's record
  * @param {Object|null} incoming - The other copy
@@ -756,57 +922,42 @@ export function mergeLedgerCycles(local, incoming) {
     if (!local || typeof local !== 'object') return incoming;
 
     const perCycle = isTestServer();
-    const figureless = (cycle, other) =>
-        (cycle.trials || []).filter(
-            (trial) =>
-                !Array.isArray(trial?.memberFigures) && !(other.trials || []).some((t) => t?.trialId === trial?.trialId)
-        ).length;
-    const swapped = figureless(incoming, local) > figureless(local, incoming);
-    const [base, fresh] = swapped ? [incoming, local] : [local, incoming];
+    const share = joinShares(oldShare(local), oldShare(incoming), perCycle);
 
-    // Whether the contribution's reading of a held trial is the one to keep. The game's totals over the
-    // stream's, then the fuller damage, then the incoming copy, whichever of the two is the base here
-    const replaces = (held, contribution) => {
-        if (!Array.isArray(held?.memberFigures)) return false;
-        const by =
-            (BASIS_RANK[contribution.basis] ?? 0) - (BASIS_RANK[held.basis] ?? 0) ||
-            (Number(contribution.totals?.damage) || 0) - (Number(held.totals?.damage) || 0);
-        if (by !== 0) return by > 0;
-        return !swapped && JSON.stringify(held.memberFigures) !== JSON.stringify(contribution.memberFigures);
-    };
-
-    let merged = base;
-    for (const trial of fresh.trials || []) {
-        if (!trial?.trialId) continue;
-        if (Array.isArray(trial.memberFigures)) {
-            merged = accrueTrial(
-                merged,
-                { ...trial, weekStart: fresh.weekStart, members: trial.memberFigures },
-                { perCycle, replaces }
-            );
-        } else if (heldTrialIndex(merged.trials || [], trial, perCycle) === -1) {
-            // Its members' figures are only in the other side's tallies: take those not held here as they are
-            const members = { ...(merged.members || {}) };
-            for (const key of trial.memberKeys || []) {
-                if (!members[key] && fresh.members?.[key]) members[key] = fresh.members[key];
-            }
-            merged = { ...merged, members, trials: [...(merged.trials || []), trial] };
-        }
+    const readings = [local, incoming]
+        .flatMap((cycle) => cycle.trials || [])
+        .filter((trial) => trial?.trialId && Array.isArray(trial.memberFigures))
+        .sort((a, b) => compareReadings(b, a));
+    const trials = [...share.trials];
+    for (const reading of readings) {
+        const at = heldTrialIndex(trials, reading, perCycle);
+        if (at === -1) trials.push(reading);
+        else if (Array.isArray(trials[at].memberFigures)) trials[at] = withName(trials[at], reading);
     }
-    // Rosters are not tied to a trial being new: the freshest reading of each, `incoming` on a tie
-    const participation = mergeParticipation(local.participation, incoming.participation);
-    // A replaced reading leaves its times in the tallies of the device that held it, so both take the span of both
+
     const members = {};
-    for (const [key, tally] of Object.entries(merged.members || {})) {
+    for (const [key, tally] of Object.entries(share.members)) members[key] = { ...tally };
+    const merged = canonicalCycle({ ...incoming, ...local, trials });
+    for (const trial of merged.trials) addToTallies(members, trial.memberFigures, trial.seconds, trial.at);
+
+    // A reading not kept leaves its times in the tallies of the device that held it, so both take the span of both
+    for (const [key, tally] of Object.entries(members)) {
         const span = [local.members?.[key], incoming.members?.[key], tally];
         const first = span.map((t) => t?.firstSeen).filter(Number.isFinite);
         const last = span.map((t) => t?.lastSeen).filter(Number.isFinite);
-        members[key] = {
-            ...tally,
-            ...(first.length ? { firstSeen: Math.min(...first) } : {}),
-            ...(last.length ? { lastSeen: Math.max(...last) } : {}),
-        };
+        for (const field of TALLY_SUMS) tally[field] = settled(tally[field]);
+        if (first.length) tally.firstSeen = Math.min(...first);
+        if (last.length) tally.lastSeen = Math.max(...last);
     }
+
+    // Rosters are not tied to a trial: the freshest reading of each, a fixed tie-break between equal times
+    const participation = { ...(local.participation || {}) };
+    for (const [key, entry] of Object.entries(incoming.participation || {})) {
+        const held = participation[key];
+        const by = held ? (Number(entry?.at) || 0) - (Number(held.at) || 0) : 1;
+        if (by > 0 || (by === 0 && stable(entry).localeCompare(stable(held)) > 0)) participation[key] = entry;
+    }
+
     return canonicalCycle({ ...merged, members, participation });
 }
 

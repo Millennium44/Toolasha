@@ -7,9 +7,10 @@
 
 import { describe, expect, test, vi } from 'vitest';
 
+const server = vi.hoisted(() => ({ test: false }));
 vi.mock('../../utils/game-server.js', async (importOriginal) => ({
     ...(await importOriginal()),
-    isTestServer: () => false,
+    isTestServer: () => server.test,
 }));
 
 import { accrueTrial, emptyLedgerCycle, foldLedgerCycles, sessionContribution } from './guild-trial-ledger.js';
@@ -112,6 +113,109 @@ describe('trial ledger sync merge', () => {
     });
 });
 
+describe('one fight two devices could not name alike', () => {
+    const both = (a, b) => [merge(a, b), merge(b, a)];
+    const party = [player('Alice', 900), player('Bob', 100)];
+
+    test('unnamed on one or both sides it counts once, and a known name is kept', () => {
+        for (const [mine, theirs, name] of [
+            [null, null, null],
+            [null, 'Badger', 'Badger'],
+        ]) {
+            const phone = cycleOf(fight(WEEK + HOUR, mine, party));
+            const desk = cycleOf(fight(WEEK + HOUR + 9000, theirs, party));
+            for (const merged of both(phone, desk)) {
+                expect(merged.trials).toHaveLength(1);
+                expect(merged.trials[0].encounter).toBe(name);
+                expect(merged.members.alice).toMatchObject({ trials: 1, damage: 900 });
+            }
+        }
+    });
+
+    test('a short watch closed late is matched to the full one by the fight start', () => {
+        const full = fight(WEEK + HOUR, 'Badger', party);
+        const short = { ...fight(WEEK + HOUR + 1000, null, party), at: full.at + HOUR, seconds: 30 };
+        for (const merged of both(cycleOf(full), cycleOf({ ...short, cycleAt: full.cycleAt + 5000 }))) {
+            expect(merged.trials).toHaveLength(1);
+        }
+    });
+
+    test('parties sharing the hour, and one party on another day, stay two trials', () => {
+        const mine = cycleOf(fight(WEEK + HOUR, null, party));
+        const other = cycleOf(fight(WEEK + HOUR + 1000, null, [player('Cara', 500), player('Dan', 1)]));
+        const later = cycleOf(fight(WEEK + 25 * HOUR, null, party));
+        for (const theirs of [other, later]) {
+            for (const merged of both(mine, theirs)) expect(merged.trials).toHaveLength(2);
+        }
+    });
+
+    test('two tabs folding one fight into one record count it once too', () => {
+        const cycle = cycleOf(fight(WEEK + HOUR, null, party), fight(WEEK + HOUR + 9000, 'Badger', party));
+        expect(cycle.trials).toHaveLength(1);
+        expect(cycle.trials[0].encounter).toBe('Badger');
+        expect(cycle.members.alice.trials).toBe(1);
+    });
+
+    test('on the test server a fight with no start is not taken for another day of it', () => {
+        server.test = true;
+        const day = (n) => WEEK + 22 * HOUR + n * 24 * HOUR;
+        const two = cycleOf(
+            fight(day(0), 'Chaos Lord', [player('Alice', 100)]),
+            fight(day(1), 'Chaos Lord', [player('Alice', 200)])
+        );
+        const unanchored = { ...fight(day(1) + 5000, 'Chaos Lord', [player('Alice', 250)]), cycleAt: null };
+        for (const merged of both(two, cycleOf(unanchored))) {
+            expect(merged.trials.map((t) => t.totals.damage)).toEqual([100, 250]);
+        }
+        server.test = false;
+    });
+
+    test('readings that differ only in tier or length settle on one', () => {
+        const reading = (tier) => cycleOf({ ...fight(WEEK + HOUR, 'Badger', party), tier });
+        const [one, two] = both(reading(5), reading(null));
+        expect(one).toEqual(two);
+        expect(one.trials[0].tier).toBe(5);
+    });
+});
+
+describe('trials from before per-trial figures', () => {
+    const old = (...contributions) => {
+        const cycle = cycleOf(...contributions);
+        for (const trial of cycle.trials) delete trial.memberFigures;
+        return cycle;
+    };
+
+    test('old trials only one copy holds are added to the other share, once each', () => {
+        const mixed = accrueTrial(old(chaos()), badger());
+        const other = old(
+            fight(WEEK + 20 * HOUR, 'X', [player('Zed', 1)]),
+            fight(WEEK + 22 * HOUR, 'Y', [player('Zed', 1)])
+        );
+        const third = cycleOf(fight(WEEK + 30 * HOUR, 'Z', [player('Alice', 7)]));
+        const orders = [merge(merge(mixed, other), third), merge(third, merge(other, mixed))];
+        for (const merged of orders) {
+            expect(totals(merged)).toEqual({
+                trialsRun: 5,
+                rows: [
+                    ['Alice', 3, 957],
+                    ['Bob', 1, 100],
+                    ['Cara', 1, 500],
+                    ['Zed', 2, 2],
+                ],
+            });
+        }
+        expect(orders[0]).toEqual(orders[1]);
+        for (const copy of [mixed, other, third]) expect(merge(orders[0], copy)).toEqual(orders[0]);
+    });
+
+    test('where the old trials cross, one share is kept and no total is raised', () => {
+        const a = old(chaos(), badger());
+        const b = old(chaos(), fight(WEEK + 20 * HOUR, 'X', [player('Zed', 1)]));
+        expect(merge(a, b)).toEqual(merge(b, a));
+        expect(totals(merge(a, b))).toEqual(totals(a));
+    });
+});
+
 describe('trial ledger, random trials on two devices', () => {
     test('totals add up, a trial counts once, and neither merge order nor a repeat changes them', () => {
         let seed = 11;
@@ -161,6 +265,56 @@ describe('trial ledger, random trials on two devices', () => {
             const settled = merge(b, ab);
             expect(merge(ab, settled)).toEqual(settled);
             expect(merge(settled, ab)).toEqual(settled);
+        }
+    });
+});
+
+describe('trial ledger, random unnamed and old trials on three devices', () => {
+    test('the devices settle on one record, and no trial is doubled or total raised', () => {
+        let seed = 5;
+        const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+        const int = (n) => Math.floor(rnd() * n);
+        const parties = [['Alice', 'Bob'], ['Cara'], ['Dan', 'Eve', 'Fay']];
+        let id = 0;
+        const read = (party) => {
+            const players = parties[party].map((name) => player(name, 100 * (1 + int(3))));
+            const contribution = fight(WEEK + HOUR + (id += 7), `e${party}`, players, {
+                basis: rnd() < 0.4 ? 'game' : 'stream',
+            });
+            return rnd() < 0.35 ? { ...contribution, encounter: null } : contribution;
+        };
+
+        for (let run = 0; run < 100; run++) {
+            const seen = new Set();
+            let oldTrials = 0;
+            const devices = [0, 1, 2].map(() => {
+                let cycle = cycleOf();
+                parties.forEach((_, party) => {
+                    if (rnd() < 0.5) return;
+                    cycle = accrueTrial(cycle, read(party));
+                    seen.add(party);
+                    if (rnd() < 0.3) {
+                        delete cycle.trials.at(-1).memberFigures;
+                        oldTrials += 1;
+                    }
+                });
+                return cycle;
+            });
+            let cloud = cycleOf();
+            const sync = (i) => {
+                devices[i] = merge(devices[i], cloud);
+                cloud = merge(cloud, devices[i]);
+            };
+            for (const i of [0, 1, 2, 0, 1, 2]) sync(i);
+            expect(devices[1]).toEqual(devices[0]);
+            expect(devices[2]).toEqual(devices[0]);
+            expect(merge(cloud, devices[0])).toEqual(cloud);
+            if (oldTrials) expect(cloud.trials.length).toBeLessThanOrEqual(seen.size);
+            else expect(cloud.trials).toHaveLength(seen.size);
+            for (const tally of Object.values(cloud.members)) {
+                expect(tally.trials).toBeLessThanOrEqual(1);
+                expect(tally.damage).toBeLessThanOrEqual(300);
+            }
         }
     });
 });
