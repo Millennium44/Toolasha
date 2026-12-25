@@ -953,6 +953,8 @@ class ActionTimeDisplay {
         // Teardown for the action bar display alone, so it can be removed while the queue
         // annotations (on `cleanupRegistry`) keep running
         this.barCleanupRegistry = createCleanupRegistry();
+        /** The hover text compact width put on the game's action name, so only that is taken off */
+        this._actionNameTitle = null;
         /** Whether the display elements' teardown is already in `barCleanupRegistry` */
         this.displayCleanupRegistered = false;
         this.barActive = false;
@@ -4214,11 +4216,15 @@ class ActionTimeDisplay {
     }
 
     /**
-     * Clear any stats we previously appended to action name
+     * Clear any stats we previously appended to action name, and the hover text that repeats them
      * @param {HTMLElement} actionNameElement - Action name element
      */
     clearAppendedStats(actionNameElement) {
         if (!actionNameElement) return;
+        if (this._actionNameTitle && actionNameElement.getAttribute('title') === this._actionNameTitle) {
+            actionNameElement.removeAttribute('title');
+        }
+        this._actionNameTitle = null;
         const markerSpan = actionNameElement.querySelector('.mwi-appended-stats');
         if (markerSpan) {
             markerSpan.remove();
@@ -4259,6 +4265,7 @@ class ActionTimeDisplay {
             const fullText = cleanActionName + ' ' + statsText;
             statsSpan.setAttribute('title', fullText);
             actionNameElement.setAttribute('title', fullText);
+            this._actionNameTitle = fullText;
         } else {
             // FULL WIDTH and MINIMAL modes: Show all stats
             statsSpan.style.cssText = `color: var(--text-color-secondary, ${config.COLOR_TEXT_SECONDARY});`;
@@ -7049,6 +7056,7 @@ class ActionTimeDisplay {
             const queueMenu = this.openQueueMenu();
             if (queueMenu) {
                 queueMenu.classList.remove(QUEUE_EDIT_MENU_MARKER_CLASS, QUEUE_EDIT_MENU_COMPACT_CLASS);
+                this.syncQueueNameTitles(queueMenu, false);
                 this._stripQueueAnnotations(queueMenu);
             }
             this._lastQueueMenu = null;

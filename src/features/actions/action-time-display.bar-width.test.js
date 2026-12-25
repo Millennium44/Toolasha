@@ -19,6 +19,7 @@ vi.mock('../../core/dom-observer.js', () => ({
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getCurrentActions: () => [],
+        getIsCharacterSwitching: () => false,
         getActionDetails: () => null,
         getInventory: () => [],
         getInitClientData: () => ({ itemDetailMap: {} }),
@@ -32,6 +33,7 @@ vi.mock('../../core/data-manager.js', () => ({
 
 vi.mock('../../core/config.js', () => ({
     default: {
+        characterSettingsLoaded: true,
         getSetting: (key) => Boolean(settings[key]),
         getSettingValue: (_key, fallback) => fallback,
         COLOR_TEXT_SECONDARY: '#999',
@@ -200,4 +202,63 @@ describe('action bar width is handed back', () => {
         }
         expect(parent.style.getPropertyValue('overflow')).toBe('visible');
     });
+});
+
+describe('the hover text compact width puts on the action name', () => {
+    /** The header after a compact redraw: "Milking" with its figures, and both repeated in the hover text. */
+    function compactName() {
+        const { parent, name } = header();
+        // The module takes the first `Header_actionName` div on the page, which is the name in the game
+        parent.className = 'Header_nameWrap__b';
+        name.textContent = 'Milking';
+        settings.actionBar_compactWidth = true;
+        actionTimeDisplay.appendStatsToActionName(name, '6.00s/action');
+        expect(name.title).toBe('Milking 6.00s/action');
+        return name;
+    }
+
+    test('goes when the character stops, not left naming the last action', () => {
+        const name = compactName();
+        actionTimeDisplay.displayElement = document.body.appendChild(document.createElement('div'));
+        name.textContent = 'Doing nothing...';
+
+        actionTimeDisplay.updateDisplay();
+
+        expect(name.hasAttribute('title')).toBe(false);
+        actionTimeDisplay.displayElement = null;
+    });
+
+    test('goes when the action bar display is switched off', () => {
+        const name = compactName();
+        actionTimeDisplay.barCleanupRegistry.registerCleanup(() => actionTimeDisplay.clearAppendedStats(name));
+
+        actionTimeDisplay.disable();
+
+        expect(name.hasAttribute('title')).toBe(false);
+    });
+
+    test('a title the game wrote since is left alone', () => {
+        const name = compactName();
+        name.title = 'Written by the game';
+
+        actionTimeDisplay.clearAppendedStats(name);
+
+        expect(name.title).toBe('Written by the game');
+    });
+});
+
+test('switching off with the queue window open takes the compact rows\u2019 hover text off', () => {
+    const menu = document.createElement('div');
+    menu.className = 'QueuedActions_queuedActionsEditMenu__a';
+    menu.innerHTML =
+        '<div class="QueuedActions_text__d">#2 Cow</div><div class="QueuedActions_text__d" title="Game">x</div>';
+    document.body.appendChild(menu);
+    const [own, games] = menu.children;
+    actionTimeDisplay.syncQueueNameTitles(menu, true);
+    expect(own.title).toBe('#2 Cow');
+
+    actionTimeDisplay.disable();
+
+    expect(own.hasAttribute('title')).toBe(false);
+    expect(games.title).toBe('Game');
 });
