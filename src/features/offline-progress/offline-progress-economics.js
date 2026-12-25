@@ -507,6 +507,8 @@ export function readExperience(root) {
 export function buildHeadingTooltip(economics) {
     const mode = config.getSettingValue('profitCalc_pricingMode', 'hybrid');
     let tooltip = `Pricing mode: ${config.getPricingModeDisplayLabel(mode)}`;
+    tooltip +=
+        ' | Gains after any sell tax, dungeon chests less their key, per day over the hours under the offline cap';
 
     if (economics.isPartial) {
         const names = (economics.unvaluedItems || []).map((item) => getItemDisplayName(item.itemHrid));

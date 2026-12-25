@@ -979,3 +979,11 @@ describe('heading tooltip for a partial figure', () => {
         expect(tip).not.toContain('could not be valued');
     });
 });
+
+describe('the heading hover says what the figures count', () => {
+    test('sell tax, the chest key and the offline cap', () => {
+        const tip = buildHeadingTooltip({ isPartial: false, unvaluedItems: [], partialItems: [] });
+        expect(tip).toContain('Gains after any sell tax, dungeon chests less their key');
+        expect(tip).toContain('per day over the hours under the offline cap');
+    });
+});

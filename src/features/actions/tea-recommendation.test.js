@@ -1,3 +1,4 @@
+/** @vitest-environment happy-dom */
 /**
  * Regression coverage for the "leans on an unpriced material" warning in the tea
  * recommendation popup.
@@ -16,7 +17,7 @@
  */
 import { describe, test, expect } from 'vitest';
 
-import { shouldWarnUnpriced, headlineValueText } from './tea-recommendation.js';
+import { shouldWarnUnpriced, headlineValueText, goldDefinition, buildXpFloorSection } from './tea-recommendation.js';
 
 describe('shouldWarnUnpriced', () => {
     test('warns for a gold recommendation that leans on an unpriced material', () => {
@@ -48,5 +49,23 @@ describe('headlineValueText', () => {
     test('an xp headline never reads n/a, and no result reads 0', () => {
         expect(headlineValueText('xp', { avgScore: 1500, hasMissingPrices: true })).toBe('1.5K');
         expect(headlineValueText('gold', null)).toBe('0');
+    });
+});
+
+/** @returns {string} */
+const floorTitle = () => buildXpFloorSection({ status: 'no-gold', floorPercent: 90 }).firstChild.title;
+
+describe('what the gold figure counts', () => {
+    test('a skill: after sell tax and tea cost, over the profitable actions', () => {
+        expect(goldDefinition(null)).toBe('After sell tax and tea cost, average over the profitable actions.');
+        expect(goldDefinition(null, 'Milk')).toBe('For this action, after sell tax and tea cost.');
+    });
+
+    test('an alchemy item is taxed whatever the setting says', () => {
+        expect(goldDefinition({ actionType: 'coinify' })).toContain('after any sell tax and tea cost');
+    });
+
+    test('the XP floor line says it too', () => {
+        expect(floorTitle()).toContain('this one action or item, after any sell tax and tea cost');
     });
 });

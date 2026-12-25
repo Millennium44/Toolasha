@@ -52,6 +52,18 @@ export function headlineValueText(goal, optimal) {
 }
 
 /**
+ * What the popup's Gold/hr counts, for its hover. An alchemy result is one item.
+ * @param {Object|null} alchemyContext - Set for alchemy
+ * @param {string|null} [drilldownAction] - Set when one action is shown
+ * @returns {string}
+ */
+export function goldDefinition(alchemyContext, drilldownAction = null) {
+    if (alchemyContext) return 'For this item, after any sell tax and tea cost.';
+    if (drilldownAction) return 'For this action, after sell tax and tea cost.';
+    return 'After sell tax and tea cost, average over the profitable actions.';
+}
+
+/**
  * The tea cost per hour as text. A tea with no price adds nothing to the sum, so the figure is then a floor
  * ("≥"); a sum resting on an estimated price is marked "~".
  * @param {{total:number, breakdown?:Array<{unpriced?:boolean}>, hasMissingPrices?:boolean}} costData
@@ -97,6 +109,7 @@ export function buildXpFloorSection(choice) {
     `;
     const headline = document.createElement('div');
     headline.style.cssText = 'color: rgba(255, 255, 255, 0.8); margin-bottom: 4px;';
+    headline.title = 'Gold/hr here is for this one action or item, after any sell tax and tea cost.';
     section.appendChild(headline);
     const floor = choice.floorPercent;
 
@@ -606,9 +619,10 @@ class TeaRecommendation {
             ? ` <sup title="${UNPRICED_WARNING_TITLE}" style="cursor: help;">⚠</sup>`
             : '';
 
+        const definition = goal === 'gold' ? ` title="${goldDefinition(alchemyContext, drilldownAction)}"` : '';
         stats.innerHTML = `
             <div style="margin-bottom: 4px;">
-                <span style="color: ${goal === 'xp' ? config.COLOR_INFO : config.COLOR_PROFIT};">
+                <span${definition} style="color: ${goal === 'xp' ? config.COLOR_INFO : config.COLOR_PROFIT};">
                     Avg ${goalLabel}/hr: ${avgValue}${unpricedWarningHtml}
                 </span>
             </div>

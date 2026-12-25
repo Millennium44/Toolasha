@@ -37,3 +37,12 @@ describe('_makeStat unpriced-material warning', () => {
         expect(el.innerHTML).not.toContain('⚠');
     });
 });
+
+describe('what a Gold/hr stat counts', () => {
+    test('says it on hover; an XP stat does not', () => {
+        expect(skillingSimulatorUI._makeStat('Gold / hr', 1234, '#22c55e').title).toBe(
+            'After sell tax, average over the profitable actions, less tea cost.'
+        );
+        expect(skillingSimulatorUI._makeStat('XP / hr', 1234, '#22c55e').title).toBe('');
+    });
+});

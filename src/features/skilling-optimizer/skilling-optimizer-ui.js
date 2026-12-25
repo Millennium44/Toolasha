@@ -1651,7 +1651,12 @@ class SkillingSimulatorUI {
             return;
         }
 
-        container.appendChild(this._makeSectionHeader('Equipment Progression'));
+        const progression = this._makeSectionHeader('Equipment Progression');
+        progression.title =
+            this.currentSkill === 'Alchemy'
+                ? 'Gold gains: for this item, after any sell tax, no teas.'
+                : 'Gold gains: after sell tax, average over the profitable actions, no teas.';
+        container.appendChild(progression);
         container.appendChild(this._makeSortControl(container, result, achievableStats, loadoutItemMap));
         const goldWarning = unpricedGoldWarning(result);
         if (goldWarning) {
@@ -2495,6 +2500,12 @@ class SkillingSimulatorUI {
 
     _makeStat(label, value, color, warningTitle = null) {
         const el = document.createElement('div');
+        if (label.includes('Gold')) {
+            el.title =
+                this.currentSkill === 'Alchemy'
+                    ? 'For this item, after any sell tax and tea cost.'
+                    : 'After sell tax, average over the profitable actions, less tea cost.';
+        }
         const warningHtml = warningTitle ? ` <sup title="${warningTitle}" style="cursor: help;">⚠</sup>` : '';
         el.innerHTML = `
             <div style="font-size:10px;color:rgba(255,255,255,0.4);text-transform:uppercase;letter-spacing:.05em;margin-bottom:2px;">${label}</div>
