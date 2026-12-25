@@ -1044,7 +1044,8 @@ async function planPass(params, shared, cap, reuse, retry) {
             chosen = better;
         }
     }
-    if (chosen !== applied && !aborted) {
+    // Also after a Stop: a set swapped in before it is what the totals describe, so the steps must be it too
+    if (chosen !== applied) {
         // The steps are re-derived for the new set, in order, so each row's
         // clear rate is the one after that step and the ones before it
         steps.length = 0;
@@ -1066,7 +1067,7 @@ async function planPass(params, shared, cap, reuse, retry) {
                 floor: null,
             };
             before = current.clearRate;
-            if (measureMax) {
+            if (measureMax && !aborted) {
                 report(0.98, {
                     current: 1,
                     total: 1,

@@ -1345,6 +1345,57 @@ describe('a slot taken by a good-value upgrade does not hide the one that reache
     });
 });
 
+describe('a Stop at any stage leaves steps, totals and rate describing one set', () => {
+    const rows = () => [
+        gearRow('/items/top_a', BODY, 100, 0.1),
+        gearRow('/items/top_b', BODY, 10_000, 0.12),
+        gearRow('/items/legs_a', LEGS, 100, 0.08, { currentHrid: '/items/old_legs' }),
+    ];
+
+    test.each([
+        ['without max room levels', undefined],
+        ['with max room levels', async () => ({ cleared: true, maxLevel: 40 })],
+    ])('%s', async (_name, measureMax) => {
+        const seen = { improving: 0 };
+        for (let stopAt = 1; stopAt < 40; stopAt++) {
+            let polls = 0;
+            let last = '';
+            const result = await planSkillingGoal({
+                baseSetup: baseSetup(),
+                rows: rows(),
+                evaluate,
+                goalRoomLevel: 50,
+                goalRate: 0.7,
+                yieldFn: async () => {},
+                measureMax,
+                onProgress: (event) => {
+                    last = event.description;
+                },
+                abortSignal: () => {
+                    const stop = ++polls >= stopAt;
+                    if (stop && last.startsWith('Looking for a cheaper set')) seen.improving++;
+                    return stop;
+                },
+            });
+            // The set the steps buy, simulated and priced on its own
+            const stepped = result.steps.reduce(
+                (setup, step) => applySkillingCandidate(setup, step.row.candidate),
+                baseSetup()
+            );
+            const rate = evaluate(stepped, 50).clearRate;
+            expect(result.finalRate, `stop ${stopAt}`).toBeCloseTo(rate, 10);
+            expect(result.reached, `stop ${stopAt}`).toBe(rate >= 0.7 - 1e-9);
+            const gold = result.steps.reduce((sum, step) => sum + rowCost(step.row).gold, 0);
+            expect(result.totals.gold, `stop ${stopAt}`).toBe(gold);
+            if (result.steps.length) {
+                expect(result.steps.at(-1).cumulative, `stop ${stopAt}`).toEqual(result.totals);
+                expect(result.steps.at(-1).clearRate, `stop ${stopAt}`).toBeCloseTo(result.finalRate, 10);
+            }
+        }
+        expect(seen.improving).toBeGreaterThan(0);
+    });
+});
+
 describe('a plan that falls short retries with every candidate', () => {
     const slot = (i) => `/equipment_types/slot_${i}`;
     const BONUS = { '/items/small': 0.01, '/items/big': 0.3 };
