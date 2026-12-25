@@ -26,6 +26,7 @@ vi.mock('./experience-parser.js', () => ({
 }));
 vi.mock('../features/market/alchemy-profit-calculator.js', () => ({ default: {} }));
 vi.mock('./market-data.js', () => ({
+    getPricingMode: () => 'ask',
     onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid) => (hrid in prices.byHrid ? prices.byHrid[hrid] : null),
     getItemPriceInfo: (hrid) => {

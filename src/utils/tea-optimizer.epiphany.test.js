@@ -30,6 +30,7 @@ vi.mock('./experience-parser.js', () => ({
     }),
 }));
 vi.mock('./market-data.js', () => ({
+    getPricingMode: () => 'ask',
     onProfitPriceInputsChange: () => {},
     getItemPrice: (hrid) => prices.byHrid[hrid] ?? null,
     getItemPriceInfo: (hrid) => ({ price: prices.byHrid[hrid] ?? null, source: 'book', estimated: false }),

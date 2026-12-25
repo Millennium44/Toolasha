@@ -6,7 +6,8 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import config from '../core/config.js';
 import dataManager from '../core/data-manager.js';
 import marketAPI from '../api/marketplace.js';
-import { calculateSkillPerformance } from './tea-optimizer.js';
+import { calculateProductionProfit } from '../features/actions/production-profit.js';
+import { calculateSkillPerformance, scoreEquipmentSetup } from './tea-optimizer.js';
 
 const settings = {};
 const realSetting = config.getSetting.bind(config);
@@ -81,5 +82,45 @@ describe('an action the optimizer cannot price', () => {
         const result = optimizer('bow_1');
         expect(result.goldPerHour).toBe(0);
         expect(result.hasMissingPrices).toBe(false);
+    });
+});
+
+describe('an upgrade item that is cheaper to craft than to buy', () => {
+    const tile = async (name) => (await calculateProductionProfit(`/actions/crafting/${name}`)).profitPerHour;
+
+    test('is crafted, cost and time, as the tile crafts it, down a chain of two', async () => {
+        listAt({ [LUMBER]: 100, [FINE]: 300, [BOW_1]: 5_000, [BOW_2]: 9_000, [BOW_3]: 20_000 });
+        for (const name of ['bow_1', 'bow_2', 'bow_3']) {
+            expect(optimizer(name).goldPerHour).toBeCloseTo(await tile(name), 3);
+        }
+        const gear = scoreEquipmentSetup('crafting', 'gold', new Map(), 50, new Set(['/actions/crafting/bow_3']));
+        expect(gear).toBeCloseTo(await tile('bow_3'), 3);
+    });
+
+    test('is bought when the setting is off, and when buying is cheaper', async () => {
+        listAt({ [LUMBER]: 100, [FINE]: 300, [BOW_1]: 5_000, [BOW_2]: 9_000, [BOW_3]: 20_000 });
+        const crafted = optimizer('bow_3').goldPerHour;
+        settings.profitCalc_craftUpgradeItems = false;
+        const bought = optimizer('bow_3').goldPerHour;
+        expect(bought).not.toBeCloseTo(crafted, 0);
+        expect(bought).toBeCloseTo(await tile('bow_3'), 3);
+
+        settings.profitCalc_craftUpgradeItems = true;
+        listAt({ [LUMBER]: 100, [FINE]: 300, [BOW_1]: 200, [BOW_2]: 250, [BOW_3]: 20_000 });
+        expect(optimizer('bow_3').goldPerHour).toBeCloseTo(await tile('bow_3'), 3);
+    });
+
+    test('with no listing of its own costs its craft bill, not nothing, and is flagged', async () => {
+        listAt({ [LUMBER]: 100, [FINE]: 300, [BOW_3]: 20_000 });
+        const unlisted = optimizer('bow_3');
+        expect(unlisted.goldPerHour).toBeCloseTo(await tile('bow_3'), 3);
+        expect(unlisted.hasMissingPrices).toBe(true);
+    });
+
+    test('is flagged when an ingredient of its craft has no price, and not when all have one', () => {
+        listAt({ [LUMBER]: 100, [FINE]: 300, [BOW_1]: 5_000, [BOW_2]: 9_000, [BOW_3]: 20_000 });
+        expect(optimizer('bow_3').hasMissingPrices).toBe(false);
+        listAt({ [FINE]: 300, [BOW_1]: 400, [BOW_2]: 9_000, [BOW_3]: 20_000 });
+        expect(optimizer('bow_3').hasMissingPrices).toBe(true);
     });
 });

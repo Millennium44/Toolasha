@@ -3,6 +3,7 @@
  * Calculates optimal tea combinations for XP or Gold optimization
  */
 
+import config from '../core/config.js';
 import dataManager from '../core/data-manager.js';
 import { calculateEfficiencyBreakdown, calculateEfficiencyMultiplier, canStartAction } from './efficiency.js';
 import { calculateExperienceMultiplier } from './experience-parser.js';
@@ -20,8 +21,10 @@ import {
     calculateEffectiveActionsPerHour,
     calculateDrinksPerHour,
     calculateSaleTax,
+    resolveItemPrice,
 } from './profit-helpers.js';
-import { getItemPrice, getItemPriceInfo } from './market-data.js';
+import { getItemPrice, getItemPriceInfo, getPricingMode } from './market-data.js';
+import { getProductionChainTime, getProductionCostDetailed } from './enhancement-pricing.js';
 import { getShopCoinCost } from './game-lookups.js';
 import { calculateBonusRevenue } from './bonus-revenue-calculator.js';
 import { alchemyProfitCalculator, expectedValueCalculator } from './bundle-bridge.js';
@@ -580,7 +583,8 @@ function calculateGatheringGoldPerHour(actionDetails, buffs, playerLevel, otherE
 
 /**
  * The Buy-side price of something an action consumes, as the action tile prices it (`resolveItemPrice`): a custom
- * price first, else the shop's coin price when the shop sells it for no more than the market, else the market.
+ * price first, else the shop's coin price when the shop sells it for no more than the market, else the market, else
+ * what crafting it costs.
  * @param {string} itemHrid - Item HRID
  * @returns {{price: number|null, estimated: boolean}}
  */
@@ -593,7 +597,30 @@ function inputBuyPrice(itemHrid) {
     if (shopCost > 0 && (market.price === null || shopCost <= market.price)) {
         return { price: shopCost, estimated: false };
     }
-    return market;
+    if (market.price !== null) return market;
+    // Nothing quotes it: its craft cost, an estimate, or null when nothing can price that either
+    const made = resolveItemPrice(itemHrid, { context: 'profit', side: 'buy' });
+    return { price: made.price, estimated: made.estimated };
+}
+
+/**
+ * How a recipe's upgrade item is crafted, when "Use crafting cost for upgrade items if cheaper" makes the action
+ * tile craft it: the same settings, the same two prices and the same comparison as `profit-calculator.js`.
+ * @param {Object} actionDetails - Action details from game data
+ * @returns {{cost: number, partial: boolean, chainSeconds: number}|null} The craft's cost per item, whether an
+ *   ingredient of it has no price, and its chain time before speed; null when the item is bought
+ */
+function craftedUpgrade(actionDetails) {
+    const itemHrid = actionDetails.upgradeItemHrid;
+    if (!itemHrid || itemHrid === '/items/coin') return null;
+    if (!config.getSetting('profitCalc_craftUpgradeItems') || config.getSetting('itemTooltip_detailedProfitFlat')) {
+        return null;
+    }
+    const craft = getProductionCostDetailed(itemHrid, getPricingMode('profit', 'buy'), 'profit');
+    if (!(craft.cost > 0)) return null;
+    const buy = resolveItemPrice(itemHrid, { context: 'profit', side: 'buy' });
+    if (buy.price > 0 && !(craft.cost < buy.price)) return null;
+    return { cost: craft.cost, partial: Boolean(craft.partial), chainSeconds: getProductionChainTime(itemHrid) || 0 };
 }
 
 /**
@@ -639,7 +666,9 @@ function calculateProductionGoldPerHour(actionDetails, buffs, playerLevel, other
     const efficiencyMultiplier = calculateEfficiencyMultiplier(totalEfficiency);
 
     // Calculate actions per hour (with speed bonus, WITHOUT efficiency - efficiency applied to outputs)
-    const baseTime = (actionDetails.baseTimeCost || 3e9) / 1e9;
+    // An upgrade item that is cheaper to craft than to buy is crafted, its time included, as on the tile
+    const upgradeCraft = craftedUpgrade(actionDetails);
+    const baseTime = (actionDetails.baseTimeCost || 3e9) / 1e9 + (upgradeCraft?.chainSeconds || 0);
     const actionTime =
         baseTime /
         (1 +
@@ -655,7 +684,9 @@ function calculateProductionGoldPerHour(actionDetails, buffs, playerLevel, other
     const artisanReduction = 1 - buffs.artisan;
 
     // Add upgrade item cost (NOT affected by Artisan Tea)
-    if (actionDetails.upgradeItemHrid) {
+    if (upgradeCraft) {
+        inputCost += upgradeCraft.cost;
+    } else if (actionDetails.upgradeItemHrid) {
         inputCost += inputBuyPrice(actionDetails.upgradeItemHrid).price || 0; // Always 1 upgrade item, no artisan reduction
     }
 
@@ -1062,7 +1093,13 @@ export function skillGoldHasUnpricedMaterials(
  * @returns {boolean}
  */
 function actionHasUnpricedInputs(actionDetails) {
-    const consumed = [actionDetails.upgradeItemHrid, ...(actionDetails.inputItems || []).map((i) => i.itemHrid)];
+    // A crafted upgrade item is priced by its craft bill, whatever its own listing says
+    const upgradeCraft = craftedUpgrade(actionDetails);
+    if (upgradeCraft?.partial) return true;
+    const consumed = [
+        upgradeCraft ? null : actionDetails.upgradeItemHrid,
+        ...(actionDetails.inputItems || []).map((i) => i.itemHrid),
+    ];
     return consumed.some((itemHrid) => {
         if (!itemHrid) return false;
         const info = inputBuyPrice(itemHrid);
@@ -1123,7 +1160,9 @@ export function actionHasUnpricedMaterials(actionDetails, isGathering, gameData,
         return bonusDropUnpriced();
     }
 
-    if (actionDetails.upgradeItemHrid && !isPriced(actionDetails.upgradeItemHrid, 'buy')) return true;
+    const upgradeCraft = craftedUpgrade(actionDetails);
+    if (upgradeCraft?.partial) return true;
+    if (!upgradeCraft && actionDetails.upgradeItemHrid && !isPriced(actionDetails.upgradeItemHrid, 'buy')) return true;
     for (const input of actionDetails.inputItems || []) {
         if (!isPriced(input.itemHrid, 'buy')) return true;
     }

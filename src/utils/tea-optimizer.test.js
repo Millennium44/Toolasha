@@ -87,6 +87,7 @@ vi.mock('../features/market/alchemy-profit-calculator.js', () => ({
 // The real module reaches through config/marketAPI/custom-price-overrides, which this file
 // otherwise avoids wiring up (see file docblock).
 vi.mock('./market-data.js', () => ({
+    getPricingMode: () => 'ask',
     onProfitPriceInputsChange: () => {},
     getItemPrice: (itemHrid) => {
         prices.calls[itemHrid] = (prices.calls[itemHrid] || 0) + 1;
