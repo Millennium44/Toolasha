@@ -2,9 +2,22 @@
  * Saved parties and the party roster are written back whole, so a field a newer build added has to survive being
  * read, folded and written by this one.
  */
-import { describe, test, expect } from 'vitest';
-import { normalizeSavedParties, mergeSavedParties } from './party-saved.js';
+import { describe, test, expect, vi } from 'vitest';
+import { normalizeSavedParties, mergeSavedParties, renameParty, SAVED_PARTIES_KEY } from './party-saved.js';
 import { normalizeRoster, mergeRoster } from './party-roster.js';
+
+const disk = vi.hoisted(() => new Map());
+vi.mock('../../core/storage.js', () => ({
+    default: {
+        update: async (key, change) => {
+            const value = change(disk.get(key), disk.has(key));
+            if (value !== undefined) disk.set(key, value);
+            return { written: value !== undefined, value: disk.get(key) };
+        },
+        tryGet: async (key) => ({ found: disk.has(key), value: disk.get(key) }),
+        get: async (key, store, fallback) => disk.get(key) ?? fallback,
+    },
+}));
 
 const dto = {
     equipment: {},
@@ -54,5 +67,13 @@ describe("a newer build's fields", () => {
         for (const read of [normalizeRoster(roster(2, 'new')), mergeRoster(roster(1, 'old'), roster(2, 'new'))]) {
             expect([read.extra, read.entries[0].extra, read.builds[0].extra]).toEqual(['new', 'new', 'new']);
         }
+    });
+
+    test('are still stored after a party is renamed', async () => {
+        disk.set(SAVED_PARTIES_KEY, saved(1, 'x'));
+        expect(await renameParty('p', 'Renamed')).toMatchObject({ ok: true });
+        const stored = disk.get(SAVED_PARTIES_KEY);
+        expect(stored.parties[0].name).toBe('Renamed');
+        expect([stored.extra, stored.parties[0].extra, stored.parties[0].members[0].extra]).toEqual(['x', 'x', 'x']);
     });
 });
