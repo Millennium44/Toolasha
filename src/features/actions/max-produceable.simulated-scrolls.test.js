@@ -169,6 +169,7 @@ describe('production tile with simulated scrolls', () => {
         const { panel } = first;
         let { display } = first;
         expect(text(display, 'profit')).toBe('Profit/hr: 1.0K');
+        expect(display.querySelector('[data-stat="profit"]').title).toContain('after any market tax');
         expect(display.title).toBe('');
         expect(actionPanelSort.panels.get(panel).profitPerHour).toBeCloseTo(1000);
         expect(game.profitCalls).toEqual([{ eff: 0, keepSellTax: false }]);

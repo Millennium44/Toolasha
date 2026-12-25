@@ -62,16 +62,19 @@ describe('gathering tile Profit/hr and the sell-tax exclusion', () => {
         expect(span.textContent).toContain('Profit/hr: 1.2K');
         expect(span.textContent).toContain('⚠');
         expect(span.getAttribute('title')).toContain('Sell tax excluded');
+        expect(span.getAttribute('title')).toContain('no market tax taken; no task rewards or volume cap.');
     });
 
-    test('taxed (default): no marker, no tooltip', async () => {
+    test('taxed (default): no marker, and the tooltip says what the figure counts', async () => {
         state.profitData = { profitPerHour: 1200, hasMissingPrices: false, excludeSellTax: false };
 
         const display = await renderTile();
         const span = display.querySelector('[data-stat="profit"]');
 
         expect(span.textContent).not.toContain('⚠');
-        expect(span.getAttribute('title')).toBeNull();
+        expect(span.getAttribute('title')).toBe(
+            'With drinks, materials, essences and rare finds, after any market tax; no task rewards or volume cap.'
+        );
     });
 
     test('untaxed tile hands the sort cache its taxed twin; taxed tile pays for no second calculation', async () => {

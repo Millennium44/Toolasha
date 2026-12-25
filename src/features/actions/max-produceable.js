@@ -33,7 +33,7 @@ import { resolveActionContext } from '../../utils/action-context.js';
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
-import { SELL_TAX_SETTING, sellTaxMarker, sellTaxTitleAttr } from '../../utils/sell-tax-marker.js';
+import { SELL_TAX_SETTING, profitTitleAttr, sellTaxMarker, sellTaxTitleAttr } from '../../utils/sell-tax-marker.js';
 import { SELL_TAX_EXCLUDED_TOOLTIP } from '../../utils/profit-constants.js';
 import {
     onTileScrollsChanged,
@@ -679,7 +679,7 @@ class MaxProduceable {
                 const profitSign = profitPerHour >= 0 ? '' : '-';
                 const estimatedNote = outputPriceEstimated ? ' ⚠' : '';
                 html += `<div class="mwi-action-stat-line" style="white-space: nowrap;">`;
-                html += `<span data-stat="profit"${sellTaxTitleAttr(excludeSellTax)} style="color: ${profitColor};">Profit/hr: ${profitSign}${formatKMB(Math.abs(profitPerHour))}${estimatedNote}${sellTaxMarker(excludeSellTax)}${scrollMark}</span></div>`;
+                html += `<span data-stat="profit"${profitTitleAttr(excludeSellTax)} style="color: ${profitColor};">Profit/hr: ${profitSign}${formatKMB(Math.abs(profitPerHour))}${estimatedNote}${sellTaxMarker(excludeSellTax)}${scrollMark}</span></div>`;
             }
         }
 

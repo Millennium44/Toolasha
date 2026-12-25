@@ -43,3 +43,15 @@ export function sellTaxMarkerHtml(excludeSellTax, color) {
         ? ` <span class="mwi-sell-tax-marker" style="color: ${color};" title="${SELL_TAX_EXCLUDED_TOOLTIP}">⚠</span>`
         : '';
 }
+
+/**
+ * Tooltip attribute for an action tile's Profit/hr span: what the figure counts. A title on the span survives the
+ * `textContent` rewrites the best-action badges make.
+ * @param {boolean} excludeSellTax
+ * @returns {string} A ` title="..."` attribute
+ */
+export function profitTitleAttr(excludeSellTax) {
+    const tax = excludeSellTax ? 'no market tax taken' : 'after any market tax';
+    const warning = excludeSellTax ? `${SELL_TAX_EXCLUDED_TOOLTIP}\n` : '';
+    return ` title="${warning}With drinks, materials, essences and rare finds, ${tax}; no task rewards or volume cap."`;
+}

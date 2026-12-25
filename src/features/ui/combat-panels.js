@@ -2318,6 +2318,7 @@ export function combatProfitView(stats) {
         title: headline.title,
         revenue: headline.revenue,
         cost,
+        costsOn: profitView.costsOn,
         tax,
         profit: headline.revenue - cost - tax,
         revenueGap: gapReason(headline, { cost: false }),

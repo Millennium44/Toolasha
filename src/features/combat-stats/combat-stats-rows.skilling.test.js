@@ -204,6 +204,7 @@ describe('Total Profit', () => {
         expect(tile.textContent).toContain('est.');
         expect(tile.textContent).not.toContain('partial');
         expect(tile.title).toContain('hybrid pricing');
+        expect(tile.title).toContain('after any market tax; no task rewards or volume cap.');
     });
 
     test('a partly priced estimate says partial on the tile and in the tooltip', async () => {
