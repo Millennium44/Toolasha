@@ -619,6 +619,26 @@ describe('switching character', () => {
 });
 
 describe('the rate the time column divides by', () => {
+    test('fights that pay every 40 seconds never read faster than they are', () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(0);
+        dataManager.emit('character_switching', {});
+        const poke = game.character.characterAbilities[0];
+        const rates = [];
+        // A minute idle, then 400 experience at the end of each 40 second fight: 36,000 an hour
+        for (let second = 0; second <= 900; second += 5) {
+            vi.setSystemTime(second * 1000);
+            if (second > 60 && (second - 60) % 40 === 0) poke.experience += 400;
+            rates.push(abilityPlans().find((plan) => plan.name === 'Poke').experiencePerHour);
+        }
+        vi.useRealTimers();
+
+        expect(Math.max(...rates)).toBeCloseTo(36_000, 6);
+        expect(rates.at(-1)).toBeGreaterThan(33_000);
+        // One fight is not a rate yet
+        expect(rates[(60 + 40 + 35) / 5]).toBeNull();
+    });
+
     test('a long enough checkpoint window replaces the live ten-minute rate', () => {
         longWindow.rate = {
             experiencePerHour: 3200,
