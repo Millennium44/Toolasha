@@ -57,6 +57,7 @@ vi.mock('../../utils/choice-dialog.js', () => ({ askChoice: async () => 'restore
 
 const { default: settingsUI } = await import('./settings-ui.js');
 const { exportEverythingJSON } = await import('../../utils/full-backup.js');
+const { createChunkedHistory } = await import('../../utils/chunked-history.js');
 const { applyPayload, exchangeBaseline, mergeForUpload } = await import('../sync/sync-payload.js');
 
 const MAP = 'script_settingsMap_c1';
@@ -142,6 +143,46 @@ describe('a backup saved without a companion record', () => {
         await pressRestore(json);
         expect(settings().get(SESSIONS)).toEqual(both);
         expect(fake.damaged.has(GONE)).toBe(true);
+    });
+});
+
+describe("a backup saved without a chunked history's deletions", () => {
+    const history = createChunkedHistory({
+        storeName: 'networthHistory',
+        prefix: 'restoreGoneRec',
+        legacyKey: (charId) => `restoreGone_${charId}`,
+        groupOf: () => 'd',
+        compare: (a, b) => a.t - b.t,
+        identityOf: (row) => row.id,
+    });
+    const rows = [1, 2, 3].map((t) => ({ id: `r${t}`, t }));
+    const stone = (row, at) => ({ [history._identity(row)]: history._stoneFor(row, at, false) });
+
+    test('a row deleted before the backup stays deleted; one deleted since comes back', async () => {
+        const tombs = history.tombKey('c1');
+        const before = stone(rows[0], Date.now() - 60_000);
+        const stores = { networthHistory: { restoreGoneRec_c1_d: rows, [tombs]: before } };
+        const json = await backupOf(stores, [tombs]);
+        device({
+            networthHistory: {
+                restoreGoneRec_c1_d: rows,
+                [tombs]: { ...before, ...stone(rows[1], Date.now() + 1000) },
+            },
+        });
+        await pressRestore(json);
+        const after = fake.db.get('networthHistory').get(tombs);
+        expect(after).toMatchObject(before);
+        expect(after[history._identity(rows[1])]).toMatchObject({ restored: true });
+    });
+
+    test('the same for the archived market listings', async () => {
+        const tombs = 'marketListingArchiveRecTomb_c1';
+        const listings = { 'marketListingArchiveRec_c1_2026-08': [{ id: 1 }, { id: 2 }] };
+        const before = { 1: { at: Date.now() - 60_000, fp: 'x' } };
+        const json = await backupOf({ marketListings: { ...listings, [tombs]: before } }, [tombs]);
+        device({ marketListings: { [tombs]: { ...before, 2: { at: Date.now() + 1000, fp: 'y' } } } });
+        await pressRestore(json);
+        expect(fake.db.get('marketListings').get(tombs)).toEqual(before);
     });
 });
 

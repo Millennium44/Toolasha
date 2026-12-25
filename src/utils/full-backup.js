@@ -236,11 +236,25 @@ export function tombstoneCompanionKey(storeName, key, { recordOnly = false } = {
  * @param {string} storeName
  * @param {Record<string, *>} entries - What the restore is about to write; not mutated
  * @param {{strict?: boolean, unread?: Set<string>}} [options] - `strict`: a tombstone read that fails throws instead
- *   of being skipped or written empty; `unread`: filled with the keys written empty because their read failed
+ *   of being skipped or written empty; `unread`: filled with the keys written empty because their read failed;
+ *   `keepThrough`: for a deletions key left out of the backup, the backup's time (see {@link deletedByBackup})
  * @returns {Promise<Record<string, *>>} `entries`, or a copy with tombstone keys set
  */
 async function reconcileRestoredTombstones(storeName, entries, options = {}) {
     return reconcileChunkedTombstones(storeName, await reconcileKeyedTombstones(storeName, entries, options), options);
+}
+
+/**
+ * Whether this device's deletion was made by the time of a backup that was saved without the deletions list holding
+ * it: the backup knew of it, so it stands, as it would had the list been carried. For the chunked histories, where a
+ * deleted row stays in its chunk under the deletion. Where a deletion takes the row out of the record (enhancement
+ * sessions), a backup holding the row is one it was not deleted in, whatever this device's stamp says.
+ * @param {*} at - The deletion's time, epoch ms
+ * @param {number|null|undefined} through - The backup's time, or null when the list was not left out
+ * @returns {boolean} True when the deletion stays
+ */
+function deletedByBackup(at, through) {
+    return Number.isFinite(through) && Number(at) <= through;
 }
 
 /** Thrown by a `strict` reconcile when this device's tombstones for a record could not be read */
@@ -299,7 +313,11 @@ export async function reconcileRepairedTombstones(storeName, entries, { keepAfte
  * @param {{strict?: boolean}} [options] - See {@link reconcileRestoredTombstones}
  * @returns {Promise<Record<string, *>>} `entries`, or a copy with tombstone keys set
  */
-async function reconcileChunkedTombstones(storeName, entries, { strict = false, keepAfter = null, reads = null } = {}) {
+async function reconcileChunkedTombstones(
+    storeName,
+    entries,
+    { strict = false, keepAfter = null, reads = null, keepThrough = null } = {}
+) {
     const rules = CHUNKED_TOMBSTONES[storeName];
     if (!rules) return entries;
     let out = entries;
@@ -317,6 +335,7 @@ async function reconcileChunkedTombstones(storeName, entries, { strict = false, 
         for (const [charId, ids] of restoredIds) {
             const tombKey = `${tombstones}${charId}`;
             let stones;
+            let through = null;
             if (Object.hasOwn(entries, tombKey)) {
                 stones = entries[tombKey];
             } else {
@@ -326,12 +345,14 @@ async function reconcileChunkedTombstones(storeName, entries, { strict = false, 
                 if (probed === null && strict) throw new TombstonesUnreadableError(tombKey);
                 if (probed === null || !probed.found) continue;
                 stones = probed.value;
+                through = keepThrough?.(tombKey) ?? null;
                 if (reads) reads[tombKey] = probed.value;
             }
             const kept = {};
             if (stones && typeof stones === 'object' && !Array.isArray(stones)) {
                 for (const [id, stone] of Object.entries(stones)) {
-                    if (!ids.has(id) || deletedAfter(stone?.at, keepAfter)) kept[id] = stone;
+                    if (!ids.has(id) || deletedAfter(stone?.at, keepAfter) || deletedByBackup(stone?.at, through))
+                        kept[id] = stone;
                 }
             }
             if (out === entries) out = { ...entries };
@@ -350,12 +371,13 @@ async function reconcileChunkedTombstones(storeName, entries, { strict = false, 
  * undo one.
  * @param {string} storeName - Object store
  * @param {Record<string, *>} entries - What the restore is about to write; not mutated
+ * @param {function(string): (number|null)} keepThrough - See {@link restoredTombstones}
  * @returns {Promise<Record<string, *>>} `entries`, or a copy with deletions keys set
  */
-async function clearDeletionsOfRestored(storeName, entries) {
+async function clearDeletionsOfRestored(storeName, entries, keepThrough) {
     if (typeof storage.tryGet !== 'function') return entries;
     let out = entries;
-    for (const { key, clear } of restoredTombstones(storeName, entries)) {
+    for (const { key, clear } of restoredTombstones(storeName, entries, keepThrough)) {
         const probed = await storage.tryGet(key, storeName);
         // A read that failed says nothing about what is stored: leave it
         const kept = probed?.found ? clear(probed.value) : null;
@@ -1055,13 +1077,16 @@ async function importStores(payload, options, mark = { id: null }) {
                 keyedTombstoneKeys(storeName, stripped),
                 options.tombstoneBase?.[storeName]
             );
+            const savedAt = Date.parse(payload.exportedAt);
+            /** For a deletions key the backup was saved without: the time by which it knew this device's deletions */
+            const keepThrough = (key) => (untouched.records.has(key) && Number.isFinite(savedAt) ? savedAt : null);
             /** Deletions keys the reconciling wrote empty, this device's own copy being unreadable */
             const unread = new Set();
-            const reconciled = await reconcileRestoredTombstones(storeName, stripped, { unread });
+            const reconciled = await reconcileRestoredTombstones(storeName, stripped, { unread, keepThrough });
             // One of those that the backup was also saved without stays as it is on disk. One this device could read
             // is written, less the restored rows: left standing it would go on hiding them
             const entries = withoutKeys(
-                options.liveSafeMerge ? reconciled : await clearDeletionsOfRestored(storeName, reconciled),
+                options.liveSafeMerge ? reconciled : await clearDeletionsOfRestored(storeName, reconciled, keepThrough),
                 new Set([...unread].filter((key) => untouched.records.has(key)))
             );
             const want = Object.keys(entries).length;

@@ -520,11 +520,14 @@ export function createChunkedHistory(options) {
  * nothing here to be marked against, and still applies when it arrives.
  * @param {string} storeName - Object store being restored
  * @param {Record<string, *>} entries - What the restore is about to write
+ * @param {function(string): (number|null)} [keepThrough] - For a deletions key the backup should have carried and
+ *   does not: the backup's time. This device's deletions made by then were known to the backup and stand, as they
+ *   would had it carried them
  * @returns {Array<{key: string, clear: function(*): (Object|null)}>} For each deletions key of a character the
  *   restore puts rows back for: its key, and what to store there given what this device has stored there now,
  *   null when nothing there hides a restored row (the restore then writes what it carries, or nothing)
  */
-export function restoredTombstones(storeName, entries) {
+export function restoredTombstones(storeName, entries, keepThrough = () => null) {
     const found = [];
     for (const [scope, history] of registeredPrefixes) {
         if (scope !== `${storeName}:${history.prefix}`) continue;
@@ -547,7 +550,16 @@ export function restoredTombstones(storeName, entries) {
         }
         for (const [key, rows] of rowsByKey) {
             if (!Object.hasOwn(entries, key)) {
-                found.push({ key, clear: (stored) => history._stonesWithout(stonesOf(stored), rows) });
+                const through = keepThrough(key);
+                const known = (stones) =>
+                    Object.fromEntries(Object.entries(stones).filter(([, stone]) => stone.at <= through));
+                found.push({
+                    key,
+                    clear: (stored) => {
+                        const stones = stonesOf(stored);
+                        return history._stonesWithout(stones, rows, through === null ? null : known(stones));
+                    },
+                });
                 continue;
             }
             const carried = entries[key];
