@@ -172,6 +172,46 @@ describe('a backup restored in one tab, with another open', () => {
         expect(other.storage.isRestoreInProgress()).toBe(false);
     });
 
+    test.each([
+        ['queued', (storage) => storage.set('k', 'memory')],
+        ['waiting', (storage) => storage.set('k', 'memory', 'settings', true)],
+        ['of several keys', (storage) => storage.setMany({ k: 'memory', other: 'memory' })],
+        ['deleting', (storage) => storage.delete('k')],
+        ['changing it', (storage) => storage.update('k', () => 'memory')],
+    ])('another tab closing part way does not save its old copy over it: a save %s', async (_name, save) => {
+        const other = await openTab();
+        const mine = await openTab();
+        const session = await mine.storage.restoreTabs.announce(['settings']);
+        await wait(10);
+        void save(other.storage);
+        await wait(5);
+        // Written, and the word of it not heard yet
+        fake.data.set('k', 'backup');
+        await other.storage.closeForTeardown();
+        await wait(10);
+        expect(fake.data.get('k')).toBe('backup');
+        expect(other.storage.isRestoreInProgress()).toBe(false);
+        await session.end();
+    });
+
+    test('the word to reload comes when the restore is over, not while stores are still being written', async () => {
+        const other = await openTab();
+        const told = vi.fn();
+        other.storage.restoreTabs.onRestored(told);
+        const mine = await openTab();
+        const session = await mine.storage.restoreTabs.announce(['settings', 'xpHistory']);
+        session.landed('settings', ['k']);
+        await wait(10);
+        const late = vi.fn();
+        other.storage.restoreTabs.onRestored(late);
+        expect(other.storage.restoreTabs.needsReload()).toBe(true);
+        expect([told.mock.calls.length, late.mock.calls.length]).toEqual([0, 0]);
+        session.landed('xpHistory', ['x']);
+        await session.end();
+        await wait(10);
+        expect([told.mock.calls.length, late.mock.calls.length]).toEqual([1, 1]);
+    });
+
     test('a tab that hears of it only once it is done drops its queued save of a restored key, and no other', async () => {
         const busy = await openTab();
         void busy.storage.set('k', 'queued', 'settings');

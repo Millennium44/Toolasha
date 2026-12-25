@@ -41,7 +41,9 @@ export class RestoreTabs {
         this._theirs = new Map();
         this._reload = false;
         this._listeners = new Set();
-        this._toldOthers = false;
+        /** Another tab restored something under this page, and whether the listeners have been told */
+        this._elsewhere = false;
+        this._told = false;
     }
 
     /**
@@ -54,11 +56,12 @@ export class RestoreTabs {
     }
 
     /**
-     * Be told, once, that another tab restored data under this page. Told at once if it already has.
+     * Be told, once, that another tab restored data under this page, when that restore is over: a page reloaded
+     * while later stores are still being written would load a mix. Told at once if it already is.
      * @param {() => void} listener - Called once
      */
     onRestored(listener) {
-        if (this._toldOthers) listener();
+        if (this._told) listener();
         else this._listeners.add(listener);
     }
 
@@ -67,10 +70,14 @@ export class RestoreTabs {
         if (this._open()) this._post({ type: 'hello' });
     }
 
-    /** The page is going away: an open channel can keep it out of the back-forward cache. */
+    /**
+     * The page is going away: an open channel can keep it out of the back-forward cache. What is held for another
+     * tab's restore is not saved, as that would go over what the restore writes; it stays queued should the page
+     * come back.
+     */
     close() {
         if (this._own) this._post({ type: 'end', id: this._own.id });
-        for (const id of [...this._theirs.keys()]) this._release(id);
+        for (const id of [...this._theirs.keys()]) if (this._forget(id)) this._storage.dropHold();
         if (!this._channel) return;
         this._channel.onmessage = null;
         this._channel.close();
@@ -87,6 +94,7 @@ export class RestoreTabs {
         const last = probed?.found ? probed.value : null;
         if (last?.at >= since && Array.isArray(last.keys))
             for (const [store, keys] of last.keys) this._latch(store, keys);
+        this._tell();
         this.listen();
     }
 
@@ -223,14 +231,26 @@ export class RestoreTabs {
      * @private
      */
     _release(id) {
-        const theirs = this._theirs.get(id);
-        if (!theirs) return;
-        this._theirs.delete(id);
-        theirs.stop();
-        theirs.letGo();
+        if (!this._forget(id)) return;
+        this._tell();
         this._storage.endRestore().catch((error) => {
             console.warn('[RestoreTabs] Saving what was held during a restore failed:', error);
         });
+    }
+
+    /**
+     * Stop holding this page's writes for another tab's restore.
+     * @param {string} id - Its restore
+     * @returns {boolean} False when it was not being held for
+     * @private
+     */
+    _forget(id) {
+        const theirs = this._theirs.get(id);
+        if (!theirs) return false;
+        this._theirs.delete(id);
+        theirs.stop();
+        theirs.letGo();
+        return true;
     }
 
     /**
@@ -242,8 +262,16 @@ export class RestoreTabs {
     _latch(store, keys) {
         this._storage.finishRestore(new Map([[store, new Set(keys)]]));
         this._reload = true;
-        if (this._toldOthers) return;
-        this._toldOthers = true;
+        this._elsewhere = true;
+    }
+
+    /**
+     * Tell the listeners of a restore made elsewhere, once none is running.
+     * @private
+     */
+    _tell() {
+        if (this._told || !this._elsewhere || this._theirs.size > 0) return;
+        this._told = true;
         for (const listener of this._listeners) {
             try {
                 listener();

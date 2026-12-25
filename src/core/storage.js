@@ -4659,6 +4659,17 @@ class Storage {
     }
 
     /**
+     * Take back a `holdQueue()` without saving what it held: the page is closing, and what `closeForTeardown` left
+     * out is being restored over. The entries stay queued for a page that comes back.
+     * @returns {void}
+     */
+    dropHold() {
+        if (this._restoreDepth === 0) return;
+        this._restoreDepth -= 1;
+        this._restoreInProgress = this._restoreDepth > 0;
+    }
+
+    /**
      * Whether a restore is between `beginRestore()` and `endRestore()`.
      *
      * A write committed in this window can still be written over: the restore worked out its copy of a key earlier,
