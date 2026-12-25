@@ -8,6 +8,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import tooltipObserver from '../../core/tooltip-observer.js';
 import webSocketHook from '../../core/websocket.js';
+import { getIconHref, getItemHridFromIconHref } from '../../utils/game-lookups.js';
 import {
     createMaterialTab,
     removeMaterialTabs,
@@ -574,6 +575,24 @@ function handleTooltipAppear(tooltipElement, info = tooltipObserver.classify(too
     }
 }
 
+/**
+ * The item under a right-click in the inventory.
+ *
+ * The tile that was clicked decides. The hovered tooltip is not cleared when it closes, so a
+ * click on a gap, a category header or a tile whose tooltip has not opened yet would otherwise
+ * queue whatever was hovered last.
+ *
+ * @param {Element} target - The event target, inside the inventory
+ * @returns {string|null} The item hrid, or null when the click was not on an item
+ */
+function clickedItemHrid(target) {
+    const tile = target.closest('[class*="Item_itemContainer"]');
+    if (!tile) return null;
+    const href = getIconHref(tile, 'items_sprite');
+    // A tile with no readable icon still has its own tooltip to go by
+    return href ? getItemHridFromIconHref(href) : currentItemHrid;
+}
+
 function initialize() {
     if (isActive) return;
     if (!config.getSetting('sellQueue')) return;
@@ -589,22 +608,23 @@ function initialize() {
 
         const inventoryEl = event.target.closest('[class*="Inventory_items"], [class*="Inventory_inventory"]');
         if (!inventoryEl) return;
-        if (!currentItemHrid) return;
+        const itemHrid = clickedItemHrid(event.target);
+        if (!itemHrid) return;
 
         event.preventDefault();
         event.stopPropagation();
 
         const gameData = dataManager.getInitClientData();
-        const itemDetails = gameData?.itemDetailMap?.[currentItemHrid];
+        const itemDetails = gameData?.itemDetailMap?.[itemHrid];
         if (!itemDetails) return;
         if (!itemDetails.isTradable) return;
         // The queue only ever sells the plain (+0) copy — see QUEUED_ENHANCEMENT_LEVEL —
         // so that is the only level worth checking here. A Locked item cannot be sold or
         // listed at all; `isItemLocked` reports false on a server that has not shipped
         // item marks yet, so this is a no-op there.
-        if (dataManager.isItemLocked(currentItemHrid, QUEUED_ENHANCEMENT_LEVEL)) return;
+        if (dataManager.isItemLocked(itemHrid, QUEUED_ENHANCEMENT_LEVEL)) return;
 
-        addToQueue(currentItemHrid, itemDetails.name);
+        addToQueue(itemHrid, itemDetails.name);
     };
 
     document.addEventListener('contextmenu', contextMenuHandler, true);
