@@ -162,3 +162,29 @@ describe('one acquisition route for the cost and the chain time', () => {
         expect(getProductionChainTime('/items/iron_blade', WC)).toBe(4);
     });
 });
+
+describe('a stated Artisan reduction', () => {
+    const CRAFTING = '/action_types/crafting';
+    const at = (bonus, type = CRAFTING, item = '/items/iron_bar', mode = null) =>
+        getProductionCostDetailed(item, 'ask', 'profit', mode, { type, bonus }).cost;
+
+    test('replaces the worn drinks for its own skill, at every depth, and never shares a memo entry', () => {
+        // Worn: 10%. Asked in both orders, so an entry of one would answer the other
+        for (let pass = 0; pass < 2; pass++) {
+            expect(at(0)).toBe(300);
+            expect(at(0.2)).toBeCloseTo(240, 9);
+            expect(cost()).toBeCloseTo(270, 9);
+        }
+        // The blade's bar costs 285 to buy: bought with no reduction, crafted with one
+        expect(at(0, CRAFTING, '/items/iron_blade')).toBe(285);
+        expect(at(0.2, CRAFTING, '/items/iron_blade')).toBeCloseTo(240, 9);
+        expect(at(0.2, CRAFTING, '/items/iron_bar', 'worst-case')).toBe(300);
+    });
+
+    test('of another skill leaves the worn drinks in place', () => {
+        expect(at(0.5, '/action_types/brewing')).toBeCloseTo(270, 9);
+        stock(2, TEA, 0);
+        // The memo follows what is worn here as well
+        expect(at(0.5, '/action_types/brewing')).toBe(300);
+    });
+});

@@ -9,7 +9,7 @@ import marketAPI from '../api/marketplace.js';
 import { calculateProductionProfit } from '../features/actions/production-profit.js';
 import { calculateSaleTax } from './profit-helpers.js';
 import * as talismans from './talisman-bonuses.js';
-import { calculateSkillPerformance, scoreEquipmentSetup } from './tea-optimizer.js';
+import { calculateSkillPerformance, findOptimalTeas, scoreEquipmentSetup } from './tea-optimizer.js';
 
 const settings = {};
 const realSetting = config.getSetting.bind(config);
@@ -203,5 +203,203 @@ describe('what crafting the upgrade item takes and yields', () => {
         const seconds = 10 / 1.1 + 10 / 1.49 / 1.25;
         expect(result.goldPerHour).toBeCloseTo((3600 / seconds) * perCraft, 3);
         dataManager.getPersonalBuffFlatBoost.mockRestore();
+    });
+});
+
+describe('the crafts behind an action are made with the scored drinks, whatever is worn', () => {
+    const ARTISAN = '/items/artisan_tea';
+    const EFFICIENCY = '/items/efficiency_tea';
+    const GOURMET = '/items/gourmet_tea';
+    const BREW_ARTISAN = '/items/brewing_artisan_tea';
+    const CRAFTING = '/action_types/crafting';
+    const BREWING = '/action_types/brewing';
+    const buff = (name, flatBoost) => ({ typeHrid: `/buff_types/${name}`, flatBoost, ratioBoost: 0 });
+    const tea = (hrid, types, ...buffs) => ({
+        ...item(hrid),
+        categoryHrid: '/item_categories/drink',
+        consumableDetail: { usableInActionTypeMap: Object.fromEntries(types.map((type) => [type, true])), buffs },
+    });
+    const drinkOn = (drinksByType) => {
+        dataManager.actionTypeDrinkSlotsMap = new Map(
+            Object.entries(drinksByType).map(([type, hrids]) => [
+                type,
+                hrids.map((itemHrid) => ({ itemHrid, isActive: true, duration: 1e11 })),
+            ])
+        );
+        dataManager.buffStateVersion++;
+    };
+    const put = (...recipes) => {
+        const { itemDetailMap, actionDetailMap } = dataManager.initClientData;
+        dataManager.initClientData = {
+            ...dataManager.initClientData,
+            actionDetailMap: { ...actionDetailMap, ...Object.fromEntries(recipes.map((r) => [r.hrid, r])) },
+            itemDetailMap: {
+                ...itemDetailMap,
+                ...Object.fromEntries(recipes.map((r) => [r.outputItems[0].itemHrid, item(r.outputItems[0].itemHrid)])),
+            },
+        };
+    };
+    const tile = async (name, options) =>
+        (await calculateProductionProfit(`/actions/crafting/${name}`, options)).profitPerHour;
+    const score = (name, teas, equipment = new Map()) =>
+        calculateSkillPerformance('crafting', equipment, teas, 50, new Set([`/actions/crafting/${name}`])).goldPerHour;
+    const teaPrices = { [ARTISAN]: 10, [EFFICIENCY]: 10, [GOURMET]: 10, [BREW_ARTISAN]: 10 };
+
+    beforeEach(() => {
+        Object.assign(dataManager.initClientData.itemDetailMap, {
+            [ARTISAN]: tea(ARTISAN, [CRAFTING, BREWING], buff('artisan', 0.1)),
+            [EFFICIENCY]: tea(EFFICIENCY, [CRAFTING, BREWING], buff('efficiency', 0.1)),
+            [GOURMET]: tea(GOURMET, [BREWING], buff('gourmet', 0.12)),
+            [BREW_ARTISAN]: tea(BREW_ARTISAN, [BREWING], buff('artisan', 0.2)),
+        });
+        dataManager.characterSkills = ['crafting', 'brewing'].map((s) => ({ skillHrid: `/skills/${s}`, level: 50 }));
+        const chest = recipe('chest_2', LUMBER, '/items/chest_1', '/items/chest_2');
+        chest.inputItems[0].count = 1;
+        const base = recipe('chest_1', LUMBER, null, '/items/chest_1');
+        base.inputItems[0].count = 100;
+        put(base, chest);
+        listAt({ [LUMBER]: 100, '/items/chest_1': 50_000, '/items/chest_2': 15_000, ...teaPrices });
+    });
+
+    test.each([
+        ['nothing', []],
+        ['Artisan', [ARTISAN]],
+        ['Efficiency', [EFFICIENCY]],
+    ])('with %s worn, the scores and the recommendation are the same', async (_name, worn) => {
+        drinkOn({ [CRAFTING]: worn });
+        expect(score('chest_2', [])).toBeCloseTo(1_153_260, 0);
+        expect(score('chest_2', [ARTISAN])).toBeCloseTo(1_424_022, 0);
+        expect(score('chest_2', [EFFICIENCY])).toBeCloseTo(1_230_540, 0);
+        const only = new Set(['/actions/crafting/chest_2']);
+        // The equipment ranking counts no drinks at all
+        expect(scoreEquipmentSetup('crafting', 'gold', new Map(), 50, only)).toBeCloseTo(1_153_260, 0);
+        const { evaluatedAll } = findOptimalTeas('crafting', 'gold', null, null, null, null, new Map(), only, 50, {
+            collectAll: true,
+        });
+        expect(evaluatedAll.map(({ teas }) => teas.join())).toEqual(expect.arrayContaining([ARTISAN, EFFICIENCY]));
+        for (const { teas, score: found } of evaluatedAll) {
+            expect(found).toBeCloseTo(score('chest_2', teas), 3);
+        }
+
+        // What the tile says once each set is really worn
+        for (const teas of [[], [ARTISAN], [EFFICIENCY], [ARTISAN, EFFICIENCY]]) {
+            const found = score('chest_2', teas);
+            drinkOn({ [CRAFTING]: teas });
+            expect(found).toBeCloseTo(await tile('chest_2'), 3);
+            drinkOn({ [CRAFTING]: worn });
+        }
+    });
+
+    test('the tile itself, given a setup that is not worn, crafts the chain with it', async () => {
+        for (const teas of [[], [ARTISAN]]) {
+            drinkOn({ [CRAFTING]: teas });
+            const really = await tile('chest_2');
+            drinkOn({ [CRAFTING]: teas.length ? [] : [ARTISAN] });
+            const drinks = teas.map((itemHrid) => ({ itemHrid }));
+            expect(await tile('chest_2', { actionContext: { equipment: new Map(), drinks } })).toBeCloseTo(really, 6);
+        }
+    });
+
+    test('the scored Artisan decides whether the upgrade item is crafted at all', async () => {
+        listAt({ [LUMBER]: 100, '/items/chest_1': 9_500, '/items/chest_2': 15_000, ...teaPrices });
+        for (const worn of [[], [ARTISAN]]) {
+            for (const teas of [[], [ARTISAN]]) {
+                drinkOn({ [CRAFTING]: worn });
+                const found = score('chest_2', teas);
+                drinkOn({ [CRAFTING]: teas });
+                expect(found).toBeCloseTo(await tile('chest_2'), 3);
+            }
+        }
+    });
+
+    test('a material nothing lists is made with the scored Artisan too', async () => {
+        put(recipe('plank', LUMBER, null, '/items/plank'), recipe('stool', '/items/plank', null, '/items/stool'));
+        listAt({ [LUMBER]: 100, '/items/stool': 15_000, ...teaPrices });
+        drinkOn({});
+        const found = score('stool', [ARTISAN]);
+        drinkOn({ [CRAFTING]: [ARTISAN] });
+        expect(found).toBeCloseTo(await tile('stool'), 3);
+        const bare = score('stool', []);
+        expect(await tile('stool', { actionContext: { equipment: new Map(), drinks: [] } })).toBeCloseTo(bare, 3);
+        drinkOn({});
+        expect(bare).toBeCloseTo(await tile('stool'), 3);
+    });
+
+    test('a craft of another skill keeps the drinks set up for that skill', async () => {
+        const brewed = { ...recipe('ink', LUMBER, null, '/items/ink'), type: BREWING };
+        brewed.levelRequirement = { skillHrid: '/skills/brewing', level: 1 };
+        put(brewed, recipe('scroll', LUMBER, '/items/ink', '/items/scroll'));
+        listAt({ [LUMBER]: 100, '/items/ink': 5_000, '/items/scroll': 9_000, ...teaPrices });
+        const seen = new Set();
+        for (const brewing of [[], [BREW_ARTISAN, GOURMET]]) {
+            for (const teas of [[], [ARTISAN]]) {
+                drinkOn({ [BREWING]: brewing, [CRAFTING]: teas.length ? [] : [ARTISAN] });
+                const found = score('scroll', teas);
+                drinkOn({ [BREWING]: brewing, [CRAFTING]: teas });
+                expect(found).toBeCloseTo(await tile('scroll'), 3);
+                seen.add(Math.round(found));
+            }
+        }
+        expect(seen.size).toBe(4);
+    });
+
+    test('random chains: the score is what the tile makes once that set is worn', async () => {
+        let seed = 11;
+        const random = (n) => {
+            seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+            return Math.floor((seed / 0x80000000) * n);
+        };
+        const sets = {
+            crafting: [[], [ARTISAN], [EFFICIENCY], [ARTISAN, EFFICIENCY]],
+            brewing: [[], [GOURMET], [BREW_ARTISAN], [ARTISAN, GOURMET], [BREW_ARTISAN, EFFICIENCY, GOURMET]],
+        };
+        const anySet = (skill) => sets[skill][random(sets[skill].length)];
+        let crafted = 0;
+        for (let round = 0; round < 150; round++) {
+            const prices = { [LUMBER]: 50 + random(200), [FINE]: 50 + random(500), ...teaPrices };
+            const depth = 2 + random(3);
+            const steps = Array.from({ length: depth }, (_, level) => {
+                const skill = random(3) ? 'crafting' : 'brewing';
+                const step = recipe(
+                    `r_${level}`,
+                    random(2) ? LUMBER : FINE,
+                    level ? `/items/r_${level - 1}` : null,
+                    `/items/r_${level}`
+                );
+                step.type = `/action_types/${skill}`;
+                step.levelRequirement = { skillHrid: `/skills/${skill}`, level: 1 + random(45) };
+                step.inputItems[0].count = 1 + random(100);
+                step.outputItems[0].count = 1 + random(3);
+                // One in three is not listed; the last one always is
+                if (level === depth - 1 || random(3)) prices[`/items/r_${level}`] = 1_000 + random(20_000);
+                return step;
+            });
+            prices[`/items/r_${depth - 1}`] = 2_000_000;
+            put(...steps);
+            listAt(prices);
+
+            const last = steps[depth - 1];
+            const skill = last.type.split('/').pop();
+            const other = skill === 'crafting' ? 'brewing' : 'crafting';
+            const elsewhere = anySet(other);
+            const worn = anySet(skill);
+            const teas = anySet(skill);
+            const drinks = teas.map((itemHrid) => ({ itemHrid }));
+            const scored = () => calculateSkillPerformance(skill, new Map(), teas, 50, new Set([last.hrid]));
+
+            drinkOn({ [last.type]: worn, [`/action_types/${other}`]: elsewhere });
+            const { goldPerHour } = scored();
+            const asGiven = await calculateProductionProfit(last.hrid, {
+                actionContext: { equipment: new Map(), drinks },
+            });
+            drinkOn({ [last.type]: teas, [`/action_types/${other}`]: elsewhere });
+            const really = await calculateProductionProfit(last.hrid);
+
+            const tolerance = really.profitPerHour * 1e-9;
+            expect(Math.abs(goldPerHour - really.profitPerHour)).toBeLessThan(tolerance);
+            expect(Math.abs(asGiven.profitPerHour - really.profitPerHour)).toBeLessThan(tolerance);
+            if (really.upgradeChainCrafted) crafted++;
+        }
+        expect(crafted).toBeGreaterThan(50);
     });
 });

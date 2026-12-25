@@ -523,13 +523,15 @@ export function calculateGatheringActionTotalsFromBase({
  * @param {string} [options.mode] - Pricing mode ('ask'|'bid'|'average')
  * @param {string} [options.context] - Context for pricing mode ('profit'|'networth')
  * @param {string} [options.side='sell'] - Transaction side ('buy'|'sell')
+ * @param {{type: string, bonus: number}|null} [options.artisan=null] - The Artisan reduction a craft-cost fallback
+ *   uses for one action type, when the caller scores other drinks than the character's (getProductionCostDetailed)
  * @returns {{ price: number|null, custom: boolean, missing: boolean, estimated: boolean }}
  *   `price` is null when nothing in the chain could price the item — unpriced, not free.
  *   `estimated` is true when the number is the game's official value for an item whose
  *   order book is empty, or a production-cost fallback: a figure, but not a quote.
  */
 export function resolveItemPrice(itemHrid, options = {}) {
-    const { enhancementLevel = 0, mode, context, side = 'sell' } = options;
+    const { enhancementLevel = 0, mode, context, side = 'sell', artisan = null } = options;
 
     // 1. Custom override — absolute priority
     const customPrice = getCustomPrice(itemHrid, enhancementLevel, side);
@@ -567,12 +569,12 @@ export function resolveItemPrice(itemHrid, options = {}) {
     // An enhanced level with no listing stays unpriced and the caller decides (e.g. base
     // price plus enhancement materials).
     if (enhancementLevel === 0) {
-        const prodCost = getProductionCost(itemHrid, mode || getPricingMode(context, side), context);
+        const prodCost = getProductionCost(itemHrid, mode || getPricingMode(context, side), context, artisan);
         if (prodCost > 0) {
             // `production` says the figure is a craft cost. `partial` says the bill is a lower bound: an input
             // (or an input's own input) nothing prices was counted as 0, so it is not what the item costs
             const costMode = mode || getPricingMode(context, side);
-            const partial = Boolean(getProductionCostDetailed(itemHrid, costMode, context).partial);
+            const partial = Boolean(getProductionCostDetailed(itemHrid, costMode, context, null, artisan).partial);
             return {
                 price: prodCost,
                 custom: false,

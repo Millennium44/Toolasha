@@ -74,6 +74,13 @@ const TASK_CRYSTAL = '/items/task_crystal';
  */
 const _costCache = new Map();
 const _chainTimeCache = new Map();
+/**
+ * Costs worked out with a stated Artisan bonus ({@link getProductionCostDetailed}'s `artisan`). The bonus is part of
+ * the key, and it moves with every Drink Concentration a search tries, so this map is emptied whenever a version
+ * moves rather than left to keep an entry per bonus ever asked for.
+ */
+const _statedCostCache = new Map();
+let _statedVersions = '';
 let _priceVersion = 0;
 
 // Optional chaining: tests and older bundles may mock dataManager without the
@@ -274,10 +281,12 @@ export function getRealisticBaseItemPrice(itemHrid, { quoteOf = (hrid) => getIte
  * Matches original MWI Tools v25.0 getBaseItemProductionCost logic
  * @param {string} itemHrid - The item
  * @param {'ask'|'bid'} [mode='ask'] - Pricing side to use for input materials
+ * @param {string} [context='profit'] - Pricing context
+ * @param {{type: string, bonus: number}|null} [artisan=null] - See {@link getProductionCostDetailed}
  * @returns {number} Coins per unit produced
  */
-export function getProductionCost(itemHrid, mode = 'ask', context = 'profit') {
-    return getProductionCostDetailed(itemHrid, mode, context).cost;
+export function getProductionCost(itemHrid, mode = 'ask', context = 'profit', artisan = null) {
+    return getProductionCostDetailed(itemHrid, mode, context, null, artisan).cost;
 }
 
 /**
@@ -289,9 +298,19 @@ export function getProductionCost(itemHrid, mode = 'ask', context = 'profit') {
  * @param {string} [context='profit'] - Pricing context
  * @param {string|null} [artisanMode=null] - Pass ARTISAN_MATERIAL_MODE.WORST_CASE to round each input's
  *   Artisan-reduced count up per craft (a craft consumes whole units); any other value keeps the averaged count
+ * @param {{type: string, bonus: number}|null} [artisan=null] - The Artisan reduction to use for one action type, at
+ *   every depth of the recipe tree: a caller scoring drinks the character does not have on passes theirs. A drink
+ *   works in its own skill's slots only, so crafts of any other type, and every craft when this is left out, use the
+ *   drinks the character has set up for that skill
  * @returns {{cost: number, partial: boolean}} Coins per unit produced and whether an input was unpriced
  */
-export function getProductionCostDetailed(itemHrid, mode = 'ask', context = 'profit', artisanMode = null) {
+export function getProductionCostDetailed(
+    itemHrid,
+    mode = 'ask',
+    context = 'profit',
+    artisanMode = null,
+    artisan = null
+) {
     const roundPerCraft = artisanMode === ARTISAN_MATERIAL_MODE.WORST_CASE;
     // Game data not loaded yet: nothing can be priced. Unpriced (cost 0, flagged partial), never a
     // throw, and not cached, so the answer is recomputed once the data arrives
@@ -300,11 +319,18 @@ export function getProductionCostDetailed(itemHrid, mode = 'ask', context = 'pro
     // The pricing context is part of the key: a decompose cape base is read on that context's Sell side
     // The Iron Cow valuation is part of the key: getItemPrice answers an Iron Cow character's inputs with
     // vendor or coinify figures under it, and switching it moves no price feed, buff or custom version
-    const cacheKey = `${itemHrid}|${mode}|${context}|${getCapeBaseValueStamp()}|${roundPerCraft ? 'whole' : 'avg'}|${getIronCowValuationMode()}`;
+    const statedArtisan = artisan ? `|${artisan.type}=${artisan.bonus}` : '';
+    const cacheKey = `${itemHrid}|${mode}|${context}|${getCapeBaseValueStamp()}|${roundPerCraft ? 'whole' : 'avg'}|${getIronCowValuationMode()}${statedArtisan}`;
     const feedVersion = _feedVersion();
     const buffVersion = _buffVersion();
     const customVersion = _customVersion();
-    const cached = _costCache.get(cacheKey);
+    const cache = artisan ? _statedCostCache : _costCache;
+    if (artisan) {
+        const versions = `${feedVersion}|${buffVersion}|${customVersion}`;
+        if (versions !== _statedVersions) _statedCostCache.clear();
+        _statedVersions = versions;
+    }
+    const cached = cache.get(cacheKey);
     if (
         cached &&
         cached.version === feedVersion &&
@@ -319,12 +345,12 @@ export function getProductionCostDetailed(itemHrid, mode = 'ask', context = 'pro
     // The prices this cost reads, kept with it for the replay above; null (unknown) without a recorder
     const recorder = typeof marketAPI?.recordPriceReads === 'function' ? marketAPI.recordPriceReads() : null;
     // A recipe that leads back to its own output cannot be costed: unpriced, partial, never remembered
-    const inProgress = `${itemHrid}|${mode}|${roundPerCraft ? 'whole' : 'avg'}`;
+    const inProgress = `${itemHrid}|${mode}|${roundPerCraft ? 'whole' : 'avg'}${statedArtisan}`;
     if (_costing.has(inProgress)) return { cost: 0, partial: true, volatile: true };
     _costing.add(inProgress);
     let result;
     try {
-        result = _computeProductionCost(itemHrid, mode, context, roundPerCraft);
+        result = _computeProductionCost(itemHrid, mode, context, roundPerCraft, artisan);
     } finally {
         _costing.delete(inProgress);
         recorder?.stop();
@@ -333,14 +359,14 @@ export function getProductionCostDetailed(itemHrid, mode = 'ask', context = 'pro
     // the cache watches changes when that valuation arrives
     if (result.volatile) return result;
     const reads = recorder && !recorder.wide ? recorder.keys : null;
-    _costCache.set(cacheKey, { version: feedVersion, buffVersion, customVersion, value: result, reads });
+    cache.set(cacheKey, { version: feedVersion, buffVersion, customVersion, value: result, reads });
     return result;
 }
 
 /** Items whose production cost is being worked out right now, to stop a recipe cycle */
 const _costing = new Set();
 
-function _computeProductionCost(itemHrid, mode = 'ask', context = 'profit', roundPerCraft = false) {
+function _computeProductionCost(itemHrid, mode = 'ask', context = 'profit', roundPerCraft = false, artisan = null) {
     const gameData = dataManager.getInitClientData();
     const itemDetails = gameData.itemDetailMap[itemHrid];
 
@@ -363,7 +389,7 @@ function _computeProductionCost(itemHrid, mode = 'ask', context = 'profit', roun
     // Compute artisan tea reduction dynamically (same approach as material-calculator.js).
     // resolveActionContext drops a drink that is slotted but out of stock and no longer
     // buffed, matching the Missing Materials panel.
-    const artisanBonus = getArtisanBonus(action.type);
+    const artisanBonus = artisan?.type === action.type ? Math.max(0, artisan.bonus) : getArtisanBonus(action.type);
     const craftArtisanMode = roundPerCraft ? ARTISAN_MATERIAL_MODE.WORST_CASE : null;
     // Units of one input a single craft consumes: averaged, or rounded up when each craft is billed whole
     const unitsPerCraft = (count) =>
@@ -381,7 +407,7 @@ function _computeProductionCost(itemHrid, mode = 'ask', context = 'profit', roun
             // Inputs are bought, so a per-side custom price must answer with its buy figure
             let inputPrice = getItemPrice(input.itemHrid, { mode, side: 'buy' }) || 0;
             if (inputPrice === 0) {
-                const crafted = getProductionCostDetailed(input.itemHrid, mode, context, craftArtisanMode);
+                const crafted = getProductionCostDetailed(input.itemHrid, mode, context, craftArtisanMode, artisan);
                 inputPrice = crafted.cost;
                 if (crafted.partial) partial = true;
                 if (crafted.volatile) volatile = true;
@@ -409,7 +435,13 @@ function _computeProductionCost(itemHrid, mode = 'ask', context = 'profit', roun
     // Use min(market, craft) so refined items reflect the cheapest way to obtain the base item
     if (action.upgradeItemHrid) {
         const upgradeMarketPrice = getItemPrice(action.upgradeItemHrid, { mode, side: 'buy' }) || 0;
-        const upgradeCraft = getProductionCostDetailed(action.upgradeItemHrid, mode, context, craftArtisanMode);
+        const upgradeCraft = getProductionCostDetailed(
+            action.upgradeItemHrid,
+            mode,
+            context,
+            craftArtisanMode,
+            artisan
+        );
         const upgradeCraftPrice = upgradeCraft.cost;
         let upgradePrice;
         if (upgradeMarketPrice > 0 && upgradeCraftPrice > 0) {

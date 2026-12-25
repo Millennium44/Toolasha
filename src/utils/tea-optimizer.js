@@ -594,9 +594,10 @@ function calculateGatheringGoldPerHour(actionDetails, buffs, playerLevel, otherE
  * price first, else the shop's coin price when the shop sells it for no more than the market, else the market, else
  * what crafting it costs.
  * @param {string} itemHrid - Item HRID
+ * @param {{type: string, bonus: number}|null} artisan - From {@link scoredArtisan}, for that craft cost
  * @returns {{price: number|null, estimated: boolean}}
  */
-function inputBuyPrice(itemHrid) {
+function inputBuyPrice(itemHrid, artisan) {
     // Coins have no market price but a face value of 1
     if (itemHrid === '/items/coin') return { price: 1, estimated: false };
     const market = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy' });
@@ -607,26 +608,40 @@ function inputBuyPrice(itemHrid) {
     }
     if (market.price !== null) return market;
     // Nothing quotes it: its craft cost, an estimate, or null when nothing can price that either
-    const made = resolveItemPrice(itemHrid, { context: 'profit', side: 'buy' });
+    const made = resolveItemPrice(itemHrid, { context: 'profit', side: 'buy', artisan });
     return { price: made.price, estimated: made.estimated };
+}
+
+/**
+ * The scored drinks' Artisan reduction, as a craft cost takes it (`getProductionCostDetailed`): the crafts behind an
+ * action are made with the drinks being scored, not with those the character has on. A drink works in its own skill's
+ * slots only, so a scored set never touches a craft of another skill: that one uses what the character has set up
+ * there, as on the action tile. Averaged over Invigoration's outcomes by their chance.
+ * @param {string} type - Action type of the scored skill
+ * @param {Object} buffs - From {@link parseTeaBuffs}
+ * @returns {{type: string, bonus: number}}
+ */
+function scoredArtisan(type, buffs) {
+    return { type, bonus: mixScores(buffs, ({ artisan }) => artisan) };
 }
 
 /**
  * How a recipe's upgrade item is crafted, when "Use crafting cost for upgrade items if cheaper" makes the action
  * tile craft it: the same settings, the same two prices and the same comparison as `profit-calculator.js`.
  * @param {Object} actionDetails - Action details from game data
+ * @param {{type: string, bonus: number}|null} artisan - From {@link scoredArtisan}
  * @returns {{cost: number, partial: boolean}|null} The craft's cost per item and whether an ingredient of it has no
  *   price; null when the item is bought
  */
-function craftedUpgrade(actionDetails) {
+function craftedUpgrade(actionDetails, artisan) {
     const itemHrid = actionDetails.upgradeItemHrid;
     if (!itemHrid || itemHrid === '/items/coin') return null;
     if (!config.getSetting('profitCalc_craftUpgradeItems') || config.getSetting('itemTooltip_detailedProfitFlat')) {
         return null;
     }
-    const craft = getProductionCostDetailed(itemHrid, getPricingMode('profit', 'buy'), 'profit');
+    const craft = getProductionCostDetailed(itemHrid, getPricingMode('profit', 'buy'), 'profit', null, artisan);
     if (!(craft.cost > 0)) return null;
-    const buy = resolveItemPrice(itemHrid, { context: 'profit', side: 'buy' });
+    const buy = resolveItemPrice(itemHrid, { context: 'profit', side: 'buy', artisan });
     // `production`: nothing sells it, so the price is its own craft cost and it has to be crafted
     if (buy.price > 0 && !buy.production && !(craft.cost < buy.price)) return null;
     return craft;
@@ -636,12 +651,13 @@ function craftedUpgrade(actionDetails) {
  * The crafts behind a crafted upgrade item, nearest first: each one's own upgrade item is crafted too while that is
  * cheaper than buying it (the walk `getProductionCostDetailed` prices).
  * @param {Object} actionDetails - The final action
+ * @param {{type: string, bonus: number}|null} artisan - From {@link scoredArtisan}; it can turn a purchase into a craft
  * @returns {Array<{action: Object, count: number, cost: number, upgradeCost: number}>} Per craft: copies it makes,
  *   its materials, and how much of them is its own upgrade item. Empty when the upgrade item is bought
  */
-function upgradeChain(actionDetails) {
+function upgradeChain(actionDetails, artisan) {
     const chain = [];
-    if (!craftedUpgrade(actionDetails)) return chain;
+    if (!craftedUpgrade(actionDetails, artisan)) return chain;
     const actionDetailMap = dataManager.getInitClientData()?.actionDetailMap;
     const mode = getPricingMode('profit', 'buy');
     const seen = new Set();
@@ -649,7 +665,7 @@ function upgradeChain(actionDetails) {
     while (itemHrid && !seen.has(itemHrid)) {
         seen.add(itemHrid);
         const producer = findProducingAction(itemHrid, { primaryOnly: true, actionDetailMap });
-        const { cost } = getProductionCostDetailed(itemHrid, mode, 'profit');
+        const { cost } = getProductionCostDetailed(itemHrid, mode, 'profit', null, artisan);
         const price = chain.length ? getItemPrice(itemHrid, { mode, side: 'buy' }) || 0 : 0;
         const crafted = producer && cost > 0 && (!(price > 0) || cost < price);
         if (chain.length) chain[chain.length - 1].upgradeCost = crafted ? cost : price;
@@ -671,17 +687,25 @@ function upgradeChain(actionDetails) {
  *   same skill is made in the scored setup; one in another skill in what the character uses there
  * @param {number} playerLevel - Skill level
  * @param {Object} otherEfficiency - Other efficiency sources
- * @param {Object} context - Equipment, itemDetailMap; also holds the parts no drink changes, for the next call
+ * @param {Object} context - Equipment, itemDetailMap; also holds what the next call can use again: the parts of each
+ *   craft no drink changes, and the chain per Artisan reduction
+ * @param {{type: string, bonus: number}} artisan - From {@link scoredArtisan}
  * @returns {{cost: number, seconds: number, revenue: number}|null} Per upgrade item; `revenue` is after tax. Null when
  *   the item is bought
  */
-function upgradeCraftFigures(actionDetails, buffs, playerLevel, otherEfficiency, context) {
+function upgradeCraftFigures(actionDetails, buffs, playerLevel, otherEfficiency, context, artisan) {
     const { equipment, itemDetailMap } = context;
     context.upgradeChains ??= new Map();
-    let chain = context.upgradeChains.get(actionDetails);
+    if (!context.upgradeChains.has(actionDetails)) context.upgradeChains.set(actionDetails, new Map());
+    // The materials, and which crafts are cheaper than buying, follow the scored Artisan
+    const byArtisan = context.upgradeChains.get(actionDetails);
+    let chain = byArtisan.get(artisan.bonus);
     if (!chain) {
-        chain = upgradeChain(actionDetails).map((craft) => {
+        context.chainCrafts ??= new Map();
+        chain = upgradeChain(actionDetails, artisan).map((craft) => {
             const { action, count } = craft;
+            const known = context.chainCrafts.get(action);
+            if (known) return { ...craft, ...known };
             const other = action.type === actionDetails.type ? null : resolveActionContext(action.type);
             const gear = other?.equipment ?? equipment;
             const drops = calculateBonusRevenue(action, 1, gear, itemDetailMap)?.bonusDrops || [];
@@ -692,8 +716,7 @@ function upgradeCraftFigures(actionDetails, buffs, playerLevel, otherEfficiency,
                 0
             );
             const output = action.outputItems?.[0]?.itemHrid;
-            return {
-                ...craft,
+            const fixed = {
                 revenue: yielded + prosperityCoins(action, gear, [{ itemHrid: output, count }], itemDetailMap),
                 outcomes:
                     other &&
@@ -712,8 +735,10 @@ function upgradeCraftFigures(actionDetails, buffs, playerLevel, otherEfficiency,
                         };
                     }),
             };
+            context.chainCrafts.set(action, fixed);
+            return { ...craft, ...fixed };
         });
-        context.upgradeChains.set(actionDetails, chain);
+        byArtisan.set(artisan.bonus, chain);
     }
     if (!chain.length) return null;
 
@@ -836,10 +861,11 @@ function calculateProductionGoldPerHour(
     canStart = () => true
 ) {
     // An upgrade item that is cheaper to craft than to buy is crafted, its time and yields included, as on the tile
-    const upgradeCraft = upgradeCraftFigures(actionDetails, buffs, playerLevel, otherEfficiency, context);
+    const artisan = scoredArtisan(actionDetails.type, buffs);
+    const upgradeCraft = upgradeCraftFigures(actionDetails, buffs, playerLevel, otherEfficiency, context, artisan);
     const score = (drinks) =>
         canStart(drinks)
-            ? productionOutcome(actionDetails, drinks, playerLevel, otherEfficiency, context, upgradeCraft)
+            ? productionOutcome(actionDetails, drinks, playerLevel, otherEfficiency, context, upgradeCraft, artisan)
             : { gold: 0, span: 1 };
     const plain = score(buffs);
     if (!buffs.doubled) return plain.gold;
@@ -857,10 +883,11 @@ function calculateProductionGoldPerHour(
  * @param {Object} otherEfficiency - Other efficiency sources
  * @param {Object} context - Additional context (equipment, itemDetailMap)
  * @param {{cost: number, seconds: number, revenue: number}|null} upgradeCraft - From {@link upgradeCraftFigures}
+ * @param {{type: string, bonus: number}} artisan - From {@link scoredArtisan}, for a material only crafting prices
  * @returns {{gold: number, span: number}} Gold an hour, and how much longer a craft takes with its upgrade item's
  *   crafting than without (1 when the item is bought)
  */
-function productionOutcome(actionDetails, buffs, playerLevel, otherEfficiency, context, upgradeCraft) {
+function productionOutcome(actionDetails, buffs, playerLevel, otherEfficiency, context, upgradeCraft, artisan) {
     const { equipment, itemDetailMap } = context;
     const { actionTime, efficiencyMultiplier, gourmet } = productionSetup(
         actionDetails,
@@ -881,10 +908,10 @@ function productionOutcome(actionDetails, buffs, playerLevel, otherEfficiency, c
     if (upgradeCraft) {
         inputCost += upgradeCraft.cost;
     } else if (actionDetails.upgradeItemHrid) {
-        inputCost += inputBuyPrice(actionDetails.upgradeItemHrid).price || 0;
+        inputCost += inputBuyPrice(actionDetails.upgradeItemHrid, artisan).price || 0;
     }
     for (const input of actionDetails.inputItems || []) {
-        inputCost += (inputBuyPrice(input.itemHrid).price || 0) * input.count * (1 - buffs.artisan);
+        inputCost += (inputBuyPrice(input.itemHrid, artisan).price || 0) * input.count * (1 - buffs.artisan);
     }
 
     // Output revenue after market tax (with Gourmet copies), on the 'sell' side to match the tile
@@ -1247,18 +1274,21 @@ export function skillGoldHasUnpricedMaterials(
     const concentration = getDrinkConcentration(dataManager.getEquipment(), gameData.itemDetailMap || {});
     const maxBonus = maxSkillTeaBonus(normalizedSkill, gameData.itemDetailMap || {}, concentration);
     const { available: actions } = getActionsForSkill(normalizedSkill, playerLevel, selectedActionHrids, maxBonus);
-    if (inputsOnly) return !isGathering && actions.some((action) => actionHasUnpricedInputs(action));
-    return actions.some((action) => actionHasUnpricedMaterials(action, isGathering, gameData));
+    // The equipment ranking this speaks for is scored with no drinks (scoreEquipmentSetup)
+    const artisan = { type: SKILL_TO_ACTION_TYPE[normalizedSkill], bonus: 0 };
+    if (inputsOnly) return !isGathering && actions.some((action) => actionHasUnpricedInputs(action, artisan));
+    return actions.some((action) => actionHasUnpricedMaterials(action, isGathering, gameData, { artisan }));
 }
 
 /**
  * Whether a production action consumes something with no Buy-side price: an input or its upgrade item.
  * @param {Object} actionDetails - Action details
+ * @param {{type: string, bonus: number}|null} artisan - From {@link scoredArtisan}
  * @returns {boolean}
  */
-function actionHasUnpricedInputs(actionDetails) {
+function actionHasUnpricedInputs(actionDetails, artisan) {
     // A crafted upgrade item is priced by its craft bill, whatever its own listing says
-    const upgradeCraft = craftedUpgrade(actionDetails);
+    const upgradeCraft = craftedUpgrade(actionDetails, artisan);
     if (upgradeCraft?.partial) return true;
     const consumed = [
         upgradeCraft ? null : actionDetails.upgradeItemHrid,
@@ -1266,7 +1296,7 @@ function actionHasUnpricedInputs(actionDetails) {
     ];
     return consumed.some((itemHrid) => {
         if (!itemHrid) return false;
-        const info = inputBuyPrice(itemHrid);
+        const info = inputBuyPrice(itemHrid, artisan);
         return info.price === null || info.estimated;
     });
 }
@@ -1288,10 +1318,16 @@ export function actionProcessedOutputUnpriced(actionDetails, gameData) {
     });
 }
 
-export function actionHasUnpricedMaterials(actionDetails, isGathering, gameData, { skipProcessing = false } = {}) {
+export function actionHasUnpricedMaterials(
+    actionDetails,
+    isGathering,
+    gameData,
+    { skipProcessing = false, artisan = null } = {}
+) {
     const isPriced = (itemHrid, side) => {
         if (itemHrid === '/items/coin') return true;
-        const info = side === 'buy' ? inputBuyPrice(itemHrid) : getItemPriceInfo(itemHrid, { context: 'profit', side });
+        const info =
+            side === 'buy' ? inputBuyPrice(itemHrid, artisan) : getItemPriceInfo(itemHrid, { context: 'profit', side });
         return info.price !== null && !info.estimated;
     };
 
@@ -1301,7 +1337,10 @@ export function actionHasUnpricedMaterials(actionDetails, isGathering, gameData,
     // a drop with no chance (per-action count of 0) can never contribute and is not flagged.
     const bonusDropUnpriced = () => {
         // What crafting the upgrade item drops is in the figure too
-        const rolled = [actionDetails, ...(isGathering ? [] : upgradeChain(actionDetails).map(({ action }) => action))];
+        const rolled = [
+            actionDetails,
+            ...(isGathering ? [] : upgradeChain(actionDetails, artisan).map(({ action }) => action)),
+        ];
         const drops = rolled
             .filter((action) => action.essenceDropTable?.length || action.rareDropTable?.length)
             .flatMap(
@@ -1329,7 +1368,7 @@ export function actionHasUnpricedMaterials(actionDetails, isGathering, gameData,
         return bonusDropUnpriced();
     }
 
-    const upgradeCraft = craftedUpgrade(actionDetails);
+    const upgradeCraft = craftedUpgrade(actionDetails, artisan);
     if (upgradeCraft?.partial) return true;
     if (!upgradeCraft && actionDetails.upgradeItemHrid && !isPriced(actionDetails.upgradeItemHrid, 'buy')) return true;
     for (const input of actionDetails.inputItems || []) {
@@ -1737,21 +1776,29 @@ export function findOptimalTeas(
         priceMemo: new Map(),
     };
 
-    // Whether each action's gold score depends on an unpriced item — combo-independent, so
-    // computed once rather than inside the combination loop below. Only meaningful for the
-    // gold goal; xp scoring never touches prices.
-    const unpricedByAction =
-        goal === 'gold' && !alchemyContext
-            ? new Map(
-                  actions.map((action) => [
-                      action.name,
-                      actionHasUnpricedMaterials(action, isGathering, gameData, { skipProcessing: true }),
-                  ])
-              )
-            : null;
+    // Whether each action's gold score depends on an unpriced item. A combination changes that only through its
+    // Artisan (which decides whether an upgrade item is crafted or bought), so it is worked out once per reduction
+    // rather than per combination. Only meaningful for the gold goal; xp scoring never touches prices.
+    const unpricedByArtisan = new Map();
+    const unpricedActions = (artisan) => {
+        if (!unpricedByArtisan.has(artisan.bonus)) {
+            const options = { skipProcessing: true, artisan };
+            unpricedByArtisan.set(
+                artisan.bonus,
+                new Map(
+                    actions.map((action) => [
+                        action.name,
+                        actionHasUnpricedMaterials(action, isGathering, gameData, options),
+                    ])
+                )
+            );
+        }
+        return unpricedByArtisan.get(artisan.bonus);
+    };
+    const flagsUnpriced = goal === 'gold' && !alchemyContext;
     // The Processing outcome is sold only by a combination that has a Processing chance, so it is checked per combo
     const processedUnpricedByAction =
-        unpricedByAction && isGathering
+        flagsUnpriced && isGathering
             ? new Map(actions.map((action) => [action.name, actionProcessedOutputUnpriced(action, gameData)]))
             : null;
 
@@ -1766,6 +1813,7 @@ export function findOptimalTeas(
         let hasMissingPrices = false;
         const actionScores = [];
         const processingChance = (buffs.processing || 0) + (otherEfficiency.personalProcessing || 0);
+        const unpricedByAction = flagsUnpriced ? unpricedActions(scoredArtisan(actionType, buffs)) : null;
         // Whether this combination's result for an action depends on an unpriced item (gold goal only)
         const dependsOnUnpriced = (actionName) =>
             Boolean(
@@ -2566,7 +2614,8 @@ export function calculateSkillPerformance(
         }
         // Flagged whatever the sign, as findOptimalTeas does: an output nobody prices is what makes the action
         // read as a loss, and the 0 shown for it is then no answer
-        if (actionHasUnpricedMaterials(action, isGathering, gameData)) hasMissingPrices = true;
+        const artisan = scoredArtisan(actionType, buffs);
+        if (actionHasUnpricedMaterials(action, isGathering, gameData, { artisan })) hasMissingPrices = true;
     }
 
     return {

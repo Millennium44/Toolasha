@@ -20,6 +20,7 @@ import {
 } from '../../utils/talisman-bonuses.js';
 import { MIN_ACTION_TIME_SECONDS, SECONDS_PER_HOUR } from '../../utils/profit-constants.js';
 import { resolveActionContext } from '../../utils/action-context.js';
+import { artisanBonusFor } from '../../utils/artisan-bonus.js';
 import { ARTISAN_MATERIAL_MODE } from '../../utils/artisan-material-mode.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import {
@@ -345,6 +346,20 @@ class ProfitCalculator {
             !isIronCowCharacter() &&
             config.getSettingValue('profitCalc_excludeSellTax', false) === true;
 
+        // A given setup's own Artisan, for every craft cost under this action: the upgrade chain and an input that
+        // is only priced by crafting it. Averaged over Invigoration's outcomes, which each of those crafts rolls
+        const artisan = actionContext
+            ? {
+                  type: actionDetails.type,
+                  bonus: artisanBonusFor({
+                      equipment: characterEquipment,
+                      drinks: activeDrinks,
+                      itemDetailMap,
+                      actionType: actionDetails.type,
+                  }),
+              }
+            : null;
+
         // How the upgrade item is crafted, when crafting it beats buying it (null when it is bought).
         // "Direct recipe only" buys it at market, so there is no chain to add. An item the caller already
         // holds adds nothing either: no crafting time and nothing that crafting would yield.
@@ -353,6 +368,7 @@ class ProfitCalculator {
                 ? this.upgradeCraftPlan(actionDetails, {
                       actionContext,
                       artisanMode: upgradeCraftArtisanMode,
+                      artisan,
                       excludeSellTax,
                   })
                 : null;
@@ -397,6 +413,7 @@ class ProfitCalculator {
         const materialCosts = this.calculateMaterialCosts(actionDetails, artisanBonus, {
             upgradeItemLevel: upgradeLevel,
             upgradeCraft,
+            artisan,
         });
 
         // Total material cost per action
@@ -583,22 +600,27 @@ class ProfitCalculator {
      * @param {Object} [options]
      * @param {{equipment: Map, drinks: Array}|null} [options.actionContext=null] - The final action's setup
      * @param {string|null} [options.artisanMode=null] - See calculateProfit's `upgradeCraftArtisanMode`
+     * @param {{type: string, bonus: number}|null} [options.artisan=null] - The Artisan reduction of `actionContext`
      * @param {boolean} [options.excludeSellTax=false] - Value the drops with no market tax
      * @returns {Object|null} From {@link planCraft}, or null when the item is bought (or crafting is switched off)
      */
-    upgradeCraftPlan(actionDetails, { actionContext = null, artisanMode = null, excludeSellTax = false } = {}) {
+    upgradeCraftPlan(
+        actionDetails,
+        { actionContext = null, artisanMode = null, artisan = null, excludeSellTax = false } = {}
+    ) {
         const upgradeItemHrid = actionDetails.upgradeItemHrid;
         if (!upgradeItemHrid || upgradeItemHrid === '/items/coin') return null;
         if (!config.getSetting('profitCalc_craftUpgradeItems') || config.getSetting('itemTooltip_detailedProfitFlat')) {
             return null;
         }
-        const market = resolveItemPrice(upgradeItemHrid, { context: 'profit', side: 'buy' });
+        const market = resolveItemPrice(upgradeItemHrid, { context: 'profit', side: 'buy', artisan });
         const plan = this.planCraft(
             upgradeItemHrid,
             // The resolver answers with the item's own craft cost when nothing sells it: that is no offer to buy at
             market.production ? 0 : market.price,
-            // A skill the chain shares with the final action is run in the same gear and drinks
-            { type: actionDetails.type, actionContext, artisanMode, excludeSellTax }
+            // A skill the chain shares with the final action is run in the same gear and drinks; any other skill in
+            // what the character has set up for it, since a drink only works in its own skill's slots
+            { type: actionDetails.type, actionContext, artisanMode, artisan, excludeSellTax }
         );
         return plan?.crafted ? plan : null;
     }
@@ -628,7 +650,7 @@ class ProfitCalculator {
             actionDetailMap: this.getActionDetailMap(),
         });
         const mode = getPricingMode('profit', 'buy');
-        const raw = getProductionCostDetailed(itemHrid, mode, 'profit', setup.artisanMode);
+        const raw = getProductionCostDetailed(itemHrid, mode, 'profit', setup.artisanMode, setup.artisan);
         if (!producer || !(raw.cost > 0)) return null;
         const { action, actionHrid, output } = producer;
         const count = output.count || 1;
@@ -909,9 +931,15 @@ class ProfitCalculator {
      *   at that level's market price (an enhanced copy has no crafting-cost shortcut)
      * @param {Object|null} [options.upgradeCraft=null] - From {@link upgradeCraftPlan}, when the upgrade item is
      *   crafted: its line is then the crafting's materials. What the crafting yields is income, never in this line
+     * @param {{type: string, bonus: number}|null} [options.artisan=null] - The setup's Artisan reduction, for a
+     *   material only its craft cost prices; the character's own when left out
      * @returns {Array} Array of material cost objects
      */
-    calculateMaterialCosts(actionDetails, artisanBonus = 0, { upgradeItemLevel = 0, upgradeCraft = null } = {}) {
+    calculateMaterialCosts(
+        actionDetails,
+        artisanBonus = 0,
+        { upgradeItemLevel = 0, upgradeCraft = null, artisan = null } = {}
+    ) {
         const costs = [];
 
         // Check for upgrade item (e.g., Crimson Bulwark → Rainbow Bulwark)
@@ -935,6 +963,7 @@ class ProfitCalculator {
                         context: 'profit',
                         side: 'buy',
                         enhancementLevel: upgradeItemLevel,
+                        artisan,
                     });
                 }
 
@@ -976,7 +1005,7 @@ class ProfitCalculator {
                 if (input.itemHrid === '/items/coin') {
                     resolved = { price: 1, custom: false, missing: false };
                 } else {
-                    resolved = resolveItemPrice(input.itemHrid, { context: 'profit', side: 'buy' });
+                    resolved = resolveItemPrice(input.itemHrid, { context: 'profit', side: 'buy', artisan });
                 }
 
                 costs.push({
