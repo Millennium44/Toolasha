@@ -1,8 +1,8 @@
 /** @vitest-environment happy-dom */
 /**
  * Inventory Badge Manager — the name→HRID reverse lookup (including the
- * ★ ↔ (R) refined-item aliasing) and the crafting-cost fallback used when an
- * item has no market data. Badge rendering/provider orchestration is DOM
+ * ★ ↔ (R) refined-item aliasing) and which rule prices a tile. What an item with no market
+ * price falls back on is pinned in inventory-badge-manager-craft-cost.test.js. Badge rendering/provider orchestration is DOM
  * glue and not exercised here, except `itemHasBadges`, which is a one-line
  * DOM query worth pinning against real elements.
  */
@@ -11,7 +11,6 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
     initData: null,
-    prices: {},
     inventory: [],
     priceBatch: new Map(),
     yieldSpy: null,
@@ -85,11 +84,14 @@ vi.mock('../market/expected-value-calculator.js', () => ({
         calculateFirmContainerValue: (hrid) => mocks.evFirm?.[hrid] ?? null,
     },
 }));
+// What net worth carries an unenhanced item at with no market price: nothing here (see the craft-cost suite)
+vi.mock('../networth/networth-calculator.js', () => ({
+    networthBaseValue: () => ({ price: 0, partial: false }),
+}));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
-    getItemPrice: (hrid) => mocks.prices[hrid] ?? null,
+    getItemPrice: () => null,
 }));
-vi.mock('../../utils/artisan-bonus.js', () => ({ getArtisanBonus: () => 0.1 }));
 vi.mock('../../utils/number-parser.js', () => ({
     parseItemCount: (text) => parseInt(text, 10) || 0,
     parseShorthandAmount: (text) => parseInt(text, 10) || null,
@@ -121,7 +123,6 @@ const { default: inventoryBadgeManager } = await import('./inventory-badge-manag
 
 beforeEach(() => {
     mocks.initData = { itemDetailMap: {} };
-    mocks.prices = {};
     mocks.inventory = [];
     mocks.priceBatch = new Map();
     mocks.settings = {};
@@ -186,35 +187,6 @@ describe('buildNameToHridMap / findItemHrid', () => {
     test('missing itemDetailMap does not throw and leaves the map empty', () => {
         inventoryBadgeManager.buildNameToHridMap(null);
         expect(inventoryBadgeManager.nameToHridMap.size).toBe(0);
-    });
-});
-
-describe('calculateCraftingCost', () => {
-    test('sums input costs at ask price, applies the real Artisan reduction, adds upgrade cost, divides by output count', () => {
-        mocks.initData = {
-            actionDetailMap: {
-                '/actions/craft/thing': {
-                    upgradeItemHrid: '/items/rune',
-                    inputItems: [{ itemHrid: '/items/wood', count: 4 }],
-                    outputItems: [{ itemHrid: '/items/thing', count: 2 }],
-                },
-            },
-        };
-        mocks.prices = { '/items/wood': 10, '/items/rune': 100 };
-
-        const cost = inventoryBadgeManager.calculateCraftingCost('/items/thing');
-        // (4*10*0.9 + 100) / 2 = 68
-        expect(cost).toBe(68);
-    });
-
-    test('an item with no producing action returns 0', () => {
-        mocks.initData = { actionDetailMap: {} };
-        expect(inventoryBadgeManager.calculateCraftingCost('/items/nothing')).toBe(0);
-    });
-
-    test('missing game data returns 0 rather than throwing', () => {
-        mocks.initData = null;
-        expect(inventoryBadgeManager.calculateCraftingCost('/items/anything')).toBe(0);
     });
 });
 

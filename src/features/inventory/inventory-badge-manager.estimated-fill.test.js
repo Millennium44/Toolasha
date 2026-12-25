@@ -79,6 +79,10 @@ vi.mock('../market/expected-value-calculator.js', () => ({
         },
     },
 }));
+// What net worth carries an unenhanced item at with no market price: nothing here (see the craft-cost suite)
+vi.mock('../networth/networth-calculator.js', () => ({
+    networthBaseValue: () => ({ price: 0, partial: false }),
+}));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPrice: () => {

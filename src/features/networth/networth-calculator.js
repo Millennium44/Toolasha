@@ -473,17 +473,18 @@ function chestKeyLeftOut(itemHrid, priceCache = null) {
  * @param {number} enhancementLevel - Enhancement level
  * @param {Map} priceCache - Optional price cache from getPricesBatch()
  * @param {Function} [creditRates] - One run's credit rate tables (see createCreditRateMemo)
+ * @param {'ask'|'bid'|null} [side] - Side to price at; the net worth pricing mode when not given
  * @returns {{price: number, partial: boolean}} Price per item and whether it is a partial bill
  */
-function priceWithPartial(itemHrid, enhancementLevel, priceCache = null, creditRates = null) {
+function priceWithPartial(itemHrid, enhancementLevel, priceCache = null, creditRates = null, side = null) {
     // Special handling for currencies
-    const currencyValue = calculateCurrencyValue(itemHrid, creditRates);
+    const currencyValue = calculateCurrencyValue(itemHrid, creditRates, side);
     if (currencyValue !== null) {
         return { price: currencyValue, partial: false };
     }
 
     // Determine which price field to use based on networth pricing mode
-    const pricingMode = config.getSettingValue('networth_pricingMode') || 'ask';
+    const pricingMode = side || config.getSettingValue('networth_pricingMode') || 'ask';
 
     // Reconciled against the official market value and the value-source setting
     const prices = resolveNetworthPrices(itemHrid, enhancementLevel, priceCache);
@@ -528,7 +529,7 @@ function priceWithPartial(itemHrid, enhancementLevel, priceCache = null, creditR
         }
 
         // Try crafting cost as fallback
-        const bill = craftingBill(itemHrid);
+        const bill = craftingBill(itemHrid, side);
         if (bill.cost > 0) {
             return { price: bill.cost, partial: bill.partial };
         }
@@ -571,12 +572,27 @@ export function networthUnitValue(itemHrid, enhancementLevel = 0) {
 }
 
 /**
+ * What net worth carries one unenhanced item at when its pricing mode is this side: the side's market price,
+ * else what an openable holds, the material bill with every input at the same side, or a shop price.
+ *
+ * Exported for the inventory badges, which show both sides at once and must read the way net worth does.
+ *
+ * @param {string} itemHrid - Item HRID
+ * @param {'ask'|'bid'} side - Side of the book
+ * @returns {{price: number, partial: boolean}} Coins per item, and whether the figure is a floor
+ */
+export function networthBaseValue(itemHrid, side) {
+    return priceWithPartial(itemHrid, 0, null, null, side);
+}
+
+/**
  * Calculate value for currency items
  * @param {string} itemHrid - Item HRID
  * @param {Function} [creditRates] - One run's credit rate tables (see createCreditRateMemo)
+ * @param {'ask'|'bid'|null} [side] - Side to price at; the net worth pricing mode when not given
  * @returns {number|null} Currency value per unit, or null if not a currency
  */
-function calculateCurrencyValue(itemHrid, creditRates = null) {
+function calculateCurrencyValue(itemHrid, creditRates = null, side = null) {
     // Coins: Face value (1 coin = 1 value)
     if (itemHrid === '/items/coin') {
         return 1;
@@ -600,7 +616,7 @@ function calculateCurrencyValue(itemHrid, creditRates = null) {
             bagPrice = marketValueFor('/items/bag_of_10_cowbells', 0, { foreign: marketAPI.liveSourced === true }) || 0;
         }
         if (bagPrice <= 0) {
-            const pricingMode = config.getSettingValue('networth_pricingMode') || 'ask';
+            const pricingMode = side || config.getSettingValue('networth_pricingMode') || 'ask';
             bagPrice = getItemPrice('/items/bag_of_10_cowbells', { mode: pricingMode }) || 0;
         }
         if (bagPrice > 0) {
@@ -706,7 +722,7 @@ export function calculateCraftingCostDetailed(itemHrid) {
     return craftingBill(itemHrid);
 }
 
-function craftingBill(itemHrid) {
+function craftingBill(itemHrid, side = null) {
     // The producing action comes from the once-built index rather than a scan
     // of every action in the game — see getActionIndexes
     const found = getActionIndexes()?.byAnyOutput.get(itemHrid);
@@ -717,7 +733,7 @@ function craftingBill(itemHrid) {
     let inputCost = 0;
     if (action.inputItems && action.inputItems.length > 0) {
         for (const input of action.inputItems) {
-            const inputPrice = priceWithPartial(input.itemHrid, 0, null);
+            const inputPrice = priceWithPartial(input.itemHrid, 0, null, null, side);
             if (inputPrice.partial || (!(inputPrice.price > 0) && input.count > 0)) partial = true;
             inputCost += inputPrice.price * input.count;
         }
@@ -729,7 +745,7 @@ function craftingBill(itemHrid) {
     // Add upgrade item cost (not affected by Artisan Tea)
     let upgradeCost = 0;
     if (action.upgradeItemHrid) {
-        const upgrade = priceWithPartial(action.upgradeItemHrid, 0, null);
+        const upgrade = priceWithPartial(action.upgradeItemHrid, 0, null, null, side);
         // A base cape the "nothing" setting counts as free is a complete bill, not a missing price
         if (!baseCapeIsPlainZero(itemHrid, action.upgradeItemHrid) && (upgrade.partial || !(upgrade.price > 0))) {
             partial = true;

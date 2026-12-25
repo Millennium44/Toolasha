@@ -74,11 +74,12 @@ vi.mock('../market/expected-value-calculator.js', () => ({
         },
     },
 }));
-vi.mock('../../utils/market-data.js', () => ({
-    onProfitPriceInputsChange: () => {},
-    getItemPrice: () => {
+vi.mock('../../utils/market-data.js', () => ({ onProfitPriceInputsChange: () => {} }));
+// Net worth's bill for the crafted pieces; it has none for anything else here
+vi.mock('../networth/networth-calculator.js', () => ({
+    networthBaseValue: (hrid) => {
         mocks.craftPriceCalls++;
-        return 10;
+        return { price: hrid.startsWith('/items/plain_gear_') ? 30 : 0, partial: false };
     },
 }));
 vi.mock('../../utils/dungeon-keys.js', () => ({ DUNGEON_CHEST_CHEST_KEYS: {} }));
@@ -260,8 +261,8 @@ describe('one pricing pass over a large enhanced inventory', () => {
         }
         // The batch price lookup is one per pass, not one per category grid
         expect(mocks.batchCalls).toBe(1);
-        // 20 crafted pieces, one input each: one price read per piece
-        expect(mocks.craftPriceCalls).toBe(20);
+        // 20 crafted pieces, each side of each valued once
+        expect(mocks.craftPriceCalls).toBe(40);
     });
 
     test('a second pass over unchanged inputs recomputes no enhancement path', async () => {
@@ -288,7 +289,6 @@ describe('one pricing pass over a large enhanced inventory', () => {
         const shield = fixture.tiles[183].dataset;
         expect([shield.askPrice, shield.bidPrice, shield.expectPrice]).toEqual(['0', '0', 'broken_shield']);
         const plain = fixture.tiles[184].dataset;
-        // 3 × 10, no Artisan tea
         expect(plain.askPrice).toBe('30');
         const chest = fixture.tiles[204].dataset;
         expect([chest.askPrice, chest.askValue]).toEqual(['500', '1500']);
