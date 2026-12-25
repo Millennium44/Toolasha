@@ -346,6 +346,52 @@ describe('mergeWalkSteps', () => {
         expect(at('buy:/items/thread')).toBeLessThan(at('craft:/actions/tailoring/boots'));
     });
 
+    describe('a task whose own item another task needs', () => {
+        // Leather is a task of its own (10 actions) and the hat task needs 30 of it
+        const leatherPlan = (count) =>
+            craft('/items/leather', count, '/actions/tailoring/leather', count, [buy('/items/hide', count * 3)]);
+        const leather = 'craft:/actions/tailoring/leather';
+
+        test.each([
+            ['listed first', () => [leatherPlan(10), hatPlan()]],
+            ['listed last', () => [hatPlan(), leatherPlan(10)]],
+        ])('its output counts toward the other task, %s', (_name, plans) => {
+            const { steps } = mergeWalkSteps(plans());
+
+            // The hats' 30 leather already does the 10 the leather task owes
+            expect(stepFor(steps, leather)).toMatchObject({ actions: 30, count: 30 });
+            expect(stepFor(steps, 'buy:/items/hide').count).toBe(90);
+            expect(keys(steps).indexOf(leather)).toBeLessThan(keys(steps).indexOf('craft:/actions/tailoring/hat'));
+            expect(mergedMissingLines(plans(), 'test-owner')).toEqual([{ itemHrid: '/items/hide', count: 90 }]);
+        });
+
+        test('a task larger than the other task needs is still done in full', () => {
+            const { steps } = mergeWalkSteps([hatPlan(), leatherPlan(50)]);
+
+            expect(stepFor(steps, leather)).toMatchObject({ actions: 50, count: 50 });
+            expect(stepFor(steps, 'buy:/items/hide').count).toBe(150);
+        });
+
+        test('two tasks for the same item each owe their own actions, and leather held feeds the hats only', () => {
+            mocks.inventory = [{ itemHrid: '/items/leather', count: 15, enhancementLevel: 0 }];
+            const plans = [leatherPlan(10), hatPlan(), leatherPlan(10)];
+            const { steps } = mergeWalkSteps(plans);
+
+            // 20 owed; the hats take the 15 held and 15 of those 20
+            expect(stepFor(steps, leather).actions).toBe(20);
+            expect(stepFor(steps, 'buy:/items/hide').count).toBe(60);
+            expect(mergedMissingLines(plans, 'test-owner')).toEqual([{ itemHrid: '/items/hide', count: 60 }]);
+        });
+
+        test('it also shrinks a leg the other plan would buy', () => {
+            const buysLeather = craft('/items/boots', 5, '/actions/tailoring/boots', 5, [buy('/items/leather', 25)]);
+            const { steps } = mergeWalkSteps([buysLeather, leatherPlan(10)]);
+
+            expect(stepFor(steps, 'buy:/items/leather').count).toBe(15);
+            expect(keys(steps).indexOf(leather)).toBeLessThan(keys(steps).indexOf('craft:/actions/tailoring/boots'));
+        });
+    });
+
     test('refuses a set of plans whose edges form a cycle', () => {
         const a = craft('/items/a', 1, '/actions/a', 1, [buy('/items/b', 1)]);
         const b = craft('/items/b', 1, '/actions/b', 1, [buy('/items/a', 1)]);
@@ -492,6 +538,31 @@ describe('the merged walk claim', () => {
         expect(hide).toHaveLength(1);
         expect(hide[0].count).toBe(150); // 90 + 60, not either alone and not double
         expect(mocks.started).toEqual(group.steps);
+    });
+
+    test('a claim made mid-walk does not count leather already crafted a second time', async () => {
+        // 10 leather crafted for its own task feeds the boots, which need 25: 15 are still to be bought
+        const plans = [
+            craft('/items/leather', 10, '/actions/tailoring/leather', 10, [buy('/items/hide', 30)]),
+            craft('/items/boots', 5, '/actions/tailoring/boots', 5, [buy('/items/leather', 25)]),
+        ];
+        const tasks = plans.map((plan) => ({ plan, target: { label: plan.itemName, actionHrid: plan.actionHrid } }));
+        await taskCraftingTrain.startMergedWalk({ tasks });
+        const claimed = () => {
+            const { lines } = mocks.reserved.at(-1);
+            // A claim names what the walk needs in all, bag included
+            const held = mocks.inventory.reduce((sum, row) => sum + row.count, 0);
+            return lines.find((line) => line.itemHrid === '/items/leather').count - held;
+        };
+        expect(claimed()).toBe(15);
+
+        mocks.inventory = [{ itemHrid: '/items/leather', count: 10, enhancementLevel: 0 }];
+        craftingPlanWalk.onStepAboutToRun({ kind: 'craft' });
+        craftingPlanWalk.onStepAboutToRun({ kind: 'buy' });
+        await Promise.resolve();
+
+        expect(mocks.reserved).toHaveLength(2);
+        expect(claimed()).toBe(15);
     });
 
     test('stock covering a shared material is credited once across the whole group', () => {

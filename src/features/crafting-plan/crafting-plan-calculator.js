@@ -846,6 +846,11 @@ export function collectMissingMaterials(plan, inventory) {
                 walk(child, childScale, false);
             }
         }
+        // A merged walk's own task: what it makes supplies the other tasks' legs, walked after it
+        if (node.taskOutput > 0) {
+            stock.set(node.itemHrid, (stock.get(node.itemHrid) || 0) + node.taskOutput);
+            plannedSurplus.set(node.itemHrid, (plannedSurplus.get(node.itemHrid) || 0) + node.taskOutput);
+        }
     })(plan, 1, true);
 
     const missing = [];

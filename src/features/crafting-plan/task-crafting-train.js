@@ -26,9 +26,15 @@ import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import { computeBestCraftingPlan, collectMissingMaterials } from './crafting-plan-calculator.js';
 import craftingPlanWalk, { buildWalkSteps, walkStepFor } from './crafting-plan-walk.js';
-import { normalizePlannedSurplus } from './crafting-plan-surplus.js';
+import { normalizePlannedSurplus, producersFirst } from './crafting-plan-surplus.js';
 import { questForTaskCard } from '../tasks/task-card-quest.js';
-import { effectiveInventoryRows, release, releaseMissing, reserve } from '../../utils/inventory-reservations.js';
+import {
+    effectiveInventoryRows,
+    INVENTORY_LOCATION,
+    release,
+    releaseMissing,
+    reserve,
+} from '../../utils/inventory-reservations.js';
 import { formatWithSeparator } from '../../utils/formatters.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { GAME } from '../../utils/selectors.js';
@@ -332,12 +338,21 @@ export function groupTasksBySharedChain(planned) {
  * carrying no scale of its own, which is precisely what these are — the task
  * roots' own quantities are already absolute, and re-crediting them against the
  * bag would let held copies of a task's output shrink a run the task counts in
- * actions and does not care what the player owns.
+ * actions and does not care what the player owns. What a task makes is carried
+ * as `taskOutput`, so another task's leg can use it, producers listed first. Output
+ * already in the bag is left out of it, since the bag counts it.
  *
  * @param {Array<Object>} plans - Root plan nodes, one per task
+ * @param {Map<string, number>} [landed] - Task items gained since the walk started, from {@link landedSince}
  * @returns {Object} A plan node `collectMissingMaterials` can walk
  */
-export function mergedMissingRoot(plans) {
+export function mergedMissingRoot(plans, landed = new Map()) {
+    const left = new Map(landed);
+    const stillToMake = (plan) => {
+        const inBag = Math.min(plan.quantity, left.get(plan.itemHrid) || 0);
+        left.set(plan.itemHrid, (left.get(plan.itemHrid) || 0) - inBag);
+        return plan.quantity - inBag;
+    };
     return {
         itemHrid: null,
         itemName: '',
@@ -346,19 +361,42 @@ export function mergedMissingRoot(plans) {
         actionHrid: null,
         actionsNeeded: 0,
         outputCount: 0,
-        children: (plans || []).map((plan) => ({ ...plan, quantity: 0 })),
+        children: producersFirst(plans).map((plan) => ({ ...plan, quantity: 0, taskOutput: stillToMake(plan) })),
     };
+}
+
+/**
+ * Unenhanced copies of each task's own item in the bag.
+ * @param {Array<Object>} plans - Root plan nodes
+ * @returns {Map<string, number>} itemHrid → count
+ */
+function heldTaskItems(plans) {
+    const held = new Map((plans || []).filter(Boolean).map((plan) => [plan.itemHrid, 0]));
+    for (const row of dataManager.getInventory() || []) {
+        if (!held.has(row?.itemHrid) || row.enhancementLevel) continue;
+        if (row.itemLocationHrid && row.itemLocationHrid !== INVENTORY_LOCATION) continue;
+        held.set(row.itemHrid, held.get(row.itemHrid) + (row.count || 0));
+    }
+    return held;
+}
+
+/** What the bag has gained of each task's item since `start` ({@link heldTaskItems}), never below 0. */
+function landedSince(start, plans) {
+    return new Map([...heldTaskItems(plans)].map(([hrid, count]) => [hrid, Math.max(0, count - start.get(hrid))]));
 }
 
 /**
  * The reservation lines one merged walk claims.
  * @param {Array<Object>} plans - Root plan nodes
  * @param {string} ownerId - The walk's own owner, whose claim it never counts against itself
+ * @param {Map<string, number>} [heldAtStart] - Task items held when the walk started, for a claim made while it
+ *   runs: what a task has made since is in the bag, and must not be credited a second time as still to come
  * @returns {Array<{itemHrid: string, count: number}>} Lines for `reserve()`
  */
-export function mergedMissingLines(plans, ownerId) {
+export function mergedMissingLines(plans, ownerId, heldAtStart = null) {
+    const landed = heldAtStart ? landedSince(heldAtStart, plans) : new Map();
     const inventory = effectiveInventoryRows(dataManager.getInventory() || [], { excludeOwner: ownerId });
-    return collectMissingMaterials(mergedMissingRoot(plans), inventory)
+    return collectMissingMaterials(mergedMissingRoot(plans, landed), inventory)
         .filter((material) => material.isTradeable)
         .map((material) => ({ itemHrid: material.itemHrid, count: material.required }));
 }
@@ -654,7 +692,8 @@ class TaskCraftingTrain {
         if (!currentWalk?.steps?.length) return false;
         const ownerId = mergedWalkOwner(plans.map((plan) => plan.itemHrid));
         const label = `Task walk: ${group.tasks.map((task) => task.target.label).join(', ')}`;
-        const claim = () => reserve(ownerId, mergedMissingLines(plans, ownerId), { label });
+        const heldAtStart = heldTaskItems(plans);
+        const claim = () => reserve(ownerId, mergedMissingLines(plans, ownerId, heldAtStart), { label });
 
         // The walk is a singleton, so only one merged campaign ever runs at
         // once: whatever this module was tracking before is finished — its own
