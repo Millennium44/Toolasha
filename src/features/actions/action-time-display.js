@@ -2818,7 +2818,7 @@ class ActionTimeDisplay {
                 // enhancing row inside its materials rests on the player's request, not on a
                 // material channel, and must not be labelled — or marked — as if it did.
                 if (enhancingTime.limitType) {
-                    materialLimit = enhancingTime.count;
+                    materialLimit = enhancingTime.limitCount;
                     limitType = enhancingTime.limitType;
                 }
                 // Independent of the label: an uncounted row's figure comes straight from the
@@ -3872,7 +3872,7 @@ class ActionTimeDisplay {
      *   per-attempt costs can pay for, the same rule every other action type follows. Off by
      *   default: this helper also answers for a single, unqueued action, where the whole bag
      *   is the right basis and the requested count is what the player asked to run.
-     * @returns {Object|null} `{ count, totalTime }`, carrying `limitType` and
+     * @returns {Object|null} `{ count, totalTime }`, carrying `limitType`, `limitCount` and
      *   `materialLimitIsEstimated` as well when the cap actually bound, or null if cannot calculate
      */
     calculateEnhancingQueueTime(actionObj, actionDetails, inventoryLookup, options = {}) {
@@ -3886,13 +3886,10 @@ class ActionTimeDisplay {
 
         if (targetLevel <= currentLevel) return null;
 
-        const predictions = calculateEnhancementPredictions(
-            itemHrid,
-            currentLevel,
-            targetLevel,
-            protectFrom,
-            this.enhancementRowOptions(actionObj)
-        );
+        const predictions = calculateEnhancementPredictions(itemHrid, currentLevel, targetLevel, protectFrom, {
+            ...this.enhancementRowOptions(actionObj),
+            withAttemptsWithin: true,
+        });
         if (!predictions || predictions.expectedAttempts <= 0) return null;
 
         const perActionTime = predictions.perActionTime;
@@ -3915,7 +3912,7 @@ class ActionTimeDisplay {
         // handed a request to cap, its figure *is* the material limit, and when that limit is
         // what stopped it the row has a channel to name just like a capped counted one. Without
         // it the row drew a bare `[time]` and said nothing about the materials that bound it.
-        const settle = (rawCount, estimatedFromLimit = false, bagLimit = null) => {
+        const settle = (rawCount, estimatedFromLimit = false, bagLimit = null, averageWithin = null) => {
             let finalCount = Number.isFinite(rawCount) ? Math.max(0, rawCount) : 0;
             let cap = null;
             if (options.limitCountedByMaterials && actionObj.hasMaxCount) {
@@ -3933,6 +3930,8 @@ class ActionTimeDisplay {
                     cap = capped;
                 }
             }
+            const typicalCount = finalCount;
+            if (averageWithin) finalCount = Math.min(finalCount, averageWithin(Math.min(queuedActions, paidCount)));
             const elapsed = dataManager.getElapsedSecondsInCurrentUnit(
                 actionObj.id,
                 actionObj.currentCount,
@@ -3944,9 +3943,10 @@ class ActionTimeDisplay {
                 // into it. A row that reaches its target level first is bounded by the
                 // enhancement, not by a material channel, and must not be labelled as if it
                 // were — the same rule the counted branch follows through `cap.limitType`.
-                if (bagLimit?.limitType && Number.isFinite(bagLimit.count) && finalCount >= bagLimit.count) {
+                if (bagLimit?.limitType && Number.isFinite(bagLimit.count) && typicalCount >= bagLimit.count) {
                     return {
                         count: finalCount,
+                        limitCount: bagLimit.count,
                         totalTime,
                         limitType: bagLimit.limitType,
                         materialLimitIsEstimated: estimatedFromLimit,
@@ -3960,6 +3960,7 @@ class ActionTimeDisplay {
             }
             return {
                 count: finalCount,
+                limitCount: cap.count,
                 totalTime,
                 limitType: cap.limitType,
                 materialLimitIsEstimated: cap.isEstimated || estimatedFromLimit,
@@ -3986,9 +3987,13 @@ class ActionTimeDisplay {
         // The most attempts the row can take if luck is against it, which its average says nothing about: what was
         // asked for, or what the materials pay for. A limit resting on expected protection draws is no such bound
         let longestCount = queuedActions;
+        let paidCount = Infinity;
         if (actionObj.hasMaxCount && options.limitCountedByMaterials) {
             const paid = this.capCountedRequestByMaterials(queuedActions, actionDetails, inventoryLookup, actionObj);
-            if (paid.limitType !== null && !paid.isEstimated) longestCount = paid.count;
+            if (paid.limitType !== null) {
+                paidCount = paid.count;
+                if (!paid.isEstimated) longestCount = paid.count;
+            }
         } else if (!actionObj.hasMaxCount && estimatedFromLimit) {
             longestCount = Infinity;
         }
@@ -4013,8 +4018,11 @@ class ActionTimeDisplay {
         const expectedAttempts = predictions.expectedAttemptsExact ?? predictions.expectedAttempts;
         const realisticActions =
             queuedActions === Infinity ? expectedAttempts : Math.min(queuedActions, expectedAttempts);
+        // The run stops at the target or at the last attempt it may make, whichever comes first, so its average is
+        // below both: the smaller of the two read up to 1.75 times too long. The smaller one still picks the label
+        const averageWithin = (most) => predictions.expectedAttemptsWithin?.(most) ?? Infinity;
 
-        const settled = settle(realisticActions, estimatedFromLimit, bagLimit);
+        const settled = settle(realisticActions, estimatedFromLimit, bagLimit, averageWithin);
         if (!(longestCount > settled.count)) return settled;
         return { ...settled, longestSeconds: settled.totalTime + (longestCount - settled.count) * perActionTime };
     }
@@ -6157,7 +6165,7 @@ class ActionTimeDisplay {
                         if (isReachable) accumulatedTime += enhancingTime.totalTime;
                         // Only when the cap bound, as in the non-enhancing branch below
                         if (enhancingTime.limitType) {
-                            materialLimit = enhancingTime.count;
+                            materialLimit = enhancingTime.limitCount;
                             limitType = enhancingTime.limitType;
                         }
                         // As in the shared helper: the estimate marker is not tied to a named

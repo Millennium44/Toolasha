@@ -4,7 +4,7 @@
  */
 
 import dataManager from '../../core/data-manager.js';
-import { calculateEnhancement } from '../../utils/enhancement-calculator.js';
+import { calculateEnhancement, expectedAttemptsWithin } from '../../utils/enhancement-calculator.js';
 import { MIRROR_ITEM_HRID, mirrorRunSteps } from '../../utils/mirror-route.js';
 import { getEnhancingParams, describeParamsSource } from '../../utils/enhancement-config.js';
 import { MIN_ACTION_TIME_SECONDS } from '../../utils/profit-constants.js';
@@ -369,10 +369,17 @@ function mirrorPrediction(result, { itemHrid, startLevel, targetLevel, rawProtec
  *   detected speed rather than the live buff maps (set when the context is not the worn gear)
  * @param {string|null} [options.protectionItemHrid=null] - The item in the protection slot. A Philosopher's Mirror
  *   makes the run one attempt per level instead of the ordinary chain
+ * @param {boolean} [options.withAttemptsWithin=false] - Also return `expectedAttemptsWithin(most)`, the average
+ *   attempts of a run that stops after `most`. A function, so never ask for it on a prediction that gets saved
  * @returns {Object|null} Prediction data or null if cannot calculate
  */
 export function calculateEnhancementPredictions(itemHrid, startLevel, targetLevel, rawProtectFrom, options = {}) {
-    const { actionContext = null, timeFromContext = false, protectionItemHrid = null } = options;
+    const {
+        actionContext = null,
+        timeFromContext = false,
+        protectionItemHrid = null,
+        withAttemptsWithin = false,
+    } = options;
     // The game's rule: Protect From below +2 never protects ("Must Be ≥ 2 To Be Effective", kept as typed), and
     // one above the target never fires. The action's enhancingProtectionMinLevel arrives as typed, so a 1 counted
     // a protection on every +1 failure and a level above the target made the calculator throw (no prediction)
@@ -465,6 +472,10 @@ export function calculateEnhancementPredictions(itemHrid, startLevel, targetLeve
             // A live run is always played at the character's own bench, so a prediction made at
             // an edited one is not a forecast of it — calibration declines those.
             benchEdited: (params.manualOverrides?.length || 0) > 0,
+            ...(withAttemptsWithin && {
+                expectedAttemptsWithin: (most) =>
+                    expectedAttemptsWithin({ ...calculation, successMultiplier: result.successMultiplier }, most),
+            }),
         };
     } catch {
         return null;

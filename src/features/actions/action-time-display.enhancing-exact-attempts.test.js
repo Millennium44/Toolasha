@@ -138,4 +138,52 @@ describe('an enhancing row rests on the unrounded expected attempts', () => {
         const timing = time(row(), actionTimeDisplay.buildInventoryLookup([stack(ESSENCE, 500)]));
         expect(timing.count).toBe(8);
     });
+
+    describe('a row that may stop before its target is timed for the average run within that limit', () => {
+        // The average within n attempts at a 10% success rate, where a full run averages 10
+        const within = (most) => 10 * (1 - 0.9 ** most);
+        beforeEach(() => {
+            game.predictions = {
+                expectedAttempts: 10,
+                expectedAttemptsExact: 10,
+                expectedAttemptsWithin: (most) => (Number.isFinite(most) ? within(most) : null),
+                perActionTime: PER_ACTION,
+            };
+        });
+        const lots = () => actionTimeDisplay.buildInventoryLookup([stack(ESSENCE, 5000)]);
+
+        test.each([1, 4, 10, 30])('%i queued attempts', (maxCount) => {
+            const timing = time(row({ hasMaxCount: true, maxCount }), lots());
+            expect(timing.count).toBeCloseTo(within(maxCount), 9);
+            expect(timing.totalTime).toBeCloseTo(PER_ACTION * within(maxCount), 9);
+            expect(timing.limitType).toBeNull();
+            if (maxCount > 1) expect(timing.longestSeconds).toBeCloseTo(PER_ACTION * maxCount, 9);
+        });
+
+        test.each([
+            ['endless', {}],
+            ['counted', { hasMaxCount: true, maxCount: 50 }],
+        ])('%s row with materials for 6: timed for the average, labeled with the 6', (_name, extra) => {
+            const lookup = actionTimeDisplay.buildInventoryLookup([stack(ESSENCE, 34)]);
+            const timing = time(row(extra), lookup);
+            expect(timing.count).toBeCloseTo(within(6), 9);
+            expect(timing.limitType).toBe(`material:${ESSENCE}`);
+            expect(timing.materialLimit).toBe(6);
+        });
+
+        test('materials for more than the average run still cut the long ones short, with no label', () => {
+            const lookup = actionTimeDisplay.buildInventoryLookup([stack(ESSENCE, 60)]);
+            const timing = time(row({ hasMaxCount: true, maxCount: 50 }), lookup);
+            expect(timing.count).toBeCloseTo(within(12), 9);
+            expect(timing.limitType).toBeNull();
+        });
+
+        test('nothing affordable is zero, and no limit at all is the plain average', () => {
+            expect(
+                time(row({ hasMaxCount: true, maxCount: 5 }), actionTimeDisplay.buildInventoryLookup([])).count
+            ).toBe(0);
+            game.itemDetails[SWORD].enhancementCosts = [];
+            expect(time(row(), actionTimeDisplay.buildInventoryLookup([])).count).toBe(10);
+        });
+    });
 });

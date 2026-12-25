@@ -219,7 +219,7 @@ describe('enhancing rows are predicted on their own loadout', () => {
             byEnhancedKey: {},
         });
 
-        expect(game.predictionCalls[0][4]).toEqual({});
+        expect(game.predictionCalls[0][4]).toEqual({ withAttemptsWithin: true });
     });
 });
 

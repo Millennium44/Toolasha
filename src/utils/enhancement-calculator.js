@@ -360,6 +360,45 @@ export function absorptionVariance(M, targetLevel, startLevel = 0) {
 }
 
 /**
+ * The average number of attempts of a run that stops at its target or after `most` attempts, whichever is first.
+ *
+ * Not the smaller of `most` and the average run: some runs end well before `most` and the rest are cut off there,
+ * so the average sits below both, by up to 45% when the two are equal.
+ *
+ * It is the sum over k below `most` of the chance the run is still going after k attempts, (I + Q + … + Q^(most−1))·1
+ * read at the starting level, built by doubling so a count in the millions costs no more than twenty-odd steps.
+ *
+ * @param {Object} chain - As {@link buildEnhancementMarkov} takes it, without the rates, plus `startLevel`
+ * @param {number} most - The most attempts the run can make; Infinity gives null (the plain average answers that)
+ * @returns {number|null} Average attempts
+ */
+export function expectedAttemptsWithin(chain, most) {
+    if (!Number.isFinite(most)) return null;
+    const { targetLevel, startLevel = 0 } = chain;
+    const markov = buildEnhancementMarkov(matrixMath, { ...chain, baseSuccessRates: BASE_SUCCESS_RATES });
+    const levels = Array.from({ length: targetLevel }, (_, i) => i);
+    const apply = (matrix, vector) => matrix.map((row) => row.reduce((sum, chance, j) => sum + chance * vector[j], 0));
+
+    let power = levels.map((i) => levels.map((j) => markov.get([i, j]))); // Q^step
+    let within = levels.map(() => 1); // average attempts within `step`
+    let total = levels.map(() => 0);
+    for (let left = Math.max(0, Math.floor(most)); left > 0; left = Math.floor(left / 2)) {
+        if (left % 2 === 1) {
+            const after = apply(power, total);
+            total = within.map((value, i) => value + after[i]);
+        }
+        if (left === 1) break;
+        const after = apply(power, within);
+        within = within.map((value, i) => value + after[i]);
+        const current = power;
+        power = current.map((row) =>
+            levels.map((j) => row.reduce((sum, chance, k) => sum + chance * current[k][j], 0))
+        );
+    }
+    return total[startLevel];
+}
+
+/**
  * The standard normal quantile, to about seven decimal places.
  *
  * Acklam's rational approximation. Needed because the cost percentiles below are read off a
