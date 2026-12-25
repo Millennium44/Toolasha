@@ -1332,6 +1332,47 @@ describe('the popup with an unpriced consumable', () => {
     });
 });
 
+describe('the key cost rows', () => {
+    afterEach(() => {
+        mocks.keySide = 'ask';
+        combatStatsUI.closePopup();
+    });
+
+    test('say what a key is charged at, and mark an estimate on the daily row as on the total', async () => {
+        mocks.statsOverride = [
+            {
+                name: 'LiveGuy',
+                isCurrentPlayer: true,
+                income: { ask: 0, bid: 0 },
+                dailyIncome: { ask: 0, bid: 0 },
+                consumableCosts: { ask: 0, bid: 0 },
+                dailyConsumableCosts: 0,
+                consumableBreakdown: [],
+                dailyProfit: { ask: -2400, bid: -2400 },
+                keyCosts: { ask: 100, bid: 100, estimated: true },
+                dailyKeyCosts: 2400,
+                keyBreakdown: [
+                    { itemName: 'Entry Key', count: 1, consumedPerDay: 24, pricePerItem: 100, totalCost: 100 },
+                ],
+                totalExp: 0,
+                expPerHour: 0,
+                deathCount: 0,
+                deathsPerHour: 0,
+            },
+        ];
+        await combatStatsUI.showPopup();
+        const row = (label) =>
+            [...popup().querySelectorAll('div')].find((div) => div.firstChild?.textContent === label);
+        expect(row('▶ Key Costs:').textContent).toContain('~100');
+        expect(row('▶ Daily Key Costs:').textContent).toContain('~2,400/d');
+
+        // A market setting charges the market price, never "the cheaper of buying and crafting"
+        row('▶ Key Costs:').click();
+        expect(popup().textContent).toContain('each key costed at its market price');
+        expect(popup().textContent).not.toContain('cheaper of');
+    });
+});
+
 describe('a chest row in the income breakdown', () => {
     const drop = (over) => ({
         itemName: 'Coin',

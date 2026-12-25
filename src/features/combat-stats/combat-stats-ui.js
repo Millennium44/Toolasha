@@ -1466,7 +1466,7 @@ class CombatStatsUI {
                       },
                       {
                           label: 'Daily Key Costs',
-                          value: `${formatNum(stats.dailyKeyCosts)}/d`,
+                          value: `${stats.keyCosts.estimated ? '~' : ''}${formatNum(stats.dailyKeyCosts)}/d`,
                           color: '#ff6b6b',
                           note: keyNote,
                           expandable: true,
@@ -1731,15 +1731,15 @@ class CombatStatsUI {
                                     color: #aaa;
                                     margin-bottom: 6px;
                                 `;
-                                // The costing rule is not always "the cheaper of the two":
-                                // on the craft basis the user has asked for the craft cost
-                                // even where the market undercuts it, and saying otherwise
-                                // would misdescribe the very number underneath this note.
+                                // Neither basis picks the cheaper route (see `describeKeyCost`):
+                                // a market setting charges the market price even where crafting
+                                // undercuts it, the craft setting the other way round, and each
+                                // takes the other route only when its own has no price.
                                 const side = keyPricing.priceSide === 'bid' ? 'Bid (patient buy)' : 'Ask (instant buy)';
                                 keyPricingNote.textContent =
                                     keyPricing.basis === 'craft'
                                         ? `Pricing: ${side} · each key costed at what it costs you to craft one`
-                                        : `Pricing: ${side} · each key costed at the cheaper of buying and crafting`;
+                                        : `Pricing: ${side} · each key costed at its market price, or its crafting cost where it has none`;
                                 breakdownDiv.appendChild(keyPricingNote);
                             }
 
