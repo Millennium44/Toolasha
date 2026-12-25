@@ -151,6 +151,31 @@ describe('the ledger dialog fits a phone-width screen', () => {
     });
 });
 
+describe('the filtered summary line', () => {
+    afterEach(() => {
+        tradeLedgerView.filterText = '';
+        tradeLedgerView.disable();
+        document.body.innerHTML = '';
+    });
+
+    test('names revenue with an unknown cost, and says nothing when there is none', () => {
+        const content = open();
+        const [item] = tradeLedgerView.aggregates.items;
+        const summary = () =>
+            [...content.querySelectorAll('.mwi-trade-ledger-table-container div')].find((el) =>
+                el.textContent.includes('matched:')
+            )?.textContent;
+        tradeLedgerView.filterText = 'holy';
+        tradeLedgerView.aggregates.items = [item, { ...item, enhancementLevel: 3, unmatchedRevenue: 250_000 }];
+        tradeLedgerView.renderItemTable();
+        expect(summary()).toMatch(/realized \+200 \(\+ 250\.0K revenue with unknown cost\)$/);
+
+        tradeLedgerView.aggregates.items = [item];
+        tradeLedgerView.renderItemTable();
+        expect(summary()).toMatch(/realized \+100$/);
+    });
+});
+
 describe('the time-to-fill table', () => {
     afterEach(() => {
         tradeLedgerView.disable();
