@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
     charId: 'char1',
@@ -601,6 +601,54 @@ describe('offline income of the login that opened the page', () => {
         await recorder.initialize();
         await vi.waitFor(() => expect(offline()).toBe(1000));
         expect(state.saved.charId).toBe('char2');
+    });
+
+    test.each(['the chest values', 'the saved days'])(
+        'two logins back to back are both recorded, the second landing while the first waits for %s',
+        async (waitsFor) => {
+            state.stored = [{ d: TODAY, outputValue: 7, inputValue: 0, actions: 1, offlineProfit: 0 }];
+            const releases = [];
+            const gate = () => new Promise((resolve) => releases.push(resolve));
+            const storeLoad = recorder._store.load;
+            onTestFinished(() => {
+                recorder._store.load = storeLoad;
+            });
+            if (waitsFor === 'the chest values') state.containers = { initialize: gate };
+            else {
+                recorder._store.load = vi.fn(async (charId) => {
+                    await gate();
+                    return storeLoad(charId);
+                });
+            }
+            const second = login();
+            second.character.lastOfflineTime = new Date(Date.now() - 600_000).toISOString();
+
+            recorder._onCharacterInitialized(login());
+            await settle();
+            recorder._onCharacterInitialized(second);
+            await settle();
+            // In either order
+            for (const release of releases.splice(0).reverse()) release();
+            await settle();
+            for (const release of releases.splice(0)) release();
+            await vi.waitFor(() => expect(offline()).toBe(2000));
+
+            const row = state.saved.rows.find((entry) => entry.d === TODAY);
+            expect(Object.keys(row.offlineSessions)).toHaveLength(2);
+            expect(row.outputValue).toBe(7);
+        }
+    );
+
+    test('a session still waiting at a switch is not filed under the arriving character', async () => {
+        let ready;
+        state.containers = { initialize: () => new Promise((resolve) => (ready = resolve)) };
+        recorder._onCharacterInitialized(login());
+        recorder._forget();
+        state.charId = 'char2';
+        await recorder.load();
+        ready(true);
+        await settle();
+        expect(state.saved).toBeNull();
     });
 
     test('waits for the chest values it will be priced with', async () => {

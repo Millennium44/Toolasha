@@ -743,24 +743,29 @@ class ProductionIncomeRecorder {
 
             // The rows have to be read before one of them is added to, or the
             // save would take this single row for the whole history.
-            // Gated on the generation the read started in, like every other
-            // write path here: a character switch landing inside that read
-            // leaves `_charId` naming the arriving character, and the
-            // departing character's offline session was then filed — and
-            // saved — under their key.
-            const generation = this._generation;
+            // Gated on the character, not on the generation the read started
+            // in: a switch landing inside it must not file the departing
+            // character's session under the arriving one's key, but a second
+            // login of the same character (a dropped connection) moves the
+            // generation too, and the server never sends this session again.
+            const charId = this._currentCharId();
             const record = async () => {
                 // A session is valued once and kept, so not before the chests it may hold have their values
                 await expectedValueCalculator()?.initialize?.();
-                if (this._generation !== generation) return;
+                if (this._currentCharId() !== charId) return;
                 const economics = calculateOfflineEconomics({
                     offlineItems,
                     currentTimestamp: data.currentTimestamp,
                     lastOfflineTime: data.character?.lastOfflineTime,
                 });
                 if (!Number.isFinite(economics?.profit) || economics.profit === 0) return;
-                await this.load();
-                if (this._generation !== generation) return;
+                // Until a read lands that nothing has dropped since: the rows in hand are then the saved ones
+                let generation;
+                do {
+                    generation = this._generation;
+                    await this.load();
+                    if (this._currentCharId() !== charId) return;
+                } while (this._generation !== generation || this._charId !== charId);
                 const row = this._rowFor(day);
                 const id = `${data.character?.lastOfflineTime ?? ''}|${data.currentTimestamp ?? ''}`;
                 if (!sessionsOf(row)) {
