@@ -1957,13 +1957,24 @@ describe('planning against the supplies actually held', () => {
             expect(labyrinthClearRate.getSupplyCounts().shroud).toBe(4);
         });
 
-        test('with no pick saved the tiers are added, and said to be', () => {
+        test('with the setting unread the tiers are added, and said to be', () => {
             delete dataManagerMock.characterData.characterSetting;
 
             const supplies = labyrinthClearRate.getSupplyCounts();
 
             expect(supplies.shroud).toBe(11);
-            expect(labyrinthClearRate.allTiersNote(supplies, ['shroud'])).toContain('all tiers');
+            expect(labyrinthClearRate.supplyPickNote(supplies, ['shroud'])).toContain('all tiers');
+        });
+
+        test('an empty pick counts none, and says so', async () => {
+            dataManagerMock.characterData.characterSetting.labyrinthShroudHrid = '';
+            const status = buildGrid(4);
+            dataManagerMock.characterData.labyrinth.isActive = false;
+
+            expect(labyrinthClearRate.getSupplyCounts().shroud).toBe(0);
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(status.textContent).toContain('shroud: none picked for the next run');
         });
 
         test('the path line says so too', async () => {
@@ -1973,7 +1984,7 @@ describe('planning against the supplies actually held', () => {
 
             await labyrinthClearRate.runPathCalculation();
 
-            expect(status.textContent).toContain('shroud count is all tiers (no pick saved)');
+            expect(status.textContent).toContain('shroud count is all tiers (pick not read)');
         });
     });
 

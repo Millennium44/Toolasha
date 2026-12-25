@@ -6233,15 +6233,19 @@ class LabyrinthClearRate {
     }
 
     /**
-     * Says so when a count between runs adds every tier together, because no pick is saved to narrow it.
+     * What the entry-screen picks change about a count between runs: none picked, or a pick that could not be
+     * read, leaving every tier added together.
      * @param {Object} supplies - getSupplyCounts() result
      * @param {string[]} kinds - The kinds the line in hand relies on
-     * @returns {string} '' or e.g. 'shroud count is all tiers (no pick saved)'
+     * @returns {string} '' or e.g. 'shroud: none picked for the next run'
      */
-    allTiersNote(supplies, kinds) {
+    supplyPickNote(supplies, kinds) {
+        const notes = [];
+        const none = kinds.filter((kind) => supplies.notPicked?.includes(kind));
+        if (none.length) notes.push(`${none.join(' and ')}: none picked for the next run`);
         const summed = kinds.filter((kind) => supplies.allTiers?.includes(kind) && supplies[kind] > 0);
-        if (!summed.length) return '';
-        return `${summed.join(' and ')} count is all tiers (no pick saved)`;
+        if (summed.length) notes.push(`${summed.join(' and ')} count is all tiers (pick not read)`);
+        return notes.join(' · ');
     }
 
     /**
@@ -6656,7 +6660,7 @@ class LabyrinthClearRate {
                 return;
             }
             const word = remainingWord(supplies.runActive);
-            const tiers = this.allTiersNote(supplies, ['torch', 'shroud']);
+            const tiers = this.supplyPickNote(supplies, ['torch', 'shroud']);
             const tiersNote = tiers ? ` · ${tiers}` : '';
             // Worded from a count passed in, so the line can be redrawn as the torches held change
             const torchesHeld = (n) => `${n} torch${n === 1 ? '' : 'es'} ${word}`;
@@ -7128,7 +7132,8 @@ class LabyrinthClearRate {
         this.clearBeaconOverlays();
         if (budget?.clamped && count === 0) {
             const word = remainingWord(supplies.runActive);
-            this.setTileStatus(`No beacons ${word} — ${requested} set / 0 ${word}`, true);
+            const none = this.supplyPickNote(supplies, ['beacon']);
+            this.setTileStatus(`No beacons ${word} — ${requested} set / 0 ${word}${none ? ` · ${none}` : ''}`, true);
             return;
         }
         const { options, pathFirst } = this.readBeaconPlanSettings();
@@ -7310,7 +7315,7 @@ class LabyrinthClearRate {
                 if (buyNote) parts.push(buyNote);
             }
         }
-        const tiers = this.allTiersNote(supplies, ['beacon']);
+        const tiers = this.supplyPickNote(supplies, ['beacon']);
         if (tiers) parts.push(tiers);
         this.setTileStatus(parts.join(' · '), needed.over || !!budget?.clamped);
     }
@@ -7455,7 +7460,7 @@ class LabyrinthClearRate {
                 if (buyNote) parts.push(buyNote);
             }
         }
-        const tiers = this.allTiersNote(supplies, ['beacon']);
+        const tiers = this.supplyPickNote(supplies, ['beacon']);
         if (tiers) parts.push(tiers);
         this.setTileStatus(parts.join(' · '), needed.over || !!budget?.clamped);
     }

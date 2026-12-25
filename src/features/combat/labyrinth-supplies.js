@@ -97,17 +97,33 @@ export function pickedSupplyHrid(setting, kind, hrids = SUPPLY_HRIDS) {
 }
 
 /**
- * What the next entry can take out of a bag reading: the picked tier only, up to the carry cap. A kind with no
- * readable pick keeps the sum of its tiers and is listed in `allTiers`.
+ * Whether the setting was read and holds no pick for a supply, so the next entry takes none of it.
+ * @param {Object|undefined} setting - characterData.characterSetting
+ * @param {string} kind - torch | shroud | beacon
+ * @returns {boolean}
+ */
+export function isNonePicked(setting, kind) {
+    return Boolean(setting) && !setting[PICK_SETTING[kind]];
+}
+
+/**
+ * What the next entry can take out of a bag reading: the picked tier only, up to the carry cap, and none of a kind
+ * with an empty pick (listed in `notPicked`). A kind whose pick cannot be read keeps the sum of its tiers and is
+ * listed in `allTiers`.
  * @param {Object} bag - readSupplyCounts result
  * @param {Object} character - { setting: characterData.characterSetting, info: characterData.characterInfo }
  * @param {Object} [hrids] - As returned by resolveSupplyHrids
- * @returns {Object} The reading, plus `picked` (kind -> hrid) and `allTiers` (kinds)
+ * @returns {Object} The reading, plus `picked` (kind -> hrid), `notPicked` and `allTiers` (kinds)
  */
 export function entrySupplyCounts(bag, { setting, info } = {}, hrids = SUPPLY_HRIDS) {
     if (!bag?.known) return bag;
-    const out = { ...bag, picked: {}, allTiers: [] };
+    const out = { ...bag, picked: {}, notPicked: [], allTiers: [] };
     for (const kind of SUPPLY_KINDS) {
+        if (isNonePicked(setting, kind)) {
+            out.notPicked.push(kind);
+            out[kind] = 0;
+            continue;
+        }
         const picked = pickedSupplyHrid(setting, kind, hrids);
         if (!picked) {
             out.allTiers.push(kind);

@@ -133,6 +133,7 @@ import {
     readSupplyCounts,
     bestOwnedTier,
     pickedSupplyHrid,
+    isNonePicked,
     SUPPLY_KINDS,
 } from '../combat/labyrinth-supplies.js';
 import {
@@ -4170,7 +4171,8 @@ class ConsumablesPanel {
             // tier, a run that stops short - all of it is in the record and
             // none of it is in the cap. The cap stands until a run has said
             const { perRun, observedRuns } = labPerRunNeed(kind, capacity, this._ledgerRuns, basis);
-            needs.push({ itemHrid: hrid, perRun, kind, basis, observedRuns, capacity });
+            const nonePicked = isNonePicked(dataManager.characterData?.characterSetting, kind);
+            needs.push({ itemHrid: hrid, perRun, kind, basis, observedRuns, capacity, nonePicked });
         }
         // One crate per picked slot per run. Sized for the runs still to come, so from the crates picked now: the
         // last run's record keeps the crates it was entered with, and would size next week's stock from them
@@ -4265,6 +4267,12 @@ class ConsumablesPanel {
 
         for (const need of needs) {
             section.appendChild(this._labRow(need.itemHrid, need.perRun, runs, inventory, need));
+            if (need.nonePicked) {
+                const note = document.createElement('div');
+                note.textContent = `${need.kind}: none picked for the next run`;
+                note.style.color = ROW_COLORS.bad;
+                section.appendChild(note);
+            }
         }
 
         // The whole lab restock in one gesture, exactly like the consumables
