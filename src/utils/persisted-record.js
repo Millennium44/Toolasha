@@ -79,6 +79,22 @@ const ATOMIC_DEPARTING_RETRIES = 5;
 const atomicRecords = new Set();
 let atomicLifecycleHooked = false;
 
+/** Records that are not atomic and have a save asked for and not yet handed to storage */
+const unhandedRecords = new Set();
+let unhandedHooked = false;
+
+/**
+ * A plain save waits its turn behind the one before it, which answers only when its debounced write lands, and a
+ * page closed in that wait had never handed the newer save to storage. Write those as the page closes.
+ */
+function hookUnhanded() {
+    if (unhandedHooked || typeof storage.onBeforeTeardown !== 'function') return;
+    unhandedHooked = true;
+    storage.onBeforeTeardown(() => {
+        for (const record of unhandedRecords) record._writeUnhandedBeforeTeardown();
+    });
+}
+
 /**
  * Every record that asked to be told of a sync pull (`onPulled`). One subscriber to the sync serves them
  * all; it is made when the first such record is created.
@@ -861,6 +877,39 @@ export function createPersistedRecord({
         },
 
         /**
+         * The page is closing: write each save storage has not been handed, this character's from memory and a
+         * departed one's from the copy `reset()` kept, in a transaction opened now. A record whose merge needs an
+         * awaited `prepare` cannot, unless it names a fold that does without.
+         */
+        _writeUnhandedBeforeTeardown() {
+            if (typeof storage.update !== 'function') return;
+            const written = new Set();
+            for (const meta of queuedSaves) {
+                const departed = meta.askedIn !== generation;
+                if (departed && !meta.snapshot) continue;
+                const value = departed ? meta.snapshot.value : memory;
+                const fold = departed ? mergeAfterReset || merge : mergeBeforeTeardown || merge;
+                if (written.has(value) || (prepare && !(departed ? mergeAfterReset : mergeBeforeTeardown))) continue;
+                written.add(value);
+                storage.update(
+                    departed ? meta.snapshot.key : meta.key,
+                    (current, found) => (!found || current == null ? value : fold(current, value)),
+                    store
+                );
+            }
+        },
+
+        /**
+         * A save left `queuedSaves`: nothing more to write for it at a page close.
+         * @param {Object} meta
+         * @private
+         */
+        _handed(meta) {
+            queuedSaves.delete(meta);
+            if (queuedSaves.size === 0) unhandedRecords.delete(record);
+        },
+
+        /**
          * One probe-merge-write — or, atomic, one `storage.update` — queued
          * behind the saves already asked for. See `save`.
          * @param {Object} [options]
@@ -903,6 +952,8 @@ export function createPersistedRecord({
             const meta = { askedIn, key: askedKey, snapshot: undefined };
             if (!overwrite && !isAtomic()) {
                 queuedSaves.add(meta);
+                unhandedRecords.add(record);
+                hookUnhanded();
                 meta.owner = record;
                 meta.done = new Promise((resolve) => {
                     meta.finish = resolve;
@@ -964,7 +1015,7 @@ export function createPersistedRecord({
                             memoryVersion += 1;
                         }
                     }
-                    queuedSaves.delete(meta);
+                    record._handed(meta);
                     // Resolved before the call: `set` queues the value synchronously
                     // when the database is open, ahead of any flush this wakes.
                     handOff();
@@ -989,7 +1040,7 @@ export function createPersistedRecord({
                     console.error(`[${label}] Saving ${base} failed:`, error);
                     return false;
                 } finally {
-                    queuedSaves.delete(meta);
+                    record._handed(meta);
                     if (meta.slot) {
                         const open = openSavesByKey.get(meta.slot);
                         open?.delete(meta);
@@ -1009,7 +1060,7 @@ export function createPersistedRecord({
              * @returns {Promise<boolean>} Whether a write landed
              */
             const writeDeparting = async () => {
-                queuedSaves.delete(meta);
+                record._handed(meta);
                 const box = meta.snapshot;
                 if (box === undefined || (prepare && !mergeAfterReset)) return false;
                 handOff();

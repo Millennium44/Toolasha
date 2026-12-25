@@ -129,4 +129,18 @@ describe('a plain record across a character switch', () => {
         await vi.advanceTimersByTimeAsync(10_000);
         expect(stored()).toEqual(['after', 'before']);
     });
+
+    test('a save waiting behind the last one is written as the page closes', async () => {
+        await switchTo('B');
+        add('other');
+        await vi.advanceTimersByTimeAsync(0);
+        await switchTo('A');
+        add('waiting');
+        await vi.advanceTimersByTimeAsync(10);
+        const closing = storage.closeForTeardown('pagehide');
+        await vi.advanceTimersByTimeAsync(10);
+        await closing;
+        expect(stored('B')).toEqual(['other']);
+        expect(stored()).toEqual(['waiting']);
+    });
 });
