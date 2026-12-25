@@ -266,6 +266,23 @@ describe('alchemy item sort', () => {
         expect(grid.lastElementChild.querySelector(RATE_SELECTOR)).toBeNull();
     });
 
+    test('a profit that left a price out is labeled as a bound, a complete one is not', () => {
+        const answers = {
+            '/items/full': { profitPerHour: 400 },
+            '/items/no_output': { profitPerHour: -300, unpricedOutputs: ['/items/x'] },
+            '/items/no_tea': { profitPerHour: 200, hasMissingPrices: true, unpricedOutputs: [] },
+            '/items/both': { profitPerHour: 100, hasMissingPrices: true, unpricedOutputs: ['/items/x'] },
+        };
+        for (const [hrid, answer] of Object.entries(answers)) profitAnswers.set(`decompose:${hrid}:0`, answer);
+        buildTabs('decompose');
+        const { grid } = buildPicker(Object.keys(answers).map((hrid) => [hrid, 0]));
+        alchemyItemSort.order = { decompose: 'profit' };
+        alchemyItemSort.apply();
+
+        const labels = Array.from(grid.querySelectorAll(RATE_SELECTOR), (el) => el.textContent);
+        expect(labels).toEqual(['400/h', '≤200/h', '~100/h', '≥-300/h']);
+    });
+
     test('enhanced tiles are priced at their own enhancement level (decompose)', () => {
         buildTabs('decompose');
         profitAnswers.set('decompose:/items/gear:0', { profitPerHour: 10 });

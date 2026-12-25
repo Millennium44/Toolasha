@@ -69,6 +69,9 @@
  * Nothing here re-derives XP; both figures come off the one calculator call
  * per tile, cached together.
  *
+ * A profit the calculator worked out with a price missing is labeled as a
+ * bound (`profitBound`); it is still ranked by the figure shown.
+ *
  * Prices are cached per open menu per tab and cleared when the market
  * refreshes or the menu closes, so typing in the Item Filter — which redraws
  * the tiles on every keystroke — never re-runs the calculator.
@@ -721,7 +724,11 @@ class AlchemyItemSort {
         priced.sort((a, b) => values.get(b) - values.get(a) || byGame(a, b));
         unpriced.sort(byGame);
 
-        this.paintValues(tiles, mode, values);
+        const bounds = new Map();
+        if (mode === 'profit') {
+            for (const tile of tiles) bounds.set(tile, profitBound(this.priceCache.get(this.tileKey(tile))));
+        }
+        this.paintValues(tiles, mode, values, bounds);
 
         this.moveTiles(grid, tiles, [...fixed, ...front, ...priced, ...unpriced]);
     }
@@ -742,8 +749,9 @@ class AlchemyItemSort {
      * @param {HTMLElement[]} tiles - The menu's current tiles
      * @param {string} mode - 'profit' | 'xp'
      * @param {Map<HTMLElement, number|null>} values - Each tile's ranking value, from `rankValue`
+     * @param {Map<HTMLElement, string>} [bounds] - The mark ahead of a profit that left a price out, from `profitBound`
      */
-    paintValues(tiles, mode, values) {
+    paintValues(tiles, mode, values, bounds) {
         for (const tile of tiles) {
             const value = values.get(tile);
             let rate = tile.querySelector(`.${RATE_CLASS}`);
@@ -763,11 +771,26 @@ class AlchemyItemSort {
             const text =
                 mode === 'xp'
                     ? `${formatKMB(Math.round(value))} xp/h`
-                    : `${value >= 0 ? '' : '-'}${formatKMB(Math.abs(Math.round(value)))}/h`;
+                    : `${bounds?.get(tile) ?? ''}${value >= 0 ? '' : '-'}${formatKMB(Math.abs(Math.round(value)))}/h`;
             if (rate.textContent !== text) rate.textContent = text;
             rate.style.color = mode === 'xp' ? this.xpColor() : value >= 0 ? '#4ade80' : '#f87171';
         }
     }
+}
+
+/**
+ * How a profit with a price missing relates to the real one, marked the way the transmute queue walk marks it: an
+ * unpriced output counts as 0 revenue (the true profit is at least this), an unpriced tea as 0 cost (at most this),
+ * and both leave it unknown.
+ * @param {Object|null} priceData - From `computePriceData`
+ * @returns {''|'≥'|'≤'|'~'} The mark, empty for a complete figure
+ */
+function profitBound(priceData) {
+    const data = priceData?.profitData ?? priceData;
+    const output = (data?.unpricedOutputs?.length ?? 0) > 0;
+    const tea = Boolean(data?.hasMissingPrices);
+    if (output) return tea ? '~' : '≥';
+    return tea ? '≤' : '';
 }
 
 /**
