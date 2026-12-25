@@ -689,9 +689,13 @@ function padSegmentFights(segments, zonesByHrid, options) {
             confidencePercent: options.confidencePercent,
             floorPercent: options.bufferPercent,
         });
-        // Nothing bound: leave the original figure alone rather than rounding
-        // it up for no reason.
-        if (basis === 'unpadded') continue;
+        // Nothing bound: only round up to whole fights. A boss worth 3 credits
+        // needs 3.33 clears for 10, and the plan's row and button round to the
+        // nearest, so 3 would stop one short of the point it claims.
+        if (basis === 'unpadded') {
+            segment.encounters = Math.ceil(segment.encounters - 1e-6);
+            continue;
+        }
         segment.encounters = fights;
         segment.fightPadding = basis;
     }

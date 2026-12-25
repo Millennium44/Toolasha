@@ -1448,6 +1448,39 @@ describe('a route much worse than the best single zone', () => {
     });
 });
 
+describe('a stay that crosses a threshold is quoted in whole fights', () => {
+    test.each([
+        ['a boss worth 3 credits, from 0 to 10', 0, 10, 3, 4],
+        ['the same from 1', 1, 10, 3, 3],
+        ['a boss worth 7 credits, from 10 to 100', 10, 100, 7, 13],
+    ])('%s', (_name, count, to, perClear, clears) => {
+        const BOSS = '/monsters/boss';
+        const { segments } = planBestiaryRoute({
+            zones: [
+                {
+                    zoneHrid: 'den|T2',
+                    creditsPerHour: { [BOSS]: perClear * 2 },
+                    creditsPerKill: perClear,
+                    encountersPerHour: 2,
+                    isDungeon: true,
+                },
+            ],
+            counts: { [BOSS]: count },
+            hours: (to - count) / (perClear * 2),
+            confidencePercent: 90,
+            bufferPercent: 5,
+            isBossMonster: () => true,
+            spawnShape: () => null,
+        });
+
+        expect(segments).toHaveLength(1);
+        expect(segments[0].monsters[0]).toMatchObject({ to, reached: true });
+        // What the row prints and the button types
+        expect(Math.round(segments[0].encounters)).toBe(clears);
+        expect(count + clears * perClear).toBeGreaterThanOrEqual(to);
+    });
+});
+
 describe('fight counts from a fractional count (a party earns fractions of a credit)', () => {
     const fightsFrom = (count, { bossPerClear = 1, deterministic = true, confidencePercent = 0 } = {}) => {
         // A T0 dungeon in a party of five: a kill is worth 0.2, two clears an hour
