@@ -7791,7 +7791,7 @@ class CombatSimUI {
         const modeMin = mode === 'hours' ? '0.1' : '1';
         box.innerHTML = `
             <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:11px;">
-                <span style="color:#ffb74d; font-weight:600;" title="Which zones, in which order, earn the most Bestiary points in the time given: fight wherever the next point lands soonest, then move on. Uses the kills per hour this run simulated and your current defeated counts.">Bestiary plan</span>
+                <span style="color:#ffb74d; font-weight:600;" title="Which zones, in which order, earn the most Bestiary points in the time given: fight wherever the next point lands soonest, then move on, unless splitting the time another way earns clearly more. Uses the kills per hour this run simulated and your current defeated counts.">Bestiary plan</span>
                 <select class="toolasha-select" id="mwi-csim-bestiary-plan-mode" title="Hours: what a time budget earns. Points: how long a points target takes, and where. Total points: how long until your Bestiary total reaches a number." style="background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder}; border-radius:4px; padding:2px 4px; font-size:11px; font-family:inherit; cursor:pointer;">
                     <option value="hours"${mode === 'hours' ? ' selected' : ''}>Hours</option>
                     <option value="points"${mode === 'points' ? ' selected' : ''}>Points</option>
@@ -7801,7 +7801,7 @@ class CombatSimUI {
                     <input id="mwi-csim-bestiary-plan-value" type="number" min="${modeMin}" max="100000" step="any" value="${modeValue}" style="${inputStyle}">
                 </label>
                 <span id="mwi-csim-bestiary-plan-total-note" style="color:${GAME_COLORS.textDim}; font-size:10px; display:${mode === 'total' ? '' : 'none'};"></span>
-                <label style="color:#888; display:flex; align-items:center; gap:4px;" title="When two zones would reach their next Bestiary point within this many percent of each other's pace, the route prefers the one with the higher Score instead of the merely faster one. 0 turns this off and always takes the fastest.">Tolerance %
+                <label style="color:#888; display:flex; align-items:center; gap:4px;" title="When two zones would reach their next Bestiary point within this many percent of each other's pace, the route prefers the one with the higher Score instead of the merely faster one. A route further behind the best split of your time than this is replaced by that split. 0 turns this off and always takes the fastest.">Tolerance %
                     <input id="mwi-csim-bestiary-plan-tolerance" type="number" min="0" max="100" step="1" value="${tolerance}" style="${inputStyle}">
                 </label>
                 <label style="color:#888; display:flex; align-items:center; gap:4px;" title="A dungeon that clears less often than this (in the sim, or in your own recorded runs where the row uses them) is left out of the route; the plan lists it with the reason. A dungeon with no clear data is kept. 0 turns this off. Dungeons timed from your clears alone are also charged for wipes: their time is divided by (1 - wipe share). A dungeon the sim never clears stays in when your own clears time it.">Min clear %
