@@ -627,7 +627,8 @@ function craftedUpgrade(actionDetails) {
     const craft = getProductionCostDetailed(itemHrid, getPricingMode('profit', 'buy'), 'profit');
     if (!(craft.cost > 0)) return null;
     const buy = resolveItemPrice(itemHrid, { context: 'profit', side: 'buy' });
-    if (buy.price > 0 && !(craft.cost < buy.price)) return null;
+    // `production`: nothing sells it, so the price is its own craft cost and it has to be crafted
+    if (buy.price > 0 && !buy.production && !(craft.cost < buy.price)) return null;
     return craft;
 }
 

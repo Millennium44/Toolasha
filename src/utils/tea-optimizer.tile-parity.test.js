@@ -112,11 +112,19 @@ describe('an upgrade item that is cheaper to craft than to buy', () => {
         expect(optimizer('bow_3').goldPerHour).toBeCloseTo(await tile('bow_3'), 3);
     });
 
-    test('with no listing of its own costs its craft bill, not nothing, and is flagged', async () => {
+    test('with no listing of its own has to be crafted: its bill and its time count, down the chain', () => {
         listAt({ [LUMBER]: 100, [FINE]: 300, [BOW_3]: 20_000 });
         const unlisted = optimizer('bow_3');
-        expect(unlisted.goldPerHour).toBeCloseTo(await tile('bow_3'), 3);
-        expect(unlisted.hasMissingPrices).toBe(true);
+        const perCraft = 20_000 - calculateSaleTax(20_000) - 1_200 - 400 - 400;
+        // Three crafts of 10 s, each at 49% efficiency
+        expect(unlisted.goldPerHour).toBeCloseTo((3600 / (30 / 1.49)) * perCraft, 3);
+        expect(unlisted.hasMissingPrices).toBe(false);
+
+        // Bought at an estimate where crafting it is switched off
+        settings.profitCalc_craftUpgradeItems = false;
+        const bought = optimizer('bow_3');
+        expect(bought.goldPerHour).toBeCloseTo((3600 / (10 / 1.49)) * perCraft, 3);
+        expect(bought.hasMissingPrices).toBe(true);
     });
 
     test('is flagged when an ingredient of its craft has no price, and not when all have one', () => {
