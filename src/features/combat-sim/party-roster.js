@@ -340,6 +340,8 @@ export function normalizeRoster(value, now = Date.now(), ageFactor = 1) {
         if (removed[entry.id] >= (Number(entry.updatedAt) || 0)) continue;
         seen.add(entry.id);
         entries.push({
+            // A newer build's fields go back as they came, or writing this record would drop them
+            ...entry,
             id: entry.id,
             name: cleanTeammateName(entry.name) || 'Teammate',
             dto: withEmptySlots({ ...entry.dto }),
@@ -360,6 +362,7 @@ export function normalizeRoster(value, now = Date.now(), ageFactor = 1) {
         if (removed[build.id] >= (Number(build.updatedAt) || 0)) continue;
         seenBuilds.add(build.id);
         builds.push({
+            ...build,
             id: build.id,
             name: cleanTeammateName(build.name) || 'Build',
             dto: withEmptySlots({ ...build.dto }),
@@ -369,7 +372,7 @@ export function normalizeRoster(value, now = Date.now(), ageFactor = 1) {
         });
         if (builds.length >= MAX_SAVED_BUILDS) break;
     }
-    return { savedAt: Number(value.savedAt) || 0, entries, builds, removed };
+    return { ...value, savedAt: Number(value.savedAt) || 0, entries, builds, removed };
 }
 
 /**
@@ -411,7 +414,8 @@ export function mergeRoster(local, incoming, context) {
         [...buildsById.values()].filter((build) => !(removed[build.id] >= build.updatedAt)),
         MAX_SAVED_BUILDS
     );
-    return { savedAt: Math.max(a.savedAt, b.savedAt), entries, builds, removed };
+    const [older, newer] = a.savedAt > b.savedAt ? [b, a] : [a, b];
+    return { ...older, ...newer, savedAt: Math.max(a.savedAt, b.savedAt), entries, builds, removed };
 }
 
 /**
