@@ -845,3 +845,11 @@ describe('a walk’s claim follows the bag while the walk runs', () => {
         }
     });
 });
+
+test('a shopping bill’s claim left by a closed page is let go when the feature starts', async () => {
+    missingMats.cleanup();
+    await ledger.reserve('missingMats', [{ itemHrid: '/items/log', count: 100 }]);
+    missingMats.initialize();
+    await settle();
+    expect(ledger.allReservations()).toEqual({});
+});

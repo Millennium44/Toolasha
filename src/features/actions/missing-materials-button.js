@@ -292,10 +292,21 @@ export function describeMissingMaterials(materials, { note = '', withTotal = fal
     return { label, title: lines.join('\n'), count: buy.length };
 }
 
+/** Let go a shopping bill's claim no tab stands for */
+async function releaseStaleBill() {
+    try {
+        await release(RESERVATION_OWNER);
+    } catch (error) {
+        console.error('[MissingMats] Releasing a stale claim failed:', error);
+    }
+}
+
 /**
  * Initialize missing materials button feature
  */
 export function initialize() {
+    // No tabs are up yet: a bill's claim still standing was left by a page that closed on it
+    releaseStaleBill();
     cleanupObserver = setupMarketplaceCleanupObserver(handleMarketplaceCleanup, currentMaterialsTabs);
     autofillManager.initialize();
 
