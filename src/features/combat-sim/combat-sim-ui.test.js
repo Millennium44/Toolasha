@@ -7449,6 +7449,41 @@ describe('upgrade row handoff', () => {
         expect(html).not.toContain('data-buy-action="watch"');
     });
 
+    test('a real house row carries every room its bill buys for, and Market passes them on', () => {
+        const costs = { upgradeCostsMap: { 3: [{ itemHrid: '/items/cedar_lumber', count: 10 }] } };
+        const asked = [];
+        const { gameData } = mocks;
+        mocks.gameData = { houseRoomDetailMap: { '/house_rooms/dojo': costs, '/house_rooms/gym': costs } };
+        mocks.bridgeMissingMats = { openMaterialsList: (_lines, options) => asked.push(options) };
+        const room = (roomHrid) => ({ roomHrid, currentLevel: 2, upgradeLevel: 3 });
+        try {
+            const container = document.createElement('div');
+            container.innerHTML = upgradeRowActionsHtml({
+                cost: 1_000_000,
+                candidate: {
+                    type: 'house',
+                    roomHrid: '/house_rooms/dojo',
+                    roomName: 'Dojo',
+                    currentLevel: 2,
+                    upgradeLevel: 3,
+                    bundle: true,
+                    rooms: [room('/house_rooms/dojo'), room('/house_rooms/gym')],
+                },
+            });
+            const market = container.querySelector('[data-buy-action="market"]');
+            expect(JSON.parse(market.getAttribute('data-buy-rooms'))).toEqual([
+                '/house_rooms/dojo',
+                '/house_rooms/gym',
+            ]);
+            wireUpgradeRowActions(container);
+            market.click();
+            expect(asked).toEqual([{ rooms: ['/house_rooms/dojo', '/house_rooms/gym'] }]);
+        } finally {
+            mocks.gameData = gameData;
+            mocks.bridgeMissingMats = null;
+        }
+    });
+
     test('the books an ability row needs are read off the price it was costed at', () => {
         expect(abilityBookCount({ costDetail: { books: { books: 39.2, bookName: 'Berserk' } } })).toBe(40);
         // A whole number stays whole rather than being rounded up past itself

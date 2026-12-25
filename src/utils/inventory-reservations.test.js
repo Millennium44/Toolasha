@@ -825,9 +825,12 @@ describe('pending operations keep their character identity', () => {
 
         expect(mockStorage.storeFor('settings').get(IRONCOW)).toEqual(arriving);
         expect(firstWritten).toBe(true);
-        // releaseMissing reports how many in-memory owners it dropped, not whether the save landed.
-        expect(result).toBe(name === 'releaseMissing' ? 1 : false);
-        expect(mockStorage.storeFor('settings').get(KEY)[OWNER]).toEqual(departing[OWNER]);
+        // A folded save goes to the key it was asked for, so the departing character's own edit still lands
+        expect(result).toBe(name === 'releaseMissing' ? 1 : true);
+        const kept = mockStorage.storeFor('settings').get(KEY);
+        expect(kept.first.lines[0].count).toBe(1);
+        // The claiming operations restate the shared claim at 10; the others release it
+        expect(kept[OWNER]?.lines[0].count).toBe(name === 'reserve' || name === 'reserveMany' ? 10 : undefined);
     });
 
     test.each([operations[0], operations[2]])('%s rechecks the setting after loading', async (_name, run) => {
@@ -1124,5 +1127,70 @@ describe('restating beside another tab, and putting back only what is missing', 
         expect(allReservations()['goal:held']).toEqual(held);
         expect(allReservations()['goal:empty'].lines[0].count).toBe(20);
         expect(allReservations()['goal:new'].lines[0].count).toBe(30);
+    });
+});
+
+describe('two tabs of one character writing the ledger', () => {
+    const line = (count) => [{ itemHrid: LOGS, count }];
+    const stored = () => mockStorage.storeFor('settings').get(KEY);
+    /** What another tab does to storage after this one has read it */
+    function otherTab(edit) {
+        const next = structuredClone(stored() || {});
+        edit(next);
+        mockStorage.storeFor('settings').set(KEY, next);
+    }
+    const theirs = (next) => {
+        next['goal:theirs'] = { label: 'Theirs', updatedAt: Date.now(), lines: line(70) };
+    };
+    const released = (owner) => (next) => {
+        delete next[owner];
+        next[RELEASED_KEY] = { ...next[RELEASED_KEY], [owner]: Date.now() };
+    };
+
+    test.each([
+        ['reserve', () => reserve('goal:mine', line(5))],
+        ['reserveMany', () => reserveMany([{ ownerId: 'goal:mine', lines: line(5) }])],
+        ['release', () => release('goal:old')],
+        ['releaseMissing', () => releaseMissing('goal:old', [])],
+    ])('%s keeps what the other tab claimed and released', async (_name, write) => {
+        await reserve('goal:old', line(1));
+        await reserve('goal:gone', line(2));
+        otherTab(theirs);
+        otherTab(released('goal:gone'));
+
+        await write();
+
+        expect(stored()['goal:theirs'].lines[0].count).toBe(70);
+        expect(stored()['goal:gone']).toBeUndefined();
+    });
+
+    test('claiming an owner again in the moment it was released keeps the claim', async () => {
+        vi.useFakeTimers();
+        try {
+            await reserve('goal:a', line(1));
+            await release('goal:a');
+            await reserve('goal:a', line(3));
+            expect(stored()['goal:a'].lines[0].count).toBe(3);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    test.each([
+        ['this tab', () => release('goal:a')],
+        ['another tab or device', async () => otherTab(released('goal:a'))],
+    ])('a claim released by %s does not come back with missingOnly, reload included', async (_who, letGo) => {
+        const putBack = () => reserveMany([{ ownerId: 'goal:a', lines: line(9) }], { missingOnly: true });
+        await reserve('goal:a', line(9));
+        await letGo();
+        await putBack();
+        expect(stored()['goal:a']).toBeUndefined();
+
+        _resetReservations();
+        await loadReservations();
+        await putBack();
+        expect(allReservations()['goal:a']).toBeUndefined();
+        expect(stored()['goal:a']).toBeUndefined();
+        expect(stored()[RELEASED_KEY]['goal:a']).toBeGreaterThan(0);
     });
 });

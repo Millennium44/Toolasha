@@ -710,6 +710,8 @@ async function readLedger() {
         const loaded = await record.load({ authoritative: true });
         if (!isCurrent(askedIn)) return {};
         const ledger = record.get();
+        // The one write that replaces the stored ledger: an expired claim carries no tombstone, so a fold would
+        // bring it straight back. It follows the read above at once
         if (sweepExpired(ledger, Date.now())) await record.save({ overwrite: true });
         if (!isCurrent(askedIn)) return {};
         // Start-up, enabling the feature and a character switch adopt stored claims with no reserve() call;
@@ -802,6 +804,18 @@ function cleanLines(lines) {
 }
 
 /**
+ * The stamp for a claim being made now: later than a release of the same owner this ledger carries, or the
+ * fold would drop it as the released copy (the same millisecond, or a release synced from a fast clock).
+ * @param {Object} ledger - The ledger
+ * @param {string} ownerId - The owner
+ * @param {number} now - Epoch ms
+ * @returns {number} The stamp
+ */
+function claimStamp(ledger, ownerId, now) {
+    return Math.max(now, (Number(ledger[RELEASED_KEY]?.[ownerId]) || 0) + 1);
+}
+
+/**
  * Record what one owner currently claims, replacing whatever it claimed before.
  *
  * Replacing rather than adding is the contract: an owner has one current need.
@@ -824,11 +838,9 @@ export async function reserve(ownerId, lines, { label = '', actions = [] } = {})
     try {
         const askedIn = await ensureLoaded();
         if (!isCurrent(askedIn) || !reservationsEnabled()) return false;
-        // Every write below is an `overwrite` one, which takes no probe of its
-        // own — so a ledger that could not be READ would be answered by writing
-        // this one claim over whatever is stored, losing every other plan's.
-        // The record only stays unloaded when the probe was unreadable, which
-        // makes this exactly the "no blind overwrites" rule the record keeps.
+        // A ledger that could not be READ takes no claim: the caps and the sweep
+        // below would be working from this session's claims alone. The record
+        // only stays unloaded when the probe was unreadable.
         if (!record.isLoaded()) {
             console.warn('[InventoryReservations] Not reserving: the ledger could not be read first');
             return false;
@@ -836,7 +848,11 @@ export async function reserve(ownerId, lines, { label = '', actions = [] } = {})
         const ledger = record.get();
         const now = Date.now();
         sweepExpired(ledger, now);
-        ledger[ownerId] = { label: String(label || ownerId), updatedAt: now, lines: clean };
+        ledger[ownerId] = {
+            label: String(label || ownerId),
+            updatedAt: claimStamp(ledger, ownerId, now),
+            lines: clean,
+        };
         claimActions.set(ownerId, new Set(actions));
         notifyChanged();
         // The claim is stamped `now`, later than any tombstone the sweep just
@@ -852,9 +868,9 @@ export async function reserve(ownerId, lines, { label = '', actions = [] } = {})
         // the newest claim is the one the player is looking at
         capOwners(ledger);
 
-        // `overwrite`: a release inside this write (the sweep, the cap) is meant
-        // to lose entries, and the merge-save would fold them straight back in
-        return await record.save({ overwrite: true });
+        // Folded with what is stored, never written over it: another tab of this character may hold claims this
+        // one has not read. The fold applies the same releases and caps, so what was dropped here stays dropped
+        return await record.save();
     } catch (error) {
         console.error('[InventoryReservations] Reserving failed:', error);
         return false;
@@ -923,6 +939,11 @@ export async function reserveMany(entries, { abandoned, missingOnly = false } = 
             console.warn('[InventoryReservations] Not reserving: the ledger could not be read first');
             return false;
         }
+        if (missingOnly) {
+            // Another tab or device may have released or claimed since this ledger was read
+            await record.load();
+            if (!isCurrent(askedIn) || abandoned?.()) return false;
+        }
         const ledger = record.get();
         const now = Date.now();
         sweepExpired(ledger, now);
@@ -931,7 +952,8 @@ export async function reserveMany(entries, { abandoned, missingOnly = false } = 
             const ownerId = entry?.ownerId;
             if (typeof ownerId !== 'string' || !ownerId || ownerId === RELEASED_KEY) continue;
             const clean = cleanLines(entry.lines);
-            if (missingOnly && (ownerId in ledger || !clean.length)) continue;
+            // A released claim is not missing: it was let go on purpose
+            if (missingOnly && (ownerId in ledger || ledger[RELEASED_KEY]?.[ownerId] || !clean.length)) continue;
             if (!clean.length) {
                 // A plan that needs nothing holds nothing: same as `release`
                 if (ownerId in ledger) {
@@ -941,7 +963,8 @@ export async function reserveMany(entries, { abandoned, missingOnly = false } = 
                 }
                 continue;
             }
-            ledger[ownerId] = { label: String(entry.label || ownerId), updatedAt: now, lines: clean };
+            const updatedAt = claimStamp(ledger, ownerId, now);
+            ledger[ownerId] = { label: String(entry.label || ownerId), updatedAt, lines: clean };
             if (entry.enhances) ledger[ownerId].enhances = String(entry.enhances);
             if (ledger[RELEASED_KEY]) {
                 delete ledger[RELEASED_KEY][ownerId];
@@ -953,7 +976,7 @@ export async function reserveMany(entries, { abandoned, missingOnly = false } = 
         sweepTombstones(ledger, now);
         capOwners(ledger);
         notifyChanged();
-        return await record.save({ overwrite: true });
+        return await record.save();
     } catch (error) {
         console.error('[InventoryReservations] Reserving failed:', error);
         return false;
@@ -988,7 +1011,7 @@ export async function release(ownerId) {
         tombstone(ledger, ownerId, now);
         sweepTombstones(ledger, now);
         notifyChanged();
-        return await record.save({ overwrite: true });
+        return await record.save();
     } catch (error) {
         console.error('[InventoryReservations] Releasing failed:', error);
         return false;
@@ -1029,7 +1052,7 @@ export async function releaseMissing(prefix, liveIds) {
         if (dropped) {
             sweepTombstones(ledger, now);
             notifyChanged();
-            await record.save({ overwrite: true });
+            await record.save();
         }
         return dropped;
     } catch (error) {
