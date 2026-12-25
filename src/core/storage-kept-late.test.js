@@ -50,6 +50,14 @@ async function flush() {
     await vi.advanceTimersByTimeAsync(10);
 }
 
+/**
+ * @returns {Promise<void>} Once an update of the key has been given up on
+ */
+async function update() {
+    storage.update('record', (held) => ({ ...held, u: 1 }));
+    await vi.advanceTimersByTimeAsync(16_000);
+}
+
 describe('a kept write that commits late', () => {
     test('is not queued for another try', async () => {
         const release = slow();
@@ -174,7 +182,7 @@ describe('a kept write that commits late', () => {
 
     test.each([
         ['a flush', flush],
-        ['an update', () => (storage.update('record', (held) => ({ ...held, u: 1 })), vi.advanceTimersByTimeAsync(16_000))],
+        ['an update', update],
     ])('is left out when %s resends it after an abort and hears late', async (_name, resend) => {
         fake.holds.refuse = true;
         await storage.set('record', { a: 1 }, 'settings', true, options);
