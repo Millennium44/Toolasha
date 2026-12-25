@@ -138,8 +138,15 @@ vi.mock('../../core/storage.js', () => ({
 }));
 
 const missingMaterials = await import('./missing-materials-button.js');
-const { RESERVATIONS_KEY, RELEASED_KEY, allReservations, reserve, flushReservationWrites, _resetReservations } =
-    await import('../../utils/inventory-reservations.js');
+const {
+    RESERVATIONS_KEY,
+    RELEASED_KEY,
+    allReservations,
+    reserve,
+    flushReservationWrites,
+    _resetReservations,
+    reserveMany,
+} = await import('../../utils/inventory-reservations.js');
 
 function buildMarketplaceDom() {
     document.body.innerHTML = '';
@@ -441,4 +448,38 @@ describe('all open shopping lists belong to their originating character', () => 
             expect(saved.get(`${RESERVATIONS_KEY}_char2`)).toBeUndefined();
         }
     );
+});
+
+describe('a bill opened for something a goal is saving towards', () => {
+    const LOGS = '/items/log';
+    const missing = () => document.querySelector(`[data-item-hrid="${LOGS}"]`).getAttribute('data-missing-quantity');
+
+    beforeEach(async () => {
+        state.items[LOGS] = { name: 'Log', isTradable: true };
+        state.inventory = [{ ...owned(), itemHrid: LOGS, enhancementLevel: 0, count: 90, hash: 'logs' }];
+        await reserveMany([{ ownerId: 'goal:a', enhances: SWORD, lines: [{ itemHrid: LOGS, count: 90 }] }]);
+    });
+    afterEach(() => {
+        delete window.Toolasha;
+    });
+
+    const openFor = (options) => settle(missingMaterials.openMaterialsList([{ itemHrid: LOGS, count: 100 }], options));
+
+    test('counts the goal’s claim as its own when it is for enhancing that item, and not otherwise', async () => {
+        await openFor({ enhancing: SWORD });
+        expect(missing()).toBe('10');
+        missingMaterials.cleanup();
+        await finishWrites();
+        buildMarketplaceDom();
+        await openFor({});
+        expect(missing()).toBe('100');
+    });
+
+    test('does the same for the goals of a house room the bill is for', async () => {
+        window.Toolasha = {
+            Actions: { goalPlanner: { houseClaimOwners: (room) => (room === '/house_rooms/dojo' ? ['goal:a'] : []) } },
+        };
+        await openFor({ rooms: ['/house_rooms/dojo'] });
+        expect(missing()).toBe('10');
+    });
 });

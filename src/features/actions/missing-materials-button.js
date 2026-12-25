@@ -77,6 +77,7 @@ import {
     shortfallNote,
 } from '../../utils/inventory-reservations.js';
 import { ENHANCEMENT_SOLVER_MAX_LEVEL } from '../../utils/game-maximums.js';
+import { goalPlanner } from '../../utils/bundle-bridge.js';
 
 /**
  * The owner this feature claims stock under, while its tabs are open.
@@ -2609,9 +2610,10 @@ function handleMarketplaceCleanup() {
  * @param {Map<string, number>} [ownedInBag] - Bag units required as separate owned inputs,
  *   keyed by item hrid with `@level` for enhanced copies. They cannot also satisfy a purchase line.
  * @param {string|null} [forAction] - The action the bill is for, see `reservationDetail`
+ * @param {string|null} [enhancing] - The item the bill enhances, see `reservationDetail`
  * @returns {Array<Object>} Material objects for `createMaterialTab`
  */
-export function materialsFromList(lines, ownerId = null, ownedInBag = new Map(), forAction = null) {
+export function materialsFromList(lines, ownerId = null, ownedInBag = new Map(), forAction = null, enhancing = null) {
     const inventory = dataManager.getInventory?.() || [];
     const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap || {};
     const out = [];
@@ -2654,6 +2656,7 @@ export function materialsFromList(lines, ownerId = null, ownedInBag = new Map(),
         const asker = {
             excludeOwner: ownerId,
             forAction,
+            ...(enhancing ? { enhancing } : {}),
             ...(queued > 0 && line.queuedBy ? { queuedBy: line.queuedBy } : {}),
         };
         const key = level > 0 ? `${line.itemHrid}@${level}` : line.itemHrid;
@@ -2727,6 +2730,10 @@ function withQueueSpent(lines) {
  */
 function listMaterials(context) {
     const ownerId = context.ownerId || RESERVATION_OWNER;
+    // The goals this bill is shopping for: their claims are this bill's own materials
+    const goalOwners = (context.rooms || []).flatMap((room) => goalPlanner()?.houseClaimOwners?.(room) || []);
+    const notAgainst = goalOwners.length ? [ownerId, ...goalOwners] : ownerId;
+    const { enhancing } = context;
     const ownedMaterials = [];
     const ownedInBag = new Map();
     const inventory = dataManager.getInventory?.() || [];
@@ -2758,7 +2765,8 @@ function listMaterials(context) {
         const available = Math.max(
             0,
             effectiveInventory(input.itemHrid, level, {
-                excludeOwner: ownerId,
+                excludeOwner: notAgainst,
+                ...(enhancing ? { enhancing } : {}),
                 forAction: context.forAction,
                 held: have,
                 ...(hold.queuedBy ? { queuedBy: hold.queuedBy } : {}),
@@ -2785,7 +2793,7 @@ function listMaterials(context) {
         });
     }
     const lines = withQueueSpent(context.craftBill ? craftBillLinesNow(context) : context.lines);
-    return [...materialsFromList(lines, ownerId, ownedInBag, context.forAction), ...ownedMaterials];
+    return [...materialsFromList(lines, notAgainst, ownedInBag, context.forAction, enhancing), ...ownedMaterials];
 }
 
 /**
@@ -2961,16 +2969,28 @@ function assertOwnedListAvailable(materials) {
  *   walk crafting it) is not counted against the bill
  * @param {Array<Object>} [options.ownedInputs] - Required owned copies, each naming itemHrid,
  *   enhancementLevel, count and sourceLocation. They are claimed but never offered as purchases.
+ * @param {string|null} [options.enhancing] - The item the bill is for enhancing or building: a goal's claim for
+ *   enhancing it is not counted against the bill
+ * @param {Array<string>} [options.rooms] - The house rooms the bill is for: their goals' claims are not either
  * @returns {Promise<boolean>} Whether the marketplace opened and the tabs were drawn
  */
 export async function openMaterialsList(
     lines,
-    { ownerId = null, forAction = null, ownedInputs = [], craftBill = null } = {}
+    { ownerId = null, forAction = null, ownedInputs = [], craftBill = null, enhancing = null, rooms = [] } = {}
 ) {
     const wanted = (lines || []).filter((line) => line?.itemHrid && Number(line.count) > 0);
     if (!wanted.length) return false;
     const characterId = dataManager.getCurrentCharacterId?.();
-    const context = structuredClone({ lines: wanted, ownerId, forAction, ownedInputs, characterId, craftBill });
+    const context = structuredClone({
+        lines: wanted,
+        ownerId,
+        forAction,
+        ownedInputs,
+        characterId,
+        craftBill,
+        enhancing,
+        rooms,
+    });
     // A line may carry `onOrder`, resting buy-order units its count was already netted by. Snapshot those
     // orders now, before anything awaits, so their own fills are not subtracted a second time as stock
     for (const line of context.lines) {

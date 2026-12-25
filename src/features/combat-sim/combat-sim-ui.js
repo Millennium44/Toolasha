@@ -3620,6 +3620,8 @@ function houseRowPurchase(candidate, result) {
         ability: null,
         house: {
             houseRoomHrid: candidate.roomHrid,
+            // Every room the bill buys for; a bundle's is more than the first
+            rooms: candidate.rooms?.length ? candidate.rooms.map((room) => room.roomHrid) : [candidate.roomHrid],
             targetLevel,
             cost,
             label,
@@ -3789,6 +3791,7 @@ export function upgradeRowActionsHtml(result) {
         const bill = (buy.materials || []).map((line) => ({ itemHrid: line.itemHrid, count: line.count }));
         return `${saveHouse}<button type="button" ${attrs} data-buy-action="market"
             data-buy-materials="${escapeAttribute(JSON.stringify(bill))}"
+            data-buy-rooms="${escapeAttribute(JSON.stringify(buy.house.rooms || [buy.house.houseRoomHrid]))}"
             title="${escapeAttribute(houseMarketTitle(buy))}" style="${ROW_ACTION_STYLE}">Market</button>`;
     }
 
@@ -3818,7 +3821,7 @@ export function upgradeRowActionsHtml(result) {
         const [main] = buy.routeMaterials;
         const mainAttrs =
             `data-buy-hrid="${main.itemHrid}" data-buy-level="${main.enhancementLevel || 0}" ` +
-            `data-buy-quantity="${main.count}"`;
+            `data-buy-quantity="${main.count}" data-buy-for="${buy.itemHrid || ''}"`;
         const bill = escapeAttribute(
             JSON.stringify(
                 buy.routeMaterials.map((m) => ({
@@ -3848,7 +3851,9 @@ export function upgradeRowActionsHtml(result) {
     // refined cape is both and its Enhance button does not apply to a refine.
     if (buy.refineMaterials) {
         const [main] = buy.refineMaterials;
-        const mainAttrs = `data-buy-hrid="${main.itemHrid}" data-buy-level="0" data-buy-quantity="${main.count}"`;
+        const mainAttrs =
+            `data-buy-hrid="${main.itemHrid}" data-buy-level="0" data-buy-quantity="${main.count}" ` +
+            `data-buy-for="${buy.itemHrid || ''}"`;
         const bill = escapeAttribute(
             JSON.stringify(
                 buy.refineMaterials.map((m) => ({
@@ -4121,7 +4126,10 @@ export function wireUpgradeRowActions(container, logPrefix = 'CombatSimUI') {
                         button.textContent = 'Opened ✓';
                     } else if (rawBill && typeof openBill === 'function') {
                         marketAutofill?.clearQuantity();
-                        openBill(JSON.parse(rawBill));
+                        // What the bill is for, so a goal for it is not counted against it
+                        const rooms = button.getAttribute('data-buy-rooms');
+                        const builds = button.getAttribute('data-buy-for') || itemHrid;
+                        openBill(JSON.parse(rawBill), rooms ? { rooms: JSON.parse(rooms) } : { enhancing: builds });
                         button.textContent = 'Opened ✓';
                     } else {
                         // The fallback arms the count itself. One-shot and tied

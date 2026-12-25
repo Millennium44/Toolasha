@@ -432,7 +432,9 @@ class HouseCostDisplay {
             } else if (typeof openBill === 'function') {
                 button.textContent = `Pinning ${lines.length} materials…`;
                 try {
-                    await openBill(lines);
+                    await openBill(lines, {
+                        rooms: Object.keys(dataManager.getInitClientData()?.houseRoomDetailMap || {}),
+                    });
                     button.textContent = 'Pinned ✓';
                 } catch (error) {
                     console.error('[HouseCostDisplay] Pinning the all-rooms bill failed:', error);
@@ -1210,7 +1212,7 @@ class HouseCostDisplay {
                 itemHrid: m.itemHrid,
                 count: Number(m.required) > 0 ? Number(m.required) : Number(m.missing) || 0,
             }));
-            if (await openBill(lines)) return;
+            if (await openBill(lines, { rooms: billRoom ? [billRoom] : [] })) return;
         }
 
         // Navigate to marketplace

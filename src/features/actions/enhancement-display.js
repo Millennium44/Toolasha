@@ -2040,7 +2040,7 @@ function injectDisplay(panel, html) {
             }
             btn.textContent = 'Pinning…';
             try {
-                const ok = await openBill(lines);
+                const ok = await openBill(lines, { enhancing: btn.dataset.item });
                 btn.textContent = ok ? 'Pinned ✓' : 'Failed';
             } catch (error) {
                 console.error('[EnhancementDisplay] Pinning the tester route failed:', error);

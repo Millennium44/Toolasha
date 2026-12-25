@@ -7496,7 +7496,13 @@ describe('upgrade row handoff', () => {
 
     test('a house Market button carries its bill, and the click opens it as tabs when the module is there', () => {
         const opened = [];
-        mocks.bridgeMissingMats = { openMaterialsList: (lines) => opened.push(lines) };
+        const asked = [];
+        mocks.bridgeMissingMats = {
+            openMaterialsList: (lines, options) => {
+                asked.push(options);
+                opened.push(lines);
+            },
+        };
         try {
             const container = document.createElement('div');
             // Markup as the house row draws it, with a bill of two lines
@@ -7507,6 +7513,8 @@ describe('upgrade row handoff', () => {
             wireUpgradeRowActions(container);
             container.querySelector('button').click();
 
+            // A bare row is for the item on the button; the bill is not counted against a goal for it
+            expect(asked).toEqual([{ enhancing: '/items/cedar_lumber' }]);
             expect(opened).toEqual([
                 [
                     { itemHrid: '/items/cedar_lumber', count: 300 },
