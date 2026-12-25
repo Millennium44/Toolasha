@@ -72,6 +72,8 @@ onmessage = async function (event) {
         // Zone/tiers with no result because a run failed or stalled. A null in `results` alone does not say so: a tier
         // skipped by early exit is null too
         const failedIndexes = [];
+        // Why the first of them failed: a build naming a removed item fails every zone the same way
+        let failedReason = '';
 
         // Per-zone progress tracking
         const zoneProgress = new Array(zones.length).fill(0);
@@ -278,6 +280,7 @@ onmessage = async function (event) {
                         simResult = await runTask(task);
                     } catch (error) {
                         console.error(`[MultiWorker] Zone ${task.zoneHrid} T${task.difficultyTier} failed:`, error);
+                        failedReason = failedReason || error?.message || '';
                     }
 
                     // Streamed, a result goes to the caller as it lands and is not
@@ -359,7 +362,12 @@ onmessage = async function (event) {
                     .map(() => processQueue())
             );
             // Streamed, every result has already gone out on its own
-            postMessage({ type: 'all_zones_result', results: streamResults ? null : results, failedIndexes });
+            postMessage({
+                type: 'all_zones_result',
+                results: streamResults ? null : results,
+                failedIndexes,
+                failedReason,
+            });
         } catch (error) {
             postMessage({ type: 'error', error: error.message || String(error) });
         }

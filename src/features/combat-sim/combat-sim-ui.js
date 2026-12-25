@@ -2219,12 +2219,17 @@ export function resolveSimParty(editor, editedDTOs, { solo } = {}) {
 
 /**
  * The status-line note for a sweep whose table is short because runs failed or stalled.
- * @param {number} [count] - `failedCount` of the sweep's results
- * @returns {string} Empty when nothing failed
+ * @param {Array<{failedCount?: number, failedReason?: string}>} sweeps - The results of each sweep of the run
+ * @returns {string} Empty when nothing failed; else how many, and why the first one did
  */
-function failedZonesNote(count) {
+function failedZonesNote(sweeps) {
+    const count = sweeps.reduce((sum, results) => sum + (results.failedCount || 0), 0);
     if (!count) return '';
-    return ` · ${count} zone/tier${count === 1 ? '' : 's'} failed to simulate and ${count === 1 ? 'is' : 'are'} left out`;
+    const reason = sweeps.find((results) => results.failedReason)?.failedReason;
+    return (
+        ` · ${count} zone/tier${count === 1 ? '' : 's'} failed to simulate and ${count === 1 ? 'is' : 'are'} left out` +
+        (reason ? `: ${reason}` : '')
+    );
 }
 
 /**
@@ -8851,7 +8856,7 @@ class CombatSimUI {
             this._displaySeekResults(seekRows, itemName, itemHrid);
             this._setStatus(
                 `Seek complete in ${totalElapsed}: ${seekRows.length} sources found for ${itemName}` +
-                    failedZonesNote(simResults.failedCount)
+                    failedZonesNote([simResults])
             );
         } catch (error) {
             if (!this._isCurrentRun(ownerId, startToken)) return;
@@ -10060,7 +10065,7 @@ class CombatSimUI {
                 `All zones complete in ${totalElapsed}: ${zoneCount} zones · ${formatWithSeparator(hours)} hours each` +
                     (soloVsParty ? ' · solo zones + party dungeons' : '') +
                     (useMaxTierFood ? ' · max-tier food' : '') +
-                    failedZonesNote(sweepRuns.reduce((sum, run) => sum + (run.simResults.failedCount || 0), 0))
+                    failedZonesNote(sweepRuns.map((run) => run.simResults))
             );
         } catch (error) {
             if (!this._isCurrentRun(ownerId, startToken)) return;

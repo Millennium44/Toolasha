@@ -372,7 +372,7 @@ export function displayNames(entries) {
 }
 
 /**
- * Items, abilities and consumables a build names that this game data does not know, which the engine cannot run.
+ * Items, abilities, consumables and house rooms a build names that this game data does not know, which the engine cannot run.
  * A belt saved under its name from before the rename (or after it, where the rename has not shipped) is known.
  * @param {Object} dto
  * @param {Object} gameData
@@ -390,6 +390,11 @@ export function unknownBuildParts(dto, gameData) {
     }
     for (const slot of dto?.abilities || []) {
         if (slot?.hrid && !abilities[slot.hrid]) unknown.push(slot.hrid);
+    }
+    // A room at level 0 is never built, so its name does not matter
+    const rooms = gameData?.houseRoomDetailMap;
+    for (const [hrid, level] of Object.entries((rooms && dto?.houseRooms) || {})) {
+        if (level > 0 && !rooms[hrid]) unknown.push(hrid);
     }
     return unknown;
 }

@@ -39,7 +39,8 @@ let activeCleanup = null;
  *   the coordinator keeps no copy, and the run resolves with an empty array
  * @param {Function} [onProgress] - Called with (percent: 0-100) for overall progress
  * @returns {Promise<Array<Object>>} Array of SimResults, one per zone (same order as input). Its `failedCount`,
- *   set only when some failed or stalled, is how many zone/tiers have no result for that reason
+ *   set only when some failed or stalled, is how many zone/tiers have no result for that reason, and its
+ *   `failedReason` is the first failure's message
  */
 export async function runAllZonesSimulation(params, onProgress) {
     const {
@@ -126,6 +127,7 @@ export async function runAllZonesSimulation(params, onProgress) {
                 // same as a tier early exit skipped
                 if (msg.failedIndexes?.length) {
                     results.failedCount = msg.failedIndexes.length;
+                    results.failedReason = msg.failedReason || '';
                     results.failedZones = msg.failedIndexes.map((i) => zones[i]).filter(Boolean);
                 }
                 resolve(results);

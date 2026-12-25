@@ -1,6 +1,7 @@
 // Ported from the MWI Combat Simulator (MIT (c) 2024 AmVoidGuy) - see third-party/mwi-combat-simulator/.
 import Buff from './buff.js';
 import { getGameData } from './game-data.js';
+import { missingPartError } from './missing-part.js';
 import Trigger from './trigger.js';
 
 class Consumable {
@@ -10,7 +11,7 @@ class Consumable {
         const itemDetailMap = getGameData().itemDetailMap;
         const gameConsumable = itemDetailMap[this.hrid];
         if (!gameConsumable) {
-            throw new Error('No consumable found for hrid: ' + this.hrid);
+            throw missingPartError(this.hrid);
         }
 
         this.cooldownDuration = gameConsumable.consumableDetail.cooldownDuration;

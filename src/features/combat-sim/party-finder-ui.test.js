@@ -684,6 +684,13 @@ describe('every way a search can end', () => {
         ]);
     });
 
+    test('a house room the game data no longer has makes a build unknown, unless it was never built', () => {
+        const data = { itemDetailMap: {}, houseRoomDetailMap: { '/house_rooms/dojo': {} } };
+        const living = (houseRooms) => ({ equipment: {}, food: [], drinks: [], abilities: [], houseRooms });
+        const rooms = { '/house_rooms/dojo': 8, '/house_rooms/old_shed': 3, '/house_rooms/old_barn': 0 };
+        expect(unknownBuildParts(living(rooms), data)).toEqual(['/house_rooms/old_shed']);
+    });
+
     test('one frozen set of quotes values the quick pass and the re-run alike (#651 T01)', async () => {
         seedRoster([
             ['a', 'Ann', build(80)],

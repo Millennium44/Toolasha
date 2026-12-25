@@ -1,6 +1,7 @@
 // Ported from the MWI Combat Simulator (MIT (c) 2024 AmVoidGuy) - see third-party/mwi-combat-simulator/.
 import Buff from './buff.js';
 import { getGameData } from './game-data.js';
+import { missingPartError } from './missing-part.js';
 
 class HouseRoom {
     constructor(hrid, level) {
@@ -10,7 +11,7 @@ class HouseRoom {
         const gameData = getGameData();
         const gameHouseRoom = gameData.houseRoomDetailMap[this.hrid];
         if (!gameHouseRoom) {
-            throw new Error('No house room found for hrid: ' + this.hrid);
+            throw missingPartError(this.hrid);
         }
 
         this.buffs = [];

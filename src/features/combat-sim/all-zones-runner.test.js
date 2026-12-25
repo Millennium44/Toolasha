@@ -237,9 +237,12 @@ describe('per-zone parties and streamed results', () => {
             zones: [{ zoneHrid: '/actions/combat/a', difficultyTier: 0 }],
             hours: 1,
         });
-        workers[0].onmessage({ data: { type: 'all_zones_result', results: [null], failedIndexes: [0] } });
+        workers[0].onmessage({
+            data: { type: 'all_zones_result', results: [null], failedIndexes: [0], failedReason: 'boom' },
+        });
         const results = await run;
         expect(results.failedCount).toBe(1);
+        expect(results.failedReason).toBe('boom');
         expect(results.failedZones).toEqual([{ zoneHrid: '/actions/combat/a', difficultyTier: 0 }]);
     });
 

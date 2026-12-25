@@ -6612,7 +6612,7 @@ describe('the all-zones table', () => {
         });
 
         test('a sweep with failed zones says its table is short', async () => {
-            mocks.allZonesResult = Object.assign([null], { failedCount: 1 });
+            mocks.allZonesResult = Object.assign([null], { failedCount: 1, failedReason: 'Old Sword is gone.' });
             const spy = vi.spyOn(ui, '_setStatus');
 
             await ui._onSimulateAllZones();
@@ -6620,7 +6620,7 @@ describe('the all-zones table', () => {
             const last = spy.mock.calls.at(-1)[0];
             spy.mockRestore();
             expect(last).toMatch(/^All zones complete/);
-            expect(last).toContain('1 zone/tier failed to simulate and is left out');
+            expect(last).toContain('1 zone/tier failed to simulate and is left out: Old Sword is gone.');
         });
 
         test('a sweep with failed zones stores its snapshot as partial, and a re-price keeps it so', async () => {

@@ -235,7 +235,7 @@ describe('what the engine reads from the parts the key resolves', () => {
             'combat-unit.js': { equipment: 1, houseRooms: 3, taskDamage: 1 },
             // Each one behind `appliesTaskDamage`
             'combat-utilities.js': { taskDamage: 3 },
-            'equipment.js': { equipment: 3 },
+            'equipment.js': { equipment: 2 },
             'monster.js': { taskDamage: 1 },
             'player.js': { equipment: 12, houseRooms: 2, talismans: 8, taskDamage: 1 },
             'talisman-combat.js': { talismans: 4 },

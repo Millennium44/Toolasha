@@ -303,6 +303,7 @@ describe('a composition sweep: one party per task, results as they land', () => 
         expect(done?.type).toBe('all_zones_result');
         // a failed at T0, taking T1 and T2 with it; b's T1 and T2 were skipped on purpose
         expect([...done.failedIndexes].sort()).toEqual([0, 1, 2]);
+        expect(done.failedReason).toBe('boom');
         expect(done.results.filter(Boolean)).toHaveLength(1);
     });
 });

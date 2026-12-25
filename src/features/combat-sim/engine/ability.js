@@ -1,6 +1,7 @@
 // Ported from the MWI Combat Simulator (MIT (c) 2024 AmVoidGuy) - see third-party/mwi-combat-simulator/.
 import Buff from './buff.js';
 import { getGameData } from './game-data.js';
+import { missingPartError } from './missing-part.js';
 import Trigger from './trigger.js';
 
 const abilityFromCombatStat = {
@@ -190,6 +191,10 @@ class Ability {
     }
 
     static createFromDTO(dto) {
+        // A build's ability (a monster's is built without this): said to the player, who can take it off the build
+        if (!getGameData().abilityDetailMap[dto.hrid] && !abilityFromCombatStat[dto.hrid]) {
+            throw missingPartError(dto.hrid);
+        }
         const triggers = dto.triggers ? dto.triggers.map((trigger) => Trigger.createFromDTO(trigger)) : null;
         const ability = new Ability(dto.hrid, dto.level, triggers);
 
