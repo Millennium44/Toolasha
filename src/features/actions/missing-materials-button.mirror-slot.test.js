@@ -83,6 +83,14 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
     missingMaterialsButton: () => null,
 }));
 vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => ({ ask: -1, bid: -1 }), on: () => {} } }));
+const claims = vi.hoisted(() => ({ lines: [] }));
+vi.mock('../../utils/inventory-reservations.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    reserve: async (_owner, lines) => {
+        claims.lines = lines.map((l) => [l.itemHrid, l.enhancementLevel, l.count]);
+        return true;
+    },
+}));
 vi.mock('../../utils/react-input.js', () => ({ setReactInputValue: () => {} }));
 
 const missingMaterials = await import('./missing-materials-button.js');
@@ -155,6 +163,30 @@ async function mount({ item = REFINED, start = 10, target = 11, repeat = '∞', 
     };
 }
 
+/** The navbar and tab strip the press navigates to; added beside the panel */
+function buildMarketplace() {
+    const nav = document.createElement('div');
+    nav.className = 'NavigationBar_nav__3uuUl';
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('aria-label', 'navigationBar.marketplace');
+    nav.appendChild(svg);
+    const container = document.createElement('div');
+    container.className = 'MuiTabs-flexContainer';
+    container.setAttribute('role', 'tablist');
+    for (const label of ['Market Listings', 'My Listings']) {
+        const tab = document.createElement('button');
+        tab.setAttribute('role', 'tab');
+        tab.textContent = label;
+        const badge = document.createElement('span');
+        badge.className = 'TabsComponent_badge';
+        tab.appendChild(badge);
+        container.appendChild(tab);
+    }
+    Object.defineProperty(container, 'offsetParent', { get: () => document.body, configurable: true });
+    Object.defineProperty(container, 'getBoundingClientRect', { value: () => ({ width: 100 }), configurable: true });
+    document.body.append(nav, container);
+}
+
 const type = (input, value) => {
     input.value = String(value);
     input.dispatchEvent(new Event('input'));
@@ -222,6 +254,31 @@ describe('a mirror in the protection slot', () => {
         expect(panel.button.disabled).toBe(true);
         expect(panel.button.title).toContain('+0');
         expect(requirements(REFINED, 0, 3, null)).toEqual([]);
+    });
+
+    test('pressing the button pins one tab per item and level and claims that level', async () => {
+        const panel = await mount({ item: BOOTS, start: 3, target: 6 });
+        buildMarketplace();
+        panel.button.click();
+        await vi.advanceTimersByTimeAsync(400);
+
+        const tabs = [...document.querySelectorAll('[data-mwi-custom-tab][data-item-hrid]')].map((tab) => [
+            tab.getAttribute('data-item-hrid'),
+            Number(tab.getAttribute('data-enhancement-level')),
+            Number(tab.getAttribute('data-missing-quantity')),
+        ]);
+        expect(tabs).toEqual([
+            [MIRROR, 0, 3],
+            [BOOTS, 2, 1],
+            [BOOTS, 3, 1],
+            [BOOTS, 4, 1],
+        ]);
+        expect(claims.lines).toEqual([
+            [MIRROR, 0, 3],
+            [BOOTS, 2, 1],
+            [BOOTS, 3, 1],
+            [BOOTS, 4, 1],
+        ]);
     });
 
     test('below Protect From the steps are ordinary attempts and the mirror is kept', () => {

@@ -385,3 +385,18 @@ describe('redraw cost', () => {
         walk.mockRestore();
     });
 });
+
+describe("a Philosopher's Mirror in the slot", () => {
+    test('Repeat ∞ times one attempt per level, not the ordinary run', async () => {
+        state.inventory = [stack('/items/cheese', 100000), stack('/items/philosophers_mirror', 5)];
+        state.predictions = { expectedAttempts: 11815, expectedProtections: 0, perActionTime: 5, successMultiplier: 1 };
+        const panel = buildPanel({ target: 11, protection: 'philosophers_mirror', repeat: '∞' });
+        state.items['/items/cheese_sword'].enhancementCosts = [{ itemHrid: '/items/cheese', count: 2 }];
+
+        await displayEnhancementStats(panel, '/items/cheese_sword');
+
+        const line = repeatLine(panel.querySelector('#mwi-enhancement-stats'));
+        expect(line).toContain('attempts');
+        expect(line).not.toContain('K');
+    });
+});
