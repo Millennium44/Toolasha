@@ -709,6 +709,10 @@ export function calculateEnhancementMaterialRequirements(
     // A line's total is read back out of a data attribute with parseInt; at 1e21 and past, String() writes
     // "1e+21", which reads as 1. Capped at the largest exact integer, it is always plain digits.
 
+    // The +0 copies on the enhancement bench, one per copy taken to the target: they cannot also be spent as a
+    // material (a Trainee charm is enhanced with more of itself) or as protection
+    const benchCopies = (hrid) => (hrid === itemHrid && startLevel === 0 ? copyCount : 0);
+
     // Process enhancement cost materials
     for (const cost of enhancementCosts) {
         // Skip coins — not tradeable, auto-deducted by the game
@@ -722,7 +726,8 @@ export function calculateEnhancementMaterialRequirements(
         }
 
         const totalQuantity = Math.min(Number.MAX_SAFE_INTEGER, Math.ceil(cost.count * wholeAttempts) * copyCount);
-        const have = unclaimedBoughtCount(cost.itemHrid) + heldInBag(inventory, cost.itemHrid);
+        const held = unclaimedBoughtCount(cost.itemHrid) + heldInBag(inventory, cost.itemHrid);
+        const have = Math.max(0, held - benchCopies(cost.itemHrid));
         const available = ownerId ? effectiveInventory(cost.itemHrid, 0, { excludeOwner: ownerId, held: have }) : have;
         const missing = Math.max(0, totalQuantity - available);
         const reserved = ownerId ? reservedElsewhere(cost.itemHrid, 0, { excludeOwner: ownerId }) : 0;
@@ -760,18 +765,19 @@ export function calculateEnhancementMaterialRequirements(
 
         if (protDetails) {
             const held = unclaimedBoughtCount(protectionItemHrid) + heldInBag(inventory, protectionItemHrid);
-            // When this item is the +0 copy on the enhancement bench, that copy cannot also be
-            // consumed as protection, and each copy taken to the target has its own. Keep protection inventory
-            // separate from its target copies.
-            const benchCopy = protectionItemHrid === itemHrid && startLevel === 0 ? copyCount : 0;
-            const have = Math.max(0, held - benchCopy);
-            const available = ownerId
+            const have = Math.max(0, held - benchCopies(protectionItemHrid));
+            const free = ownerId
                 ? effectiveInventory(protectionItemHrid, 0, { excludeOwner: ownerId, held: have })
                 : have;
+            // The same item as a material above took its share of the one stock first
+            const spoken = materials
+                .filter((line) => line.itemHrid === protectionItemHrid)
+                .reduce((sum, line) => sum + line.required, 0);
+            const available = Math.max(0, free - spoken);
             const missing = Math.max(0, totalProtection - available);
             const reserved = ownerId ? reservedElsewhere(protectionItemHrid, 0, { excludeOwner: ownerId }) : 0;
             const reservedNote =
-                missing > 0 && have >= totalProtection
+                missing > 0 && have - spoken >= totalProtection
                     ? shortfallNote(missing, protectionItemHrid, 0, { excludeOwner: ownerId })
                     : '';
 
