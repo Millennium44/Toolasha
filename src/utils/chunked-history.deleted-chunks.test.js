@@ -268,3 +268,21 @@ describe('a chunk the rule cannot judge is kept', () => {
         expect(judge({ [MAY]: gist[MAY], [TOMB]: stones })).toBe(true);
     });
 });
+
+describe('a PC clock far ahead of the clock the deletions are stamped with', () => {
+    test('a deletion made there is kept, and still hides the row a peer brings back', async () => {
+        // The game server says T0; this PC is 40 days ahead, past the 30 days a deletion is kept
+        vi.setSystemTime(T0 + 40 * DAY);
+        const behind = () =>
+            createChunkedHistory({ ...options, prefix: 'e9Clock', label: 'E9 clock', clock: () => T0 });
+        const a = behind();
+        await a.save('c1', [...may, ...june]);
+        const gist = disk();
+        await a.save('c1', june, { deleted: may });
+        await settle();
+        expect(Object.keys(storageMock.store.get('e9ClockTomb_c1') ?? {})).toHaveLength(2);
+
+        pull(gist);
+        expect((await behind().load('c1')).map((point) => point.v)).toEqual(june.map((point) => point.v));
+    });
+});

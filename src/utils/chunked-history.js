@@ -275,9 +275,10 @@ function foldTombstones(stored, value, revived) {
  * @param {Object} stones - The map about to be written; not mutated
  * @param {*} stored - What is on disk now
  * @param {Object<string, number>} seen - `id -> at` of every stone this store has read from disk
+ * @param {number} [now] - The store's own clock, which the marks were stamped with
  * @returns {Object} `stones`, or a copy without the cleared ones
  */
-function withoutClearedStones(stones, stored, seen) {
+function withoutClearedStones(stones, stored, seen, now = Date.now()) {
     if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return stones;
     let out = stones;
     for (const [id, stone] of Object.entries(stones)) {
@@ -288,7 +289,6 @@ function withoutClearedStones(stones, stored, seen) {
     // A restore mark on disk newer than what this store holds for the id (a backup restored, or a pull that
     // carried one in, since this store read the map) stays: written over by the older deletion held in memory,
     // the restored row is hidden again, and the next push takes the deletion to every device
-    const now = Date.now();
     let marked = false;
     for (const [id, mark] of Object.entries(stonesOf(stored))) {
         if (!isRestoreMark(mark) || now - mark.at >= TOMBSTONE_MAX_AGE_MS) continue;
@@ -861,11 +861,11 @@ class ChunkedHistory {
             store: this.storeName,
             prefix: `${this.prefix}Tomb_`,
             label: `${this.label} deletions`,
-            merge: (local, incoming, context) => mergeTombstones(local, incoming, Date.now(), context),
+            merge: (local, incoming, context) => mergeTombstones(local, incoming, this.clock(), context),
             wantsContext: true,
             // Its own pull fold, two arguments: a pull never reads as an upload, and the sync's swapped-roles
             // branch is only taken by a registration whose pull fold is its merge
-            pull: (local, incoming) => mergeTombstones(local, incoming),
+            pull: (local, incoming) => mergeTombstones(local, incoming, this.clock()),
             // Written folded (`_writeTombs`) and read only when the history loads, which applies them
             liveSafe: this.liveSafe,
         });
@@ -1210,7 +1210,7 @@ class ChunkedHistory {
             const stone = stones[key];
             // Aged out here as well as on the way in: a fold can run for hours
             // against a map that was read when the page loaded
-            if (Date.now() - stone.at >= TOMBSTONE_MAX_AGE_MS) continue;
+            if (this.clock() - stone.at >= TOMBSTONE_MAX_AGE_MS) continue;
             if (stone.fp !== '' && stone.fp === fp) return key;
             // An older snapshot of the deleted copy — a peer's, or a partial row
             // folded into the one that was deleted — is no news to the deletion
@@ -1293,7 +1293,7 @@ class ChunkedHistory {
         const cached = this._marksByDownload.get(download);
         if (cached?.key === key) return cached.marks;
         const marks = new Map();
-        const now = Date.now();
+        const now = this.clock();
         for (const [id, stone] of Object.entries(stonesOf(download[key]))) {
             if (isRestoreMark(stone) && now - stone.at < TOMBSTONE_MAX_AGE_MS) marks.set(id, stone.at);
         }
@@ -1438,7 +1438,7 @@ class ChunkedHistory {
         try {
             const stones = stonesOf(await storage.get(key, this.storeName, null));
             this._noteSeenStones(charId, stones);
-            const changed = ageTombstones(stones);
+            const changed = ageTombstones(stones, this.clock());
             return { stones, changed };
         } catch (error) {
             console.error(`[${this.label}] Reading the deletion record failed:`, error);
@@ -1475,7 +1475,7 @@ class ChunkedHistory {
         const write = storage.set(key, stones, this.storeName, this.immediate, {
             fold: (stored, value) => {
                 const map = this.liveSafe ? foldTombstones(stored, value, revived) : value;
-                const out = withoutClearedStones(map, stored, seen);
+                const out = withoutClearedStones(map, stored, seen, this.clock());
                 const final = (restored && this._stonesWithout(stonesOf(out), restored)) || out;
                 if (report) report.map = final;
                 return final;
@@ -2350,7 +2350,7 @@ class ChunkedHistory {
             const done = await storage.updateMany(this.storeName, [key, tombKey], (values) => {
                 const stored = values[key];
                 if (!Array.isArray(stored)) return undefined;
-                judged = withoutClearedStones(stones, values[tombKey], seen);
+                judged = withoutClearedStones(stones, values[tombKey], seen, this.clock());
                 kept = [];
                 left = stored.filter((entry) => {
                     const id = this._identity(entry);
@@ -2528,7 +2528,7 @@ class ChunkedHistory {
         }
         if (!added) return;
 
-        ageTombstones(this._tombs);
+        ageTombstones(this._tombs, this.clock());
         this._writeTombs(charId, this._tombs);
     }
 
@@ -2640,7 +2640,7 @@ class ChunkedHistory {
             // earlier build drops its own copy instead of uploading it again
             for (const legacy of this._legacyIdentities(entry, id)) stones[legacy] = { ...stone };
         }
-        ageTombstones(stones);
+        ageTombstones(stones, this.clock());
         if (Object.keys(stones).length > 0) await this._writeTombs(charId, stones);
 
         return true;
