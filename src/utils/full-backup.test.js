@@ -1103,7 +1103,7 @@ describe('a restore re-reads the tombstones it writes (#1248)', () => {
 
             await importEverything({ formatVersion: 1, stores: { settings: { [RECORD]: { s1: { id: 's1' } } } } });
 
-            const { 'through:0:s1': restoredAt, ...graves } = db.get('settings').get(GRAVES);
+            const { 'restored:s1': restoredAt, ...graves } = db.get('settings').get(GRAVES);
             expect(graves).toEqual({ old: 100, b: 200 });
             // Says to every other device that s1 was put back, whatever deletion of it they hold
             expect(Math.abs(restoredAt - Date.now())).toBeLessThan(60_000);

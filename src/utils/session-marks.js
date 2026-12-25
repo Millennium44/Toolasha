@@ -4,36 +4,54 @@
  * Written by `features/enhancement/enhancement-storage.js` under `enhancementTracker_sessionTombstones`, and read by
  * a backup restore, so it lives in utils. Every value is a time in epoch ms, which is all an older build keeps:
  *
- * - `<id>`: the record was deleted at that time. The only entry an older build reads or writes, and the only one
+ * - `<id>`: the record is deleted, last at that time. The only entry an older build reads or writes, and the only one
  *   it hides a record by.
- * - `through:<attempts>:<id>`: every deletion of the record up to that time is accounted for. Written beside each
- *   deletion with the same time; `<attempts>` is how far along the deleted copy was.
+ * - `through:<attempts>:<id>`: a copy with that many attempts was deleted at that time. It hides every copy no
+ *   further along; one with more attempts outlives it, since it holds attempts the player who deleted it never saw.
+ *   Several are kept when a later deletion saw fewer attempts than an earlier one.
+ * - `restored:<id>`: every deletion up to that time was undone on purpose, by putting the record back.
  *
- * So a `through` entry with no `<id>` entry (or an older one) says those deletions were undone. Taking the `<id>`
- * entry off is how every build, old ones included, restores a record: an older build's restore leaves the mark that
- * tells this one about it.
- *
- * The later time wins per id. At the same time an undone deletion beats the deletion it undid, whatever any clock
- * says. A copy with more attempts than the deleted one outlives the deletion: it holds attempts the player who
- * deleted it never saw.
+ * The `<id>` entry is written only while the record is hidden. Without it, a record further along than every deletion
+ * outlived them, and they still stand against a copy that is not. One they would hide was put back by an older build,
+ * which restores by taking the `<id>` entry off (see {@link resolveMarks}).
  *
  * A deletion with no `through` entry was made by an older build. It says nothing of how far the copy was, and a
- * restore of it leaves nothing behind (see {@link resolveMarks}).
+ * restore of it leaves nothing behind.
  */
 
 const THROUGH = 'through:';
+const RESTORED = 'restored:';
 
 /**
  * @typedef {Object} Mark
- * @property {number} at - When it was deleted, or up to when its deletions were undone; epoch ms
+ * @property {number} at - When the last thing in it happened, epoch ms
  * @property {boolean} dead - Whether the record is deleted
- * @property {number} attempts - How far the deleted copy was; Infinity when not known (an older build's deletion)
+ * @property {Map<number, number>} cuts - Deletions not undone: attempts of the deleted copy (Infinity when not known,
+ *   an older build's) to when
+ * @property {number} restored - Until when every deletion was undone; 0 when never
  */
 
-/** @returns {number} Attempts of a record; 0 when it has none */
+/** @returns {Array<Object>} The records merged into this one by hand, as they were (see `foldSessions`) */
+export function partsOf(record) {
+    return Array.isArray(record?.mergedParts) ? record.mergedParts.filter((part) => part?.id) : [];
+}
+
+/** @returns {number} Attempts of a record, those of the records merged into it included; 0 when it has none */
 export function attemptsOf(record) {
     const n = Number(record?.totalAttempts);
     return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/**
+ * Attempts of the record's own run. Two copies of one record compare by these: the total of a copy others were merged
+ * into says nothing of how far its own run got.
+ * @returns {number}
+ */
+export function ownAttemptsOf(record) {
+    return Math.max(
+        0,
+        partsOf(record).reduce((left, part) => left - attemptsOf(part), attemptsOf(record))
+    );
 }
 
 /**
@@ -51,17 +69,37 @@ export function activityOf(session) {
 }
 
 /**
- * The mark that stands of two for one id. Commutative and associative.
+ * A mark without what says nothing more: deletions undone since, and any that a later one saw at least as much as.
+ * @param {Iterable<[number, number]>} deletions - `[attempts, at]`
+ * @param {number} restored
+ * @param {boolean} dead
+ * @returns {Mark}
+ */
+function makeMark(deletions, restored, dead) {
+    const list = [...deletions].filter(([, at]) => at > restored);
+    // How far an older build's deletion got is not known: a later one that says so takes its place
+    const known = Math.max(0, ...list.filter(([n]) => n !== Infinity).map(([, at]) => at));
+    const standing = list.filter(
+        ([n, at]) =>
+            !(n === Infinity && known >= at) &&
+            !list.some(([m, t]) => m !== Infinity && m >= n && t >= at && (m > n || t > at))
+    );
+    const cuts = new Map(standing);
+    return { at: Math.max(restored, ...cuts.values()), dead: dead && cuts.size > 0, cuts, restored };
+}
+
+/**
+ * Both marks of one id as one. Commutative and associative.
  * @param {Mark|undefined} one
  * @param {Mark|undefined} two
  * @returns {Mark|undefined}
  */
-function laterMark(one, two) {
+function joinMarks(one, two) {
     if (!one || !two) return one || two;
-    if (one.at !== two.at) return one.at > two.at ? one : two;
-    if (one.dead !== two.dead) return one.dead ? two : one;
-    // The same deletion twice, or two at the same moment: the one a further copy more easily outlives
-    return one.attempts <= two.attempts ? one : two;
+    const cuts = new Map(one.cuts);
+    for (const [n, at] of two.cuts) cuts.set(n, Math.max(at, cuts.get(n) ?? 0));
+    const dead = one.at === two.at ? one.dead && two.dead : (one.at > two.at ? one : two).dead;
+    return makeMark(cuts, Math.max(one.restored, two.restored), dead);
 }
 
 /**
@@ -69,24 +107,20 @@ function laterMark(one, two) {
  * @returns {Map<string, Mark>} Its marks by record id
  */
 export function readMarks(map) {
-    const plain = new Map();
-    const through = new Map();
+    const raw = new Map();
+    const of = (id) => raw.get(id) || raw.set(id, { plain: 0, cuts: new Map(), restored: 0 }).get(id);
     for (const [key, at] of Object.entries(map && typeof map === 'object' && !Array.isArray(map) ? map : {})) {
         if (!Number.isFinite(at)) continue;
-        const parsed = key.startsWith(THROUGH) ? /^through:(\d+):(.+)$/.exec(key) : null;
-        if (!parsed) {
-            plain.set(key, at);
-            continue;
-        }
-        const mark = { at, dead: false, attempts: Number(parsed[1]) };
-        through.set(parsed[2], laterMark(through.get(parsed[2]), mark));
+        const through = key.startsWith(THROUGH) ? /^through:(\d+):(.+)$/.exec(key) : null;
+        if (through) of(through[2]).cuts.set(Number(through[1]), at);
+        else if (key.startsWith(RESTORED)) of(key.slice(RESTORED.length)).restored = at;
+        else of(key).plain = at;
     }
     const marks = new Map();
-    for (const id of new Set([...plain.keys(), ...through.keys()])) {
-        const at = plain.get(id);
-        const known = through.get(id);
-        if (at === undefined || known?.at > at) marks.set(id, known);
-        else marks.set(id, { at, dead: true, attempts: known?.at === at ? known.attempts : Infinity });
+    for (const [id, { plain, cuts, restored }] of raw) {
+        const latest = Math.max(restored, ...cuts.values());
+        if (plain && ![...cuts.values()].includes(plain)) cuts.set(Infinity, plain);
+        marks.set(id, makeMark(cuts, restored, plain > 0 && plain >= latest));
     }
     return marks;
 }
@@ -99,14 +133,16 @@ export function readMarks(map) {
  */
 export function putMark(map, id, mark) {
     for (const key of Object.keys(map)) {
-        if (key === id || (key.startsWith(THROUGH) && /^through:\d+:(.+)$/.exec(key)?.[1] === id)) delete map[key];
+        const own = key === id || key === RESTORED + id;
+        if (own || (key.startsWith(THROUGH) && /^through:\d+:(.+)$/.exec(key)?.[1] === id)) delete map[key];
     }
     if (mark) addMark(map, id, mark);
 }
 
-function addMark(map, id, { at, dead, attempts }) {
-    if (dead) map[id] = at;
-    if (Number.isFinite(attempts)) map[`${THROUGH}${attempts}:${id}`] = at;
+function addMark(map, id, { dead, cuts, restored }) {
+    if (dead) map[id] = Math.max(...cuts.values());
+    for (const [n, at] of cuts) if (n !== Infinity) map[`${THROUGH}${n}:${id}`] = at;
+    if (restored > 0) map[RESTORED + id] = restored;
 }
 
 /**
@@ -122,12 +158,26 @@ export function writeMarks(marks) {
 /**
  * @param {Map<string, Mark>} one
  * @param {Map<string, Mark>} two
- * @returns {Map<string, Mark>} Both, the later act winning per id
+ * @returns {Map<string, Mark>} Both, joined per id
  */
 export function mergeMarks(one, two) {
     const out = new Map(one);
-    for (const [id, mark] of two) out.set(id, laterMark(out.get(id), mark));
+    for (const [id, mark] of two) out.set(id, joinMarks(out.get(id), mark));
     return out;
+}
+
+/**
+ * Whether one of the mark's deletions saw as many attempts as this copy has. A record can say itself that it was kept
+ * over the ones up to a time (`keptOver`): it and the marks are two stored keys, and one can land without the other.
+ */
+function seenBy(mark, record) {
+    return deletionsOf(mark, record).length > 0;
+}
+
+/** @returns {number[]} When each deletion was made that saw as many attempts as this copy has */
+export function deletionsOf(mark, record) {
+    const own = ownAttemptsOf(record);
+    return [...(mark?.cuts ?? [])].filter(([n, at]) => n >= own && !(record?.keptOver >= at)).map(([, at]) => at);
 }
 
 /**
@@ -137,43 +187,74 @@ export function mergeMarks(one, two) {
  * @returns {boolean}
  */
 export function hides(mark, record) {
-    return Boolean(mark?.dead) && !(attemptsOf(record) > mark.attempts);
+    return Boolean(mark?.dead) && seenBy(mark, record);
 }
 
-/** The mark of a deletion that was undone */
+/**
+ * The mark with one more deletion.
+ * @param {Mark|undefined} mark
+ * @param {Object|null} record - The copy deleted; null for one known only by what was deleted of it before
+ * @param {number} at - Epoch ms, later than anything the mark knows of
+ * @returns {Mark|undefined}
+ */
+export function withDeletion(mark, record, at) {
+    const attempts = record ? ownAttemptsOf(record) : Math.max(...(mark?.cuts.keys() ?? []));
+    if (attempts === -Infinity) return mark;
+    return joinMarks(mark, makeMark([[attempts, at]], 0, true));
+}
+
+/** The mark once every deletion in it was undone */
 export function undone(mark) {
-    return { at: mark.at, dead: false, attempts: Number.isFinite(mark.attempts) ? mark.attempts : 0 };
+    return makeMark([], mark.at, false);
+}
+
+/**
+ * The mark of a record that is there after all: its deletions are undone if they would hide it, and otherwise stand
+ * against a copy not as far along.
+ * @param {Mark} mark
+ * @param {Object} record
+ * @returns {Mark}
+ */
+export function outlivedBy(mark, record) {
+    return seenBy(mark, record) ? undone(mark) : { ...mark, dead: false };
 }
 
 /**
  * Two devices' marks folded, judged against the records each side holds.
  *
- * A deletion is taken as undone when a side holds a copy it does not hide. It is also taken as undone when it came
- * from an older build (no `through` entry) and the other side holds the record with no mark for it at all: that is
- * what the older build's restore leaves, and it looks the same as a copy from before the deletion. Showing a deleted
- * record once more is the mild mistake of the two. So is one worked on after such a deletion, by its activity stamp,
- * since that deletion does not say how far the copy was.
+ * A side that shows a record its own deletions would hide had it put back by an older build. An older build's deletion
+ * is also taken as undone when the other side holds the record with no mark for it at all: that is what the older
+ * build's restore leaves, and it looks the same as a copy from before the deletion. Showing a deleted record once more
+ * is the mild mistake of the two. So is one worked on after such a deletion, by its activity stamp, since that
+ * deletion does not say how far the copy was.
  * @param {[Object, Object]} maps - Each side's marks map
  * @param {[Object, Object]} records - Each side's records by id
  * @param {(id: string, mark: Mark, side: number) => boolean} [keep] - Whether to take a side's mark at all
  * @returns {Map<string, Mark>}
  */
 export function resolveMarks(maps, records, keep = null) {
+    const has = (side, id) => Boolean(records[side]) && Object.hasOwn(records[side], id) && records[side][id] != null;
     const sides = maps.map((map, side) => {
         const marks = readMarks(map);
-        if (keep) for (const [id, mark] of marks) if (!keep(id, mark, side)) marks.delete(id);
+        for (const [id, mark] of marks) {
+            if (keep && !keep(id, mark, side)) marks.delete(id);
+            else if (!mark.dead && (!has(side, id) || seenBy(mark, records[side][id]))) marks.set(id, undone(mark));
+        }
         return marks;
     });
-    const has = (side, id) => Boolean(records[side]) && Object.hasOwn(records[side], id) && records[side][id] != null;
     const out = mergeMarks(sides[0], sides[1]);
-    for (const [id, mark] of out) {
-        if (!mark.dead) continue;
+    for (const [id, joined] of out) {
+        let mark = joined;
         const holding = [0, 1].filter((side) => has(side, id));
-        const outlived = holding.some((side) => !hides(mark, records[side][id]));
-        const cleared =
-            mark.attempts === Infinity &&
-            holding.some((side) => !sides[side].has(id) || activityOf(records[side][id]) > mark.at);
-        if (outlived || cleared) out.set(id, undone(mark));
+        const legacy = mark.cuts.get(Infinity);
+        if (
+            legacy !== undefined &&
+            holding.some((side) => !sides[side].has(id) || activityOf(records[side][id]) > legacy)
+        ) {
+            mark = undone(mark);
+        }
+        const shown = holding.find((side) => !seenBy(mark, records[side][id]));
+        out.set(id, { ...mark, dead: shown === undefined && mark.cuts.size > 0 });
     }
     return out;
 }
@@ -190,9 +271,12 @@ export function resolveMarks(maps, records, keep = null) {
 export function marksAfterRestore(carried, held, restored, now) {
     const marks = readMarks(carried);
     const own = readMarks(held);
-    for (const id of Object.keys(restored)) {
-        const known = laterMark(marks.get(id), own.get(id));
-        marks.set(id, { ...undone(known || { at: 0, attempts: 0 }), at: Math.max(known?.at ?? 0, now) });
+    const inside = (record) => partsOf(record).flatMap((part) => [part.id, ...inside(part)]);
+    // What was merged into one put back is put back with it, or it would count as deleted should its session be
+    // replaced by another device's copy
+    for (const id of new Set([...Object.keys(restored), ...Object.values(restored).flatMap(inside)])) {
+        const known = joinMarks(marks.get(id), own.get(id));
+        marks.set(id, undone({ at: Math.max(known?.at ?? 0, now) }));
     }
     return writeMarks(marks);
 }

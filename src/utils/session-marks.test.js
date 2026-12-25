@@ -19,6 +19,10 @@ const SHAPES = [
     { s: 5, 'through:3:s': 7 },
     { s: 7, 'through:3:s': 5 },
     { s: 5, 'through:3:s': 5, 'through:9:s': 5 },
+    { s: 7, 'through:3:s': 7, 'through:9:s': 5 },
+    { 'through:1:s': 7, 'through:3:s': 5 },
+    { 'restored:s': 5 },
+    { 'restored:s': 6, ...dead('s', 7, 2) },
 ];
 
 describe('deletion marks', () => {
@@ -33,12 +37,31 @@ describe('deletion marks', () => {
         }
     });
 
+    test('two deletions keep what each saw, and a restore undoes only the ones before it', () => {
+        const two = merged(dead('s', 5, 12), dead('s', 7, 10));
+        expect(two).toEqual({ s: 7, 'through:10:s': 7, 'through:12:s': 5 });
+        expect(hides(readMarks(two).get('s'), session(12))).toBe(true);
+        // Restored between them: the later one never saw the last two attempts
+        const back = readMarks(merged(two, { 'restored:s': 6 })).get('s');
+        expect([hides(back, session(12)), hides(back, session(10))]).toEqual([false, true]);
+    });
+
+    test('a deletion the kept copy outlived does not outrank one that saw as much of it', () => {
+        const outlived = resolved([dead('s', 7, 1), {}], [{}, { s: session(2) }]);
+        expect(outlived).toEqual({ 'through:1:s': 7 });
+        const held = [{ s: session(2) }, {}];
+        expect(resolved([outlived, dead('s', 5, 2)], held).s).toBe(7);
+        // A restore does
+        expect(resolved([{ 'restored:s': 7 }, dead('s', 5, 2)], held)).toEqual({ 'restored:s': 7 });
+    });
+
     test('an older build restores by taking the id off, and the mark that is left says so', () => {
         const { s, ...restored } = dead('s', 5, 3);
         expect(s).toBe(5);
-        expect(merged(restored, dead('s', 5, 3))).toEqual({ 'through:3:s': 5 });
+        const held = [{ s: session(3) }, {}];
+        expect(resolved([restored, dead('s', 5, 3)], held)).toEqual({ 'restored:s': 5 });
         // A later deletion stands over it
-        expect(merged(restored, dead('s', 6, 3))).toEqual(dead('s', 6, 3));
+        expect(resolved([restored, dead('s', 6, 3)], held)).toEqual({ ...dead('s', 6, 3), 'restored:s': 5 });
     });
 
     test('a copy with more attempts than the one deleted is not hidden, the same one is', () => {
@@ -55,24 +78,24 @@ describe('deletion marks', () => {
 
     test("an older build's deletion gives way to a copy the other side holds with no mark, once", () => {
         const back = resolved([{ s: 5 }, {}], [{}, { s: session(3) }]);
-        expect(back).toEqual({ 'through:0:s': 5 });
+        expect(back).toEqual({ 'restored:s': 5 });
         // Deleted again there: the mark says the first was seen, so this one stands
-        expect(resolved([{ s: 9 }, back], [{}, { s: session(3) }])).toEqual({ s: 9 });
+        expect(resolved([{ s: 9 }, back], [{}, { s: session(3) }])).toEqual({ s: 9, 'restored:s': 5 });
         // ...unless the copy was worked on since
-        expect(resolved([{ s: 9 }, back], [{}, { s: session(4, 10) }])).toEqual({ 'through:0:s': 9 });
+        expect(resolved([{ s: 9 }, back], [{}, { s: session(4, 10) }])).toEqual({ 'restored:s': 9 });
     });
 
     test('a restore undoes every deletion until then and keeps the rest', () => {
         const map = marksAfterRestore({ ...dead('s', 5, 3), t: 4 }, { s: 8 }, { s: session(3), u: session(1) }, 20);
-        expect(map).toEqual({ t: 4, 'through:0:s': 20, 'through:0:u': 20 });
+        expect(map).toEqual({ t: 4, 'restored:s': 20, 'restored:u': 20 });
         expect(merged(map, dead('s', 19, 3))['s']).toBeUndefined();
         expect(merged(map, dead('s', 21, 3))['s']).toBe(21);
         // This device's clock behind the deletion it undoes
-        expect(marksAfterRestore(dead('s', 50, 3), {}, { s: session(3) }, 20)).toEqual({ 'through:3:s': 50 });
+        expect(marksAfterRestore(dead('s', 50, 3), {}, { s: session(3) }, 20)).toEqual({ 'restored:s': 50 });
     });
 
     test('replacing a mark takes off every entry of its id and no other', () => {
-        const map = { ...dead('s', 5, 3), 'through:9:s': 4, ...dead('s2', 6, 1), other: 1 };
+        const map = { ...dead('s', 5, 3), 'through:9:s': 4, 'restored:s': 2, ...dead('s2', 6, 1), other: 1 };
         putMark(map, 's', null);
         expect(map).toEqual({ ...dead('s2', 6, 1), other: 1 });
     });

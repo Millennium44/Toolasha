@@ -105,7 +105,7 @@ const TOMBSTONES = 'enhancementTracker_sessionTombstones_market123';
 const settings = () => storageMock.storeFor('settings');
 const stored = () => settings().get(SESSIONS);
 /** The ids a tombstones map hides: the entries an older build reads (see `utils/session-marks.js` for the rest) */
-const deletedIn = (graves) => Object.keys(graves || {}).filter((id) => !id.startsWith('through:'));
+const deletedIn = (graves) => Object.keys(graves || {}).filter((id) => !/^(through|restored):/.test(id));
 
 /** A fresh copy of the storage module: one game tab */
 async function openTab() {
@@ -875,5 +875,59 @@ describe('another tab clears a tombstone for a session the gist brought back (is
 
         expect(graves()).toEqual(['s3']);
         expect(Object.keys(stored()).sort()).toEqual(['s1', 's2']);
+    });
+});
+
+describe('sessions merged by hand', () => {
+    const graves = () => deletedIn(settings().get(TOMBSTONES));
+
+    async function mergedInOneTab() {
+        settings().set(SESSIONS, { s1: session('s1', 100, 3), s2: session('s2', 200, 5) });
+        const a = await openTab();
+        const { foldSessions } = await import('./enhancement-session.js');
+        foldSessions([a.sessions.s1, a.sessions.s2]);
+        delete a.sessions.s1;
+        return a;
+    }
+
+    test('the merged one is not marked deleted before the merge is stored', async () => {
+        const a = await mergedInOneTab();
+        await a.saveSessions(a.sessions);
+        // A page that dies here still has both
+        expect(graves()).toEqual([]);
+        expect(Object.keys(stored())).toEqual(['s1', 's2']);
+
+        await a.flushSessionWrites();
+        expect(Object.keys(stored())).toEqual(['s2']);
+        expect(stored().s2.totalAttempts).toBe(8);
+        expect(graves()).toEqual(['s1']);
+        // Stamped alike, so a later deletion of it can be told from the merge
+        expect(stored().s2.mergedParts[0]).toMatchObject({ id: 's1', totalAttempts: 3 });
+        expect(stored().s2.mergedParts[0].mergedAt).toBe(settings().get(TOMBSTONES).s1);
+    });
+
+    test('deleting the merged session deletes what is in it, at one time', async () => {
+        const a = await mergedInOneTab();
+        await a.saveSessions(a.sessions);
+        await a.flushSessionWrites();
+        await a.deleteSession(a.sessions, 's2');
+        await a.flushSessionWrites();
+        expect(stored()).toEqual({});
+        const marks = settings().get(TOMBSTONES);
+        expect(graves().sort()).toEqual(['s1', 's2']);
+        expect(marks.s1).toBe(marks.s2);
+    });
+
+    test('a merge into a session another tab deleted leaves the merged one listed', async () => {
+        const a = await mergedInOneTab();
+        const b = await openTab();
+        await b.deleteSession(b.sessions, 's2');
+        await b.flushSessionWrites();
+        await a.saveSessions(a.sessions);
+        await a.flushSessionWrites();
+        expect(Object.keys(stored())).toEqual(['s1']);
+        expect(stored().s1.totalAttempts).toBe(3);
+        const reloaded = await openTab();
+        expect(Object.keys(reloaded.sessions)).toEqual(['s1']);
     });
 });

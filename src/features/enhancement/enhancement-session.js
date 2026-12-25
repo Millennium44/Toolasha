@@ -1064,6 +1064,9 @@ export function foldSessions(ordered) {
         ...(newest.mergedFrom || []),
         ...older.flatMap((session) => [...(session.mergedFrom || []), session.id]),
     ];
+    // Each run as it was, for a sync that keeps another device's copy of this one: the runs would be in no session
+    // then (see planCopies in enhancement-storage.js)
+    newest.mergedParts = [...(newest.mergedParts || []), ...older.map((session) => structuredClone(session))];
     return newest;
 }
 
