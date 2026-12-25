@@ -46,6 +46,7 @@ import { isSkillingActionType, runningActionTypeHrid, skillingConsumables } from
 import { currentTarget, loadTarget } from '../../utils/consumable-target.js';
 import combatStatsDataCollector from './combat-stats-data-collector.js';
 import { calculatePlayerStats, describeLuckAdjustment } from './combat-stats-calculator.js';
+import { statsGaps } from './stats-gaps.js';
 import {
     combatProfitView,
     profitPanel,
@@ -553,6 +554,7 @@ registerRow({
                 Math.round(bankedTotal(stats)),
                 Math.round(stats.dailyProfit.value),
                 stats.keyCosts?.estimated ? 'k' : '',
+                statsGaps(stats).list,
             ].join('~')
         );
         const luckNotes = [
@@ -577,6 +579,8 @@ registerRow({
             container,
             party.map((stats) => {
                 const banked = bankedTotal(stats);
+                // Something left unpriced: the figures are not the whole, marked as on the Party Loot panel
+                const gap = statsGaps(stats).list ? '*' : '';
 
                 return [
                     {
@@ -588,11 +592,11 @@ registerRow({
                     { text: '🪙' },
                     {
                         // A key costed from value-map materials makes the net an estimate
-                        text: `${stats.keyCosts?.estimated ? '~' : ''}${formatLargeNumber(Math.round(banked))}`,
+                        text: `${stats.keyCosts?.estimated ? '~' : ''}${formatLargeNumber(Math.round(banked))}${gap}`,
                         color: banked >= 0 ? ROW_COLORS.good : ROW_COLORS.bad,
                     },
                     {
-                        text: `${formatLargeNumber(Math.round(stats.dailyProfit.value))}/day`,
+                        text: `${formatLargeNumber(Math.round(stats.dailyProfit.value))}/day${gap}`,
                         color: ROW_COLORS.dim,
                         push: true,
                     },
@@ -609,7 +613,10 @@ registerRow({
         const luckNotes = [
             ...new Set(party.flatMap((stats) => (stats.chestLuckAdjustments || []).map(describeLuckAdjustment))),
         ];
-        container.title = luckNotes.join('\n');
+        const leftOut = party
+            .filter((stats) => statsGaps(stats).list)
+            .map((stats) => `* ${stats.name || 'You'}, left out: ${statsGaps(stats).list}.`);
+        container.title = [...luckNotes, ...leftOut].join('\n');
     },
     // Party Loot rather than the Profit panel: this tile is a coin figure per
     // character, and the question it raises is *what* each of them picked up.

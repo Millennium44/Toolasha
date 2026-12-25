@@ -63,6 +63,7 @@ vi.mock('./combat-stats-calculator.js', () => ({
         consumableCosts: { bid: 0, value: 0 },
         keyCosts: { bid: 0, value: 0 },
         consumableBreakdown: player.consumableBreakdown || [],
+        unpricedKeys: player.unpricedKeys || [],
     }),
     describeLuckAdjustment: () => '',
 }));
@@ -481,5 +482,21 @@ describe('Consumables run-out with bought but unclaimed stock', () => {
         const text = renderRow('consumables');
         expect(text).toContain('You:5h');
         expect(text).toContain('Party:1h');
+    });
+});
+
+describe('Total Profit with unpriced drops, food or keys', () => {
+    test('marks both figures, as the Party Loot panel does, and a fully priced run is not marked', () => {
+        collector.data = run({ name: 'Alice', income: 100 });
+        game.dmHandlers.character_switching();
+        expect(renderRow('totalProfit')).not.toContain('*');
+        const clean = versionOf('totalProfit');
+
+        collector.data = run({ name: 'Alice', income: 100, unpricedKeys: ['/items/chimerical_chest_key'] });
+        game.dmHandlers.character_switching();
+        expect(renderRow('totalProfit')).toContain('100*');
+        expect(renderRow('totalProfit')).toContain('1.00K/day*');
+        expect(titleOf('totalProfit')).toContain('no price');
+        expect(versionOf('totalProfit')).not.toBe(clean);
     });
 });

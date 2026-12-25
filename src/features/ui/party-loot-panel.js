@@ -49,6 +49,7 @@ import { DUNGEON_CHEST_ENTRY_KEYS, DUNGEON_CHEST_CHEST_KEYS } from '../../utils/
 import combatStatsDataCollector from '../combat-stats/combat-stats-data-collector.js';
 import { liveRunSeconds } from '../../utils/combat-run-clock.js';
 import { calculatePlayerStats } from '../combat-stats/combat-stats-calculator.js';
+import { statsGaps } from '../combat-stats/stats-gaps.js';
 import {
     loadSessionsWithStatus,
     combineSessions,
@@ -173,14 +174,7 @@ function guessMark(stats) {
  * @returns {{drops: string, food: string, keys: string, all: string}} '' where nothing is left out
  */
 function gapsOf(stats) {
-    const count = (list, keep) => (list || []).filter(keep).length;
-    const dropCount = count(stats?.incomeItems, (item) => item.unpriced?.value);
-    const foodCount = count(stats?.consumableBreakdown, (item) => item.priceValue === null);
-    const keyCount = stats?.unpricedKeys?.length || 0;
-    const drops = dropCount ? `${dropCount} drop type${dropCount === 1 ? '' : 's'} not fully priced` : '';
-    const food = foodCount ? `${foodCount} consumable${foodCount === 1 ? '' : 's'} with no price` : '';
-    const keys = keyCount ? `${keyCount} key type${keyCount === 1 ? '' : 's'} with no price` : '';
-    const all = [drops, food, keys].filter(Boolean).join(', ');
+    const { drops, food, keys, list } = statsGaps(stats);
     // Before the first market download every item reads as unpriced, which is not what is wrong with it
     const loading = marketAPI.isLoaded?.() === false;
     return {
@@ -188,8 +182,8 @@ function gapsOf(stats) {
         food,
         keys,
         all:
-            all &&
-            (loading ? 'Market prices are not loaded yet, so these figures leave value out.' : `Left out: ${all}.`),
+            list &&
+            (loading ? 'Market prices are not loaded yet, so these figures leave value out.' : `Left out: ${list}.`),
     };
 }
 
