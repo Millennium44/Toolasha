@@ -3362,10 +3362,13 @@ class Storage {
                 );
                 this._inFlightWrites.add(inFlight);
                 this._inFlightEntries.set(timerKey, pending);
+                // Told if the key is replaced (a delete, a plain write) while this one is out
+                const watch = this._carry(timerKey, null);
                 let success;
                 try {
                     success = await inFlight;
                 } finally {
+                    this._releaseCarry(timerKey, watch);
                     this._inFlightWrites.delete(inFlight);
                     if (this._inFlightEntries.get(timerKey) === pending) this._inFlightEntries.delete(timerKey);
                 }
@@ -3391,6 +3394,14 @@ class Storage {
                         this._flushFailures.delete(timerKey);
                         for (const r of pending.resolvers) r(false);
                         return;
+                    }
+
+                    // A newer value queued while this one was out stands for it only if it lands. It failed, so the
+                    // queued one goes over it, as `_requeue` would put it
+                    const newer = this.pendingWrites.get(timerKey);
+                    if (pending.keepFailed && newer?.keepFailed && !watch.superseded && !pending.commit.landed) {
+                        newer.holdsFailed = true;
+                        this._requeue(key, pending);
                     }
 
                     // `_writeGeneration` still naming this write is what says nothing
