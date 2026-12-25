@@ -313,6 +313,9 @@ export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
             sameRules &&
             (room.entryCount > priorEntries || (continuing && before.rules === next.rules && !!before.counted));
         if (countedEntry) next.counted = true;
+        // Whether the entry now being fought was judged against a prediction, for the clear that may follow it in a
+        // later update. Absent on a room last seen by a build that did not note it
+        if (continuing && typeof before.judged === 'boolean') next.judged = before.judged;
         nextSeen[room.coord] = next;
         if (
             !before ||
@@ -342,8 +345,10 @@ export function foldFloorOutcomes(totals, seen, rooms, options = {}) {
 
         const key = outcomeKey(subjectHrid, roomLevel);
         const predicted = predictedFor ? rateOrNaN(predictedFor(subjectHrid, roomLevel, kind)) : NaN;
+        if (newEntries > 0) next.judged = Number.isFinite(predicted);
+        const entryJudged = next.judged;
         const count = (bucket) =>
-            countEntries(bucket, { subjectHrid, kind, roomLevel }, { newEntries, newClear, predicted });
+            countEntries(bucket, { subjectHrid, kind, roomLevel }, { newEntries, newClear, predicted, entryJudged });
         nextTotals[key] = countUnderRules(nextTotals[key], count, countedEntry ? rules.keyFor(subjectHrid) : null);
         changed = true;
     }
@@ -368,10 +373,11 @@ function countUnderRules(held, count, rulesKey) {
  * A bucket with one room's new entries and clear added.
  * @param {Object|undefined} held - The bucket so far
  * @param {{subjectHrid: string, kind: string, roomLevel: number}} room
- * @param {{newEntries: number, newClear: number, predicted: number}} seen - `predicted` is NaN without a sim
+ * @param {{newEntries: number, newClear: number, predicted: number, entryJudged: boolean|undefined}} seen -
+ *   `predicted` is NaN without a sim. `entryJudged` says whether the room's latest entry was judged
  * @returns {Object}
  */
-function countEntries(held, { subjectHrid, kind, roomLevel }, { newEntries, newClear, predicted }) {
+function countEntries(held, { subjectHrid, kind, roomLevel }, { newEntries, newClear, predicted, entryJudged }) {
     const bucket = rotateCohortForFingerprint(held || { subjectHrid, kind, roomLevel, attempts: 0, clears: 0 });
     const clears = bucket.clears + newClear;
     // The full-kit cohort: attempts folded with a prediction in effect at
@@ -391,21 +397,27 @@ function countEntries(held, { subjectHrid, kind, roomLevel }, { newEntries, newC
     const nextAttempts = Math.max(bucket.attempts + newEntries, clears);
     const counted = nextAttempts - bucket.attempts;
     const priorJudged = Number(bucket.fullKitJudged) || 0;
-    const cohort = Number.isFinite(predicted)
-        ? {
-              fullKitJudged: priorJudged + counted,
-              // A clear whose attempt never entered the cohort (folded
-              // before these counters, or without a prediction) does not
-              // get its clear judged either — clears can never outnumber
-              // the attempts they are judged against
-              fullKitJudgedClears: Math.min(
-                  (Number(bucket.fullKitJudgedClears) || 0) + newClear,
-                  priorJudged + counted
-              ),
-              fullKitExpected: (Number(bucket.fullKitExpected) || 0) + predicted * counted,
-              fullKitVariance: (Number(bucket.fullKitVariance) || 0) + predicted * (1 - predicted) * counted,
-          }
-        : {};
+    const judgedNow = Number.isFinite(predicted) ? counted : 0;
+    // A clear is judged when its own attempt was, and only then. The sim often finishes, or its result is lost to a
+    // reload, between the entry and the clear: going by the prediction at the clear added wins no judged attempt had
+    // made, and dropped wins of attempts that stayed judged as losses. Without a note on the entry (an attempt first
+    // counted here, or a room last seen by an older build) the prediction at the clear is all there is
+    const clearJudged =
+        newClear > 0 && (counted > 0 || entryJudged === undefined ? Number.isFinite(predicted) : entryJudged);
+    const cohort =
+        Number.isFinite(predicted) || (clearJudged && priorJudged > 0)
+            ? {
+                  fullKitJudged: priorJudged + judgedNow,
+                  // Clears can never outnumber the attempts they are judged against
+                  fullKitJudgedClears: Math.min(
+                      (Number(bucket.fullKitJudgedClears) || 0) + (clearJudged ? newClear : 0),
+                      priorJudged + judgedNow
+                  ),
+                  fullKitExpected: (Number(bucket.fullKitExpected) || 0) + (judgedNow ? predicted * judgedNow : 0),
+                  fullKitVariance:
+                      (Number(bucket.fullKitVariance) || 0) + (judgedNow ? predicted * (1 - predicted) * judgedNow : 0),
+              }
+            : {};
     return {
         ...bucket,
         subjectHrid,

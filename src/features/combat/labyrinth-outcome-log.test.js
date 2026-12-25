@@ -492,6 +492,88 @@ describe('the full-kit cohort', () => {
         expect(state.totals[MIMIC].fullKitVariance).toBeCloseTo(3 * 0.25 * 0.75, 10);
     });
 
+    describe('a clear is judged only when its own attempt was', () => {
+        // One judged loss on an earlier floor, so the bucket has room for a clear that is not its own
+        const RULES = { sighting: 'now', keyFor: () => 'now' };
+        const fold = (state, scope, room, rate, rules = null) =>
+            foldFloorOutcomes(state.totals, state.seen, readFloorRooms(grid([combat(room)])), {
+                scope,
+                rules,
+                predictedFor: () => rate,
+            });
+        const oneJudgedLoss = (rules = null) => {
+            const seen = fold({ totals: {}, seen: {} }, 'run|1', { entryCount: 0 }, 0.25, rules);
+            return fold(seen, 'run|1', { entryCount: 1 }, 0.25, rules);
+        };
+
+        test('a sim that finishes during the fight does not add a win no judged attempt made', () => {
+            let state = fold(oneJudgedLoss(), 'run|2', { entryCount: 1 }, null);
+            state = fold(state, 'run|2', { entryCount: 1 }, 0.6);
+            state = fold(state, 'run|2', { entryCount: 1, isCleared: true }, 0.6);
+            expect(state.totals[MIMIC]).toMatchObject({
+                attempts: 2,
+                clears: 1,
+                fullKitJudged: 1,
+                fullKitJudgedClears: 0,
+                fullKitExpected: 0.25,
+            });
+        });
+
+        test('a prediction lost before the clear keeps the win of the attempt it was made for', () => {
+            let state = fold(oneJudgedLoss(), 'run|2', { entryCount: 1 }, 0.6);
+            state = fold(state, 'run|2', { entryCount: 1, isCleared: true }, null);
+            expect(state.totals[MIMIC]).toMatchObject({ clears: 1, fullKitJudged: 2, fullKitJudgedClears: 1 });
+            expect(state.totals[MIMIC].fullKitExpected).toBeCloseTo(0.85, 10);
+            expect(state.totals[MIMIC].predicted).toBe(0.6);
+        });
+
+        test('a room retried goes by its latest attempt', () => {
+            let state = fold(oneJudgedLoss(), 'run|2', { entryCount: 1 }, null);
+            state = fold(state, 'run|2', { entryCount: 2 }, 0.6);
+            state = fold(state, 'run|2', { entryCount: 2, isCleared: true }, 0.6);
+            expect(state.totals[MIMIC]).toMatchObject({ attempts: 3, fullKitJudged: 2, fullKitJudgedClears: 1 });
+        });
+
+        test('the count under the current rules follows the same rule', () => {
+            let state = fold(oneJudgedLoss(RULES), 'run|2', { entryCount: 1 }, null, RULES);
+            state = fold(state, 'run|2', { entryCount: 1, isCleared: true }, 0.6, RULES);
+            expect(state.totals[MIMIC].byRules.now).toMatchObject({
+                attempts: 2,
+                clears: 1,
+                fullKitJudged: 1,
+                fullKitJudgedClears: 0,
+            });
+        });
+
+        test('a room last seen by an older build goes by the prediction at the clear, as it did', () => {
+            const state = fold(oneJudgedLoss(), 'run|2', { entryCount: 1 }, 0.6);
+            for (const room of Object.values(state.seen)) delete room.judged;
+            const cleared = fold(state, 'run|2', { entryCount: 1, isCleared: true }, 0.6);
+            expect(cleared.totals[MIMIC]).toMatchObject({ fullKitJudged: 2, fullKitJudgedClears: 1 });
+        });
+
+        test('over many random rooms the judged clears are those of the judged attempts', () => {
+            let seed = 7;
+            const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+            let state = { totals: {}, seen: {} };
+            let judged = 0;
+            let judgedClears = 0;
+            for (let room = 0; room < 400; room++) {
+                let entryCount = 0;
+                for (let won = false; !won && entryCount < 6;) {
+                    const known = rand() < 0.5;
+                    won = rand() < 0.4;
+                    state = fold(state, `run|${room}`, { entryCount: ++entryCount }, known ? 0.4 : null);
+                    if (known) judged++;
+                    if (!won) continue;
+                    state = fold(state, `run|${room}`, { entryCount, isCleared: true }, rand() < 0.5 ? 0.4 : null);
+                    if (known) judgedClears++;
+                }
+            }
+            expect(state.totals[MIMIC]).toMatchObject({ fullKitJudged: judged, fullKitJudgedClears: judgedClears });
+        });
+    });
+
     test('a stored bucket inflated by the old double-count is repaired on read', () => {
         // Judged can never truly exceed the bucket's attempts; the overrun is
         // the double-count, and expected/variance scale down with it
