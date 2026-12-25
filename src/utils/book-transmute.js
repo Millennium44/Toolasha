@@ -49,7 +49,9 @@
  * negative binomial: mean N / q, which is E * N). The range is a seeded simulation of the real process (so
  * counts above 1 and a table that does not sum to 1 are covered too); past `SIMULATE_MAX_BOOKS` books the
  * per-book spread is simulated once and the sum treated as normal, which is what a sum of that many
- * independent per-book costs is.
+ * independent per-book costs is. Only the spread is sampled there, around the exact E * N. A sampled mean's
+ * error grows with N while the spread grows with its square root, so on a big order it would move the whole range
+ * off the expected count.
  */
 
 /** Books above which the range comes from one simulated book and a normal sum rather than N simulated books */
@@ -491,6 +493,7 @@ export function sourceItemRange({
     const order = [sourceHrid, ...[...retransmute].filter((h) => h !== sourceHrid && h !== targetHrid && all.has(h))];
     const members = new Map(order.map((h) => [h, all.get(h)]));
     const random = seededRandom(seed);
+    const expectedTotal = plan.sourceItemsPerBook * wanted;
     const args = { members, order, sourceHrid, targetHrid, random };
 
     const sample = (count, n) => {
@@ -524,12 +527,11 @@ export function sourceItemRange({
         if (one.length < MIN_TRIALS) return null;
         const oneMean = one.reduce((sum, v) => sum + v, 0) / one.length;
         const oneVariance = one.reduce((sum, v) => sum + (v - oneMean) ** 2, 0) / one.length;
-        const total = oneMean * wanted;
         const oneSpread = Math.sqrt(oneVariance * wanted);
         return {
-            low: Math.max(1, Math.round(total - Z_90 * oneSpread)),
-            median: Math.round(total),
-            high: Math.round(total + Z_90 * oneSpread),
+            low: Math.max(1, Math.round(expectedTotal - Z_90 * oneSpread)),
+            median: Math.round(expectedTotal),
+            high: Math.round(expectedTotal + Z_90 * oneSpread),
         };
     }
 
@@ -561,15 +563,18 @@ export function sourceItemRange({
             results.push(bought);
         }
         results.sort((x, y) => x - y);
-        return { low: quantile(results, 0.1), median: quantile(results, 0.5), high: quantile(results, 0.9) };
+        // The sampled yields' own mean is a little off; put the orders back on the exact one
+        const shift = Math.round(expectedTotal - expectedInputs);
+        const at = (p) => Math.max(1, quantile(results, p) + shift);
+        return { low: at(0.1), median: at(0.5), high: at(0.9) };
     }
     // Many inputs per order: the inputs to reach N add up to a normal (a renewal count)
     const variance = yields.reduce((sum, v) => sum + (v - mean) ** 2, 0) / yields.length;
     const spread = Math.sqrt((wanted * variance) / mean ** 3);
     return {
-        low: Math.max(1, Math.round(expectedInputs - Z_90 * spread)),
-        median: Math.round(expectedInputs),
-        high: Math.round(expectedInputs + Z_90 * spread),
+        low: Math.max(1, Math.round(expectedTotal - Z_90 * spread)),
+        median: Math.round(expectedTotal),
+        high: Math.round(expectedTotal + Z_90 * spread),
     };
 }
 

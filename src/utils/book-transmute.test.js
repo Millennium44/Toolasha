@@ -517,3 +517,45 @@ describe('sourceItemRange: a drop worth many targets keeps its surplus on a larg
         expect(result.high).toBeGreaterThan(result.median);
     });
 });
+
+describe('sourceItemRange: an order of a few hundred inputs of an 800-at-a-time drop', () => {
+    test('its median sits on the expected count, whichever yields were sampled', () => {
+        const table = [
+            { itemHrid: '/items/target', dropRate: 0.05, minCount: 800, maxCount: 800 },
+            { itemHrid: '/items/other', dropRate: 0.95, minCount: 1, maxCount: 1 },
+        ];
+        const members = new Map([['/items/source', { successRate: 0.5, table }]]);
+        const input = { sourceHrid: '/items/source', targetHrid: '/items/target', members, books: 16_000 };
+        // 20 drops at one chance in 40: 800 inputs expected
+        const medians = [1, 2, 3, 4, 5, 6].map((seed) => sourceItemRange({ ...input, seed, timeLimitMs: 1e9 }).median);
+        for (const median of medians) expect(Math.abs(median - 800)).toBeLessThan(45);
+    });
+});
+
+describe('sourceItemRange: the range of a big order is centered on the expected count', () => {
+    // One charm into another at 5% (advanced charms), and Star Fragments' 800 at a time
+    const single = [{ itemHrid: '/items/target', dropRate: 0.05, minCount: 1, maxCount: 1 }];
+    const many = [
+        { itemHrid: '/items/target', dropRate: 0.05, minCount: 800, maxCount: 800 },
+        { itemHrid: '/items/other', dropRate: 0.95, minCount: 1, maxCount: 1 },
+    ];
+
+    test.each([
+        ['one at a time', single, 20_000],
+        ['one at a time, a huge order', single, 1_000_000],
+        ['800 at a time', many, 20_000_000],
+    ])('%s', (_name, table, books) => {
+        const members = new Map([['/items/source', { successRate: 0.5, table }]]);
+        const input = { sourceHrid: '/items/source', targetHrid: '/items/target', members };
+        const expected = chainPlan(input).sourceItemsPerBook * books;
+
+        for (const seed of [1, 2, 3, 4, 5]) {
+            const range = sourceItemRange({ ...input, books, seed, timeLimitMs: 1e9 });
+            expect(range.median).toBe(Math.round(expected));
+            expect(range.low).toBeLessThan(expected);
+            expect(range.high).toBeGreaterThan(expected);
+            // The spread itself is unchanged: 1.28 standard deviations of the count each way
+            expect(range.high - range.low).toBeLessThan(expected * 0.05);
+        }
+    });
+});
