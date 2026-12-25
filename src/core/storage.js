@@ -705,6 +705,8 @@ class Storage {
         this._restoreWarned = new Set();
         this._reconnecting = false; // Guard against concurrent reconnection attempts
         this._dbNulledReason = null; // Track why db was last set to null
+        /** @type {Array<{asked: number, deadline: number, resolve: Function}>} See `_awaitConnection` */
+        this._connectionWaiters = [];
         this._lastReconnectFailureAt = 0; // When a reconnect last gave up, so waits do not pile up
 
         /**
@@ -4781,6 +4783,8 @@ class Storage {
         }
         this.db = db;
         this._dbNulledReason = null;
+        // Now, before a caller that finds the connection back can write ahead of those still waiting for it
+        this._answerConnectionWaiters();
         // Every adoption is a new generation, so an operation that started on
         // the old connection can tell that it must not close this one.
         this._connectionGeneration += 1;
@@ -4863,17 +4867,45 @@ class Storage {
         if (!lost) return false;
         if (this._lastReconnectFailureAt && Date.now() - this._lastReconnectFailureAt < 30_000) return false;
 
-        const deadline = Date.now() + timeoutMs;
-        while (!this.db && Date.now() < deadline) {
-            if (!this._reconnecting) {
+        // One queue for everyone waiting, answered in the order they asked: each polling on its own timer let a
+        // later caller go first, and its write was then overwritten by the older one
+        const asked = Date.now();
+        return new Promise((resolve) => {
+            this._connectionWaiters.push({ asked, deadline: asked + timeoutMs, resolve });
+            if (this._connectionWaiters.length === 1) this._pollConnection();
+        });
+    }
+
+    /**
+     * Keep a reconnection going while anyone is waiting for one.
+     * @private
+     */
+    async _pollConnection() {
+        while (this._connectionWaiters.length > 0) {
+            if (!this.db && !this._reconnecting) {
                 // Nobody is bringing it back; start, but do not await — the loop
-                // below watches for the result and the timeout bounds the wait
+                // below watches for the result and each waiter's deadline bounds it
                 this._reconnect();
             }
             await new Promise((resolve) => setTimeout(resolve, 100));
-            if (this._lastReconnectFailureAt && this._lastReconnectFailureAt > deadline - timeoutMs) break;
+            this._answerConnectionWaiters();
         }
-        return Boolean(this.db);
+    }
+
+    /**
+     * Answer, in the order they asked, everyone whose wait is over: all of them once there is a connection, else
+     * those whose time is up or whose wait has seen a reconnection fail.
+     * @private
+     */
+    _answerConnectionWaiters() {
+        const connected = Boolean(this.db);
+        const now = Date.now();
+        this._connectionWaiters = this._connectionWaiters.filter(({ asked, deadline, resolve }) => {
+            const failed = this._lastReconnectFailureAt > asked;
+            if (!connected && now < deadline && !failed) return true;
+            resolve(connected);
+            return false;
+        });
     }
 
     /**

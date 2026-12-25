@@ -391,6 +391,18 @@ describe('a key written more often than the debounce delay', () => {
             await storage.flushAll();
             expect(fake.disk.get('books')).toBe(99);
         });
+
+        test('two saves made while the connection is away land in the order they were made', async () => {
+            storage._adoptConnection(fake.db);
+            // Back 2040 ms after the drop: between the first caller's polls and the second's
+            opensAfter(1540);
+            fake.db.onclose();
+            storage.set('books', 1, 'settings');
+            await vi.advanceTimersByTimeAsync(50);
+            storage.set('books', 2, 'settings');
+            await vi.advanceTimersByTimeAsync(10_000);
+            expect(fake.disk.get('books')).toBe(2);
+        });
     });
 
     test('a write asked for while a flush lands an older value is not told that one saved it', async () => {
