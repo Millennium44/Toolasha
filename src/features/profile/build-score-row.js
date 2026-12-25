@@ -390,8 +390,9 @@ registerRow({
         ]
             .map((value) => Number(value || 0).toFixed(1))
             .join('|');
-        // The "≥" can come or go with every figure unchanged
-        return `${figures}|${score.incomplete ? 'atLeast' : ''}`;
+        // A "≥" can come or go with every figure unchanged
+        const floors = [score.incomplete, score.skillerIncomplete, score.guildShrineUnpricedCredits > 0];
+        return `${figures}|${floors.map(Number).join('')}`;
     },
     render: (container) => {
         buildScore.ensureWatching();
@@ -420,12 +421,12 @@ registerRow({
         // components; the guild tokens behind it still have no price.
         const shrineLine =
             score.guildShrine > 0
-                ? `Guild shrines ${score.guildShrine.toFixed(1)} (+${score.guildShrineTokens} tokens, unpriced)\n`
+                ? `Guild shrines ${score.guildShrineUnpricedCredits > 0 ? '≥ ' : ''}${score.guildShrine.toFixed(1)} (+${score.guildShrineTokens} tokens, unpriced)\n`
                 : '';
         container.title =
             `Equipment ${score.equipment.toFixed(1)} · Abilities ${score.ability.toFixed(1)} · ` +
             `House ${score.house.toFixed(1)} · Shrines ${(score.guildShrineCombat || 0).toFixed(1)}\n` +
-            `Skiller ${score.skillerTotal.toFixed(1)}\n` +
+            `Skiller ${score.skillerIncomplete ? '≥ ' : ''}${score.skillerTotal.toFixed(1)}\n` +
             shrineLine +
             (score.incomplete ? 'At least this much: something in the build has no price.\n' : '') +
             'The same score as your profile card: the build’s cost in millions of coins.\n' +
