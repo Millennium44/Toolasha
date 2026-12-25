@@ -159,6 +159,82 @@ describe('dungeon keys', () => {
     });
 });
 
+describe('an item only one half of the pair could price', () => {
+    /** Loot, food and keys as calculatePlayerStats reports them */
+    const stats = (over) => ({
+        dailyIncome: { ask: 24000, bid: 12000 },
+        dailyConsumableCosts: 2400,
+        expPerHour: 5000,
+        incomeItems: [],
+        consumableBreakdown: [],
+        keyBreakdown: [],
+        unpricedKeys: [],
+        ...over,
+    });
+    const loot = (itemHrid, unpriced, over) => ({ itemHrid, count: 3, unpriced: { ask: unpriced }, ...over });
+
+    const pairOf = async (gaps, runStats) => {
+        game.snapshot = snapshot();
+        Object.assign(game.snapshot.zones[0], gaps);
+        game.stats = runStats;
+        await send(battle('2026-08-04T10:00:00Z'));
+        game.archived = [archivedSession('2026-08-04T10:00:00Z')];
+        bump();
+        await send(battle('2026-08-04T11:00:00Z'));
+        return game.recorded[0];
+    };
+
+    test('is named on the pair, whichever half it was, food and keys included', async () => {
+        const pair = await pairOf(
+            {
+                unpricedDrops: ['/items/quiver', '/items/both'],
+                unpricedCosts: ['/items/coffee', '/items/chest_key'],
+            },
+            stats({
+                incomeItems: [
+                    loot('/items/quiver', false),
+                    loot('/items/both', true),
+                    loot('/items/cape', true),
+                    loot('/items/gem', false),
+                    loot('/items/coin', false),
+                    loot('/items/den_chest', true, { isOpenable: true }),
+                    loot('/items/none_dropped', true, { count: 0 }),
+                ],
+                consumableBreakdown: [
+                    { itemHrid: '/items/coffee', count: 5, pricePerItem: 10 },
+                    { itemHrid: '/items/donut', count: 5, pricePerItem: null },
+                    { itemHrid: '/items/tea', count: 5, pricePerItem: 7 },
+                ],
+                keyBreakdown: [{ itemHrid: '/items/chest_key' }],
+                unpricedKeys: ['/items/entry_key'],
+            })
+        );
+        expect(pair.pricedOnOneSide).toEqual([
+            '/items/quiver',
+            '/items/cape',
+            '/items/coffee',
+            '/items/donut',
+            '/items/chest_key',
+            '/items/entry_key',
+        ]);
+        // The figures themselves are as they were
+        expect(pair).toMatchObject({ predicted: 1000, actual: 900 });
+    });
+
+    test('is not claimed when both halves agree', async () => {
+        const pair = await pairOf(
+            { unpricedDrops: ['/items/quiver'], unpricedCosts: [] },
+            stats({ incomeItems: [loot('/items/quiver', true), loot('/items/gem', false)] })
+        );
+        expect('pricedOnOneSide' in pair).toBe(false);
+    });
+
+    test('is not claimed against a forecast saved before it recorded what it left out', async () => {
+        const pair = await pairOf({}, stats({ incomeItems: [loot('/items/quiver', true)] }));
+        expect('pricedOnOneSide' in pair).toBe(false);
+    });
+});
+
 describe('party fights', () => {
     test('a session with more than one player is not paired against the solo forecast', async () => {
         const party = ['Millennium44', 'Mate'];

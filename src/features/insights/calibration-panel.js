@@ -239,7 +239,11 @@ function combatProvenance(record) {
             : record.fingerprintMatch === false
               ? 'Gear DIFFERED from the sim run — the forecast is about another loadout.'
               : 'Whether the gear matched the sim run could not be determined.';
-    return `${age}\n${gear}`;
+    const oneSided = record.pricedOnOneSide || [];
+    const pricing = oneSided.length
+        ? `\nOnly one side had a price for ${oneSided.map(actionLabel).join(', ')}, so part of this gap is pricing.`
+        : '';
+    return `${age}\n${gear}${pricing}`;
 }
 
 /**
@@ -278,6 +282,8 @@ function drawCombatCaveats(card, combatRecords) {
     if (medianAge !== null) parts.push(`snapshot ${shortDuration(medianAge / 1000)} old (median)`);
     if (mismatched) parts.push(`${mismatched} of ${combatRecords.length} in different gear`);
     if (unknown) parts.push(`${unknown} gear unknown`);
+    const oneSided = combatRecords.filter((record) => record.pricedOnOneSide?.length).length;
+    if (oneSided) parts.push(`${oneSided} with an item only one side could price`);
 
     // Pairs stamped by a different script version were forecast by a different
     // sim — pooled in, an engine fix reads as prediction drift. The newest
@@ -295,7 +301,8 @@ function drawCombatCaveats(card, combatRecords) {
             'Combat forecasts come from the saved all-zones simulation, not a live calculator. ' +
                 'A pair measured against an aged snapshot or different gear says less about the sim ' +
                 'than about what changed since it ran — and a pair from an older script version was ' +
-                'forecast by a different sim, so an engine fix in between reads as drift.'
+                'forecast by a different sim, so an engine fix in between reads as drift. An item with a price ' +
+                'in only one of the two figures puts its whole value into the deviation.'
         )
     );
 }

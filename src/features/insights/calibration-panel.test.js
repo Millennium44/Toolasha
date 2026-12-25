@@ -191,6 +191,23 @@ describe('the panel', () => {
         expect(text()).toContain('92%');
     });
 
+    test('says which combat runs held an item only one side could price', () => {
+        store.records = Array.from({ length: 3 }, (_, i) => ({
+            ...pair('combat', 1_000_000, 800_000, i + 1),
+            actionHrid: '/actions/combat/rat_cave',
+            difficultyTier: 1,
+            fingerprintMatch: true,
+            ...(i === 0 ? { pricedOnOneSide: ['/items/rare_cape'] } : {}),
+        }));
+
+        calibrationPanel.show({ remember: false });
+
+        expect(text()).toContain('1 with an item only one side could price');
+        const titled = [...document.querySelectorAll('[title*="part of this gap is pricing"]')];
+        expect(titled.length).toBeGreaterThan(0);
+        expect(titled[0].title).toContain('Rare cape');
+    });
+
     test('draws enhancement runs as percentiles, even with no rate pairs at all', () => {
         store.enhancing = [
             {

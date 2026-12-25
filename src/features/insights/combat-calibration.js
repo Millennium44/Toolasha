@@ -64,6 +64,33 @@ import { runningCombatAction } from '../../utils/combat-actions.js';
  */
 const MAX_PENDING = 8;
 
+/**
+ * What the run looted or used that only one half of the pair had a price for. Such an item is counted on one side
+ * and left out on the other, so part of the gap is pricing, not the simulator. One neither half priced is left out
+ * of both and says nothing.
+ * @param {{unpricedDrops?: string[], unpricedCosts?: string[]}} forecast - The forecast's snapshot row, as captured
+ * @param {Object} stats - `calculatePlayerStats` of the run
+ * @returns {string[]} Item HRIDs; empty too when the forecast predates the fields and cannot say
+ */
+export function pricedOnOneSide(forecast, stats) {
+    if (!Array.isArray(forecast?.unpricedDrops) || !Array.isArray(forecast?.unpricedCosts)) return [];
+    const drops = new Set(forecast.unpricedDrops);
+    const costs = new Set(forecast.unpricedCosts);
+    const out = new Set();
+    // Read at the ask, the side `actual` is on. A chest is left alone: it is marked for any content without a price,
+    // which both halves leave out alike, and a forecast saved before chests were marked would always differ
+    for (const item of stats?.incomeItems || []) {
+        if (item?.isOpenable) continue;
+        if (item?.count > 0 && Boolean(item.unpriced?.ask) !== drops.has(item.itemHrid)) out.add(item.itemHrid);
+    }
+    for (const item of stats?.consumableBreakdown || []) {
+        if (item?.count > 0 && (item.pricePerItem === null) !== costs.has(item.itemHrid)) out.add(item.itemHrid);
+    }
+    for (const key of stats?.keyBreakdown || []) if (costs.has(key?.itemHrid)) out.add(key.itemHrid);
+    for (const keyHrid of stats?.unpricedKeys || []) if (!costs.has(keyHrid)) out.add(keyHrid);
+    return [...out];
+}
+
 class CombatCalibration {
     constructor() {
         this.initialized = false;
@@ -157,6 +184,9 @@ class CombatCalibration {
                 difficultyTier: zone.difficultyTier,
                 predicted: row.profitPerHour,
                 predictedXpPerHour: Number.isFinite(row.xpPerHour) ? row.xpPerHour : null,
+                // What the forecast left out for want of a price, compared with the run when it finishes
+                unpricedDrops: row.unpricedDrops,
+                unpricedCosts: row.unpricedCosts,
                 snapshotSavedAt: snapshot.savedAt ?? null,
                 fingerprintMatch,
                 capturedAt: Date.now(),
@@ -265,6 +295,7 @@ class CombatCalibration {
             const actual = (stats.dailyIncome.ask - costs) / 24;
             const actualBid = (stats.dailyIncome.bid - costs) / 24;
             if (!Number.isFinite(actual)) return;
+            const oneSided = pricedOnOneSide(context, stats);
 
             await predictionCalibration.addRecord({
                 id: `combat|${key}`,
@@ -283,6 +314,8 @@ class CombatCalibration {
                 snapshotAgeMs:
                     context.snapshotSavedAt !== null ? Math.max(0, context.capturedAt - context.snapshotSavedAt) : null,
                 fingerprintMatch: context.fingerprintMatch,
+                // Only when there are any, so an ordinary pair stays the size it was
+                ...(oneSided.length ? { pricedOnOneSide: oneSided } : {}),
             });
         } catch (error) {
             console.error('[CombatCalibration] Recording a pair failed:', error);
