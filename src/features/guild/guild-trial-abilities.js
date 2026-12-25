@@ -67,6 +67,12 @@ export const SESSION_KEY_PREFIX = 'guildTrialAbilities';
 export const SESSION_MAX_AGE_MS = 65 * 60 * 1000;
 
 /**
+ * The furthest apart two sessions of one trial can begin: the trial's skilling hour and combat hour, and half an
+ * hour of kits read before its start. Trials begin a day apart on the test server and a week apart on live.
+ */
+export const TRIAL_SESSION_SPAN_MS = 150 * 60 * 1000;
+
+/**
  * When a session was last touched by the trial: its last tick or capture, or
  * its start. Older stored sessions predate the field and fall back to the start.
  * @param {Object|null} session
@@ -80,16 +86,21 @@ export function sessionLastActivity(session) {
 
 /**
  * Whether two sessions are one trial's: they began within {@link SESSION_MAX_AGE_MS} of each other, or the later
- * began before the earlier had been silent that long.
+ * began before the earlier had been silent that long and within {@link TRIAL_SESSION_SPAN_MS} of its start.
  *
  * The silence is the rule every reset here goes by. A trial is a skilling hour and then a combat hour, so a session
- * begun at a reload in the combat hour can start more than an hour after the one it continues.
+ * begun at a reload in the combat hour can start more than an hour after the one it continues. The span is what
+ * silence cannot say: kits read after a trial keep its session active, up to the next trial's start.
+ *
+ * The stored `trialKey` is not compared. Only the combat hour names a boss, so a session in its skilling hour has
+ * no key, or still has the last trial's (one begun by a capture keeps it): one trial's two hours can differ.
  * @param {Object} a - A session
  * @param {Object} b - Another
  * @returns {boolean}
  */
 function sameTrial(a, b) {
     const [earlier, later] = a.startedAt <= b.startedAt ? [a, b] : [b, a];
+    if (later.startedAt - earlier.startedAt > TRIAL_SESSION_SPAN_MS) return false;
     return later.startedAt - Math.max(earlier.startedAt, sessionLastActivity(earlier)) <= SESSION_MAX_AGE_MS;
 }
 

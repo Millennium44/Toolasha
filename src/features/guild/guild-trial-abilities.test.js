@@ -933,6 +933,84 @@ describe('a session continued in the combat hour is the skilling hour’s', () =
         await reloaded.setGuildName('Milky');
         expect(kits(reloaded.session)).toEqual(['id:4']);
     });
+
+    /** The trial before, on another device: active through both its hours, one kit read, naming its boss */
+    const trialBefore = () => ({
+        startedAt: NOW - 180 * MIN,
+        lastActivityAt: NOW - 60 * MIN,
+        guildName: 'Milky',
+        captureTier: null,
+        capturedTiers: [],
+        completedAt: null,
+        players: { 'id:9': { ...snap('Zed', 9, []), capturedAt: NOW - 70 * MIN } },
+        roster: [],
+        trialKey: 'badger',
+    });
+
+    test.each([
+        ['in its skilling hour, naming no boss yet', null],
+        ['in its combat hour, naming another boss', 'swarm'],
+    ])('a pull of the trial before stays out of a trial %s', async (_when, encounter) => {
+        Object.assign(disk, { value: null, saved: null, keys: {}, queued: {}, hold: false });
+        game.characterId = 1;
+        const key = sessionStorageKey('Milky', 1);
+        const s = new GuildTrialAbilities();
+        await s.initialize('Milky');
+        s.setLiveTrialSource(() => encounter);
+        s.noteTrialStart(NOW);
+        s.recordCapture(snap('Bob', 2, []), { at: NOW + MIN });
+
+        // Either device's copy may be the local one
+        expect(kits(mergeStoredSessions(trialBefore(), disk.keys[key]))).toEqual(['id:2']);
+        disk.keys[key] = mergeStoredSessions(disk.keys[key], trialBefore());
+        await s.adoptPulled({ guildHistory: [key] });
+        s.recordCapture(snap('Cleo', 3, []), { at: NOW + 2 * MIN });
+
+        expect(kits(disk.keys[key])).toEqual(['id:2', 'id:3']);
+        expect(kits(s.session)).toEqual(['id:2', 'id:3']);
+        expect(s.session.startedAt).toBe(NOW);
+    });
+
+    test('a write or a restart onto the trial before’s stored copy keeps the two apart', async () => {
+        Object.assign(disk, { value: null, saved: null, keys: {}, queued: {}, hold: false });
+        game.characterId = 1;
+        const key = sessionStorageKey('Milky', 1);
+        disk.keys[key] = trialBefore();
+        const s = new GuildTrialAbilities();
+        await s.initialize(null);
+        s.recordCapture(snap('Bob', 2, []), { at: NOW });
+        await s.setGuildName('Milky');
+
+        expect(kits(s.session)).toEqual(['id:2']);
+        expect(kits(disk.keys[key])).toEqual(['id:2']);
+        expect(s.session.startedAt).toBe(NOW);
+    });
+
+    test('one trial’s two hours naming different bosses are still one trial', async () => {
+        Object.assign(disk, { value: null, saved: null, keys: {}, queued: {}, hold: false });
+        game.characterId = 1;
+        const key = sessionStorageKey('Milky', 1);
+        const s = new GuildTrialAbilities();
+        await s.initialize('Milky');
+        // The last trial's fight; the damage module still names it until the next combat hour
+        s.setLiveTrialSource(() => ({ encounter: 'badger', instance: NOW - 23 * 60 * MIN }));
+        s.recordCapture(snap('Bob', 2, []), { at: NOW - 23 * 60 * MIN });
+        // A kit read 25 minutes before the next start begins its session, ticked to the end of the skilling hour
+        s.recordCapture(snap('Bob', 2, []), { at: NOW - 25 * MIN });
+        for (let minute = 0; minute < 60; minute++) s.noteTrialActivity(NOW + minute * MIN);
+        s.recordCapture(snap('Cleo', 3, []), { at: NOW + 59 * MIN });
+        expect(disk.keys[key].trialKey).toBe('badger');
+
+        // A second device opened late in the combat hour, against this trial's own boss
+        const other = {
+            ...trialBefore(),
+            startedAt: NOW + 110 * MIN,
+            lastActivityAt: NOW + 111 * MIN,
+            trialKey: 'swarm',
+        };
+        expect(kits(mergeStoredSessions(disk.keys[key], other))).toEqual(['id:2', 'id:3', 'id:9']);
+        expect(kits(mergeStoredSessions(other, disk.keys[key]))).toEqual(['id:2', 'id:3', 'id:9']);
+    });
 });
 
 describe('when a capture may end a session', () => {
