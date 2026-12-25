@@ -871,6 +871,98 @@ describe('the sync fold of a skill XP history', () => {
     });
 });
 
+describe('the fold of stored and held XP samples', () => {
+    const MINUTE = 60_000;
+    const merge = (stored, memory) => mergeForKey('xpHistory', 'xpHistory_char1').merge(stored, memory);
+
+    /** The fold as it was before unchanged skills were copied: union by time, sorted, replayed one by one */
+    function replayedFold(stored, memory) {
+        const push = (arr, d) => {
+            if (arr.length && !(d.xp >= arr.at(-1).xp)) return arr;
+            arr.push(d);
+            if (arr.length <= 2) return arr;
+            const trailing = (matches) => {
+                let n = 0;
+                while (n < arr.length && matches(arr[arr.length - 1 - n])) n++;
+                return n;
+            };
+            const recent = trailing((s) => d.t - s.t <= 10 * MINUTE);
+            if (recent > 2) arr.splice(arr.length - recent + 1, recent - 2);
+            const same = trailing((s) => s.xp === d.xp && d.t - s.t <= 60 * MINUTE);
+            if (same > 1) arr.splice(arr.length - same, same - 1);
+            while (arr.length && d.t - arr[0].t > 7 * 24 * 60 * MINUTE) arr.shift();
+            return arr;
+        };
+        const out = {};
+        for (const id of new Set([...Object.keys(stored || {}), ...Object.keys(memory || {})])) {
+            const byTime = new Map();
+            for (const list of [stored?.[id], memory?.[id]]) {
+                for (const s of Array.isArray(list) ? list : [])
+                    if (s?.t !== null && s?.t !== undefined) byTime.set(s.t, s);
+            }
+            out[id] = [...byTime.values()].sort((a, b) => a.t - b.t).reduce(push, []);
+        }
+        return out;
+    }
+
+    test('gives what replaying every sample gives, whatever the two sides hold', () => {
+        let seed = 11;
+        const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+        const pick = (list) => list[Math.floor(random() * list.length)];
+        const series = () => {
+            const out = [];
+            let t = 1_790_000_000_000;
+            let xp = 100;
+            const steps = pick([[11], [5, 6, 11], [30, 61, 3000], [60, 60, 61], [5, 10, 10, 11]]);
+            for (let n = Math.floor(random() * 14); n > 0; n--) {
+                out.push({ t, xp });
+                t += pick(steps) * MINUTE;
+                xp += pick([0, 0, 5, 90]);
+            }
+            return out;
+        };
+        const damage = (list) => {
+            const copy = structuredClone(list);
+            const at = Math.floor(random() * copy.length);
+            const kind = pick(['same', 'same', 'same', 'short', 'extra', 'fell', 'null', 'swap', 'twice', 'missing']);
+            if (kind === 'short') copy.length = at;
+            if (kind === 'extra') copy.push({ t: 1_790_000_000_000 + random() * 1e8, xp: 200 });
+            if (kind === 'fell' && copy[at]) copy[at].xp = 1;
+            if (kind === 'null' && copy.length) copy[at] = null;
+            if (kind === 'swap') copy.reverse();
+            if (kind === 'twice' && copy[at]) copy.splice(at, 0, { ...copy[at], xp: copy[at].xp + 1 });
+            return kind === 'missing' ? undefined : copy;
+        };
+        let copied = 0;
+        for (let i = 0; i < 3000; i++) {
+            const a = series();
+            const stored = { milking: damage(a), brewing: a };
+            const memory = { brewing: damage(a), milking: damage(a), magic: series() };
+            const expected = replayedFold(stored, memory);
+            const merged = merge(stored, memory);
+            if (JSON.stringify(merged) !== JSON.stringify(expected)) expect(merged, `case ${i}`).toEqual(expected);
+            if (a.length > 5 && merged.milking.length === a.length) copied++;
+        }
+        expect(copied).toBeGreaterThan(50);
+        expect(merge(null, undefined)).toEqual({});
+    });
+
+    test('a skill nothing was added to is copied, not sorted and replayed', () => {
+        const series = (n) => Array.from({ length: n }, (_, i) => ({ t: 1_790_000_000_000 + i * 11 * MINUTE, xp: i }));
+        const memory = { milking: series(9), brewing: series(6), magic: series(4) };
+        const stored = structuredClone(memory);
+        memory.milking.push({ t: memory.milking.at(-1).t + 11 * MINUTE, xp: 50 });
+        const sorts = vi.spyOn(Array.prototype, 'sort');
+        const merged = merge(stored, memory);
+        const count = sorts.mock.calls.length;
+        sorts.mockRestore();
+        expect(count).toBe(1);
+        expect(merged).toEqual(memory);
+        // A copy: the series the tracker goes on adding to is not the one handed over
+        expect(merged.brewing).not.toBe(memory.brewing);
+    });
+});
+
 describe('a tracker started after login reads the skills as of now', () => {
     const MINUTE = 60_000;
     let dataManager;

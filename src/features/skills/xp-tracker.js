@@ -9,7 +9,7 @@ import config from '../../core/config.js';
 import { formatKMB } from '../../utils/formatters.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { getSkillHridFromIconHref, getIconHref } from '../../utils/game-lookups.js';
-import { createPersistedRecord, mergeSeriesMaps } from '../../utils/persisted-record.js';
+import { createPersistedRecord, mergeById } from '../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { foldXPSeriesForPull } from '../../utils/xp-series-sync.js';
 import { monthToDateFor } from './skill-checkpoints.js';
@@ -155,26 +155,60 @@ function pushXP(arr, d) {
     }
 }
 
+/** Union of one skill's stored and held samples by timestamp, the held copy winning, in time order */
+const unionSamples = mergeById(
+    (sample) => sample?.t,
+    (a, b) => a.t - b.t
+);
+
+/**
+ * Whether folding a stored series under the held one gives back the held one, sample for sample.
+ *
+ * With the same timestamps on both sides the union is the held series. Replaying that through {@link pushXP}
+ * drops nothing when each sample passes every rule on arrival; the checks below are those rules read
+ * from the sample being added. Anything else (a gap, a repeat, an odd value) answers false and is replayed.
+ * @param {*} stored - One skill's samples as read back
+ * @param {*} memory - The same skill's samples as held
+ * @returns {boolean}
+ */
+function foldsToItself(stored, memory) {
+    if (!Array.isArray(stored) || !Array.isArray(memory) || stored.length !== memory.length) return false;
+    for (let i = 0; i < memory.length; i++) {
+        const sample = memory[i];
+        if (typeof sample?.t !== 'number' || stored[i]?.t !== sample.t) return false;
+        if (i === 0) continue;
+        const previous = memory[i - 1];
+        if (!(sample.t > previous.t && sample.xp >= previous.xp)) return false;
+        // pushXP thins nothing until a series holds more than two samples
+        if (i === 1) continue;
+        if (sample.t - memory[i - 2].t <= WINDOW_10M) return false;
+        if (sample.xp === previous.xp && sample.t - previous.t <= WINDOW_1H) return false;
+        if (sample.t - memory[0].t > WINDOW_1W) return false;
+    }
+    return true;
+}
+
 /**
  * Fold a stored skill map under the in-memory one, series by series.
  *
  * The union of samples per skill, by timestamp, then replayed through
  * {@link pushXP} so the thinning rules (and the "XP never falls" guard) hold
  * over the merged series exactly as they would over one recorded in a single
- * tab.
+ * tab. An action moves one skill, so every other skill's series is recognized
+ * as already folded ({@link foldsToItself}) and copied.
  * @param {Object} stored - skillId → samples, as read back
  * @param {Object} memory - skillId → samples, as held
  * @returns {Object} The merged map
  */
 function mergeXPHistory(stored, memory) {
-    const union = mergeSeriesMaps(
-        (sample) => sample?.t,
-        (a, b) => a.t - b.t
-    )(stored, memory);
     const out = {};
-    for (const [skillId, samples] of Object.entries(union)) {
+    for (const skillId of new Set([...Object.keys(stored || {}), ...Object.keys(memory || {})])) {
+        if (foldsToItself(stored?.[skillId], memory?.[skillId])) {
+            out[skillId] = [...memory[skillId]];
+            continue;
+        }
         const replayed = [];
-        for (const sample of samples) pushXP(replayed, sample);
+        for (const sample of unionSamples(stored?.[skillId], memory?.[skillId])) pushXP(replayed, sample);
         out[skillId] = replayed;
     }
     return out;
