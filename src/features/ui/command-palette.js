@@ -866,7 +866,14 @@ class CommandPalette {
         const at = firstSetting < 0 ? this.commands.length : firstSetting;
         this.commands = [...this.commands.slice(0, at), ...layouts, ...this.commands.slice(at)];
 
+        // A row moved to by hand stays highlighted; the layouts must not put Enter on another command
+        const index = this.selected;
+        const moved = index > 0 ? this.results[index] : null;
         this._render(this.input?.value || '');
+        if (!moved) return;
+        // Pushed past the result limit, the highlight holds its place in the list rather than returning to the top
+        const found = this.results.indexOf(moved);
+        this._select(found < 0 ? index : found);
     }
 
     _build() {
