@@ -408,6 +408,21 @@ function tellRolledBack(entry, key) {
 }
 
 /**
+ * Two queued values of a `keepFailed` record as one: the older one as if it had been stored, the newer folded over
+ * it. A fold that throws leaves the newer value as it is.
+ * @param {Function} fold - The newer write's fold
+ * @param {string} key - Storage key, for the log
+ * @param {*} older - The value whose write failed
+ * @param {*} newer - The value queued now
+ * @returns {*}
+ */
+function foldValues(fold, key, older, newer) {
+    if (older === newer) return newer;
+    const folded = foldForWrite(fold, key, newer, older);
+    return folded === FOLD_DELETE || folded === undefined ? newer : folded;
+}
+
+/**
  * A fold asked for while a plain write of the key is queued. The plain write is a replacement (a reset, a purge)
  * that has not landed yet, so the fold goes into that value, not the disk, which would hand back exactly what it
  * took out. Unless the queued write turns out to have landed after all (it was queued again after a timeout, and
@@ -1918,7 +1933,8 @@ class Storage {
      * @param {*} value - Value to store
      * @param {string} storeName - Object store name (default: 'settings')
      * @param {boolean} immediate - If true, save immediately without debouncing
-     * @param {{fold?: (stored: *, value: *) => *, onLanded?: () => void, onRolledBack?: () => void, retry?: boolean}} [options] - `fold` makes the write a
+     * @param {{fold?: (stored: *, value: *) => *, onLanded?: () => void, onRolledBack?: () => void, retry?: boolean,
+     *   keepFailed?: boolean}} [options] - `fold` makes the write a
      *   read-fold-write in one transaction, run when the write actually lands (after the
      *   debounce): it is handed what is stored then and the value queued, and answers what to
      *   put. For a record several tabs (or a sync pull) write, kept in memory by one of them.
@@ -1934,11 +1950,15 @@ class Storage {
      *   false at once. For a writer that keeps its unsaved edits until `onLanded` (`utils/owed-edits.js`): a newer
      *   `retry` write of the key replaces an older one, so it must carry what that one owed, and a retry stands
      *   down without `onLanded` when the key was written by anyone else since the first try (see `_retryEntry`).
+     *   `keepFailed` (with a `fold` that merges two values of the record) says a newer value does not stand for one
+     *   whose write failed: the failed value is folded under the newer one, once, so both go out. For a writer that
+     *   forgets a value once it has handed it over (a record reset by a character switch and loaded from disk again).
      * @returns {Promise<boolean>} Success status
      */
     async set(key, value, storeName = 'settings', immediate = false, options = {}) {
         const fold = typeof options?.fold === 'function' ? options.fold : null;
         const listeners = listenersOf(options);
+        const keepFailed = Boolean(fold) && options.keepFailed === true;
         if (this._refuseDuringRestore(key, storeName, 'save')) return false;
         // Told now, not at commit: a debounced value sits here for seconds
         // before IndexedDB sees it, and a listener asking "has anything been
@@ -1956,7 +1976,9 @@ class Storage {
         // flush writes it.
         const asked = ++this._askedCount;
         if (!fold || options.retry === true) this._replaceWaiting(`${storeName}:${key}`, asked);
-        if (this._closingForTeardown) return this._debouncedSave(key, value, storeName, fold, listeners, true, asked);
+        if (this._closingForTeardown) {
+            return this._debouncedSave(key, value, storeName, fold, listeners, true, asked, keepFailed);
+        }
 
         const retry =
             fold && options.retry === true ? this._retryEntry(key, value, storeName, fold, listeners, asked) : null;
@@ -1980,11 +2002,11 @@ class Storage {
         }
 
         if (immediate) {
-            return this._writeNow(key, value, storeName, fold, listeners, retry, asked);
+            return this._writeNow(key, value, storeName, fold, listeners, retry, asked, keepFailed);
         } else {
             // From here the queue keeps it, as it does any debounced write
             if (retry) this._dropRetryGuard(retry.commit.guard);
-            return this._debouncedSave(key, value, storeName, fold, listeners, true, asked);
+            return this._debouncedSave(key, value, storeName, fold, listeners, true, asked, keepFailed);
         }
     }
 
@@ -2003,10 +2025,20 @@ class Storage {
      * @param {Object|null} [listeners] - See `listenersOf`
      * @param {Object|null} [retry] - This write as `_retryEntry` made it, to queue if it fails
      * @param {number} [asked] - When it was asked for (see `_askedCount`)
+     * @param {boolean} [keepFailed=false] - See `set`; a failure queues this value
      * @returns {Promise<boolean>} Success status
      * @private
      */
-    async _writeNow(key, value, storeName, fold = null, listeners = null, retry = null, asked = ++this._askedCount) {
+    async _writeNow(
+        key,
+        value,
+        storeName,
+        fold = null,
+        listeners = null,
+        retry = null,
+        asked = ++this._askedCount,
+        keepFailed = false
+    ) {
         const timerKey = `${storeName}:${key}`;
         const superseded = this._supersedePending(timerKey);
         // A plain value is a replacement: nothing older may be carried or put back over it. A fold builds on
@@ -2020,6 +2052,12 @@ class Storage {
         // when it is to be retried, over the older one it folded over, else that older one alone
         let kept = beneath;
         if (retry) kept = { ...retry, ...retryOver(key, retry.part, beneathRetry(beneath)) };
+        const commit = retry ? retry.commit : { landed: false, asked };
+        // A `keepFailed` value is queued too if this fails, holding what it was folded over
+        if (!retry && keepFailed && !beneath?.over) {
+            const both = beneath ? foldValues(fold, key, beneath.value, value) : value;
+            kept = { value: both, storeName, fold, listeners, commit, keepFailed, holdsFailed: true };
+        }
         const carry = kept ? this._carry(timerKey, kept) : null;
         if (retry && beneath) beneath.commit.tried = true;
         const told = retry ? this._entryListeners(key, retry) : listeners;
@@ -2033,7 +2071,7 @@ class Storage {
                 retry ? noteStoredFor(retry.commit.guard, folded) : folded,
                 // Landing this transaction lands the write it folded over too, even after the watchdog gave up
                 beneath ? this._carriedListeners(key, beneath, told) : told,
-                retry ? retry.commit : { landed: false, asked }
+                commit
             );
         } finally {
             if (carry) this._releaseCarry(timerKey, carry);
@@ -3072,6 +3110,8 @@ class Storage {
         queued.commit = entry.commit;
         queued.part = entry.part;
         queued.beneath = entry.beneath;
+        queued.keepFailed = entry.keepFailed;
+        queued.holdsFailed = entry.holdsFailed;
     }
 
     /**
@@ -3093,6 +3133,7 @@ class Storage {
      * @param {Object|null} [listeners] - See `listenersOf`; travels with the value too
      * @param {boolean} [overInFlight=true] - See `_foldBeneath`; false when `_requeue` puts back the in-flight entry
      * @param {number} [asked] - When it was asked for (see `_askedCount`)
+     * @param {boolean} [keepFailed=false] - See `set`
      * @returns {Promise<boolean>} Whether the write landed
      * @private
      */
@@ -3103,7 +3144,8 @@ class Storage {
         fold = null,
         listeners = null,
         overInFlight = true,
-        asked = ++this._askedCount
+        asked = ++this._askedCount,
+        keepFailed = false
     ) {
         const timerKey = `${storeName}:${key}`;
 
@@ -3114,6 +3156,10 @@ class Storage {
 
         const existing = this.pendingWrites.get(timerKey);
         const resolvers = existing?.resolvers || [];
+
+        // A queued value holding a write that failed is not stood for by this one (see `set`)
+        const holdsFailed = keepFailed && Boolean(existing?.keepFailed && existing.holdsFailed && !existing.over);
+        if (holdsFailed && !existing.commit.landed) value = foldValues(fold, key, existing.value, value);
 
         const beneath = this._foldBeneath(timerKey, fold, existing, overInFlight);
         const composed = beneath ? foldOverQueued(fold, key, value, beneath) : null;
@@ -3139,6 +3185,8 @@ class Storage {
             fold: composed ? composed.fold : fold,
             over: composed ? composed.over : null,
             listeners,
+            keepFailed,
+            holdsFailed,
             // Shared by every retry of this write, so a late commit is recognized whichever one is queued by then
             commit: { landed: false, asked },
         });
@@ -3265,6 +3313,8 @@ class Storage {
                             beneath: pending.beneath,
                             listeners: pending.listeners,
                             commit: pending.commit,
+                            keepFailed: pending.keepFailed,
+                            holdsFailed: pending.keepFailed,
                         });
                     }
 
@@ -4126,7 +4176,10 @@ class Storage {
                         // queued for a later retry, but holding these callers' promises
                         // open until that retry would hang them for the rest of the
                         // session. They have just been told the write failed.
-                        if (!success) pending.resolvers = [];
+                        if (!success) {
+                            pending.resolvers = [];
+                            pending.holdsFailed = pending.keepFailed;
+                        }
                     }
                 })()
             );

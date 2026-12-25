@@ -980,7 +980,10 @@ export function createPersistedRecord({
                         // A merge that needs an awaited `prepare` cannot run inside a transaction
                         overwrite || prepare
                             ? { onLanded: overwrite ? onLanded : undefined }
-                            : { fold: (stored, held) => (stored === undefined ? held : merge(stored, held)) }
+                            : {
+                                  fold: (stored, held) => (stored === undefined ? held : merge(stored, held)),
+                                  keepFailed: true,
+                              }
                     );
                 } catch (error) {
                     console.error(`[${label}] Saving ${base} failed:`, error);
@@ -1015,6 +1018,7 @@ export function createPersistedRecord({
                     const fold = mergeAfterReset || merge;
                     box.landing = storage.set(box.key, box.value, store, immediate, {
                         fold: (stored, held) => (stored === undefined ? held : fold(stored, held)),
+                        keepFailed: true,
                     });
                 }
                 return await box.landing;
