@@ -12,7 +12,8 @@
  *   refuseReads: boolean}}} The fake, its backing data, and what it is waiting on: `refuse` aborts every write
  *   transaction, leaving the data as it was; `refuseReads` aborts every read-only one unanswered; `start`
  *   stops a transaction before it reads or writes anything, `answer` lets
- *   it reach the data and stops it reporting (a write that commits but whose report comes too late)
+ *   it reach the data and stops it reporting (a write that commits but whose report comes too late); `closed`
+ *   throws away every write transaction not yet run that `commit()` was never called on
  */
 export function createFakeDb(initial, shared = {}) {
     const data = shared.data || new Map(Object.entries(initial).map(([key, value]) => [key, structuredClone(value)]));
@@ -22,6 +23,7 @@ export function createFakeDb(initial, shared = {}) {
         transaction(_stores, mode) {
             const queue = [];
             const txn = { oncomplete: null, onerror: null, onabort: null };
+            let committed = false;
             const store = {
                 get(key) {
                     const request = { onsuccess: null, onerror: null, result: undefined };
@@ -77,6 +79,8 @@ export function createFakeDb(initial, shared = {}) {
                 txn.oncomplete?.();
             };
             const run = () => {
+                // A closing page throws away what was never told to commit
+                if (holds.closed && mode === 'readwrite' && !committed) return;
                 if (holds.refuseReads && mode !== 'readwrite') {
                     queueMicrotask(() => txn.onabort?.());
                     return;
@@ -97,6 +101,9 @@ export function createFakeDb(initial, shared = {}) {
             return {
                 ...txn,
                 objectStore: () => store,
+                commit() {
+                    committed = true;
+                },
                 set oncomplete(fn) {
                     txn.oncomplete = fn;
                 },
