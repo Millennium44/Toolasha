@@ -1965,6 +1965,28 @@ describe('a payment is billed when its reply proves it', () => {
     });
 });
 
+describe('a currency that runs out during the walk', () => {
+    test('leaves the task after one look at its menu, instead of opening and closing it for good', async () => {
+        stored.values.taskCapCowbellThreshold_7 = 1;
+        const list = board([
+            { name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) },
+            { name: 'Brewing - Coffee', buttons: AT_REST, quest: quest(KEEPER) },
+        ]);
+        await walk.start();
+        walk.advance();
+        // Out of coins; cowbells can be paid but are capped at nothing
+        setButtons(list, 1, ['Back', '1', '10,000']);
+        [...list.children[0].querySelectorAll('button')].find((b) => b.textContent === '10,000').disabled = true;
+        vi.advanceTimersByTime(4000);
+        expect(chipText()).toContain('Close the menu on #1');
+        walk.advance();
+        setButtons(list, 1, AT_REST);
+        vi.advanceTimersByTime(200);
+        expect(chipText()).toContain('Reroll #2');
+        expect(walk.tally).toMatchObject({ kept: 1, rerolled: 0, trashed: 0 });
+    });
+});
+
 describe('a free reroll that brings the same task back', () => {
     test('is answered by its own count, not waited out and handed to the player', async () => {
         const q = { ...quest(MILKING), mooPassRerollCount: 0 };

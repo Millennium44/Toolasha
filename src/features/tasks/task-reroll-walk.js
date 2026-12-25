@@ -366,15 +366,17 @@ export function preferredRerollOption(options, currency = null) {
  * @param {boolean} params.isProtected - Is it on the protected list?
  * @param {Object|null} params.choice - From `chooseReroll`, or null when unreadable
  * @param {boolean} params.trashAtLimit - Discard a task whose options are both blocked?
+ * @param {boolean} [params.refused] - Did this walk already find nothing to press in this task's menu?
  * @returns {{action: string, reason: string, retryable?: boolean}} 'reroll', 'trash' or
  *   'skip', why, and whether the skip is a moment's state rather than a fact about the task
  */
-export function verdictForCard({ completed, isProtected, choice, trashAtLimit }) {
+export function verdictForCard({ completed, isProtected, choice, trashAtLimit, refused = false }) {
     if (completed) return { action: 'skip', reason: 'ready to claim' };
     if (isProtected) return { action: 'skip', reason: 'protected' };
     // A card whose price cannot be read cannot be judged either, and guessing is
     // how a walk rerolls something the player was keeping
     if (!choice) return { action: 'skip', reason: 'unreadable' };
+    if (refused && choice.currency) return { action: 'skip', reason: 'no reroll on offer' };
     if (!choice.currency) {
         // Only `atCap` — both options priced, both at or over the player's own
         // ceiling — may end a task. Nothing to press is a card to come back to,
@@ -515,6 +517,8 @@ class TaskRerollWalk {
          * counts — rather than pressed again into the void.
          */
         this.manualFor = new Set();
+        /** Tasks (with their reroll counts) whose open menu had nothing to press, so this walk leaves them */
+        this.refused = new Set();
         /** Read presses made on the unread-tasks notice this walk */
         this.readPresses = 0;
         /** True between a Read press and the sort that follows it */
@@ -1355,6 +1359,7 @@ class TaskRerollWalk {
                 isProtected: Boolean(hrid && this._liveProtectedHrids().has(hrid)),
                 choice,
                 trashAtLimit,
+                refused: !chooser.length && this.refused.has(questKey),
             });
 
             const discardOpen = this._discardButton(card);
@@ -1378,6 +1383,9 @@ class TaskRerollWalk {
                     this.pending = true;
                     return null;
                 }
+                // Waited out and still refused (out of that currency): remembered, since the shut card would be
+                // priced as affordable again and the walk would open and close its menu for good
+                if (back && verdict.retryable && questKey) this.refused.add(questKey);
                 if (back) return this._step('back', card, slot, `Close the menu on #${slot} (${verdict.reason})`);
                 this.tally.kept += 1;
                 this.index += 1;
@@ -1783,6 +1791,7 @@ class TaskRerollWalk {
         if (carried) this.chooserQuotes = carried;
         else this.chooserQuotes.clear();
         this.manualFor.clear();
+        this.refused.clear();
         this.readPresses = 0;
         this.awaitingReadSort = false;
         this.endSorted = false;
