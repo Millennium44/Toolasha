@@ -3789,9 +3789,9 @@ export class SimEditor {
             const item = getItemDetailResolved(itemDetailMap, equip.hrid);
             const name = item?.name || equip.hrid.split('/').pop();
 
-            html += editorRowOpen(equipRow++);
+            html += editorRowOpen(equipRow++, 'mwi-csim-equip-row');
             html += `<span style="color:#888; width:70px; flex-shrink:0;">${label}</span>`;
-            html += `<span style="color:#e0e0e0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${simItemLabelHtml(resolveBeltHrid(equip.hrid, itemDetailMap), name)}</span>`;
+            html += `<span class="mwi-csim-equip-name" style="color:#e0e0e0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${simItemLabelHtml(resolveBeltHrid(equip.hrid, itemDetailMap), name)}</span>`;
             html += `<span style="color:${GAME_COLORS.textDim}; font-size:11px;">+</span>`;
             html += `<input type="number" min="0" max="${maxEnhancementLevel()}" value="${equip.enhancementLevel}"
                 data-enhance-slot="${slotType}"

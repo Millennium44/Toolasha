@@ -3941,6 +3941,8 @@ describe('item icons in the shared Lab and Combat editor (#862)', () => {
         expect(
             host.querySelector('[data-equipment-slot="/equipment_types/off_hand"]').parentElement.querySelector('svg')
         ).toBeNull();
+        // The phone stylesheet wraps the row by these hooks
+        expect(host.querySelector('.mwi-csim-equip-row > .mwi-csim-equip-name')).not.toBeNull();
     });
     test('a worn belt is listed in the equipment section instead of dropped', () => {
         const belt = '/items/large_talisman_belt';

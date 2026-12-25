@@ -29,6 +29,11 @@ describe('sim phone layout', () => {
         expect(rule('.mwi-csim-ability-row > .mwi-csim-ability-name')).toContain('min-width: 110px');
     });
 
+    it('wraps an equipment row so the item name keeps a width beside the row buttons', () => {
+        expect(SIM_PHONE_CSS).toMatch(/\.mwi-csim-equip-row \{ flex-flow: row wrap; \}/);
+        expect(SIM_PHONE_CSS).toMatch(/\.mwi-csim-equip-row > \.mwi-csim-equip-name \{[^}]*min-width: 130px/);
+    });
+
     beforeEach(() => {
         document.head.innerHTML = '';
     });

@@ -20,6 +20,9 @@ export const SIM_PHONE_CSS = `
         .mwi-csim-ability-row { flex-flow: row wrap; }
         .mwi-csim-ability-row > .mwi-csim-ability-name { flex: 1 1 110px !important; min-width: 110px; }
         .mwi-csim-ability-row button[data-ability-move] { min-width: 34px !important; min-height: 34px !important; }
+        /* Equipment rows wrap the same way: beside Switch weapon the item name had shrunk to a few letters */
+        .mwi-csim-equip-row { flex-flow: row wrap; }
+        .mwi-csim-equip-row > .mwi-csim-equip-name { flex: 1 1 130px !important; min-width: 130px; }
         /* Full viewport width whatever geometry was saved; nothing is written back to storage */
         #mwi-combat-sim-panel,
         #mwi-lab-sim-panel {
