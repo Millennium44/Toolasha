@@ -354,6 +354,15 @@ describe('the chest key', () => {
         expect(body().textContent).toContain('100 runs earn ~250 chests · you hold 5 chest keys · 245 short');
     });
 
+    test('runs covered by a share of a chest read as about, not as a promise', async () => {
+        scene();
+        await draw();
+
+        // Four to the party is 1.25 keys a clear: each clear takes one or two
+        expect(body().textContent).toContain('held · covers about 49');
+        expect(body().textContent).toContain('keys · about 36 runs · food unknown');
+    });
+
     test('with no chest dropped yet the card counts the party share of regular chests', async () => {
         scene({
             players: [{ name: 'Me', isCurrentPlayer: true, loot: {} }, { name: 'Kasvitatti' }],

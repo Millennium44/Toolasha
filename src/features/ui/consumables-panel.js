@@ -1486,6 +1486,7 @@ class ConsumablesPanel {
             // naming a craft nothing has priced would be the worse guess.
             const route = plan?.cheaper === 'craft' ? 'to craft' : 'to buy';
             const perClear = this._keysPerClearText(model.keysPerRun);
+            const about = this._aboutRuns(model.keysPerRun);
             // What is missing, in the figure the rest of the script uses for a
             // shortfall: the count to go and buy, not the count to end up
             // holding. Only for you — a party member's shortfall is stated on
@@ -1496,8 +1497,8 @@ class ConsumablesPanel {
                 this._readinessLine(
                     model.keys.itemName,
                     short > 0
-                        ? `${formatWithSeparator(model.keys.held)} held · covers ${formatWithSeparator(model.keys.runsCovered)} · ${formatWithSeparator(short)} ${route}`
-                        : `${formatWithSeparator(model.keys.held)} held · covers ${formatWithSeparator(model.keys.runsPlanned)}`,
+                        ? `${formatWithSeparator(model.keys.held)} held · covers ${about}${formatWithSeparator(model.keys.runsCovered)} · ${formatWithSeparator(short)} ${route}`
+                        : `${formatWithSeparator(model.keys.held)} held · covers ${about}${formatWithSeparator(model.keys.runsPlanned)}`,
                     short > 0 ? ROW_COLORS.bad : ROW_COLORS.good,
                     short > 0
                         ? `${perClear} Counted from your inventory: ${formatWithSeparator(short)} more ` +
@@ -1553,14 +1554,14 @@ class ConsumablesPanel {
                         [
                             held,
                             {
-                                text: `${formatWithSeparator(member.keyRunsCovered)} run${member.keyRunsCovered === 1 ? '' : 's'}`,
+                                text: `${this._aboutRuns(model.keysPerRun)}${formatWithSeparator(member.keyRunsCovered)} run${member.keyRunsCovered === 1 ? '' : 's'}`,
                                 color: short ? ROW_COLORS.bad : COLORS.textDim,
                             },
                             { text: 'food unknown', color: COLORS.textDim },
                             shortSegment,
                         ],
                         `Keys stated by ${member.keysFrom}. ${this._keysPerClearText(model.keysPerRun)} They cover ` +
-                            `${formatWithSeparator(member.keyRunsCovered)} ` +
+                            `${this._aboutRuns(model.keysPerRun)}${formatWithSeparator(member.keyRunsCovered)} ` +
                             `runs. Food and drinks are incomplete: ${member.unknown}.`
                     )
                 );
@@ -1570,7 +1571,8 @@ class ConsumablesPanel {
             const runs =
                 limit.runs === null
                     ? shortDuration(limit.secondsLeft)
-                    : `${formatWithSeparator(limit.runs)} run${limit.runs === 1 ? '' : 's'}`;
+                    : `${limit.source === 'keys' ? this._aboutRuns(model.keysPerRun) : ''}` +
+                      `${formatWithSeparator(limit.runs)} run${limit.runs === 1 ? '' : 's'}`;
             section.appendChild(
                 this._memberLine(
                     label,
@@ -1593,7 +1595,8 @@ class ConsumablesPanel {
             const when =
                 first.runsCovered === null
                     ? shortDuration(first.secondsLeft)
-                    : `${formatWithSeparator(first.runsCovered)} run${first.runsCovered === 1 ? '' : 's'}`;
+                    : `${first.source === 'keys' ? this._aboutRuns(model.keysPerRun) : ''}` +
+                      `${formatWithSeparator(first.runsCovered)} run${first.runsCovered === 1 ? '' : 's'}`;
             // The sample size is on the face of it, not only in the tooltip:
             // "you stop first" out of one readable member is a much weaker
             // claim than out of five, and it must look it. A member counted
@@ -1676,7 +1679,19 @@ class ConsumablesPanel {
      */
     _keysPerClearText(perRun) {
         const shown = Math.round(perRun * 10) / 10;
-        return `A clear spends one entry key per chest it pays, about ${formatWithSeparator(shown)} a clear here.`;
+        const spread = this._aboutRuns(perRun)
+            ? ` Each clear pays ${Math.floor(perRun)} or ${Math.ceil(perRun)} chests, so runs covered are an average.`
+            : '';
+        return `A clear spends one entry key per chest it pays, about ${formatWithSeparator(shown)} a clear here.${spread}`;
+    }
+
+    /**
+     * A share that is not whole is paid as whole chests by chance, so a run count made from it is an average.
+     * @param {number} perRun - Entry keys one clear spends on average
+     * @returns {string} 'about ' before such a count, '' when every clear spends the same
+     */
+    _aboutRuns(perRun) {
+        return Math.abs(perRun - Math.round(perRun)) > 1e-9 ? 'about ' : '';
     }
 
     /**
