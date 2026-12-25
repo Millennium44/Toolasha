@@ -274,6 +274,19 @@ Guild token gold follows your custom buy prices, also in the shrine planner. The
 - The Market History CSV says its total is before tax, and trade stats High is no longer below the average.
 - Missing Mats for a Trainee charm no longer counts the charm being enhanced as a spare.
 
+### Gold Sources match net worth when chests are opened and items upgraded
+
+- An opened chest is taken off at the same value net worth holds it at, partly priced ones included, and the row shows ~ when that was a minimum.
+- Refining or upgrading an enhanced item counts the levels the new item keeps, so it no longer reads as a loss. Days already recorded keep their old figure.
+- An alchemy run that continued while you were away is split by what it really made, so a rare drop no longer shows as a false gain or loss.
+
+### Gold Sources count dropped connections once
+
+- Gathering and combat food during a short connection drop are no longer in both their own row and the Offline row.
+- An enhancing run that ended while disconnected is closed at its last attempt, and a level change made while the tracker was off is counted once.
+- Two quick logins no longer lose the first one's offline income.
+- A market fill another tab recorded is not added again, with its tax, when a tab logs back in.
+
 <!-- shipped in 3.105.0 -->
 
 ### Right prices for items new to the market

@@ -250,6 +250,126 @@ test('the same on a reconnect: the fill character_initialized finds is kept besi
     expect(qty(store.getRecords(), 200)).toBe(5);
 });
 
+describe('a login in a page that is already open', () => {
+    const update = (listing) => ({ myMarketListings: [listing], endMarketListings: [listing] });
+
+    /** This page has the listing at 1 filled, loses its connection, and a second tab records two more */
+    async function otherTabRecords() {
+        seed({ states: { 100: baseline(1) } });
+        dm.listings = [wire(100, 1)];
+        await store.initialize();
+        await settle();
+        vi.resetModules();
+        const { default: otherStorage } = await import('../../core/storage.js');
+        otherStorage.db = db;
+        otherStorage.available = true;
+        const { default: other } = await import('./trade-ledger-store.js');
+        await other.initialize();
+        other.updateHandler(update(wire(100, 3)));
+        await settle();
+        await otherStorage.flushAll();
+        other.disable();
+        expect(qty(disk.get(dayKey(today)), 100)).toBe(2);
+    }
+    const stored = async () => {
+        await settle();
+        await storage.flushAll();
+        return qty(disk.get(dayKey(today)), 100);
+    };
+
+    test('does not record again what another tab recorded meanwhile', async () => {
+        await otherTabRecords();
+        dm.listings = [wire(100, 3)];
+        await Promise.all(dm.emit('character_initialized', { myMarketListings: dm.listings }));
+        expect(await stored()).toBe(2);
+        expect(qty(store.getRecords(), 100)).toBe(2);
+    });
+
+    test('records what neither tab saw, and updates that arrive during the read, once each', async () => {
+        await otherTabRecords();
+        dm.listings = [wire(100, 4)];
+        const login = dm.emit('character_initialized', { myMarketListings: dm.listings });
+        dm.emit('market_listings_updated', update(wire(100, 6)));
+        dm.emit('market_listings_updated', update(wire(100, 9)));
+        await Promise.all(login);
+        expect(await stored()).toBe(8);
+        expect(disk.get('tradeLedgerState_c1')[100].filledQuantity).toBe(9);
+        // The read is over: the next update is read at once
+        dm.emit('market_listings_updated', update(wire(100, 10)));
+        expect(qty(store.getRecords(), 100)).toBe(9);
+    });
+
+    test('with storage refusing the read, the login is read against memory', async () => {
+        seed({ states: { 100: baseline(1) } });
+        dm.listings = [wire(100, 1)];
+        await store.initialize();
+        await settle();
+        db.broken = true;
+        dm.listings = [wire(100, 4)];
+        await Promise.all(dm.emit('character_initialized', { myMarketListings: dm.listings }));
+        db.broken = false;
+        expect(qty(store.getRecords(), 100)).toBe(3);
+        expect(store.updateHandler && store._held).toBeNull();
+        // Memory still holds all the first load read, so no "could not be read" warning
+        expect(store.hasUnreadRecords()).toBe(false);
+    });
+
+    test('a first load that could not read everything still says so after a re-read that fails too', async () => {
+        db.broken = true;
+        await store.initialize();
+        await settle();
+        expect(store.hasUnreadRecords()).toBe(true);
+        await Promise.all(dm.emit('character_initialized', { myMarketListings: [] }));
+        expect(store.hasUnreadRecords()).toBe(true);
+        db.broken = false;
+        await Promise.all(dm.emit('character_initialized', { myMarketListings: [] }));
+        expect(store.hasUnreadRecords()).toBe(false);
+    });
+
+    /** Listing 100 at 1 of 10; during a login's re-read its last 9 fill and it ends */
+    async function endsDuringRead() {
+        seed({ states: { 100: baseline(1) } });
+        dm.listings = [wire(100, 1)];
+        await store.initialize();
+        await settle();
+        const login = dm.emit('character_initialized', { myMarketListings: dm.listings });
+        const ended = { ...wire(100, 10, FILLED), characterID: 'c1' };
+        dm.listings = [];
+        dm.emit('market_listings_updated', { myMarketListings: [], endMarketListings: [ended] });
+        expect(store.getRecords()).toEqual([]);
+        return login;
+    }
+
+    test('turned off during the read, a listing that ended meanwhile keeps its fill, once', async () => {
+        const login = await endsDuringRead();
+        store.disable();
+        await Promise.all(login);
+        expect(await stored()).toBe(9);
+    });
+
+    test.each([
+        ['the switch arriving at once', 0],
+        ['the id moving first, past the end of the read', 60],
+    ])('a character switch during the read keeps it under its own character: %s', async (_name, wait) => {
+        const login = await endsDuringRead();
+        dm.characterId = 'c2';
+        disk.set('tradeLedgerRecordsSplit_c2', { at: 1, records: 0 });
+        await sleep(wait);
+        if (wait) await settle();
+        await store.handleCharacterSwitch();
+        await Promise.all(login);
+        expect(await stored()).toBe(9);
+        expect(qty(disk.get(recordKey('c2', bucketOf({ t: Date.now() }))), 100)).toBe(0);
+        expect(store.getRecords()).toEqual([]);
+    });
+
+    test('a page closing during the read keeps it', async () => {
+        await endsDuringRead();
+        await closeAndOpenNewPage();
+        expect(qty(disk.get(dayKey(today)), 100)).toBe(9);
+    });
+});
+
 test('a row another tab stored for the repaired day is kept too', async () => {
     seed(sameDayRepair());
     dm.listings = [wire(100, 3)];

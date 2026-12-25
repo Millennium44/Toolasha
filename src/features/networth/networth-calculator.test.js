@@ -242,6 +242,7 @@ const {
     calculateAllAbilitiesCost,
     calculateGuildShrinesCost,
     isUnpricedCurrency,
+    networthCarriedValue,
     networthUnitValue,
     explainTokenValue,
     GUILD_RATE_UNKNOWN_NOTE,
@@ -637,6 +638,29 @@ describe('calculateItemValue', () => {
         const detail = await calculateItemValueDetailed({ itemHrid: '/items/crate', enhancementLevel: 0, count: 3 });
 
         expect(detail).toMatchObject({ value: 12000, partial: true });
+    });
+
+    test('what an opened chest is taken off at is what net worth carried, a minimum and a 0 included', () => {
+        mocks.itemDetails['/items/keyed_crate'] = { isOpenable: true };
+        mocks.itemPrices['/items/crate_key'] = { ask: 1500, bid: 1500 };
+        const carried = (ev) => {
+            mocks.ev = { initialized: true, ...ev };
+            const value = networthCarriedValue('/items/keyed_crate');
+            // The same figure the total counts for one
+            expect(value?.value ?? 0).toBe(networthUnitValue('/items/keyed_crate'));
+            return value;
+        };
+
+        expect(carried({ values: { '/items/keyed_crate': 4000 } })).toEqual({ value: 2500, partial: false });
+        // Exactly as dear as its key: worth 0, which is not the same as nothing pricing it
+        expect(carried({ values: { '/items/keyed_crate': 1500 } })).toEqual({ value: 0, partial: false });
+        expect(carried({ values: {} })).toBeNull();
+        // Every content is a guess: a flagged 0
+        const guessed = { values: { '/items/keyed_crate': 4000 }, estimated: { '/items/keyed_crate': 3 } };
+        expect(carried(guessed)).toEqual({ value: 0, partial: true });
+        // Still loading
+        mocks.ev = { initialized: false, values: { '/items/keyed_crate': 4000 } };
+        expect(networthCarriedValue('/items/keyed_crate')).toBeNull();
     });
 
     test('a container read before the calculator is up stays unpriced, never a made-up figure', async () => {

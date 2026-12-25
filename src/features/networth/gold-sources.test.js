@@ -722,6 +722,28 @@ describe('attributeGoldSources', () => {
         expect(alchemy([[at(-2), at(-1)]]).alchemy).toBe(1000);
         // A session with no recorded end is its start instant, which was online
         expect(alchemy([[at(3), at(7)]], { lastActivityTime: undefined }).alchemy).toBe(1000);
+
+        // Recorded exactly, the four hours leave with what they made: 18 of the 20 cheese on 40 of the 100 logs
+        const gap = { from: at(3), to: at(7), totalAttempts: 40, results: { '/items/cheese': { count: 18 } } };
+        const value = (attempts, cheese) => cheese * price('/items/cheese', 0) - attempts * price('/items/log', 0);
+        const online = value(60, 2);
+        expect(alchemy([[at(3), at(7)]], { offlineGaps: [gap] }).alchemy).toBeCloseTo(online, 6);
+        expect(alchemy([[at(3), at(7)]], { offlineGaps: [gap, gap] }).alchemy).toBeCloseTo(online, 6);
+        // A login the offline row does not hold keeps its part here
+        expect(alchemy([], { offlineGaps: [gap] }).alchemy).toBe(1000);
+        // A second window with no record of its own still goes by time: two of the six online hours
+        expect(
+            alchemy(
+                [
+                    [at(3), at(7)],
+                    [at(8), at(10)],
+                ],
+                { offlineGaps: [gap] }
+            ).alchemy
+        ).toBeCloseTo((online * 4) / 6, 6);
+        // A hand-lowered import holding fewer attempts than the gap: by time again
+        const lowered = { offlineGaps: [gap], totalAttempts: 30 };
+        expect(alchemy([[at(3), at(7)]], lowered).alchemy).toBeCloseTo(value(30, 20) * 0.6, 6);
     });
 
     test('offline income is its own row', () => {
@@ -1708,6 +1730,42 @@ describe('gathering recorded live beside the loot log', () => {
         expect(perDay(result)['2026-08-19']).toBe(0);
         expect(result.totals.sources.gathering).toBeCloseTo(400, 6);
     });
+
+    test('nor is it counted here when the connection dropped too briefly to end the live stretch', () => {
+        // One milk every 30 s from 1:00 to 2:00, the connection down 1:20 to 1:28. The stretch runs on across
+        // it, first completion to last, and the log opened afterwards holds all 120
+        const minute = 60_000;
+        const start = MIDNIGHT + HOUR;
+        const drop = [start + 20 * minute, start + 28 * minute];
+        const day = {
+            ...base,
+            lootEntries: [entry(start, start + HOUR, { '/items/milk': 120 })],
+            itemFlowDays: [live('2026-08-20', start + minute / 2, start + HOUR, { '/items/milk': 104 })],
+        };
+        const booked = (...offline) =>
+            attributeGoldSources({ ...day, combatLootDays: [{ d: '2026-08-20', runs: {}, offline }] }).totals.sources
+                .gathering;
+        expect(booked(drop)).toBeCloseTo(104 * 40, 6);
+        // Two drops in the same stretch
+        expect(booked([drop[0], drop[0] + 4 * minute], [drop[1], drop[1] + 4 * minute])).toBeCloseTo(104 * 40, 6);
+        // With no login in the Offline row the log's figure still counts whole
+        expect(booked()).toBeCloseTo(120 * 40, 6);
+    });
+
+    test('the wait around a drop between two stretches is not time that gathered anything', () => {
+        const minute = 60_000;
+        const start = MIDNIGHT + HOUR;
+        const row = live('2026-08-20', start, start + 20 * minute, { '/items/milk': 40 });
+        const stretches = row.gathering['7'].stretches;
+        stretches.push({ from: start + 32 * minute, to: start + HOUR, gained: { '/items/milk': 56 } });
+        const result = attributeGoldSources({
+            ...base,
+            lootEntries: [entry(start, start + HOUR, { '/items/milk': 120 })],
+            itemFlowDays: [row],
+            combatLootDays: [{ d: '2026-08-20', runs: {}, offline: [[start + 20.5 * minute, start + 31.5 * minute]] }],
+        });
+        expect(result.totals.sources.gathering).toBeCloseTo(96 * 40, 6);
+    });
 });
 
 describe('dungeon keys', () => {
@@ -1897,6 +1955,18 @@ describe('combat consumables recorded live beside the archived runs', () => {
         });
         expect(result.totals.sources.consumables).toBeCloseTo(-100, 6);
     });
+
+    test('nor is food eaten in a drop too brief to end the live stretch', () => {
+        const start = MIDNIGHT + HOUR;
+        const drop = [start + HOUR / 2, start + HOUR / 2 + 8 * 60_000];
+        const result = attributeGoldSources({
+            ...base,
+            itemFlowDays: [live('2026-08-20', start + 60_000, start + HOUR, { [COFFEE]: 52 })],
+            combatSessions: [archived(start, 3600, 60)],
+            combatLootDays: [{ d: '2026-08-20', runs: {}, offline: [drop] }],
+        });
+        expect(result.totals.sources.consumables).toBeCloseTo(-52 * 25, 6);
+    });
 });
 
 describe('the marketplace row at today’s valuation', () => {
@@ -1964,7 +2034,7 @@ describe('gains the market cannot price are worth what net worth carries them at
     test('a chest’s unquoted contents are no longer an unpriced gap', () => {
         const result = attributeGoldSources({
             ...window,
-            basisPrice: (itemHrid) => (itemHrid === '/items/purple_chest' ? 1000 : null),
+            carriedAt: (itemHrid) => (itemHrid === '/items/purple_chest' ? { value: 1000, partial: false } : null),
             chestDays: [
                 {
                     d: '2026-08-20',
@@ -2359,10 +2429,10 @@ describe('the deeper cost-basis fallback', () => {
             openings: { '/items/purdoras_box_combat': { count: 3, gained: { '/items/coin': 900_000 } } },
         };
         const price = (hrid) => (hrid === '/items/coin' ? 1 : null);
-        const basis = (hrid) => (hrid === '/items/purdoras_box_combat' ? 220_000 : price(hrid, 0));
+        const carried = (hrid) => (hrid === '/items/purdoras_box_combat' ? { value: 220_000, partial: false } : null);
 
         expect(chestOpeningDayValue(row, price).unpricedChests).toBe(3);
-        const day = chestOpeningDayValue(row, price, basis);
+        const day = chestOpeningDayValue(row, price, carried);
         expect(day.unpricedChests).toBe(0);
         expect(day.value).toBe(900_000 - 3 * 220_000);
     });
@@ -2419,65 +2489,85 @@ describe('chest openings spend their chest key', () => {
             '/items/pirate_chest': '/items/pirate_chest_key',
             '/items/pirate_refinement_chest': '/items/pirate_chest_key',
         })[hrid] ?? null;
+    const carriedOf = (pricer) => (hrid) => (pricer(hrid) === null ? null : { value: pricer(hrid), partial: false });
     const open = (chest, count = 2) => ({
         d: '2026-08-20',
         openings: { [chest]: { count, gained: { '/items/cheese': 40 } } },
     });
 
     test('a dungeon chest opening subtracts the value of its key', () => {
-        const day = chestOpeningDayValue(open('/items/pirate_chest'), price, price, keyOf);
+        const day = chestOpeningDayValue(open('/items/pirate_chest'), price, carriedOf(price), keyOf);
         expect(day.value).toBe(4000 - 2000 - 2 * 300);
         expect(day.unpricedKeys).toBe(0);
     });
 
     test('a refinement chest is charged a chest key too', () => {
-        const day = chestOpeningDayValue(open('/items/pirate_refinement_chest'), price, price, keyOf);
+        const day = chestOpeningDayValue(open('/items/pirate_refinement_chest'), price, carriedOf(price), keyOf);
         expect(day.value).toBe(4000 - 1000 - 2 * 300);
     });
 
     test('a treasure chest with no key is unchanged', () => {
-        const day = chestOpeningDayValue(open('/items/purple_chest'), price, price, keyOf);
+        const day = chestOpeningDayValue(open('/items/purple_chest'), price, carriedOf(price), keyOf);
         expect(day.value).toBe(4000 - 2000);
         expect(day.unpricedKeys).toBe(0);
     });
 
     test('an unpriced key is counted, never booked as free', () => {
         const noKey = (hrid) => (hrid === '/items/pirate_chest_key' ? null : price(hrid));
-        const day = chestOpeningDayValue(open('/items/pirate_chest', 3), noKey, noKey, keyOf);
+        const day = chestOpeningDayValue(open('/items/pirate_chest', 3), noKey, carriedOf(noKey), keyOf);
         expect(day.unpricedKeys).toBe(3);
         expect(day.value).toBe(4000 - 3000);
     });
 
-    test('a chest carried at expected value already has its key netted, so it is not charged twice', () => {
-        const noChest = (hrid) => (hrid === '/items/pirate_chest' ? null : price(hrid));
-        const basis = (hrid) => (hrid === '/items/pirate_chest' ? 900 : price(hrid));
-        const day = chestOpeningDayValue(open('/items/pirate_chest'), noChest, basis, keyOf);
-        expect(day.value).toBe(4000 - 2 * 900);
-        expect(day.unpricedKeys).toBe(0);
+    test('a chest carried at 0 is taken off at 0, and only its key is a cost', () => {
+        const carried = (hrid) => ({ value: hrid === '/items/pirate_chest' ? 0 : market[hrid], partial: false });
+        const day = chestOpeningDayValue(open('/items/pirate_chest', 3), price, carried, keyOf);
+        expect(day.value).toBe(4000 - 3 * 300);
+        expect(day).toMatchObject({ unpricedChests: 0, unpricedKeys: 0, partlyPricedChests: 0 });
+    });
+
+    test('a chest or key carried at a minimum is taken off at it and counted once', () => {
+        const partly = (which) => (hrid) => ({ value: market[hrid], partial: which.includes(hrid) });
+        const row = open('/items/pirate_chest', 3);
+        for (const which of [
+            ['/items/pirate_chest'],
+            ['/items/pirate_chest_key'],
+            ['/items/pirate_chest', '/items/pirate_chest_key'],
+        ]) {
+            const day = chestOpeningDayValue(row, price, partly(which), keyOf);
+            expect(day.value).toBe(4000 - 3 * (1000 + 300));
+            expect(day.partlyPricedChests).toBe(3);
+        }
     });
 });
 
 describe('chest key charge through the attribution', () => {
-    test('a chest priced only by the holding fallback is not charged its key again', () => {
+    test('a chest is taken off at what net worth carried it at, and a minimum is disclosed for the window', () => {
+        // Net worth carried each chest at its contents (450) less the key as bought (150), and the key in the bag
+        // at the bid (50): each opening lost 350
         const chest = '/items/pirate_chest';
-        const market = (hrid) => ({ '/items/cheese': 100, '/items/pirate_chest_key': 150 })[hrid] ?? null;
-        const result = attributeGoldSources({
-            from: D19,
-            to: D20 + 3600_000,
-            price: market,
-            // Net worth carries the chest at EV less its key; the cost basis is the gross EV
-            holdingPrice: (hrid) => (hrid === chest ? 300 : market(hrid)),
-            basisPrice: (hrid) => (hrid === chest ? 450 : market(hrid)),
-            chestKeyOf: (hrid) => (hrid === chest ? '/items/pirate_chest_key' : null),
-            series: [
-                { t: D18, total: 0 },
-                { t: D20, total: 100000 },
-            ],
-            chestDays: [{ d: localDayId(D19), openings: { [chest]: { count: 2, gained: { '/items/cheese': 40 } } } }],
-        });
-
-        expect(result.totals.sources.chests).toBe(4000 - 2 * 450);
-        expect(result.unpricedChestKeys).toBe(0);
+        const market = (hrid) => ({ '/items/cheese': 100, '/items/pirate_chest_key': 50 })[hrid] ?? null;
+        const opening = { [chest]: { count: 3, gained: { '/items/cheese': 40 } } };
+        const result = (partial) =>
+            attributeGoldSources({
+                from: D19,
+                to: D20 + 3600_000,
+                price: market,
+                basisPrice: (hrid) => (hrid === chest ? 450 : market(hrid)),
+                carriedAt: (hrid) =>
+                    hrid === chest ? { value: 300, partial } : { value: market(hrid), partial: false },
+                chestKeyOf: (hrid) => (hrid === chest ? '/items/pirate_chest_key' : null),
+                chestDays: [
+                    { d: localDayId(D18), openings: opening },
+                    { d: localDayId(D19), openings: opening },
+                ],
+            });
+        expect(result(false).totals.sources.chests).toBe(4000 - 3 * (300 + 50));
+        expect(result(false).partlyPricedChests).toBe(0);
+        // The figure is the same, and only the opening inside the window is disclosed
+        expect(result(true).totals.sources.chests).toBe(4000 - 3 * (300 + 50));
+        expect(result(true).partlyPricedChests).toBe(3);
+        expect(result(true).unpricedChests).toBe(0);
     });
 
     test('a chest with a real market quote is charged its key', () => {

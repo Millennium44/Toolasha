@@ -48,6 +48,7 @@ import { expectedValueCalculator } from '../../utils/bundle-bridge.js';
 import { createChunkedHistory, timeChunkId } from '../../utils/chunked-history.js';
 import { getItemPrice } from '../../utils/market-data.js';
 import { parseItemHash } from '../../utils/item-hash.js';
+import { upgradeOutputLevels } from '../../utils/upgrade-enhancement.js';
 import { getDrinkConcentration, parseGourmetBonus } from '../../utils/tea-parser.js';
 import { artisanBonusFor } from '../../utils/artisan-bonus.js';
 import { drinkEffectConcentration, drinkOutcomes, mixOutcomes } from '../../utils/talisman-bonuses.js';
@@ -99,7 +100,7 @@ const rowChunkId = (row) => timeChunkId(dayStart(row?.d), 'month');
  * @property {number} [offlineBase] - Offline income recorded before sessions were kept apart
  * @property {Object<string, Object<string, Object<number, number|null>>>} [offlineLevels] - By id in
  *   `offlineSessions`: what each level of an enhanced item was counted at (`countedLevels` of
- *   offline-economics-calculator.js). Absent for a session with none, or recorded by an older build
+ *   offline-economics-calculator.js), and the level change itself. Absent for a session with none, or recorded by an older build
  * @property {Object<string, boolean>} [offlinePartial] - Ids of `offlineSessions` whose figure left an
  *   unpriced item out (`isPartial` from the offline economics). Absent means every session was whole, which
  *   is how an older record reads; an older build ignores it and copies it along with the row
@@ -286,8 +287,9 @@ function num(value) {
 /**
  * An unenhanced unit at market; coins, which some recipes take, at face value.
  * @param {string} itemHrid - Item
- * @param {number} [enhancementLevel] - Enhancement level to price at; recipe inputs and
- *   outputs are always +0, but the upgrade item is priced at the stack the action selected
+ * @param {number} [enhancementLevel] - Enhancement level to price at; recipe inputs are
+ *   always +0, but the upgrade item is priced at the stack the action selected and the output at the level it
+ *   carried over
  * @returns {number|null} Coins per unit, or null when unpriced
  */
 function unitPrice(itemHrid, enhancementLevel = 0) {
@@ -311,6 +313,36 @@ function upgradeLevelFromAction(upgradeItemHrid, action) {
     if (!upgradeItemHrid || !action?.primaryItemHash) return 0;
     const { itemHrid, level } = parseItemHash(action.primaryItemHash);
     return itemHrid === upgradeItemHrid && Number.isFinite(level) && level > 0 ? level : 0;
+}
+
+/**
+ * What one output unit of a completed action is worth, at the enhancement level it came out at.
+ *
+ * An upgrade recipe carries its upgrade item's level over: all of it for a refinement, 70% for the rest, the
+ * decimal being the chance of one more (see `upgrade-enhancement.js`). The message lists the stacks that changed,
+ * so it says which of the two it was; a batch that made both is taken at their chances.
+ *
+ * @param {string} itemHrid - The output item
+ * @param {number} upgradeLevel - Enhancement level of the upgrade item consumed, 0 without one
+ * @param {Object} details - The action's details
+ * @param {Array<Object>} [changedItems] - The message's `endCharacterItems`
+ * @returns {number|null} Coins per unit, or null when a level it came out at has no price
+ */
+function outputUnitPrice(itemHrid, upgradeLevel, details, changedItems) {
+    let levels = upgradeOutputLevels(upgradeLevel, { retainAll: Boolean(details.retainAllEnhancement) });
+    if (levels.length > 1 && Array.isArray(changedItems)) {
+        const seen = levels.filter(({ level }) =>
+            changedItems.some((row) => row?.itemHrid === itemHrid && (row.enhancementLevel || 0) === level)
+        );
+        if (seen.length === 1) levels = [{ level: seen[0].level, weight: 1 }];
+    }
+    let value = 0;
+    for (const { level, weight } of levels) {
+        const unit = unitPrice(itemHrid, level);
+        if (!Number.isFinite(unit)) return null;
+        value += unit * weight;
+    }
+    return value;
 }
 
 /**
@@ -608,10 +640,12 @@ class ProductionIncomeRecorder {
             // over the batch; the upgrade item is one per action and never reduced
             const { artisan, gourmet } = recipeBuffs(details.type);
 
+            const upgradeLevel = upgradeLevelFromAction(details.upgradeItemHrid, action);
+
             let outputValue = 0;
             let unpriced = false;
             for (const output of details.outputItems || []) {
-                const unit = unitPrice(output.itemHrid);
+                const unit = outputUnitPrice(output.itemHrid, upgradeLevel, details, data.endCharacterItems);
                 if (Number.isFinite(unit)) outputValue += unit * (output.count || 0) * (1 + gourmet) * completed;
                 else if ((output.count || 0) > 0) unpriced = true;
             }
@@ -623,7 +657,6 @@ class ProductionIncomeRecorder {
                 else if ((inputItem.count || 0) > 0) unpriced = true;
             }
             if (details.upgradeItemHrid) {
-                const upgradeLevel = upgradeLevelFromAction(details.upgradeItemHrid, action);
                 const unit = unitPrice(details.upgradeItemHrid, upgradeLevel);
                 if (Number.isFinite(unit)) inputValue += unit * completed;
                 else unpriced = true;
@@ -743,24 +776,29 @@ class ProductionIncomeRecorder {
 
             // The rows have to be read before one of them is added to, or the
             // save would take this single row for the whole history.
-            // Gated on the generation the read started in, like every other
-            // write path here: a character switch landing inside that read
-            // leaves `_charId` naming the arriving character, and the
-            // departing character's offline session was then filed — and
-            // saved — under their key.
-            const generation = this._generation;
+            // Gated on the character, not on the generation the read started
+            // in: a switch landing inside it must not file the departing
+            // character's session under the arriving one's key, but a second
+            // login of the same character (a dropped connection) moves the
+            // generation too, and the server never sends this session again.
+            const charId = this._currentCharId();
             const record = async () => {
                 // A session is valued once and kept, so not before the chests it may hold have their values
                 await expectedValueCalculator()?.initialize?.();
-                if (this._generation !== generation) return;
+                if (this._currentCharId() !== charId) return;
                 const economics = calculateOfflineEconomics({
                     offlineItems,
                     currentTimestamp: data.currentTimestamp,
                     lastOfflineTime: data.character?.lastOfflineTime,
                 });
                 if (!Number.isFinite(economics?.profit) || economics.profit === 0) return;
-                await this.load();
-                if (this._generation !== generation) return;
+                // Until a read lands that nothing has dropped since: the rows in hand are then the saved ones
+                let generation;
+                do {
+                    generation = this._generation;
+                    await this.load();
+                    if (this._currentCharId() !== charId) return;
+                } while (this._generation !== generation || this._charId !== charId);
                 const row = this._rowFor(day);
                 const id = `${data.character?.lastOfflineTime ?? ''}|${data.currentTimestamp ?? ''}`;
                 if (!sessionsOf(row)) {

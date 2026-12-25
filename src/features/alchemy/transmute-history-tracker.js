@@ -39,7 +39,9 @@ import {
     gapRows,
     idleInGapMs,
     moveResumePoint,
+    noteOfflineGap,
     readOfflineSpan,
+    sessionCounters,
 } from './alchemy-session-resume.js';
 import { ALCHEMY_TRACKER_VERSION } from './alchemy-tracker-version.js';
 import { ensureSessionsRepaired } from './transmute-session-repair.js';
@@ -247,6 +249,7 @@ class TransmuteHistoryTracker {
 
         const idleMs = idleInGapMs(session, span);
         const point = session.resumePoint;
+        const before = sessionCounters(session);
         this.activeSession = session;
         this.itemCounts.reset();
         this.itemCounts.noteEach(point.stacks);
@@ -269,6 +272,12 @@ class TransmuteHistoryTracker {
                 catalystHrid: this.extractItemHrid(running.secondaryItemHash),
                 inventory,
             });
+        }
+        // Logged in again or switched character during that save: the session is closed, and saves go elsewhere
+        if (epoch !== this.epoch) return true;
+        if (noteOfflineGap(session, before, span)) {
+            await this.saveSession(session);
+            if (epoch !== this.epoch) return true;
         }
         if (!(idleMs > 0)) return true;
 

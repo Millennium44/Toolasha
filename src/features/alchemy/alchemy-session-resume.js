@@ -141,6 +141,83 @@ export function idleInGapMs(session, span) {
 }
 
 /**
+ * What a session has counted so far, to tell later what a resumed gap added.
+ * @param {Object} session - A stored alchemy session
+ * @returns {Object} A copy of its counters
+ */
+export function sessionCounters(session) {
+    return structuredClone({
+        totalAttempts: session?.totalAttempts,
+        totalCoinsEarned: session?.totalCoinsEarned,
+        results: session?.results,
+        catalystsUsed: session?.catalystsUsed,
+        resumePoint: session?.resumePoint,
+    });
+}
+
+/**
+ * Whether the login's own item changes hold everything a resumed gap added, and nothing made while the character
+ * was played on another device before it went offline.
+ * @param {Object} session - The resumed session, with the gap counted in
+ * @param {Object} before - Its `sessionCounters` from before
+ * @param {number} attempts - The attempts the gap added
+ * @param {{offlineItems: Array<Object>, inventory: Array<Object>}} span - From `readOfflineSpan`
+ * @returns {boolean}
+ */
+function gapIsTheLogins(session, before, attempts, span) {
+    const point = before?.resumePoint;
+    if (!point || !onlyOfflineChanges(point, span)) return false;
+    // Where the point does not measure the input, attempts that failed on the other device moved none of its stacks
+    if (point.hrids?.includes(session.inputItemHrid)) return true;
+    let spent = 0;
+    for (const row of span.offlineItems) {
+        if (row?.itemHrid !== session.inputItemHrid) continue;
+        if ((row.enhancementLevel || 0) === (session.enhancementLevel || 0)) spent -= Number(row.offlineCount) || 0;
+    }
+    return spent === attempts * (session.bulkMultiplier || 1);
+}
+
+/**
+ * Note on a resumed session which part of it was made while the character was offline.
+ *
+ * The login's own item changes hold that part too, so a reader that counts both (gold sources) has to take
+ * exactly it off the session. By its length alone a gap that got a rare output, or none, is counted wrong.
+ * Kept as `offlineGaps`: `{from, to}` as the login names them and the counters the gap added. Nothing is noted when
+ * part of the gap was played on another device: that part is in no login, and the gap is split by time instead.
+ * @param {Object} session - The resumed session, with the gap counted in
+ * @param {Object} before - Its `sessionCounters` from before
+ * @param {Object|null} span - From `readOfflineSpan`; null when it was not offline
+ * @returns {boolean} Whether anything was noted
+ */
+export function noteOfflineGap(session, before, span) {
+    if (!session || !span || !(span.loginAt > span.offlineAt)) return false;
+    const added = (field) => (Number(session[field]) || 0) - (Number(before?.[field]) || 0);
+    if (!gapIsTheLogins(session, before, added('totalAttempts'), span)) return false;
+    const results = {};
+    for (const [hrid, result] of Object.entries(session.results || {})) {
+        const was = before?.results?.[hrid];
+        const count = (Number(result?.count) || 0) - (Number(was?.count) || 0);
+        const totalValue = (Number(result?.totalValue) || 0) - (Number(was?.totalValue) || 0);
+        if (count > 0) results[hrid] = { count, totalValue };
+    }
+    const catalystsUsed = {};
+    for (const [hrid, count] of Object.entries(session.catalystsUsed || {})) {
+        const used = (Number(count) || 0) - (Number(before?.catalystsUsed?.[hrid]) || 0);
+        if (used > 0) catalystsUsed[hrid] = used;
+    }
+    const gap = {
+        from: span.offlineAt,
+        to: span.loginAt,
+        totalAttempts: added('totalAttempts'),
+        totalCoinsEarned: added('totalCoinsEarned'),
+        results,
+        catalystsUsed,
+    };
+    session.offlineGaps = [...(Array.isArray(session.offlineGaps) ? session.offlineGaps : []), gap];
+    return true;
+}
+
+/**
  * Holds a tracker's messages while it reads the stored history to resume from.
  *
  * A message handled during that read opened a session of its own, with no
@@ -210,9 +287,10 @@ export function captureResumePoint(inventory, itemHrids, actionId, currentCount,
  *
  * @param {Object|null} point - A resume point, changed in place
  * @param {Array<Object>} rows - `items_updated` rows
+ * @param {number} [now] - Clock
  * @returns {boolean} Whether anything it records moved
  */
-export function moveResumePoint(point, rows) {
+export function moveResumePoint(point, rows, now = Date.now()) {
     if (!point) return false;
     let moved = false;
     for (const row of rows || []) {
@@ -224,6 +302,8 @@ export function moveResumePoint(point, rows) {
         else point.stacks.push({ id: row.id, itemHrid: row.itemHrid, count });
         moved = true;
     }
+    // Read when two copies of the session meet (`mergeSessionCopies`): nothing else in it says which is newer
+    if (moved) point.movedAt = now;
     return moved;
 }
 
@@ -304,5 +384,7 @@ export default {
     gapRows,
     idleInGapMs,
     moveResumePoint,
+    noteOfflineGap,
     readOfflineSpan,
+    sessionCounters,
 };
