@@ -68,12 +68,11 @@ describe('beforeunload', () => {
             expect(stored()).toEqual(['sample']);
 
             // The unload was called off
-            if (!prepare) {
-                record.get().push({ id: 'later' });
-                record.save();
-                await vi.advanceTimersByTimeAsync(31_000);
-                expect(stored()).toEqual(['later', 'sample']);
-            }
+            stalled = false;
+            record.get().push({ id: 'later' });
+            record.save();
+            await vi.advanceTimersByTimeAsync(31_000);
+            expect(stored()).toEqual(['later', 'sample']);
         }
     );
 });

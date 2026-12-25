@@ -143,4 +143,17 @@ describe('a plain record across a character switch', () => {
         expect(stored('B')).toEqual(['other']);
         expect(stored()).toEqual(['waiting']);
     });
+
+    test('a failed fold over a queued replacement does not bring the replaced rows back', async () => {
+        fake.data.set('history_A', [{ id: 'cleared' }]);
+        const fold = (stored, value) => [...(stored ?? []), ...value];
+        storage.set('history_A', [], 'settings');
+        fake.holds.refuse = true;
+        const write = storage.set('history_A', [{ id: 'new' }], 'settings', true, { fold, keepFailed: true });
+        await vi.advanceTimersByTimeAsync(10);
+        await write;
+        fake.holds.refuse = false;
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(stored()).not.toContain('cleared');
+    });
 });
