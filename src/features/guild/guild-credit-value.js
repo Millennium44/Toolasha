@@ -2386,7 +2386,10 @@ class GuildCreditValue {
             const tokenHrid = Object.keys(itemDetailMap).find((hrid) => hrid.includes('guild_token'));
             const tokenRow = owedRow(tokenHrid, tokens.total);
             if (tokenRow.owed > 0) {
-                const tokenGold = describeGuildTokenGold(tokenRow.owed, 'ask');
+                const tokenGold = describeGuildTokenGold(tokenRow.owed, 'ask', {
+                    // The rate the plan's total and its choice of path use
+                    goldPerCredit: buildGoldPerCredit('ask', { side: 'buy' }),
+                });
                 const goldStr = tokenGold
                     ? ` <span style="color:#6b7280; font-weight:400;" title="${tokenGold.title.replace(/"/g, '&quot;')}">(${tokenGold.text})</span>`
                     : '';

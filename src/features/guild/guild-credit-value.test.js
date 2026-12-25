@@ -2300,6 +2300,21 @@ describe('shrine upgrade planner — saved plan and next-buy suggestions', () =>
             }
         });
 
+        test('the token row values a token as the plan does under a custom sell price', () => {
+            seeRate(1, 10);
+            game.custom = { '/items/iron_bar': { sell: 10_000 } };
+            try {
+                const modal = openModal();
+                const input = inputFor(modal, FORCE);
+                input.value = '3';
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                // 300 tokens at 10 credits each of 150 gold, not of the 10,000 the bar would sell for
+                expect(modal.querySelector('.mwi-shrine-planner').textContent).toContain('300 (≈450.0Kg');
+            } finally {
+                game.custom = {};
+            }
+        });
+
         test('ordering follows the effective cost, not the sticker price', () => {
             game.clientData.guildBuffDetailMap[TEMPO].levelCosts['1'] = { guildTokenCost: 302, creditCosts: [] };
 
