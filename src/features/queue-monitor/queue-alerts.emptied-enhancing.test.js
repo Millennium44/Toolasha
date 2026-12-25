@@ -102,7 +102,11 @@ describe('an emptied enhancing queue', () => {
 
         vi.setSystemTime(SAVED + 2_100_000);
         expect(await queueAlerts.check()).toEqual([]);
+        // A reload reads the record back from storage
         queueAlerts.announced.clear();
+        queueSnapshot.snapshots.clear();
+        await queueSnapshot._loadSnapshots();
+        expect(queueSnapshot.getSnapshot('char2').idleClaimEnd).toBe(SAVED + 1_800_000);
         expect(await queueAlerts.check()).toEqual([]);
         expect(game.notified).toHaveLength(1);
     });

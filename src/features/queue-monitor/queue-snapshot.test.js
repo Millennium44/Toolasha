@@ -719,6 +719,9 @@ describe('queue snapshot', () => {
         describe("an enhancing row's longest run", () => {
             const ENHANCE = '/actions/enhancing/enhance';
 
+            // A failed assertion must not leave the built snapshot mocked for the tests after it
+            afterEach(() => vi.restoreAllMocks());
+
             /** The beat's reading of a row averaging 1000 s with `longest` seconds at worst, `spent` seconds in */
             async function beats(longestAt) {
                 vi.setSystemTime(10_000_000);
@@ -728,7 +731,7 @@ describe('queue snapshot', () => {
                 ];
                 const started = Date.now();
                 const build = queueSnapshot._buildSnapshot.bind(queueSnapshot);
-                const spy = vi.spyOn(queueSnapshot, '_buildSnapshot').mockImplementation((...args) => {
+                vi.spyOn(queueSnapshot, '_buildSnapshot').mockImplementation((...args) => {
                     const snapshot = build(...args);
                     const spent = (Date.now() - started) / 1000;
                     const longest = longestAt(spent);
@@ -744,17 +747,16 @@ describe('queue snapshot', () => {
                 await flush();
                 game.dmHandlers.character_initialized({});
                 await vi.advanceTimersByTimeAsync(5_000);
-                return { spy, first: game.stored.queueSnapshot_char1.timestamp };
+                return { first: game.stored.queueSnapshot_char1.timestamp };
             }
 
             test.each([
                 ['a finite bound shrinking with the run', (spent) => 5000 - spent],
                 ['no bound', () => null],
             ])('writes nothing on steady progress: %s', async (_name, longestAt) => {
-                const { spy, first } = await beats(longestAt);
+                const { first } = await beats(longestAt);
                 await vi.advanceTimersByTimeAsync(5 * 60_000);
                 expect(game.stored.queueSnapshot_char1.timestamp).toBe(first);
-                spy.mockRestore();
             });
 
             test.each([
@@ -763,12 +765,11 @@ describe('queue snapshot', () => {
                 ['a bound appearing', null, 5000],
             ])('is written at once when it changes: %s', async (_name, before, after) => {
                 let bound = before;
-                const { spy, first } = await beats((spent) => (bound === null ? null : bound - spent));
+                const { first } = await beats((spent) => (bound === null ? null : bound - spent));
                 bound = after;
                 await vi.advanceTimersByTimeAsync(60_000);
                 expect(game.stored.queueSnapshot_char1.timestamp).toBeGreaterThan(first);
                 expect(game.stored.queueSnapshot_char1.actions[0].longestSeconds === null).toBe(after === null);
-                spy.mockRestore();
             });
         });
 

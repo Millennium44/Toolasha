@@ -226,6 +226,12 @@ describe('drawing the account', () => {
         expect(text()).toContain('Idle');
     });
 
+    test("an alt past an enhancing run's likely end reads as probably done", () => {
+        state.account.characters[1].queue = { ...state.account.characters[1].queue, probably: true };
+        accountPanel.show({ remember: false });
+        expect(text()).toContain('Probably done');
+    });
+
     test('an alt stopped by the offline hour cap reads as at the offline limit, not idle', () => {
         state.account.characters[1].queue = { ...state.account.characters[1].queue, offlineCap: true };
         accountPanel.show({ remember: false });
