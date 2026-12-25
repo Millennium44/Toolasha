@@ -847,7 +847,7 @@ export const UNFINISHED_RESTORE_KEY = 'toolasha_local_unfinishedRestore';
 /** Held by the tab running a restore, so another tab starting meanwhile does not take its marker for a leftover */
 const RESTORE_LOCK = 'toolasha-full-restore';
 
-/** How long a restore waits for the lock: a starting tab holds it for one read, another restore for much longer */
+/** How long a restore waits for the lock: a starting tab holds it for one read, so past this it is another restore */
 const RESTORE_LOCK_WAIT_MS = 5000;
 
 /** @returns {LockManager|null} The page's locks, or null where there are none */
@@ -857,11 +857,13 @@ function pageLocks() {
 }
 
 /**
- * Run a restore holding {@link RESTORE_LOCK}. A lock that is refused, or still taken after
- * {@link RESTORE_LOCK_WAIT_MS}, never stops the restore. Waited for rather than asked for once: another tab holds it
- * for a moment while it starts, and a restore running without it reads as cut short in the next tab that opens.
+ * Run a restore holding {@link RESTORE_LOCK}. Waited for rather than asked for once: another tab holds it for a
+ * moment while it starts. Still taken after {@link RESTORE_LOCK_WAIT_MS}, another tab is restoring (or has its
+ * failure message open), and two at once would leave a mix of both backups: this one stops before it writes
+ * anything. A browser that has no locks, or refuses one, restores without.
  * @param {() => Promise<*>} run - The restore
  * @returns {Promise<*>} Its result
+ * @throws {Error} When another tab is restoring
  */
 async function holdingRestoreLock(run) {
     let started = null;
@@ -874,6 +876,13 @@ async function holdingRestoreLock(run) {
             return start();
         });
     } catch (error) {
+        if (!started && patience.signal.aborted) {
+            throw new Error(
+                'another restore is running in another tab. Nothing was changed here. Let it finish, and close any ' +
+                    'message it shows, then try again.',
+                { cause: error }
+            );
+        }
         // The restore's own failure is thrown below; anything else is the lock's, and the restore goes on without it
         if (!started) console.warn('[FullBackup] Restoring without a lock:', error);
     } finally {

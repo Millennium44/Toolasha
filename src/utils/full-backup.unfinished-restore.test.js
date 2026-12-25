@@ -244,18 +244,20 @@ describe('the marker', () => {
         expect((await running).complete).toBe(true);
     });
 
-    test('a lock another tab never gives back holds a restore up for seconds, not for good', async () => {
+    test('a restore still running in another tab stops this one after seconds, before anything is written', async () => {
         vi.useFakeTimers();
         try {
             vi.stubGlobal('navigator', { locks: fakeLocks() });
             void navigator.locks.request('toolasha-full-restore', {}, () => new Promise(() => {}));
             await vi.advanceTimersByTimeAsync(0);
-            const running = restore();
+            const failure = vi.fn();
+            const running = restore().catch(failure);
             await vi.advanceTimersByTimeAsync(4900);
-            expect(fake.calls).toEqual([]);
+            expect(failure).not.toHaveBeenCalled();
             await vi.advanceTimersByTimeAsync(200);
-            expect((await running).complete).toBe(true);
-            expect(fake.calls.filter((call) => call === 'begin')).toHaveLength(1);
+            await running;
+            expect(failure.mock.calls[0]?.[0].message).toContain('another restore is running in another tab');
+            expect(fake.calls).toEqual([]);
         } finally {
             vi.useRealTimers();
         }
