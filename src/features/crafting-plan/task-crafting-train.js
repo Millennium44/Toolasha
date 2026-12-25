@@ -25,7 +25,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import { computeBestCraftingPlan, collectMissingMaterials } from './crafting-plan-calculator.js';
-import craftingPlanWalk, { buildWalkSteps, walkStepFor } from './crafting-plan-walk.js';
+import craftingPlanWalk, { buildWalkSteps, planCraftActions, walkStepFor } from './crafting-plan-walk.js';
 import { normalizePlannedSurplus, producersFirst } from './crafting-plan-surplus.js';
 import { questForTaskCard } from '../tasks/task-card-quest.js';
 import {
@@ -143,6 +143,8 @@ export function mergeWalkSteps(plans) {
     const validPlans = (plans || []).filter(Boolean);
     const inventory = effectiveInventoryRows(dataManager.getInventory() || [], {
         excludeOwner: mergedWalkOwner(validPlans.map((plan) => plan.itemHrid)),
+        // A plan one of these tasks was already being bought for is this same work
+        forAction: validPlans.map((plan) => plan.actionHrid),
     });
     const combinedPlan = normalizePlannedSurplus({ strategy: 'group', children: validPlans }, { inventory });
     for (const plan of validPlans) separateStepCount += buildWalkSteps(plan, { inventory }).length;
@@ -395,7 +397,10 @@ function landedSince(start, plans) {
  */
 export function mergedMissingLines(plans, ownerId, heldAtStart = null) {
     const landed = heldAtStart ? landedSince(heldAtStart, plans) : new Map();
-    const inventory = effectiveInventoryRows(dataManager.getInventory() || [], { excludeOwner: ownerId });
+    const inventory = effectiveInventoryRows(dataManager.getInventory() || [], {
+        excludeOwner: ownerId,
+        forAction: (plans || []).map((plan) => plan.actionHrid),
+    });
     return collectMissingMaterials(mergedMissingRoot(plans, landed), inventory)
         .filter((material) => material.isTradeable)
         .map((material) => ({ itemHrid: material.itemHrid, count: material.required }));
@@ -693,7 +698,11 @@ class TaskCraftingTrain {
         const ownerId = mergedWalkOwner(plans.map((plan) => plan.itemHrid));
         const label = `Task walk: ${group.tasks.map((task) => task.target.label).join(', ')}`;
         const heldAtStart = heldTaskItems(plans);
-        const claim = () => reserve(ownerId, mergedMissingLines(plans, ownerId, heldAtStart), { label });
+        const claim = () =>
+            reserve(ownerId, mergedMissingLines(plans, ownerId, heldAtStart), {
+                label,
+                actions: planCraftActions(plans),
+            });
 
         // The walk is a singleton, so only one merged campaign ever runs at
         // once: whatever this module was tracking before is finished — its own

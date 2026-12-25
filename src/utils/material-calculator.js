@@ -267,12 +267,12 @@ export function unclaimedBoughtCount(itemHrid) {
  * @param {number} have - Units held (including bought-but-unclaimed)
  * @param {number} queued - Units the action queue has spoken for
  * @param {number} reserved - Units other owners have claimed
- * @param {string|null} ownerId - Who is asking
+ * @param {{excludeOwner: string|null, forAction: string|null}} asker - Who is asking, as the ledger's readers take it
  * @param {number} [claimed=0] - Units an earlier line of this call already took from the same stock
  * @param {number} [level=0] - Enhancement level of the stock the line draws (a levelled upgrade slot)
  * @returns {{reserved?: number, reservedNote?: string}} Fields to spread onto the line
  */
-function reservationFields(missing, itemHrid, required, have, queued, reserved, ownerId, claimed = 0, level = 0) {
+function reservationFields(missing, itemHrid, required, have, queued, reserved, asker, claimed = 0, level = 0) {
     if (!(reserved > 0) || !(missing > 0)) return {};
     // Only when the claim is what made it short: a player who is simply out of
     // logs needs no explanation, and a note that fires either way explains
@@ -283,7 +283,7 @@ function reservationFields(missing, itemHrid, required, have, queued, reserved, 
     // bag holding precisely what the action needs, every unit of it claimed.
     if (Math.max(0, have - queued - claimed) < required) return { reserved };
     // Named at the line's own level, the stock `reserved` was read from: a +3 slot's note is about +3 claims
-    const reservedNote = shortfallNote(missing, itemHrid, level, { excludeOwner: ownerId });
+    const reservedNote = shortfallNote(missing, itemHrid, level, asker);
     return reservedNote ? { reserved, reservedNote } : { reserved };
 }
 
@@ -307,6 +307,7 @@ function reservationFields(missing, itemHrid, required, have, queued, reserved, 
  * @param {Array<Object>} params.inventory - From `dataManager.getInventory()`
  * @param {Map<string, number>} params.queuedMaterialsMap - itemHrid → queued units
  * @param {string|null} params.ownerId - Reservation ledger caller id
+ * @param {string|null} [params.actionHrid] - The action drawn for: a claim held for the same job is not deducted
  * @param {boolean} params.isUpgradeItem - Whether this line is the upgrade slot
  * @param {Map<string, number>} params.claimedByItem - Mutable running total per itemHrid, shared
  *   across every line built this call; updated in place so a later line for the same item sees
@@ -320,6 +321,7 @@ function buildMaterialLine(
         inventory,
         queuedMaterialsMap,
         ownerId,
+        actionHrid = null,
         isUpgradeItem,
         claimedByItem,
         upgradeItemLevel = 0,
@@ -355,7 +357,8 @@ function buildMaterialLine(
           ? ownedCount
           : (level > 0 ? 0 : unclaimedBoughtCount(itemHrid)) + heldInBag(inventory, itemHrid, level);
     const queued = slotEmpty ? 0 : queuedMaterialsMap.get(claimKey) || 0;
-    const reserved = ownerId ? reservedElsewhere(itemHrid, level, { excludeOwner: ownerId }) : 0;
+    const asker = { excludeOwner: ownerId, forAction: actionHrid };
+    const reserved = ownerId ? reservedElsewhere(itemHrid, level, asker) : 0;
     const claimed = claimedByItem.get(claimKey) || 0;
     const available = Math.max(0, have - queued - reserved - claimed);
     const missingAmount = Math.max(0, totalRequired - available);
@@ -374,7 +377,7 @@ function buildMaterialLine(
         isUpgradeItem,
         // Only a levelled line names its stack, so every +0 line keeps the shape it always had
         ...(level > 0 ? { enhancementLevel: level } : {}),
-        ...reservationFields(missingAmount, itemHrid, totalRequired, have, queued, reserved, ownerId, claimed, level),
+        ...reservationFields(missingAmount, itemHrid, totalRequired, have, queued, reserved, asker, claimed, level),
     };
 }
 
@@ -430,6 +433,7 @@ export function calculateMaterialRequirements(
                 inventory,
                 queuedMaterialsMap,
                 ownerId,
+                actionHrid,
                 isUpgradeItem: false,
                 claimedByItem,
             });
@@ -446,6 +450,7 @@ export function calculateMaterialRequirements(
             inventory,
             queuedMaterialsMap,
             ownerId,
+            actionHrid,
             isUpgradeItem: true,
             claimedByItem,
             upgradeItemLevel,
@@ -482,7 +487,8 @@ export function calculateMaterialRequirements(
             existing.enhancementRequired = (existing.enhancementRequired || 0) + required;
             existing.required += required;
             existing.missing = Math.max(0, existing.required - existing.available);
-            const reserved = ownerId ? reservedElsewhere(input.itemHrid, 0, { excludeOwner: ownerId }) : 0;
+            const asker = { excludeOwner: ownerId, forAction: actionHrid };
+            const reserved = ownerId ? reservedElsewhere(input.itemHrid, 0, asker) : 0;
             Object.assign(
                 existing,
                 reservationFields(
@@ -492,7 +498,7 @@ export function calculateMaterialRequirements(
                     existing.have,
                     existing.queued,
                     reserved,
-                    ownerId
+                    asker
                 )
             );
         } else {
@@ -500,6 +506,7 @@ export function calculateMaterialRequirements(
                 inventory,
                 queuedMaterialsMap,
                 ownerId,
+                actionHrid,
                 isUpgradeItem: false,
                 claimedByItem,
             });

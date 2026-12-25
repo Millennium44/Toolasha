@@ -258,6 +258,30 @@ describe('Mirror shopping with the real reservation ledger', () => {
     );
 });
 
+describe('a bill for one craft', () => {
+    test('its tabs leave out the claim of a walk doing that craft, and only that one', async () => {
+        const LOGS = '/items/log';
+        const BOW = '/actions/crafting/bow';
+        state.items[LOGS] = { name: 'Log', isTradable: true };
+        state.inventory = [{ itemHrid: LOGS, count: 100, itemLocationHrid: BAG }];
+        const claim = [{ itemHrid: LOGS, count: 60 }];
+        await settle(reserve('taskWalk:/items/crossbow', claim, { actions: [BOW, '/actions/crafting/crossbow'] }));
+        const openFor = (forAction) =>
+            settle(
+                missingMaterials.openMaterialsList([{ itemHrid: LOGS, count: 100 }], {
+                    ownerId: 'craftingPlan:/items/bow',
+                    forAction,
+                })
+            );
+        const missing = () =>
+            document.querySelector(`[data-item-hrid="${LOGS}"]`).getAttribute('data-missing-quantity');
+        expect(await openFor(BOW)).toBe(true);
+        expect(missing()).toBe('0');
+        expect(await openFor('/actions/crafting/quiver')).toBe(true);
+        expect(missing()).toBe('60');
+    });
+});
+
 describe('overlapping owned and purchasable requirements', () => {
     const LOGS = '/items/log';
     const WORN = '/item_locations/main_hand';

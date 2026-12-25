@@ -140,6 +140,23 @@ export function walkStepFor(node) {
 }
 
 /**
+ * Every action some plans craft with, for the claim made on their behalf: the panel of any of them is a step of
+ * the same job.
+ * @param {Array<Object>} plans - Root plan nodes
+ * @returns {Array<string>} Action hrids, each once
+ */
+export function planCraftActions(plans) {
+    const actions = new Set();
+    (function collect(nodes) {
+        for (const node of nodes || []) {
+            if (node?.strategy === 'craft' && node.actionHrid) actions.add(node.actionHrid);
+            collect(node?.children);
+        }
+    })(plans);
+    return [...actions];
+}
+
+/**
  * Flatten a computed plan into the steps a walk performs, leaves first.
  *
  * Nodes are collected in post-order and repeated action rows are merged. A

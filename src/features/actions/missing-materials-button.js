@@ -109,6 +109,8 @@ let enhancementDomObserverUnregister = null;
 let unsubscribeRefresh = null;
 /** Unregisters the two setting listeners */
 let settingUnsubscribes = [];
+let unsubscribePanelReservations = null;
+let panelRedrawQueued = false;
 let processedPanels = new WeakSet();
 let processedEnhancingPanels = new WeakSet();
 let enhancingPanelWatchers = [];
@@ -310,6 +312,8 @@ export function initialize() {
     // The button's missing list reads the action queue; a finite queue change
     // must redraw a panel already on screen
     unsubscribeRefresh = onActionPanelsRefresh((panel, value) => updateButtonForPanel(panel, value));
+    // It reads the reservation ledger too. A closed plan's claim is let go just after the next panel has drawn
+    unsubscribePanelReservations = onReservationsChanged(redrawOpenPanels);
 
     // Watch for Alchemy panels appearing
     alchemyDomObserverUnregister = domObserver.onClass(
@@ -362,6 +366,8 @@ export function cleanup() {
         unsubscribeRefresh();
         unsubscribeRefresh = null;
     }
+    unsubscribePanelReservations?.();
+    unsubscribePanelReservations = null;
 
     if (enhancementDomObserverUnregister) {
         enhancementDomObserverUnregister();
@@ -451,6 +457,24 @@ function processActionPanel(panel) {
     // Initial update if there's already a value
     performInitialUpdate(inputField, (value) => {
         updateButtonForPanel(panel, value);
+    });
+}
+
+/**
+ * Redraw the button of every open production panel, once per burst of ledger changes.
+ * @returns {void}
+ */
+function redrawOpenPanels() {
+    if (panelRedrawQueued) return;
+    panelRedrawQueued = true;
+    queueMicrotask(() => {
+        panelRedrawQueued = false;
+        // Turned off in between: the panels are no longer this feature's
+        if (!unsubscribePanelReservations) return;
+        document.querySelectorAll('[class*="SkillActionDetail_skillActionDetail"]').forEach((panel) => {
+            const input = processedPanels.has(panel) && findActionInput(panel);
+            if (input) updateButtonForPanel(panel, input.value);
+        });
     });
 }
 
@@ -1522,7 +1546,8 @@ async function claimOpenBill(materials) {
             count: material.required + (material.openFilled || 0),
             enhancementLevel: material.enhancementLevel || 0,
         })),
-        { label: 'Missing materials panel' }
+        // The craft the bill is for: that craft's own plan must not read this as another plan's claim
+        { label: 'Missing materials panel', actions: storedActionHrid ? [storedActionHrid] : [] }
     );
 }
 
@@ -2555,11 +2580,13 @@ function handleMarketplaceCleanup() {
  *   calls this, and it must go on meaning "the ledger is not part of these figures"
  * @param {Map<string, number>} [ownedInBag] - Bag units required as separate owned inputs,
  *   keyed by item hrid with `@level` for enhanced copies. They cannot also satisfy a purchase line.
+ * @param {string|null} [forAction] - The action the bill is for, see `reservationDetail`
  * @returns {Array<Object>} Material objects for `createMaterialTab`
  */
-export function materialsFromList(lines, ownerId = null, ownedInBag = new Map()) {
+export function materialsFromList(lines, ownerId = null, ownedInBag = new Map(), forAction = null) {
     const inventory = dataManager.getInventory?.() || [];
     const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap || {};
+    const asker = { excludeOwner: ownerId, forAction };
     const out = [];
     for (const line of lines || []) {
         const baseRequired = Math.max(0, Math.floor(Number(line?.count) || 0));
@@ -2603,17 +2630,13 @@ export function materialsFromList(lines, ownerId = null, ownedInBag = new Map())
         // purchase line can use only the remainder, even though both roles
         // are excluded together as this bill's own reservation in the ledger.
         // Stock another plan has claimed or the queue will eat is unavailable too.
-        const unclaimed = ownerId
-            ? effectiveInventory(line.itemHrid, level, { excludeOwner: ownerId, held: have })
-            : have;
+        const unclaimed = ownerId ? effectiveInventory(line.itemHrid, level, { ...asker, held: have }) : have;
         const available = Math.max(0, unclaimed - queued - owned);
         const missing = Math.max(0, required - available);
-        const reserved = ownerId ? reservedElsewhere(line.itemHrid, level, { excludeOwner: ownerId }) : 0;
+        const reserved = ownerId ? reservedElsewhere(line.itemHrid, level, asker) : 0;
         // Only when a claim is what put the line short: an empty bag needs no explanation
         const reservedNote =
-            missing > 0 && have - queued - owned >= required
-                ? shortfallNote(missing, line.itemHrid, level, { excludeOwner: ownerId })
-                : '';
+            missing > 0 && have - queued - owned >= required ? shortfallNote(missing, line.itemHrid, level, asker) : '';
         out.push({
             itemHrid: line.itemHrid,
             itemName: details?.name || line.itemHrid.split('/').pop().replace(/_/g, ' '),
@@ -2694,7 +2717,11 @@ function listMaterials(context) {
         const used = claimed.get(key) || 0;
         const available = Math.max(
             0,
-            effectiveInventory(input.itemHrid, level, { excludeOwner: ownerId, held: have }) -
+            effectiveInventory(input.itemHrid, level, {
+                excludeOwner: ownerId,
+                forAction: context.forAction,
+                held: have,
+            }) -
                 (queued.get(key) || 0) -
                 used
         );
@@ -2717,7 +2744,7 @@ function listMaterials(context) {
         });
     }
     const lines = withQueueSpent(context.craftBill ? craftBillLinesNow(context) : context.lines);
-    return [...materialsFromList(lines, ownerId, ownedInBag), ...ownedMaterials];
+    return [...materialsFromList(lines, ownerId, ownedInBag, context.forAction), ...ownedMaterials];
 }
 
 /**
@@ -2887,15 +2914,20 @@ function assertOwnedListAvailable(materials) {
  * @param {Object} [options] - Options
  * @param {string|null} [options.ownerId] - The caller's reservation-ledger owner id, when it
  *   keeps a claim of its own; without one the open tabs claim the bill themselves
+ * @param {string|null} [options.forAction] - The action the bill is for: another claim held for the same job (a
+ *   walk crafting it) is not counted against the bill
  * @param {Array<Object>} [options.ownedInputs] - Required owned copies, each naming itemHrid,
  *   enhancementLevel, count and sourceLocation. They are claimed but never offered as purchases.
  * @returns {Promise<boolean>} Whether the marketplace opened and the tabs were drawn
  */
-export async function openMaterialsList(lines, { ownerId = null, ownedInputs = [], craftBill = null } = {}) {
+export async function openMaterialsList(
+    lines,
+    { ownerId = null, forAction = null, ownedInputs = [], craftBill = null } = {}
+) {
     const wanted = (lines || []).filter((line) => line?.itemHrid && Number(line.count) > 0);
     if (!wanted.length) return false;
     const characterId = dataManager.getCurrentCharacterId?.();
-    const context = structuredClone({ lines: wanted, ownerId, ownedInputs, characterId, craftBill });
+    const context = structuredClone({ lines: wanted, ownerId, forAction, ownedInputs, characterId, craftBill });
     // A line may carry `onOrder`, resting buy-order units its count was already netted by. Snapshot those
     // orders now, before anything awaits, so their own fills are not subtracted a second time as stock
     for (const line of context.lines) {

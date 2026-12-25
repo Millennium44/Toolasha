@@ -394,6 +394,7 @@ describe('the Buy Missing Materials button', () => {
         expect(state.openMaterialsList).toHaveBeenCalledTimes(1);
         expect(state.openMaterialsList).toHaveBeenCalledWith([{ itemHrid: '/items/wood', count: 200 }], {
             ownerId: 'craftingPlan:/items/wooden_bow',
+            forAction: '/actions/crafting/wooden_bow',
         });
     });
 
@@ -410,6 +411,7 @@ describe('the Buy Missing Materials button', () => {
         expect(ledger.reserveCalls[0].lines).toEqual([{ itemHrid: '/items/wood', count: 100 }]);
         expect(state.openMaterialsList).toHaveBeenCalledWith([{ itemHrid: '/items/wood', count: 100 }], {
             ownerId: 'craftingPlan:/items/wooden_bow',
+            forAction: '/actions/crafting/wooden_bow',
         });
     });
 
@@ -427,6 +429,7 @@ describe('the Buy Missing Materials button', () => {
 
         expect(state.openMaterialsList).toHaveBeenCalledWith([{ itemHrid: '/items/wood', count: 10 }], {
             ownerId: 'craftingPlan:/items/wooden_bow',
+            forAction: '/actions/crafting/wooden_bow',
         });
     });
 
@@ -466,8 +469,8 @@ describe('the crafting plan and the reservation ledger', () => {
         await Promise.resolve();
 
         expect(ledger.rowsCalls).toEqual([
-            { excludeOwner: 'craftingPlan:/items/wooden_bow' },
-            { excludeOwner: 'craftingPlan:/items/wooden_bow' },
+            { excludeOwner: 'craftingPlan:/items/wooden_bow', forAction: '/actions/crafting/wooden_bow' },
+            { excludeOwner: 'craftingPlan:/items/wooden_bow', forAction: '/actions/crafting/wooden_bow' },
         ]);
     });
 
@@ -966,6 +969,7 @@ describe('the panel is sized to the run, not one unit', () => {
         expect(calls).toEqual([4]);
         expect(state.openMaterialsList).toHaveBeenCalledWith([{ itemHrid: '/items/wood', count: 4 }], {
             ownerId: 'craftingPlan:/items/wooden_bow',
+            forAction: '/actions/crafting/wooden_bow',
         });
     });
 });
@@ -1120,7 +1124,7 @@ describe('starting the guided walk and the reservation ledger', () => {
                 { itemHrid: '/items/crushed_amber', count: 6 },
                 { itemHrid: '/items/amber', count: 1 },
             ],
-            { ownerId: 'craftingPlan:/items/advanced_tea_crate' }
+            { ownerId: 'craftingPlan:/items/advanced_tea_crate', forAction: '/actions/brewing/advanced_tea_crate' }
         );
         expect(ledger.reserveCalls[0].lines).toEqual([
             { itemHrid: '/items/crushed_amber', count: 6 },
@@ -1197,7 +1201,7 @@ describe('starting the guided walk and the reservation ledger', () => {
                 { itemHrid: '/items/amber', count: 1 },
                 { itemHrid: '/items/crushed_amber', count: 1 },
             ],
-            { ownerId: 'craftingPlan:/items/advanced_tea_crate' }
+            { ownerId: 'craftingPlan:/items/advanced_tea_crate', forAction: '/actions/brewing/advanced_tea_crate' }
         );
         expect(ledger.reserveCalls[0].lines).toEqual([
             { itemHrid: '/items/amber', count: 1 },

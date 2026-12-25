@@ -549,6 +549,36 @@ let generation = 0;
 let loading = null;
 
 /**
+ * Owner id to the actions its claim is for, as the claim was made (see {@link reserve}'s `actions`).
+ *
+ * In memory only and never stored: a panel drawn for one of those actions is drawn for that same job, and must
+ * not count the job's own claim as somebody else's. A claim that arrived from storage or a sync has no entry
+ * here; what its plan makes is still readable from its id, see {@link worksOn}.
+ * @type {Map<string, Set<string>>}
+ */
+const claimActions = new Map();
+
+/** Owner ids that spell out the items their plan makes: `<prefix><itemHrid>[+<itemHrid>...]` */
+const PLAN_OWNER_PREFIXES = ['craftingPlan:', 'taskWalk:'];
+
+/**
+ * Whether a claim is held for the job an action belongs to: the action is one of those the claim was made for, or
+ * it makes an item the owner's plan is for.
+ * @param {string} ownerId - The claim's owner
+ * @param {Array<string>} actionHrids - The actions a reader is drawing for
+ * @returns {boolean}
+ */
+function worksOn(ownerId, actionHrids) {
+    const actions = claimActions.get(ownerId);
+    if (actions && actionHrids.some((hrid) => actions.has(hrid))) return true;
+    const prefix = PLAN_OWNER_PREFIXES.find((start) => ownerId.startsWith(start));
+    if (!prefix) return false;
+    const targets = ownerId.slice(prefix.length).split('+');
+    const actionMap = dataManager.getInitClientData?.()?.actionDetailMap;
+    return actionHrids.some((hrid) => targets.includes(actionMap?.[hrid]?.outputItems?.[0]?.itemHrid));
+}
+
+/**
  * Point the record at the character logged in now.
  * @returns {void}
  */
@@ -564,6 +594,7 @@ function claim() {
     // file under their key, losing every claim they had stored. Dropped here
     // so the next caller starts a read of its own.
     loading = null;
+    claimActions.clear();
     owner = who;
 }
 
@@ -779,9 +810,11 @@ function cleanLines(lines) {
  * @param {Array<{itemHrid: string, count: number, enhancementLevel?: number}>} lines - What it needs
  * @param {Object} [options]
  * @param {string} [options.label] - What to call this owner in another consumer's shortfall line
+ * @param {Array<string>} [options.actions] - The actions this claim is for, so a reader passing one as
+ *   `forAction` leaves the claim out. Remembered for this session, never stored
  * @returns {Promise<boolean>} Whether a write landed
  */
-export async function reserve(ownerId, lines, { label = '' } = {}) {
+export async function reserve(ownerId, lines, { label = '', actions = [] } = {}) {
     if (!reservationsEnabled() || typeof ownerId !== 'string' || !ownerId || ownerId === RELEASED_KEY) return false;
     const clean = cleanLines(lines);
     if (!clean.length) return release(ownerId);
@@ -802,6 +835,7 @@ export async function reserve(ownerId, lines, { label = '' } = {}) {
         const now = Date.now();
         sweepExpired(ledger, now);
         ledger[ownerId] = { label: String(label || ownerId), updatedAt: now, lines: clean };
+        claimActions.set(ownerId, new Set(actions));
         notifyChanged();
         // The claim is stamped `now`, later than any tombstone the sweep just
         // left standing, so the fold would keep it either way — dropping the
@@ -995,13 +1029,17 @@ export function heldInInventory(itemHrid, enhancementLevel = 0) {
  * @param {number} [enhancementLevel] - Which copy
  * @param {Object} [options]
  * @param {string|null} [options.excludeOwner] - The asking owner, whose own claim never counts
+ * @param {string|Array<string>|null} [options.forAction] - The action (or actions) the asker is drawing for. A
+ *   claim held for the same job is left out too: a plan that claimed what the bag holds for it would otherwise
+ *   have the panel of its own craft ask the player to buy it again
  * @returns {{total: number, byOwner: Array<{ownerId: string, label: string, count: number}>}}
  *   Claims by everyone else, largest first
  */
-export function reservationDetail(itemHrid, enhancementLevel = 0, { excludeOwner = null } = {}) {
+export function reservationDetail(itemHrid, enhancementLevel = 0, { excludeOwner = null, forAction = null } = {}) {
     if (!reservationsEnabled() || typeof itemHrid !== 'string') return { total: 0, byOwner: [] };
 
     const level = Math.max(0, Math.floor(Number(enhancementLevel) || 0));
+    const drawnFor = [forAction].flat().filter(Boolean);
     const byOwner = [];
     let total = 0;
 
@@ -1012,7 +1050,7 @@ export function reservationDetail(itemHrid, enhancementLevel = 0, { excludeOwner
             if (line?.itemHrid !== itemHrid || (line.enhancementLevel || 0) !== level) continue;
             count += Math.max(0, Number(line.count) || 0);
         }
-        if (!(count > 0)) continue;
+        if (!(count > 0) || (drawnFor.length && worksOn(ownerId, drawnFor))) continue;
         total += count;
         byOwner.push({ ownerId, label: reservation.label || ownerId, count });
     }
@@ -1027,10 +1065,11 @@ export function reservationDetail(itemHrid, enhancementLevel = 0, { excludeOwner
  * @param {number} [enhancementLevel] - Which copy
  * @param {Object} [options]
  * @param {string|null} [options.excludeOwner] - The asking owner
+ * @param {string|Array<string>|null} [options.forAction] - See {@link reservationDetail}
  * @returns {number} Units claimed elsewhere; zero while the feature is off
  */
-export function reservedElsewhere(itemHrid, enhancementLevel = 0, { excludeOwner = null } = {}) {
-    return reservationDetail(itemHrid, enhancementLevel, { excludeOwner }).total;
+export function reservedElsewhere(itemHrid, enhancementLevel = 0, { excludeOwner = null, forAction = null } = {}) {
+    return reservationDetail(itemHrid, enhancementLevel, { excludeOwner, forAction }).total;
 }
 
 /**
@@ -1046,13 +1085,18 @@ export function reservedElsewhere(itemHrid, enhancementLevel = 0, { excludeOwner
  * @param {number} [enhancementLevel] - Which copy
  * @param {Object} [options]
  * @param {string|null} [options.excludeOwner] - The asking owner, whose own claim is not deducted
+ * @param {string|Array<string>|null} [options.forAction] - See {@link reservationDetail}
  * @param {number} [options.held] - Units held, if the caller counts them itself
  * @returns {number} Units this owner may plan against
  */
-export function effectiveInventory(itemHrid, enhancementLevel = 0, { excludeOwner = null, held } = {}) {
+export function effectiveInventory(
+    itemHrid,
+    enhancementLevel = 0,
+    { excludeOwner = null, forAction = null, held } = {}
+) {
     const owned = held === undefined ? heldInInventory(itemHrid, enhancementLevel) : Math.max(0, Number(held) || 0);
     if (!reservationsEnabled()) return owned;
-    return Math.max(0, owned - reservedElsewhere(itemHrid, enhancementLevel, { excludeOwner }));
+    return Math.max(0, owned - reservedElsewhere(itemHrid, enhancementLevel, { excludeOwner, forAction }));
 }
 
 /**
@@ -1067,9 +1111,10 @@ export function effectiveInventory(itemHrid, enhancementLevel = 0, { excludeOwne
  * @param {Array<Object>} rows - Inventory rows from `dataManager.getInventory()`
  * @param {Object} [options]
  * @param {string|null} [options.excludeOwner] - The asking owner
+ * @param {string|Array<string>|null} [options.forAction] - See {@link reservationDetail}
  * @returns {Array<Object>} Rows the asking owner may plan against
  */
-export function effectiveInventoryRows(rows, { excludeOwner = null } = {}) {
+export function effectiveInventoryRows(rows, { excludeOwner = null, forAction = null } = {}) {
     const list = Array.isArray(rows) ? rows : [];
     if (!reservationsEnabled()) return list;
 
@@ -1082,7 +1127,7 @@ export function effectiveInventoryRows(rows, { excludeOwner = null } = {}) {
         const level = row.enhancementLevel || 0;
         const key = `${row.itemHrid}|${level}`;
         if (!budget.has(key)) {
-            budget.set(key, reservedElsewhere(row.itemHrid, level, { excludeOwner }));
+            budget.set(key, reservedElsewhere(row.itemHrid, level, { excludeOwner, forAction }));
         }
         const claimed = budget.get(key);
         const count = row.count || 0;
@@ -1117,10 +1162,11 @@ export function effectiveInventoryRows(rows, { excludeOwner = null } = {}) {
  * @param {number} [enhancementLevel] - Which copy
  * @param {Object} [options]
  * @param {string|null} [options.excludeOwner] - The asking owner
+ * @param {string|Array<string>|null} [options.forAction] - See {@link reservationDetail}
  * @returns {string} e.g. `300 reserved by "Goal: Cheese sword"`
  */
-export function reservationNote(itemHrid, enhancementLevel = 0, { excludeOwner = null } = {}) {
-    const { total, byOwner } = reservationDetail(itemHrid, enhancementLevel, { excludeOwner });
+export function reservationNote(itemHrid, enhancementLevel = 0, { excludeOwner = null, forAction = null } = {}) {
+    const { total, byOwner } = reservationDetail(itemHrid, enhancementLevel, { excludeOwner, forAction });
     if (!(total > 0) || !byOwner.length) return '';
 
     const [largest, ...rest] = byOwner;
@@ -1144,10 +1190,11 @@ export function reservationNote(itemHrid, enhancementLevel = 0, { excludeOwner =
  * @param {number} [enhancementLevel] - Which copy
  * @param {Object} [options]
  * @param {string|null} [options.excludeOwner] - The asking owner
+ * @param {string|Array<string>|null} [options.forAction] - See {@link reservationDetail}
  * @returns {string} e.g. `120 short — 300 reserved by "Goal: Cheese sword"`
  */
-export function shortfallNote(short, itemHrid, enhancementLevel = 0, { excludeOwner = null } = {}) {
-    const note = reservationNote(itemHrid, enhancementLevel, { excludeOwner });
+export function shortfallNote(short, itemHrid, enhancementLevel = 0, { excludeOwner = null, forAction = null } = {}) {
+    const note = reservationNote(itemHrid, enhancementLevel, { excludeOwner, forAction });
     if (!note) return '';
     return `${Math.max(0, Math.floor(Number(short) || 0)).toLocaleString()} short — ${note}`;
 }
@@ -1159,6 +1206,7 @@ export function shortfallNote(short, itemHrid, enhancementLevel = 0, { excludeOw
 export function _resetReservations() {
     generation += 1;
     record.reset();
+    claimActions.clear();
     owner = null;
     loading = null;
     notifyChanged();
