@@ -412,6 +412,72 @@ describe('combat session survives a queue edit behind the running fight', () => 
     });
 });
 
+describe('the ten-minute rate of a long run', () => {
+    const START = 10 * HOUR;
+    let runs = 0;
+
+    beforeEach(async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(START);
+        // A character of its own per test: a waiting save of the last one lands under its own key
+        game.characterId = `long-run-${++runs}`;
+        await xpTracker._onCharacterInit(init(game.characterId, START, 0));
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    /**
+     * Play one skill for an hour and read the rate as the sidebar does.
+     * @param {number} everyMs - Time between completions
+     * @param {number[]} gains - XP of each completion, repeating
+     * @returns {number[]} The rate at each completion and just before it, from ten minutes in
+     */
+    function play(everyMs, gains) {
+        const rates = [];
+        let xp = 0;
+        const read = () => {
+            if (Date.now() - START > 10 * 60_000) {
+                rates.push(xpTracker._rateFor('milking', xpTracker.xpHistory.milking));
+            }
+        };
+        for (let i = 0; (i + 1) * everyMs <= HOUR; i++) {
+            vi.setSystemTime(START + (i + 1) * everyMs - 1);
+            read();
+            vi.setSystemTime(START + (i + 1) * everyMs);
+            xp += gains[i % gains.length];
+            xpTracker._onActionCompleted(action(Date.now(), xp));
+            read();
+        }
+        return rates;
+    }
+
+    test('stays on ten minutes of completions instead of falling back to a single one', () => {
+        // One, one and two repeats' worth of XP: 100 on average every 6 seconds, 60K an hour
+        const rates = play(6_000, [75, 75, 150]);
+        expect(Math.min(...rates)).toBeGreaterThan(59_000);
+        expect(Math.max(...rates)).toBeLessThan(61_000);
+    });
+
+    test('a slow action never drops to no rate at all', () => {
+        const rates = play(90_000, [3_000]);
+        for (const rate of rates) expect(rate).toBeCloseTo(120_000, 6);
+    });
+
+    test('the stored series is thinned as before', () => {
+        play(6_000, [100]);
+        expect(xpTracker.xpHistory.milking.length).toBeLessThan(10);
+    });
+
+    test('another character starts with none of it', async () => {
+        play(6_000, [100]);
+        game.characterId = 'char2';
+        await xpTracker._onCharacterInit(init('char2', Date.now(), 5_000_000));
+        expect(xpTracker._rateFor('milking', xpTracker.xpHistory.milking)).toBe(0);
+    });
+});
+
 describe('time till next level in a combat skill tooltip', () => {
     const tooltip = () => {
         const el = document.createElement('div');

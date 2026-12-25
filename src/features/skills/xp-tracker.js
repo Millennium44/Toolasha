@@ -265,23 +265,6 @@ function calcXPH(prev, cur) {
 }
 
 /**
- * Compute lastXPH (10-min window) and lastHourXPH (1-hr window) for a skill.
- * @param {Array} arr - History array for one skill
- * @returns {{lastXPH: number, lastHourXPH: number}}
- */
-function calcStats(arr) {
-    if (arr.length < 2) return { lastXPH: 0, lastHourXPH: 0 };
-
-    const last10m = inLastInterval(arr, WINDOW_10M);
-    const lastXPH = last10m.length >= 2 ? calcXPH(last10m[0], last10m[last10m.length - 1]) : 0;
-
-    const last1h = inLastInterval(arr, WINDOW_1H);
-    const lastHourXPH = last1h.length >= 2 ? calcXPH(last1h[0], last1h[last1h.length - 1]) : 0;
-
-    return { lastXPH, lastHourXPH };
-}
-
-/**
  * Format a time-to-level duration in ms to a human-readable string.
  * @param {number} ms
  * @returns {string}
@@ -331,6 +314,9 @@ class XPTracker {
             label: 'XPTracker',
         });
         this.combatSession = {}; // skillId → { startExp, startTime, lastExp }
+        // skillId → every sample of the last ten minutes, in memory only. The stored series keeps the first and
+        // last of them, so each time the first aged out the rate was left resting on a single completion
+        this.recentXP = {};
         // Id of the combat queue action combatSession is currently accruing for; see
         // _resetCombatSession's caller in actionsUpdatedHandler.
         this.combatActionId = null;
@@ -443,7 +429,10 @@ class XPTracker {
         if (!charId) return;
 
         // Another character's history must not be folded under this one's
-        if (this.characterId !== charId) this.history.reset();
+        if (this.characterId !== charId) {
+            this.history.reset();
+            this.recentXP = {};
+        }
         this.characterId = charId;
         this.combatSession = {};
         this.combatActionId = null;
@@ -514,6 +503,7 @@ class XPTracker {
             }
 
             pushXP(this.xpHistory[skillId], { t, xp: skillEntry.experience });
+            this._noteRecent(skillId, { t, xp: skillEntry.experience });
 
             if (COMBAT_SKILL_IDS.has(skillId)) {
                 if (!this.combatSession[skillId]) {
@@ -536,6 +526,32 @@ class XPTracker {
         this.history.save();
 
         this._updateNavBars();
+    }
+
+    /**
+     * Hold one completion for the ten-minute rate and let go of those past it.
+     * @param {string} skillId
+     * @param {{t: number, xp: number}} sample
+     */
+    _noteRecent(skillId, sample) {
+        const recent = (this.recentXP[skillId] ??= []);
+        // The stored series refuses a sample below its last one, and so does this
+        if (recent.length && sample.xp < recent[recent.length - 1].xp) return;
+        recent.push(sample);
+        while (sample.t - recent[0].t > WINDOW_10M) recent.shift();
+    }
+
+    /**
+     * XP/hr over the last ten minutes, from the stored samples and the ones held in memory.
+     * @param {string} skillId
+     * @param {Array} history - That skill's stored history
+     * @returns {number} 0 when fewer than two samples are that recent
+     */
+    _tenMinuteRate(skillId, history) {
+        const samples = inLastInterval([...(history || []), ...(this.recentXP[skillId] || [])], WINDOW_10M);
+        if (samples.length < 2) return 0;
+        samples.sort((a, b) => a.t - b.t);
+        return calcXPH(samples[0], samples[samples.length - 1]);
     }
 
     /**
@@ -575,7 +591,7 @@ class XPTracker {
      */
     _rateFor(skillId, history) {
         const sessionRate = COMBAT_SKILL_IDS.has(skillId) ? this._calcSessionRate(skillId) : 0;
-        return sessionRate > 0 ? sessionRate : calcStats(history).lastXPH;
+        return sessionRate > 0 ? sessionRate : this._tenMinuteRate(skillId, history);
     }
 
     /**
