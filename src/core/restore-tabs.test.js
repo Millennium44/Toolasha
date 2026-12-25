@@ -291,6 +291,32 @@ describe('a backup restored in one tab, with another open', () => {
         }
     );
 
+    test.each(['before it connects', 'after it'])(
+        'a tab whose first try at a connection failed does not save over a restore made %s',
+        async (when) => {
+            vi.resetModules();
+            const { default: storage } = await import('./storage.js');
+            storage.restoreTabs.hearMs = 30;
+            tabs.push({ storage });
+            const opening = vi.spyOn(storage, 'openDatabase').mockImplementation(async () => {
+                storage._dbNulledReason = 'onblocked';
+                throw new Error('IndexedDB blocked');
+            });
+            expect(await storage.initialize()).toBe(false);
+            const mine = await openTab();
+            if (when === 'before it connects') await mine.restore();
+            opening.mockImplementation(async () => {
+                storage.db = fake.db;
+            });
+            await storage._reconnect();
+            if (when === 'after it') await mine.restore();
+            await wait(10);
+            expect(await storage.set('k', 'memory', 'settings', true)).toBe(false);
+            expect(fake.data.get('k')).toBe('backup');
+            expect(await storage.set('other', 'memory', 'settings', true)).toBe(true);
+        }
+    );
+
     test('a tab opened during a restore holds its saves too', async () => {
         const mine = await openTab();
         const session = await mine.storage.restoreTabs.announce(['settings']);

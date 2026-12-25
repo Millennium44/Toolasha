@@ -705,6 +705,8 @@ class Storage {
         this._restorePendingKeys = new Map();
         /** What this page tells the other tabs of its restore, and hears of theirs */
         this.restoreTabs = new RestoreTabs(this);
+        /** Since when this page has heard nothing of other tabs' restores, epoch ms; null while it hears them */
+        this._deafSince = null;
         /** Writes made to wait while a restore writes over their keys (see `holdWrites`) */
         this._writeHolds = new Set();
         /** The waits of writes standing behind a hold (see `_waitOutHolds`) */
@@ -912,12 +914,14 @@ class Storage {
      * @returns {Promise<boolean>} Success status
      */
     async initialize() {
+        this._deafSince = Date.now();
         try {
             this.startInstrumentation();
             await this.openDatabase();
             this.available = true;
             this._markReady(true);
             this.restoreTabs.listen();
+            this._deafSince = null;
             return true;
         } catch (error) {
             console.error('[Storage] Initialization failed:', error);
@@ -4329,7 +4333,7 @@ class Storage {
             this._runningTeardownListeners = false;
         }
         this._closingForTeardown = true;
-        this._closedAt = Date.now();
+        this._deafSince ??= Date.now();
         this._closeWriteChannel();
 
         // Deliberately not awaited — see above. Its rejection is not anyone's to
@@ -4576,18 +4580,31 @@ class Storage {
         // now, and the wait it suppresses is the one this needs.
         this._lastReconnectFailureAt = 0;
 
-        // Every save, one made from here on included, until it is known what another tab restored or is restoring
-        this.holdQueue();
-        const letGo = this.holdWrites(null);
         try {
-            await this.openDatabase();
-            this.available = true;
-            await this.restoreTabs.catchUp(this._closedAt);
+            await this._openAndCatchUp();
             return true;
         } catch (error) {
             console.error('[Storage] Reopening IndexedDB after a bfcache restore failed:', error);
             this.available = false;
             return false;
+        }
+    }
+
+    /**
+     * Open a connection on a page that has not been hearing of other tabs' restores: one back from the back-forward
+     * cache, or one whose first try at a connection failed. Every save, one made meanwhile included, is held until
+     * it is known what another tab restored or is restoring.
+     * @returns {Promise<void>} Rejects when no connection can be had
+     * @private
+     */
+    async _openAndCatchUp() {
+        this.holdQueue();
+        const letGo = this.holdWrites(null);
+        try {
+            await this.openDatabase();
+            this.available = true;
+            await this.restoreTabs.catchUp(this._deafSince);
+            if (!this._closingForTeardown) this._deafSince = null;
         } finally {
             letGo();
             void this.endRestore();
@@ -4987,7 +5004,8 @@ class Storage {
         await new Promise((r) => setTimeout(r, 500));
 
         try {
-            await this.openDatabase();
+            if (this._deafSince !== null) await this._openAndCatchUp();
+            else await this.openDatabase();
             this.available = true;
             console.log('[Storage] Successfully reconnected to IndexedDB');
         } catch (error) {

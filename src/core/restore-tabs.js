@@ -85,7 +85,7 @@ export class RestoreTabs {
     }
 
     /**
-     * A page that heard nothing for a while (frozen in the back-forward cache): hear of a restore running now, then
+     * A page that heard nothing for a while (see `_openAndCatchUp`): hear of a restore running now, then
      * latch what one that ended meanwhile restored. The caller holds every save until this is done.
      *
      * In that order: a restore that ends after the question was asked is heard, and one that ended before it has
