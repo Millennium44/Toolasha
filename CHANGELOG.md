@@ -223,6 +223,7 @@ A copy must be held on steps below Protect From, and a +0 item never runs. Missi
 ### Queue times follow how runs really end
 
 - Enhancing rows that may stop at their count or materials use the true average, which was 15 to 23% too long.
+- "Past estimate" on an alt's enhancing queue says how much longer it can run at most.
 - Queue times count the levels you gain on the way.
 - Profit on a task counts your badge and charges drinks for the real time, and the tea warning counts only what your materials allow.
 - Ability Book time to level is right from the first fights, and the leaderboard's XP/h no longer spikes around a refresh.
