@@ -873,6 +873,75 @@ describe('the History window opens inside the window it is opened in', () => {
     });
 });
 
+describe('the History window never saves where a small window put it', () => {
+    /** Press the panel's background, optionally move, release; returns the number of saves */
+    function press({ moveTo } = {}) {
+        const listeners = {};
+        const doc = {
+            addEventListener: (type, fn) => (listeners[type] = fn),
+            removeEventListener: (type) => delete listeners[type],
+        };
+        let down;
+        const el = {
+            style: {},
+            offsetWidth: 396,
+            offsetHeight: 300,
+            addEventListener: (type, fn) => (down = fn),
+            getBoundingClientRect: () => ({ left: 8, top: 100 }),
+        };
+        vi.stubGlobal('document', doc);
+        vi.stubGlobal('window', { ...globalThis.window, innerWidth: 412, innerHeight: 800 });
+        const save = vi.spyOn(panel, 'savePrefs').mockResolvedValue();
+        try {
+            panel.makeDraggable(el);
+            down({ button: 0, clientX: 50, clientY: 120, target: { closest: () => null }, preventDefault() {} });
+            if (moveTo) listeners.pointermove({ clientX: moveTo[0], clientY: moveTo[1] });
+            listeners.pointerup({});
+            return save.mock.calls.length;
+        } finally {
+            save.mockRestore();
+            vi.unstubAllGlobals();
+        }
+    }
+
+    test('a click on its background that drags nothing keeps the saved place and size', () => {
+        Object.assign(panel.prefs, { x: 900, y: 100, w: 520, h: 300, open: true, locked: false });
+
+        expect(press()).toBe(0);
+        expect(panel.prefs).toMatchObject({ x: 900, w: 520 });
+    });
+
+    test('a drag saves where it was dropped', () => {
+        Object.assign(panel.prefs, { x: 900, y: 100, w: 520, h: 300, open: true, locked: false });
+
+        expect(press({ moveTo: [60, 130] })).toBe(1);
+        expect(panel.prefs.x).toBe(8);
+    });
+
+    test('turning the phone while it is open brings it back inside, a closed one is left alone', () => {
+        vi.stubGlobal('window', { ...globalThis.window, innerWidth: 412, innerHeight: 800 });
+        const style = { left: '500px', top: '100px' };
+        panel.panel = {
+            style,
+            isConnected: true,
+            getBoundingClientRect: () => ({ left: 500, top: 100, width: 396, height: 300 }),
+            remove() {},
+        };
+        try {
+            panel.prefs.open = false;
+            panel.keepInsideWindow();
+            expect(style.left).toBe('500px');
+
+            panel.prefs.open = true;
+            panel.keepInsideWindow();
+            expect(style.left).toBe('16px');
+        } finally {
+            panel.panel = null;
+            vi.unstubAllGlobals();
+        }
+    });
+});
+
 /**
  * The pin's move watch. A shift inside the marketplace (the toolbar wrapping, the tradable-range
  * line appearing) moves the icon without resizing it or any box around it; measured live, the pin

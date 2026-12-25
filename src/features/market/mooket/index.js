@@ -485,6 +485,7 @@ class MarketHistoryPanel {
             if (this.marketplace) this._schedulePinFollow();
         };
         this.cleanupRegistry.registerListener(window, 'resize', nudgePin, { passive: true });
+        this.cleanupRegistry.registerListener(window, 'resize', () => this.keepInsideWindow(), { passive: true });
         this.cleanupRegistry.registerListener(window, 'scroll', nudgePin, { capture: true, passive: true });
         this.cleanupRegistry.registerCleanup(() => {
             if (this.pinFrame) cancelAnimationFrame(this.pinFrame);
@@ -969,6 +970,11 @@ class MarketHistoryPanel {
         if (open && this.current) this.showItem(this.current.itemHrid, this.current.enhancementLevel);
     }
 
+    /** Pull an open panel back inside a window that shrank or turned under it. Display only */
+    keepInsideWindow() {
+        if (this.panel && this.prefs.open) clampPanelToViewport(this.panel, { width: 260, height: 60 });
+    }
+
     /**
      * Drag by the panel's own background, clamped on screen.
      *
@@ -989,7 +995,10 @@ class MarketHistoryPanel {
             const grabX = e.clientX - rect.left;
             const grabY = e.clientY - rect.top;
 
+            // A click drags nothing and must save nothing: the rect may be where a small window holds the panel
+            let moved = false;
             const onMove = (move) => {
+                moved = true;
                 const maxLeft = Math.max(0, window.innerWidth - panel.offsetWidth);
                 const maxTop = Math.max(0, window.innerHeight - panel.offsetHeight);
                 panel.style.left = `${Math.min(Math.max(0, move.clientX - grabX), maxLeft)}px`;
@@ -999,6 +1008,7 @@ class MarketHistoryPanel {
                 document.removeEventListener('pointermove', onMove);
                 document.removeEventListener('pointerup', onUp);
                 document.removeEventListener('pointercancel', onUp);
+                if (!moved) return;
                 const final = panel.getBoundingClientRect();
                 this.prefs.x = final.left;
                 this.prefs.y = final.top;
