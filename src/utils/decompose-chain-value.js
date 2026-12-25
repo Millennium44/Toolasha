@@ -265,7 +265,8 @@ export function decomposeChain(itemHrid) {
                 return calculatePriceAfterTax(info.price);
             };
             const noRealBid = (hrid) => {
-                if (isContainer(hrid)) return false;
+                // Coins are worth their face and are never listed, so an empty book says nothing about them
+                if (hrid === '/items/coin' || isContainer(hrid)) return false;
                 const info = getItemPriceInfo(hrid, { context: 'profit', side: 'sell' });
                 return info.price === null || info.price === undefined || Boolean(info.estimated);
             };
