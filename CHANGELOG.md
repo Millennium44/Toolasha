@@ -48,6 +48,32 @@ The watchlist, treasure tracker, transmute walk and Combat Sim key costs show â‰
 - Weapon Switch no longer puts a skilling charm on a combat kit, and only offers abilities your Intelligence level lets you learn.
 - The Lab Sim's skilling goal plan counts selling a piece shared by several skills once, shows matching steps and totals when you stop it, and no longer calls a goal unreachable when a stronger upgrade for the same slot gets there.
 
+### Net worth's gold sources count offline time once
+
+- Gold earned offline before you opened the page is counted, and combat and gathering income from past nights offline shows again.
+- Alchemy and enhancing done while the game was closed or the connection was down are counted once.
+- Alchemy is charged its coin fee and catalysts, and the coins a decomposed pouch gives back are counted.
+- An item that changed enhancement level offline no longer shows as a whole item gained or lost when one of its levels has no price.
+
+### Backups finish when saved data is damaged
+
+- Back Up Everything names what it left out. Restoring that file keeps those records as they are on your device, and older versions refuse the file.
+- If the page closes during a restore, Toollennium says so at the next start. A second restore in another tab stops with a message instead of mixing two backups.
+- A restored enhancing session is no longer deleted by the next sync, and restored listings and dungeon runs show again. With sync on, dungeon runs you deleted can still be hidden again.
+
+### Deleted history stays deleted
+
+- Loot log runs, net worth points, archived listings and cleared notices no longer come back after a deletion, also when two devices' clocks disagree.
+- Listings imported soon after a deletion are no longer lost later.
+- An old game tab no longer erases newer party and whisper history.
+
+### Smaller saved data fixes
+
+- An enhancing session no longer continues into a run with a different protection level after a reload.
+- Calibration says when a deviation rests on too few runs.
+- Settings restored from an older backup get the upgrades they still need.
+- An unanswered popup at startup no longer holds up the health checks.
+
 ### Smaller fixes to crafting, volume and Iron Bell figures
 
 - The achievement finisher counts all five Expert charms a Master charm needs.
