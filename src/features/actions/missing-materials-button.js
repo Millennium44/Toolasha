@@ -325,7 +325,7 @@ export function initialize() {
     // must redraw a panel already on screen
     unsubscribeRefresh = onActionPanelsRefresh((panel, value) => updateButtonForPanel(panel, value));
     // It reads the reservation ledger too. A closed plan's claim is let go just after the next panel has drawn
-    unsubscribePanelReservations = onReservationsChanged(redrawOpenPanels);
+    unsubscribePanelReservations = onReservationsChanged(redrawPanelsForClaims);
 
     // Watch for Alchemy panels appearing
     alchemyDomObserverUnregister = domObserver.onClass(
@@ -476,7 +476,7 @@ function processActionPanel(panel) {
  * Redraw the button of every open production panel, once per burst of ledger changes.
  * @returns {void}
  */
-function redrawOpenPanels() {
+function redrawPanelsForClaims() {
     if (panelRedrawQueued) return;
     panelRedrawQueued = true;
     queueMicrotask(() => {
