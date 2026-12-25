@@ -46,7 +46,7 @@ import { getItemPriceInfo, getRawMarketAskPrice } from '../../utils/market-data.
 import { resolveActionContext, resolveLoadoutContext } from '../../utils/action-context.js';
 import { upgradeOutputLevels } from '../../utils/upgrade-enhancement.js';
 import { affordableActions } from '../../utils/material-calculator.js';
-import { capProfitData, liquidityMarkerHtml } from '../../utils/liquidity-cap.js';
+import { capProfitData, sellsFromProfitData, liquidityMarkerHtml } from '../../utils/liquidity-cap.js';
 import { badgeHtml, calibrationBadgeFor } from '../../utils/calibration-badge.js';
 import {
     calculateProductionActionTotalsFromBase,
@@ -59,6 +59,7 @@ import { calculateEnhancementPredictions } from '../enhancement/enhancement-xp.j
 import { calcXpPerAction } from '../alchemy/alchemy-rankings.js';
 import { BASE_SUCCESS_RATES } from '../../utils/enhancement-calculator.js';
 import { parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
+import { MIN_ACTION_TIME_SECONDS } from '../../utils/profit-constants.js';
 import { compareActionQueueOrder, runningAction } from '../../utils/combat-actions.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
@@ -3734,7 +3735,7 @@ class ActionTimeDisplay {
         }
 
         // Line 3: Profit display (async, non-blocking)
-        this.updateActionBarProfit(action, remainingQueuedActions);
+        this.updateActionBarProfit(action, remainingQueuedActions, totalTimeSeconds);
 
         // Line 4: "So far this run" — synchronous, from the item flow recorder's
         // own in-memory ledger, so it draws on the same pass as the time line
@@ -6795,9 +6796,13 @@ class ActionTimeDisplay {
         // value is gross revenue, identical with or without the tax, so only profit mode is marked.
         if (profitData.excludeSellTax && valueMode !== 'estimated_value') this._sellTaxExcludedRows.add(action);
 
+        // Drinks are charged over the row's own time, which counts the task badge and the levels gained on the way
+        const hoursTaken = Number.isFinite(action.timeSeconds) ? action.timeSeconds / 3600 : null;
+
         if (profitData.baseOutputs) {
             const totals = calculateGatheringActionTotalsFromBase({
                 actionsCount,
+                hoursTaken,
                 actionsPerHour: profitData.actionsPerHour,
                 baseOutputs: profitData.baseOutputs,
                 bonusDrops: profitData.bonusRevenue?.bonusDrops || [],
@@ -6813,6 +6818,7 @@ class ActionTimeDisplay {
 
         const totals = calculateProductionActionTotalsFromBase({
             actionsCount,
+            hoursTaken,
             actionsPerHour: profitData.actionsPerHour,
             outputAmount: profitData.outputAmount || 1,
             outputPrice: profitData.outputPrice,
@@ -7182,7 +7188,52 @@ class ActionTimeDisplay {
         this.runElement.innerHTML = `<span style="color:#888;">${label}:</span> ${valueHtml}`;
     }
 
-    async updateActionBarProfit(action, remainingActions) {
+    /**
+     * What a gathering or production result spends on drinks an hour (0 for any other shape).
+     * @param {Object|null} profitData - From the gathering or production profit calculator
+     * @returns {number} Coins per hour
+     */
+    drinkCostPerHour(profitData) {
+        const cost = Number(profitData?.baseOutputs ? profitData.drinkCostPerHour : profitData?.totalTeaCostPerHour);
+        return Number.isFinite(cost) ? cost : 0;
+    }
+
+    /**
+     * A profit result at the pace the action really runs at. The calculators know nothing of tasks, so while the
+     * action is one, the worn task badge speeds up everything that is counted by the action, but not the drinks,
+     * which are bought by the hour. The 3 second floor of an action still holds.
+     * @param {string} actionHrid - The running action
+     * @param {Object|null} profitData - From the profit calculators; never changed
+     * @returns {{profitData: Object|null, sells: Array<Object>|null}} `sells` is what the faster pace has to sell, for
+     *   the volume cap; null when the pace is the calculator's own
+     */
+    taskBadgePace(actionHrid, profitData) {
+        const own = { profitData, sells: null };
+        const { profitPerHour, actionsPerHour } = profitData ?? {};
+        if (!(actionsPerHour > 0) || typeof profitPerHour !== 'number') return own;
+        if (!dataManager.isTaskAction?.(actionHrid)) return own;
+        const badge = 1 + (dataManager.getTaskSpeedBonus() || 0) / 100;
+        const pace = Math.min(3600 / MIN_ACTION_TIME_SECONDS, actionsPerHour * badge) / actionsPerHour;
+        if (!(pace > 1)) return own;
+        const drinks = this.drinkCostPerHour(profitData);
+        return {
+            profitData: {
+                ...profitData,
+                actionsPerHour: actionsPerHour * pace,
+                profitPerHour: (profitPerHour + drinks) * pace - drinks,
+            },
+            sells: sellsFromProfitData(profitData).map((sold) => ({ ...sold, unitsPerHour: sold.unitsPerHour * pace })),
+        };
+    }
+
+    /**
+     * Fill the action bar's "Profit: X/hr · remaining Y" line for the running action.
+     * @param {Object} action - The running action
+     * @param {number} remainingActions - Queued actions left, Infinity for an endless run
+     * @param {number|null} [remainingSeconds] - The time shown for them, which the drinks are charged over
+     * @returns {Promise<void>}
+     */
+    async updateActionBarProfit(action, remainingActions, remainingSeconds = null) {
         if (!this.profitElement) return;
         if (!config.getSetting('actionBar_showProfit')) {
             this.profitElement.innerHTML = '';
@@ -7223,7 +7274,8 @@ class ActionTimeDisplay {
             // Display seam: the quoted pace is bounded by how fast the outputs
             // actually trade. A copy — the calculators themselves stay raw for
             // every non-display consumer.
-            profitData = await capProfitData(profitData);
+            const badge = this.taskBadgePace(actionHrid, profitData);
+            profitData = await capProfitData(badge.profitData, badge.sells);
 
             if (this.activeBarProfitId !== calcId) return;
 
@@ -7272,9 +7324,15 @@ class ActionTimeDisplay {
                 const perActionBasis = Number.isFinite(profitData.uncappedProfitPerHour)
                     ? profitData.uncappedProfitPerHour
                     : profitPerHour;
-                const profitPerAction =
-                    perActionBasis / (profitData.actionsPerHour * (profitData.efficiencyMultiplier || 1));
-                const remainingProfit = profitPerAction * remainingActions;
+                const completionsPerHour = profitData.actionsPerHour * (profitData.efficiencyMultiplier || 1);
+                // Drinks are bought by the hour, so they are charged over the time shown on the bar
+                const drinksPerHour = this.drinkCostPerHour(profitData);
+                const hoursLeft = Number.isFinite(remainingSeconds)
+                    ? remainingSeconds / 3600
+                    : remainingActions / completionsPerHour;
+                const remainingProfit =
+                    ((perActionBasis + drinksPerHour) / completionsPerHour) * remainingActions -
+                    drinksPerHour * hoursLeft;
                 const remColor =
                     remainingProfit >= 0
                         ? config.getSettingValue('color_profit', '#4ade80')
