@@ -1093,8 +1093,12 @@ class NetworthHistory {
         const idx = this.history.findIndex((s) => s.t === timestamp);
         if (idx === -1) return;
         const [removed] = this.history.splice(idx, 1);
+        const successor = this.history[idx];
         if (removed.marker) this._carryMarker(removed, idx);
-        await seriesStore.save(this.characterId, this.history);
+        // Named: the first or last point going looks like the window sliding, which leaves no deletion behind.
+        // So is the next point as it was, when the marker moved onto it: the two copies are two entries
+        const deleted = successor && this.history[idx] !== successor ? [removed, successor] : [removed];
+        await seriesStore.save(this.characterId, this.history, { deleted });
     }
 
     /**
