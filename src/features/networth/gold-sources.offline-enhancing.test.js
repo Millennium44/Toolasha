@@ -436,6 +436,50 @@ describe('enhancing attempts made while the page was closed', () => {
         expect(getOfflineGaps(session())).toHaveLength(3);
     });
 
+    test('a run that ended while the connection was down is closed at its last attempt, not by the next run', async () => {
+        await startRun(0);
+        const last = Date.parse('2026-12-25T04:10:00Z');
+        at(last);
+        await live(3, 1);
+        await reload({
+            offline: '2026-12-25T04:20:00Z',
+            online: '2026-12-25T06:20:00Z',
+            items: offlineRows(6, 3, 5),
+            action: null,
+            samePage: true,
+        });
+        expect(session()).toMatchObject({ state: 'completed', endTime: last });
+
+        // Two days on, another run of the same item
+        at('2026-12-27T04:00:00Z');
+        state.actions = [row(0, 0, 'a2')];
+        await state.handlers.actions_updated({ endCharacterActions: state.actions });
+        await state.handlers.action_completed({ endCharacterAction: row(1, 1, 'a2') });
+        const [first, second] = Object.values(tracker.sessions);
+        expect(first.endTime).toBe(last);
+        expect(second).toMatchObject({ startLevel: 0, currentLevel: 1, totalAttempts: 1 });
+        expect(rows({ sessions: [first], days: true })).toEqual([[localDayId(last), value(3) - value(0) - ATTEMPT]]);
+    });
+
+    test.each([
+        ['a new run is already going', 'a2'],
+        ['the run is still going', 'a1'],
+    ])('after a drop the next attempt lands on the right session: %s', async (_, id) => {
+        await startRun(0);
+        await live(3, 1);
+        await reload({
+            offline: '2026-12-25T04:20:00Z',
+            online: '2026-12-25T06:20:00Z',
+            items: offlineRows(6, 3, 1),
+            action: row(1, 7, id),
+            samePage: true,
+        });
+        await state.handlers.action_completed({ endCharacterAction: row(2, 8, id) });
+        const sessions = Object.values(tracker.sessions);
+        expect(sessions).toHaveLength(id === 'a1' ? 1 : 2);
+        expect(sessions.at(-1).attemptsPerLevel[1].success).toBe(1);
+    });
+
     test('a login that switches character is left to the setup that follows it', async () => {
         await startRun(0);
         await live(2, 1);
