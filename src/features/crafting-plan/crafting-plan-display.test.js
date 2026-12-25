@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
     useActualMissing: false,
     openMaterialsList: vi.fn(async () => true),
     openBillOwner: null,
+    billListeners: new Set(),
     settings: {},
     settingListeners: {},
 }));
@@ -106,6 +107,10 @@ vi.mock('./crafting-plan-calculator.js', async () => {
 vi.mock('../actions/missing-materials-button.js', () => ({
     openMaterialsList: (...args) => state.openMaterialsList(...args),
     openBillOwner: () => state.openBillOwner,
+    onBillClosed: (listener) => {
+        state.billListeners.add(listener);
+        return () => state.billListeners.delete(listener);
+    },
 }));
 const panels = vi.hoisted(() => ({
     subscriber: null,
@@ -1605,6 +1610,43 @@ describe('the lifetime of a plan’s claim', () => {
         walk.instance.active = false;
         panels.subscriber({ panel: mountPanel(), actionHrid: '/actions/crafting/oak_bow' });
         expect([...ledger.owners]).toEqual([]);
+    });
+
+    test('a walk that ends with its Buy trip open lets the claim go when the trip closes', async () => {
+        state.settings.craftingPlan_guidedWalk = true;
+        state.plan = craftPlanWithWalk('/items/wood', 'Wood', 100);
+        walk.steps = [{ key: 'craft:x', kind: 'craft', actionHrid: '/actions/crafting/wooden_bow' }];
+        const ends = new Set();
+        const { onEnd } = walk.instance;
+        walk.instance.onEnd = (listener) => {
+            ends.add(listener);
+            return () => ends.delete(listener);
+        };
+        try {
+            craftingPlanDisplay.initialize();
+            const panel = mountPanel();
+            panels.subscriber({ panel, actionHrid: '/actions/crafting/wooden_bow' });
+            findWalkButton(panel.querySelector('#mwi-crafting-plan')).click();
+            await Promise.resolve();
+            await Promise.resolve();
+            walk.instance.active = true;
+            ledger.owners = new Set(['craftingPlan:/items/wooden_bow']);
+            state.openBillOwner = 'craftingPlan:/items/wooden_bow';
+            panel.remove();
+            await settle();
+
+            walk.instance.active = false;
+            for (const listener of ends) listener();
+            expect([...ledger.owners]).toEqual(['craftingPlan:/items/wooden_bow']);
+
+            state.openBillOwner = null;
+            for (const listener of state.billListeners) listener();
+            await settle();
+            expect([...ledger.owners]).toEqual([]);
+        } finally {
+            walk.instance.onEnd = onEnd;
+            state.openBillOwner = null;
+        }
     });
 
     test('an open marketplace bill keeps the plan’s claim while the trip lasts', async () => {

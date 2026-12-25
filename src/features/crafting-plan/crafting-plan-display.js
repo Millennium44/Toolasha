@@ -9,7 +9,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
 import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
-import { openBillOwner, openMaterialsList } from '../actions/missing-materials-button.js';
+import { onBillClosed, openBillOwner, openMaterialsList } from '../actions/missing-materials-button.js';
 import {
     computeBestCraftingPlan,
     collectMissingMaterials,
@@ -112,8 +112,9 @@ function releaseEndedWalks() {
     const live = walkIsLive() ? walkingOwner : null;
     for (const owner of [...walkClaims]) {
         if (owner === live) continue;
-        walkClaims.delete(owner);
+        // Kept in the list while the trip is open, so the trip closing lets it go
         if (openBillOwner?.() === owner) continue;
+        walkClaims.delete(owner);
         release(owner).catch((error) => console.error('[CraftingPlan] Releasing the walk claim failed:', error));
     }
 }
@@ -1253,6 +1254,7 @@ class CraftingPlanDisplay {
         this.unregisterHandlers.push(config.onSettingChange('loadoutSnapshot', refreshLoadout));
 
         this.unregisterHandlers.push(craftingPlanWalk.onEnd(releaseEndedWalks));
+        this.unregisterHandlers.push(onBillClosed(releaseEndedWalks));
 
         for (const event of ['skills_updated', 'consumables_updated', 'items_updated', 'buffs_updated']) {
             const refresh = () => {

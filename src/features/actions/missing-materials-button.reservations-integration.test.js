@@ -483,3 +483,18 @@ describe('a bill opened for something a goal is saving towards', () => {
         expect(missing()).toBe('10');
     });
 });
+
+describe('the open bill', () => {
+    test('says when it is closed, after it no longer has an owner', async () => {
+        const seen = [];
+        const stop = missingMaterials.onBillClosed(() => seen.push(missingMaterials.openBillOwner()));
+        state.items['/items/log'] = { name: 'Log', isTradable: true };
+        await settle(
+            missingMaterials.openMaterialsList([{ itemHrid: '/items/log', count: 5 }], { ownerId: 'craft:a' })
+        );
+        seen.length = 0;
+        document.querySelector('[data-mwi-clear-all-tab]').click();
+        stop();
+        expect(seen).toEqual([null]);
+    });
+});

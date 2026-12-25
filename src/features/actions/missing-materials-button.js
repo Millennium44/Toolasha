@@ -1161,6 +1161,7 @@ async function handleEnhancementMissingMaterialsClick(
     storedUpgradeItemLevel = 0;
     storedAlchemyContext = null;
     storedMaterialList = null;
+    announceBillClosed();
 
     // Recalculate materials fresh (inventory may have changed since button was rendered)
     const freshMaterials = planRequirementLines(plan, {
@@ -1420,6 +1421,7 @@ async function handleAlchemyMissingMaterialsClick(ctx) {
     storedMaterialList = null;
     storedUpgradeItemLevel = 0;
     storedAlchemyContext = { ...ctx };
+    announceBillClosed();
 
     // Fresh: the bag may have moved since the button was drawn
     const freshMaterials = alchemyMaterials(storedAlchemyContext);
@@ -1524,6 +1526,7 @@ async function handleMissingMaterialsClick(
     storedMaterialList = null;
     storedAlchemyContext = null;
     storedUpgradeItemLevel = level;
+    announceBillClosed();
 
     if (!(await openWhereBought(freshMaterials))) return;
 
@@ -2578,6 +2581,7 @@ function handleMarketplaceCleanup() {
     storedMaterialList = null;
     storedAlchemyContext = null;
     autofillManager.clearQuantity();
+    announceBillClosed();
 }
 
 /**
@@ -3010,6 +3014,7 @@ export async function openMaterialsList(
     storedUpgradeItemLevel = 0;
     storedAlchemyContext = null;
     storedMaterialList = context;
+    announceBillClosed();
 
     // A caller that keeps a claim of its own has already made it (the crafting
     // plan does, on the click that opened this); only an anonymous bill is
@@ -3036,6 +3041,29 @@ export async function openMaterialsList(
     // figures after the release above, without claiming the same bill twice.
     if (isCurrent()) updateTabsOnInventoryChange({ claim: false });
     return isCurrent();
+}
+
+const billListeners = new Set();
+
+/**
+ * Hear of the open bill being closed or replaced, so that what was kept for it can be let go.
+ * @param {() => void} listener - Called after `openBillOwner` may have changed
+ * @returns {() => void} Unsubscribe
+ */
+export function onBillClosed(listener) {
+    billListeners.add(listener);
+    return () => billListeners.delete(listener);
+}
+
+/** Tell the listeners the bill that was open is gone */
+function announceBillClosed() {
+    for (const listener of [...billListeners]) {
+        try {
+            listener();
+        } catch (error) {
+            console.error('[MissingMats] A bill listener failed:', error);
+        }
+    }
 }
 
 /**
