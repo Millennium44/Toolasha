@@ -302,7 +302,8 @@ export function getProductionCost(itemHrid, mode = 'ask', context = 'profit', ar
  *   every depth of the recipe tree: a caller scoring drinks the character does not have on passes theirs. A drink
  *   works in its own skill's slots only, so crafts of any other type, and every craft when this is left out, use the
  *   drinks the character has set up for that skill
- * @returns {{cost: number, partial: boolean}} Coins per unit produced and whether an input was unpriced
+ * @returns {{cost: number, partial: boolean, direct: {cost: number, partial: boolean}}} Coins per unit produced and
+ *   whether an input was unpriced; `direct` is the same without the upgrade item (left out when nothing makes it)
  */
 export function getProductionCostDetailed(
     itemHrid,
@@ -431,6 +432,8 @@ function _computeProductionCost(itemHrid, mode = 'ask', context = 'profit', roun
         }
     }
 
+    const direct = { cost: totalPrice / outputCount, partial };
+
     // Add upgrade item cost if this is an upgrade recipe (not affected by artisan tea)
     // Use min(market, craft) so refined items reflect the cheapest way to obtain the base item
     if (action.upgradeItemHrid) {
@@ -461,7 +464,7 @@ function _computeProductionCost(itemHrid, mode = 'ask', context = 'profit', roun
         totalPrice += upgradePrice;
     }
 
-    return { cost: totalPrice / outputCount, partial, ...(volatile ? { volatile: true } : {}) };
+    return { cost: totalPrice / outputCount, partial, direct, ...(volatile ? { volatile: true } : {}) };
 }
 
 /**

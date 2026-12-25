@@ -329,10 +329,10 @@ describe('production-cost memo invalidation', () => {
             inputItems: [{ itemHrid: '/items/part_mat', count: 1 }],
             outputItems: [{ itemHrid: '/items/part_top', count: 1 }],
         };
-        expect(getProductionCostDetailed('/items/part_mat')).toEqual({ cost: 500, partial: true });
+        expect(getProductionCostDetailed('/items/part_mat')).toMatchObject({ cost: 500, partial: true });
         // The number is the same either way
         expect(getProductionCost('/items/part_mat')).toBe(500);
-        expect(getProductionCostDetailed('/items/part_top')).toEqual({ cost: 500, partial: true });
+        expect(getProductionCostDetailed('/items/part_top')).toMatchObject({ cost: 500, partial: true });
     });
 
     test('a fully priced bill is not partial', () => {
@@ -493,8 +493,8 @@ describe('a refined untradable cape is its refinement stones alone', () => {
             if (mode === 'mirror') expect(getProductionCostDetailed(REFINED, 'bid').cost).toBe(1400 + 6000);
             spy.mockRestore();
         }
-        expect(costs.zero).toEqual({ cost: 1500, partial: false });
-        expect(costs.mirror).toEqual({ cost: 1500 + 7000, partial: false });
+        expect(costs.zero).toMatchObject({ cost: 1500, partial: false });
+        expect(costs.mirror).toMatchObject({ cost: 1500 + 7000, partial: false });
     });
 
     test('a mirror setting with no mirror price is a flagged floor, zero is not', async () => {
@@ -509,8 +509,8 @@ describe('a refined untradable cape is its refinement stones alone', () => {
             results[mode] = getProductionCostDetailed(REFINED, 'ask');
             spy.mockRestore();
         }
-        expect(results.zero).toEqual({ cost: 1500, partial: false });
-        expect(results.mirror).toEqual({ cost: 1500, partial: true });
+        expect(results.zero).toMatchObject({ cost: 1500, partial: false });
+        expect(results.mirror).toMatchObject({ cost: 1500, partial: true });
     });
 
     test('on decompose, changing the Sell setting re-costs the cape instead of serving the cached bill', async () => {

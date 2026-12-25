@@ -72,6 +72,9 @@ const init = {
         item('Scrap'),
         item('Odd Bow'),
         item('Odd Bow Two'),
+        item('Stave'),
+        item('Stave Two'),
+        item('Stave Three'),
         item('Tea'),
         item('Super Tea'),
         item('Gourmet Tea', {
@@ -98,6 +101,10 @@ const init = {
         craft('crafting', 'relic_bow', { bar: 30 }, '/items/relic'),
         craft('crafting', 'odd_bow', { bar: 10, scrap: 1 }),
         craft('crafting', 'odd_bow_two', { bar: 10 }, '/items/odd_bow'),
+        // Nearly all of its cost is in the first level
+        craft('crafting', 'stave', { bar: 50 }),
+        craft('crafting', 'stave_two', { bar: 1 }, '/items/stave'),
+        craft('crafting', 'stave_three', { bar: 1 }, '/items/stave_two'),
         craft('brewing', 'tea', { leaf: 10 }),
         craft('brewing', 'super_tea', { leaf: 20 }, '/items/tea'),
     ]),
@@ -184,10 +191,57 @@ describe('the materials table draws the upgrade choice the profit is worked out 
 
         const { rows, line } = await draw('bow_three');
 
-        // Bid: the bars of both bows are 240 against 260 to buy the second one
+        // Bid: the bars of both bows are 240 against 260 to buy the second one. Ask is the same crafts at ask
         expect(line).toMatchObject({ isCrafted: true, askPrice: 240 });
         expect(rows.map(([label]) => label)).toEqual(['Craft Bow Two', 'Craft Bow One']);
-        expect(rows.map((row) => row[3])).toEqual(['160', '80']);
+        expect(rows.map((row) => row.slice(2))).toEqual([
+            ['200', '160'],
+            ['100', '80'],
+        ]);
+    });
+
+    describe('a side on which another route is cheaper', () => {
+        const figures = ({ rows, total }) => [...rows, total].flatMap((row) => row.slice(2));
+
+        test('still shows what the crafted route costs there, never a negative or mixed figure', async () => {
+            state.settings.profitCalc_pricingMode = 'optimistic';
+            // On the ask side both bows are far cheaper to buy than to craft; on the bid side nobody offers that
+            setPrices({ bow_one: [5, 90], bow_two: [6, 260], bow_three: [990, 980] });
+
+            const drawn = await draw('bow_three');
+
+            expect(drawn.line).toMatchObject({ isCrafted: true, askPrice: 240 });
+            expect(drawn.rows).toEqual([
+                ['Craft Bow Two', '1.0', '200', '160'],
+                ['Craft Bow One', '1.0', '100', '80'],
+            ]);
+            expect(drawn.total.slice(2)).toEqual(['600', '480']);
+            expect(figures(drawn).every((text) => !text.includes('-'))).toBe(true);
+        });
+
+        test('a level bought on the profit side shows its price on the other, not its craft cost', async () => {
+            setPrices({ bow_one: [70, 600], bow_two: [900, 850], bow_three: [990, 980] });
+            expect((await draw('bow_three')).rows).toEqual([
+                ['Craft Bow Two', '1.0', '200', '160'],
+                ['Buy Bow One', '1.0', '70', '600'],
+            ]);
+
+            setPrices({ bow_two: [250, 900], bow_three: [990, 980] });
+            expect((await draw('bow_three')).rows).toEqual([['Buy Bow Two', '1.0', '250', '900']]);
+        });
+
+        test('a cheap listing of a dear first level does not turn the next craft negative', async () => {
+            state.settings.profitCalc_pricingMode = 'optimistic';
+            setPrices({ stave: [5, 900], stave_two: [900, 850], stave_three: [990, 980] });
+
+            const drawn = await draw('stave_three');
+
+            expect(drawn.rows).toEqual([
+                ['Craft Stave Two', '1.0', '10', '8'],
+                ['Craft Stave', '1.0', '500', '400'],
+            ]);
+            expect(drawn.total.slice(2)).toEqual(['520', '416']);
+        });
     });
 
     test('bought on the side the profit buys on, though the ask side alone would craft', async () => {

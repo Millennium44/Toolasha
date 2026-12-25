@@ -301,10 +301,11 @@ vi.mock('../enhancement/tooltip-enhancement.js', () => ({
 vi.mock('../../utils/enhancement-pricing.js', async (importOriginal) => ({
     ...(await importOriginal()),
     getProductionCost: () => 0,
-    getProductionCostDetailed: (hrid, mode) => ({
-        cost: planState.craft?.[hrid]?.[mode] ?? 0,
-        partial: Boolean(planState.craft?.[hrid]?.partial),
-    }),
+    getProductionCostDetailed: (hrid, mode) => {
+        const cost = planState.craft?.[hrid]?.[mode] ?? 0;
+        const partial = Boolean(planState.craft?.[hrid]?.partial);
+        return { cost, partial, direct: { cost, partial } };
+    },
 }));
 vi.mock('../enhancement/enhancement-params-source.js', () => ({ enhancementParamsFor: () => null }));
 vi.mock('../actions/gathering-profit.js', () => ({
