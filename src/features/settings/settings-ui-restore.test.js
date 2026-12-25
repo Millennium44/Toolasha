@@ -202,6 +202,72 @@ describe("a backup saved without a chunked history's deletions", () => {
     });
 });
 
+describe('logs whose deletions are applied on load', () => {
+    const LOG = 'marketListingTimestamps_c1';
+    const GRAVES = 'marketListingGraves_c1';
+    const rows = [1, 2, 3, 4].map((id) => ({ id, itemHrid: '/items/cheese', timestamp: id }));
+
+    test.each([
+        ['a whole backup from before any deletion', {}, []],
+        ['a backup saved without the deletions', { [GRAVES]: { removed: { 9: 1 }, clearedThrough: 0 } }, [GRAVES]],
+    ])('restored market listings show, and stay after a sync: %s', async (_name, extra, bad) => {
+        const { applyListingGraves, mergeListingGraves } = await import('../market/estimated-listing-age.js');
+        const json = await backupOf({ marketListings: { [LOG]: rows, ...extra } }, bad);
+        // One deleted before the backup's time on a device that had not synced, one stamped by a clock ahead; then a clear
+        const removed = { 1: Date.now() - 1000, 2: Date.now() + 60_000, 3: Date.now(), 4: Date.now(), 9: Date.now() };
+        const graves = { removed, clearedThrough: 4, restored: { 9: 5 } };
+        device({ marketListings: { [LOG]: [], [GRAVES]: graves } });
+        await pressRestore(json);
+
+        const after = fake.db.get('marketListings').get(GRAVES);
+        expect(applyListingGraves(rows, after)).toEqual(rows);
+        expect(Object.keys(after.removed)).toEqual(['9']);
+        expect(applyListingGraves(rows, mergeListingGraves(after, graves))).toEqual(rows);
+        // Deleted again after the restore: gone
+        const again = { removed: { 1: Date.now() + 120_000 }, clearedThrough: 0 };
+        expect(applyListingGraves(rows, mergeListingGraves(after, again))).toHaveLength(3);
+    });
+
+    const run = (team, duration) => ({ teamKey: team, timestamp: '2026-12-01T00:00:00.000Z', duration });
+    const stone = (of) => ({ id: `${of.teamKey}|${of.timestamp}|${of.duration}`, at: Date.parse(of.timestamp) });
+    const [one, two, mangled, other] = [run('A', 1), run('B', 2), run('C', 3), run('D', 4)];
+
+    test.each([
+        ['a whole backup from before any deletion', {}, [], -1000, 0],
+        ['a whole backup, cleared here since', {}, [], 60_000, 0],
+        ['one saved without them, cleared before it', { allRunsClearedAt: 5 }, ['allRunsClearedAt'], -1000, null],
+        ['one saved without them, cleared since', { allRunsClearedAt: 5 }, ['allRunsClearedAt'], 60_000, 0],
+    ])('restored dungeon runs show: %s', async (_name, extra, bad, clearedIn, want) => {
+        const json = await backupOf({ unifiedRuns: { allRuns: [one, two, mangled], ...extra } }, bad);
+        const clearedAt = Date.now() + clearedIn;
+        device({
+            unifiedRuns: {
+                allRuns: [],
+                allRunsClearedAt: clearedAt,
+                allRunsDeleted: [stone(one), stone(two).id, stone(mangled), stone(other)],
+                allRunsDateOrderRepairBackups: [{ original: stone(mangled), replacement: run('C', 1) }],
+            },
+        });
+        await pressRestore(json);
+        const after = fake.db.get('unifiedRuns');
+        expect(after.get('allRuns')).toHaveLength(3);
+        expect(after.get('allRunsClearedAt')).toBe(want ?? clearedAt);
+        // The date repair's own deletion stays: the mended copy is there already
+        expect(after.get('allRunsDeleted')).toEqual([stone(mangled), stone(other)]);
+    });
+
+    test('a sync pull takes back neither', async () => {
+        const mine = { allRuns: [], allRunsClearedAt: 9, allRunsDeleted: [stone(one)] };
+        const graves = { removed: { 1: Date.now() }, clearedThrough: 0 };
+        device({ unifiedRuns: mine, marketListings: { [GRAVES]: graves } });
+        const { importEverything } = await import('../../utils/full-backup.js');
+        const stores = { unifiedRuns: { allRuns: [one] }, marketListings: { [LOG]: rows } };
+        await importEverything({ formatVersion: 1, stores }, { liveSafeMerge: true });
+        expect(Object.fromEntries(fake.db.get('unifiedRuns'))).toEqual({ ...mine, allRuns: [one] });
+        expect(fake.db.get('marketListings').get(GRAVES)).toEqual(graves);
+    });
+});
+
 describe('what sync is told a restore wrote', () => {
     const SESSIONS = 'enhancementTracker_sessions';
     const GONE = 'enhancementTracker_sessionTombstones';

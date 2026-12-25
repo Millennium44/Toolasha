@@ -117,8 +117,8 @@ const TOMBSTONE_COMPANIONS = {
 };
 
 /**
- * Records and deletion keys that are not reconciled on restore (their owners
- * apply the deletions themselves) but must still be latched as a pair.
+ * Records and deletion keys whose owners apply the deletions themselves (a restore
+ * takes them back in {@link clearLogDeletionsOfRestored}) that must be latched as a pair.
  *
  * The market listing log (`features/market/estimated-listing-age.js`) records a
  * deletion as a row taken out of the log and its id added to the graves key.
@@ -392,6 +392,98 @@ async function clearDeletionsOfRestored(storeName, entries, keepThrough) {
         out[key] = kept;
     }
     return out;
+}
+
+/** The market listing log and its deletions (`features/market/estimated-listing-age.js`) */
+const LISTING_LOG = { store: 'marketListings', record: 'marketListingTimestamps_', graves: 'marketListingGraves_' };
+
+/**
+ * The dungeon run history, its deletions (`[{id, at}]`, `at` the run's own time), when it was last cleared, and the
+ * runs its date repair replaced (`features/combat/dungeon-tracker-storage.js`)
+ */
+const RUN_LOG = {
+    store: 'unifiedRuns',
+    record: 'allRuns',
+    deleted: 'allRunsDeleted',
+    clearedAt: 'allRunsClearedAt',
+    repaired: 'allRunsDateOrderRepairBackups',
+};
+
+/**
+ * This device's deletions of restored market listings, taken back.
+ *
+ * As an import of the rows does it: a `restored` stamp naming them, which also cancels the gist's and other devices'
+ * copies of the same deletions. A deletion takes the row out of the log, so a backup holding the row is one it was
+ * not deleted in, whenever this device's was made.
+ * @param {*} graves - What is stored
+ * @param {Array<Object>} rows - The restored log
+ * @returns {Object|null} What to store, or null when nothing there hides a restored row
+ */
+function listingGravesWithout(graves, rows) {
+    if (!isRecordMap(graves?.removed)) return null;
+    const ids = rows.map((row) => String(row?.id)).filter((id) => Object.hasOwn(graves.removed, id));
+    if (ids.length === 0) return null;
+    const hidden = new Set(ids);
+    // Stamped past the deletions when this clock is behind the one that made them
+    const at = ids.reduce((latest, id) => Math.max(latest, Number(graves.removed[id]) || 0), Date.now());
+    const stamps = Array.isArray(graves.restored)
+        ? graves.restored
+        : // The older shape, `{id: at}`
+          Object.entries(graves.restored ?? {}).map(([id, when]) => ({ at: Number(when) || 0, ids: [Number(id)] }));
+    return {
+        ...graves,
+        removed: Object.fromEntries(Object.entries(graves.removed).filter(([id]) => !hidden.has(id))),
+        restored: [{ at, ids: [...hidden].map(Number) }, ...stamps],
+    };
+}
+
+/**
+ * {@link clearDeletionsOfRestored} for the two logs whose owners apply their deletions on load: a deletions key the
+ * backup does not carry is stored without what would hide the restored rows. A backup restore only.
+ *
+ * A clear of the run history hides every run from before it. One made by the time of a backup saved without the
+ * clear's record stands ({@link deletedByBackup}); any other is taken off. A run the date repair replaced stays
+ * deleted: its mended copy is in the history, and the repair does not run twice. These hold on this device only: the
+ * run history has no restore mark, so a gist that still lists the clear or the deletion brings it back.
+ * @param {string} storeName - Object store
+ * @param {Record<string, *>} entries - What the restore is about to write; not mutated
+ * @param {function(string): (number|null)} keepThrough - See {@link restoredTombstones}
+ * @returns {Promise<Record<string, *>>} `entries`, or a copy with deletions keys set
+ */
+async function clearLogDeletionsOfRestored(storeName, entries, keepThrough) {
+    if (typeof storage.tryGet !== 'function') return entries;
+    const added = {};
+    /** What this device holds under a key the backup does not carry; undefined when nothing, or unreadable */
+    const held = async (key) => {
+        if (Object.hasOwn(entries, key)) return undefined;
+        const probed = await storage.tryGet(key, storeName);
+        return probed?.found ? probed.value : undefined;
+    };
+    if (storeName === LISTING_LOG.store) {
+        for (const [key, rows] of Object.entries(entries)) {
+            if (!key.startsWith(LISTING_LOG.record) || !Array.isArray(rows)) continue;
+            const gravesKey = `${LISTING_LOG.graves}${key.slice(LISTING_LOG.record.length)}`;
+            const kept = listingGravesWithout(await held(gravesKey), rows);
+            if (kept) added[gravesKey] = kept;
+        }
+    }
+    const runs = storeName === RUN_LOG.store ? entries[RUN_LOG.record] : null;
+    if (Array.isArray(runs) && runs.length > 0) {
+        const clearedAt = Number(await held(RUN_LOG.clearedAt));
+        if (clearedAt > 0 && !deletedByBackup(clearedAt, keepThrough(RUN_LOG.clearedAt))) added[RUN_LOG.clearedAt] = 0;
+
+        const deleted = await held(RUN_LOG.deleted);
+        const repairs = Array.isArray(deleted) ? await storage.tryGet(RUN_LOG.repaired, storeName) : null;
+        if (repairs) {
+            const replaced = new Set((Array.isArray(repairs.value) ? repairs.value : []).map((r) => r?.original?.id));
+            // An older entry is the identity alone
+            const idOf = (stone) => (typeof stone === 'string' ? stone : stone?.id);
+            const restored = new Set(runs.map((r) => `${r?.teamKey ?? ''}|${r?.timestamp ?? ''}|${r?.duration ?? ''}`));
+            const kept = deleted.filter((stone) => !restored.has(idOf(stone)) || replaced.has(idOf(stone)));
+            if (kept.length < deleted.length) added[RUN_LOG.deleted] = kept;
+        }
+    }
+    return Object.keys(added).length > 0 ? { ...entries, ...added } : entries;
 }
 
 /**
@@ -1105,7 +1197,13 @@ async function importStores(payload, options, mark = { id: null }) {
             // One of those that the backup was also saved without stays as it is on disk. One this device could read
             // is written, less the restored rows: left standing it would go on hiding them
             const entries = withoutKeys(
-                options.liveSafeMerge ? reconciled : await clearDeletionsOfRestored(storeName, reconciled, keepThrough),
+                options.liveSafeMerge
+                    ? reconciled
+                    : await clearLogDeletionsOfRestored(
+                          storeName,
+                          await clearDeletionsOfRestored(storeName, reconciled, keepThrough),
+                          keepThrough
+                      ),
                 new Set([...unread].filter((key) => untouched.records.has(key)))
             );
             const want = Object.keys(entries).length;
