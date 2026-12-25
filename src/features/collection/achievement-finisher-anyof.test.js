@@ -171,6 +171,29 @@ describe('"any of" production achievements', () => {
         expect(ready.cost).toBe(10);
     });
 
+    test('a charm that is both the input and the upgrade item is billed once, at the sum', () => {
+        // The game's Master charm recipes: 4 Expert charms as input, and a fifth in the upgrade slot
+        const EXPERT = '/items/expert_foraging_charm';
+        const action = DATA.actionDetailMap['/actions/crafting/master_foraging_charm'];
+        const res = resolve('craft_master_charm', {
+            ...DATA,
+            actionDetailMap: {
+                '/actions/crafting/master_foraging_charm': {
+                    ...action,
+                    inputItems: [{ itemHrid: EXPERT, count: 4 }],
+                    upgradeItemHrid: EXPERT,
+                },
+            },
+        });
+        const holding = (count) =>
+            readiness(res, ctx({ crafting: 80 }, { inventory: [inv(EXPERT, count)], buyPrice: () => 10 }));
+        expect(holding(5).owned).toBe(true);
+        expect(holding(4)).toMatchObject({ owned: false, cost: 10 });
+        expect(holding(4).shortfall).toEqual([{ itemHrid: EXPERT, need: 5, have: 4 }]);
+        expect(holding(2)).toMatchObject({ owned: false, cost: 30 });
+        expect(holding(0)).toMatchObject({ owned: false, cost: 50 });
+    });
+
     test('level not met on any: the lowest level requirement, shortfall shown', () => {
         const ready = readiness(resolve('make_celestial'), ctx({ crafting: 1, cheesesmithing: 1, tailoring: 1 }));
         expect(ready.actionHrid).toBe('/actions/cheesesmithing/celestial_pot');

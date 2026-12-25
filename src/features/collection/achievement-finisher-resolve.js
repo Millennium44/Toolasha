@@ -149,13 +149,20 @@ function findBySlugSuffix(map, slug) {
     return hits.length === 1 ? hits[0] : null;
 }
 
+/**
+ * One action's bill, a line per item. The upgrade item can also be an input (an Advanced or better charm
+ * takes the charm below it in both), and the two draw on the same stack, so they share one line.
+ * @param {Object} action - An `actionDetailMap` entry
+ * @returns {Array<{itemHrid: string, count: number}>}
+ */
 function inputsOf(action) {
-    const inputs = [];
+    const counts = new Map();
+    const add = (itemHrid, count) => counts.set(itemHrid, (counts.get(itemHrid) || 0) + count);
     for (const input of action.inputItems || []) {
-        if (input?.itemHrid && input.count > 0) inputs.push({ itemHrid: input.itemHrid, count: input.count });
+        if (input?.itemHrid && input.count > 0) add(input.itemHrid, input.count);
     }
-    if (action.upgradeItemHrid) inputs.push({ itemHrid: action.upgradeItemHrid, count: 1 });
-    return inputs;
+    if (action.upgradeItemHrid) add(action.upgradeItemHrid, 1);
+    return [...counts].map(([itemHrid, count]) => ({ itemHrid, count }));
 }
 
 /**
