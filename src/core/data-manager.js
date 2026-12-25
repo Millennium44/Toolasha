@@ -3362,6 +3362,15 @@ class DataManager {
     }
 
     /**
+     * Bump the buff state version because the saved loadouts now put on other gear, teas or talismans, or another
+     * one is the default. The loadout store calls this, only on a real change: a skill's costs use its default
+     * loadout, and nothing worn moves when that is edited.
+     */
+    noteLoadoutsChanged() {
+        this.buffStateVersion++;
+    }
+
+    /**
      * Bump the buff state version when the running action, or the loadout id it carries, changed.
      *
      * While an action runs, `resolveActionContext` answers for its type with the loadout that action was started with
