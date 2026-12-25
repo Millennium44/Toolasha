@@ -100,7 +100,10 @@ vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPrices: () => ({ ask: 400000, bid: 380000 }),
     getItemPrice: () => null,
-    getItemPriceInfo: () => ({ price: 400000, estimated: false, source: 'market' }),
+    getItemPriceInfo: (hrid) =>
+        hrid === '/items/bag_of_10_cowbells' && state.customBag !== undefined
+            ? { price: state.customBag, estimated: false, source: 'custom' }
+            : { price: 400000, estimated: false, source: 'market' },
 }));
 vi.mock('../../features/combat/combat-dps.js', () => ({
     default: {
@@ -818,6 +821,22 @@ describe('what the panels add over their tiles', () => {
         expect(text).toContain('Revenue (Ask) - Cost (Ask)');
         // Each named case says which corner it is, so the set reads as a set
         expect(text).toContain('(Bid - Bid)');
+    });
+
+    test('a custom bag price prices the weekly tax, and 0 is free', () => {
+        try {
+            state.customBag = 1_000_000;
+            profitPanel.show();
+            expect(profitPanel.panel.textContent).toContain('25.0M  (25 of 25 bags)');
+
+            state.customBag = 0;
+            profitPanel.hide();
+            profitPanel.show();
+            expect(profitPanel.panel.textContent).toContain('0  (25 of 25 bags)');
+            expect(profitPanel.panel.textContent).not.toContain('No market price for a Bag');
+        } finally {
+            delete state.customBag;
+        }
     });
 
     test('the tax counts what is already in the bag', () => {

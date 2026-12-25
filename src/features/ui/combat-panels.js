@@ -48,7 +48,7 @@ import { attachMinimize } from '../../utils/panel-minimize.js';
 import { ROW_COLORS } from '../../utils/overlay-format.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
 import { fitValueToBox } from '../../utils/wrap-long-value.js';
-import { getItemPrices } from '../../utils/market-data.js';
+import { getItemPriceInfo, getItemPrices } from '../../utils/market-data.js';
 import { liveRunSeconds } from '../../utils/combat-run-clock.js';
 import { expectedKills, killComparison } from '../../utils/expected-kills.js';
 import {
@@ -2461,7 +2461,9 @@ const COWBELLS_PER_BAG = 10;
  * @returns {{perWeek: number, perDay: number, bagsNeeded: number, bagPrice: number}}
  */
 function cowbellTax() {
-    const bagPrice = getItemPrices(COWBELL_BAG)?.ask || 0;
+    // A custom buy price first, 0 included, as net worth and the loot log value cowbells; otherwise the ask
+    const info = getItemPriceInfo(COWBELL_BAG, { mode: 'ask', side: 'buy' });
+    const bagPrice = info?.source === 'custom' ? info.price : getItemPrices(COWBELL_BAG)?.ask || null;
 
     let held = 0;
     for (const item of dataManager.getInventory?.() || []) {
@@ -2471,7 +2473,7 @@ function cowbellTax() {
 
     const owed = Math.max(0, BAGS_PER_WEEK * COWBELLS_PER_BAG - held);
     const bagsNeeded = Math.ceil(owed / COWBELLS_PER_BAG);
-    const perWeek = bagPrice * bagsNeeded;
+    const perWeek = (bagPrice ?? 0) * bagsNeeded;
 
     return { perWeek, perDay: perWeek / 7, bagsNeeded, bagPrice };
 }
@@ -2491,7 +2493,7 @@ function taxCard(stats) {
     const block = card(holder, profitView.moopassOn ? 'Paying the MooPass' : 'Pay the MooPass');
 
     const tax = cowbellTax();
-    if (!tax.bagPrice) {
+    if (tax.bagPrice === null) {
         block.appendChild(note('No market price for a Bag of 10 Cowbells yet.'));
         return holder;
     }
