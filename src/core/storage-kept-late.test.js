@@ -156,4 +156,85 @@ describe('a kept write that commits late', () => {
 
         expect(fake.data.get('record')).toEqual({ a: 1, b: 2, c: 3 });
     });
+
+    describe('with a backup restore holding the record', () => {
+        /** @returns {function(): Promise<void>} Ends the hold and saves what waited */
+        function hold() {
+            const letGo = storage.holdWrites(new Map([['settings', null]]));
+            storage.holdQueue();
+            return async () => {
+                letGo();
+                void storage.endRestore();
+                await vi.advanceTimersByTimeAsync(10);
+            };
+        }
+
+        test.each(['during the hold', 'after it'])(
+            'is left out of a save held over it, committing %s',
+            async (when) => {
+                const release = await timedOut();
+                const end = hold();
+                storage.set('record', { b: 2 }, 'settings', true, options);
+                let start;
+                if (when === 'after it') {
+                    fake.holds.start = new Promise((resolve) => (start = resolve));
+                    await end();
+                }
+                await release();
+                fake.data.set('record', { a: 9 });
+                fake.holds.start = null;
+                start?.();
+                if (when === 'during the hold') await end();
+                await vi.advanceTimersByTimeAsync(10_000);
+                expect(fake.data.get('record')).toEqual({ a: 9, b: 2 });
+            }
+        );
+
+        /** A held save the watchdog gives up on once the hold is over */
+        async function heldThenTimedOut() {
+            const end = hold();
+            const saved = storage.set('record', { a: 1 }, 'settings', true, options);
+            const release = slow();
+            await end();
+            await vi.advanceTimersByTimeAsync(16_000);
+            expect(await saved).toBe(false);
+            return release;
+        }
+
+        test('a held save that commits late is not written again', async () => {
+            const release = await heldThenTimedOut();
+            await release();
+            fake.data.set('record', { a: 9 });
+            await flush();
+            expect(fake.data.get('record')).toEqual({ a: 9 });
+        });
+
+        test.each([
+            ['debounced', () => storage.set('record', { b: 2 }, 'settings', false, options)],
+            ['held in its turn', () => storage.set('record', { b: 2 }, 'settings', true, options)],
+        ])('a held save that commits late is left out of a newer one, %s', async (how, newer) => {
+            const release = await heldThenTimedOut();
+            const end = how === 'debounced' ? null : hold();
+            newer();
+            await release();
+            fake.data.set('record', { a: 9 });
+            await end?.();
+            await vi.advanceTimersByTimeAsync(10_000);
+            expect(fake.data.get('record')).toEqual({ a: 9, b: 2 });
+        });
+
+        test.each([false, true])('an immediate save over a held one, failing, keeps both (late: %s)', async (late) => {
+            const release = await heldThenTimedOut();
+            fake.holds.refuse = true;
+            fake.holds.answer = null;
+            expect(await storage.set('record', { b: 2 }, 'settings', true, options)).toBe(false);
+            fake.holds.refuse = false;
+            if (late) {
+                await release();
+                fake.data.set('record', { a: 9 });
+            } else fake.data.delete('record');
+            await flush();
+            expect(fake.data.get('record')).toEqual({ a: late ? 9 : 1, b: 2 });
+        });
+    });
 });

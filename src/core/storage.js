@@ -2131,7 +2131,7 @@ class Storage {
         const commit = retry ? retry.commit : { landed: false, asked };
         // A `keepFailed` value is queued too if this fails, holding what it was folded over
         // Only over its own kind: a queued replacement (a clear) folded in here would be folded back over the disk
-        if (!retry && keepFailed && (!beneath || (beneath.keepFailed && !beneath.over))) {
+        if (!retry && keepFailed && (!beneath || (beneath.keepFailed && !beneath.over?.length))) {
             const both = beneath ? foldValues(fold, key, beneath.value, value) : value;
             const held = beneath ? { parts: partsOf(beneath), own: value } : null;
             const late = held ? holdingFold(key, fold, held) : fold;
