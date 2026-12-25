@@ -3994,6 +3994,10 @@ class ActionTimeDisplay {
         }
 
         if (usesMirror) {
+            // A +0 row never runs. It names the mirror as what stops it, counted or not, so the queue total and the
+            // activity page do not take the zero for an answer that could not be worked out
+            if (currentLevel < 1) return { count: 0, totalTime: 0, limitType: 'mirror' };
+
             // A mirror guarantees the attempt, so exactly one attempt per level remains
             const actions = mirrorRunSteps({
                 itemHrid,

@@ -200,13 +200,14 @@ describe('a mirror row costs mirrors and copies, not materials', () => {
     test.each([
         ['endless', {}],
         ['counted', { hasMaxCount: true, maxCount: 50 }],
-    ])('%s: a +0 item never runs, and nothing is named as short', (_name, extra) => {
+    ])('%s: a +0 item never runs, and no material is named as short', (_name, extra) => {
         const action = row({ primaryItemHash: hashFor(BOOTS, 0), ...extra });
         const bag = [stack(MIRROR, 5), stack(BOOTS, 5), stack(ESSENCE, 1e4), stack(COIN, 1e6)];
         const { timing, lookup } = run(action, bag);
         expect(timing.count).toBe(0);
         expect(timing.totalTime).toBe(0);
-        expect(timing.limitType).toBeNull();
+        // Named, so the queue total and the activity page read the zero as an answer
+        expect(timing.limitType).toBe('mirror');
         expect(lookup.byHrid[ESSENCE]).toBe(1e4);
     });
 });

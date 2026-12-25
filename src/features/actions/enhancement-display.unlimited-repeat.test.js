@@ -201,9 +201,20 @@ function stack(itemHrid, count) {
  * The enhancing panel's own DOM shape: a Target Level input, a Protect From Level input, a
  * Repeat input, and (optionally) a protection item in the protection slot.
  */
-function buildPanel({ target = '', protectFrom = 0, protection = null, protectionLevel = 0, repeat = '∞' } = {}) {
+function buildPanel({
+    target = '',
+    protectFrom = 0,
+    protection = null,
+    protectionLevel = 0,
+    repeat = '∞',
+    level = 0,
+} = {}) {
     const panel = document.createElement('div');
     panel.innerHTML =
+        (level > 0
+            ? '<div class="SkillActionDetail_primaryItemSelectorContainer__x"><div class="Item_item__x">' +
+              `<div class="Item_enhancementLevel__y">+${level}</div></div></div>`
+            : '') +
         `<div><span>Target Level</span><input type="number" value="${target}"></div>` +
         `<div><span>Protect From Level</span><input type="number" value="${protectFrom}"></div>` +
         `<div><span>Repeat</span><input type="text" value="${repeat}"></div>` +
@@ -390,7 +401,7 @@ describe("a Philosopher's Mirror in the slot", () => {
     test('Repeat ∞ times one attempt per level, not the ordinary run', async () => {
         state.inventory = [stack('/items/cheese', 100000), stack('/items/philosophers_mirror', 5)];
         state.predictions = { expectedAttempts: 11815, expectedProtections: 0, perActionTime: 5, successMultiplier: 1 };
-        const panel = buildPanel({ target: 11, protection: 'philosophers_mirror', repeat: '∞' });
+        const panel = buildPanel({ target: 11, level: 10, protection: 'philosophers_mirror' });
         state.items['/items/cheese_sword'].enhancementCosts = [{ itemHrid: '/items/cheese', count: 2 }];
 
         await displayEnhancementStats(panel, '/items/cheese_sword');
@@ -398,5 +409,17 @@ describe("a Philosopher's Mirror in the slot", () => {
         const line = repeatLine(panel.querySelector('#mwi-enhancement-stats'));
         expect(line).toContain('attempts');
         expect(line).not.toContain('K');
+    });
+
+    test('a +0 item reads as never running, not as endless', async () => {
+        state.inventory = [stack('/items/cheese', 100000), stack('/items/philosophers_mirror', 5)];
+        state.predictions = { expectedAttempts: 11815, expectedProtections: 0, perActionTime: 5, successMultiplier: 1 };
+        const panel = buildPanel({ target: 11, protection: 'philosophers_mirror' });
+        state.items['/items/cheese_sword'].enhancementCosts = [{ itemHrid: '/items/cheese', count: 2 }];
+
+        await displayEnhancementStats(panel, '/items/cheese_sword');
+
+        const line = repeatLine(panel.querySelector('#mwi-enhancement-stats'));
+        expect(line).toBe('To +11: 0 attempts — a mirror needs a +1 item');
     });
 });
