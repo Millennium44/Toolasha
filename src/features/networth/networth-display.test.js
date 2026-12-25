@@ -587,6 +587,11 @@ describe('an expanded chest row explains the value its row counts', () => {
         expect(whole).toContain('Net: 800/chest');
         expect(whole).not.toContain('\u2265');
     });
+
+    test('a whole chest worth less than its key nets 0, as its row counts it', () => {
+        const ev = { expectedValue: 375000, estimatedCount: 0, isPartial: false, drops: [drop('Shard', 375000)] };
+        expect(text(ev, null, 600000)).toContain('Net: 0/chest');
+    });
 });
 
 describe('a chest whose key has no price', () => {

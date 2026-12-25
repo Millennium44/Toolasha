@@ -179,7 +179,12 @@ vi.mock('../../utils/market-data.js', () => ({
 vi.mock('../../utils/networth-worker-manager.js', () => ({ calculateItemValueBatch: vi.fn() }));
 vi.mock('../../utils/artisan-bonus.js', () => ({ getArtisanBonus: () => mocks.artisan }));
 vi.mock('../../utils/dungeon-keys.js', () => ({
-    DUNGEON_CHEST_CHEST_KEYS: { '/items/keyed_crate': '/items/crate_key' },
+    DUNGEON_CHEST_CHEST_KEYS: {
+        '/items/keyed_crate': '/items/crate_key',
+        '/items/enchanted_refinement_chest': '/items/enchanted_chest_key',
+        '/items/pirate_refinement_chest': '/items/pirate_chest_key',
+        '/items/constellation_refinement_chest': '/items/constellation_chest_key',
+    },
 }));
 vi.mock('../../utils/game-lookups.js', () => ({
     getShopCoinOnlyCost: () => 0,
@@ -598,6 +603,22 @@ describe('calculateItemValue', () => {
         // A cheaper key still comes off
         mocks.itemPrices['/items/crate_key'] = { ask: 500, bid: 500 };
         expect(await calculateItemValueDetailed({ ...item, count: 1 })).toMatchObject({ value: 1000, partial: true });
+    });
+
+    // Contents and key as Iron Cow vendor prices give them for each refinement chest
+    test.each([
+        ['enchanted', 500000],
+        ['pirate', 600000],
+        ['constellation', 800000],
+    ])('a held %s refinement chest worth less than its key is a whole 0, not a loss', async (dungeon, key) => {
+        const chest = `/items/${dungeon}_refinement_chest`;
+        mocks.itemDetails[chest] = { isOpenable: true };
+        mocks.itemPrices[`/items/${dungeon}_chest_key`] = { ask: key, bid: key };
+        mocks.ev = { initialized: true, values: { [chest]: 375000 } };
+
+        const detail = await calculateItemValueDetailed({ itemHrid: chest, enhancementLevel: 0, count: 454 });
+        expect(detail).toEqual({ value: 0, partial: false });
+        expect(networthUnitValue(chest)).toBe(0);
     });
 
     test('a held chest whose every content is estimated is a flagged 0, not its full expected value', async () => {

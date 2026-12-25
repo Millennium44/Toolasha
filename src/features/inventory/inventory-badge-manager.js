@@ -1007,6 +1007,8 @@ class InventoryBadgeManager {
             }
 
             if (itemDetails?.isOpenable && !expectedValueCalculator.isInitialized) this._pricedWithoutEv = true;
+            // A chest whose key costs more than its whole contents: worth 0, which is not "no price"
+            let keyTakesAll = false;
 
             // Handle openable containers (chests, crates, caches) the way net worth does: the market
             // price first, per side, and the expected value (less the key cost of a dungeon chest)
@@ -1046,6 +1048,7 @@ class InventoryBadgeManager {
                             const keyCost = getKeyUnitCost(chestKeyHrid);
                             keyUnpriced = keyCost === null;
                             evNet -= keyCost ?? 0;
+                            keyTakesAll = evNet <= 0 && !evPartial;
                         }
                     }
                 }
@@ -1222,7 +1225,7 @@ class InventoryBadgeManager {
             // Store stack totals (for sorting and stack value badges)
             setTileData(itemElem, 'askValue', askPrice * itemCount);
             setTileData(itemElem, 'bidValue', bidPrice * itemCount);
-            if (itemCount > 0 && !deliberatelyUnvalued) {
+            if (itemCount > 0 && !deliberatelyUnvalued && !keyTakesAll) {
                 expectPrice = itemDetails?.name || itemHrid;
             }
         }

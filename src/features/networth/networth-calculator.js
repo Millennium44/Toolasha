@@ -514,11 +514,8 @@ function priceWithPartial(itemHrid, enhancementLevel, priceCache = null, creditR
                 netValue -= getKeyUnitCost(chestKeyHrid) ?? 0;
             }
 
-            // The whole key comes off only part of the contents, which can land below zero. A floor is never
-            // negative: a held chest can stay shut
-            if (chest.minimum) netValue = Math.max(0, netValue);
-
-            return { price: netValue, partial: chest.minimum };
+            // A key dearer than the contents leaves the chest worth nothing, never less: a held chest can stay shut
+            return { price: Math.max(0, netValue), partial: chest.minimum };
         }
 
         // A Task Crystal is never listed or crafted: it is worth the Task Tokens it is bought with, as
