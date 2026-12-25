@@ -309,7 +309,8 @@ export async function displayEnhancementStats(panel, itemHrid) {
  * levels below it, so the per-level entries are the same whatever the cap.
  *
  * @param {number[]} costs - Total Cost column: index L-1 is the cost to climb a held +0 to +L
- * @param {number} basePrice - What one base item costs
+ * @param {number} basePrice - What one copy the mirror eats costs at +0: the item itself, or for a refined
+ *   item its unrefined base. The held item's own price cancels out, being in both routes
  * @param {number} mirrorPrice - What one Philosopher's Mirror costs
  * @param {number} [toLevel] - Level the summary is taken to (default: the last level in `costs`)
  * @param {number} [blessedChance=0] - Chance a mirror success is +2 (Blessed Tea), see `cheapestWithMirror`
@@ -543,7 +544,10 @@ function generateCostsByLevelTable(
     const isPhilosopherMirror = protectionItemHrid === '/items/philosophers_mirror';
     // Mirror and base copy: the shared guarded profit price, the one the tooltip and the tracker book
     const mirrorPrice = priceMirror().price || 0;
-    const basePrice = itemDetails.hrid ? priceBase(itemDetails.hrid).price || 0 : 0;
+    // A mirror on a refined item eats plain copies of its unrefined base (`baseItemHrids[0]`), so those are
+    // what the route buys: charging refined copies made the mirror look dearer than it is
+    const mirrorCopyHrid = itemDetails.baseItemHrids?.[0] || itemDetails.hrid;
+    const basePrice = mirrorCopyHrid ? priceBase(mirrorCopyHrid).price || 0 : 0;
     // The banner and the sweep's mirror line quote the route to the player's target, not +20
     const summaryTo = targetLevel >= 1 && targetLevel <= 20 ? targetLevel : 20;
     const column = mirrorCostColumn(

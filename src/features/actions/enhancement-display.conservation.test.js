@@ -254,3 +254,45 @@ describe('the Blessed line', () => {
         expect(text).toContain('Blessed Tea: 2.30% chance to skip a level');
     });
 });
+
+describe('the Mirror Cost column of a refined item', () => {
+    const MIRROR = '/items/philosophers_mirror';
+    const REFINED = '/items/cheese_sword_refined';
+
+    /** The +5 row's Mirror Cost cell with a Philosopher's Mirror in the slot (the column drawn last) */
+    async function mirrorCostTo5(itemHrid) {
+        document.body.innerHTML = '';
+        const panel = document.createElement('div');
+        panel.innerHTML =
+            '<div><span>Target Level</span><input type="number" value="5"></div>' +
+            '<div><span>Protect From Level</span><input type="number" value="0"></div>' +
+            '<div class="protectionItemInputContainer"><svg><use href="/static/media/items_sprite.abc.svg#philosophers_mirror"></use></svg></div>';
+        document.body.appendChild(panel);
+        await displayEnhancementStats(panel, itemHrid);
+        expect([...panel.querySelectorAll('th')].some((th) => th.textContent.trim() === 'Mirror Cost')).toBe(true);
+        const row = [...panel.querySelectorAll('tr')]
+            .map((r) => [...r.querySelectorAll('td')])
+            .find((cells) => cells[0]?.textContent.trim() === '+5');
+        return row.at(-1).textContent;
+    }
+
+    test('charges the plain copies a mirror eats, not refined ones', async () => {
+        state.items[REFINED] = {
+            ...state.items['/items/cheese_sword'],
+            hrid: REFINED,
+            baseItemHrids: ['/items/cheese_sword'],
+        };
+        state.prices[REFINED] = 9_000_000;
+        state.prices[MIRROR] = 100;
+        try {
+            // The climb and the copies are the plain sword's: so is what the route costs from a held +0
+            const plain = await mirrorCostTo5('/items/cheese_sword');
+            expect(plain).toMatch(/\d/);
+            expect(await mirrorCostTo5(REFINED)).toBe(plain);
+        } finally {
+            delete state.items[REFINED];
+            delete state.prices[REFINED];
+            delete state.prices[MIRROR];
+        }
+    });
+});
