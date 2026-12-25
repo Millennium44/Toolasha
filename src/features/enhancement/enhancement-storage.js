@@ -480,6 +480,31 @@ function gapsFor(kept, copies) {
     return merged(kept) + Math.max(0, ...copies.map((copy) => gapOf(copy) - merged(copy)));
 }
 
+/** The login an offline gap ended with */
+const loginOf = (gap) => `${gap?.from}|${gap?.to}`;
+
+/**
+ * Offline gaps of the copy kept: every copy's, one per login, the kept copy's entry where several have it. Less those
+ * of a run merged into a copy that the kept one does not hold: they are that run's.
+ * @param {Object} kept
+ * @param {Object[]} copies
+ * @returns {Array<Object>}
+ */
+function offlineGapsFor(kept, copies) {
+    const listOf = (session) => (Array.isArray(session?.offlineGaps) ? session.offlineGaps : []);
+    const inside = mergedInto(kept);
+    const byLogin = new Map(listOf(kept).map((gap) => [loginOf(gap), gap]));
+    for (const copy of copies) {
+        const elsewhere = [...mergedInto(copy)].filter(([partId]) => !inside.has(partId));
+        const theirs = new Set(elsewhere.flatMap(([, part]) => listOf(part).map(loginOf)));
+        for (const gap of listOf(copy)) {
+            const login = loginOf(gap);
+            if (!byLogin.has(login) && !theirs.has(login)) byLogin.set(login, gap);
+        }
+    }
+    return [...byLogin.values()];
+}
+
 /**
  * The furthest count a reload snapshot has counted as a gap, among the copies' last attempts
  * that are on the winner's queue action. A watermark from another action is never taken.
@@ -535,9 +560,11 @@ function foldSessions(stored, held, graves, storedGraves = graves) {
         const out = mine !== null && typeof mine === 'object' ? mine : winner;
         if (copies.length > 1 && typeof out === 'object') {
             const gap = gapsFor(session, copies);
+            const offline = offlineGapsFor(session, copies);
             const lasts = copies.map((copy) => copy.lastAttempt);
             if (out !== winner) adoptInPlace(out, winner);
             if (gap > 0) out.gapAttempts = gap;
+            if (offline.length > 0) out.offlineGaps = offline;
             // ...nor the watermark that says how far it was counted: reconciliation moves
             // no stamp, so a stale copy could otherwise win and count those attempts again
             const through = gapWatermarkOf(out.lastAttempt, ...lasts);
@@ -928,36 +955,7 @@ const isMap = (value) => Boolean(value) && typeof value === 'object' && !Array.i
 function mergeSyncedSessions(local, incoming, context) {
     const graves = context?.sides ? writeMarks(sharedMarks(withArguments(local, incoming, context), STORAGE_KEY)) : {};
     const [base, held] = [local, incoming].map((value) => (isMap(value) ? structuredClone(value) : {}));
-    const merged = foldSessions(base, held, graves);
-    for (const [id, session] of Object.entries(merged)) {
-        // A copy's gaps, less those of a run merged into it that this one does not have: they are that run's
-        const inside = mergedInto(session);
-        const gapsOf = (copy) => {
-            const elsewhere = [...mergedInto(copy)].filter(([partId]) => !inside.has(partId));
-            const theirs = new Set(elsewhere.flatMap(([, part]) => (part?.offlineGaps || []).map(loginOf)));
-            return (copy?.offlineGaps || []).filter((gap) => !theirs.has(loginOf(gap)));
-        };
-        const gaps = unionByLogin(session?.offlineGaps, gapsOf(local?.[id]), gapsOf(incoming?.[id]));
-        if (gaps.length > 0) session.offlineGaps = gaps;
-    }
-    return merged;
-}
-
-/** The login an offline gap ended with */
-const loginOf = (gap) => `${gap?.from}|${gap?.to}`;
-
-/**
- * Offline gaps from every copy of a session, one per login, the first list's copy where several have it.
- * @param {...Array<{from: number, to: number}>} lists
- * @returns {Array<Object>}
- */
-function unionByLogin(...lists) {
-    const byLogin = new Map();
-    for (const gap of lists.flatMap((list) => (Array.isArray(list) ? list : []))) {
-        const login = loginOf(gap);
-        if (!byLogin.has(login)) byLogin.set(login, gap);
-    }
-    return [...byLogin.values()];
+    return foldSessions(base, held, graves);
 }
 
 /**

@@ -243,6 +243,20 @@ describe('sessions merged by hand on one device', () => {
         }
     });
 
+    test('each keeps its own offline gaps when the merge does not hold', async () => {
+        const gap = (from) => ({ from, to: from + 5, count: 2 });
+        const parts = device([
+            { ...X, offlineGaps: [gap(10)] },
+            { ...Y, offlineGaps: [gap(60)] },
+        ]);
+        const mine = mergeByHand(parts, ['X', 'Y']);
+        // As a merge that carries every run's gaps leaves it
+        mine[SESSIONS].Y.offlineGaps = [gap(60), gap(10)];
+        const out = await rounds(mine, goneOn(parts, 'Y', 130));
+        expect(out[SESSIONS].X.offlineGaps).toEqual([gap(10)]);
+        expect(out[SESSIONS].Y.offlineGaps).toEqual([gap(60)]);
+    });
+
     test('merged on, one into another: whatever is in no kept copy comes back', async () => {
         const Z = session('Z', 5, 150);
         const three = device([X, Y, Z]);
