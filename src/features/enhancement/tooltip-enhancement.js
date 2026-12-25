@@ -94,6 +94,55 @@ function expectedXPFromRun(run, itemHrid, wisdom) {
 }
 
 /**
+ * The quicker ways to build the copies a mirror plan combines. Its copies are each built on the cheapest protect-from
+ * plan of their level; a dearer plan can take far fewer attempts, and which mix has the best hour depends on the sale
+ * price. Starting from the cheapest, each step moves one level to the plan that buys its time at the least gold per
+ * second, so the mix with the best hour at any price is one of the steps.
+ *
+ * @param {Array<{level: number, quantity: number}>} leaves - The copies, from `expandMirrorPlan`
+ * @param {(level: number) => Array<Object>} rowsAt - The usable strategies of a level
+ * @returns {Array<{protectFroms: Object, cost: number, time: number, attempts: number, protections: number}>} Each step:
+ *   the plan per level (`protectFroms`, by level) and what it adds to the whole plan's totals
+ */
+export function quickerCopyBuilds(leaves, rowsAt) {
+    const levels = new Map();
+    for (const { level, quantity } of leaves) {
+        if (level > 0) levels.set(level, (levels.get(level) || 0) + quantity);
+    }
+    const builds = [...levels].map(([level, quantity]) => {
+        const rows = rowsAt(level);
+        const cheapest = rows.length ? rows.reduce((best, row) => (row.totalCost < best.totalCost ? row : best)) : null;
+        return { level, quantity, rows, cheapest, row: cheapest };
+    });
+    if (builds.some((build) => !build.cheapest)) return [];
+    const sum = (read) =>
+        builds.reduce((total, build) => total + build.quantity * (read(build.row) - read(build.cheapest)), 0);
+    const steps = [];
+    for (;;) {
+        let next = null;
+        for (const build of builds) {
+            for (const row of build.rows) {
+                const faster = build.row.totalTime - row.totalTime;
+                if (!(faster > 0)) continue;
+                const slope = (row.totalCost - build.row.totalCost) / faster;
+                if (!next || slope < next.slope || (slope === next.slope && faster > next.faster)) {
+                    next = { build, row, slope, faster };
+                }
+            }
+        }
+        if (!next) return steps;
+        next.build.row = next.row;
+        steps.push({
+            protectFroms: Object.fromEntries(builds.map(({ level, row }) => [level, row.protectFrom || 0])),
+            cost: sum((row) => row.totalCost),
+            time: sum((row) => row.totalTime),
+            attempts: sum((row) => row.expectedAttempts || 0),
+            protections: sum((row) => row.protectionCount || 0),
+        });
+    }
+}
+
+/**
  * Calculate optimal enhancement path for an item
  * Matches Enhancelator's algorithm exactly:
  * 1. Test all protection strategies for each level
@@ -285,15 +334,13 @@ export function calculateEnhancementPath(
     };
 
     // The experience of one expanded mirror plan, before Epiphany. Throws when the XP tables give nothing
-    const mirrorXpOf = (plan) => {
+    const mirrorXpOf = (plan, protectFroms = targetProtectFroms) => {
         const benchWisdom = (config.experienceBonus || 0) / 100;
         const planCopyHrid = unrefinedBaseOf(itemHrid) || itemHrid;
         let xp = 0;
-        // Each bought leaf follows the cheapest traditional route for its own level.
+        // Each bought leaf follows the cheapest traditional route for its own level, unless told otherwise.
         for (const leaf of plan.leaves) {
             if (leaf.level <= 0) continue;
-            const leafResults = allResults[leaf.level - 1];
-            const leafStrategy = leafResults.reduce((best, curr) => (curr.totalCost < best.totalCost ? curr : best));
             const leafHrid = leaf.primary ? itemHrid : planCopyHrid;
             const leafItemLevel = gameData.itemDetailMap[leafHrid]?.itemLevel || itemLevel;
             const leafRun = calculateEnhancement({
@@ -303,7 +350,7 @@ export function calculateEnhancementPath(
                 speedBonus: config.speedBonus || 0,
                 itemLevel: leafItemLevel,
                 targetLevel: leaf.level,
-                protectFrom: leafStrategy.protectFrom,
+                protectFrom: protectFroms[leaf.level] || 0,
                 blessedTea: config.teas.blessed,
                 guzzlingBonus: config.guzzlingBonus,
                 blessedTeaBonus: config.blessedTeaBonus,
@@ -404,18 +451,26 @@ export function calculateEnhancementPath(
             if (!(plan.mirrorCount > 0)) continue;
             if (partialsOf(flags, plan).inputsPartial) continue;
             const strategy = mirrorStrategyOf(plan, costs);
-            let totalXP = null;
-            try {
-                totalXP = mirrorXpOf(plan) * (1 + (config.epiphany || 0));
-            } catch {
-                // XP data is optional
-            }
+            const xpOf = (protectFroms) => {
+                try {
+                    const xp = mirrorXpOf(plan, protectFroms) * (1 + (config.epiphany || 0));
+                    return Number.isFinite(xp) ? Math.round(xp) : null;
+                } catch {
+                    // XP data is optional
+                    return null;
+                }
+            };
             alternatives.push({
                 switchLevel,
                 // The same plan as the chosen one: it is already a candidate
                 isChosen: usedMirror.every((flag, level) => flag === flags[level]),
                 strategy,
-                totalExpectedXP: Number.isFinite(totalXP) ? Math.round(totalXP) : null,
+                totalExpectedXP: xpOf(targetProtectFroms),
+                // The same plan with its copies built quicker for more gold. A protection that is only partly
+                // priced is spent by none of them
+                quickerBuilds: quickerCopyBuilds(plan.leaves, (level) =>
+                    allResults[level - 1].filter((row) => !(row.protectionCount > 0 && prices.protectionPartial))
+                ).map((build) => ({ ...build, totalExpectedXP: xpOf(build.protectFroms) })),
             });
         }
     }
@@ -563,7 +618,7 @@ export function compareProtectionCosts(
  * Every route to one enhancement level that the minimum-cost picker of {@link calculateEnhancementPath}
  * weighs: each protect-from strategy of the target level, and the Philosopher's Mirror plans: the one the
  * path chose when it chose one, and one per switch level from +3 up (mirrors from that level to the target,
- * built on the same cost model, dearer or not). The picker keeps only the cheapest; a caller that cares about speed too (a rate per
+ * built on the same cost model, dearer or not), each also with its copies built quicker for more gold. The picker keeps only the cheapest; a caller that cares about speed too (a rate per
  * hour at a given sale price) takes the whole set. Nothing here changes what the path returns.
  *
  * A route with any unpriced input is left out: when the base item or a material has no price, or a
@@ -578,8 +633,9 @@ export function compareProtectionCosts(
  *   route needs is unpriced (then `candidates` is empty). Each candidate carries `kind`
  *   ('protection'|'mirror'), `totalCost` (base item included), `totalTime` (seconds), `hours`,
  *   `attempts`, `protections`, `protectionItemHrid`, `protectFrom` (0 = never, null for a mirror
- *   plan, whose built levels each use their own), `mirrors`, `mirrorFromLevel`, `mirrorSwitchLevel` and `expectedXp`
- *   (null when the XP tables gave nothing)
+ *   plan, whose built levels each use their own), `mirrors`, `mirrorFromLevel`, `mirrorSwitchLevel`, `expectedXp`
+ *   (null when the XP tables gave nothing) and, on a mirror plan whose copies are not all built the cheapest way,
+ *   `copyProtectFroms` (the protect-from level by built level)
  */
 export function enhancementRouteCandidates(itemHrid, level, config) {
     const path = calculateEnhancementPath(itemHrid, level, config, { mirrorAlternatives: true });
@@ -664,9 +720,23 @@ export function enhancementRouteCandidates(itemHrid, level, config) {
         if (entry) candidates.push(entry);
     }
     for (const alternative of path.mirrorAlternatives || []) {
-        if (alternative.isChosen) continue;
         const entry = mirrorCandidate(alternative.strategy, alternative.totalExpectedXP, alternative.switchLevel);
-        if (entry) candidates.push(entry);
+        if (!entry) continue;
+        if (!alternative.isChosen) candidates.push(entry);
+        for (const build of alternative.quickerBuilds) {
+            const protections = entry.protections + build.protections;
+            candidates.push({
+                ...entry,
+                totalCost: entry.totalCost + build.cost,
+                totalTime: entry.totalTime + build.time,
+                hours: (entry.totalTime + build.time) / 3600,
+                attempts: entry.attempts + build.attempts,
+                protections,
+                protectionItemHrid: protections > 0 ? (prices.protectionOptions[0]?.itemHrid ?? null) : null,
+                copyProtectFroms: build.protectFroms,
+                expectedXp: build.totalExpectedXP,
+            });
+        }
     }
 
     return { candidates, pricesPartial: false };
