@@ -737,6 +737,42 @@ function spanHasLeg(span) {
 }
 
 /**
+ * The logins whose offline stretch the offline row holds, and what it counted enhanced items at.
+ * @param {Array<Array<number>>} offlineWindows - `[from, to]` epoch ms
+ * @param {Array<Object>} productionDays - `production-income-recorder.js` rows
+ * @returns {Map<string, Object>} By `from|to`: `{ itemHrid: { level: coins|null } }`, empty when not kept
+ */
+function offlineLoginsOf(offlineWindows, productionDays) {
+    const logins = new Map(offlineWindows.map(([from, to]) => [`${from}|${to}`, {}]));
+    for (const row of productionDays || []) {
+        for (const [id, levels] of Object.entries(row?.offlineLevels || {})) {
+            const key = offlineLoginKey(id);
+            if (logins.has(key) && levels) logins.set(key, levels);
+        }
+    }
+    return logins;
+}
+
+/**
+ * How the offline row counted a gap's level change.
+ *
+ * Read from the login's own record: its figure is kept as it was, while a level can gain or lose its price
+ * since, and that row's prices are the profit mode's sides, not net worth's. A login recorded without the
+ * levels is read at today's prices.
+ * @param {Object} gap - From {@link bookedOfflineGaps}
+ * @param {Function} value - `(level) => number|null`
+ * @returns {{cut: boolean, move: number}} `cut`: the run can be cut here, both sides valued. `move`: else, the
+ *   coins that row holds for the level change (0 when it left the change out)
+ */
+function offlineMove(gap, value) {
+    const valued = value(gap.startLevel) !== null && value(gap.endLevel) !== null;
+    const { [gap.startLevel]: from, [gap.endLevel]: to } = gap.counted || {};
+    if (gap.startLevel === gap.endLevel || (from === undefined && to === undefined)) return { cut: valued, move: 0 };
+    if (from === null || to === null) return { cut: false, move: 0 };
+    return { cut: valued, move: Number.isFinite(from) && Number.isFinite(to) ? to - from : 0 };
+}
+
+/**
  * The offline gaps of an enhancement session that the offline row holds whole, in the order they happened.
  *
  * That row values the login's own item changes, which are the attempts' materials and the item's level
@@ -744,13 +780,15 @@ function spanHasLeg(span) {
  * left out here, and stays with the session. Two copies of one gap (each of two open tabs recorded it)
  * overlap in attempts and count once.
  * @param {Object} session - A stored enhancement session
- * @param {Array<Array<number>>} offlineWindows - `[from, to]` epoch ms
- * @returns {Array<Object>}
+ * @param {Map<string, Object>} offlineLogins - From {@link offlineLoginsOf}
+ * @returns {Array<Object>} The gaps, each with `counted`: what the offline row counted this item's levels at,
+ *   undefined when that was not kept
  */
-function bookedOfflineGaps(session, offlineWindows) {
-    const booked = new Set((offlineWindows || []).map(([from, to]) => `${from}|${to}`));
+function bookedOfflineGaps(session, offlineLogins) {
     const kept = [];
-    const gaps = getOfflineGaps(session).filter((gap) => booked.has(`${gap?.from}|${gap?.to}`));
+    const gaps = getOfflineGaps(session)
+        .filter((gap) => offlineLogins.has(`${gap?.from}|${gap?.to}`))
+        .map((gap) => ({ ...gap, counted: offlineLogins.get(`${gap.from}|${gap.to}`)[session.itemHrid] }));
     for (const gap of gaps.sort((a, b) => a.leg - b.leg || a.count - b.count)) {
         const before = kept.at(-1);
         if (before?.leg === gap.leg && gap.startCount < before.count) continue;
@@ -784,18 +822,17 @@ function levelPricer(session, price, basisPrice) {
  */
 function offlineGapNet(gaps, value) {
     return gaps.reduce((sum, gap) => {
-        const from = value(gap.startLevel);
-        const to = value(gap.endLevel);
-        return sum + (from === null || to === null ? 0 : to - from) - gap.charged;
+        const { cut, move } = offlineMove(gap, value);
+        return sum + (cut ? value(gap.endLevel) - value(gap.startLevel) : move) - gap.charged;
     }, 0);
 }
 
 /**
  * Cut a leg at the offline gaps in it, so what it gained and spent offline is in none of its parts.
  *
- * A gap at a level with no value is not cut out: the offline row leaves such a move out as well, and cutting
- * there would leave a run unvalued that its own two ends can value. Only what the session was charged for
- * that gap comes off.
+ * A gap at a level with no value is not cut out: cutting there would leave a run unvalued that its own two
+ * ends can value. What the session was charged for that gap comes off, and so does what the offline row holds
+ * for the level change, when it counted one ({@link offlineMove}).
  * @param {Object} leg - `{ start, end, startLevel, endLevel, cost }`
  * @param {Array<Object>} gaps - From {@link bookedOfflineGaps}
  * @param {Function} value - `(level) => number|null`
@@ -808,8 +845,9 @@ function cutAtOfflineGaps(leg, gaps, value) {
     let settled = 0;
     for (const gap of gaps) {
         if (gap.leg !== leg.start) continue;
-        if (value(gap.startLevel) === null || value(gap.endLevel) === null) {
-            settled += gap.charged;
+        const { cut, move } = offlineMove(gap, value);
+        if (!cut) {
+            settled += gap.charged - move;
             continue;
         }
         parts.push({
@@ -844,19 +882,19 @@ function cutAtOfflineGaps(leg, gaps, value) {
  * @param {Function} [basisPrice] - Deeper cost-basis lookup, tried where the market is silent
  * A leg whose item cannot be priced at one of its levels is left out on its own; the legs that
  * can be valued are still booked, so a merge never erases history that was valued before it.
- * @param {Array<Array<number>>} [offlineWindows] - The windows the offline row holds, `[from, to]` epoch ms
+ * @param {Map<string, Object>} [offlineLogins] - The logins the offline row holds, from {@link offlineLoginsOf}
  *
  * @returns {{entries: Array<{day: string, amount: number}>, pricedLegs: number, unpricedLegs: number,
  *   unpricedDays: Array<string>}|null} Per-day amounts of the valued legs, how many legs were and
  *   were not valued, and the days the unvalued ones ran on (null: no legs)
  */
-export function enhancementLegNets(session, start, price, basisPrice = price, offlineWindows = []) {
+export function enhancementLegNets(session, start, price, basisPrice = price, offlineLogins = new Map()) {
     // The flag is the session's, not a leg's: which leg consumed the unpriced input is not recorded, so
     // no leg's spend can be trusted and the whole session is left to the single-span reading, which
     // reports it unvalued
     if (sessionHasUnpricedInput(session)) return null;
     const past = Array.isArray(session?.pastActiveSpans) ? session.pastActiveSpans : [];
-    const gaps = bookedOfflineGaps(session, offlineWindows);
+    const gaps = bookedOfflineGaps(session, offlineLogins);
     if ((past.length === 0 && gaps.length === 0) || !past.every(spanHasLeg) || !session?.itemHrid) return null;
 
     const value = levelPricer(session, price, basisPrice);
@@ -1325,6 +1363,18 @@ export function onlinePieces(from, to, offline) {
 }
 
 /**
+ * An offline session's id as its window's key, whatever precision its two times were written in.
+ * @param {string} id - `lastOfflineTime|currentTimestamp`
+ * @returns {string} `from|to`, epoch ms
+ */
+function offlineLoginKey(id) {
+    return id
+        .split('|')
+        .map((time) => Date.parse(time))
+        .join('|');
+}
+
+/**
  * The combat recorder's days with only the offline windows the offline row holds income for.
  *
  * Every other row leaves an offline window to the offline row. A window whose Welcome Back session never
@@ -1343,12 +1393,7 @@ export function withBookedOfflineWindows(combatLootDays, productionDays) {
     for (const row of productionDays || []) {
         const sessions = Object.entries(row?.offlineSessions || {});
         for (const [id] of sessions) {
-            booked.add(
-                id
-                    .split('|')
-                    .map((time) => Date.parse(time))
-                    .join('|')
-            );
+            booked.add(offlineLoginKey(id));
         }
         const kept = sessions.reduce((sum, [, value]) => sum + num(value), 0);
         if (row?.d && Math.abs(num(row.offlineProfit) - kept) > 0.5) wholeDays.add(row.d);
@@ -2105,13 +2150,14 @@ export function attributeGoldSources(input) {
         spreadOnline(net, t, end, offlineWindows, (day, value) => add(day, 'alchemy', value));
     }
 
+    const offlineLogins = offlineLoginsOf(offlineWindows, productionDays);
     let unpricedEnhancementSessions = 0;
     let partlyPricedEnhancementSessions = 0;
     for (const session of enhancementSessions || []) {
         const t = num(session?.startTime);
         if (!t) continue;
         // A resumed or merged run is valued leg by leg, each on its own days
-        const legs = enhancementLegNets(session, t, price, basisPrice, offlineWindows);
+        const legs = enhancementLegNets(session, t, price, basisPrice, offlineLogins);
         if (legs) {
             // Every leg that can be valued is booked; one that cannot is left out on its own, and
             // the session counts as unpriced (none valued) or partly priced (some valued)
@@ -2123,7 +2169,7 @@ export function attributeGoldSources(input) {
             continue;
         }
         const shares = enhancementDayShares(session, t);
-        const gaps = bookedOfflineGaps(session, offlineWindows);
+        const gaps = bookedOfflineGaps(session, offlineLogins);
         // Read at the level the last gap left the item at, which the recorded level may not show yet
         const read = gaps.length > 0 ? { ...session, currentLevel: standingLevel(session) } : session;
         const net = enhancementSessionNet(read, price, basisPrice);

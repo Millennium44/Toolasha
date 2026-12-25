@@ -206,6 +206,14 @@ describe('calculateOfflineEconomics', () => {
             expect(calculate([brush(4, -2), brush(5, 1), brush(0, 10)]).profit).toBe(9000);
         });
 
+        test('says what each level of an enhanced item was counted at', () => {
+            priced({ 0: 1000 });
+            expect(calculate([cheese, brush(2, -1), brush(0, 1)]).countedLevels).toEqual({
+                '/items/cheese_brush': { 0: 1000, 2: null },
+            });
+            expect(calculate([cheese, brush(0, 3)]).countedLevels).toEqual({});
+        });
+
         test('both levels priced, or an unpriced gain beside a priced one, are untouched', () => {
             priced({ 0: 1000, 2: 1500 });
             expect(calculate([brush(2, -1), brush(0, 1)])).toMatchObject({ profit: -500, isPartial: false });

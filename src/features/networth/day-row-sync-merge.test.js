@@ -158,6 +158,25 @@ describe('production income', () => {
             expect(union.offlinePartial).toEqual({ s1: true, s2: true });
         });
 
+        test('the levels a session was counted at survive the merge, with the figure they belong to', () => {
+            const at = (value) => ({ '/items/cheese_brush': { 0: value, 2: null } });
+            const full = { ...row({ s1: 100, s2: 30 }), offlineLevels: { s1: at(1), s2: at(2) } };
+            // An older build kept the figures and dropped the levels
+            const old = row({ s1: 100, s2: 30 });
+            for (const merged of [
+                upload(key, [full], [old]),
+                upload(key, [old], [full]),
+                pull(key, [old], [full]),
+                pull(key, [full], [old]),
+            ]) {
+                expect(merged[0].offlineLevels).toEqual({ s1: at(1), s2: at(2) });
+                expect(merged[0].offlineProfit).toBe(130);
+            }
+            const [union] = upload(key, [full], [{ ...row({ s3: 5 }), offlineLevels: { s3: at(3) } }]);
+            expect(union.offlineLevels).toEqual({ s1: at(1), s2: at(2), s3: at(3) });
+            expect(upload(key, [old], [row({ s1: 100 })])[0]).not.toHaveProperty('offlineLevels');
+        });
+
         test('a legacy scalar copy is the base under the sessions', () => {
             const legacy = { ...base, offlineProfit: 100 };
             const [merged] = upload(key, [legacy], [row({ s2: -80 }, 100)]);

@@ -97,6 +97,9 @@ const rowChunkId = (row) => timeChunkId(dayStart(row?.d), 'month');
  * @property {Object<string, number>} [offlineSessions] - Each Welcome Back session's net income, keyed
  *   by the offline window it covered, so two copies of a day union exactly
  * @property {number} [offlineBase] - Offline income recorded before sessions were kept apart
+ * @property {Object<string, Object<string, Object<number, number|null>>>} [offlineLevels] - By id in
+ *   `offlineSessions`: what each level of an enhanced item was counted at (`countedLevels` of
+ *   offline-economics-calculator.js). Absent for a session with none, or recorded by an older build
  * @property {Object<string, boolean>} [offlinePartial] - Ids of `offlineSessions` whose figure left an
  *   unpriced item out (`isPartial` from the offline economics). Absent means every session was whole, which
  *   is how an older record reads; an older build ignores it and copies it along with the row
@@ -129,6 +132,32 @@ export function partialSessionsOf(row) {
 }
 
 /**
+ * @param {ProductionDay} row - A day row
+ * @returns {Object<string, Object>} The levels each session id was counted at, empty when none
+ */
+export function offlineLevelsOf(row) {
+    const levels = row?.offlineLevels;
+    return levels && typeof levels === 'object' ? levels : {};
+}
+
+/**
+ * The levels of two copies' sessions: each from the copy whose figure the merge keeps, or the other when it
+ * holds the same figure (an older build can have dropped them from one).
+ * @param {ProductionDay} a - The copy whose figure wins
+ * @param {ProductionDay} b - The other
+ * @param {Object<string, number>} sessions - The merged sessions
+ * @returns {Object<string, Object>}
+ */
+function mergeOfflineLevels(a, b, sessions) {
+    const levels = {};
+    for (const [id, figure] of Object.entries(sessions)) {
+        const from = [a, b].find((row) => sessionsOf(row)?.[id] === figure && offlineLevelsOf(row)[id]);
+        if (from) levels[id] = offlineLevelsOf(from)[id];
+    }
+    return levels;
+}
+
+/**
  * A row's offline income split into its base and kept-apart sessions. A row with
  * no sessions is all base.
  * @param {ProductionDay} row - A day row
@@ -147,7 +176,7 @@ function offlineParts(row) {
  * @param {ProductionDay} a - One copy
  * @param {ProductionDay} b - The other
  * @returns {{profit: number, base: number, sessions: Object<string, number>|null,
- *   partial: Object<string, boolean>}} The merged income; `sessions` is null when neither copy keeps sessions
+ *   partial: Object<string, boolean>, levels: Object<string, Object>}} The merged income; `sessions` is null when neither copy keeps sessions
  *   apart; `partial` is the union of both copies' flags (a session short on one copy is short)
  */
 function mergeOffline(a, b) {
@@ -155,11 +184,11 @@ function mergeOffline(a, b) {
     const pb = offlineParts(b);
     const partial = { ...partialSessionsOf(b), ...partialSessionsOf(a) };
     const base = Math.abs(pb.base) > Math.abs(pa.base) ? pb.base : pa.base;
-    if (!pa.sessions && !pb.sessions) return { profit: base, base, sessions: null, partial };
+    if (!pa.sessions && !pb.sessions) return { profit: base, base, sessions: null, partial, levels: {} };
     const sessions = { ...(pb.sessions || {}), ...(pa.sessions || {}) };
     let profit = base;
     for (const value of Object.values(sessions)) profit += num(value);
-    return { profit, base, sessions, partial };
+    return { profit, base, sessions, partial, levels: mergeOfflineLevels(a, b, sessions) };
 }
 
 /**
@@ -171,6 +200,8 @@ function sameOffline(row, merged) {
     const sessions = sessionsOf(row);
     const flags = Object.keys(partialSessionsOf(row));
     if (flags.length !== Object.keys(merged.partial).length || !flags.every((k) => k in merged.partial)) return false;
+    const levels = Object.keys(offlineLevelsOf(row));
+    if (levels.length !== Object.keys(merged.levels).length || !levels.every((k) => k in merged.levels)) return false;
     if (!merged.sessions) return !sessions && num(row.offlineProfit) === merged.profit;
     if (!sessions || num(row.offlineProfit) !== merged.profit) return false;
     const keys = Object.keys(merged.sessions);
@@ -231,6 +262,8 @@ export function mergeProductionDays(a, b) {
     delete out.offlineSessions;
     delete out.offlineBase;
     delete out.offlinePartial;
+    delete out.offlineLevels;
+    if (Object.keys(offline.levels).length > 0) out.offlineLevels = offline.levels;
     if (Object.keys(offline.partial).length > 0) out.offlinePartial = offline.partial;
     if (offline.sessions) {
         out.offlineSessions = offline.sessions;
@@ -743,6 +776,10 @@ class ProductionIncomeRecorder {
                 // Flagged beside the figure, never in it: an unpriced item counted as 0, so the profit is a
                 // best reading and the panel says so
                 if (economics.isPartial) row.offlinePartial = { ...partialSessionsOf(row), [id]: true };
+                // Kept with the figure: whether an enhanced item's level change is in it is not told by later prices
+                if (Object.keys(economics.countedLevels || {}).length > 0) {
+                    row.offlineLevels = { ...offlineLevelsOf(row), [id]: economics.countedLevels };
+                }
                 row.offlineProfit = num(row.offlineBase) + sumOf(row.offlineSessions);
                 this._save();
             };

@@ -64,6 +64,7 @@ vi.mock('../../utils/offline-economics-calculator.js', () => ({
     calculateOfflineEconomics: ({ offlineItems }) => ({
         profit: offlineItems.length * 1000,
         isPartial: offlineItems.some((item) => item.partial),
+        countedLevels: offlineItems.find((item) => item.levels)?.levels ?? {},
     }),
 }));
 // A saved loadout the forecasts would prefer. A recorded run must never read it
@@ -525,6 +526,18 @@ describe('offline income', () => {
         row = state.saved.rows.find((entry) => entry.d === TODAY);
         expect(Object.keys(row.offlinePartial)).toHaveLength(1);
         expect(row.offlineProfit).toBe(2000);
+    });
+
+    test('what an enhanced item’s levels were counted at is saved with its session', async () => {
+        const levels = { '/items/cheese_brush': { 0: 1000, 2: null } };
+        recorder._onCharacterInitialized({
+            offlineItems: [{ itemHrid: '/items/cheese_brush', offlineCount: 1, levels }],
+            currentTimestamp: new Date().toISOString(),
+            character: { lastOfflineTime: new Date(Date.now() - 3600_000).toISOString() },
+        });
+        await vi.waitFor(() => expect(state.saved).not.toBeNull());
+        const row = state.saved.rows.find((entry) => entry.d === TODAY);
+        expect(row.offlineLevels).toEqual({ [Object.keys(row.offlineSessions)[0]]: levels });
     });
 
     test('a login with no offline session records nothing', async () => {

@@ -106,6 +106,25 @@ function unpricedLevelChanges(rows) {
 }
 
 /**
+ * What each level of an enhanced item was counted at, so a reader can later tell whether its level change is
+ * in the profit and for how much, whatever the prices have become.
+ * @param {Array<{itemHrid: string, enhancementLevel: number, resolved: Object|null}>} rows
+ * @returns {Object<string, Object<number, number|null>>} By item, then level: coins per unit, null when the
+ *   level had no price. Items with no row above +0 are left out
+ */
+function countedLevels(rows) {
+    const levels = {};
+    for (const { itemHrid } of rows.filter((row) => row.enhancementLevel > 0)) {
+        levels[itemHrid] = Object.fromEntries(
+            rows
+                .filter((row) => row.itemHrid === itemHrid)
+                .map((row) => [row.enhancementLevel, row.resolved ? row.resolved.value : null])
+        );
+    }
+    return levels;
+}
+
+/**
  * Calculate the economic result of a Welcome Back offline session.
  * @param {Object} params - Offline session inputs
  * @param {Array<{itemHrid: string, enhancementLevel?: number, offlineCount: number}>} params.offlineItems
@@ -116,7 +135,7 @@ function unpricedLevelChanges(rows) {
  *   hour cap (characterInfo.offlineHourCap), or null/undefined when not known
  * @returns {Object} { revenue, cost, profit, revenuePerDay, costPerDay, profitPerDay,
  *   durationSeconds, earnedSeconds, isPartial, unvaluedItems, partialItems, lines, awayHours, offlineHourCap, overrunHours,
- *   overrunValue }
+ *   overrunValue, countedLevels }
  */
 export function calculateOfflineEconomics({ offlineItems, currentTimestamp, lastOfflineTime, offlineHourCap }) {
     let revenue = 0;
@@ -222,5 +241,6 @@ export function calculateOfflineEconomics({ offlineItems, currentTimestamp, last
         offlineHourCap: hasKnownCap ? offlineHourCap : null,
         overrunHours,
         overrunValue,
+        countedLevels: countedLevels(rows),
     };
 }

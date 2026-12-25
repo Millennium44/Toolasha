@@ -183,14 +183,23 @@ async function reload({ offline, online, items, action, running = action }) {
     state.actions = running ? [running] : [];
     setupEnhancementHandlers();
     await settle();
-    logins.push({ offline: Date.parse(offline) || offline, online: Date.parse(online) || online, items });
+    const { lastOfflineTime } = state.characterData.character;
+    const { currentTimestamp } = state.characterData;
+    logins.push({
+        offline: Date.parse(lastOfflineTime),
+        online: Date.parse(currentTimestamp),
+        id: `${lastOfflineTime}|${currentTimestamp}`,
+        items,
+        // Valued at the login and kept, as the recorder does
+        economics: calculateOfflineEconomics({ offlineItems: items, lastOfflineTime, currentTimestamp }),
+    });
 }
 
 const session = () => Object.values(tracker.sessions)[0];
 const value = (level) => priceOf(BRUSH, level);
 
 /** The two rows over the days these tests run on; `booked: false` is a login the Offline row never recorded */
-function rows({ booked = true, sessions = Object.values(tracker.sessions), days = null } = {}) {
+function rows({ booked = true, levels = true, sessions = Object.values(tracker.sessions), days = null } = {}) {
     const recorded = booked ? logins.filter((login) => login.items.length > 0) : [];
     const result = attributeGoldSources({
         from: Date.parse('2026-12-23T00:00:00Z'),
@@ -205,13 +214,11 @@ function rows({ booked = true, sessions = Object.values(tracker.sessions), days 
             d: localDayId(online),
             offline: [[offline, online]],
         })),
-        productionDays: recorded.map(({ offline, online, items }) => ({
+        productionDays: recorded.map(({ online, id, economics }) => ({
             d: localDayId(online),
-            offlineProfit: calculateOfflineEconomics({
-                offlineItems: items,
-                lastOfflineTime: new Date(offline).toISOString(),
-                currentTimestamp: new Date(online).toISOString(),
-            }).profit,
+            offlineProfit: economics.profit,
+            offlineSessions: { [id]: economics.profit },
+            ...(levels ? { offlineLevels: { [id]: economics.countedLevels } } : {}),
         })),
     });
     if (days) return result.days.map((day) => [day.day, day.sources.enhancement]).filter(([, amount]) => amount !== 0);
@@ -301,6 +308,31 @@ describe('enhancing attempts made while the page was closed', () => {
             offline: -7 * ATTEMPT,
             both: value(1) - value(0) - 10 * ATTEMPT,
             unvalued: 0,
+        });
+    });
+
+    describe('a level that gained or lost its price since the login', () => {
+        const everything = () => value(1) - value(0) - 10 * ATTEMPT;
+
+        test('unpriced then and priced now: the run keeps the change the Offline row left out', async () => {
+            state.noPrice.add(`${BRUSH}:2`);
+            await capturedReload();
+            await live(1, 10);
+            state.noPrice.clear();
+            expect(rows().both).toBe(everything());
+            // A login recorded before the levels were kept is read at today's prices
+            expect(rows({ levels: false }).both).toBe(everything() + value(2) - value(0));
+        });
+
+        test('priced then and unpriced now: the run gives up what the Offline row counted', async () => {
+            await capturedReload();
+            await live(1, 10);
+            const both = everything();
+            state.noPrice.add(`${BRUSH}:2`);
+            expect(rows()).toMatchObject({ both, unvalued: 0 });
+            const old = structuredClone(session());
+            old.pastActiveSpans = [{ start: old.startTime - 7200_000, end: old.startTime - 3600_000 }];
+            expect(rows({ sessions: [old] }).both).toBeCloseTo(both, 6);
         });
     });
 
@@ -513,7 +545,7 @@ describe('enhancing attempts made while the page was closed', () => {
         const before = rows();
         const [gap] = getOfflineGaps(session());
         session().offlineGaps.push({ ...gap, to: gap.to + 5000 });
-        logins.push({ offline: gap.from, online: gap.to + 5000, items: [CAPTURED_ITEMS[0]] });
+        logins.push({ ...logins[0], online: gap.to + 5000, economics: { profit: 0, countedLevels: {} } });
         expect(rows().enhancing).toBe(before.enhancing);
     });
 });
