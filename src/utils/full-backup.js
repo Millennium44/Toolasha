@@ -1273,12 +1273,36 @@ async function importStores(payload, options, mark = { id: null }) {
                 tombstonesChanged
             );
             const writeReport = options.strictFolds ? { values: {}, failedFolds: [] } : null;
+            const latch = new Set();
+            for (const key of Object.keys(entries)) {
+                // A record whose readers fold storage under memory takes the write and is not latched
+                // Only a sync pull's merge may leave it writable: a backup restore is a rollback,
+                // and an unlatched record would fold the pre-restore memory straight back in
+                if (options.liveSafeMerge && isLivePullSafeKey(storeName, key)) continue;
+                latch.add(key);
+                // A record and its tombstones are one unit: latching only one
+                // lets a pre-restore write to the other undo the pairing
+                const companion = latchCompanionKey(storeName, key);
+                if (companion) latch.add(companion);
+            }
             touched = true;
-            const count = await storage.putAll(storeName, entries, {
-                bypassRestoreLatch: true,
-                ...(folds ? { folds } : {}),
-                ...(writeReport ? { strictFolds: true, writeReport } : {}),
-            });
+            // A player's restore only: a save that lands during a sync pull is a newer edit, not one to refuse
+            const letGo = options.markUnfinished ? storage.holdWrites?.(new Map([[storeName, latch]])) : null;
+            let count = 0;
+            try {
+                count = await storage.putAll(storeName, entries, {
+                    bypassRestoreLatch: true,
+                    ...(folds ? { folds } : {}),
+                    ...(writeReport ? { strictFolds: true, writeReport } : {}),
+                });
+                // Latched here and not only after the last store: until then a save from this page's memory would
+                // land over what was just restored
+                if (options.markUnfinished && count === want && latch.size > 0) {
+                    storage.finishRestore?.(new Map([[storeName, latch]]));
+                }
+            } finally {
+                letGo?.();
+            }
             restored[storeName] = count;
             expected[storeName] = want;
             writtenKeys[storeName] = count === want ? Object.keys(entries) : [];
@@ -1303,29 +1327,16 @@ async function importStores(payload, options, mark = { id: null }) {
                     `[FullBackup] Store ${storeName} restored ${count} of ${want} keys — the rest did not land`
                 );
                 failed.push({ store: storeName, expected: want, written: count });
-            } else if (want > 0) {
-                const latch = new Set();
-                for (const key of Object.keys(entries)) {
-                    // A record whose readers fold storage under memory takes the write and is not latched
-                    // Only a sync pull's merge may leave it writable: a backup restore is a rollback,
-                    // and an unlatched record would fold the pre-restore memory straight back in
-                    if (options.liveSafeMerge && isLivePullSafeKey(storeName, key)) continue;
-                    latch.add(key);
-                    // A record and its tombstones are one unit: latching only one
-                    // lets a pre-restore write to the other undo the pairing
-                    const companion = latchCompanionKey(storeName, key);
-                    if (companion) latch.add(companion);
-                }
-                if (latch.size > 0) written.set(storeName, latch);
-            }
+            } else if (latch.size > 0) written.set(storeName, latch);
         }
         reachedEnd = true;
     } finally {
         try {
             // Protect completed stores even if a later store threw. Otherwise
             // endRestore flushes queued pre-restore values straight over them.
-            // A store that wrote nothing has nothing restored to protect.
-            if (written.size > 0) storage.finishRestore?.(written);
+            // A store that wrote nothing has nothing restored to protect. A player's restore
+            // latched each store as it landed.
+            if (written.size > 0 && !options.markUnfinished) storage.finishRestore?.(written);
             // Failed with nothing changed: nothing was cut short, unless an earlier restore was
             if (marker && !reachedEnd && !touched && !marker.followsUnfinished) {
                 await clearUnfinishedRestore(marker.id);

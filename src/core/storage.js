@@ -701,6 +701,8 @@ class Storage {
          * @type {Map<string, Set<string>>}
          */
         this._restorePendingKeys = new Map();
+        /** Writes made to wait while a restore writes over their keys (see `holdWrites`) */
+        this._writeHolds = new Set();
         /** Keys already warned about under the latch, so the console is not flooded */
         this._restoreWarned = new Set();
         this._reconnecting = false; // Guard against concurrent reconnection attempts
@@ -1997,6 +1999,9 @@ class Storage {
             }
         }
 
+        // A debounced write is queued below, and waits when its timer fires
+        if (immediate && this._heldWrite(storeName, [key])) await this._waitOutHolds(storeName, [key]);
+
         // A restore can finish while this caller is waiting for a connection.
         if (this._refuseDuringRestore(key, storeName, 'save')) {
             if (retry) this._dropRetryGuard(retry.commit.guard);
@@ -2377,6 +2382,7 @@ class Storage {
             console.warn(`[Storage] Database not available, cannot save key: ${key}`);
             return false;
         }
+        if (this._heldWrite(storeName, [key])) await this._waitOutHolds(storeName, [key]);
         // Timer writes reach this path without set()'s post-reconnect check.
         if (this._refuseDuringRestore(key, storeName, 'save')) return false;
         return this._guardedWrite('set', key, storeName, false, () =>
@@ -2538,6 +2544,7 @@ class Storage {
             console.warn(`[Storage] Database not available, cannot update key: ${key}`);
             return null;
         }
+        if (this._heldWrite(storeName, [key])) await this._waitOutHolds(storeName, [key]);
         if (this._refuseDuringRestore(key, storeName, 'save')) return null;
 
         this._emitWrite(storeName, [key], 'local');
@@ -2722,6 +2729,7 @@ class Storage {
             );
         if (refused()) return null;
         if (!this.db && !(await this._awaitConnection())) return null;
+        if (!bypassRestoreLatch && this._heldWrite(storeName, keys)) await this._waitOutHolds(storeName, keys);
         if (refused()) return null;
         this._emitWrite(storeName, keys, 'local');
         return this._guardedWrite('updateMany', `${keys.length} keys`, storeName, null, () =>
@@ -3439,6 +3447,7 @@ class Storage {
             console.warn(`[Storage] Database not available, cannot save keys: ${keys.join(', ')}`);
             return false;
         }
+        if (this._heldWrite(storeName, keys)) await this._waitOutHolds(storeName, keys);
         if (keys.some((key) => this._refuseDuringRestore(key, storeName, 'save'))) return false;
 
         const superseded = keys.map((key) => this._supersedePending(`${storeName}:${key}`));
@@ -3468,6 +3477,9 @@ class Storage {
         if (!this.db && !(await this._awaitConnection())) {
             console.warn(`[Storage] Database not available, cannot delete key: ${key}`);
             return false;
+        }
+        if (!options.bypassRestoreLatch && this._heldWrite(storeName, [key])) {
+            await this._waitOutHolds(storeName, [key]);
         }
         if (refused()) return false;
         this._emitWrite(storeName, [key], 'local');
@@ -3808,6 +3820,15 @@ class Storage {
             // Not a refusal of the values: `flushAll` must not spend their give-up budget on it
             if (options.attempt) options.attempt.offline = true;
             return [];
+        }
+
+        if (!options.bypassRestoreLatch && this._heldWrite(storeName, Object.keys(entries || {}))) {
+            if (this._closingForTeardown) {
+                // The page is ending and cannot wait: a value a restore is writing over right now is let go
+                entries = Object.fromEntries(
+                    Object.entries(entries).filter(([key]) => !this._heldWrite(storeName, [key]))
+                );
+            } else await this._waitOutHolds(storeName, Object.keys(entries));
         }
 
         // Recheck after the connection wait, including flushAll's internal calls.
@@ -4671,6 +4692,57 @@ class Storage {
     }
 
     /**
+     * Make writes to some keys wait while a restore writes over them.
+     *
+     * The latch goes up only once the restore's transaction has committed. A write asked for while that transaction
+     * runs is ordered behind it by IndexedDB, and landed on top of the restored value. Held, it goes ahead once the
+     * restore says how its write ended: refused when the key is latched by then, written when the restore failed.
+     * The restore's own writes (`bypassRestoreLatch`) never wait.
+     * @param {Map<string, Iterable<string>|null>} target - Store to the keys held, null for the whole store
+     * @returns {() => void} Lets the waiting writes go; call it after latching what landed. Safe to call twice
+     */
+    holdWrites(target) {
+        const keys = new Map([...target].map(([name, held]) => [name, held === null ? null : new Set(held)]));
+        const hold = { keys, done: null };
+        let settle;
+        hold.done = new Promise((resolve) => (settle = resolve));
+        this._writeHolds.add(hold);
+        return () => {
+            this._writeHolds.delete(hold);
+            settle();
+        };
+    }
+
+    /**
+     * The hold a write to any of these keys has to wait for.
+     * @param {string} storeName - Object store name
+     * @param {Array<string>} keys - Keys about to be written
+     * @returns {{done: Promise<void>}|null} The hold, or null
+     * @private
+     */
+    _heldWrite(storeName, keys) {
+        for (const hold of this._writeHolds) {
+            if (!hold.keys.has(storeName)) continue;
+            const held = hold.keys.get(storeName);
+            if (held === null || keys.some((key) => held.has(key))) return hold;
+        }
+        return null;
+    }
+
+    /**
+     * Wait until nothing holds these keys. Callers ask `_heldWrite` first, so an ordinary write opens its
+     * transaction in the turn it was asked for, as before.
+     * @param {string} storeName - Object store name
+     * @param {Array<string>} keys - Keys about to be written
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _waitOutHolds(storeName, keys) {
+        for (let hold = this._heldWrite(storeName, keys); hold; hold = this._heldWrite(storeName, keys))
+            await hold.done;
+    }
+
+    /**
      * With a store and no key, true while ANY part of the store is latched
      * (whole-store or some keys); pass `key` to ask about that key alone.
      * @param {string} [storeName] - Ask about one store, or omit for any
@@ -5119,6 +5191,8 @@ class Storage {
     async deleteIfDamaged(key, storeName = 'settings') {
         if (this._refuseDuringRestore(key, storeName, 'delete')) return { deleted: false, reason: 'restoring' };
         if (!this.db && !(await this._awaitConnection())) return { deleted: false, reason: 'no-database' };
+        if (this._heldWrite(storeName, [key])) await this._waitOutHolds(storeName, [key]);
+        if (this._refuseDuringRestore(key, storeName, 'delete')) return { deleted: false, reason: 'restoring' };
         if (this.pendingWrites.has(`${storeName}:${key}`)) return { deleted: false, reason: 'write-pending' };
         return this._guardedWrite('deleteIfDamaged', key, storeName, { deleted: false, reason: 'timed-out' }, () =>
             this._runDeleteIfDamaged(key, storeName)
@@ -5200,6 +5274,8 @@ class Storage {
         if (value === undefined) return { written: false, reason: 'error' };
         if (this._refuseDuringRestore(key, storeName, 'save')) return { written: false, reason: 'restoring' };
         if (!this.db && !(await this._awaitConnection())) return { written: false, reason: 'no-database' };
+        if (this._heldWrite(storeName, [key])) await this._waitOutHolds(storeName, [key]);
+        if (this._refuseDuringRestore(key, storeName, 'save')) return { written: false, reason: 'restoring' };
         if (this.pendingWrites.has(`${storeName}:${key}`)) return { written: false, reason: 'queued-write' };
         return this._guardedWrite('putIfDamaged', key, storeName, { written: false, reason: 'timed-out' }, () =>
             this._runPutIfDamaged(key, storeName, value, companions, options?.expect || null)

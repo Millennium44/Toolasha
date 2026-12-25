@@ -107,8 +107,11 @@ describe.each([
         expect(fake.calls).toEqual([
             'begin',
             'mark',
+            // Each store latched as it lands
             'put settings',
+            'finish',
             'put xpHistory',
+            'finish',
             'put dungeonRuns',
             'finish',
             'end',
