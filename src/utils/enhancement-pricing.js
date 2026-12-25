@@ -29,7 +29,7 @@
 
 import dataManager from '../core/data-manager.js';
 import marketAPI from '../api/marketplace.js';
-import { getItemPrice, getItemPrices, getPricingMode } from './market-data.js';
+import { getItemPrice, getItemPrices } from './market-data.js';
 import { getArtisanBonus } from './artisan-bonus.js';
 import { ARTISAN_MATERIAL_MODE, artisanInputTotal } from './artisan-material-mode.js';
 import { findProducingAction } from './production-index.js';
@@ -60,20 +60,19 @@ export const TRAINEE_SHOP_PRICE = 250_000;
 const TASK_CRYSTAL = '/items/task_crystal';
 
 /**
- * Production cost and chain time memos. Both depend on market prices and on the
+ * The production cost memo. It depends on market prices and on the
  * player's buff state (artisan tea and drink concentration change what a recipe
  * consumes), so an entry is only good for the price feed *and* the gear/drink
  * state it was computed against: each entry carries the versions it saw, and an
- * update just bumps a version — O(1) instead of emptying both maps — so every
+ * update just bumps a version — O(1) instead of emptying the map — so every
  * older entry misses on its next read and is recomputed (and overwritten) then.
  * The price version is this module's own counter, fed by the market feed; the
  * buff version is read from dataManager, which bumps it on equipment and drink
  * slot changes, so this module needs no websocket wiring of its own and tests
- * drive invalidation by mocking the getter. The maps stay bounded by the number
+ * drive invalidation by mocking the getter. The map stays bounded by the number
  * of distinct keys, since a key is re-set rather than appended.
  */
 const _costCache = new Map();
-const _chainTimeCache = new Map();
 /**
  * Costs worked out with a stated Artisan bonus ({@link getProductionCostDetailed}'s `artisan`). The bonus is part of
  * the key, and it moves with every Drink Concentration a search tries, so this map is emptied whenever a version
@@ -465,71 +464,6 @@ function _computeProductionCost(itemHrid, mode = 'ask', context = 'profit', roun
     }
 
     return { cost: totalPrice / outputCount, partial, direct, ...(volatile ? { volatile: true } : {}) };
-}
-
-/**
- * Get total crafting chain time for an item's upgrade path (recursive).
- * Sums base action times through the upgrade item chain, stopping when market is cheaper. Both prices are read on the
- * profit Buy side, the side the profit calculator costs the same chain on, so the time and the cost take one route.
- * @param {string} itemHrid - Item HRID to get production chain time for
- * @param {string|null} [artisanMode=null] - ARTISAN_MATERIAL_MODE.WORST_CASE picks each craft-versus-buy step
- *   from per-craft rounded costs, the route getProductionCostDetailed takes with the same mode
- * @returns {number} Total chain time in seconds (base times, no speed bonuses applied)
- */
-export function getProductionChainTime(itemHrid, artisanMode = null) {
-    const rounding = artisanMode === ARTISAN_MATERIAL_MODE.WORST_CASE ? 'whole' : 'avg';
-    const cacheKey = `${itemHrid}|${rounding}|${getPricingMode('profit', 'buy')}`;
-    const feedVersion = _feedVersion();
-    const buffVersion = _buffVersion();
-    const customVersion = _customVersion();
-    const cached = _chainTimeCache.get(cacheKey);
-    if (
-        cached &&
-        cached.version === feedVersion &&
-        cached.buffVersion === buffVersion &&
-        cached.customVersion === customVersion
-    ) {
-        return cached.value;
-    }
-    const result = _computeProductionChainTime(itemHrid, artisanMode);
-    _chainTimeCache.set(cacheKey, { version: feedVersion, buffVersion, customVersion, value: result });
-    return result;
-}
-
-/**
- * Whether an upgrade item is crafted rather than bought: the choice getProductionCostDetailed makes for the same
- * item on the profit Buy side.
- * @param {string} upgradeItemHrid - The upgrade item
- * @param {string|null} artisanMode - As for {@link getProductionChainTime}
- * @returns {boolean}
- */
-function isUpgradeItemCrafted(upgradeItemHrid, artisanMode) {
-    const mode = getPricingMode('profit', 'buy');
-    const marketPrice = getItemPrice(upgradeItemHrid, { mode, side: 'buy' }) || 0;
-    const craftPrice = getProductionCostDetailed(upgradeItemHrid, mode, 'profit', artisanMode).cost;
-    return craftPrice > 0 && (marketPrice === 0 || craftPrice < marketPrice);
-}
-
-function _computeProductionChainTime(itemHrid, artisanMode = null) {
-    const gameData = dataManager.getInitClientData();
-    if (!gameData?.actionDetailMap) return 0;
-
-    const action = findProducingAction(itemHrid, {
-        primaryOnly: true,
-        actionDetailMap: gameData.actionDetailMap,
-    })?.action;
-
-    if (!action || !action.baseTimeCost) return 0;
-
-    let totalTime = action.baseTimeCost / 1e9;
-
-    if (action.upgradeItemHrid) {
-        if (isUpgradeItemCrafted(action.upgradeItemHrid, artisanMode)) {
-            totalTime += getProductionChainTime(action.upgradeItemHrid, artisanMode);
-        }
-    }
-
-    return totalTime;
 }
 
 /**

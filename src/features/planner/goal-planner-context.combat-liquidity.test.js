@@ -80,7 +80,6 @@ vi.mock('../crafting-plan/crafting-plan-calculator.js', () => ({
 }));
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({
     calculateEnhancementPath: () => null,
-    getProductionChainTime: () => 0,
     getCheapestProtectionPrice: () => null,
     getEnhancementMaterialPrice: () => 0,
 }));

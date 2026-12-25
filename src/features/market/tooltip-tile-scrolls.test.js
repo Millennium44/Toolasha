@@ -106,7 +106,6 @@ vi.mock('../../utils/efficiency.js', () => ({
 vi.mock('../../utils/bonus-revenue-calculator.js', () => ({ calculateBonusRevenue: () => null }));
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({
     getProductionCost: () => 0,
-    getProductionChainTime: () => 0,
 }));
 vi.mock('../../utils/enhancement-pricing.js', async (importOriginal) => ({
     ...(await importOriginal()),

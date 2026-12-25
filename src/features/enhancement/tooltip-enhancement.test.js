@@ -1031,7 +1031,7 @@ describe('production cost memo', () => {
     const CRAFTED = '/items/test_crafted';
 
     test('is served from cache until a price update, then recomputed against the new prices', async () => {
-        const { getProductionCost, getProductionChainTime } = await import('./tooltip-enhancement.js');
+        const { getProductionCost } = await import('./tooltip-enhancement.js');
         gameData.itemDetailMap[CRAFTED] = { name: 'Test Crafted' };
         gameData.actionDetailMap = {
             '/actions/crafting/test_crafted': {
@@ -1044,7 +1044,6 @@ describe('production cost memo', () => {
         const originalAsk = prices[MATERIAL].ask;
         try {
             expect(getProductionCost(CRAFTED, 'ask')).toBe(2 * originalAsk);
-            expect(getProductionChainTime(CRAFTED)).toBe(20);
 
             // The market moves but nobody has said so: the memo still answers
             prices[MATERIAL].ask = originalAsk + 1000;
@@ -1054,7 +1053,6 @@ describe('production cost memo', () => {
             expect(priceListeners.length).toBeGreaterThan(0);
             for (const listener of priceListeners) listener();
             expect(getProductionCost(CRAFTED, 'ask')).toBe(2 * (originalAsk + 1000));
-            expect(getProductionChainTime(CRAFTED)).toBe(20);
         } finally {
             prices[MATERIAL].ask = originalAsk;
             for (const listener of priceListeners) listener();

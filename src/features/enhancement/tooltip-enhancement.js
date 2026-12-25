@@ -61,15 +61,8 @@ import {
 export { getCheapestProtectionPrice };
 // Pass-through only: nothing in this module calls these two
 export { getEnhancementMaterialPrice, getRealisticBaseItemPrice } from '../../utils/enhancement-input-pricing.js';
-// Pass-through only, like the chain time below: the raw-book cost walk lives in utils
+// Pass-through only: the raw-book cost walk lives in utils
 export { getProductionCost } from '../../utils/enhancement-pricing.js';
-
-// Pass-through only: nothing in this module reads the chain time, but the market profit
-// calculator and the goal planner import it from here. Written as a re-export rather than an
-// import that is only ever re-exported, so the bundles that carry this module without either of
-// those callers (combat, ui) drop it silently instead of warning about an unused import on
-// every build.
-export { getProductionChainTime } from '../../utils/enhancement-pricing.js';
 
 /** What a mirror plan combines its leaves with */
 const MIRROR_HRID = '/items/philosophers_mirror';
