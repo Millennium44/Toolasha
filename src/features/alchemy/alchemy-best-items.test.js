@@ -2000,6 +2000,8 @@ describe('the Decompose chain/hr sort', () => {
     test('a market update re-prices an open chain table and cleanup unsubscribes', () => {
         fixture();
         bestItems.isInitialized = false;
+        // Shared pricing modules subscribe once when first imported, and stay
+        const already = marketListeners.list.length;
         bestItems.initialize();
         bestItems.sortMode = 'decomposeChainPerHour';
         open([row('item_d', 900), row('item_a', 1)]);
@@ -2012,7 +2014,7 @@ describe('the Decompose chain/hr sort', () => {
         expect(bestItems.chainPerHour('/items/item_a')).toBeGreaterThan(before);
 
         bestItems.disable();
-        expect(marketListeners.list).toHaveLength(0);
+        expect(marketListeners.list).toHaveLength(already);
     });
 
     test('the hover names the sides the dropdowns trade on, ticks included', () => {

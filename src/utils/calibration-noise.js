@@ -4,10 +4,15 @@
  * The calibration verdict compares pooled totals against an allowance, and the allowance needs the spread of a
  * run's take: every drop the action can roll, what one is worth, and how often it comes. An action whose tables
  * are not in the game data (combat) or hold something nothing prices has no figure, which is not the same as none.
+ *
+ * The panel and the badges ask again for every run on every redraw, so one action's figure is worked out once and
+ * kept until a price can have moved.
  */
 
+import marketAPI from '../api/marketplace.js';
 import dataManager from '../core/data-manager.js';
 import { expectedValueCalculator } from './bundle-bridge.js';
+import { pricingStamp } from './enhancement-input-pricing.js';
 import { getItemPrice } from './market-data.js';
 
 const COIN_HRID = '/items/coin';
@@ -32,16 +37,25 @@ function unitValue(itemHrid) {
 }
 
 /**
- * The spread of one run's take, in coins. Each action is taken to roll each drop independently, which counts a
- * guaranteed output as if it could miss and so leaves room for the game's other rolls (efficiency, gourmet).
- * @param {Object} record - A calibration pair (`actionHrid`, `actionCount`)
- * @returns {{variance: number, maxValue: number}|null} Null when the action's drops cannot be read or priced
+ * Changes whenever a figure from {@link unitValue} may have: the market's prices (custom ones included), the
+ * pricing settings and value map, and the chest values being dropped or refilled.
+ * @returns {string}
  */
-export function noiseOfRecord(record) {
-    const action = dataManager.getActionDetails?.(record?.actionHrid);
-    const count = Number(record?.actionCount);
-    if (!action || !(count > 0)) return null;
+function priceStamp() {
+    const chests = expectedValueCalculator();
+    return `${marketAPI.priceVersion}|${pricingStamp()}|${chests?.generation}|${chests?.completions}`;
+}
 
+/** actionHrid → the figure for one action, all worked out under `stamp` */
+const memo = { stamp: null, byAction: new Map() };
+
+/**
+ * The spread of one action's take, in coins. Each drop is taken to roll independently, which counts a
+ * guaranteed output as if it could miss and so leaves room for the game's other rolls (efficiency, gourmet).
+ * @param {Object} action - Action details
+ * @returns {{variance: number, maxValue: number}|null} Null when the drops cannot be read or priced
+ */
+function noiseOfAction(action) {
     const drops = [
         ...(action.dropTable || []),
         ...(action.essenceDropTable || []),
@@ -65,9 +79,33 @@ export function noiseOfRecord(record) {
         const min = Number(drop.minCount) || 0;
         // E[c²] of a whole number drawn evenly from min to max
         const square = ((min + max) / 2) ** 2 + ((max - min + 1) ** 2 - 1) / 12;
-        variance += count * rate * square * value * value;
+        variance += rate * square * value * value;
         maxValue = Math.max(maxValue, max * value);
     }
     // Rare Find and gathering quantity are not in the tables and widen the real spread
     return { variance: variance * BOOSTED_VARIANCE, maxValue: maxValue * BOOSTED_VALUE };
+}
+
+/**
+ * The spread of one run's take, in coins.
+ * @param {Object} record - A calibration pair (`actionHrid`, `actionCount`)
+ * @returns {{variance: number, maxValue: number}|null} Null when the action's drops cannot be read or priced
+ */
+export function noiseOfRecord(record) {
+    const action = dataManager.getActionDetails?.(record?.actionHrid);
+    const count = Number(record?.actionCount);
+    if (!action || !(count > 0)) return null;
+
+    const stamp = priceStamp();
+    if (memo.stamp !== stamp) {
+        memo.stamp = stamp;
+        memo.byAction.clear();
+    }
+    let kept = memo.byAction.get(record.actionHrid);
+    // A game patch hands out new action details
+    if (kept?.action !== action) {
+        kept = { action, noise: noiseOfAction(action) };
+        memo.byAction.set(record.actionHrid, kept);
+    }
+    return kept.noise && { variance: kept.noise.variance * count, maxValue: kept.noise.maxValue };
 }
