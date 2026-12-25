@@ -26,6 +26,7 @@ import {
     sustainableGold,
     createResourceLedger,
     reservationLines,
+    reservationClaims,
     peakFunds,
     GOAL_TYPES,
 } from './goal-planner.js';
@@ -772,10 +773,11 @@ describe('one bagful, shared between the goals', () => {
                 expect(goldLegs([0], { worn: 1, bag: 1 })[0]).toBe('Decompose Cape x1');
             });
 
-            test('two goals on the cape do not both count the one worn copy', () => {
-                // The first takes the worn cape, the second a bag copy: one of the two bag capes is left
-                expect(goldLegs([5, 7], { worn: 1, bag: 2 })[0]).toBe('Decompose Cape x1');
-                expect(goldLegs([5, 7], { worn: 1, bag: 1 })).toEqual(['Milk a Cow x0']);
+            test('two goals on the cape are one cape, which reaches both', () => {
+                // The worn cape is enhanced to +7 past +5, so every bag cape is free
+                expect(goldLegs([5, 7], { worn: 1, bag: 2 })[0]).toBe('Decompose Cape x2');
+                expect(goldLegs([5, 7], { worn: 0, bag: 2 })[0]).toBe('Decompose Cape x1');
+                expect(goldLegs([7, 5], { worn: 0, bag: 1 })).toEqual(['Milk a Cow x0']);
             });
         });
 
@@ -1064,6 +1066,30 @@ describe('createResourceLedger', () => {
         expect(decorated.sustainable.units).toBe(10_000);
         // The original is untouched, or the next refresh would start from a lie
         expect(stack.sustainable.gold).toBe(90_000_000);
+    });
+
+    test('a gear goal that trains first claims its earning once, not once per training step', () => {
+        const ledger = createResourceLedger(0);
+        const train = (skillHrid) => ({
+            kind: 'train',
+            done: false,
+            goldDelta: 0,
+            details: { skillHrid, targetLevel: 50 },
+        });
+        ledger.record({
+            title: 'Gear',
+            type: 'equipment',
+            goal: { type: 'equipment', itemHrid: '/items/cape', enhancementLevel: 0 },
+            totals: { goldSpend: 0 },
+            steps: [
+                train('/skills/attack'),
+                train('/skills/defense'),
+                { kind: 'earn', done: false, details: { legs: [{ rate: stack, gold: 30_000_000 }] } },
+            ],
+        });
+
+        const view = ledger.view(context({ goldRates: () => [stack] }));
+        expect(view.rateClaims()).toMatchObject([{ claimed: 30_000_000, remaining: 60_000_000 }]);
     });
 
     test('a step already done consumed nothing, so it claims nothing', () => {
@@ -2021,6 +2047,54 @@ describe('a shortfall that is somebody else’s claim', () => {
         expect(step(plan, 'materials').done).toBe(true);
         expect(step(plan, 'build').done).toBe(false);
         expect(reservationLines(plan)).toEqual([{ itemHrid: '/items/log', count: 200 }]);
+    });
+
+    test('an enhancement still to run claims what it expects to consume, and a done one nothing', () => {
+        const shoppingList = [
+            { itemHrid: '/items/log', name: 'log', count: 40 },
+            { itemHrid: '/items/glue', name: 'glue', count: 3 },
+        ];
+        const run = { id: 'enhance', kind: 'enhance', done: false, details: { shoppingList } };
+        expect(reservationLines({ steps: [run] })).toEqual([
+            { itemHrid: '/items/log', count: 40 },
+            { itemHrid: '/items/glue', count: 3 },
+        ]);
+        expect(reservationLines({ steps: [{ ...run, done: true }] })).toEqual([]);
+    });
+
+    test('a planned enhancement goal claims its whole bill, held or not', () => {
+        const enhance = () => ({
+            attempts: 80,
+            totalCost: 5000,
+            baseCost: 1000,
+            totalTimeSeconds: 600,
+            materialBill: [
+                { itemHrid: '/items/cape', name: 'cape', kind: 'base', count: 1, unitPrice: 1000 },
+                { itemHrid: '/items/log', name: 'log', kind: 'material', count: 41.3, unitPrice: 5 },
+            ],
+        });
+        const plan = planGoal(
+            normalizeGoal({ type: 'equipment', itemHrid: '/items/cape', enhancementLevel: 5 }),
+            context({ acquire: () => ({ strategy: 'buy', totalCost: 1000 }), enhance, owned: () => 30 })
+        );
+        expect(reservationLines(plan)).toContainEqual({ itemHrid: '/items/log', count: 42 });
+    });
+
+    test('the furthest of two goals on one item claims it, whichever is listed first', () => {
+        const goalPlan = (id, enhancementLevel, count) => ({
+            goalId: id,
+            goal: { id, type: 'equipment', itemHrid: '/items/cape', enhancementLevel },
+            steps: [{ id: 'materials', done: false, details: { materials: [{ itemHrid: '/items/log', count }] } }],
+        });
+        const plus5 = goalPlan('a', 5, 500);
+        const plus10 = goalPlan('b', 10, 1000);
+        for (const plans of [
+            [plus5, plus10],
+            [plus10, plus5],
+        ]) {
+            const claims = reservationClaims(plans).flatMap((claim) => claim.lines);
+            expect(claims).toEqual([{ itemHrid: '/items/log', count: 1000 }]);
+        }
     });
 
     test('a plan with nothing left to do claims nothing', () => {

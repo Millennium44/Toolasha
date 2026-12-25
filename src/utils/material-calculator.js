@@ -66,14 +66,44 @@ export function affordableActions(available, perAction) {
     return Math.floor(ratio + ratio * 1e-12 + 1e-12);
 }
 
+/** Per {@link QueuedMaterials}: stock key to the units each queued action uses */
+const usesByAction = new WeakMap();
+
+/**
+ * What the action queue will use, as a map of stock key to units, that also remembers which action uses them: the
+ * reservation ledger needs that to tell a plan's own queued step from anyone else's.
+ */
+class QueuedMaterials extends Map {
+    /**
+     * @param {string} key - `itemHrid`, or `itemHrid@level` above +0
+     * @param {number} count - Units the action will use
+     * @param {string} actionHrid - The queued action
+     */
+    add(key, count, actionHrid) {
+        this.set(key, (this.get(key) || 0) + count);
+        if (!usesByAction.has(this)) usesByAction.set(this, {});
+        const uses = (usesByAction.get(this)[key] ??= {});
+        uses[actionHrid] = (uses[actionHrid] || 0) + count;
+    }
+
+    /**
+     * @param {string} key - Stock key
+     * @returns {Object<string, number>} Queued craft to the units of this stock it will use; alchemy and enhancing
+     *   are left out, since their action does not say which item it is for
+     */
+    byAction(key) {
+        return usesByAction.get(this)?.[key] || {};
+    }
+}
+
 /**
  * Calculate materials reserved by queued actions
  * @param {string} actionHrid - Action HRID to check queue for (optional - if null, calculates for ALL queued actions)
- * @returns {Map<string, number>} Map of itemHrid -> queued quantity (an upgrade item queued at an
- *   enhancement level above 0 is keyed `itemHrid@level`)
+ * @returns {QueuedMaterials} Map of itemHrid -> queued quantity (an upgrade item queued at an
+ *   enhancement level above 0 is keyed `itemHrid@level`); `byAction(key)` splits one by queued action
  */
 export function calculateQueuedMaterialsForAction(actionHrid = null) {
-    const queuedMaterials = new Map();
+    const queuedMaterials = new QueuedMaterials();
     const gameData = dataManager.getInitClientData();
 
     if (!gameData) {
@@ -144,8 +174,7 @@ export function calculateQueuedMaterialsForAction(actionHrid = null) {
                 const totalForAction = calculateTotalRequired(basePerAction, artisanBonus, actionCount, artisanMode);
 
                 // Add to queued total
-                const currentQueued = queuedMaterials.get(input.itemHrid) || 0;
-                queuedMaterials.set(input.itemHrid, currentQueued + totalForAction);
+                queuedMaterials.add(input.itemHrid, totalForAction, queuedAction.actionHrid);
             }
         }
 
@@ -159,8 +188,7 @@ export function calculateQueuedMaterialsForAction(actionHrid = null) {
             const level = stackHrid === actionDetails.upgradeItemHrid && stackLevel > 0 ? stackLevel : 0;
             const key = level > 0 ? `${actionDetails.upgradeItemHrid}@${level}` : actionDetails.upgradeItemHrid;
 
-            const currentQueued = queuedMaterials.get(key) || 0;
-            queuedMaterials.set(key, currentQueued + totalForAction);
+            queuedMaterials.add(key, totalForAction, queuedAction.actionHrid);
         }
 
         addQueuedHashConsumption(queuedMaterials, queuedAction, actionDetails, actionCount);
@@ -180,13 +208,15 @@ export function calculateQueuedMaterialsForAction(actionHrid = null) {
  * reaches its target early spends fewer.
  *
  * Keys follow the rest of the map: the +0 item by its hrid, an enhanced copy as `itemHrid@level`.
- * @param {Map<string, number>} queuedMaterials - The map being built
+ * @param {QueuedMaterials} queuedMaterials - The map being built
  * @param {Object} queuedAction - A queued action (carries the item hashes)
  * @param {Object|null} actionDetails - Its game action details, when known
  * @param {number} actionCount - Remaining actions, above 0
  */
 function addQueuedHashConsumption(queuedMaterials, queuedAction, actionDetails, actionCount) {
     const add = (key, count) => {
+        // Not tied to the action: every enhance is one action hrid (and each alchemy tab another) whatever the item,
+        // so a claim made for one item must not be read as covered by another item's
         if (key && count > 0) queuedMaterials.set(key, (queuedMaterials.get(key) || 0) + count);
     };
     const keyOf = (hash) => {
@@ -266,13 +296,13 @@ export function unclaimedBoughtCount(itemHrid) {
  * @param {number} required - Units the action needs in total
  * @param {number} have - Units held (including bought-but-unclaimed)
  * @param {number} queued - Units the action queue has spoken for
- * @param {number} reserved - Units other owners have claimed
- * @param {string|null} ownerId - Who is asking
+ * @param {number} reserved - Units other owners have claimed, beyond what `queued` already takes for them
+ * @param {{excludeOwner: string|null, forAction: string|null, queuedBy?: Object<string, number>}} asker - Who is asking, as the ledger's readers take it
  * @param {number} [claimed=0] - Units an earlier line of this call already took from the same stock
  * @param {number} [level=0] - Enhancement level of the stock the line draws (a levelled upgrade slot)
  * @returns {{reserved?: number, reservedNote?: string}} Fields to spread onto the line
  */
-function reservationFields(missing, itemHrid, required, have, queued, reserved, ownerId, claimed = 0, level = 0) {
+function reservationFields(missing, itemHrid, required, have, queued, reserved, asker, claimed = 0, level = 0) {
     if (!(reserved > 0) || !(missing > 0)) return {};
     // Only when the claim is what made it short: a player who is simply out of
     // logs needs no explanation, and a note that fires either way explains
@@ -283,7 +313,7 @@ function reservationFields(missing, itemHrid, required, have, queued, reserved, 
     // bag holding precisely what the action needs, every unit of it claimed.
     if (Math.max(0, have - queued - claimed) < required) return { reserved };
     // Named at the line's own level, the stock `reserved` was read from: a +3 slot's note is about +3 claims
-    const reservedNote = shortfallNote(missing, itemHrid, level, { excludeOwner: ownerId });
+    const reservedNote = shortfallNote(missing, itemHrid, level, asker);
     return reservedNote ? { reserved, reservedNote } : { reserved };
 }
 
@@ -307,6 +337,7 @@ function reservationFields(missing, itemHrid, required, have, queued, reserved, 
  * @param {Array<Object>} params.inventory - From `dataManager.getInventory()`
  * @param {Map<string, number>} params.queuedMaterialsMap - itemHrid → queued units
  * @param {string|null} params.ownerId - Reservation ledger caller id
+ * @param {string|null} [params.actionHrid] - The action drawn for: a claim held for the same job is not deducted
  * @param {boolean} params.isUpgradeItem - Whether this line is the upgrade slot
  * @param {Map<string, number>} params.claimedByItem - Mutable running total per itemHrid, shared
  *   across every line built this call; updated in place so a later line for the same item sees
@@ -320,6 +351,7 @@ function buildMaterialLine(
         inventory,
         queuedMaterialsMap,
         ownerId,
+        actionHrid = null,
         isUpgradeItem,
         claimedByItem,
         upgradeItemLevel = 0,
@@ -355,7 +387,10 @@ function buildMaterialLine(
           ? ownedCount
           : (level > 0 ? 0 : unclaimedBoughtCount(itemHrid)) + heldInBag(inventory, itemHrid, level);
     const queued = slotEmpty ? 0 : queuedMaterialsMap.get(claimKey) || 0;
-    const reserved = ownerId ? reservedElsewhere(itemHrid, level, { excludeOwner: ownerId }) : 0;
+    // Units a queued step of a plan will use are in that plan's claim too: `queued` has taken them already
+    const queuedBy = queued > 0 ? queuedMaterialsMap.byAction(claimKey) : null;
+    const asker = { excludeOwner: ownerId, forAction: actionHrid, ...(queuedBy ? { queuedBy } : {}) };
+    const reserved = ownerId ? reservedElsewhere(itemHrid, level, asker) : 0;
     const claimed = claimedByItem.get(claimKey) || 0;
     const available = Math.max(0, have - queued - reserved - claimed);
     const missingAmount = Math.max(0, totalRequired - available);
@@ -374,7 +409,7 @@ function buildMaterialLine(
         isUpgradeItem,
         // Only a levelled line names its stack, so every +0 line keeps the shape it always had
         ...(level > 0 ? { enhancementLevel: level } : {}),
-        ...reservationFields(missingAmount, itemHrid, totalRequired, have, queued, reserved, ownerId, claimed, level),
+        ...reservationFields(missingAmount, itemHrid, totalRequired, have, queued, reserved, asker, claimed, level),
     };
 }
 
@@ -430,6 +465,7 @@ export function calculateMaterialRequirements(
                 inventory,
                 queuedMaterialsMap,
                 ownerId,
+                actionHrid,
                 isUpgradeItem: false,
                 claimedByItem,
             });
@@ -446,6 +482,7 @@ export function calculateMaterialRequirements(
             inventory,
             queuedMaterialsMap,
             ownerId,
+            actionHrid,
             isUpgradeItem: true,
             claimedByItem,
             upgradeItemLevel,
@@ -482,7 +519,9 @@ export function calculateMaterialRequirements(
             existing.enhancementRequired = (existing.enhancementRequired || 0) + required;
             existing.required += required;
             existing.missing = Math.max(0, existing.required - existing.available);
-            const reserved = ownerId ? reservedElsewhere(input.itemHrid, 0, { excludeOwner: ownerId }) : 0;
+            const queuedBy = existing.queued > 0 ? queuedMaterialsMap.byAction(input.itemHrid) : null;
+            const asker = { excludeOwner: ownerId, forAction: actionHrid, ...(queuedBy ? { queuedBy } : {}) };
+            const reserved = ownerId ? reservedElsewhere(input.itemHrid, 0, asker) : 0;
             Object.assign(
                 existing,
                 reservationFields(
@@ -492,7 +531,7 @@ export function calculateMaterialRequirements(
                     existing.have,
                     existing.queued,
                     reserved,
-                    ownerId
+                    asker
                 )
             );
         } else {
@@ -500,6 +539,7 @@ export function calculateMaterialRequirements(
                 inventory,
                 queuedMaterialsMap,
                 ownerId,
+                actionHrid,
                 isUpgradeItem: false,
                 claimedByItem,
             });
@@ -664,6 +704,8 @@ function mirrorRunRequirements(itemHrid, startLevel, targetLevel, protectFromLev
     const ordinary = steps.filter((step) => !step.mirrored).map((step) => step.level);
     const copyHrid = itemDetails.baseItemHrids?.[0] || itemHrid;
     const inventory = dataManager.getInventory() || [];
+    // A goal enhancing this item reserved these very materials: its claim is not someone else's here
+    const asker = { excludeOwner: ownerId, enhancing: itemHrid };
     const materials = [];
 
     const add = (hrid, level, required) => {
@@ -672,11 +714,10 @@ function mirrorRunRequirements(itemHrid, startLevel, targetLevel, protectFromLev
         const held = (level > 0 ? 0 : unclaimedBoughtCount(hrid)) + heldInBag(inventory, hrid, level);
         // The items on the bench are not spare copies of themselves
         const have = hrid === itemHrid && level === startLevel ? Math.max(0, held - copies) : held;
-        const available = ownerId ? effectiveInventory(hrid, level, { excludeOwner: ownerId, held: have }) : have;
+        const available = ownerId ? effectiveInventory(hrid, level, { ...asker, held: have }) : have;
         const missing = Math.max(0, required - available);
-        const reserved = ownerId ? reservedElsewhere(hrid, level, { excludeOwner: ownerId }) : 0;
-        const reservedNote =
-            missing > 0 && have >= required ? shortfallNote(missing, hrid, level, { excludeOwner: ownerId }) : '';
+        const reserved = ownerId ? reservedElsewhere(hrid, level, asker) : 0;
+        const reservedNote = missing > 0 && have >= required ? shortfallNote(missing, hrid, level, asker) : '';
         materials.push({
             itemHrid: hrid,
             itemName: level > 0 ? `${details.name} +${level}` : details.name,
@@ -791,6 +832,9 @@ export function calculateEnhancementMaterialRequirements(
 
     const calc = runEnhancementCalc(itemDetails, startLevel, targetLevel, protectFromLevel, protectionItemHrid);
 
+    // A goal enhancing this item reserved these very materials: its claim is not someone else's here
+    const asker = { excludeOwner: ownerId, enhancing: itemHrid };
+
     const inventory = dataManager.getInventory() || [];
     const materials = [];
 
@@ -820,13 +864,11 @@ export function calculateEnhancementMaterialRequirements(
         const totalQuantity = Math.min(Number.MAX_SAFE_INTEGER, Math.ceil(cost.count * wholeAttempts) * copyCount);
         const held = unclaimedBoughtCount(cost.itemHrid) + heldInBag(inventory, cost.itemHrid);
         const have = Math.max(0, held - benchCopies(cost.itemHrid));
-        const available = ownerId ? effectiveInventory(cost.itemHrid, 0, { excludeOwner: ownerId, held: have }) : have;
+        const available = ownerId ? effectiveInventory(cost.itemHrid, 0, { ...asker, held: have }) : have;
         const missing = Math.max(0, totalQuantity - available);
-        const reserved = ownerId ? reservedElsewhere(cost.itemHrid, 0, { excludeOwner: ownerId }) : 0;
+        const reserved = ownerId ? reservedElsewhere(cost.itemHrid, 0, asker) : 0;
         const reservedNote =
-            missing > 0 && have >= totalQuantity
-                ? shortfallNote(missing, cost.itemHrid, 0, { excludeOwner: ownerId })
-                : '';
+            missing > 0 && have >= totalQuantity ? shortfallNote(missing, cost.itemHrid, 0, asker) : '';
 
         materials.push({
             itemHrid: cost.itemHrid,
@@ -857,19 +899,17 @@ export function calculateEnhancementMaterialRequirements(
         if (protDetails) {
             const held = unclaimedBoughtCount(protectionItemHrid) + heldInBag(inventory, protectionItemHrid);
             const have = Math.max(0, held - benchCopies(protectionItemHrid));
-            const free = ownerId
-                ? effectiveInventory(protectionItemHrid, 0, { excludeOwner: ownerId, held: have })
-                : have;
+            const free = ownerId ? effectiveInventory(protectionItemHrid, 0, { ...asker, held: have }) : have;
             // The same item as a material above took its share of the one stock first
             const spoken = materials
                 .filter((line) => line.itemHrid === protectionItemHrid)
                 .reduce((sum, line) => sum + line.required, 0);
             const available = Math.max(0, free - spoken);
             const missing = Math.max(0, totalProtection - available);
-            const reserved = ownerId ? reservedElsewhere(protectionItemHrid, 0, { excludeOwner: ownerId }) : 0;
+            const reserved = ownerId ? reservedElsewhere(protectionItemHrid, 0, asker) : 0;
             const reservedNote =
                 missing > 0 && have - spoken >= totalProtection
-                    ? shortfallNote(missing, protectionItemHrid, 0, { excludeOwner: ownerId })
+                    ? shortfallNote(missing, protectionItemHrid, 0, asker)
                     : '';
 
             materials.push({

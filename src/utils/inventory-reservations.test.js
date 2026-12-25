@@ -57,6 +57,13 @@ const mockStorage = vi.hoisted(() => {
             storeFor(storeName).set(key, structuredClone(value));
             return true;
         }),
+        update: vi.fn(async (key, mutate, storeName = 'settings') => {
+            if (mockStorage.unavailable) return null;
+            const store = storeFor(storeName);
+            const next = mutate(structuredClone(store.get(key)), store.has(key));
+            if (next !== undefined) store.set(key, structuredClone(next));
+            return { written: next !== undefined, value: structuredClone(store.get(key)) };
+        }),
         delete: vi.fn(async (key, storeName = 'settings') => {
             storeFor(storeName).delete(key);
             return true;
@@ -91,6 +98,7 @@ const {
     ensureReservationsLoaded,
     _resetReservations,
     onReservationsChanged,
+    restate,
 } = await import('./inventory-reservations.js');
 
 const LOGS = '/items/log';
@@ -169,6 +177,7 @@ describe('reserveMany: many claims, one write', () => {
         await reserve('goal:keep', [{ itemHrid: LOGS, count: 10 }]);
         await flushReservationWrites();
         mockStorage.set.mockClear();
+        mockStorage.update.mockClear();
 
         const landed = await reserveMany([
             { ownerId: 'goal:a', lines: [{ itemHrid: LOGS, count: 100 }], label: 'Goal: Same name' },
@@ -180,7 +189,7 @@ describe('reserveMany: many claims, one write', () => {
         await flushReservationWrites();
 
         expect(landed).toBe(true);
-        expect(mockStorage.set).toHaveBeenCalledTimes(1);
+        expect(mockStorage.update).toHaveBeenCalledTimes(1);
         const ledger = allReservations();
         expect(ledger['goal:a'].lines[0].count).toBe(120);
         expect(ledger['goal:b'].label).toBe('Goal: Same name');
@@ -193,6 +202,7 @@ describe('reserveMany: many claims, one write', () => {
         await reserve('goal:a', [{ itemHrid: LOGS, count: 100 }]);
         await flushReservationWrites();
         mockStorage.set.mockClear();
+        mockStorage.update.mockClear();
 
         await reserveMany([
             { ownerId: 'goal:a', lines: [] },
@@ -200,28 +210,33 @@ describe('reserveMany: many claims, one write', () => {
         ]);
         await flushReservationWrites();
 
-        expect(mockStorage.set).toHaveBeenCalledTimes(1);
+        expect(mockStorage.update).toHaveBeenCalledTimes(1);
         expect(allReservations()['goal:a']).toBeUndefined();
         expect(allReservations()['goal:b']).toBeDefined();
     });
 
     test('empty input writes nothing', async () => {
         mockStorage.set.mockClear();
+        mockStorage.update.mockClear();
         expect(await reserveMany([])).toBe(false);
         expect(await reserveMany([{ ownerId: 'goal:a', lines: [] }])).toBe(false);
         await flushReservationWrites();
         expect(mockStorage.set).not.toHaveBeenCalled();
+        expect(mockStorage.update).not.toHaveBeenCalled();
     });
 
     test('writes nothing while the ledger is off', async () => {
         mockConfig.enabled = false;
         mockStorage.set.mockClear();
+        mockStorage.update.mockClear();
         expect(await reserveMany([{ ownerId: 'goal:a', lines: [{ itemHrid: LOGS, count: 1 }] }])).toBe(false);
         expect(mockStorage.set).not.toHaveBeenCalled();
+        expect(mockStorage.update).not.toHaveBeenCalled();
     });
 
     test('a caller that has moved on after the load writes nothing', async () => {
         mockStorage.set.mockClear();
+        mockStorage.update.mockClear();
         const landed = await reserveMany([{ ownerId: 'goal:a', lines: [{ itemHrid: LOGS, count: 1 }] }], {
             abandoned: () => true,
         });
@@ -229,6 +244,7 @@ describe('reserveMany: many claims, one write', () => {
         expect(landed).toBe(false);
         expect(allReservations()['goal:a']).toBeUndefined();
         expect(mockStorage.set).not.toHaveBeenCalled();
+        expect(mockStorage.update).not.toHaveBeenCalled();
     });
 });
 
@@ -287,9 +303,41 @@ describe('what a plan may plan against', () => {
         expect(effectiveInventory(LOGS, 0, { excludeOwner: 'goal:a' })).toBe(500);
     });
 
+    test('owners doing the same work are asked for together, and none of their claims comes off', async () => {
+        await reserve('goal:a', [{ itemHrid: LOGS, count: 300 }]);
+        await reserve('goal:b', [{ itemHrid: LOGS, count: 50 }]);
+        await reserve('goal:c', [{ itemHrid: LOGS, count: 100 }]);
+        expect(effectiveInventory(LOGS, 0, { excludeOwner: ['goal:a', 'goal:b'] })).toBe(400);
+        expect(shortfallNote(1, LOGS, 0, { excludeOwner: ['goal:a', 'goal:b', 'goal:c'] })).toBe('');
+    });
+
     test('another owner’s claim comes off', async () => {
         await reserve('goal:a', [{ itemHrid: LOGS, count: 300 }]);
         expect(effectiveInventory(LOGS, 0, { excludeOwner: 'goal:b' })).toBe(200);
+    });
+
+    test('units a queued action of the plan will use are left out of its claim, for a reader that asks', async () => {
+        await reserve('craftingPlan:a', [{ itemHrid: LOGS, count: 100 }], { actions: ['step', 'other'] });
+        await reserve('craftingPlan:b', [{ itemHrid: LOGS, count: 100 }], { actions: ['step', 'third'] });
+        await reserve('craftingPlan:c', [{ itemHrid: LOGS, count: 100 }], { actions: ['third'] });
+        await reserve('goal:g', [{ itemHrid: LOGS, count: 100 }]);
+        const left = (queuedBy, options = {}) => reservedElsewhere(LOGS, 0, { queuedBy, ...options });
+        expect(left(null)).toBe(400);
+        expect(left({})).toBe(400);
+        expect(left({ unrelated: 100 })).toBe(400);
+        expect(left({ step: 60 })).toBe(340);
+        expect(left({ step: 150 })).toBe(250);
+        expect(left({ step: 900 })).toBe(200);
+        // Every unit finds the one claim it can cover, whichever step comes first
+        expect(left({ step: 100, third: 100, other: 100 })).toBe(100);
+        expect(left({ third: 200, step: 100 })).toBe(100);
+        expect(left({ step: 100, other: 100 })).toBe(200);
+        expect(left({ other: 100, step: 100 })).toBe(200);
+        // A claim already left out for the asker takes none of them
+        expect(left({ step: 100 }, { forAction: 'other' })).toBe(200);
+        expect(left({ step: 100 }, { excludeOwner: 'craftingPlan:b' })).toBe(200);
+        // Another level is another stock
+        expect(reservedElsewhere(LOGS, 3, { queuedBy: { step: 100 } })).toBe(0);
     });
 
     test('claims beyond what is held floor at zero rather than going negative', async () => {
@@ -433,17 +481,21 @@ describe('the setting is off by default and off means inert', () => {
 
     test('reserve writes nothing at all', async () => {
         mockStorage.set.mockClear();
+        mockStorage.update.mockClear();
         expect(await reserve('goal:a', [{ itemHrid: LOGS, count: 300 }])).toBe(false);
         expect(mockStorage.set).not.toHaveBeenCalled();
+        expect(mockStorage.update).not.toHaveBeenCalled();
         expect(allReservations()).toEqual({});
     });
 
     test('a release with nothing to drop still writes nothing', async () => {
         mockStorage.set.mockClear();
+        mockStorage.update.mockClear();
         expect(await release('goal:a')).toBe(false);
         expect(await releaseMissing('goal:', [])).toBe(0);
         await flushReservationWrites();
         expect(mockStorage.set).not.toHaveBeenCalled();
+        expect(mockStorage.update).not.toHaveBeenCalled();
     });
 
     test('an owner that releases while off is gone, not waiting to come back on', async () => {
@@ -706,6 +758,7 @@ describe('pending operations keep their character identity', () => {
             mockDataManager.currentCharacterId = 'ironcow456';
             await ensureReservationsLoaded();
             mockStorage.set.mockClear();
+            mockStorage.update.mockClear();
             finish();
             const result = await pending;
             await flushReservationWrites();
@@ -715,6 +768,7 @@ describe('pending operations keep their character identity', () => {
             expect(allReservations()).toEqual(arriving);
             expect(result).toBe(skipped);
             expect(mockStorage.set).not.toHaveBeenCalled();
+            expect(mockStorage.update).not.toHaveBeenCalled();
         }
     );
 
@@ -727,6 +781,7 @@ describe('pending operations keep their character identity', () => {
         const pending = run();
         mockDataManager.currentCharacterId = 'ironcow456';
         mockStorage.set.mockClear();
+        mockStorage.update.mockClear();
         finish();
         const result = await pending;
         await flushReservationWrites();
@@ -735,6 +790,7 @@ describe('pending operations keep their character identity', () => {
         expect(mockStorage.storeFor('settings').get(KEY)).toEqual(departing);
         expect(result).toBe(skipped);
         expect(mockStorage.set).not.toHaveBeenCalled();
+        expect(mockStorage.update).not.toHaveBeenCalled();
         await ensureReservationsLoaded();
         expect(allReservations()).toEqual(arriving);
     });
@@ -751,6 +807,7 @@ describe('pending operations keep their character identity', () => {
         mockDataManager.currentCharacterId = 'market123';
         await ensureReservationsLoaded();
         mockStorage.set.mockClear();
+        mockStorage.update.mockClear();
         finish();
         const result = await pending;
         await flushReservationWrites();
@@ -759,6 +816,7 @@ describe('pending operations keep their character identity', () => {
         expect(allReservations()).toEqual(newer);
         expect(result).toBe(skipped);
         expect(mockStorage.set).not.toHaveBeenCalled();
+        expect(mockStorage.update).not.toHaveBeenCalled();
     });
 
     test.each(operations)('%s cannot move a queued save to the arriving character', async (name, run) => {
@@ -769,8 +827,8 @@ describe('pending operations keep their character identity', () => {
         await ensureReservationsLoaded();
         const started = Promise.withResolvers();
         const finish = Promise.withResolvers();
-        const write = mockStorage.set.getMockImplementation();
-        mockStorage.set.mockImplementationOnce(async (...args) => {
+        const write = mockStorage.update.getMockImplementation();
+        mockStorage.update.mockImplementationOnce(async (...args) => {
             const written = await write(...args);
             started.resolve();
             await finish.promise;
@@ -792,9 +850,12 @@ describe('pending operations keep their character identity', () => {
 
         expect(mockStorage.storeFor('settings').get(IRONCOW)).toEqual(arriving);
         expect(firstWritten).toBe(true);
-        // releaseMissing reports how many in-memory owners it dropped, not whether the save landed.
-        expect(result).toBe(name === 'releaseMissing' ? 1 : false);
-        expect(mockStorage.storeFor('settings').get(KEY)[OWNER]).toEqual(departing[OWNER]);
+        // A folded save goes to the key it was asked for, so the departing character's own edit still lands
+        expect(result).toBe(name === 'releaseMissing' ? 1 : true);
+        const kept = mockStorage.storeFor('settings').get(KEY);
+        expect(kept.first.lines[0].count).toBe(1);
+        // The claiming operations restate the shared claim at 10; the others release it
+        expect(kept[OWNER]?.lines[0].count).toBe(name === 'reserve' || name === 'reserveMany' ? 10 : undefined);
     });
 
     test.each([operations[0], operations[2]])('%s rechecks the setting after loading', async (_name, run) => {
@@ -804,6 +865,7 @@ describe('pending operations keep their character identity', () => {
         const pending = run();
         mockConfig.enabled = false;
         mockStorage.set.mockClear();
+        mockStorage.update.mockClear();
         finish();
         const result = await pending;
         await flushReservationWrites();
@@ -811,6 +873,7 @@ describe('pending operations keep their character identity', () => {
         expect(mockStorage.storeFor('settings').get(KEY)).toEqual(stored);
         expect(result).toBe(false);
         expect(mockStorage.set).not.toHaveBeenCalled();
+        expect(mockStorage.update).not.toHaveBeenCalled();
     });
 
     test('a load overtaken during expiry cleanup returns no stale claims or change event', async () => {
@@ -821,8 +884,8 @@ describe('pending operations keep their character identity', () => {
         mockStorage.storeFor('settings').set(IRONCOW, ledger(50));
         const started = Promise.withResolvers();
         const finish = Promise.withResolvers();
-        const write = mockStorage.set.getMockImplementation();
-        mockStorage.set.mockImplementationOnce(async (...args) => {
+        const write = mockStorage.update.getMockImplementation();
+        mockStorage.update.mockImplementationOnce(async (...args) => {
             const written = await write(...args);
             started.resolve();
             await finish.promise;
@@ -1032,5 +1095,367 @@ describe('a release outlives a peer that has not seen it', () => {
         expect(reservationDetail(LOGS)).toEqual({ total: 0, byOwner: [] });
         expect(await reserve(RELEASED_KEY, [{ itemHrid: LOGS, count: 10 }])).toBe(false);
         vi.useRealTimers();
+    });
+});
+
+describe('restating a claim beside another tab', () => {
+    test('keeps what the other tab claimed, and what it released stays released', async () => {
+        await reserve('craftingPlan:/items/bow', [{ itemHrid: LOGS, count: 10 }]);
+        await reserve('goal:gone', [{ itemHrid: LOGS, count: 5 }]);
+        // Another tab, on the same storage: one claim made, one released
+        const stored = structuredClone(mockStorage.storeFor('settings').get(KEY));
+        delete stored['goal:gone'];
+        stored[RELEASED_KEY] = { 'goal:gone': Date.now() + 1 };
+        stored['goal:theirs'] = { label: 'Theirs', updatedAt: Date.now(), lines: [{ itemHrid: LOGS, count: 70 }] };
+        mockStorage.storeFor('settings').set(KEY, stored);
+
+        expect(restate('craftingPlan:/items/bow', [{ itemHrid: LOGS, count: 4 }])).toBe(true);
+        await flushReservationWrites();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        const after = mockStorage.storeFor('settings').get(KEY);
+        expect(after['goal:theirs']?.lines).toEqual([{ itemHrid: LOGS, count: 70 }]);
+        expect(after['craftingPlan:/items/bow'].lines[0].count).toBe(4);
+        expect(after['goal:gone']).toBeUndefined();
+    });
+});
+
+describe('restating beside another tab, and putting back only what is missing', () => {
+    test('a claim restated to nothing is released without dropping the other tab’s', async () => {
+        await reserve('craftingPlan:/items/bow', [{ itemHrid: LOGS, count: 10 }]);
+        const stored = structuredClone(mockStorage.storeFor('settings').get(KEY));
+        stored['goal:theirs'] = { label: 'Theirs', updatedAt: Date.now(), lines: [{ itemHrid: LOGS, count: 70 }] };
+        mockStorage.storeFor('settings').set(KEY, stored);
+
+        expect(restate('craftingPlan:/items/bow', [])).toBe(true);
+        await flushReservationWrites();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        const after = mockStorage.storeFor('settings').get(KEY);
+        expect(after['goal:theirs']?.lines).toEqual([{ itemHrid: LOGS, count: 70 }]);
+        expect(after['craftingPlan:/items/bow']).toBeUndefined();
+        expect(after[RELEASED_KEY]['craftingPlan:/items/bow']).toBeGreaterThan(0);
+    });
+
+    test('missingOnly claims for an owner holding nothing, and neither restates nor releases the others', async () => {
+        await reserve('goal:held', [{ itemHrid: LOGS, count: 10 }]);
+        await reserve('goal:empty', [{ itemHrid: LOGS, count: 20 }]);
+        const held = structuredClone(allReservations()['goal:held']);
+
+        await reserveMany(
+            [
+                { ownerId: 'goal:held', lines: [{ itemHrid: LOGS, count: 999 }] },
+                { ownerId: 'goal:empty', lines: [] },
+                { ownerId: 'goal:new', lines: [{ itemHrid: LOGS, count: 30 }] },
+            ],
+            { missingOnly: true }
+        );
+
+        expect(allReservations()['goal:held']).toEqual(held);
+        expect(allReservations()['goal:empty'].lines[0].count).toBe(20);
+        expect(allReservations()['goal:new'].lines[0].count).toBe(30);
+    });
+});
+
+describe('two tabs of one character writing the ledger', () => {
+    const line = (count) => [{ itemHrid: LOGS, count }];
+    const stored = () => mockStorage.storeFor('settings').get(KEY);
+    /** What another tab does to storage after this one has read it */
+    function otherTab(edit) {
+        const next = structuredClone(stored() || {});
+        edit(next);
+        mockStorage.storeFor('settings').set(KEY, next);
+    }
+    const theirs = (next) => {
+        next['goal:theirs'] = { label: 'Theirs', updatedAt: Date.now(), lines: line(70) };
+    };
+    const released = (owner) => (next) => {
+        delete next[owner];
+        next[RELEASED_KEY] = { ...next[RELEASED_KEY], [owner]: Date.now() };
+    };
+
+    test.each([
+        ['reserve', () => reserve('goal:mine', line(5))],
+        ['reserveMany', () => reserveMany([{ ownerId: 'goal:mine', lines: line(5) }])],
+        ['release', () => release('goal:old')],
+        ['releaseMissing', () => releaseMissing('goal:old', [])],
+    ])('%s keeps what the other tab claimed and released', async (_name, write) => {
+        await reserve('goal:old', line(1));
+        await reserve('goal:gone', line(2));
+        otherTab(theirs);
+        otherTab(released('goal:gone'));
+
+        await write();
+
+        expect(stored()['goal:theirs'].lines[0].count).toBe(70);
+        expect(stored()['goal:gone']).toBeUndefined();
+    });
+
+    test('claiming an owner again in the moment it was released keeps the claim', async () => {
+        vi.useFakeTimers();
+        try {
+            await reserve('goal:a', line(1));
+            await release('goal:a');
+            await reserve('goal:a', line(3));
+            expect(stored()['goal:a'].lines[0].count).toBe(3);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    test.each([
+        ['this tab', () => release('goal:a')],
+        ['another tab or device', async () => otherTab(released('goal:a'))],
+    ])('a claim released by %s does not come back with missingOnly, reload included', async (_who, letGo) => {
+        const putBack = () => reserveMany([{ ownerId: 'goal:a', lines: line(9) }], { missingOnly: true });
+        await reserve('goal:a', line(9));
+        await letGo();
+        await putBack();
+        expect(stored()['goal:a']).toBeUndefined();
+
+        _resetReservations();
+        await loadReservations();
+        await putBack();
+        expect(allReservations()['goal:a']).toBeUndefined();
+        expect(stored()['goal:a']).toBeUndefined();
+        expect(stored()[RELEASED_KEY]['goal:a']).toBeGreaterThan(0);
+    });
+
+    describe('putting back a claim another tab changes between the read and the write', () => {
+        /** Run `edit` as another tab right before this tab's next write transaction */
+        const beforeNextWrite = (edit) => {
+            const real = mockStorage.update.getMockImplementation();
+            mockStorage.update.mockImplementationOnce((...args) => {
+                otherTab(edit);
+                return real(...args);
+            });
+        };
+        const priced = (next) => {
+            next['goal:a'] = { label: 'Fresh', updatedAt: Date.now() - 5, lines: line(100) };
+        };
+
+        test.each([false, true])('keeps the claim it made (evenReleased %s)', async (evenReleased) => {
+            await loadReservations();
+            beforeNextWrite(priced);
+            await reserveMany([{ ownerId: 'goal:a', lines: line(9) }], { missingOnly: true, evenReleased });
+            expect(stored()['goal:a'].lines[0].count).toBe(100);
+            expect(allReservations()['goal:a'].lines[0].count).toBe(100);
+
+            // Nor does this tab's next write bring the older figure back
+            await reserve('goal:b', line(1));
+            expect(stored()['goal:a'].lines[0].count).toBe(100);
+        });
+
+        test.each([false, true])('keeps the release it made (evenReleased %s)', async (evenReleased) => {
+            await loadReservations();
+            beforeNextWrite(released('goal:a'));
+            await reserveMany([{ ownerId: 'goal:a', lines: line(9) }], { missingOnly: true, evenReleased });
+            await reserve('goal:b', line(1));
+            expect(stored()['goal:a']).toBeUndefined();
+            expect(allReservations()['goal:a']).toBeUndefined();
+        });
+
+        test('a write asked for meanwhile gives way too', async () => {
+            await loadReservations();
+            await reserve('goal:walk', line(1));
+            beforeNextWrite(priced);
+            const putting = reserveMany([{ ownerId: 'goal:a', lines: line(9) }], { missingOnly: true });
+            while (!allReservations()['goal:a']) await Promise.resolve();
+            restate('goal:walk', line(2));
+            await putting;
+            await flushReservationWrites();
+            expect(stored()['goal:a'].lines[0].count).toBe(100);
+            expect(stored()['goal:walk'].lines[0].count).toBe(2);
+            expect(allReservations()['goal:a'].lines[0].count).toBe(100);
+        });
+
+        test('a claim made here while it is being put back is an ordinary edit', async () => {
+            await loadReservations();
+            beforeNextWrite(priced);
+            const putting = reserveMany([{ ownerId: 'goal:a', lines: line(9) }], { missingOnly: true });
+            while (!allReservations()['goal:a']) await Promise.resolve();
+            restate('goal:a', line(40));
+            await putting;
+            await flushReservationWrites();
+            expect(stored()['goal:a'].lines[0].count).toBe(40);
+            expect(allReservations()['goal:a'].lines[0].count).toBe(40);
+        });
+    });
+});
+
+describe('the load sweep beside another tab', () => {
+    const claimAt = (count, updatedAt) => ({ label: 'x', updatedAt, lines: [{ itemHrid: LOGS, count }] });
+    const stale = () => Date.now() - RESERVATION_TTL_MS - 1000;
+
+    /** Run `edit` on storage between this tab's read of the ledger and its sweep's write */
+    function betweenReadAndWrite(edit) {
+        const read = mockStorage.tryGet.getMockImplementation();
+        mockStorage.tryGet.mockImplementationOnce(async (...args) => {
+            const answer = await read(...args);
+            const next = structuredClone(mockStorage.storeFor('settings').get(KEY));
+            edit(next);
+            mockStorage.storeFor('settings').set(KEY, next);
+            return answer;
+        });
+    }
+
+    test.each([
+        ['reserved', 'goal:theirs'],
+        ['renewed a claim this tab thinks expired', 'goal:old'],
+    ])('keeps what another tab %s in between', async (_what, owner) => {
+        mockStorage.storeFor('settings').set(KEY, {
+            'goal:old': claimAt(1, stale()),
+            'goal:dead': claimAt(2, stale()),
+        });
+        betweenReadAndWrite((next) => {
+            next[owner] = claimAt(70, Date.now());
+        });
+
+        await loadReservations();
+
+        const stored = mockStorage.storeFor('settings').get(KEY);
+        expect(stored[owner]?.lines[0].count).toBe(70);
+        expect(stored['goal:dead']).toBeUndefined();
+        expect(allReservations()[owner]?.lines[0].count).toBe(70);
+        expect(allReservations()['goal:dead']).toBeUndefined();
+    });
+});
+
+describe('a claim stamped ahead of this clock', () => {
+    const ahead = () => Date.now() + 120_000;
+    const line = (count) => [{ itemHrid: LOGS, count }];
+    const stored = () => mockStorage.storeFor('settings').get(KEY);
+    /** Another device's claim, arrived in storage after this tab read the ledger */
+    async function fromAFastClock(owner) {
+        await reserve(owner, line(1));
+        const updatedAt = ahead();
+        const next = structuredClone(stored());
+        next[owner] = { label: 'fast', updatedAt, lines: line(99) };
+        mockStorage.storeFor('settings').set(KEY, next);
+        return updatedAt;
+    }
+
+    test.each([
+        ['reserve', (owner) => reserve(owner, line(3))],
+        ['reserveMany', (owner) => reserveMany([{ ownerId: owner, lines: line(3) }])],
+        ['restate', async (owner) => restate(owner, line(3))],
+    ])('%s still replaces it, stamped just after it', async (_name, write) => {
+        const fast = await fromAFastClock('goal:a');
+        await write('goal:a');
+        await flushReservationWrites();
+
+        expect(stored()['goal:a'].lines[0].count).toBe(3);
+        expect(stored()['goal:a'].updatedAt).toBe(fast + 1);
+        expect(allReservations()['goal:a'].lines[0].count).toBe(3);
+    });
+
+    test.each([
+        ['release', (owner) => release(owner)],
+        ['releaseMissing', () => releaseMissing('goal:', [])],
+        ['restate to nothing', async (owner) => restate(owner, [])],
+        ['an empty reserveMany entry', (owner) => reserveMany([{ ownerId: owner, lines: [] }])],
+    ])('%s still lets it go', async (_name, write) => {
+        await fromAFastClock('goal:a');
+        await write('goal:a');
+        await flushReservationWrites();
+
+        expect(stored()['goal:a']).toBeUndefined();
+        expect(allReservations()['goal:a']).toBeUndefined();
+    });
+
+    test('claim, release, claim, release inside one millisecond ends released', async () => {
+        vi.useFakeTimers();
+        try {
+            for (const count of [1, 2]) {
+                await reserve('goal:a', line(count));
+                expect(stored()['goal:a'].lines[0].count).toBe(count);
+                await release('goal:a');
+                expect(stored()['goal:a']).toBeUndefined();
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    test.each([2, 3, 4])('writes on %i devices syncing do not push its stamp past the writes made', async (devices) => {
+        vi.useFakeTimers();
+        try {
+            const start = Date.now();
+            const skew = 120_000;
+            // Device 0 runs two minutes fast; each has its own stored ledger and syncs through one gist
+            const clock = (i) => (i === 0 ? skew : i * 7);
+            const copies = Array.from({ length: devices }, () => ({}));
+            let gist = {};
+            let writes = 0;
+            const onDevice = async (i, elapsed, write) => {
+                vi.setSystemTime(start + elapsed + clock(i));
+                mockStorage.storeFor('settings').set(KEY, mergeReservations(copies[i], gist));
+                _resetReservations();
+                await loadReservations();
+                await write();
+                await flushReservationWrites();
+                writes += 1;
+                copies[i] = structuredClone(stored() || {});
+                gist = mergeReservations(gist, copies[i]);
+            };
+            const stamps = () => [gist['goal:a']?.updatedAt, gist[RELEASED_KEY]?.['goal:a']].filter(Boolean);
+
+            for (let round = 0; round < 3; round++) {
+                for (let i = 0; i < devices; i++) {
+                    await onDevice(i, round, () => reserve('goal:a', line(i + 1)));
+                    await onDevice(i, round, async () => restate('goal:a', line(i + 2)));
+                    await onDevice((i + 1) % devices, round, () => release('goal:a'));
+                    for (const stamp of stamps()) expect(stamp).toBeLessThanOrEqual(start + round + skew + writes);
+                }
+            }
+            // Once every clock has passed the fast one's past, a stamp is the writer's own clock again
+            const later = 10 * skew;
+            await onDevice(1, later, () => reserve('goal:a', line(4)));
+            expect(gist['goal:a'].updatedAt).toBe(start + later + clock(1));
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    test.each([
+        ['this tab', () => release('goal:a')],
+        [
+            'another tab',
+            async () => {
+                const next = structuredClone(stored());
+                delete next['goal:a'];
+                next[RELEASED_KEY] = { 'goal:a': Date.now() };
+                mockStorage.storeFor('settings').set(KEY, next);
+            },
+        ],
+    ])('evenReleased claims again after a release by %s, missingOnly alone does not', async (_who, letGo) => {
+        vi.useFakeTimers();
+        try {
+            const entries = [{ ownerId: 'goal:a', lines: line(9) }];
+            await reserve('goal:a', line(9));
+            await letGo();
+            await reserveMany(entries, { missingOnly: true });
+            expect(stored()['goal:a']).toBeUndefined();
+
+            await reserveMany(entries, { missingOnly: true, evenReleased: true });
+            await flushReservationWrites();
+            expect(stored()['goal:a'].lines[0].count).toBe(9);
+            expect(allReservations()['goal:a'].lines[0].count).toBe(9);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    test('a claim that passes its seven days while the page runs is cut from storage, not folded back', async () => {
+        vi.useFakeTimers();
+        try {
+            await reserve('goal:old', line(5));
+            vi.setSystemTime(Date.now() + RESERVATION_TTL_MS + 1000);
+            await reserve('goal:new', line(1));
+            expect(stored()['goal:old']).toBeUndefined();
+            expect(allReservations()['goal:old']).toBeUndefined();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

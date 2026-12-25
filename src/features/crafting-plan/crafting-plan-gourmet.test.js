@@ -74,7 +74,11 @@ vi.mock('../../utils/experience-calculator.js', () => ({
 }));
 vi.mock('../../utils/drink-calculator.js', () => ({ artisanTeaShortfall: () => [] }));
 vi.mock('../../utils/material-calculator.js', () => ({ calculateMaterialRequirements: () => [] }));
-vi.mock('../actions/missing-materials-button.js', () => ({ openMaterialsList: vi.fn(), openBillOwner: () => null }));
+vi.mock('../actions/missing-materials-button.js', () => ({
+    openMaterialsList: vi.fn(),
+    openBillOwner: () => null,
+    onBillClosed: () => () => {},
+}));
 vi.mock('../../utils/action-panel-helper.js', () => ({
     findActionInput: (panel) => panel.querySelector('input'),
     attachInputListeners: () => () => {},

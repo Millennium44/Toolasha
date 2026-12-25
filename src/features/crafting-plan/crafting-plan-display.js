@@ -9,13 +9,13 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
 import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
-import { openBillOwner, openMaterialsList } from '../actions/missing-materials-button.js';
+import { onBillClosed, openBillOwner, openMaterialsList } from '../actions/missing-materials-button.js';
 import {
     computeBestCraftingPlan,
     collectMissingMaterials,
     invigorationTimeFactor,
 } from './crafting-plan-calculator.js';
-import craftingPlanWalk, { buildWalkSteps, WALK_KEY_ATTRIBUTE } from './crafting-plan-walk.js';
+import craftingPlanWalk, { buildWalkSteps, planCraftActions, WALK_KEY_ATTRIBUTE } from './crafting-plan-walk.js';
 import { normalizePlannedSurplus } from './crafting-plan-surplus.js';
 import { createCollapsibleSection } from '../../utils/ui-components.js';
 import { formatKMB, formatPercentage, formatWithSeparator, timeReadable } from '../../utils/formatters.js';
@@ -39,10 +39,13 @@ import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
 import {
     effectiveInventoryRows,
     heldInInventory,
+    onReservationsChanged,
+    release,
     releaseMissing,
     reservationNote,
     reserve,
     reservationsEnabled,
+    restate,
 } from '../../utils/inventory-reservations.js';
 
 const UI_ID = 'mwi-crafting-plan';
@@ -85,6 +88,37 @@ function planOwner(itemHrid) {
  */
 let walkingOwner = null;
 
+/** The hook {@link walkingOwner}'s walk was started with: another surface's walk on the shared strip carries its own */
+let walkingHook = null;
+
+/** Restates the running walk's claim from the bag as it is now */
+let restateWalk = null;
+
+/** Owners a walk of this feature claimed for, until the claim is let go */
+const walkClaims = new Set();
+
+/** Whether the walk now running is the one {@link walkingOwner} was claimed for */
+function walkIsLive() {
+    return Boolean(walkingOwner && craftingPlanWalk.active && craftingPlanWalk.onStepAboutToRun === walkingHook);
+}
+
+/** Restate the running walk's claim, if it is this feature's walk that is running */
+function restateLiveWalk() {
+    if (walkIsLive()) restateWalk?.();
+}
+
+/** Let go the claim of every walk that has ended; a shopping trip still open for that plan keeps it */
+function releaseEndedWalks() {
+    const live = walkIsLive() ? walkingOwner : null;
+    for (const owner of [...walkClaims]) {
+        if (owner === live) continue;
+        // Kept in the list while the trip is open, so the trip closing lets it go
+        if (openBillOwner?.() === owner) continue;
+        walkClaims.delete(owner);
+        release(owner).catch((error) => console.error('[CraftingPlan] Releasing the walk claim failed:', error));
+    }
+}
+
 /** Invalidates pending button clicks and walk callbacks across disable/re-enable, even for the same character. */
 let planSession = 0;
 
@@ -106,7 +140,9 @@ function livePlanOwners() {
             if (owner) live.add(owner);
         }
     }
-    if (walkingOwner && craftingPlanWalk.active) live.add(walkingOwner);
+    if (walkIsLive()) {
+        live.add(walkingOwner);
+    }
     const bill = openBillOwner?.();
     if (typeof bill === 'string' && bill.startsWith(RESERVATION_OWNER_PREFIX)) live.add(bill);
     return [...live];
@@ -141,8 +177,9 @@ async function sweepPlanClaims(live = livePlanOwners()) {
 }
 
 /**
- * The reservation lines one plan claims: every tradeable material it is still
- * short, in the shape {@link reserve} expects.
+ * The reservation lines one plan claims: every material it spends, the ones it
+ * is still short, the ones the bag already covers and the ones no market sells. A material bought in
+ * full is still this plan's: leaving it out would promise it to the next plan too.
  *
  * Shared by the Buy button and the guided walk's start — both are commitments
  * to the same plan, and deriving the claim twice would risk the two paths
@@ -150,17 +187,22 @@ async function sweepPlanClaims(live = livePlanOwners()) {
  *
  * @param {Object} fullPlan - Root plan node from `computeBestCraftingPlan`
  * @param {string} itemHrid - The item this panel is planning, for the exclude-owner read
- * @returns {Array<{itemHrid: string, count: number}>} Lines for `reserve()`
+ * @param {string} actionHrid - The panel's action: another claim held for this same craft is not in its way
+ * @returns {{claim: Array<{itemHrid: string, count: number}>, short: Array<{itemHrid: string, count: number}>}}
+ *   `claim` for `reserve()`; `short` only what the marketplace can still supply, for its tabs
  */
-function missingMaterialLines(fullPlan, itemHrid) {
+function planMaterialLines(fullPlan, itemHrid, actionHrid) {
     // What this plan may actually claim: the bag less every OTHER owner's
     // claim, never its own — a plan that deducted its own claim would grow a
     // shortfall every time it recomputed
     const inventory = effectiveInventoryRows(dataManager.getInventory() || [], {
         excludeOwner: planOwner(itemHrid),
+        forAction: actionHrid,
     });
-    const missingMaterials = collectMissingMaterials(fullPlan, inventory).filter((material) => material.isTradeable);
-    return missingMaterials.map((material) => ({ itemHrid: material.itemHrid, count: material.required }));
+    const materials = collectMissingMaterials(fullPlan, inventory, { includeHeld: true });
+    const buyable = materials.filter((material) => material.missing > 0 && material.isTradeable);
+    const toLine = (material) => ({ itemHrid: material.itemHrid, count: material.required });
+    return { claim: materials.map(toLine), short: buyable.map(toLine) };
 }
 
 /**
@@ -180,9 +222,10 @@ function missingMaterialLines(fullPlan, itemHrid) {
  *
  * @param {Array<{itemHrid: string, itemName: string, quantity: number}>} items - The shopping list
  * @param {string} outputHrid - What this panel is planning, for its own owner id
+ * @param {string} actionHrid - The panel's action, whose own claims the list does not deduct
  * @returns {string} The line, or `''`
  */
-function reservedShoppingNote(items, outputHrid) {
+function reservedShoppingNote(items, outputHrid, actionHrid) {
     if (!reservationsEnabled()) return '';
 
     const excludeOwner = planOwner(outputHrid);
@@ -190,7 +233,7 @@ function reservedShoppingNote(items, outputHrid) {
         if (!item?.itemHrid) continue;
         // Nothing of it in the bag means nobody's claim is what makes the plan buy it
         if (heldInInventory(item.itemHrid) <= 0) continue;
-        const note = reservationNote(item.itemHrid, 0, { excludeOwner });
+        const note = reservationNote(item.itemHrid, 0, { excludeOwner, forAction: actionHrid });
         if (note) return `${item.itemName}: ${note}`;
     }
     return '';
@@ -789,6 +832,7 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
     const executionPlan = normalizePlannedSurplus(plan);
     const effectiveInventory = effectiveInventoryRows(dataManager.getInventory() || [], {
         excludeOwner: planOwner(output.itemHrid),
+        forAction: actionHrid,
     });
     const craftExecutionPlan = normalizePlannedSurplus(plan, { inventory: effectiveInventory });
     // The list and its total are what is still to BUY: stock held (less other plans' claims) is credited, as
@@ -877,17 +921,19 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
             // above is rendering — no separate re-plan at click time, or the
             // two could disagree about what "this run" means the moment a
             // market price moved between render and click.
-            const lines = missingMaterialLines(plan, output.itemHrid);
-            if (lines.length === 0) return;
+            const { claim, short: lines } = planMaterialLines(plan, output.itemHrid, actionHrid);
+            if (claim.length === 0) return;
 
             // The click is the commitment: from here the plan holds what it
             // needs against every other plan until it is replaced or expires
-            await reserve(planOwner(output.itemHrid), lines, {
+            await reserve(planOwner(output.itemHrid), claim, {
                 label: `Crafting plan: ${dataManager.getItemDetails(output.itemHrid)?.name || output.itemHrid}`,
+                actions: planCraftActions([plan]),
             });
             // A rejected reservation is normal when the ledger is off; only
             // the originating character/session decides whether to continue.
-            if (!isCurrentPlan()) return;
+            // Claimed all the same when what is short cannot be bought: there is only no shopping trip
+            if (!isCurrentPlan() || lines.length === 0) return;
 
             // Route through the shared missing-mats mechanism so the tabs get
             // live inventory tracking: buying a material lowers its badge and
@@ -900,14 +946,14 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
                 // The claim above is this plan's; the tabs must net against
                 // everyone else's and not against it, or the plan's own
                 // materials would read as taken the moment they were claimed
-                { ownerId: planOwner(output.itemHrid) }
+                { ownerId: planOwner(output.itemHrid), forAction: actionHrid }
             );
         });
         content.appendChild(buyButton);
 
         // A shopping list that is longer than the bag explains is a mystery
         // unless the panel says who took the stock
-        const claimNote = reservedShoppingNote(sortedItems, output.itemHrid);
+        const claimNote = reservedShoppingNote(sortedItems, output.itemHrid, actionHrid);
         if (claimNote) {
             const claimRow = document.createElement('div');
             claimRow.className = 'mwi-crafting-plan-reserved';
@@ -1034,24 +1080,26 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
                 // already sized to the run — not a separate re-plan.
                 const inventory = effectiveInventoryRows(dataManager.getInventory() || [], {
                     excludeOwner: planOwner(output.itemHrid),
+                    forAction: actionHrid,
                 });
                 const steps = buildWalkSteps(plan, { inventory });
                 if (steps.length === 0) return;
 
                 // Starting the walk is at least as much a commitment to the
                 // plan as clicking Buy Missing Materials: claim the same
-                // lines under the same owner so another plan sees this one's
+                // materials under the same owner so another plan sees this one's
                 // materials as taken from the moment the walk begins, not
                 // only once the player manually buys them. A no-op while the
                 // ledger setting is off — `reserve()` itself gates on it.
                 const reserveClaim = () =>
-                    reserve(planOwner(output.itemHrid), missingMaterialLines(plan, output.itemHrid), {
+                    reserve(planOwner(output.itemHrid), planMaterialLines(plan, output.itemHrid, actionHrid).claim, {
                         label: `Crafting plan: ${dataManager.getItemDetails(output.itemHrid)?.name || output.itemHrid}`,
+                        actions: planCraftActions([plan]),
                     });
                 await reserveClaim();
                 if (!isCurrentPlan() || !config.getSetting('craftingPlan_guidedWalk')) return;
 
-                // Shrink the claim as the walk consumes it. `missingMaterialLines`
+                // Shrink the claim as the walk consumes it. `planMaterialLines`
                 // is inventory-driven, not step-driven: `collectMissingMaterials`
                 // credits a craft node against whatever of its item the bag
                 // currently holds, so re-running it against `plan` after a
@@ -1072,10 +1120,21 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
                     previousStep = step;
                 };
 
+                // A step is queued before its output lands, so the hook alone leaves the claim on the old bag
+                restateWalk = () => {
+                    if (!isCurrentPlan() || !config.getSetting('craftingPlan_guidedWalk')) return;
+                    restate(planOwner(output.itemHrid), planMaterialLines(plan, output.itemHrid, actionHrid).claim, {
+                        label: `Crafting plan: ${dataManager.getItemDetails(output.itemHrid)?.name || output.itemHrid}`,
+                        actions: planCraftActions([plan]),
+                    });
+                };
+                walkClaims.add(planOwner(output.itemHrid));
+
                 // The walk outlives the panel that started it — it navigates
                 // away from it on the first step — so the claim it just made
                 // has to survive the sweep that panel's removal triggers
                 walkingOwner = planOwner(output.itemHrid);
+                walkingHook = craftingPlanWalk.onStepAboutToRun;
                 craftingPlanWalk.start(steps);
             });
             content.appendChild(walkButton);
@@ -1194,11 +1253,22 @@ class CraftingPlanDisplay {
         this.unregisterHandlers.push(() => snapshots.offUpdate?.(refreshLoadout));
         this.unregisterHandlers.push(config.onSettingChange('loadoutSnapshot', refreshLoadout));
 
+        this.unregisterHandlers.push(craftingPlanWalk.onEnd(releaseEndedWalks));
+        this.unregisterHandlers.push(onBillClosed(releaseEndedWalks));
+
         for (const event of ['skills_updated', 'consumables_updated', 'items_updated', 'buffs_updated']) {
-            const refresh = () => this._scheduleRebuildAll();
+            const refresh = () => {
+                // At once, not with the rebuild: a sell press may read the ledger before it
+                if (event === 'items_updated') restateLiveWalk();
+                this._scheduleRebuildAll();
+            };
             dataManager.on?.(event, refresh);
             this.unregisterHandlers.push(() => dataManager.off?.(event, refresh));
         }
+
+        // A claim made or let go elsewhere changes what the bag holds for an open plan. The last panel's own
+        // claim is let go only after the next panel has drawn, so that panel would keep counting it
+        this.unregisterHandlers.push(onReservationsChanged(() => this._scheduleRebuildAll()));
 
         // The pricing mode, its display naming, and either patient tick all
         // change the numbers (and the mode label) an open plan is showing —
@@ -1406,6 +1476,7 @@ class CraftingPlanDisplay {
         // too, where it fires before the id moves, so it releases against the
         // character whose bag the claims were on.
         walkingOwner = null;
+        walkingHook = null;
         sweepPlanClaims([]);
 
         this.panelObservers = new WeakMap();
@@ -1421,6 +1492,10 @@ class CraftingPlanDisplay {
         this.activeInputCleanups.forEach((cleanup) => cleanup());
         this.activeInputCleanups.clear();
         this.inputListenerCleanups = new WeakMap();
+
+        // The next session's sweep lets these claims go; a later walk ending must not take a new one for them
+        walkClaims.clear();
+        restateWalk = null;
     }
 }
 

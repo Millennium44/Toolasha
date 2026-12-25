@@ -33,6 +33,14 @@ vi.mock('../../core/dom-observer.js', () => ({
     },
 }));
 
+const ledgerListeners = vi.hoisted(() => []);
+vi.mock('../../utils/inventory-reservations.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    onReservationsChanged: (listener) => {
+        ledgerListeners.push(listener);
+        return () => {};
+    },
+}));
 vi.mock('./enhancement-display.js', () => ({
     displayEnhancementStats: vi.fn(),
     getProtectionItemFromUI: vi.fn(),
@@ -373,6 +381,19 @@ describe('late-rendered enhancement protection slot', () => {
         const fire = (event) => {
             for (const [name, fn] of dataManager.on.mock.calls) if (name === event) fn({});
         };
+
+        test('a change to the reservations redraws the calculator', async () => {
+            vi.useFakeTimers();
+            const panel = buildEnhancingPanel();
+            document.body.appendChild(panel);
+            await enhancingCallback()(panel);
+            displayEnhancementStats.mockClear();
+            ledgerListeners.at(-1)();
+            await vi.advanceTimersByTimeAsync(1000);
+
+            expect(displayEnhancementStats).toHaveBeenCalledWith(panel, '/items/gator_vest');
+            vi.useRealTimers();
+        });
 
         test('an item taken out of the panel is not drawn again by the next message', async () => {
             vi.useFakeTimers();

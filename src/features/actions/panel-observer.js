@@ -36,6 +36,7 @@ import {
 } from '../../utils/game-lookups.js';
 import { onActionTile, onDetailPanel } from '../../utils/action-panel-helper.js';
 import { getEnhancingParams } from '../../utils/enhancement-config.js';
+import { onReservationsChanged } from '../../utils/inventory-reservations.js';
 import { findEnhancingInput } from '../../utils/enhancing-inputs.js';
 import { calculateEnhancementPath } from '../enhancement/tooltip-enhancement.js';
 
@@ -162,6 +163,9 @@ export function initActionPanelObserver() {
             document.querySelectorAll(SELECTORS.ENHANCING_PANEL).forEach((panel) => handleEnhancingPanel(panel));
         })
     );
+
+    // The protection sweep counts what reservations leave spare
+    unregisterHandlers.push(onReservationsChanged(refreshEnhancementCalculator));
 
     // Initialize action filter
     actionFilter.initialize();

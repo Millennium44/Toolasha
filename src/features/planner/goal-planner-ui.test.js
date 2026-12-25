@@ -33,16 +33,26 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
         return 0;
     },
     // One call is one ledger write: `writes` is what the player waits on
-    reserveMany: async (entries, { abandoned } = {}) => {
+    release: async (ownerId) => {
+        (ledger.released ||= []).push(ownerId);
+    },
+    reserveMany: async (entries, { abandoned, ...options } = {}) => {
         if (abandoned?.()) return false;
+        (ledger.asked ||= []).push({ owners: entries.map((entry) => entry.ownerId), ...options });
         ledger.writes += 1;
-        for (const { ownerId, label } of entries) ledger.reserved.push({ ownerId, label, character: character.id });
+        for (const { ownerId, label, lines, enhances } of entries) {
+            ledger.reserved.push({ ownerId, label, lines, character: character.id, enhances });
+        }
         return true;
     },
 }));
 
 vi.mock('../../core/config.js', () => ({
-    default: { Z_FLOATING_PANEL: 1100, getSetting: () => true, getSettingValue: (_key, fallback) => fallback },
+    default: {
+        Z_FLOATING_PANEL: 1100,
+        getSetting: (key) => !(key === 'goalPlanner' && ledger.plannerOff),
+        getSettingValue: (_key, fallback) => fallback,
+    },
 }));
 vi.mock('../../core/storage.js', () => ({
     default: {
@@ -88,7 +98,9 @@ vi.mock('../../core/data-manager.js', () => ({
             houseRoomDetailMap: { '/house_rooms/observatory': { name: 'Observatory' } },
         }),
         getSkills: () => [{ skillHrid: '/skills/enhancing', level: 90, experience: 90_000 }],
-        on: () => {},
+        getHouseRoomLevel: (roomHrid) => character.rooms?.[roomHrid] || 0,
+        getInventory: () => character.items || [],
+        on: (event, listener) => (character.listeners ||= new Map()).set(event, listener),
         off: () => {},
     },
 }));
@@ -567,6 +579,23 @@ describe('the character-switch boundary', () => {
         expect(ledger.reserved.map((entry) => entry.label)).toEqual(
             goalPlannerPanel.plans.map((plan) => `Goal: ${plan.title}`)
         );
+    });
+
+    test('two goals on one house room reserve their materials once', async () => {
+        ledger.enabled = true;
+        const plan = (targetLevel, count) => ({
+            goalId: `gym${targetLevel}`,
+            title: `Gym ${targetLevel}`,
+            goal: { type: 'house', roomHrid: '/house_rooms/gym', targetLevel },
+            steps: [{ id: 'materials', details: { allMaterials: [{ itemHrid: '/items/log', count }] } }],
+        });
+        goalPlannerPanel.plans = [plan(5, 200), plan(8, 500)];
+        await goalPlannerPanel._recordReservations(() => false);
+
+        expect(ledger.reserved.map(({ ownerId, lines }) => [ownerId, lines])).toEqual([
+            ['goal:gym5', []],
+            ['goal:gym8', [{ itemHrid: '/items/log', count: 500 }]],
+        ]);
     });
 
     test('no goals still sweeps but writes no claims', async () => {
@@ -2094,5 +2123,173 @@ describe('the list follows the press, not the write', () => {
         expect(text()).toContain('could not be saved');
         expect(text()).toContain('Have 900.0M coins');
         expect(goalPlannerPanel.formType).toBe('gold');
+    });
+});
+
+describe('whose reservations a house room’s are', () => {
+    test('every goal for that room, and no other', () => {
+        goalPlannerPanel.goals = [
+            { id: 'a', type: 'house', roomHrid: '/house_rooms/library', targetLevel: 4 },
+            { id: 'b', type: 'house', roomHrid: '/house_rooms/garden', targetLevel: 4 },
+            { id: 'c', type: 'skill', roomHrid: '/house_rooms/library' },
+            { id: 'd', type: 'house', roomHrid: '/house_rooms/library', targetLevel: 8 },
+        ];
+        expect(goalPlannerPanel.houseClaimOwners('/house_rooms/library')).toEqual(['goal:a', 'goal:d']);
+        goalPlannerPanel.goals = [];
+        expect(goalPlannerPanel.houseClaimOwners('/house_rooms/library')).toEqual([]);
+    });
+});
+
+describe('an enhancing goal’s claim', () => {
+    test('records which item it is for, so the enhancing panel can tell', async () => {
+        ledger.enabled = true;
+        const run = (done) => ({ kind: 'enhance', done, details: { itemHrid: '/items/cape' } });
+        const log = { kind: 'acquire', done: false, details: { materials: [{ itemHrid: '/items/log', count: 2 }] } };
+        goalPlannerPanel.plans = [
+            { goalId: 'a', title: 'x', goal: { id: 'a' }, steps: [log, run(false)] },
+            { goalId: 'b', title: 'y', goal: { id: 'b' }, steps: [log, run(true)] },
+        ];
+        ledger.reserved = [];
+        await goalPlannerPanel._recordReservations(() => false);
+        expect(ledger.reserved.map((claim) => claim.enhances)).toEqual(['/items/cape', undefined]);
+        goalPlannerPanel.plans = [];
+        ledger.enabled = false;
+    });
+});
+
+describe('goal claims are let go without a pricing', () => {
+    const house = (id, targetLevel) => ({ id, type: 'house', roomHrid: '/house_rooms/library', targetLevel });
+    const plan = (goal) => ({
+        goalId: goal.id,
+        goal,
+        title: goal.id,
+        steps: [{ id: 'm', kind: 'acquire', details: { materials: [{ itemHrid: '/items/log', count: 3 }] } }],
+    });
+
+    test('loading lets go the claims of goals reached or gone, and puts back a missing one', async () => {
+        ledger.enabled = true;
+        const open = house('open', 8);
+        const reached = { id: 'reached', type: 'skill', skillHrid: '/skills/enhancing', targetLevel: 50 };
+        const cape = { id: 'cape', type: 'equipment', itemHrid: '/items/cape', enhancementLevel: 5 };
+        store.data.goalPlannerGoals_char1 = [open, cape, reached];
+        store.data.goalPlannerSnapshot_char1 = { plans: [plan(open), plan(cape)], computedAt: 1 };
+        goalPlannerPanel.goals = [];
+        ledger.swept = [];
+        ledger.reserved = [];
+        await goalPlannerPanel.initialize();
+        expect(ledger.swept.at(-1).live).toContain('goal:open');
+        expect(ledger.swept.at(-1).live).not.toContain('goal:reached');
+        expect(ledger.reserved.map((claim) => claim.ownerId)).toContain('goal:open');
+        ledger.enabled = false;
+    });
+
+    test('turning the planner off lets every goal claim go; a character switch does not', () => {
+        ledger.swept = [];
+        goalPlannerPanel.disable();
+        expect(ledger.swept).toEqual([]);
+        ledger.plannerOff = true;
+        goalPlannerPanel.disable();
+        ledger.plannerOff = false;
+        expect(ledger.swept).toEqual([{ prefix: 'goal:', live: [] }]);
+    });
+
+    test('removing a goal before anything is priced lets its claim go', async () => {
+        store.data.goalPlannerGoals_char1 = [house('a', 8), house('b', 8)];
+        await goalPlannerPanel.initialize();
+        goalPlannerPanel.context = null;
+        ledger.swept = [];
+        await goalPlannerPanel.removeGoal('a');
+        expect(ledger.swept.at(-1).live).toEqual(['goal:b']);
+    });
+
+    test('a house or piece counts as reached only at the asked level or above', async () => {
+        const cape = (id, enhancementLevel) => ({
+            id,
+            type: 'equipment',
+            itemHrid: '/items/sinister_cape',
+            enhancementLevel,
+        });
+        const row = (enhancementLevel, itemLocationHrid = '/item_locations/inventory', count = 1) => ({
+            itemHrid: '/items/sinister_cape',
+            enhancementLevel,
+            itemLocationHrid,
+            count,
+        });
+        character.rooms = { '/house_rooms/library': 6 };
+        character.items = [
+            row(7, '/item_locations/back'),
+            row(10, '/item_locations/market_listing'),
+            row(10, undefined, 0),
+        ];
+        store.data.goalPlannerGoals_char1 = [
+            house('room-done', 6),
+            house('room-open', 7),
+            cape('cape-done', 7),
+            cape('cape-open', 8),
+        ];
+        try {
+            ledger.swept = [];
+            await goalPlannerPanel.initialize();
+            expect(ledger.swept.at(-1).live).toEqual(['goal:room-open', 'goal:cape-open']);
+        } finally {
+            character.rooms = undefined;
+            character.items = undefined;
+        }
+    });
+
+    const shared = (id, targetLevel, count) => ({
+        ...plan(house(id, targetLevel)),
+        steps: [{ id: 'm', kind: 'acquire', details: { materials: [{ itemHrid: '/items/log', count }] } }],
+    });
+
+    test('removing before a pricing claims only for the goal taking over the shared claim', async () => {
+        const other = { id: 'other', type: 'skill', skillHrid: '/skills/enhancing', targetLevel: 99 };
+        store.data.goalPlannerGoals_char1 = [house('a', 8), house('b', 7), other];
+        store.data.goalPlannerSnapshot_char1 = {
+            plans: [shared('a', 8, 30), shared('b', 7, 10), plan(other)],
+            computedAt: 1,
+        };
+        goalPlannerPanel.goals = [];
+        ledger.enabled = true;
+        await goalPlannerPanel.initialize();
+        goalPlannerPanel.context = null;
+        ledger.asked = [];
+        await goalPlannerPanel.removeGoal('a');
+        ledger.enabled = false;
+        expect(ledger.asked).toEqual([{ owners: ['goal:b'], missingOnly: true, evenReleased: true }]);
+    });
+
+    test('turning the planner off and on claims again, a plain load does not override releases', async () => {
+        store.data.goalPlannerGoals_char1 = [house('a', 8)];
+        store.data.goalPlannerSnapshot_char1 = { plans: [plan(house('a', 8))], computedAt: 1 };
+        goalPlannerPanel.goals = [];
+        ledger.enabled = true;
+        await goalPlannerPanel.initialize();
+        ledger.plannerOff = true;
+        goalPlannerPanel.disable();
+        ledger.plannerOff = false;
+        ledger.asked = [];
+        await goalPlannerPanel.initialize();
+        goalPlannerPanel.disable();
+        await goalPlannerPanel.initialize();
+        ledger.enabled = false;
+        expect(ledger.asked.map((call) => call.evenReleased)).toEqual([true, false]);
+    });
+
+    test('a goal reached while the game runs lets its claim go then', async () => {
+        character.rooms = { '/house_rooms/library': 6 };
+        store.data.goalPlannerGoals_char1 = [house('a', 7), house('done', 6)];
+        try {
+            await goalPlannerPanel.initialize();
+            ledger.released = [];
+            character.listeners.get('house_rooms_updated')();
+            expect(ledger.released).toEqual([]);
+            character.rooms = { '/house_rooms/library': 7 };
+            character.listeners.get('house_rooms_updated')();
+            character.listeners.get('items_updated')();
+            expect(ledger.released).toEqual(['goal:a']);
+        } finally {
+            character.rooms = undefined;
+        }
     });
 });

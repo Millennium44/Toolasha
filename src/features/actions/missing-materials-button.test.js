@@ -475,7 +475,8 @@ describe('enhancement missing-material reservation handoff', () => {
             await vi.advanceTimersByTimeAsync(300);
             expect(await opening).toBe(true);
             expect(document.querySelector('[data-owned-inputs]')).not.toBeNull();
-            expect(ledger.listeners.size).toBe(1);
+            // The open panels' redraw, and the owned-input check
+            expect(ledger.listeners.size).toBe(2);
 
             document.querySelector('#mwi-missing-mats-button').click();
             await vi.advanceTimersByTimeAsync(300);
@@ -494,7 +495,7 @@ describe('enhancement missing-material reservation handoff', () => {
                 expect(enhancementTab()).not.toBeNull();
                 expect(ledger.claims.missingMats).toEqual({ '/items/protection_scroll|0': 1 });
             }
-            expect(ledger.listeners.size).toBe(0);
+            expect(ledger.listeners.size).toBe(1);
             expect(state.dataListeners.filter((listener) => listener.event !== 'character_switching')).toEqual(
                 ordinaryListeners
             );

@@ -67,7 +67,9 @@
 
 import config from '../core/config.js';
 import dataManager from '../core/data-manager.js';
+import storage from '../core/storage.js';
 
+import { characterKey } from './character-key.js';
 import { createPersistedRecord } from './persisted-record.js';
 import { registerSyncMerge } from './sync-merge-registry.js';
 
@@ -201,6 +203,8 @@ function capTombstones(released) {
  * @property {string} label - Human name for the visibility line ("Goal: Cheese sword")
  * @property {number} updatedAt - When this claim was last made, in epoch ms
  * @property {Array<ReservationLine>} lines - What the owner claims
+ * @property {string} [enhances] - The item a goal's claim is for enhancing; the panels enhancing it leave the
+ *   claim out. An older build ignores it, and a claim stored without it counts everywhere
  */
 
 /**
@@ -549,6 +553,36 @@ let generation = 0;
 let loading = null;
 
 /**
+ * Owner id to the actions its claim is for, as the claim was made (see {@link reserve}'s `actions`).
+ *
+ * In memory only and never stored: a panel drawn for one of those actions is drawn for that same job, and must
+ * not count the job's own claim as somebody else's. A claim that arrived from storage or a sync has no entry
+ * here; what its plan makes is still readable from its id, see {@link worksOn}.
+ * @type {Map<string, Set<string>>}
+ */
+const claimActions = new Map();
+
+/** Owner ids that spell out the items their plan makes: `<prefix><itemHrid>[+<itemHrid>...]` */
+const PLAN_OWNER_PREFIXES = ['craftingPlan:', 'taskWalk:'];
+
+/**
+ * Whether a claim is held for the job an action belongs to: the action is one of those the claim was made for, or
+ * it makes an item the owner's plan is for.
+ * @param {string} ownerId - The claim's owner
+ * @param {Array<string>} actionHrids - The actions a reader is drawing for
+ * @returns {boolean}
+ */
+function worksOn(ownerId, actionHrids) {
+    const actions = claimActions.get(ownerId);
+    if (actions && actionHrids.some((hrid) => actions.has(hrid))) return true;
+    const prefix = PLAN_OWNER_PREFIXES.find((start) => ownerId.startsWith(start));
+    if (!prefix) return false;
+    const targets = ownerId.slice(prefix.length).split('+');
+    const actionMap = dataManager.getInitClientData?.()?.actionDetailMap;
+    return actionHrids.some((hrid) => targets.includes(actionMap?.[hrid]?.outputItems?.[0]?.itemHrid));
+}
+
+/**
  * Point the record at the character logged in now.
  * @returns {void}
  */
@@ -557,6 +591,7 @@ function claim() {
     if (who === owner) return;
     generation += 1;
     record.reset();
+    putBack.clear();
     // The in-flight read belongs to the character just left. `record.reset()`
     // has pulled the record out from under it, so it will come back having
     // loaded nothing — and an `ensureLoaded()` that awaited it would hand the
@@ -564,6 +599,7 @@ function claim() {
     // file under their key, losing every claim they had stored. Dropped here
     // so the next caller starts a read of its own.
     loading = null;
+    claimActions.clear();
     owner = who;
 }
 
@@ -658,6 +694,24 @@ function sweepTombstones(ledger, now) {
 }
 
 /**
+ * Cut what has expired out of the stored ledger.
+ * @param {string} storedKey - The character's ledger key
+ * @param {number} now - Epoch ms
+ * @returns {Promise<Object|null>} As `storage.update`
+ */
+function sweepStored(storedKey, now) {
+    return storage.update(
+        storedKey,
+        (stored) => {
+            if (!stored || typeof stored !== 'object') return undefined;
+            const next = structuredClone(stored);
+            return sweepExpired(next, now) ? next : undefined;
+        },
+        STORE
+    );
+}
+
+/**
  * Read the ledger back from storage, whatever the setting says.
  *
  * Separate from {@link loadReservations} because a release must be able to load
@@ -673,11 +727,23 @@ async function readLedger() {
     try {
         claim();
         const askedIn = generation;
+        const storedKey = characterKey(RESERVATIONS_KEY);
         const before = JSON.stringify(ownersOnly(record.get()));
         const loaded = await record.load({ authoritative: true });
         if (!isCurrent(askedIn)) return {};
+        const now = Date.now();
+        if (sweepExpired(record.get(), now)) {
+            // An expired claim carries no tombstone, so a fold would bring it straight back: it has to be cut from
+            // the stored record. Cut there, in one transaction, by what is stored: never by this tab's copy, which
+            // another tab may have added to or renewed since it was read
+            await sweepStored(storedKey, now);
+            if (!isCurrent(askedIn)) return {};
+            // What another tab renewed is still stored, and this copy has just dropped it
+            await record.load();
+            if (!isCurrent(askedIn)) return {};
+            sweepExpired(record.get(), now);
+        }
         const ledger = record.get();
-        if (sweepExpired(ledger, Date.now())) await record.save({ overwrite: true });
         if (!isCurrent(askedIn)) return {};
         // Start-up, enabling the feature and a character switch adopt stored claims with no reserve() call;
         // a table drawn against the empty ledger needs telling
@@ -769,6 +835,173 @@ function cleanLines(lines) {
 }
 
 /**
+ * A claim's or a release's stamp as a number, 0 when there is none to read.
+ * @param {*} stamp - As stored
+ * @returns {number} The stamp
+ */
+function stampOf(stamp) {
+    return Number.isFinite(Number(stamp)) ? Number(stamp) : 0;
+}
+
+/**
+ * The stamp for a claim being made now: later than the claim it replaces and than a release of the same owner,
+ * or the fold would keep the old claim or take this one for the released copy. Either can be ahead of this
+ * clock (another device's), or in the same millisecond.
+ * @param {Object} ledger - The ledger
+ * @param {string} ownerId - The owner
+ * @param {number} now - Epoch ms
+ * @returns {number} The stamp
+ */
+function claimStamp(ledger, ownerId, now) {
+    const held = ledger[ownerId] ? stampOf(ledger[ownerId].updatedAt) + 1 : 0;
+    const released = stampOf(ledger[RELEASED_KEY]?.[ownerId]);
+    return Math.max(now, held, released ? released + 1 : 0);
+}
+
+/**
+ * The stamp for a release being made now: no earlier than the claim it lets go.
+ * @param {Object} ledger - The ledger, still holding the claim
+ * @param {string} ownerId - The owner
+ * @param {number} now - Epoch ms
+ * @returns {number} The stamp
+ */
+function releaseStamp(ledger, ownerId, now) {
+    return Math.max(now, stampOf(ledger[ownerId]?.updatedAt), stampOf(ledger[RELEASED_KEY]?.[ownerId]));
+}
+
+/**
+ * What a write stores: this tab's ledger folded into the stored one, the owners it changed stamped against
+ * what is stored, and what has expired cut.
+ * @param {*} stored - The stored ledger
+ * @param {Object} mine - This tab's ledger as the write was asked for
+ * @param {Array<string>} owners - The owners this write claimed or released
+ * @param {number} now - Epoch ms
+ * @param {Map<string, number>} [onlyMissing] - Claims made only for want of one, see {@link putBack}
+ * @returns {Object|undefined} The ledger to store; undefined when it is what is stored
+ */
+function foldForWrite(stored, mine, owners, now, onlyMissing = new Map()) {
+    const base = stored && typeof stored === 'object' ? stored : {};
+    if (onlyMissing.size) {
+        const live = structuredClone(base);
+        sweepExpired(live, now);
+        mine = { ...mine };
+        for (const [ownerId, knownRelease] of onlyMissing) {
+            // Claimed or let go by another tab since this one read the ledger: that stands
+            if (live[ownerId] || stampOf(live[RELEASED_KEY]?.[ownerId]) > knownRelease) delete mine[ownerId];
+        }
+    }
+    const next = mergeReservations(structuredClone(base), mine);
+    for (const ownerId of owners) {
+        if (mine[ownerId]) {
+            const updatedAt = Math.max(stampOf(mine[ownerId].updatedAt), claimStamp(base, ownerId, 0));
+            next[ownerId] = { ...mine[ownerId], updatedAt };
+            if (next[RELEASED_KEY]) {
+                delete next[RELEASED_KEY][ownerId];
+                if (!Object.keys(next[RELEASED_KEY]).length) delete next[RELEASED_KEY];
+            }
+        } else if (mine[RELEASED_KEY]?.[ownerId]) {
+            const at = releaseStamp(base, ownerId, stampOf(mine[RELEASED_KEY][ownerId]));
+            delete next[ownerId];
+            tombstone(next, ownerId, at);
+        }
+    }
+    sweepExpired(next, now);
+    capOwners(next);
+    return JSON.stringify(next) === JSON.stringify(base) ? undefined : next;
+}
+
+/** Writes asked for and not yet settled */
+const writing = new Set();
+
+/**
+ * Claims `reserveMany` put in memory only because the owner held none, until their write lands: owner id to the
+ * release it may go over (0 for none). Every write asked for meanwhile carries them, and each gives way to what
+ * storage holds for the owner by then. A later claim or release of the owner here is an ordinary edit again.
+ * @type {Map<string, number>}
+ */
+const putBack = new Map();
+
+/**
+ * Once written, a claim that was only put back is what storage holds: its own, or the one it gave way to.
+ * @param {Array<string>} owners - The owners the write put back
+ * @param {Object} stored - The ledger as stored
+ * @returns {void}
+ */
+function settlePutBack(owners, stored) {
+    const ledger = record.get();
+    let changed = false;
+    for (const ownerId of owners) {
+        if (!putBack.delete(ownerId)) continue;
+        if (JSON.stringify(ledger[ownerId]) === JSON.stringify(stored[ownerId])) continue;
+        changed = true;
+        if (stored[ownerId]) ledger[ownerId] = structuredClone(stored[ownerId]);
+        else delete ledger[ownerId];
+        const released = stampOf(stored[RELEASED_KEY]?.[ownerId]);
+        if (released) tombstone(ledger, ownerId, released);
+    }
+    if (changed) notifyChanged();
+}
+
+/**
+ * Store this tab's edit in one `storage.update`, so no other tab's write lands between the read it is stamped
+ * against and the write.
+ * @param {Array<string>} owners - The owners just claimed or released in memory
+ * @param {Map<string, number>} [onlyMissing] - Those claimed only for want of one, see {@link putBack}
+ * @returns {Promise<boolean>} Whether a write landed
+ */
+function commit(owners, onlyMissing = new Map()) {
+    for (const ownerId of owners) {
+        if (onlyMissing.has(ownerId)) putBack.set(ownerId, onlyMissing.get(ownerId));
+        else putBack.delete(ownerId);
+    }
+    const giveWay = new Map(putBack);
+    const storedKey = characterKey(RESERVATIONS_KEY);
+    const askedIn = generation;
+    const mine = structuredClone(record.get());
+    const write = (async () => {
+        let result = null;
+        try {
+            const now = Date.now();
+            result = await storage.update(
+                storedKey,
+                (stored) => foldForWrite(stored, mine, owners, now, giveWay),
+                STORE
+            );
+        } catch (error) {
+            console.error('[InventoryReservations] Writing the ledger failed:', error);
+        }
+        // Refused or failed: the record's own save retries it, unless the character has moved on
+        if (!result) {
+            if (askedIn !== generation) return false;
+            for (const ownerId of onlyMissing.keys()) putBack.delete(ownerId);
+            return record.save();
+        }
+        if (askedIn === generation) settlePutBack([...onlyMissing.keys()], result.value || {});
+        // Taken into memory by the last write only: an earlier one would put back what a later one changed
+        if (askedIn === generation && writing.size === 1) adopt(result.value);
+        return true;
+    })();
+    writing.add(write);
+    const done = () => writing.delete(write);
+    write.then(done, done);
+    return write;
+}
+
+/**
+ * Take what a write stored into memory: other tabs' claims, and this one's stamps as they were stored.
+ * @param {*} stored - The stored ledger
+ * @returns {void}
+ */
+function adopt(stored) {
+    const ledger = record.get();
+    const before = JSON.stringify(ownersOnly(ledger));
+    const next = mergeReservations(structuredClone(stored), ledger);
+    for (const key of Object.keys(ledger)) delete ledger[key];
+    Object.assign(ledger, next);
+    if (JSON.stringify(ownersOnly(ledger)) !== before) notifyChanged();
+}
+
+/**
  * Record what one owner currently claims, replacing whatever it claimed before.
  *
  * Replacing rather than adding is the contract: an owner has one current need.
@@ -779,9 +1012,11 @@ function cleanLines(lines) {
  * @param {Array<{itemHrid: string, count: number, enhancementLevel?: number}>} lines - What it needs
  * @param {Object} [options]
  * @param {string} [options.label] - What to call this owner in another consumer's shortfall line
+ * @param {Array<string>} [options.actions] - The actions this claim is for, so a reader passing one as
+ *   `forAction` leaves the claim out. Remembered for this session, never stored
  * @returns {Promise<boolean>} Whether a write landed
  */
-export async function reserve(ownerId, lines, { label = '' } = {}) {
+export async function reserve(ownerId, lines, { label = '', actions = [] } = {}) {
     if (!reservationsEnabled() || typeof ownerId !== 'string' || !ownerId || ownerId === RELEASED_KEY) return false;
     const clean = cleanLines(lines);
     if (!clean.length) return release(ownerId);
@@ -789,11 +1024,9 @@ export async function reserve(ownerId, lines, { label = '' } = {}) {
     try {
         const askedIn = await ensureLoaded();
         if (!isCurrent(askedIn) || !reservationsEnabled()) return false;
-        // Every write below is an `overwrite` one, which takes no probe of its
-        // own — so a ledger that could not be READ would be answered by writing
-        // this one claim over whatever is stored, losing every other plan's.
-        // The record only stays unloaded when the probe was unreadable, which
-        // makes this exactly the "no blind overwrites" rule the record keeps.
+        // A ledger that could not be READ takes no claim: the caps and the sweep
+        // below would be working from this session's claims alone. The record
+        // only stays unloaded when the probe was unreadable.
         if (!record.isLoaded()) {
             console.warn('[InventoryReservations] Not reserving: the ledger could not be read first');
             return false;
@@ -801,7 +1034,12 @@ export async function reserve(ownerId, lines, { label = '' } = {}) {
         const ledger = record.get();
         const now = Date.now();
         sweepExpired(ledger, now);
-        ledger[ownerId] = { label: String(label || ownerId), updatedAt: now, lines: clean };
+        ledger[ownerId] = {
+            label: String(label || ownerId),
+            updatedAt: claimStamp(ledger, ownerId, now),
+            lines: clean,
+        };
+        claimActions.set(ownerId, new Set(actions));
         notifyChanged();
         // The claim is stamped `now`, later than any tombstone the sweep just
         // left standing, so the fold would keep it either way — dropping the
@@ -816,13 +1054,49 @@ export async function reserve(ownerId, lines, { label = '' } = {}) {
         // the newest claim is the one the player is looking at
         capOwners(ledger);
 
-        // `overwrite`: a release inside this write (the sweep, the cap) is meant
-        // to lose entries, and the merge-save would fold them straight back in
-        return await record.save({ overwrite: true });
+        // Folded with what is stored, never written over it: another tab of this character may hold claims this
+        // one has not read. The fold applies the same releases and caps, so what was dropped here stays dropped
+        return await commit([ownerId]);
     } catch (error) {
         console.error('[InventoryReservations] Reserving failed:', error);
         return false;
     }
+}
+
+/**
+ * Restate a claim that is already held, at once: the ledger in memory is right before this returns, so a reader
+ * that cannot wait (a sell press) sees it. The write to storage follows on its own. For a guided walk, whose
+ * materials change with the bag while it runs. Does nothing for an owner holding no claim.
+ * @param {string} ownerId - The claim's owner
+ * @param {Array<{itemHrid: string, count: number, enhancementLevel?: number}>} lines - What it needs now
+ * @param {Object} [options] - As {@link reserve}'s
+ * @param {string} [options.label]
+ * @param {Array<string>} [options.actions]
+ * @returns {boolean} Whether the claim changed
+ */
+export function restate(ownerId, lines, { label = '', actions = [] } = {}) {
+    if (!reservationsEnabled() || !record.isLoaded() || owner !== (dataManager.getCurrentCharacterId?.() || null)) {
+        return false;
+    }
+    const current = record.get()[ownerId];
+    if (!current) return false;
+    const clean = cleanLines(lines);
+    if (clean.length && JSON.stringify(current.lines) === JSON.stringify(clean)) return false;
+    if (clean.length) {
+        const updatedAt = claimStamp(record.get(), ownerId, Date.now());
+        record.get()[ownerId] = { label: String(label || current.label), updatedAt, lines: clean };
+        claimActions.set(ownerId, new Set(actions));
+    } else {
+        // Nothing left to claim: released here rather than by `release`, which overwrites the stored ledger
+        const at = releaseStamp(record.get(), ownerId, Date.now());
+        delete record.get()[ownerId];
+        tombstone(record.get(), ownerId, at);
+    }
+    notifyChanged();
+    // Folded, not overwritten: another tab of this character may have claimed since this one read the ledger,
+    // and only this owner's claim is being restated (newest per owner wins, releases stay released)
+    commit([ownerId]).catch((error) => console.error('[InventoryReservations] Restating failed:', error));
+    return true;
 }
 
 /**
@@ -835,13 +1109,17 @@ export async function reserve(ownerId, lines, { label = '' } = {}) {
  * ledger and saved once, so storage ends up holding either the old set or the
  * new one, never a prefix of it.
  *
- * @param {Array<{ownerId: string, lines: Array<Object>, label?: string}>} entries - The claims
+ * @param {Array<{ownerId: string, lines: Array<Object>, label?: string, enhances?: string}>} entries - The claims
  * @param {Object} [options]
  * @param {() => boolean} [options.abandoned] - Checked after the ledger loads, the only await before the
  *   edit; true means the caller's context (the character) has moved on and nothing is written
+ * @param {boolean} [options.missingOnly] - Claim only for owners holding nothing, and release nobody: for
+ *   putting back claims from figures that may be older than the ones standing
+ * @param {boolean} [options.evenReleased] - With `missingOnly`, claim for a released owner too: for a consumer
+ *   that released it itself and is taking that back
  * @returns {Promise<boolean>} Whether a write landed
  */
-export async function reserveMany(entries, { abandoned } = {}) {
+export async function reserveMany(entries, { abandoned, missingOnly = false, evenReleased = false } = {}) {
     if (!reservationsEnabled() || !Array.isArray(entries) || !entries.length) return false;
     try {
         const askedIn = await ensureLoaded();
@@ -851,35 +1129,48 @@ export async function reserveMany(entries, { abandoned } = {}) {
             console.warn('[InventoryReservations] Not reserving: the ledger could not be read first');
             return false;
         }
+        if (missingOnly) {
+            // Another tab or device may have released or claimed since this ledger was read
+            await record.load();
+            if (!isCurrent(askedIn) || abandoned?.()) return false;
+        }
         const ledger = record.get();
         const now = Date.now();
         sweepExpired(ledger, now);
-        let touched = false;
+        const changed = [];
+        const onlyMissing = new Map();
         for (const entry of entries) {
             const ownerId = entry?.ownerId;
             if (typeof ownerId !== 'string' || !ownerId || ownerId === RELEASED_KEY) continue;
             const clean = cleanLines(entry.lines);
+            // A released claim is not missing: it was let go on purpose
+            const released = !evenReleased && ledger[RELEASED_KEY]?.[ownerId];
+            if (missingOnly && (ownerId in ledger || released || !clean.length)) continue;
             if (!clean.length) {
                 // A plan that needs nothing holds nothing: same as `release`
                 if (ownerId in ledger) {
+                    const at = releaseStamp(ledger, ownerId, now);
                     delete ledger[ownerId];
-                    tombstone(ledger, ownerId, now);
-                    touched = true;
+                    tombstone(ledger, ownerId, at);
+                    changed.push(ownerId);
                 }
                 continue;
             }
-            ledger[ownerId] = { label: String(entry.label || ownerId), updatedAt: now, lines: clean };
+            const updatedAt = claimStamp(ledger, ownerId, now);
+            if (missingOnly) onlyMissing.set(ownerId, stampOf(ledger[RELEASED_KEY]?.[ownerId]));
+            ledger[ownerId] = { label: String(entry.label || ownerId), updatedAt, lines: clean };
+            if (entry.enhances) ledger[ownerId].enhances = String(entry.enhances);
             if (ledger[RELEASED_KEY]) {
                 delete ledger[RELEASED_KEY][ownerId];
                 if (!Object.keys(ledger[RELEASED_KEY]).length) delete ledger[RELEASED_KEY];
             }
-            touched = true;
+            changed.push(ownerId);
         }
-        if (!touched) return false;
+        if (!changed.length) return false;
         sweepTombstones(ledger, now);
         capOwners(ledger);
         notifyChanged();
-        return await record.save({ overwrite: true });
+        return await commit(changed, onlyMissing);
     } catch (error) {
         console.error('[InventoryReservations] Reserving failed:', error);
         return false;
@@ -907,14 +1198,15 @@ export async function release(ownerId) {
         const ledger = record.get();
         if (!(ownerId in ledger)) return false;
         const now = Date.now();
+        const at = releaseStamp(ledger, ownerId, now);
         delete ledger[ownerId];
         // Not just `delete`: a peer that has not released yet still holds this
         // claim, and the fold cannot tell a deletion from a claim it has never
         // seen. See {@link RELEASED_KEY}.
-        tombstone(ledger, ownerId, now);
+        tombstone(ledger, ownerId, at);
         sweepTombstones(ledger, now);
         notifyChanged();
-        return await record.save({ overwrite: true });
+        return await commit([ownerId]);
     } catch (error) {
         console.error('[InventoryReservations] Releasing failed:', error);
         return false;
@@ -943,21 +1235,22 @@ export async function releaseMissing(prefix, liveIds) {
         const live = new Set(liveIds || []);
         const ledger = record.get();
         const now = Date.now();
-        let dropped = 0;
+        const dropped = [];
         for (const id of Object.keys(ledger)) {
             if (id === RELEASED_KEY || !id.startsWith(prefix) || live.has(id)) continue;
+            const at = releaseStamp(ledger, id, now);
             delete ledger[id];
             // Same reason as {@link release}: a deleted goal whose claim is
             // only deleted comes back from the first peer that has not replanned
-            tombstone(ledger, id, now);
-            dropped += 1;
+            tombstone(ledger, id, at);
+            dropped.push(id);
         }
-        if (dropped) {
+        if (dropped.length) {
             sweepTombstones(ledger, now);
             notifyChanged();
-            await record.save({ overwrite: true });
+            await commit(dropped);
         }
-        return dropped;
+        return dropped.length;
     } catch (error) {
         console.error('[InventoryReservations] Orphan sweep failed:', error);
         return 0;
@@ -985,6 +1278,66 @@ export function heldInInventory(itemHrid, enhancementLevel = 0) {
 }
 
 /**
+ * How much of each claim the action queue is already holding: units a queued step of a plan will use are the same
+ * units the plan claimed, so a reader that takes both off its stock must take them once. A unit is credited to one
+ * claim only (two plans sharing a queued step each still need their own), and as many are credited as can be: a
+ * step two plans share goes to whichever plan has no other queued step to cover its claim.
+ * @param {Array<{ownerId: string, count: number}>} claims - The claims a reader deducts, for one item and level
+ * @param {Object<string, number>|null} queuedBy - Units of that item each queued action will use
+ * @returns {Map<string, number>} Owner to the units of its claim the queue already holds
+ */
+function creditQueued(claims, queuedBy) {
+    const credit = new Map();
+    const steps = Object.entries(queuedBy || {}).filter(([, units]) => units > 0);
+    if (!steps.length) return credit;
+
+    const owners = claims.map(({ ownerId, count }) => ({
+        ownerId,
+        spare: count,
+        steps: new Set(steps.map(([hrid]) => hrid).filter((hrid) => worksOn(ownerId, [hrid]))),
+        from: new Map(),
+    }));
+    const give = (owner, hrid, units) => owner.from.set(hrid, (owner.from.get(hrid) || 0) + units);
+    /** Place up to `units` of one step, moving another step's units to a different claim when that makes room */
+    const place = (hrid, units, tried) => {
+        for (const owner of owners) {
+            if (tried.has(owner) || !owner.steps.has(hrid)) continue;
+            tried.add(owner);
+            if (owner.spare > 0) {
+                const placed = Math.min(units, owner.spare);
+                owner.spare -= placed;
+                give(owner, hrid, placed);
+                return placed;
+            }
+            for (const [other, held] of owner.from) {
+                if (other === hrid || !(held > 0)) continue;
+                const moved = place(other, Math.min(units, held), tried);
+                if (!(moved > 0)) continue;
+                give(owner, other, -moved);
+                give(owner, hrid, moved);
+                return moved;
+            }
+        }
+        return 0;
+    };
+    for (const [hrid, units] of steps) {
+        let left = units;
+        while (left > 0) {
+            const placed = place(hrid, left, new Set());
+            if (!(placed > 0)) break;
+            left -= placed;
+        }
+    }
+    for (const owner of owners) {
+        credit.set(
+            owner.ownerId,
+            [...owner.from.values()].reduce((sum, units) => sum + units, 0)
+        );
+    }
+    return credit;
+}
+
+/**
  * Who else has claimed an item, and how much each of them claims.
  *
  * This is what a visibility line is built from: a shortfall that exists only
@@ -994,29 +1347,47 @@ export function heldInInventory(itemHrid, enhancementLevel = 0) {
  * @param {string} itemHrid - The item
  * @param {number} [enhancementLevel] - Which copy
  * @param {Object} [options]
- * @param {string|null} [options.excludeOwner] - The asking owner, whose own claim never counts
+ * @param {string|Array<string>|null} [options.excludeOwner] - The asking owner, whose own claim never counts
+ *   (several, when their claims are for the same work)
+ * @param {string|Array<string>|null} [options.forAction] - The action (or actions) the asker is drawing for. A
+ *   claim held for the same job is left out too: a plan that claimed what the bag holds for it would otherwise
+ *   have the panel of its own craft ask the player to buy it again
+ * @param {Object<string, number>|null} [options.queuedBy] - For a reader that also takes the action queue's inputs
+ *   off its stock, and only then: units of this item each queued action will use. A claim's units that a queued step
+ *   of its own plan will use are left out, or they would be deducted twice
+ * @param {string|null} [options.enhancing] - The item on an enhancing panel: a goal's claim for enhancing it is
+ *   not someone else's there, whether or not the goal planner is running
  * @returns {{total: number, byOwner: Array<{ownerId: string, label: string, count: number}>}}
  *   Claims by everyone else, largest first
  */
-export function reservationDetail(itemHrid, enhancementLevel = 0, { excludeOwner = null } = {}) {
+export function reservationDetail(
+    itemHrid,
+    enhancementLevel = 0,
+    { excludeOwner = null, forAction = null, queuedBy = null, enhancing = null } = {}
+) {
     if (!reservationsEnabled() || typeof itemHrid !== 'string') return { total: 0, byOwner: [] };
 
     const level = Math.max(0, Math.floor(Number(enhancementLevel) || 0));
-    const byOwner = [];
-    let total = 0;
+    const asking = [excludeOwner].flat();
+    const drawnFor = [forAction].flat().filter(Boolean);
+    const claims = [];
 
     for (const [ownerId, reservation] of Object.entries(allReservations())) {
-        if (ownerId === excludeOwner) continue;
+        if (asking.includes(ownerId) || (enhancing && reservation?.enhances === enhancing)) continue;
         let count = 0;
         for (const line of reservation?.lines || []) {
             if (line?.itemHrid !== itemHrid || (line.enhancementLevel || 0) !== level) continue;
             count += Math.max(0, Number(line.count) || 0);
         }
-        if (!(count > 0)) continue;
-        total += count;
-        byOwner.push({ ownerId, label: reservation.label || ownerId, count });
+        if (!(count > 0) || (drawnFor.length && worksOn(ownerId, drawnFor))) continue;
+        claims.push({ ownerId, label: reservation.label || ownerId, count });
     }
 
+    const credit = creditQueued(claims, queuedBy);
+    const byOwner = claims
+        .map((claim) => ({ ...claim, count: claim.count - (credit.get(claim.ownerId) || 0) }))
+        .filter((claim) => claim.count > 0);
+    const total = byOwner.reduce((sum, claim) => sum + claim.count, 0);
     byOwner.sort((a, b) => b.count - a.count);
     return { total, byOwner };
 }
@@ -1026,11 +1397,17 @@ export function reservationDetail(itemHrid, enhancementLevel = 0, { excludeOwner
  * @param {string} itemHrid - The item
  * @param {number} [enhancementLevel] - Which copy
  * @param {Object} [options]
- * @param {string|null} [options.excludeOwner] - The asking owner
+ * @param {string|Array<string>|null} [options.excludeOwner] - The asking owner
+ * @param {string|Array<string>|null} [options.forAction] - See {@link reservationDetail}
+ * @param {Object<string, number>|null} [options.queuedBy] - See {@link reservationDetail}
  * @returns {number} Units claimed elsewhere; zero while the feature is off
  */
-export function reservedElsewhere(itemHrid, enhancementLevel = 0, { excludeOwner = null } = {}) {
-    return reservationDetail(itemHrid, enhancementLevel, { excludeOwner }).total;
+export function reservedElsewhere(
+    itemHrid,
+    enhancementLevel = 0,
+    { excludeOwner = null, forAction = null, queuedBy = null, enhancing = null } = {}
+) {
+    return reservationDetail(itemHrid, enhancementLevel, { excludeOwner, forAction, queuedBy, enhancing }).total;
 }
 
 /**
@@ -1045,14 +1422,23 @@ export function reservedElsewhere(itemHrid, enhancementLevel = 0, { excludeOwner
  * @param {string} itemHrid - The item
  * @param {number} [enhancementLevel] - Which copy
  * @param {Object} [options]
- * @param {string|null} [options.excludeOwner] - The asking owner, whose own claim is not deducted
+ * @param {string|Array<string>|null} [options.excludeOwner] - The asking owner, whose own claim is not deducted
+ * @param {string|Array<string>|null} [options.forAction] - See {@link reservationDetail}
+ * @param {Object<string, number>|null} [options.queuedBy] - See {@link reservationDetail}
  * @param {number} [options.held] - Units held, if the caller counts them itself
  * @returns {number} Units this owner may plan against
  */
-export function effectiveInventory(itemHrid, enhancementLevel = 0, { excludeOwner = null, held } = {}) {
+export function effectiveInventory(
+    itemHrid,
+    enhancementLevel = 0,
+    { excludeOwner = null, forAction = null, queuedBy = null, enhancing = null, held } = {}
+) {
     const owned = held === undefined ? heldInInventory(itemHrid, enhancementLevel) : Math.max(0, Number(held) || 0);
     if (!reservationsEnabled()) return owned;
-    return Math.max(0, owned - reservedElsewhere(itemHrid, enhancementLevel, { excludeOwner }));
+    return Math.max(
+        0,
+        owned - reservedElsewhere(itemHrid, enhancementLevel, { excludeOwner, forAction, queuedBy, enhancing })
+    );
 }
 
 /**
@@ -1066,25 +1452,33 @@ export function effectiveInventory(itemHrid, enhancementLevel = 0, { excludeOwne
  *
  * @param {Array<Object>} rows - Inventory rows from `dataManager.getInventory()`
  * @param {Object} [options]
- * @param {string|null} [options.excludeOwner] - The asking owner
+ * @param {string|Array<string>|null} [options.excludeOwner] - The asking owner
+ * @param {string|Array<string>|null} [options.forAction] - See {@link reservationDetail}
  * @returns {Array<Object>} Rows the asking owner may plan against
  */
-export function effectiveInventoryRows(rows, { excludeOwner = null } = {}) {
+export function effectiveInventoryRows(rows, { excludeOwner = null, forAction = null } = {}) {
     const list = Array.isArray(rows) ? rows : [];
     if (!reservationsEnabled()) return list;
 
+    // What the others claim, read off the ledger once: a long bag against many goals was a pass per item
+    const asking = [excludeOwner].flat();
+    const drawnFor = [forAction].flat().filter(Boolean);
     // One budget per item+level, spent across however many rows carry it, so a
     // stack split over two rows is not decremented twice
     const budget = new Map();
+    for (const [ownerId, reservation] of Object.entries(allReservations())) {
+        if (asking.includes(ownerId) || (drawnFor.length && worksOn(ownerId, drawnFor))) continue;
+        for (const line of reservation?.lines || []) {
+            const key = `${line?.itemHrid}|${line?.enhancementLevel || 0}`;
+            budget.set(key, (budget.get(key) || 0) + Math.max(0, Number(line?.count) || 0));
+        }
+    }
     const out = [];
     for (const row of list) {
         if (!row?.itemHrid) continue;
         const level = row.enhancementLevel || 0;
         const key = `${row.itemHrid}|${level}`;
-        if (!budget.has(key)) {
-            budget.set(key, reservedElsewhere(row.itemHrid, level, { excludeOwner }));
-        }
-        const claimed = budget.get(key);
+        const claimed = budget.get(key) || 0;
         const count = row.count || 0;
         // A claim is on bag copies: a worn or listed copy can neither pay it nor be spent by a recipe, so it
         // passes through untouched and never uses up the budget. A row with no location is a bag row.
@@ -1116,11 +1510,22 @@ export function effectiveInventoryRows(rows, { excludeOwner = null } = {}) {
  * @param {string} itemHrid - The item
  * @param {number} [enhancementLevel] - Which copy
  * @param {Object} [options]
- * @param {string|null} [options.excludeOwner] - The asking owner
+ * @param {string|Array<string>|null} [options.excludeOwner] - The asking owner
+ * @param {string|Array<string>|null} [options.forAction] - See {@link reservationDetail}
+ * @param {Object<string, number>|null} [options.queuedBy] - See {@link reservationDetail}
  * @returns {string} e.g. `300 reserved by "Goal: Cheese sword"`
  */
-export function reservationNote(itemHrid, enhancementLevel = 0, { excludeOwner = null } = {}) {
-    const { total, byOwner } = reservationDetail(itemHrid, enhancementLevel, { excludeOwner });
+export function reservationNote(
+    itemHrid,
+    enhancementLevel = 0,
+    { excludeOwner = null, forAction = null, queuedBy = null, enhancing = null } = {}
+) {
+    const { total, byOwner } = reservationDetail(itemHrid, enhancementLevel, {
+        excludeOwner,
+        forAction,
+        queuedBy,
+        enhancing,
+    });
     if (!(total > 0) || !byOwner.length) return '';
 
     const [largest, ...rest] = byOwner;
@@ -1143,11 +1548,18 @@ export function reservationNote(itemHrid, enhancementLevel = 0, { excludeOwner =
  * @param {string} itemHrid - The item
  * @param {number} [enhancementLevel] - Which copy
  * @param {Object} [options]
- * @param {string|null} [options.excludeOwner] - The asking owner
+ * @param {string|Array<string>|null} [options.excludeOwner] - The asking owner
+ * @param {string|Array<string>|null} [options.forAction] - See {@link reservationDetail}
+ * @param {Object<string, number>|null} [options.queuedBy] - See {@link reservationDetail}
  * @returns {string} e.g. `120 short — 300 reserved by "Goal: Cheese sword"`
  */
-export function shortfallNote(short, itemHrid, enhancementLevel = 0, { excludeOwner = null } = {}) {
-    const note = reservationNote(itemHrid, enhancementLevel, { excludeOwner });
+export function shortfallNote(
+    short,
+    itemHrid,
+    enhancementLevel = 0,
+    { excludeOwner = null, forAction = null, queuedBy = null, enhancing = null } = {}
+) {
+    const note = reservationNote(itemHrid, enhancementLevel, { excludeOwner, forAction, queuedBy, enhancing });
     if (!note) return '';
     return `${Math.max(0, Math.floor(Number(short) || 0)).toLocaleString()} short — ${note}`;
 }
@@ -1159,6 +1571,8 @@ export function shortfallNote(short, itemHrid, enhancementLevel = 0, { excludeOw
 export function _resetReservations() {
     generation += 1;
     record.reset();
+    claimActions.clear();
+    putBack.clear();
     owner = null;
     loading = null;
     notifyChanged();
@@ -1222,7 +1636,8 @@ dataManager.on?.('character_switched', () => {
 });
 
 /** @returns {Promise<*>} The pending writes, for tests and shutdown */
-export function flushReservationWrites() {
+export async function flushReservationWrites() {
+    await Promise.allSettled([...writing]);
     return record.flushed();
 }
 

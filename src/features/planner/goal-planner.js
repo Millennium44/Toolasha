@@ -76,9 +76,15 @@
  * where "Decompose Sundering Crossbow ★" was reads as the planner changing its
  * mind. So the step that lost its inputs says who took them:
  * *Sundering Crossbow ★ already spent by 'Cheesesmithing 108'*.
+ *
+ * ## Two goals on one skill, room or item are one piece of work
+ *
+ * Cheesesmithing 90 and Cheesesmithing 100 both start from the level held now, so the second contains the
+ * first. Each plan still says what its goal needs by itself; the ledger claims the work once, at the
+ * furthest goal's figure (see {@link trackOf}), and the later goal's step says what it shares.
  */
 
-import { formatKMB } from '../../utils/formatters.js';
+import { formatKMB, timeReadable } from '../../utils/formatters.js';
 import { calculateMultiLevelProgress } from '../../utils/experience-calculator.js';
 import { canStartAction } from '../../utils/efficiency.js';
 import {
@@ -499,29 +505,75 @@ function rateKey(rate) {
  * @returns {{view: Function, record: Function}} A ledger
  */
 export function createResourceLedger(startingGold = 0) {
-    /** @type {Map<string, Object>} rate key → what has been taken from it, and by whom */
-    const claims = new Map();
-    /** @type {Array<{title: string, gold: number}>} coins committed, and to what */
-    const goldClaims = [];
-    let goldClaimed = 0;
-    /** @type {Array<string>} titles of goals whose coin spend could not be fully priced, in claim order */
-    const unknownCostGoals = [];
-    /** @type {Map<string, {count: number, goals: Array<string>}>} held stock each earlier goal needs, by item */
-    const stockClaims = new Map();
     /**
-     * @type {Map<string, number>} held copies earlier goals took out of the bag where the reservation ledger
-     * never hears of it: what their earning legs eat (alchemy), and the +0 copy an equipment goal enhances
+     * What the goals so far need, one entry per piece of work: a goal's own work, or a skill, room or item that
+     * several goals climb, held once at the furthest goal's figure. See {@link planParts} for the fields.
+     * `alloc` is the coins in hand it was given.
+     * @type {Array<Object>}
      */
-    const spentStock = new Map();
-    /** @type {Map<string, number>} worn +0 copies earlier equipment goals already count as their base, by item */
-    const wornClaims = new Map();
+    const entries = [];
+    /** @type {Map<string, number>} rate key → its whole ceiling, as the first goal to reach it saw it */
+    const wholeCaps = new Map();
+
+    /**
+     * The claims a goal plans against: every entry but the one for the work it does itself.
+     * @param {string|null} track - The goal's own track
+     * @returns {Object} The claims, summed
+     */
+    function claimsWithout(track) {
+        const others = entries.filter((entry) => !track || entry.track !== track);
+        /** @type {Map<string, Object>} rate key → what has been taken from it, and by whom */
+        const rates = new Map();
+        /** @type {Map<string, {count: number, goals: Array<string>}>} held stock earlier goals need, by item */
+        const stock = new Map();
+        const spent = new Map();
+        const worn = new Map();
+        const unknownCostGoals = [];
+        const add = (map, key, count) => map.set(key, num(map.get(key)) + count);
+
+        for (const entry of others) {
+            for (const line of entry.lines) {
+                const claim = stock.get(line.itemHrid) || { count: 0, goals: [] };
+                claim.count += line.count;
+                if (!claim.goals.includes(entry.title)) claim.goals.push(entry.title);
+                stock.set(line.itemHrid, claim);
+            }
+            for (const [itemHrid, count] of entry.spent) add(spent, itemHrid, count);
+            for (const [itemHrid, count] of entry.worn) add(worn, itemHrid, count);
+            for (const { rate, gold } of entry.legs) {
+                const key = rateKey(rate);
+                const claim = rates.get(key) || {
+                    cap: num(wholeCaps.get(key)),
+                    label: rate.sustainable?.unitLabel || rate.itemName || rate.label || 'that method',
+                    goldPerHour: num(rate.goldPerHour),
+                    claimed: 0,
+                    goals: [],
+                };
+                claim.claimed += num(gold);
+                if (!claim.goals.includes(entry.title)) claim.goals.push(entry.title);
+                rates.set(key, claim);
+            }
+            if (entry.unknown && !unknownCostGoals.includes(entry.title)) unknownCostGoals.push(entry.title);
+        }
+        const gold = others.filter((entry) => entry.alloc > 0);
+        return {
+            rates,
+            stock,
+            spent,
+            worn,
+            unknownCostGoals,
+            goldClaims: gold.map(({ title, alloc }) => ({ title, gold: alloc })),
+            goldClaimed: gold.reduce((sum, { alloc }) => sum + alloc, 0),
+        };
+    }
 
     /**
      * The same rate, with what earlier goals took already gone from its ceiling.
      * @param {Object} rate - A gold rate
+     * @param {Map<string, Object>} claims - From {@link claimsWithout}
      * @returns {Object} The rate, or a copy of it with a smaller cap
      */
-    function afterClaims(rate) {
+    function afterClaims(rate, claims) {
         const cap = sustainableGold(rate);
         // Nothing limits it, so nothing can be taken from it
         if (!Number.isFinite(cap)) return rate;
@@ -551,9 +603,26 @@ export function createResourceLedger(startingGold = 0) {
          * with how many providers happen to ask.
          *
          * @param {Object} context - The planning context
+         * @param {Object} [asking] - The goal asking
+         * @param {string|null} [asking.track] - The work it does ({@link goalTrack}): an earlier goal's claim for the
+         *   same work is this goal's own
+         * @param {Array<string>} [asking.sharers] - Ids of the other goals on that track, whose stored reservations
+         *   are for this goal's work too
+         * @param {number} [asking.sharedGold] - Coins from {@link sharedTraining}, already set aside for training
+         *   this goal needs as well
          * @returns {Object} A context with the remainder in it
          */
-        view(context) {
+        view(context, { track = null, sharers = [], sharedGold = 0 } = {}) {
+            const {
+                rates: claims,
+                stock,
+                spent,
+                worn,
+                unknownCostGoals,
+                goldClaims,
+                goldClaimed,
+            } = claimsWithout(track);
+            const gold = Math.max(0, startingGold - goldClaimed) + sharedGold;
             let decorated = null;
             let unaffordable = [];
 
@@ -572,12 +641,12 @@ export function createResourceLedger(startingGold = 0) {
              * @returns {void}
              */
             function build() {
-                const available = Math.max(0, startingGold - goldClaimed);
+                const available = gold;
                 const affordable = [];
                 unaffordable = [];
 
                 for (const rate of ask(context, 'goldRates', [], []) || []) {
-                    const claimed = afterClaims(rate);
+                    const claimed = afterClaims(rate, claims);
                     const upfront = num(claimed.upfrontCost);
                     if (upfront > available) {
                         unaffordable.push({
@@ -602,22 +671,22 @@ export function createResourceLedger(startingGold = 0) {
                 // What the goals above have taken of the bag comes off what this one may plan against, in the
                 // order the goals are listed: the first goal to need a held item has it
                 owned: (itemHrid, goalId) => {
-                    const free = num(ask(context, 'owned', [itemHrid, goalId], 0));
-                    const taken = claimsApply() ? num(stockClaims.get(itemHrid)?.count) : 0;
-                    return Math.max(0, free - taken - num(spentStock.get(itemHrid)));
+                    const free = num(ask(context, 'owned', [itemHrid, goalId, sharers], 0));
+                    const taken = claimsApply() ? num(stock.get(itemHrid)?.count) : 0;
+                    return Math.max(0, free - taken - num(spent.get(itemHrid)));
                 },
                 // Worn +0 copies no goal above has already counted as its base
                 wornFree: (itemHrid) =>
-                    Math.max(0, num(ask(context, 'wornCount', [itemHrid, 0], 0)) - num(wornClaims.get(itemHrid))),
+                    Math.max(0, num(ask(context, 'wornCount', [itemHrid, 0], 0)) - num(worn.get(itemHrid))),
                 reservationNote: (short, itemHrid, goalId) => {
-                    const own = ask(context, 'reservationNote', [short, itemHrid, goalId], '');
-                    const claim = claimsApply() ? stockClaims.get(itemHrid) : null;
+                    const own = ask(context, 'reservationNote', [short, itemHrid, goalId, sharers], '');
+                    const claim = claimsApply() ? stock.get(itemHrid) : null;
                     if (!claim || !(claim.count > 0)) return own;
                     const who = claim.goals.map((title) => `"${title}"`).join(' and ');
                     const earlier = `${Math.max(0, Math.floor(num(short))).toLocaleString()} short — held for ${who} above`;
                     return own ? `${own}; ${earlier}` : earlier;
                 },
-                gold: Math.max(0, startingGold - goldClaimed),
+                gold,
                 goldRates: () => {
                     if (!decorated) build();
                     return decorated;
@@ -646,6 +715,41 @@ export function createResourceLedger(startingGold = 0) {
         },
 
         /**
+         * Coins already set aside for training a plan needs too, where that is not the plan's own goal: the craft
+         * goal that has to reach Crafting 70 below a Crafting 80 goal.
+         *
+         * @param {Object} plan - A plan from {@link planGoal}
+         * @returns {number} Coins, at most what the training needs in the plan
+         */
+        sharedTraining(plan) {
+            return planParts(plan)
+                .filter((part) => part.training)
+                .reduce((sum, part) => {
+                    const entry = entries.find(({ track }) => track === part.track);
+                    const needs = part.steps.reduce((total, step) => total + stepSpend(step), 0);
+                    return sum + (entry ? Math.min(needs, entry.alloc) : 0);
+                }, 0);
+        },
+
+        /**
+         * Say, on the steps a plan shares with a goal above it, what is shared and not needed twice.
+         * @param {Object} plan - A plan from {@link planGoal}, not recorded yet
+         * @returns {void}
+         */
+        noteShared(plan) {
+            for (const part of planParts(plan)) {
+                const entry = part.track && entries.find(({ track }) => track === part.track);
+                const step = part.steps.filter((open) => !open.done && open.kind !== 'earn').pop();
+                // A goal above that is already reached has no work to share
+                if (!entry?.steps.some((open) => !open.done) || !step) continue;
+                step.details = {
+                    ...step.details,
+                    ledgerNotes: [...(step.details.ledgerNotes || []), sharedNote(part, entry)],
+                };
+            }
+        },
+
+        /**
          * Take what a finished plan spends out of the pot.
          *
          * Read off the plan rather than returned by the planners, because the
@@ -657,78 +761,159 @@ export function createResourceLedger(startingGold = 0) {
         record(plan) {
             if (!plan) return;
 
-            // The held stock this plan needs is spoken for, as the reservation ledger would hold it: the full
-            // requirement, so what it holds towards it is not free to the goals below
-            for (const line of reservationLines(plan)) {
-                const claim = stockClaims.get(line.itemHrid) || { count: 0, goals: [] };
-                claim.count += line.count;
-                if (!claim.goals.includes(plan.title)) claim.goals.push(plan.title);
-                stockClaims.set(line.itemHrid, claim);
-            }
-
-            // The +0 copy an equipment goal enhances (or already is) is kept, not free to sell below. A worn copy
-            // is used first and is never in the bag alchemy sells from; only a copy from the bag comes off it
-            for (const step of plan.steps || []) {
-                const base = step.details;
-                if (plan.type !== 'equipment' || base?.ownedEnhancementLevel !== 0 || !base.itemHrid) continue;
-                const claimed = base.baseFromBag === false ? wornClaims : spentStock;
-                claimed.set(base.itemHrid, num(claimed.get(base.itemHrid)) + 1);
-                break;
-            }
-
-            for (const step of plan.steps || []) {
-                if (step.done) continue;
-                for (const leg of step.details?.legs || []) {
-                    const cap = sustainableGold(leg?.rate);
-                    if (!Number.isFinite(cap) || !(num(leg.gold) > 0)) continue;
-
-                    // Copies a leg eats are gone from the bag for every goal below, whatever the reservation
-                    // ledger says: it never hears about alchemy
-                    if (eatsHeldStock(leg.rate)) {
-                        const eaten = num(leg.gold) / num(leg.rate.sustainable.goldPerUnit);
-                        spentStock.set(leg.rate.itemHrid, num(spentStock.get(leg.rate.itemHrid)) + eaten);
+            for (const part of planParts(plan)) {
+                for (const { rate } of part.legs) {
+                    const key = rateKey(rate);
+                    // The whole cap: later goals see a decorated copy, so reading the cap off them would ratchet it
+                    // down twice (and the copies the goal held for itself are still in the stack the cap describes)
+                    if (!wholeCaps.has(key)) {
+                        wholeCaps.set(key, num(rate.sustainable?.beforeHeld, sustainableGold(rate)));
                     }
-
-                    const key = rateKey(leg.rate);
-                    const claim = claims.get(key) || {
-                        // The cap as the *first* goal to reach it saw it, which is the
-                        // whole cap: later goals see a decorated copy, so reading the
-                        // cap off them would ratchet it down twice (and the copies that goal
-                        // held for itself are still in the stack the cap describes)
-                        cap: Number.isFinite(Number(leg.rate.sustainable?.beforeHeld))
-                            ? Number(leg.rate.sustainable.beforeHeld)
-                            : cap,
-                        label: leg.rate.sustainable?.unitLabel || leg.rate.itemName || leg.rate.label || 'that method',
-                        goldPerHour: num(leg.rate.goldPerHour),
-                        claimed: 0,
-                        goals: [],
-                    };
-                    claim.claimed += num(leg.gold);
-                    if (!claim.goals.includes(plan.title)) claim.goals.push(plan.title);
-                    claims.set(key, claim);
                 }
-            }
 
-            const available = Math.max(0, startingGold - goldClaimed);
-            // A gold goal holds coins rather than spending them, and holding is
-            // just as exclusive: the same 50M cannot be both kept and spent
-            const wanted = plan.type === 'gold' ? num(plan.goal?.amount) : num(plan.totals?.goldSpend);
-            const used = Math.min(available, wanted);
-            if (used > 0) {
-                goldClaimed += used;
-                goldClaims.push({ title: plan.title, gold: used });
-            }
-
-            // Reserved only what was priced (`wanted` above), so a goal with an
-            // unpriced spend leaves the rest of its real cost unclaimed. Every
-            // goal planned after it inherits that gap. A vendor price is a floor, so
-            // it leaves the same gap.
-            const partlyPriced = plan.totals?.costKnown === false || plan.totals?.costFloor;
-            if (partlyPriced && !unknownCostGoals.includes(plan.title)) {
-                unknownCostGoals.push(plan.title);
+                const index = part.track ? entries.findIndex(({ track }) => track === part.track) : -1;
+                const above = entries[index];
+                // A goal above already goes at least as far: this one adds nothing
+                if (above && above.level >= part.level) continue;
+                if (above) entries.splice(index, 1);
+                const free = Math.max(0, startingGold - entries.reduce((sum, entry) => sum + entry.alloc, 0));
+                entries.push({
+                    ...part,
+                    // Training inside another goal's plan carries no legs or stock of its own, so what the goal it
+                    // replaces took for the shared part stays taken
+                    ...(above && part.training
+                        ? { legs: above.legs, lines: above.lines, spent: above.spent, worn: above.worn }
+                        : {}),
+                    alloc: Math.min(free, part.need),
+                });
             }
         },
     };
+}
+
+/**
+ * The piece of work a goal is: a skill, a house room or an item climbs from where it stands now, so two goals on
+ * the same one overlap from the start.
+ *
+ * Coins have no track: a gold goal holds its coins apart from every other goal's.
+ *
+ * @param {Object} goal - A normalised goal
+ * @param {(itemHrid: string) => string} [liveHrid] - The name the game lists an item under now
+ * @returns {string|null} A key, or null when the goal shares its work with none
+ */
+function goalTrack(goal, liveHrid = (itemHrid) => itemHrid) {
+    if (goal?.type === 'skill' && goal.skillHrid) return `skill|${goal.skillHrid}`;
+    if (goal?.type === 'house' && goal.roomHrid) return `house|${goal.roomHrid}`;
+    if (goal?.type === 'equipment' && goal.itemHrid) return `item|${liveHrid(goal.itemHrid)}`;
+    return null;
+}
+
+/**
+ * A plan split into the pieces of work it is made of: its own goal's, and any training it does on the way.
+ *
+ * @param {Object} plan - A plan from {@link planGoal}
+ * @returns {Array<{track: string|null, training: boolean, level: number, title: string, steps: Array<Object>, need: number,
+ *   unknown: boolean, legs: Array<Object>, lines: Array<Object>, spent: Map<string, number>,
+ *   worn: Map<string, number>}>} Per piece: how far it goes, its steps, the coins it claims, whether part of its
+ *   cost is unpriced, the capped earning legs it uses, the stock it reserves, the held copies it takes out of the
+ *   bag where the reservation ledger never hears of it (alchemy, and the +0 copy an equipment goal enhances), and
+ *   the worn +0 copy it starts from
+ */
+function planParts(plan) {
+    const goal = plan?.goal;
+    const steps = plan?.steps || [];
+    // The steps name the item as the game lists it now, which a goal saved under an old hrid does not
+    const named = steps.find((step) => step.kind !== 'train' && step.details?.itemHrid)?.details.itemHrid;
+    const own = {
+        track: goalTrack(goal, (itemHrid) => named || itemHrid),
+        training: false,
+        level: num(goal?.targetLevel, num(goal?.enhancementLevel)),
+        title: plan?.title,
+        steps: [],
+        // The stock this plan needs is spoken for, as the reservation ledger would hold it: the full requirement,
+        // so what it holds towards it is not free to the goals below
+        lines: reservationLines(plan),
+        legs: [],
+        spent: new Map(),
+        worn: new Map(),
+    };
+    const trained = new Map();
+    for (const step of steps) {
+        const skillHrid = plan.type === 'equipment' && step.kind === 'train' ? step.details?.skillHrid : null;
+        if (!skillHrid) {
+            own.steps.push(step);
+            continue;
+        }
+        const track = `skill|${skillHrid}`;
+        trained.set(track, {
+            ...own,
+            track,
+            training: true,
+            level: num(step.details.targetLevel),
+            steps: [step],
+            // Its own, not the collections spread from `own`: those fill below, and would count once per part
+            lines: [],
+            legs: [],
+            spent: new Map(),
+            worn: new Map(),
+            need: step.done ? 0 : Math.max(0, -num(step.goldDelta)),
+            unknown: !step.done && step.costKnown === false,
+        });
+    }
+
+    // The +0 copy an equipment goal enhances (or already is) is kept, not free to sell below. A worn copy
+    // is used first and is never in the bag alchemy sells from; only a copy from the bag comes off it
+    const base = plan?.type === 'equipment' ? steps.find((step) => step.details?.ownedEnhancementLevel === 0) : null;
+    if (base?.details.itemHrid)
+        (base.details.baseFromBag === false ? own.worn : own.spent).set(base.details.itemHrid, 1);
+
+    for (const step of steps) {
+        if (step.done) continue;
+        for (const leg of step.details?.legs || []) {
+            if (!Number.isFinite(sustainableGold(leg?.rate)) || !(num(leg.gold) > 0)) continue;
+            own.legs.push(leg);
+            // Copies a leg eats are gone from the bag for every goal below, whatever the reservation
+            // ledger says: it never hears about alchemy
+            if (!eatsHeldStock(leg.rate)) continue;
+            const eaten = num(leg.gold) / num(leg.rate.sustainable.goldPerUnit);
+            own.spent.set(leg.rate.itemHrid, num(own.spent.get(leg.rate.itemHrid)) + eaten);
+        }
+    }
+
+    const training = [...trained.values()];
+    // A gold goal holds coins rather than spending them, and holding is
+    // just as exclusive: the same 50M cannot be both kept and spent
+    own.need =
+        plan?.type === 'gold'
+            ? num(goal?.amount)
+            : Math.max(0, num(plan?.totals?.goldSpend) - training.reduce((sum, part) => sum + part.need, 0));
+    // Claimed only where priced, so a goal with an unpriced spend leaves the rest of its real cost unclaimed.
+    // Every goal planned after it inherits that gap. A vendor price is a floor, so it leaves the same gap.
+    own.unknown =
+        Boolean(plan?.totals?.costFloor) ||
+        (plan?.totals?.costKnown === false &&
+            (!training.some((part) => part.unknown) ||
+                own.steps.some((step) => !step.done && step.costKnown === false)));
+    return [...training, own];
+}
+
+/**
+ * How much of a plan's work a goal above it already counts.
+ * @param {Object} part - The plan's piece of work, from {@link planParts}
+ * @param {Object} entry - The same work as the goals above need it
+ * @returns {string} A note for the step
+ */
+function sharedNote(part, entry) {
+    if (part.level <= entry.level) return `All of this is part of '${entry.title}' and is needed only once`;
+
+    const open = entry.steps.filter((step) => !step.done && step.kind !== 'earn');
+    const hours = open.reduce((sum, step) => sum + num(step.timeHours), 0);
+    const gold = open.reduce((sum, step) => sum + num(step.goldDelta), 0);
+    const parts = [];
+    if (hours > 0) parts.push(timeReadable(Math.round(hours * 3600)));
+    if (Math.round(gold) !== 0 && !entry.unknown)
+        parts.push(`${coins(Math.abs(gold))} coins ${gold < 0 ? 'spent' : 'earned'}`);
+    return `Includes the work for '${entry.title}'${parts.length ? ` (${parts.join(', ')})` : ''}, which is needed only once`;
 }
 
 /**
@@ -1970,7 +2155,8 @@ export function reservationLines(plan) {
             (other) => !other?.done && Array.isArray(other?.prerequisites) && other.prerequisites.includes(step?.id)
         );
         if (step?.done && !stillNeeded) continue;
-        const materials = step?.details?.allMaterials || step?.details?.materials;
+        // An enhancement names what it consumes in its shopping list
+        const materials = step?.details?.allMaterials || step?.details?.materials || step?.details?.shoppingList;
         for (const material of Array.isArray(materials) ? materials : []) {
             const count = Math.floor(num(material?.count));
             if (!material?.itemHrid || !(count > 0)) continue;
@@ -2006,15 +2192,68 @@ export function reservationLines(plan) {
 export function planGoals(goals, context = {}) {
     const list = Array.isArray(goals) ? goals : [];
     const ledger = createResourceLedger(num(context?.gold));
+    const asking = askingFor(list, context);
 
     const plans = [];
     for (const goal of list) {
-        const plan = planGoal(goal, ledger.view(context));
+        const own = asking(goal);
+        let plan = planGoal(goal, ledger.view(context, own));
         if (!plan) continue;
+        // Training a goal above already paid for is known only once the plan names it
+        const sharedGold = ledger.sharedTraining(plan);
+        if (sharedGold > 0) {
+            plan = planGoal({ ...goal, id: plan.goalId }, ledger.view(context, { ...own, sharedGold }));
+        }
+        ledger.noteShared(plan);
         ledger.record(plan);
         plans.push(plan);
     }
     return plans;
+}
+
+/**
+ * What {@link createResourceLedger}'s `view` needs to know of a goal, from the whole list.
+ * @param {Array<Object>} goals - Goals in the order they are displayed
+ * @param {Object} context - The planning context
+ * @returns {(goal: Object) => {track: string|null, sharers: Array<string>}} By goal
+ */
+function askingFor(goals, context) {
+    const trackOf = (goal) => goalTrack(goal, (hrid) => ask(context, 'liveItemHrid', [hrid], hrid) || hrid);
+    const byTrack = new Map();
+    for (const goal of goals) {
+        const track = trackOf(goal);
+        if (track && goal.id) byTrack.set(track, [...(byTrack.get(track) || []), goal.id]);
+    }
+    return (goal) => {
+        const track = trackOf(goal);
+        return { track, sharers: (byTrack.get(track) || []).filter((id) => id !== goal.id) };
+    };
+}
+
+/**
+ * What every plan claims of the bag together, for the reservation ledger: {@link reservationLines} per plan, with
+ * the stock two goals on one skill, room or item share claimed once, by the one that goes furthest.
+ *
+ * @param {Array<Object>} plans - Plans from {@link planGoals}
+ * @returns {Array<{plan: Object, lines: Array<{itemHrid: string, count: number}>}>} One entry per plan; no lines
+ *   where another plan's claim covers it
+ */
+export function reservationClaims(plans) {
+    const claims = plans.map((plan) => ({ plan, lines: reservationLines(plan) }));
+    const furthest = new Map();
+    for (const claim of claims) {
+        const track = goalTrack(claim.plan.goal);
+        // A plan that could not read its bill claims nothing, so it cannot stand in for one that did
+        if (!track || !claim.lines.length) continue;
+        const best = furthest.get(track);
+        // An equipment goal names its target `enhancementLevel`, as `planParts` reads it
+        const level = ({ goal }) => num(goal?.targetLevel, num(goal?.enhancementLevel));
+        if (!best || level(claim.plan) > level(best.plan)) furthest.set(track, claim);
+    }
+    return claims.map((claim) => {
+        const best = furthest.get(goalTrack(claim.plan.goal));
+        return best && best !== claim ? { ...claim, lines: [] } : claim;
+    });
 }
 
 /**
@@ -2035,7 +2274,8 @@ export function ledgerViewFor(goals, plans, context, goalId) {
         const plan = byGoal.get(goal?.id);
         if (plan) ledger.record(plan);
     }
-    return ledger.view(context);
+    const asked = (Array.isArray(goals) ? goals : []).find((goal) => goal?.id === goalId);
+    return ledger.view(context, asked ? askingFor(goals, context)(asked) : {});
 }
 
 export default {
@@ -2046,6 +2286,7 @@ export default {
     planGoal,
     planGoals,
     reservationLines,
+    reservationClaims,
     RESERVATION_OWNER_PREFIX,
     planEarnings,
     describeLeg,

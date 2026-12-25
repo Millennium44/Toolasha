@@ -490,6 +490,23 @@ describe('calculateQueuedMaterialsForAction', () => {
             expect(map.get('/items/prime_catalyst')).toBe(6);
         });
 
+        test('neither is tied to its action, which is the same one for every item; a craft is', () => {
+            state.gameData.itemDetailMap['/items/sword'] = {
+                name: 'Sword',
+                enhancementCosts: [{ itemHrid: '/items/plank', count: 3 }],
+            };
+            state.gameData.actionDetailMap['/actions/enhancing/enhance'] = { type: '/action_types/enhancing' };
+            state.currentActions = [
+                queued('/actions/enhancing/enhance', { primaryItemHash: hash('/items/sword', 4) }),
+                queued('/actions/alchemy/coinify', { primaryItemHash: hash('/items/plank') }),
+                queued('/actions/crafting/table', { maxCount: 2, currentCount: 0 }),
+            ];
+            const map = calculateQueuedMaterialsForAction();
+            expect(map.get('/items/plank')).toBe(18 + 6 + 8);
+            expect(map.byAction('/items/plank')).toEqual({ '/actions/crafting/table': 8 });
+            expect(map.byAction('/items/sword@4')).toEqual({});
+        });
+
         test('alchemy is counted even when the action has no details of its own', () => {
             state.currentActions = [queued('/actions/alchemy/coinify', { primaryItemHash: hash('/items/egg') })];
             expect(calculateQueuedMaterialsForAction().get('/items/egg')).toBe(6);

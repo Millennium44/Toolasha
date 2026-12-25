@@ -77,6 +77,7 @@ import {
     shortfallNote,
 } from '../../utils/inventory-reservations.js';
 import { ENHANCEMENT_SOLVER_MAX_LEVEL } from '../../utils/game-maximums.js';
+import { goalPlanner } from '../../utils/bundle-bridge.js';
 
 /**
  * The owner this feature claims stock under, while its tabs are open.
@@ -109,6 +110,8 @@ let enhancementDomObserverUnregister = null;
 let unsubscribeRefresh = null;
 /** Unregisters the two setting listeners */
 let settingUnsubscribes = [];
+let unsubscribePanelReservations = null;
+let panelRedrawQueued = false;
 let processedPanels = new WeakSet();
 let processedEnhancingPanels = new WeakSet();
 let enhancingPanelWatchers = [];
@@ -290,10 +293,21 @@ export function describeMissingMaterials(materials, { note = '', withTotal = fal
     return { label, title: lines.join('\n'), count: buy.length };
 }
 
+/** Let go a shopping bill's claim no tab stands for */
+async function releaseStaleBill() {
+    try {
+        await release(RESERVATION_OWNER);
+    } catch (error) {
+        console.error('[MissingMats] Releasing a stale claim failed:', error);
+    }
+}
+
 /**
  * Initialize missing materials button feature
  */
 export function initialize() {
+    // No tabs are up yet: a bill's claim still standing was left by a page that closed on it
+    releaseStaleBill();
     cleanupObserver = setupMarketplaceCleanupObserver(handleMarketplaceCleanup, currentMaterialsTabs);
     autofillManager.initialize();
 
@@ -310,6 +324,8 @@ export function initialize() {
     // The button's missing list reads the action queue; a finite queue change
     // must redraw a panel already on screen
     unsubscribeRefresh = onActionPanelsRefresh((panel, value) => updateButtonForPanel(panel, value));
+    // It reads the reservation ledger too. A closed plan's claim is let go just after the next panel has drawn
+    unsubscribePanelReservations = onReservationsChanged(redrawPanelsForClaims);
 
     // Watch for Alchemy panels appearing
     alchemyDomObserverUnregister = domObserver.onClass(
@@ -362,6 +378,8 @@ export function cleanup() {
         unsubscribeRefresh();
         unsubscribeRefresh = null;
     }
+    unsubscribePanelReservations?.();
+    unsubscribePanelReservations = null;
 
     if (enhancementDomObserverUnregister) {
         enhancementDomObserverUnregister();
@@ -451,6 +469,27 @@ function processActionPanel(panel) {
     // Initial update if there's already a value
     performInitialUpdate(inputField, (value) => {
         updateButtonForPanel(panel, value);
+    });
+}
+
+/**
+ * Redraw the button of every open production panel, once per burst of ledger changes.
+ * @returns {void}
+ */
+function redrawPanelsForClaims() {
+    if (panelRedrawQueued) return;
+    panelRedrawQueued = true;
+    queueMicrotask(() => {
+        panelRedrawQueued = false;
+        // Turned off in between: the panels are no longer this feature's
+        if (!unsubscribePanelReservations) return;
+        document.querySelectorAll('[class*="SkillActionDetail_skillActionDetail"]').forEach((panel) => {
+            const input = processedPanels.has(panel) && findActionInput(panel);
+            if (input) updateButtonForPanel(panel, input.value);
+        });
+        document.querySelectorAll('[class*="SkillActionDetail_enhancingComponent"]').forEach((panel) => {
+            if (processedEnhancingPanels.has(panel)) updateEnhancementButton(panel);
+        });
     });
 }
 
@@ -1122,6 +1161,7 @@ async function handleEnhancementMissingMaterialsClick(
     storedUpgradeItemLevel = 0;
     storedAlchemyContext = null;
     storedMaterialList = null;
+    announceBillClosed();
 
     // Recalculate materials fresh (inventory may have changed since button was rendered)
     const freshMaterials = planRequirementLines(plan, {
@@ -1162,10 +1202,22 @@ function alchemyItemsPerAction(itemHrid) {
  * its per-attempt materials and its protection item), all tallied by `calculateQueuedMaterialsForAction`
  * so every bill subtracts the same queue. Infinite actions are skipped.
  * @param {string} itemHrid - Item HRID
- * @returns {number} Queued units
+ * @returns {{queued: number, queuedBy?: Object<string, number>}} Queued units, and which queued actions use them
  */
 function queuedAlchemyInput(itemHrid) {
-    return calculateQueuedMaterialsForAction(null).get(itemHrid) || 0;
+    return queuedFields(calculateQueuedMaterialsForAction(null), itemHrid);
+}
+
+/**
+ * The queue's hold on one stack, as the fields a `materialsFromList` line carries.
+ * @param {Map<string, number>} queue - From `calculateQueuedMaterialsForAction`
+ * @param {string} key - `itemHrid`, or `itemHrid@level` above +0
+ * @returns {{queued: number, queuedBy?: Object<string, number>}} The units, and which queued actions use them
+ */
+function queuedFields(queue, key) {
+    const queued = queue.get(key) || 0;
+    const queuedBy = queued > 0 ? queue.byAction?.(key) : null;
+    return { queued, ...(queuedBy ? { queuedBy } : {}) };
 }
 
 /**
@@ -1208,7 +1260,7 @@ function alchemyMaterials(ctx) {
         {
             itemHrid: ctx.itemHrid,
             count: numActions * alchemyItemsPerAction(ctx.itemHrid),
-            queued: ignoreQueue ? 0 : queuedAlchemyInput(ctx.itemHrid),
+            ...(ignoreQueue ? { queued: 0 } : queuedAlchemyInput(ctx.itemHrid)),
         },
     ];
     if (ctx.catalyst?.catalystHrid && ctx.catalyst.successRate > 0) {
@@ -1216,13 +1268,13 @@ function alchemyMaterials(ctx) {
             numActions * ctx.catalyst.successRate * (1 - (ctx.catalyst.keptShare || 0)) - 1e-9
         );
         // The queue tally already holds every queued use of the catalyst, as an item and as a catalyst
-        const catalystQueued = ignoreQueue ? 0 : queuedAlchemyInput(ctx.catalyst.catalystHrid);
+        const catalystQueued = ignoreQueue ? { queued: 0 } : queuedAlchemyInput(ctx.catalyst.catalystHrid);
         if (ctx.catalyst.catalystHrid === ctx.itemHrid) {
             // The item being alchemized is also the catalyst (a catalyst coinified or decomposed):
             // one stack feeds both roles, so it is one line, not two that each see the whole bag
             lines[0].count += catalystCount;
         } else {
-            lines.push({ itemHrid: ctx.catalyst.catalystHrid, count: catalystCount, queued: catalystQueued });
+            lines.push({ itemHrid: ctx.catalyst.catalystHrid, count: catalystCount, ...catalystQueued });
         }
     }
     return materialsFromList(lines, RESERVATION_OWNER);
@@ -1369,6 +1421,7 @@ async function handleAlchemyMissingMaterialsClick(ctx) {
     storedMaterialList = null;
     storedUpgradeItemLevel = 0;
     storedAlchemyContext = { ...ctx };
+    announceBillClosed();
 
     // Fresh: the bag may have moved since the button was drawn
     const freshMaterials = alchemyMaterials(storedAlchemyContext);
@@ -1473,6 +1526,7 @@ async function handleMissingMaterialsClick(
     storedMaterialList = null;
     storedAlchemyContext = null;
     storedUpgradeItemLevel = level;
+    announceBillClosed();
 
     if (!(await openWhereBought(freshMaterials))) return;
 
@@ -1522,7 +1576,8 @@ async function claimOpenBill(materials) {
             count: material.required + (material.openFilled || 0),
             enhancementLevel: material.enhancementLevel || 0,
         })),
-        { label: 'Missing materials panel' }
+        // The craft the bill is for: that craft's own plan must not read this as another plan's claim
+        { label: 'Missing materials panel', actions: storedActionHrid ? [storedActionHrid] : [] }
     );
 }
 
@@ -2526,6 +2581,7 @@ function handleMarketplaceCleanup() {
     storedMaterialList = null;
     storedAlchemyContext = null;
     autofillManager.clearQuantity();
+    announceBillClosed();
 }
 
 /**
@@ -2545,7 +2601,9 @@ function handleMarketplaceCleanup() {
  *
  * A line may also carry `queued`: units the finite action queue will already
  * consume, which are not this bill's to spend either (the Alchemy panel's bill
- * passes it; every other caller leaves it out and gets 0, as before).
+ * passes it; every other caller leaves it out and gets 0, as before), and
+ * `queuedBy`, those units by queued action: the ones a plan's own queued step
+ * will use are in that plan's claim too and are deducted once.
  *
  * @param {Array<{itemHrid: string, count: number, enhancementLevel?: number, queued?: number}>} lines - What
  *   is needed, in total
@@ -2555,9 +2613,11 @@ function handleMarketplaceCleanup() {
  *   calls this, and it must go on meaning "the ledger is not part of these figures"
  * @param {Map<string, number>} [ownedInBag] - Bag units required as separate owned inputs,
  *   keyed by item hrid with `@level` for enhanced copies. They cannot also satisfy a purchase line.
+ * @param {string|null} [forAction] - The action the bill is for, see `reservationDetail`
+ * @param {string|null} [enhancing] - The item the bill enhances, see `reservationDetail`
  * @returns {Array<Object>} Material objects for `createMaterialTab`
  */
-export function materialsFromList(lines, ownerId = null, ownedInBag = new Map()) {
+export function materialsFromList(lines, ownerId = null, ownedInBag = new Map(), forAction = null, enhancing = null) {
     const inventory = dataManager.getInventory?.() || [];
     const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap || {};
     const out = [];
@@ -2597,23 +2657,25 @@ export function materialsFromList(lines, ownerId = null, ownedInBag = new Map())
                 openFilled
         );
         const queued = Math.max(0, Math.floor(Number(line.queued) || 0));
+        const asker = {
+            excludeOwner: ownerId,
+            forAction,
+            ...(enhancing ? { enhancing } : {}),
+            ...(queued > 0 && line.queuedBy ? { queuedBy: line.queuedBy } : {}),
+        };
         const key = level > 0 ? `${line.itemHrid}@${level}` : line.itemHrid;
         const owned = ownedInBag.get(key) || 0;
         // The separate owned inputs get their physical bag copies first. A
         // purchase line can use only the remainder, even though both roles
         // are excluded together as this bill's own reservation in the ledger.
         // Stock another plan has claimed or the queue will eat is unavailable too.
-        const unclaimed = ownerId
-            ? effectiveInventory(line.itemHrid, level, { excludeOwner: ownerId, held: have })
-            : have;
+        const unclaimed = ownerId ? effectiveInventory(line.itemHrid, level, { ...asker, held: have }) : have;
         const available = Math.max(0, unclaimed - queued - owned);
         const missing = Math.max(0, required - available);
-        const reserved = ownerId ? reservedElsewhere(line.itemHrid, level, { excludeOwner: ownerId }) : 0;
+        const reserved = ownerId ? reservedElsewhere(line.itemHrid, level, asker) : 0;
         // Only when a claim is what put the line short: an empty bag needs no explanation
         const reservedNote =
-            missing > 0 && have - queued - owned >= required
-                ? shortfallNote(missing, line.itemHrid, level, { excludeOwner: ownerId })
-                : '';
+            missing > 0 && have - queued - owned >= required ? shortfallNote(missing, line.itemHrid, level, asker) : '';
         out.push({
             itemHrid: line.itemHrid,
             itemName: details?.name || line.itemHrid.split('/').pop().replace(/_/g, ' '),
@@ -2651,7 +2713,14 @@ function withQueueSpent(lines) {
     return lines.map((line) => {
         if (!(Number(line.queued) > 0)) return line;
         const key = line.enhancementLevel > 0 ? `${line.itemHrid}@${line.enhancementLevel}` : line.itemHrid;
-        return { ...line, queued: Math.min(line.queued, live.get(key) || 0) };
+        const spent = { ...line, queued: Math.min(line.queued, live.get(key) || 0) };
+        if (line.queuedBy) {
+            const left = live.byAction?.(key) || {};
+            spent.queuedBy = Object.fromEntries(
+                Object.entries(line.queuedBy).map(([hrid, units]) => [hrid, Math.min(units, left[hrid] || 0)])
+            );
+        }
+        return spent;
     });
 }
 
@@ -2665,6 +2734,10 @@ function withQueueSpent(lines) {
  */
 function listMaterials(context) {
     const ownerId = context.ownerId || RESERVATION_OWNER;
+    // The goals this bill is shopping for: their claims are this bill's own materials
+    const goalOwners = (context.rooms || []).flatMap((room) => goalPlanner()?.houseClaimOwners?.(room) || []);
+    const notAgainst = goalOwners.length ? [ownerId, ...goalOwners] : ownerId;
+    const { enhancing } = context;
     const ownedMaterials = [];
     const ownedInBag = new Map();
     const inventory = dataManager.getInventory?.() || [];
@@ -2692,10 +2765,17 @@ function listMaterials(context) {
         // Reservations and queued crafts do not identify a source location.
         // Deduct them conservatively, once per stack, just as owned craft bases do.
         const used = claimed.get(key) || 0;
+        const hold = queuedFields(queued, key);
         const available = Math.max(
             0,
-            effectiveInventory(input.itemHrid, level, { excludeOwner: ownerId, held: have }) -
-                (queued.get(key) || 0) -
+            effectiveInventory(input.itemHrid, level, {
+                excludeOwner: notAgainst,
+                ...(enhancing ? { enhancing } : {}),
+                forAction: context.forAction,
+                held: have,
+                ...(hold.queuedBy ? { queuedBy: hold.queuedBy } : {}),
+            }) -
+                hold.queued -
                 used
         );
         claimed.set(key, used + required);
@@ -2717,7 +2797,7 @@ function listMaterials(context) {
         });
     }
     const lines = withQueueSpent(context.craftBill ? craftBillLinesNow(context) : context.lines);
-    return [...materialsFromList(lines, ownerId, ownedInBag), ...ownedMaterials];
+    return [...materialsFromList(lines, notAgainst, ownedInBag, context.forAction, enhancing), ...ownedMaterials];
 }
 
 /**
@@ -2761,7 +2841,8 @@ function craftActionsNow(craft) {
 
 /**
  * The lines of a craft bill: each craft's material requirement summed per stack, plus the `direct` items.
- * @param {{crafts: Array<Object>, direct: Array<Object>, queued: Object}} bill - The craft bill's descriptors
+ * @param {{crafts: Array<Object>, direct: Array<Object>, queued: Object, queuedBy?: Object}} bill - The craft
+ *   bill's descriptors
  * @returns {Array<Object>} Lines for `materialsFromList`
  */
 function craftBillLines(bill) {
@@ -2799,6 +2880,7 @@ function craftBillLines(bill) {
             count: line.count,
             ...(line.enhancementLevel > 0 ? { enhancementLevel: line.enhancementLevel } : {}),
             ...(queued > 0 ? { queued } : {}),
+            ...(queued > 0 && bill.queuedBy?.[queueKey] ? { queuedBy: bill.queuedBy[queueKey] } : {}),
             ...(line.onOrder > 0 ? { onOrder: line.onOrder } : {}),
         };
     });
@@ -2887,15 +2969,32 @@ function assertOwnedListAvailable(materials) {
  * @param {Object} [options] - Options
  * @param {string|null} [options.ownerId] - The caller's reservation-ledger owner id, when it
  *   keeps a claim of its own; without one the open tabs claim the bill themselves
+ * @param {string|null} [options.forAction] - The action the bill is for: another claim held for the same job (a
+ *   walk crafting it) is not counted against the bill
  * @param {Array<Object>} [options.ownedInputs] - Required owned copies, each naming itemHrid,
  *   enhancementLevel, count and sourceLocation. They are claimed but never offered as purchases.
+ * @param {string|null} [options.enhancing] - The item the bill is for enhancing or building: a goal's claim for
+ *   enhancing it is not counted against the bill
+ * @param {Array<string>} [options.rooms] - The house rooms the bill is for: their goals' claims are not either
  * @returns {Promise<boolean>} Whether the marketplace opened and the tabs were drawn
  */
-export async function openMaterialsList(lines, { ownerId = null, ownedInputs = [], craftBill = null } = {}) {
+export async function openMaterialsList(
+    lines,
+    { ownerId = null, forAction = null, ownedInputs = [], craftBill = null, enhancing = null, rooms = [] } = {}
+) {
     const wanted = (lines || []).filter((line) => line?.itemHrid && Number(line.count) > 0);
     if (!wanted.length) return false;
     const characterId = dataManager.getCurrentCharacterId?.();
-    const context = structuredClone({ lines: wanted, ownerId, ownedInputs, characterId, craftBill });
+    const context = structuredClone({
+        lines: wanted,
+        ownerId,
+        forAction,
+        ownedInputs,
+        characterId,
+        craftBill,
+        enhancing,
+        rooms,
+    });
     // A line may carry `onOrder`, resting buy-order units its count was already netted by. Snapshot those
     // orders now, before anything awaits, so their own fills are not subtracted a second time as stock
     for (const line of context.lines) {
@@ -2915,6 +3014,7 @@ export async function openMaterialsList(lines, { ownerId = null, ownedInputs = [
     storedUpgradeItemLevel = 0;
     storedAlchemyContext = null;
     storedMaterialList = context;
+    announceBillClosed();
 
     // A caller that keeps a claim of its own has already made it (the crafting
     // plan does, on the click that opened this); only an anonymous bill is
@@ -2941,6 +3041,29 @@ export async function openMaterialsList(lines, { ownerId = null, ownedInputs = [
     // figures after the release above, without claiming the same bill twice.
     if (isCurrent()) updateTabsOnInventoryChange({ claim: false });
     return isCurrent();
+}
+
+const billListeners = new Set();
+
+/**
+ * Hear of the open bill being closed or replaced, so that what was kept for it can be let go.
+ * @param {() => void} listener - Called after `openBillOwner` may have changed
+ * @returns {() => void} Unsubscribe
+ */
+export function onBillClosed(listener) {
+    billListeners.add(listener);
+    return () => billListeners.delete(listener);
+}
+
+/** Tell the listeners the bill that was open is gone */
+function announceBillClosed() {
+    for (const listener of [...billListeners]) {
+        try {
+            listener();
+        } catch (error) {
+            console.error('[MissingMats] A bill listener failed:', error);
+        }
+    }
 }
 
 /**
@@ -3042,6 +3165,8 @@ export async function openCraftBill(crafts, direct = []) {
             ...(item?.onOrder ? { onOrder: item.onOrder } : {}),
         })),
         queued: queuedMap ? Object.fromEntries(queuedMap) : {},
+        // The same units by queued action, so a plan's claim and its queued step are deducted once
+        queuedBy: Object.fromEntries([...(queuedMap || [])].map(([key]) => [key, queuedMap.byAction?.(key)])),
     };
     return openMaterialsList(craftBillLines(bill), { craftBill: specs.some((spec) => spec.keyHrid) ? bill : null });
 }

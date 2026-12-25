@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Guided walks and goals keep their materials reserved
+
+- A crafting walk's reservation follows your bag as crafts land, lasts through long crafts and ends when the walk does.
+- A goal's expected enhancing materials are reserved, so bulk sell no longer offers them. Enhancing that goal's own item still counts them as yours.
+- Finishing or removing a goal, or turning the Goal Planner off, lets its materials go.
+- The House panel no longer reports a shortfall because of that room's own goal.
+- Two tabs or devices no longer erase each other's reservations, and one left by a reload is released.
+
 ### Saves hold up when the page closes or the disk refuses
 
 - A save still waiting when you close or reload the page is now written, and one that failed is no longer lost when a newer one follows.
