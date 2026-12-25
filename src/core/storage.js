@@ -592,7 +592,7 @@ class Storage {
         // match its version and create its stores even before we use them.
         this.dbVersion = 20;
         this.saveDebounceTimers = new Map(); // Per-key debounce timers
-        this.pendingWrites = new Map(); // Per-key pending write data: {value, storeName, resolvers, generation}
+        this.pendingWrites = new Map(); // Per-key pending write data: {value, storeName, resolvers, since, generation}
         this._writeGeneration = new Map(); // Per-key monotonic generation counter, for write ownership
         // Per-key consecutive flush failures. A value IndexedDB refuses to store at all
         // (un-cloneable, or bigger than the space that will ever be free) is requeued by
@@ -647,6 +647,11 @@ class Storage {
          */
         this._retryGuards = new Set();
         this.SAVE_DEBOUNCE_DELAY = 3000; // 3 seconds
+        /**
+         * The longest a debounced write is put off by newer writes of its key. Without it a key written more often
+         * than the debounce delay was never saved while the writes went on, and its callers never answered.
+         */
+        this.SAVE_MAX_WAIT = 30_000;
         /** A fold's answer for "delete the key" — see {@link FOLD_DELETE} */
         this.FOLD_DELETE = FOLD_DELETE;
 
@@ -3077,6 +3082,10 @@ class Storage {
      * a dropped connection, an aborted transaction, a full disk — requeues the value
      * without a timer, so the next flushAll() or the next write to the same key
      * retries it instead of the value being lost.
+     *
+     * Each write of a key restarts the delay, up to `SAVE_MAX_WAIT` after the first one still unsaved; from then
+     * on the timer is due at once. It is the same timer either way, so what it writes (the newest value, or the
+     * folds composed) and whom it answers do not depend on which limit set it.
      * @param {string} key - Storage key
      * @param {*} value - Value to store
      * @param {string} storeName - Object store name
@@ -3109,6 +3118,13 @@ class Storage {
         const beneath = this._foldBeneath(timerKey, fold, existing, overInFlight);
         const composed = beneath ? foldOverQueued(fold, key, value, beneath) : null;
 
+        // Not carried by an entry a failed write put back: a store that refuses is then tried once per wait
+        const since = existing?.since ?? this._now();
+        // While the page closes, `flushAll` lands the queue; a timer due at once would only find no connection
+        const delay = this._closingForTeardown
+            ? this.SAVE_DEBOUNCE_DELAY
+            : Math.max(0, Math.min(this.SAVE_DEBOUNCE_DELAY, since + this.SAVE_MAX_WAIT - this._now()));
+
         const generation = (this._writeGeneration.get(timerKey) || 0) + 1;
         this._writeGeneration.set(timerKey, generation);
         // A plain value replaces the key. Once its timer fires it is in neither `pendingWrites` nor the queue
@@ -3118,6 +3134,7 @@ class Storage {
             value,
             storeName,
             resolvers,
+            since,
             generation,
             fold: composed ? composed.fold : fold,
             over: composed ? composed.over : null,
@@ -3276,7 +3293,7 @@ class Storage {
                 for (const r of pending.resolvers) {
                     r(true);
                 }
-            }, this.SAVE_DEBOUNCE_DELAY);
+            }, delay);
 
             this.saveDebounceTimers.set(timerKey, timer);
         });
@@ -3953,16 +3970,19 @@ class Storage {
         const writes = Array.from(this.pendingWrites.entries());
         if (writes.length === 0) return;
 
-        /** @type {Map<string, Array<{timerKey: string, key: string, pending: object}>>} */
+        /** @type {Map<string, Array<{timerKey: string, key: string, pending: object, waiting: Array<Function>}>>} */
         const byStore = new Map();
         for (const [timerKey, pending] of writes) {
             // Skip if a newer write has already replaced this entry.
             if (this.pendingWrites.get(timerKey) !== pending) continue;
 
             const key = timerKey.substring(timerKey.indexOf(':') + 1);
+            // Who asked for the value written here. A write asked for while the flush runs joins the same list for a
+            // newer value, and must not be told that this one landing saved it.
+            const item = { timerKey, key, pending, waiting: [...(pending.resolvers || [])] };
             const bucket = byStore.get(pending.storeName);
-            if (bucket) bucket.push({ timerKey, key, pending });
-            else byStore.set(pending.storeName, [{ timerKey, key, pending }]);
+            if (bucket) bucket.push(item);
+            else byStore.set(pending.storeName, [item]);
         }
 
         const flushes = [];
@@ -4070,7 +4090,7 @@ class Storage {
                         });
                     }
 
-                    for (const { timerKey, key, pending } of items) {
+                    for (const { timerKey, key, pending, waiting } of items) {
                         const success = writtenKeys.has(key);
                         if (success && this.pendingWrites.get(timerKey) === pending) {
                             // Only remove if no newer write claimed the slot mid-flush.
@@ -4099,7 +4119,7 @@ class Storage {
                                 this._flushFailures.set(timerKey, failures);
                             }
                         }
-                        for (const r of pending.resolvers || []) {
+                        for (const r of waiting) {
                             r(success);
                         }
                         // Same reasoning as the debounced failure path: the entry stays
