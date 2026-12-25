@@ -18,9 +18,10 @@ const mocks = vi.hoisted(() => ({
     itemPrices: {},
     marketPrices: {},
     productionCosts: {},
-    chainTimes: {},
+    chainActions: {},
     skills: null,
     efficiencyContext: {},
+    contextByType: {},
     buyMode: 'ask',
     bonusRevenue: null,
     bonusOptions: [],
@@ -45,7 +46,8 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => null } }));
 vi.mock('../../utils/efficiency.js', () => ({
     gourmetBonusFor: () => 0,
-    getActionEfficiencyContext: () => mocks.efficiencyContext,
+    calculateEfficiencyMultiplier: (percent) => 1 + percent / 100,
+    getActionEfficiencyContext: (action) => mocks.contextByType[action.type] ?? mocks.efficiencyContext,
 }));
 vi.mock('../../utils/bonus-revenue-calculator.js', () => ({
     calculateBonusRevenue: (_a, _b, _c, _d, options) => {
@@ -58,10 +60,10 @@ vi.mock('../enhancement/tooltip-enhancement.js', () => ({
         const cost = mocks.productionCosts[hrid];
         return (typeof cost === 'object' ? cost[mode] : cost) ?? 0;
     },
-    getProductionChainTime: (hrid) => mocks.chainTimes[hrid] ?? 0,
 }));
 vi.mock('../../utils/enhancement-pricing.js', async (importOriginal) => ({
     ...(await importOriginal()),
+    getProductionChainActions: (hrid) => mocks.chainActions[hrid] ?? [],
     getProductionCostDetailed: (hrid, mode) => {
         const cost = mocks.productionCosts[hrid];
         return { cost: (typeof cost === 'object' ? cost[mode] : cost) ?? 0, partial: mocks.partialCrafts.has(hrid) };
@@ -121,14 +123,28 @@ beforeEach(() => {
     mocks.itemPrices = {};
     mocks.marketPrices = {};
     mocks.productionCosts = {};
-    mocks.chainTimes = {};
+    mocks.chainActions = {};
     mocks.skills = [];
     mocks.efficiencyContext = {};
+    mocks.contextByType = {};
     mocks.buyMode = 'ask';
     profitCalculator._itemDetailMap = null;
     profitCalculator._actionDetailMap = null;
     profitCalculator._communityBuffMap = null;
 });
+
+/**
+ * Add a craft to the chain that makes the upgrade item.
+ * @param {string} hrid - The craft's action
+ * @param {number} seconds - Its base time
+ * @param {number} [level=1] - Its level requirement
+ * @returns {void}
+ */
+function addChainAction(hrid, seconds, level = 1) {
+    const type = `/action_types/${hrid.split('/')[2]}`;
+    mocks.initData.actionDetailMap[hrid] = { type, baseTimeCost: seconds * 1e9, levelRequirement: { level } };
+    (mocks.chainActions['/items/rune'] ??= []).push(hrid);
+}
 
 describe('calculateMaterialCosts', () => {
     test('applies the artisan reduction to regular inputs only', () => {
@@ -482,7 +498,7 @@ describe('calculateProfit — upgrade-item crafting chain time', () => {
             baseRequirement: 1,
             speedBonus: 0,
             personalSpeedBonus: 0,
-            efficiencyBreakdown: { totalEfficiency: 0, levelEfficiency: 0, effectiveRequirement: 1 },
+            efficiencyBreakdown: { totalEfficiency: 0, levelEfficiency: 0, effectiveRequirement: 1, effectiveLevel: 1 },
             efficiencyMultiplier: 1,
         };
     }
@@ -506,7 +522,7 @@ describe('calculateProfit — upgrade-item crafting chain time', () => {
                 outputItems: [{ itemHrid: '/items/upgraded', count: 1 }],
             },
         };
-        mocks.chainTimes['/items/rune'] = 30;
+        addChainAction('/actions/cheesesmithing/rune', 30);
         mocks.productionCosts['/items/rune'] = 400;
     }
 
@@ -551,6 +567,68 @@ describe('calculateProfit — upgrade-item crafting chain time', () => {
         expect(result.actionTime).toBeCloseTo(40, 6);
     });
 
+    test('the 3s minimum applies to each action, not to the action and its chain together', async () => {
+        upgradeRecipe();
+        mocks.chainActions = {};
+        addChainAction('/actions/cheesesmithing/rune', 6); // 2.4s at +150% speed, so it takes 3s
+        addChainAction('/actions/cheesesmithing/rune_base', 10); // 4s
+        mocks.efficiencyContext.speedBonus = 1.5;
+        mocks.efficiencyContext.actionTime = 2; // under the minimum too
+
+        const result = await profitCalculator.calculateProfit('/items/upgraded');
+
+        expect(result.actionTime).toBeCloseTo(3 + 3 + 4, 6);
+    });
+
+    test('a chain action runs at its own efficiency, which a lower level requirement raises', async () => {
+        upgradeRecipe();
+        mocks.chainActions = {};
+        addChainAction('/actions/cheesesmithing/rune', 30, 50);
+        Object.assign(mocks.efficiencyContext, {
+            efficiencyMultiplier: 1.2, // 10% from levels over a requirement of 90, 10% from gear
+            efficiencyBreakdown: {
+                totalEfficiency: 20,
+                levelEfficiency: 10,
+                effectiveRequirement: 90,
+                effectiveLevel: 100,
+            },
+        });
+
+        const result = await profitCalculator.calculateProfit('/items/upgraded');
+
+        // The chain action is 50 levels over its own requirement: 1.6x, so 30s of it costs 30 x 1.2 / 1.6 here
+        expect(result.actionTime).toBeCloseTo(20 + 22.5, 6);
+        // An hour holds the same number of both: 1.2 crafts per 42.5s
+        expect(result.actionsPerHour * result.efficiencyMultiplier * (20 / 1.2 + 30 / 1.6)).toBeCloseTo(3600, 6);
+    });
+
+    test('a chain action below its requirement gets no level efficiency, never a negative one', async () => {
+        upgradeRecipe();
+        mocks.chainActions = {};
+        addChainAction('/actions/cheesesmithing/rune', 30, 120);
+        mocks.efficiencyContext.efficiencyBreakdown = { totalEfficiency: 0, levelEfficiency: 0, effectiveLevel: 100 };
+
+        const result = await profitCalculator.calculateProfit('/items/upgraded');
+
+        expect(result.actionTime).toBeCloseTo(50, 6);
+    });
+
+    test('a chain action of another skill runs at the speed and efficiency of that skill', async () => {
+        upgradeRecipe();
+        mocks.chainActions = {};
+        addChainAction('/actions/tailoring/rune', 30);
+        mocks.efficiencyContext.speedBonus = 1;
+        mocks.contextByType['/action_types/tailoring'] = {
+            ...baseEfficiencyContext(),
+            speedBonus: 0.5,
+            efficiencyMultiplier: 2,
+        };
+
+        const result = await profitCalculator.calculateProfit('/items/upgraded');
+
+        expect(result.actionTime).toBeCloseTo(20 + 30 / 1.5 / 2, 6);
+    });
+
     test('a bid-side buy mode decides craft-vs-buy on the bid-priced craft cost', async () => {
         upgradeRecipe();
         mocks.buyMode = 'bid';
@@ -593,7 +671,7 @@ describe('calculateProfit — itemPrice reconciliation', () => {
             baseRequirement: 1,
             speedBonus: 0,
             personalSpeedBonus: 0,
-            efficiencyBreakdown: { totalEfficiency: 0, levelEfficiency: 0, effectiveRequirement: 1 },
+            efficiencyBreakdown: { totalEfficiency: 0, levelEfficiency: 0, effectiveRequirement: 1, effectiveLevel: 1 },
             efficiencyMultiplier: 1,
         };
         mocks.skills = [{ skillHrid: '/skills/cheesesmithing', level: 50 }];
@@ -828,7 +906,7 @@ describe('calculateProfit — enhancement carried through an upgrade craft', () 
             baseRequirement: 1,
             speedBonus: 0,
             personalSpeedBonus: 0,
-            efficiencyBreakdown: { totalEfficiency: 0, levelEfficiency: 0, effectiveRequirement: 1 },
+            efficiencyBreakdown: { totalEfficiency: 0, levelEfficiency: 0, effectiveRequirement: 1, effectiveLevel: 1 },
             efficiencyMultiplier: 1,
         };
         mocks.skills = [{ skillHrid: '/skills/cheesesmithing', level: 50 }];
@@ -914,7 +992,7 @@ describe('calculateProfit — enhancement carried through an upgrade craft', () 
     test('an enhanced input is bought, so the +0 upgrade item chain time is not charged', async () => {
         setup();
         mocks.settings.profitCalc_craftUpgradeItems = true;
-        mocks.chainTimes['/items/rune'] = 30;
+        addChainAction('/actions/cheesesmithing/rune', 30);
         mocks.productionCosts['/items/rune'] = 400;
         mocks.resolvedPrices['/items/rune'] = 1000; // crafting would win at +0
 

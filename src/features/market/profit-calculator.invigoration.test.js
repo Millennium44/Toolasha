@@ -35,6 +35,7 @@ vi.mock('../../utils/action-context.js', () => ({
 }));
 vi.mock('../../utils/efficiency.js', () => ({
     gourmetBonusFor: () => 0,
+    calculateEfficiencyMultiplier: (percent) => 1 + percent / 100,
     getActionEfficiencyContext: (_action, options) => mocks.efficiencyContext(options.actionContext?.drinkOutcome),
 }));
 vi.mock('../../utils/bonus-revenue-calculator.js', () => ({
@@ -42,7 +43,6 @@ vi.mock('../../utils/bonus-revenue-calculator.js', () => ({
 }));
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({
     getProductionCost: () => 0,
-    getProductionChainTime: () => 0,
 }));
 vi.mock('../../utils/enhancement-pricing.js', async (importOriginal) => ({
     ...(await importOriginal()),

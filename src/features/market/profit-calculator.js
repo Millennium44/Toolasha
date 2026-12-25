@@ -6,10 +6,9 @@
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import { getCommunityProductionEfficiency } from '../../utils/community-buffs.js';
-import { getActionEfficiencyContext } from '../../utils/efficiency.js';
+import { calculateEfficiencyMultiplier, getActionEfficiencyContext } from '../../utils/efficiency.js';
 import { calculateBonusRevenue } from '../../utils/bonus-revenue-calculator.js';
-import { getProductionChainTime } from '../enhancement/tooltip-enhancement.js';
-import { getProductionCostDetailed } from '../../utils/enhancement-pricing.js';
+import { getProductionChainActions, getProductionCostDetailed } from '../../utils/enhancement-pricing.js';
 import { getItemPrice, getItemPrices, getPricingMode } from '../../utils/market-data.js';
 import {
     INVIGORATION_ACTION_TYPES,
@@ -19,6 +18,7 @@ import {
     mixOutcomes,
     talismanStat,
 } from '../../utils/talisman-bonuses.js';
+import { MIN_ACTION_TIME_SECONDS } from '../../utils/profit-constants.js';
 import { resolveActionContext } from '../../utils/action-context.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import {
@@ -235,7 +235,6 @@ class ProfitCalculator {
             baseRequirement,
             speedBonus: equipmentSpeedBonus,
             personalSpeedBonus,
-            guildSpeedBonus = 0,
             efficiencyBreakdown,
             efficiencyMultiplier,
         } = effCtx;
@@ -255,7 +254,7 @@ class ProfitCalculator {
         const craftUpgradeItems =
             config.getSetting('profitCalc_craftUpgradeItems') && !config.getSetting('itemTooltip_detailedProfitFlat');
         if (actionDetails.upgradeItemHrid && craftUpgradeItems && upgradeLevel === 0 && !upgradeItemOwned) {
-            const upgradeChainTime = getProductionChainTime(actionDetails.upgradeItemHrid, upgradeCraftArtisanMode);
+            const upgradeChainTime = this.upgradeChainSeconds(actionDetails, effCtx, upgradeCraftArtisanMode);
             if (upgradeChainTime > 0) {
                 const resolved = resolveItemPrice(actionDetails.upgradeItemHrid, { context: 'profit', side: 'buy' });
                 // Same craft-vs-buy decision as calculateMaterialCosts, so the chain time is
@@ -267,9 +266,8 @@ class ProfitCalculator {
                     upgradeCraftArtisanMode
                 ).cost;
                 if (craftCost > 0 && (!(resolved.price > 0) || craftCost < resolved.price)) {
-                    const chainTimeWithSpeed =
-                        upgradeChainTime / (1 + equipmentSpeedBonus + personalSpeedBonus + guildSpeedBonus);
-                    effectiveActionTime += chainTimeWithSpeed;
+                    // The game's minimum action time applies to each action, not to the two together
+                    effectiveActionTime = Math.max(MIN_ACTION_TIME_SECONDS, actionTime) + upgradeChainTime;
                     upgradeChainCrafted = true;
                 }
             }
@@ -480,6 +478,49 @@ class ProfitCalculator {
             requiredLevel: effectiveRequirement, // For backwards compatibility
             pricingMode, // Pricing mode for display
         };
+    }
+
+    /**
+     * Seconds that crafting the upgrade item (and its own upgrade item, down the chain) adds to one action.
+     *
+     * Each chain action is timed as the character runs it: its own time with the speed bonuses and the game's minimum
+     * action time, and its own efficiency, which a lower level requirement raises. The caller multiplies the crafts of
+     * the whole chain by the final action's efficiency, so each time is stated at that efficiency.
+     *
+     * @param {Object} actionDetails - The final action
+     * @param {Object} effCtx - Its efficiency context (one Invigoration outcome)
+     * @param {string|null} artisanMode - See calculateProfit
+     * @returns {number} Seconds, 0 when nothing in the chain is timed
+     */
+    upgradeChainSeconds(actionDetails, effCtx, artisanMode) {
+        const actionDetailMap = this.getActionDetailMap();
+        let seconds = 0;
+        for (const chainHrid of getProductionChainActions(actionDetails.upgradeItemHrid, artisanMode)) {
+            const chain = actionDetailMap[chainHrid];
+            if (!chain) continue;
+            let speed = effCtx;
+            let multiplier;
+            if (chain.type === actionDetails.type) {
+                // Same skill, gear and drinks: only the level requirement differs
+                const { totalEfficiency, levelEfficiency, effectiveLevel } = effCtx.efficiencyBreakdown;
+                const requirement = (chain.levelRequirement?.level || 1) + (effCtx.actionLevelBonus || 0);
+                multiplier = calculateEfficiencyMultiplier(
+                    totalEfficiency - levelEfficiency + Math.max(0, effectiveLevel - requirement)
+                );
+            } else {
+                speed = getActionEfficiencyContext(chain, {
+                    isProduction: true,
+                    communityEfficiency: getCommunityProductionEfficiency(chain.type),
+                });
+                multiplier = speed.efficiencyMultiplier;
+            }
+            const time =
+                chain.baseTimeCost /
+                1e9 /
+                (1 + speed.speedBonus + speed.personalSpeedBonus + (speed.guildSpeedBonus || 0));
+            seconds += (Math.max(MIN_ACTION_TIME_SECONDS, time) * effCtx.efficiencyMultiplier) / multiplier;
+        }
+        return seconds;
     }
 
     /**
