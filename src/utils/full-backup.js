@@ -8,7 +8,7 @@
  */
 
 import storage from '../core/storage.js';
-import { chunkDeletionsKey, restoredTombstones } from './chunked-history.js';
+import { chunkDeletionsKey, restoredTombstones, rowsHiddenInBackup } from './chunked-history.js';
 import { flushPersistedRecords } from './persisted-record.js';
 import { isLiveSafeKey, isLivePullSafeKey } from './sync-merge-registry.js';
 
@@ -847,6 +847,44 @@ function leftOutKeys(storeName, leftOut, entries) {
 }
 
 /**
+ * A backup's records without the rows its own deletions hid when it was made, where those deletions stay out of the
+ * restore ({@link leftOutKeys}): one chunk of a chunked history was left out, and the others may still hold rows
+ * deleted while it could not be read. A chunk with nothing else in it stays out too, so this device keeps its own.
+ *
+ * The archive's permanent record hides a row stamped no later than its clear, or than the row's own deletion, as
+ * `isGone` in `features/market/listing-archive.js` has it.
+ * @param {string} storeName - Object store
+ * @param {Record<string, *>} entries - What the backup carries; not mutated
+ * @param {Set<string>} acting - The deletions keys left out of the restore
+ * @param {number|null} savedAt - When the backup was made, epoch ms, or null when it does not say
+ * @returns {Record<string, *>} `entries` itself when nothing in it was hidden
+ */
+function withoutHiddenRows(storeName, entries, acting, savedAt) {
+    if (![...acting].some((key) => Object.hasOwn(entries, key))) return entries;
+    const hidden = rowsHiddenInBackup(storeName, entries, acting, savedAt);
+    for (const { records, gone } of CHUNKED_TOMBSTONES[storeName] || []) {
+        for (const [key, rows] of Object.entries(entries)) {
+            const goneKey = `${gone}${chunkedRecordCharId(key, records)}`;
+            if (!Array.isArray(rows) || !acting.has(goneKey) || !isRecordMap(entries[goneKey])) continue;
+            const { clearedAt, removed } = entries[goneKey];
+            for (const row of rows) {
+                const stamp = Math.max(Number(row?.archivedAt) || 0, Number(row?.importedAt) || 0);
+                const at = Math.max(Number(clearedAt) || 0, Number(removed?.[String(row?.id)]) || 0);
+                if (at > 0 && stamp <= at) hidden.add(row);
+            }
+        }
+    }
+    if (hidden.size === 0) return entries;
+    const out = {};
+    for (const [key, value] of Object.entries(entries)) {
+        const kept = Array.isArray(value) ? value.filter((row) => !hidden.has(row)) : value;
+        if (!Array.isArray(value) || kept.length === value.length) out[key] = value;
+        else if (kept.length > 0) out[key] = kept;
+    }
+    return out;
+}
+
+/**
  * `entries` without some keys.
  * @param {Record<string, *>} entries - Not mutated
  * @param {...Set<string>} sets - Keys to leave out
@@ -1183,8 +1221,14 @@ async function importStores(payload, options, mark = { id: null }) {
             // locally.
             // Nor a record the backup was saved without, or a carried key that would act on this device's copy of it
             const untouched = leftOutKeys(storeName, payload.leftOut, payloadStores[storeName]);
+            const savedAt = Date.parse(payload.exportedAt);
             const stripped = withoutKeys(
-                stripExcludedKeys(storeName, payloadStores[storeName]),
+                withoutHiddenRows(
+                    storeName,
+                    stripExcludedKeys(storeName, payloadStores[storeName]),
+                    untouched.acting,
+                    Number.isFinite(savedAt) ? savedAt : null
+                ),
                 untouched.records,
                 untouched.acting
             );
@@ -1194,7 +1238,6 @@ async function importStores(payload, options, mark = { id: null }) {
                 keyedTombstoneKeys(storeName, stripped),
                 options.tombstoneBase?.[storeName]
             );
-            const savedAt = Date.parse(payload.exportedAt);
             /** For a deletions key the backup was saved without: the time by which it knew this device's deletions */
             const keepThrough = (key) => (untouched.records.has(key) && Number.isFinite(savedAt) ? savedAt : null);
             /** Deletions keys the reconciling wrote empty, this device's own copy being unreadable */

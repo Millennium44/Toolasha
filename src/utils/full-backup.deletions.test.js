@@ -15,7 +15,7 @@ vi.mock('../core/storage.js', () => {
         default: {
             FOLD_DELETE: Symbol('fold-delete'),
             isQuotaExceeded: () => false,
-            listStores: async () => ['alchemyHistory'],
+            listStores: async () => ['alchemyHistory', 'marketListings'],
             flushAll: async () => {},
             beginRestore: async () => {},
             finishRestore: vi.fn(),
@@ -69,6 +69,85 @@ beforeEach(() => {
     vi.restoreAllMocks();
     // Back to the reading stand-in: a test that makes reads fail must not reach the next one
     storage.tryGet.mockReset();
+});
+
+describe('a backup saved without one chunk, whose others still hold rows deleted before it', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const incomplete = (store, stores, missing, savedAt = Date.now()) => ({
+        formatVersion: 2,
+        exportedAt: new Date(savedAt).toISOString(),
+        stores: { [store]: stores },
+        leftOut: [{ store, records: 1, keys: [missing] }],
+    });
+
+    test('archived listings: a deleted or cleared one stays gone, and nothing else is hidden', async () => {
+        const { ListingArchive } = await import('../features/market/listing-archive.js');
+        const now = Date.now();
+        const listing = (id, archivedAt, extra = {}) => ({
+            id,
+            timestamp: Date.UTC(2026, 7, 2) + id,
+            itemHrid: '/items/holy_sword',
+            enhancementLevel: 0,
+            status: 'filled',
+            ...(archivedAt === null ? {} : { archivedAt }),
+            ...extra,
+        });
+        const REC = 'marketListingArchiveRec_c1_';
+        const GONE = 'marketListingArchiveGone_c1';
+        const carried = {
+            [`${REC}2026-08`]: [
+                listing(1, now - 5 * DAY), // cleared
+                listing(2, null), // from before the stamps existed: cleared
+                listing(3, now - 3 * DAY), // deleted on its own
+                listing(4, now - 3 * DAY), // never deleted
+                listing(5, now - 3 * DAY, { importedAt: now - DAY }), // imported again after its deletion
+            ],
+            [`${REC}2026-06`]: [listing(6, now - 5 * DAY)],
+            [GONE]: { clearedAt: now - 4 * DAY, removed: { 3: now - 2 * DAY, 5: now - 2 * DAY } },
+            [`marketListingArchiveRec_c2_2026-08`]: [listing(1, now - 5 * DAY)],
+        };
+        const file = incomplete('marketListings', carried, `${REC}2026-07`);
+
+        await importEverything(structuredClone(file));
+        expect((await new ListingArchive().read('c1')).map((row) => row.id)).toEqual([4, 5]);
+        // Nobody deleted this character's
+        expect((await new ListingArchive().read('c2')).map((row) => row.id)).toEqual([1]);
+
+        // On the device it was made on: its months the file lacks, and its deletions, are as they were
+        const own = { clearedAt: 0, removed: { 9: 5 } };
+        const july = [{ ...listing(7, now - 5 * DAY), timestamp: Date.UTC(2026, 6, 2) }];
+        const june = [{ ...listing(8, now - 5 * DAY), timestamp: Date.UTC(2026, 5, 2) }];
+        mock.db.set('marketListings', new Map([[`${REC}2026-07`, july], [`${REC}2026-06`, june], [GONE, own]])); // prettier-ignore
+        await importEverything(structuredClone(file));
+        expect(mock.db.get('marketListings').get(GONE)).toEqual(own);
+        expect((await new ListingArchive().read('c1')).map((row) => row.id)).toEqual([4, 5, 7, 8]);
+    });
+
+    test('another chunked history: judged by the deletions as they stood when it was saved', async () => {
+        const store = build();
+        const savedAt = Date.now() - 20 * DAY;
+        const stone = (row, daysBefore) => store._stoneFor(row, savedAt - daysBefore * DAY, false);
+        const key = (day) => `transmuteSessionsRec_c1_2026-08-0${day}`;
+        const file = incomplete(
+            STORE,
+            {
+                [key(1)]: [session('a', 1), session('kept', 1)],
+                [key(2)]: [session('b', 2, 9)],
+                [key(3)]: [session('c', 3)],
+                [TOMBS]: {
+                    a: stone(session('a', 1), 15), // aged out since, not then
+                    b: stone(session('b', 2, 5), 1), // played on after its deletion
+                    c: stone(session('c', 3), 31), // aged out by then: the row was showing
+                },
+            },
+            key(4),
+            savedAt
+        );
+        await importEverything(file);
+        expect((await build().load('c1')).map((row) => row.id)).toEqual(['kept', 'b', 'c']);
+        // No restore mark for a row the backup had deleted
+        expect(mock.db.get(STORE).get(TOMBS)).toBeUndefined();
+    });
 });
 
 describe('a backup made before the first deletion', () => {

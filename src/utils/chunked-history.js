@@ -588,6 +588,39 @@ export function restoredTombstones(storeName, entries, keepThrough = () => null)
 }
 
 /**
+ * The rows of a backup that its own deletions hid when it was made, for a restore that has to leave those deletions
+ * out (one of the character's chunks is missing from the file). A deleted row stays in its chunk on disk for as long
+ * as another chunk cannot be read, so without its deletion it came back.
+ *
+ * Judged as the history itself would have on that day: a deletion that had aged out, a copy written since and a set
+ * of deletions its mass-delete rule refuses hide nothing, and the rows stay.
+ * @param {string} storeName - Object store
+ * @param {Record<string, *>} entries - What the backup carries for the store
+ * @param {Set<string>} deletions - Deletions keys that will not be restored
+ * @param {number|null} at - When the backup was made, epoch ms; null for now
+ * @returns {Set<Object>} The hidden rows, the very objects in `entries`
+ */
+export function rowsHiddenInBackup(storeName, entries, deletions, at) {
+    const hidden = new Set();
+    for (const [scope, history] of registeredPrefixes) {
+        if (scope !== `${storeName}:${history.prefix}`) continue;
+        const rowsByKey = new Map();
+        for (const [key, rows] of Object.entries(entries)) {
+            if (!Array.isArray(rows)) continue;
+            const tombKey = chunkDeletionsKey(storeName, key);
+            if (!tombKey || !tombKey.startsWith(history.tombKey('')) || !deletions.has(tombKey)) continue;
+            if (!Object.hasOwn(entries, tombKey)) continue;
+            rowsByKey.set(tombKey, (rowsByKey.get(tombKey) || []).concat(rows.filter((row) => row !== null)));
+        }
+        for (const [tombKey, rows] of rowsByKey) {
+            const stones = { ...stonesOf(entries[tombKey]) };
+            for (const row of history._applyTombstones(rows, stones, at ?? history.clock()).dropped) hidden.add(row);
+        }
+    }
+    return hidden;
+}
+
+/**
  * The deletions key that acts on one chunk (or the pre-split record) of a chunked history.
  * @param {string} storeName - Object store
  * @param {string} key - Storage key
@@ -1198,10 +1231,11 @@ class ChunkedHistory {
      * @param {*} id - The entry's identity
      * @param {Object} entry - The copy being judged
      * @param {Object} stones - The tombstone map
+     * @param {number} [now] - When the copy is judged, epoch ms
      * @returns {string|undefined} The matching key in `stones`, or undefined
      * @private
      */
-    _matchingStone(id, entry, stones) {
+    _matchingStone(id, entry, stones, now = this.clock()) {
         const keys = this._stoneKeys(id, entry, stones);
         if (keys.length === 0) return undefined;
         const fp = fingerprintOf(entry);
@@ -1210,7 +1244,7 @@ class ChunkedHistory {
             const stone = stones[key];
             // Aged out here as well as on the way in: a fold can run for hours
             // against a map that was read when the page loaded
-            if (this.clock() - stone.at >= TOMBSTONE_MAX_AGE_MS) continue;
+            if (now - stone.at >= TOMBSTONE_MAX_AGE_MS) continue;
             if (stone.fp !== '' && stone.fp === fp) return key;
             // An older snapshot of the deleted copy — a peer's, or a partial row
             // folded into the one that was deleted — is no news to the deletion
@@ -1546,11 +1580,12 @@ class ChunkedHistory {
      *
      * @param {Array<Object>} entries - The assembled history
      * @param {Object} stones - The tombstone map, mutated: a revived id is cleared
+     * @param {number} [now] - When they are applied, epoch ms
      * @returns {{entries: Array<Object>, changed: boolean, dropped: Array<Object>, revived: Map<string, number>}}
      *   What survives, and the stones removed because their entry outlived the deletion (`key -> at`)
      * @private
      */
-    _applyTombstones(entries, stones) {
+    _applyTombstones(entries, stones, now = this.clock()) {
         const revived = new Map();
         // Identity is `JSON.stringify` by default, so the loop below is not
         // free; a history nobody has deleted from must not pay for it
@@ -1565,7 +1600,7 @@ class ChunkedHistory {
                 kept.push(entry);
                 continue;
             }
-            if (this._matchingStone(id, entry, stones) === undefined) {
+            if (this._matchingStone(id, entry, stones, now) === undefined) {
                 // Touched since the deletion, so this copy has outlived it
                 for (const key of keys) {
                     revived.set(key, stones[key].at);
@@ -1579,7 +1614,7 @@ class ChunkedHistory {
         }
 
         const casual = dropped.filter((entry) => {
-            const key = this._matchingStone(this._identity(entry), entry, stones);
+            const key = this._matchingStone(this._identity(entry), entry, stones, now);
             return stones[key]?.bulk !== true;
         }).length;
         if (casual > MASS_DELETE_FLOOR && casual * 2 > entries.length) {
