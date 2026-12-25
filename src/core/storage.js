@@ -3164,8 +3164,10 @@ class Storage {
         const beneath = this._foldBeneath(timerKey, fold, existing, overInFlight);
         const composed = beneath ? foldOverQueued(fold, key, value, beneath) : null;
 
-        // Not carried by an entry a failed write put back: a store that refuses is then tried once per wait
-        const since = existing?.since ?? this._now();
+        // Carried only from an entry whose own timer is still waiting. One a failed write put back has none (a
+        // store that refuses is then tried once per wait), and one a flush has taken over must not make this newer
+        // value due at once
+        const since = (this.saveDebounceTimers.has(timerKey) ? existing?.since : null) ?? this._now();
         // While the page closes, `flushAll` lands the queue; a timer due at once would only find no connection
         const delay = this._closingForTeardown
             ? this.SAVE_DEBOUNCE_DELAY
@@ -4013,6 +4015,10 @@ class Storage {
         if (awaitInFlight && this._inFlightWrites.size > 0) {
             await Promise.allSettled(Array.from(this._inFlightWrites));
         }
+
+        // A lost connection is waited for before the snapshot, not after it: a value asked for during that wait
+        // would be written first, and the older one snapshotted here over it
+        if (!this.db && this.pendingWrites.size > 0) await this._awaitConnection();
 
         // Snapshot the pending writes rather than clearing the map upfront: an entry is
         // only removed once its write is confirmed, so a failure here leaves the value

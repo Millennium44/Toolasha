@@ -370,6 +370,27 @@ describe('a key written more often than the debounce delay', () => {
             await flush;
             expect(fake.landed).toEqual([14]);
         });
+
+        test.each([
+            ['debounced', false],
+            ['immediate', true],
+        ])('a flush started without a connection does not land over a %s value asked for after it', async (_, now) => {
+            storage._adoptConnection(fake.db);
+            const writer = steadyWriter(fake);
+            // Unbroken writes: the last one, at 28.5 s, is due when the 30 s limit falls
+            await writer.write(15);
+            storage.set('books', 16, 'settings');
+            await vi.advanceTimersByTimeAsync(1100);
+            opensAfter(10);
+            fake.db.onclose();
+            await vi.advanceTimersByTimeAsync(200);
+            storage.flushAll();
+            await vi.advanceTimersByTimeAsync(30);
+            storage.set('books', 99, 'settings', now);
+            await vi.advanceTimersByTimeAsync(60_000);
+            await storage.flushAll();
+            expect(fake.disk.get('books')).toBe(99);
+        });
     });
 
     test('a write asked for while a flush lands an older value is not told that one saved it', async () => {
