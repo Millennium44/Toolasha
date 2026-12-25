@@ -143,7 +143,7 @@ Task cards and statistics show ⚠ when the sale price behind a profit is a gues
 
 ### Queue times and XP rates read steadier
 
-- An alt whose enhancing runs longer than average now reads "Past estimate" instead of "Done". Past three times the average it reads "Probably done", and the idle alert comes then.
+- An alt enhancing past its average reads "Past estimate", then "Probably done" at three times it, when the idle alert comes.
 - Unlimited enhancing is timed to its target level.
 - A queue row fed by an earlier row counts that row's gathering, Gourmet and Processing bonuses.
 - Enhancing rows count only +0 items as material, and Philosopher's Mirror rows count mirrors and copies.
