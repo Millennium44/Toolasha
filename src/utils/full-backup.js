@@ -413,15 +413,19 @@ const RUN_LOG = {
  * This device's deletions of restored market listings, taken back.
  *
  * As an import of the rows does it: a `restored` stamp naming them, which also cancels the gist's and other devices'
- * copies of the same deletions. A deletion takes the row out of the log, so a backup holding the row is one it was
- * not deleted in, whenever this device's was made.
+ * copies of the same deletions. A sync pull can put a deleted row back in the log on disk, under its deletion, until
+ * the next load takes it out: so a deletion made by the time of a backup saved without the deletions stands
+ * ({@link deletedByBackup}).
  * @param {*} graves - What is stored
  * @param {Array<Object>} rows - The restored log
+ * @param {number|null} through - The backup's time, when it was saved without its deletions
  * @returns {Object|null} What to store, or null when nothing there hides a restored row
  */
-function listingGravesWithout(graves, rows) {
+function listingGravesWithout(graves, rows, through) {
     if (!isRecordMap(graves?.removed)) return null;
-    const ids = rows.map((row) => String(row?.id)).filter((id) => Object.hasOwn(graves.removed, id));
+    const ids = rows
+        .map((row) => String(row?.id))
+        .filter((id) => Object.hasOwn(graves.removed, id) && !deletedByBackup(graves.removed[id], through));
     if (ids.length === 0) return null;
     const hidden = new Set(ids);
     // Stamped past the deletions when this clock is behind the one that made them
@@ -463,7 +467,7 @@ async function clearLogDeletionsOfRestored(storeName, entries, keepThrough) {
         for (const [key, rows] of Object.entries(entries)) {
             if (!key.startsWith(LISTING_LOG.record) || !Array.isArray(rows)) continue;
             const gravesKey = `${LISTING_LOG.graves}${key.slice(LISTING_LOG.record.length)}`;
-            const kept = listingGravesWithout(await held(gravesKey), rows);
+            const kept = listingGravesWithout(await held(gravesKey), rows, keepThrough(gravesKey));
             if (kept) added[gravesKey] = kept;
         }
     }

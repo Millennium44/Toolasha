@@ -211,13 +211,14 @@ describe('logs whose deletions are applied on load', () => {
     const rows = [1, 2, 3, 4].map((id) => ({ id, itemHrid: '/items/cheese', timestamp: id }));
 
     test.each([
-        ['a whole backup from before any deletion', {}, []],
-        ['a backup saved without the deletions', { [GRAVES]: { removed: { 9: 1 }, clearedThrough: 0 } }, [GRAVES]],
-    ])('restored market listings show, and stay after a sync: %s', async (_name, extra, bad) => {
+        ['a whole backup from before any deletion', {}, [], -1000],
+        ['a backup without the deletions', { [GRAVES]: { removed: { 9: 1 }, clearedThrough: 0 } }, [GRAVES], 60_000],
+    ])('restored market listings show, and stay after a sync: %s', async (_name, extra, bad, since) => {
         const { applyListingGraves, mergeListingGraves } = await import('../market/estimated-listing-age.js');
         const json = await backupOf({ marketListings: { [LOG]: rows, ...extra } }, bad);
-        // One deleted before the backup's time on a device that had not synced, one stamped by a clock ahead; then a clear
-        const removed = { 1: Date.now() - 1000, 2: Date.now() + 60_000, 3: Date.now(), 4: Date.now(), 9: Date.now() };
+        // Single deletions, one stamped by a clock ahead; then a clear
+        const at = Date.now() + since;
+        const removed = { 1: at, 2: Date.now() + 60_000, 3: at, 4: at, 9: at };
         const graves = { removed, clearedThrough: 4, restored: { 9: 5 } };
         device({ marketListings: { [LOG]: [], [GRAVES]: graves } });
         await pressRestore(json);
@@ -229,6 +230,16 @@ describe('logs whose deletions are applied on load', () => {
         // Deleted again after the restore: gone
         const again = { removed: { 1: Date.now() + 120_000 }, clearedThrough: 0 };
         expect(applyListingGraves(rows, mergeListingGraves(after, again))).toHaveLength(3);
+    });
+
+    test('a listing deleted before a backup saved without the deletions stays deleted, though a pull put it back', async () => {
+        const { applyListingGraves } = await import('../market/estimated-listing-age.js');
+        const json = await backupOf({ marketListings: { [LOG]: rows, [GRAVES]: { removed: {} } } }, [GRAVES]);
+        const graves = { removed: { 1: Date.now() - 60_000, 2: Date.now() + 60_000 }, clearedThrough: 0 };
+        device({ marketListings: { [LOG]: rows, [GRAVES]: graves } });
+        await pressRestore(json);
+        const shown = applyListingGraves(rows, fake.db.get('marketListings').get(GRAVES));
+        expect(shown.map((row) => row.id)).toEqual([2, 3, 4]);
     });
 
     const run = (team, duration) => ({ teamKey: team, timestamp: '2026-12-01T00:00:00.000Z', duration });
