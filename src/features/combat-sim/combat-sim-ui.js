@@ -18887,7 +18887,8 @@ class CombatSimUI {
                     'ranks candidates identically — scoring both counts one signal twice.' +
                     scoreNote('roi'),
                 value: (r) => r.economics?.roiAnnualPct ?? -Infinity,
-                render: (r, v) => markPartial(r, Number.isFinite(v) ? `${v.toFixed(0)}%` : '—', { inverse: true }),
+                // A loss is spread over a price that is really higher, so its return is nearer zero, not lower
+                render: (r, v) => markPartial(r, Number.isFinite(v) ? `${v.toFixed(0)}%` : '—', { inverse: v >= 0 }),
             },
             {
                 key: 'deltaDps',
