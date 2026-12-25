@@ -4781,6 +4781,20 @@ describe('the cost breakdown', () => {
         expect(html).not.toContain('0 back');
     });
 
+    test('a swap that keeps one piece and sells another lists the sale its Total takes off', () => {
+        const html = ui._renderCostBreakdown({
+            buys: [{ name: 'Fire Top', enhancementLevel: 7, price: 10_000_000 }],
+            credits: [{ name: 'Nature Top', enhancementLevel: 5, price: 3_000_000 }],
+            kept: [{ name: 'Water Top', enhancementLevel: 6, price: 2_000_000, priced: true }],
+            keptValue: 2_000_000,
+            gross: 10_000_000,
+            net: 7_000_000,
+        });
+        expect(html).toContain('Keeping Water Top +6');
+        expect(html).toContain('Sell Nature Top +5 — 3,000,000 back');
+        expect(html).toContain('credit = 7,000,000');
+    });
+
     test('a priced credit still reads as money back', () => {
         const html = ui._renderCostBreakdown({
             buys: [{ name: 'Fire Top', enhancementLevel: 7, price: 5_000_000 }],

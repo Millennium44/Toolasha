@@ -143,6 +143,30 @@ describe('refine and enhance rows name the resale credit that lands the Cost', (
     });
 });
 
+describe('a swap that keeps one piece and sells another', () => {
+    const detail = {
+        source: 'market',
+        buys: [{ hrid: '/items/fire_top', name: 'Fire Top', enhancementLevel: 7, price: 10_000_000 }],
+        credits: [{ hrid: '/items/nature_top', name: 'Nature Top', enhancementLevel: 5, price: 3_000_000 }],
+        kept: [{ name: 'Water Top', enhancementLevel: 6, price: 2_000_000, priced: true }],
+        keptValue: 2_000_000,
+        gross: 10_000_000,
+        credit: 3_000_000,
+        net: 7_000_000,
+    };
+
+    test('the sale that lands the Cost is named beside the piece kept', () => {
+        const lines = compactCostLines(detail, { keptWhy: 'a loadout this swap does not reach still wears it' });
+        expect(lines[0].text).toBe('Market: buy Fire Top +7 for 10.0M, sell your +5 for 3.0M after tax = 7.0M.');
+        expect(lines[1].text).toContain('Keeps Water Top +6 (2.0M resale not credited');
+    });
+
+    test('a swap that only keeps pieces names no sale', () => {
+        const [line] = compactCostLines({ ...detail, credits: [], credit: 0, net: 10_000_000 }, {});
+        expect(line.text).toBe('Market: buy Fire Top +7 for 10.0M.');
+    });
+});
+
 describe('a price that leaves something out or guesses at it', () => {
     const floor = { partialCost: 'guild tokens not priced', partialCostKind: 'floor' };
     const assumed = {

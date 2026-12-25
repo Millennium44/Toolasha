@@ -11761,9 +11761,9 @@ class LabSimUI {
         }
 
         const keptText = detail.kept?.length ? keptResaleText(detail.kept, detail.keptValue, keptReason, money) : '';
-        if (keptText) {
-            parts.push(line(keptText, '#8ab4f8'));
-        } else if (!detail.kept?.length && detail.credits?.length > 0) {
+        if (keptText) parts.push(line(keptText, '#8ab4f8'));
+        // A swap can keep one piece and sell another: each sale the Total takes off is listed either way
+        if (detail.credits?.length > 0) {
             for (const credit of detail.credits) {
                 parts.push(
                     credit.noSalePrice

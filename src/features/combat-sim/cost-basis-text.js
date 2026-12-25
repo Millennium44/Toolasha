@@ -147,7 +147,6 @@ function mirrorsShort(mirror) {
  * @returns {string} Plain text starting with a comma, or empty
  */
 function creditClause(detail, market) {
-    if (detail.kept?.length) return '';
     const credits = detail.credits || [];
     const priced = credits.filter((credit) => Number.isFinite(credit.price) && credit.price > 0 && !credit.noSalePrice);
     const unsold = credits.filter((credit) => credit.noSalePrice);
