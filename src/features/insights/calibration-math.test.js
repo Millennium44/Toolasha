@@ -9,21 +9,52 @@
  */
 
 import { describe, test, expect } from 'vitest';
-import {
-    deviationPercent,
-    median,
-    mean,
-    summarizeCalibration,
-    dailySeries,
-    xpGoldSplit,
-    cohortSplit,
-    actionSplit,
-    bidSpread,
-    versionSplit,
-    actualOf,
-    OLDER_COHORT,
-    DEFAULT_GAP_PERCENT,
-} from './calibration-math.js';
+import * as math from './calibration-math.js';
+
+const { deviationPercent, median, mean, bidSpread, actualOf, calibrationVerdict, OLDER_COHORT, DEFAULT_GAP_PERCENT } =
+    math;
+
+/** No luck at all, so a gap in the totals is a gap: these tests are about the rules around the verdict */
+const exact = () => ({ variance: 0, maxValue: 0 });
+const timed = (records) => (records || []).map((r) => (r ? { durationSec: 3600, ...r } : r));
+const certain =
+    (fn) =>
+    (records, options = {}) =>
+        fn(timed(records), { noiseOf: exact, ...options });
+const summarizeCalibration = certain(math.summarizeCalibration);
+const dailySeries = certain(math.dailySeries);
+const xpGoldSplit = certain(math.xpGoldSplit);
+const cohortSplit = certain(math.cohortSplit);
+const actionSplit = certain(math.actionSplit);
+const versionSplit = certain(math.versionSplit);
+
+describe('luck decides whether a gap is called', () => {
+    // 100 actions a run, each paying a rare 1000 one time in a hundred: most runs of an exact forecast miss it
+    const spread = () => ({ variance: 100 * 0.01 * 1000 * 1000, maxValue: 1000 });
+    const runs = (count, actual) =>
+        Array.from({ length: count }, () => ({ actionType: 'x', predicted: 1000, actual, durationSec: 3600 }));
+
+    test('a median far under the forecast is not called while luck explains the totals', () => {
+        const summary = math.summarizeCalibration(runs(10, 700), { noiseOf: spread });
+        expect(summary.groups[0].medianDeviation).toBeCloseTo(-30);
+        expect(summary.groups[0].verdict.state).toBe('unclear');
+        expect(summary.flagged).toEqual([]);
+        expect(summary.groups[0].direction).toBeNull();
+    });
+
+    test('ten percent off is called once enough runs are in', () => {
+        expect(calibrationVerdict(runs(200, 900), { noiseOf: spread }).state).toBe('unclear');
+        const verdict = calibrationVerdict(runs(3000, 900), { noiseOf: spread });
+        expect(verdict.state).toBe('off');
+        expect(verdict.deviation).toBeCloseTo(-10);
+        expect(calibrationVerdict(runs(3000, 1000), { noiseOf: spread }).state).toBe('on_target');
+    });
+
+    test('a pair whose luck cannot be told is left out rather than taken as certain', () => {
+        const verdict = calibrationVerdict(runs(10, 500), { noiseOf: () => null });
+        expect(verdict).toEqual({ state: 'unclear', deviation: null, allowance: null, rated: 0 });
+    });
+});
 
 const HOUR = 3600_000;
 
@@ -138,9 +169,11 @@ describe('summarizeCalibration', () => {
             record('foraging', 1000, 11000),
         ];
 
-        const group = summarizeCalibration(records).groups[0];
+        // A drop that size is within what the action's table can do
+        const noiseOf = () => ({ variance: 1e7, maxValue: 10000 });
+        const group = summarizeCalibration(records, { noiseOf }).groups[0];
 
-        // The mean is dragged way up; the median — and so the verdict — is not
+        // The mean is dragged way up; neither the median nor the verdict is
         expect(group.actualMean).toBeGreaterThan(2000);
         expect(group.medianDeviation).toBe(0);
         expect(group.flagged).toBe(false);

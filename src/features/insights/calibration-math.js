@@ -11,13 +11,13 @@
  * a flag when the gap is not noise. Nothing here reads storage, prices, or the
  * page, so every rule below is testable on plain numbers.
  *
- * ## Why the median, not the mean
+ * ## The median is shown, the totals decide
  *
- * A single unlucky rare drop moves a run's actual profit by more than the
- * calculator is ever wrong by. Averaging deviations lets one such run declare a
- * whole skill miscalibrated; the median of the per-run deviations asks instead
- * whether the *typical* run missed, which is the question worth answering.
- * The means are still reported, because they are what a player recognises.
+ * The median of the per-run deviations says what a typical run did, and one
+ * lucky run cannot move it. It is no verdict: where much of an action's value is
+ * a rare drop, most runs miss it and an exact calculator's median reads low.
+ * Whether a forecast is off is judged on pooled totals against what luck can
+ * explain, from the action's own drop table (`calibrationVerdict`).
  */
 
 import { serverNow, localTimeOf } from '../../core/server-clock.js';
@@ -83,6 +83,60 @@ export function mean(values) {
     return usable.reduce((sum, v) => sum + v, 0) / usable.length;
 }
 
+/** Inside this the forecast counts as on target; a gap has to be larger to be called */
+export const ON_TARGET_PERCENT = 5;
+
+/** A clean bill needs luck narrowed to this */
+const ON_TARGET_ALLOWANCE_PERCENT = 10;
+
+/** ln(2 / 0.2). The bound is loose, so an exact forecast is called far less often than this one in five */
+const LUCK_LOG = Math.log(10);
+
+/**
+ * Whether the runs' totals differ from the forecasts' by more than luck explains.
+ *
+ * The coins the runs paid are pooled against the coins forecast for the same hours. The allowance is
+ * Bernstein's bound on that sum, which holds however skewed the drops are: it needs only the summed
+ * variance and the largest single drop. A pair whose luck cannot be told (`noiseOf` returns null) is left
+ * out, never counted as certain.
+ *
+ * @param {Array<Object>} records - Pairs carrying `predicted`, `actual` and `durationSec`
+ * @param {Object} [options]
+ * @param {(record: Object) => ({variance: number, maxValue: number}|null)} [options.noiseOf]
+ * @param {number} [options.minSamples] - Runs with a known spread needed before anything is said
+ * @returns {{state: 'off'|'on_target'|'unclear', deviation: number|null, allowance: number|null, rated: number}}
+ */
+export function calibrationVerdict(records, { noiseOf = null, minSamples = DEFAULT_MIN_SAMPLES } = {}) {
+    let predicted = 0;
+    let gap = 0;
+    let variance = 0;
+    let maxValue = 0;
+    let rated = 0;
+    for (const record of records || []) {
+        const hours = Number(record?.durationSec) / 3600;
+        const actual = actualOf(record);
+        if (!(hours > 0) || !Number.isFinite(record.predicted) || !Number.isFinite(actual)) continue;
+        const noise = noiseOf?.(record);
+        if (!noise) continue;
+        rated += 1;
+        predicted += record.predicted * hours;
+        gap += (actual - record.predicted) * hours;
+        variance += noise.variance;
+        maxValue = Math.max(maxValue, noise.maxValue);
+    }
+    if (rated < minSamples || Math.abs(predicted) < 1) {
+        return { state: 'unclear', deviation: null, allowance: null, rated };
+    }
+
+    const jump = (maxValue * LUCK_LOG) / 3;
+    const allowance = ((jump + Math.sqrt(jump * jump + 2 * variance * LUCK_LOG)) / Math.abs(predicted)) * 100;
+    const deviation = (gap / Math.abs(predicted)) * 100;
+    let state = 'unclear';
+    if (Math.abs(deviation) > allowance && Math.abs(deviation) >= ON_TARGET_PERCENT) state = 'off';
+    else if (allowance <= ON_TARGET_ALLOWANCE_PERCENT && Math.abs(deviation) < ON_TARGET_PERCENT) state = 'on_target';
+    return { state, deviation, allowance, rated };
+}
+
 /**
  * Reduce one action type's records to a single verdict.
  * @param {string} actionType - What the records are about
@@ -90,14 +144,12 @@ export function mean(values) {
  * @param {{minSamples: number, gapPercent: number}} rules - When a gap counts
  * @returns {Object} A group summary
  */
-function summarizeGroup(actionType, records, { minSamples, gapPercent }) {
+function summarizeGroup(actionType, records, { minSamples, noiseOf }) {
     const deviations = records.map((r) => deviationPercent(r.predicted, actualOf(r))).filter((d) => d !== null);
     const medianDeviation = median(deviations);
     const samples = records.length;
-    // A gap only counts once enough runs agree on it, and the median is what
-    // keeps one spectacular drop from speaking for the whole skill
-    const flagged =
-        deviations.length >= minSamples && medianDeviation !== null && Math.abs(medianDeviation) >= gapPercent;
+    const verdict = calibrationVerdict(records, { noiseOf, minSamples });
+    const flagged = verdict.state === 'off';
 
     return {
         actionType,
@@ -106,9 +158,10 @@ function summarizeGroup(actionType, records, { minSamples, gapPercent }) {
         predictedMean: mean(records.map((r) => r.predicted)),
         actualMean: mean(records.map((r) => actualOf(r))),
         medianDeviation,
+        verdict,
         flagged,
-        // Which way the calculator is wrong, in the words a player would use
-        direction: medianDeviation === null ? null : medianDeviation < 0 ? 'optimistic' : 'pessimistic',
+        // Which way the calculator is wrong, in the words a player would use; only where luck does not explain it
+        direction: !flagged ? null : verdict.deviation < 0 ? 'optimistic' : 'pessimistic',
         lastAt: records.reduce((latest, r) => (r.t > latest ? r.t : latest), 0),
     };
 }
@@ -125,12 +178,7 @@ function summarizeGroup(actionType, records, { minSamples, gapPercent }) {
  * @returns {{overall: Object, groups: Array<Object>, flagged: Array<Object>}}
  */
 export function summarizeCalibration(records, options = {}) {
-    const {
-        minSamples = DEFAULT_MIN_SAMPLES,
-        gapPercent = DEFAULT_GAP_PERCENT,
-        now = serverNow(),
-        windowMs = null,
-    } = options;
+    const { minSamples = DEFAULT_MIN_SAMPLES, noiseOf = null, now = serverNow(), windowMs = null } = options;
 
     const usable = (records || []).filter(
         (r) =>
@@ -148,11 +196,11 @@ export function summarizeCalibration(records, options = {}) {
     }
 
     const groups = [...byType.entries()]
-        .map(([type, group]) => summarizeGroup(type, group, { minSamples, gapPercent }))
+        .map(([type, group]) => summarizeGroup(type, group, { minSamples, noiseOf }))
         .sort((a, b) => Math.abs(b.medianDeviation ?? 0) - Math.abs(a.medianDeviation ?? 0));
 
     return {
-        overall: summarizeGroup('all', usable, { minSamples, gapPercent }),
+        overall: summarizeGroup('all', usable, { minSamples, noiseOf }),
         groups,
         flagged: groups.filter((group) => group.flagged),
     };
@@ -192,10 +240,11 @@ function pct(percent) {
  *   verdict: string, text: string, detail: string}}
  */
 export function xpGoldSplit(records, options = {}) {
-    const { minSamples = DEFAULT_MIN_SAMPLES, gapPercent = DEFAULT_GAP_PERCENT } = options;
+    const { minSamples = DEFAULT_MIN_SAMPLES, gapPercent = DEFAULT_GAP_PERCENT, noiseOf = null } = options;
 
     const usable = (records || []).filter((r) => r && Number.isFinite(r.predicted) && Number.isFinite(actualOf(r)));
     const paired = [];
+    const pairedRecords = [];
     let withoutXp = 0;
     for (const record of usable) {
         const xp = deviationPercent(record.predictedXpPerHour, record.actualXpPerHour);
@@ -209,6 +258,7 @@ export function xpGoldSplit(records, options = {}) {
         const gold = deviationPercent(record.predicted, actualOf(record));
         if (gold === null) continue;
         paired.push({ xp, gold });
+        pairedRecords.push(record);
     }
 
     const xpDeviation = median(paired.map((p) => p.xp));
@@ -232,7 +282,20 @@ export function xpGoldSplit(records, options = {}) {
     }
 
     const xpOff = Math.abs(xpDeviation) >= gapPercent;
-    const goldOff = Math.abs(goldDeviation) >= gapPercent;
+    // Gold is paid in drops, so its gap is only a gap when luck does not explain it. XP has no such luck
+    const gold = calibrationVerdict(pairedRecords, { noiseOf, minSamples });
+    if (gold.state === 'unclear') {
+        return {
+            rated,
+            withoutXp,
+            xpDeviation,
+            goldDeviation,
+            verdict: xpOff ? 'xp_off_gold_unknown' : 'gold_unknown',
+            text: xpOff ? 'XP off; gold: not enough runs to tell' : 'XP on target; gold: not enough runs to tell',
+            detail: `${numbers}. Experience is paid per kill, so its gap is the fight. How much of the gold gap is luck cannot be told from these runs.`,
+        };
+    }
+    const goldOff = gold.state === 'off' && Math.abs(goldDeviation) >= gapPercent;
     const sameWay = Math.sign(xpDeviation) === Math.sign(goldDeviation);
 
     if (!xpOff && goldOff) {
@@ -316,7 +379,7 @@ export function xpGoldSplit(records, options = {}) {
  *   figures: string, text: string, detail: string}}
  */
 export function cohortSplit(records, options = {}) {
-    const { minSamples = DEFAULT_MIN_SAMPLES, gapPercent = DEFAULT_GAP_PERCENT } = options;
+    const { minSamples = DEFAULT_MIN_SAMPLES, gapPercent = DEFAULT_GAP_PERCENT, noiseOf = null } = options;
 
     /**
      * One cohort's median, over the pairs that have a deviation at all.
@@ -325,7 +388,8 @@ export function cohortSplit(records, options = {}) {
      */
     const cohort = (group) => {
         const deviations = group.map((r) => deviationPercent(r.predicted, actualOf(r))).filter((d) => d !== null);
-        return { rated: deviations.length, medianDeviation: median(deviations) };
+        const verdict = calibrationVerdict(group, { noiseOf, minSamples });
+        return { rated: deviations.length, medianDeviation: median(deviations), verdict };
     };
 
     const usable = (records || []).filter((r) => r);
@@ -356,8 +420,17 @@ export function cohortSplit(records, options = {}) {
         };
     }
 
-    const matchedOff = Math.abs(matched.medianDeviation) >= gapPercent;
-    const mismatchedOff = Math.abs(mismatched.medianDeviation) >= gapPercent;
+    if (matched.verdict.state === 'unclear' || mismatched.verdict.state === 'unclear') {
+        return {
+            ...result,
+            verdict: 'insufficient',
+            text: 'Not enough runs to tell',
+            detail: `${figures}. How much of each cohort's gap is luck cannot be told from these runs.`,
+        };
+    }
+
+    const matchedOff = matched.verdict.state === 'off' && Math.abs(matched.medianDeviation) >= gapPercent;
+    const mismatchedOff = mismatched.verdict.state === 'off' && Math.abs(mismatched.medianDeviation) >= gapPercent;
     const separation = Math.abs(matched.medianDeviation - mismatched.medianDeviation);
 
     if (!matchedOff && mismatchedOff) {
@@ -427,7 +500,7 @@ export function cohortSplit(records, options = {}) {
  *   Actions worst first, the refused ones after them
  */
 export function actionSplit(records, options = {}) {
-    const { minSamples = DEFAULT_MIN_SAMPLES, gapPercent = DEFAULT_GAP_PERCENT } = options;
+    const { minSamples = DEFAULT_MIN_SAMPLES, noiseOf = null } = options;
 
     const byAction = new Map();
     let unattributed = 0;
@@ -451,13 +524,15 @@ export function actionSplit(records, options = {}) {
         // Below the bar the figure is withheld rather than shown greyed out: a
         // number on screen is read as a finding whatever color it is drawn in
         const medianDeviation = decided ? median(deviations) : null;
+        const verdict = calibrationVerdict(group, { noiseOf, minSamples });
         return {
+            verdict,
             actionHrid,
             samples: group.length,
             rated,
             decided,
             medianDeviation,
-            flagged: decided && medianDeviation !== null && Math.abs(medianDeviation) >= gapPercent,
+            flagged: verdict.state === 'off',
             text: decided ? pct(medianDeviation) : 'too few to call',
             lastAt: group.reduce((latest, r) => (r.t > latest ? r.t : latest), 0),
         };
@@ -554,7 +629,7 @@ export const OLDER_COHORT = 'older';
  *   Cohorts oldest first
  */
 export function versionSplit(records, options = {}) {
-    const { minSamples = DEFAULT_MIN_SAMPLES, gapPercent = DEFAULT_GAP_PERCENT } = options;
+    const { minSamples = DEFAULT_MIN_SAMPLES, gapPercent = DEFAULT_GAP_PERCENT, noiseOf = null } = options;
 
     const byVersion = new Map();
     for (const record of records || []) {
@@ -598,6 +673,7 @@ export function versionSplit(records, options = {}) {
                 samples: group.length,
                 rated,
                 decided,
+                verdict: calibrationVerdict(group, { noiseOf, minSamples }),
                 // Withheld rather than greyed out below the bar: a number on
                 // screen is read as a finding whatever color it is drawn in
                 medianDeviation: decided ? median(deviations) : null,
@@ -857,7 +933,7 @@ function localDayKey(timestamp) {
     return `${d.getFullYear()}-${month}-${day}`;
 }
 
-export function dailySeries(records, { now = serverNow(), days = 7 } = {}) {
+export function dailySeries(records, { now = serverNow(), days = 7, noiseOf = null } = {}) {
     const cutoff = now - days * 24 * 60 * 60 * 1000;
     const buckets = new Map();
 
@@ -878,6 +954,7 @@ export function dailySeries(records, { now = serverNow(), days = 7 } = {}) {
             return {
                 day,
                 samples: group.length,
+                verdict: calibrationVerdict(group, { noiseOf }),
                 predictedMean,
                 actualMean,
                 deviation: median(group.map((r) => deviationPercent(r.predicted, actualOf(r)))),

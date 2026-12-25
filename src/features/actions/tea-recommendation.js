@@ -629,7 +629,7 @@ class TeaRecommendation {
         const xpTitle = goal === 'xp' && result.countsUpgradeCrafts ? ` title="${UPGRADE_CRAFTS_XP_TITLE}"` : '';
         stats.innerHTML = `
             <div${xpTitle} style="margin-bottom: 4px;">
-                <span${definition} style=\"color: ${goal === 'xp' ? config.COLOR_INFO : config.COLOR_PROFIT};\">
+                <span${definition} style="color: ${goal === 'xp' ? config.COLOR_INFO : config.COLOR_PROFIT};">
                     Avg ${goalLabel}/hr: ${avgValue}${unpricedWarningHtml}
                 </span>
             </div>

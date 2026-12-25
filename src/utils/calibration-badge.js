@@ -31,7 +31,8 @@ import config from '../core/config.js';
 import dataManager from '../core/data-manager.js';
 import storage from '../core/storage.js';
 import { serverNow, localTimeOf } from '../core/server-clock.js';
-import { summarizeCalibration, DEFAULT_MIN_SAMPLES } from '../features/insights/calibration-math.js';
+import { summarizeCalibration, DEFAULT_MIN_SAMPLES, ON_TARGET_PERCENT } from '../features/insights/calibration-math.js';
+import { noiseOfRecord } from './calibration-noise.js';
 import { escapeHtml } from './html-escape.js';
 import { entriesOf } from './cleared-record.js';
 import { isBadEnhancementScaleRecord } from './enhancement-scale-bug.js';
@@ -53,8 +54,7 @@ export const BADGE_MIN_SAMPLES = DEFAULT_MIN_SAMPLES;
 export const BADGE_WINDOW_DAYS = 30;
 export const BADGE_WINDOW_MS = BADGE_WINDOW_DAYS * 24 * 60 * 60 * 1000;
 
-/** Inside this the forecast counts as on target */
-export const ON_TARGET_PERCENT = 5;
+export { ON_TARGET_PERCENT };
 
 /** Past this the gap is painted red rather than amber */
 export const RED_PERCENT = 15;
@@ -132,15 +132,19 @@ function shortDate(t) {
  *   The badge, or null when there is not enough to say
  */
 export function describeBadge(group, { minSamples = BADGE_MIN_SAMPLES, label = null } = {}) {
-    if (!group || !Number.isFinite(group.medianDeviation)) return null;
+    if (!group || !Number.isFinite(group.medianDeviation) || !group.verdict) return null;
     const samples = Number(group.rated) || 0;
     if (samples < minSamples) return null;
 
-    const deviation = group.medianDeviation;
-    const tone = classifyDeviation(deviation);
-    const rounded = Math.round(Math.abs(deviation));
+    // The totals against what luck explains decide; the median alone reads low wherever a rare drop pays much
+    const { state, deviation, allowance } = group.verdict;
+    const off = state === 'off';
+    const tone = off ? classifyDeviation(deviation) : 'neutral';
+    const rounded = Math.round(Math.abs(deviation ?? 0));
     const signed = `${deviation < 0 ? '−' : '+'}${rounded}%`;
-    const text = tone === 'neutral' ? `on target (${samples} runs)` : `${signed} over ${samples} runs`;
+    let text = `not enough runs to tell (${samples})`;
+    if (off) text = `${signed} over ${samples} runs`;
+    else if (state === 'on_target') text = `on target (${samples} runs)`;
 
     const what = label ? `The ${label} forecast` : 'This forecast';
     const window =
@@ -148,19 +152,22 @@ export function describeBadge(group, { minSamples = BADGE_MIN_SAMPLES, label = n
             ? ` (${shortDate(localTimeOf(group.firstAt))} – ${shortDate(localTimeOf(group.lastAt))})`
             : '';
     let meaning;
-    if (tone === 'neutral') {
-        meaning = `${what} has been on target: the typical run paid within ${ON_TARGET_PERCENT}% of what was predicted.`;
+    if (state === 'on_target') {
+        meaning = `${what} has been on target: all runs together paid within ${ON_TARGET_PERCENT}% of what was predicted.`;
+    } else if (!off) {
+        meaning = `Not enough runs to tell whether ${what.charAt(0).toLowerCase()}${what.slice(1)} is off: luck alone could explain the difference.`;
     } else if (deviation < 0) {
-        meaning = `${what} has run hot: the typical run paid ${rounded}% LESS than predicted.`;
+        meaning = `${what} has run hot: all runs together paid ${rounded}% LESS than predicted.`;
     } else {
-        meaning = `${what} has run cold: the typical run paid ${rounded}% MORE than predicted.`;
+        meaning = `${what} has run cold: all runs together paid ${rounded}% MORE than predicted.`;
     }
+    if (allowance !== null) meaning += ` Luck alone would explain up to ${Math.ceil(allowance)}%.`;
     let measured;
     if (group.windowDays) {
         const gear = group.gearMatched ? ' in the gear the forecast was made for' : '';
-        measured = `Measured over the last ${group.windowDays} days, ${samples} finished runs${gear}${window}, median of the per-run gaps.`;
+        measured = `Measured over the last ${group.windowDays} days, ${samples} finished runs${gear}${window}, totals pooled.`;
     } else {
-        measured = `Measured over the last ${samples} finished runs${window}, median of the per-run gaps.`;
+        measured = `Measured over the last ${samples} finished runs${window}, totals pooled.`;
     }
     const title =
         `${meaning}\n${measured}` +
@@ -333,7 +340,7 @@ export function getCalibrationGroup(actionType, { actionHrid = null, difficultyT
     );
     let group = null;
     if (matching.length) {
-        const summary = summarizeCalibration(matching);
+        const summary = summarizeCalibration(matching, { noiseOf: noiseOfRecord });
         group = summary.groups.find((candidate) => candidate.actionType === type) || null;
         if (group) {
             group = {

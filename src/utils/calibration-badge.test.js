@@ -15,6 +15,9 @@ const store = vi.hoisted(() => ({
     settings: {},
 }));
 
+// No luck at all, so a gap in the totals is a gap: the luck allowance is tested in calibration-math
+vi.mock('./calibration-noise.js', () => ({ noiseOfRecord: () => ({ variance: 0, maxValue: 0 }) }));
+
 vi.mock('../core/config.js', () => ({
     default: {
         getSetting: (key, fallback) => (key in store.settings ? store.settings[key] : fallback),
@@ -66,6 +69,7 @@ function runs(actionHrid, n, ratio, start = Date.now() - 20 * DAY) {
         actionType,
         t: start + i * 3_600_000,
         predicted: 100_000,
+        durationSec: 3600,
         actual: 100_000 * ratio,
     }));
 }
@@ -91,7 +95,21 @@ describe('classifyDeviation', () => {
     });
 });
 
+/** A group whose totals verdict is `state` at `deviation` percent */
+const called = (deviation, state = 'off') => ({
+    medianDeviation: deviation,
+    verdict: { state, deviation, allowance: 2 },
+});
+
 describe('describeBadge', () => {
+    it('gives no figure or color to a gap luck could explain, whatever the median says', () => {
+        const verdict = { state: 'unclear', deviation: -30, allowance: 40 };
+        const badge = describeBadge({ medianDeviation: -30, rated: 10, verdict });
+        expect(badge.text).toBe('not enough runs to tell (10)');
+        expect(badge.tone).toBe('neutral');
+        expect(badge.title).not.toContain('run hot');
+    });
+
     it('says nothing below the sample floor or without a deviation', () => {
         expect(describeBadge(null)).toBeNull();
         expect(describeBadge({ medianDeviation: -12, rated: BADGE_MIN_SAMPLES - 1 })).toBeNull();
@@ -99,7 +117,7 @@ describe('describeBadge', () => {
     });
 
     it('reads a hot forecast as a negative percentage over the runs, in amber', () => {
-        const badge = describeBadge({ medianDeviation: -12.4, rated: 40, firstAt: 1, lastAt: 2 }, { label: 'milking' });
+        const badge = describeBadge({ ...called(-12.4), rated: 40, firstAt: 1, lastAt: 2 }, { label: 'milking' });
         expect(badge.text).toBe('−12% over 40 runs');
         expect(badge.tone).toBe('amber');
         expect(badge.color).toBe(BADGE_COLORS.amber);
@@ -110,7 +128,7 @@ describe('describeBadge', () => {
     });
 
     it('reads a cold forecast as a positive percentage, red past 15%', () => {
-        const badge = describeBadge({ medianDeviation: 22, rated: 9 });
+        const badge = describeBadge({ ...called(22), rated: 9 });
         expect(badge.text).toBe('+22% over 9 runs');
         expect(badge.tone).toBe('red');
         expect(badge.title).toContain('run cold');
@@ -118,7 +136,7 @@ describe('describeBadge', () => {
     });
 
     it('calls a small gap on target, in neutral', () => {
-        const badge = describeBadge({ medianDeviation: 3.2, rated: 38 });
+        const badge = describeBadge({ ...called(3.2, 'on_target'), rated: 38 });
         expect(badge.text).toBe('on target (38 runs)');
         expect(badge.tone).toBe('neutral');
         expect(badge.color).toBe(BADGE_COLORS.neutral);
@@ -126,7 +144,7 @@ describe('describeBadge', () => {
     });
 
     it('renders as a titled inline span, with the tooltip escaped', () => {
-        const html = badgeHtml(describeBadge({ medianDeviation: -12, rated: 40 }, { label: 'a "quoted" <one>' }));
+        const html = badgeHtml(describeBadge({ ...called(-12), rated: 40 }, { label: 'a "quoted" <one>' }));
         expect(html).toContain('class="mwi-calibration-badge"');
         expect(html).toContain('data-tone="amber"');
         expect(html).toContain('>−12% over 40 runs<');

@@ -27,6 +27,8 @@ vi.mock('../../core/config.js', () => ({
     },
 }));
 // Reached only through the pricing-mode sides table, which never asks it for a price
+// No luck at all, so a gap in the totals is a gap: the luck allowance is tested in calibration-math
+vi.mock('../../utils/calibration-noise.js', () => ({ noiseOfRecord: () => ({ variance: 0, maxValue: 0 }) }));
 vi.mock('../../api/marketplace.js', () => ({ default: {} }));
 vi.mock('../../utils/panel-geometry.js', () => ({
     saveCollapsed: async () => {},
@@ -90,6 +92,7 @@ const pair = (actionType, predicted, actual, hoursAgo = 1) => ({
     actionType,
     actionCount: 120,
     predicted,
+    durationSec: 3600,
     actual,
     t: now - hoursAgo * HOUR,
 });
@@ -139,7 +142,7 @@ describe('the panel', () => {
         expect(text()).toContain('Cooking');
         expect(text()).toContain('Recent runs');
         // Six runs agreeing that the forecast is double what the run paid
-        expect(text()).toContain('Persistent gap');
+        expect(text()).toContain('Reads high: totals -50.0%');
         expect(text()).toContain('-50.0%');
     });
 
@@ -610,17 +613,14 @@ describe('redrawing the alchemy cards', () => {
 });
 
 describe('the persistent-gap line', () => {
-    test('claims what a median shows, not that every run agrees', () => {
-        // Six runs, four far under the forecast and two over it: flagged on the median
+    test('judges the totals, not how many runs missed the same way', () => {
+        // Four runs far under the forecast and two far over it: the median says -50%, the totals -17%
         store.records = [
             ...Array.from({ length: 4 }, (_, i) => pair('milking', 1_000_000, 500_000, i + 1)),
             ...Array.from({ length: 2 }, (_, i) => pair('milking', 1_000_000, 1_500_000, i + 5)),
         ];
         calibrationPanel.show({ remember: false });
-        const titles = [...calibrationPanel.panel.querySelectorAll('[title]')].map((el) => el.title);
-        const line = titles.find((title) => title.includes('missed the same way'));
-        expect(line).toContain('The median of 6 runs');
-        expect(titles.some((title) => /At least \d+ runs agree/.test(title))).toBe(false);
+        expect(text()).toContain('Reads high: totals -16.7%');
     });
 });
 
@@ -639,7 +639,7 @@ describe('the overlay tile', () => {
 
         expect(container.textContent).toContain('Milking');
         expect(container.textContent).toContain('-50.0%');
-        expect(container.title).toContain('This gap has held');
+        expect(container.title).toContain('Reads high');
     });
 
     test('with nothing flagged, leads with a skill that has enough runs, not a one-run outlier', () => {
@@ -664,8 +664,9 @@ describe('the overlay tile', () => {
             return probe.style.color;
         };
         const figureColor = (root) =>
-            [...root.querySelectorAll('*')].find((el) => el.children.length === 0 && el.textContent.trim() === '-75.0%')
-                ?.style.color;
+            [...root.querySelectorAll('*')].find(
+                (el) => el.children.length === 0 && el.textContent.trim() === 'too early to tell'
+            )?.style.color;
 
         registerCalibrationRow();
         store.records = [pair('cooking', 1_000_000, 200_000, 1), pair('cooking', 1_000_000, 300_000, 2)];
