@@ -5,7 +5,7 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ currentActions: [], actions: {}, items: {}, characterData: null }));
+const game = vi.hoisted(() => ({ currentActions: [], actions: {}, items: {}, characterData: null, inventory: [] }));
 
 vi.mock('../core/data-manager.js', () => ({
     default: {
@@ -16,9 +16,10 @@ vi.mock('../core/data-manager.js', () => ({
         getActionDetails: (hrid) => game.actions[hrid] ?? null,
         getItemDetails: (hrid) => game.items[hrid] ?? null,
         getCurrentActions: () => game.currentActions,
+        getEquipment: () => new Map(),
         getSkills: () => [{ skillHrid: '/skills/woodcutting', level: 100 }],
         getElapsedSecondsInCurrentUnit: () => 0,
-        getInventory: () => [],
+        getInventory: () => game.inventory,
         getActionDrinkSlots: () => [],
         getAchievementBuffFlatBoost: () => 0,
         getAchievementBuffRatioBoost: () => 0,
@@ -73,6 +74,7 @@ function row(itemLevel, { maxCount = 1000, target = 5, mirror = true, id = 1 } =
 const cut = { id: 9, ordinal: 9, actionHrid: CUT, hasMaxCount: true, maxCount: 7, currentCount: 0 };
 
 beforeEach(() => {
+    game.inventory = [];
     game.items = {};
     game.actions = {
         [ENHANCE]: { type: ENHANCING, baseTimeCost: 12e9 },
@@ -151,5 +153,63 @@ describe('calculateQueueTimeSeconds, enhancing', () => {
             expect(calculateQueueTimeSeconds(ENHANCING)).toBe(0);
             expect(calculateQueueTimeSeconds('/action_types/woodcutting')).toBeCloseTo(70, 6);
         }
+    });
+});
+
+describe('calculateQueueTimeSeconds with the inventory loaded', () => {
+    const PLANK = '/actions/crafting/plank';
+    const CRAFTING = '/action_types/crafting';
+    const plank = (id, maxCount) => ({
+        id,
+        ordinal: id,
+        actionHrid: PLANK,
+        hasMaxCount: maxCount > 0,
+        maxCount,
+        currentCount: 0,
+    });
+    const logs = (count) => ({
+        itemHrid: '/items/log',
+        count,
+        enhancementLevel: 0,
+        itemLocationHrid: '/item_locations/inventory',
+    });
+
+    beforeEach(() => {
+        game.actions[PLANK] = {
+            type: CRAFTING,
+            hrid: PLANK,
+            inputItems: [{ itemHrid: '/items/log', count: 2 }],
+            outputItems: [{ itemHrid: '/items/plank', count: 1 }],
+        };
+        game.inventory = [logs(100)];
+    });
+
+    test('a counted row stops at the materials the rows ahead leave', () => {
+        // Logs for 50: 30, then 20 of the 500 asked for, whatever order the list is in
+        game.currentActions = [plank(2, 500), plank(1, 30)];
+        expect(calculateQueueTimeSeconds(CRAFTING)).toBeCloseTo(500, 6);
+    });
+
+    test('an unlimited row counts until its materials run out, and the next skill follows it', () => {
+        game.currentActions = [plank(1, 0), cut];
+        expect(calculateQueueTimeSeconds(CRAFTING)).toBeCloseTo(500, 6);
+        expect(calculateQueueTimeSeconds('/action_types/woodcutting')).toBeCloseTo(70, 6);
+    });
+
+    test('nothing behind an endless row counts', () => {
+        game.currentActions = [
+            plank(1, 10),
+            { ...cut, id: 2, ordinal: 2, hasMaxCount: false, maxCount: 0 },
+            plank(3, 10),
+        ];
+        expect(calculateQueueTimeSeconds(CRAFTING)).toBeCloseTo(100, 6);
+    });
+
+    test('a counted fight ahead is passed over, and a queue of nothing else is zero', () => {
+        game.actions['/actions/combat/fly'] = { type: '/action_types/combat' };
+        const fight = { id: 1, ordinal: 1, actionHrid: '/actions/combat/fly', hasMaxCount: true, maxCount: 9 };
+        game.currentActions = [fight, plank(2, 10)];
+        expect(calculateQueueTimeSeconds(CRAFTING)).toBeCloseTo(100, 6);
+        expect(calculateQueueTimeSeconds(ENHANCING)).toBe(0);
     });
 });
