@@ -2852,6 +2852,22 @@ describe('the panel, end to end', () => {
         cleanedUp.mockRestore();
     });
 
+    test("the guild roster's hold on the loadout capture outlives the setting going off and a registry cleanup", async () => {
+        const capture = (await import('./guild-loadout-capture.js')).default;
+        // The roster claims the capture too, beside the trials feature already running
+        await capture.initialize();
+        const owners = capture.owners;
+        expect(owners).toBeGreaterThan(1);
+
+        flipSetting('guildTrialsInfo', false);
+        await trialsFeature.cleanup();
+        await trialsFeature.cleanup();
+
+        expect(capture.owners).toBe(owners - 1);
+        expect(capture.initialized).toBe(true);
+        capture.cleanup();
+    });
+
     test('off and on again at once ends with one running feature', async () => {
         const trace = (await import('./guild-trial-trace.js')).default;
         let finish;

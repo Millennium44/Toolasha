@@ -3068,6 +3068,8 @@ class GuildTrials {
     constructor() {
         this.initialized = false;
         this._lifetime = 0;
+        /** Whether this feature holds one of `guildLoadoutCapture`'s owner counts, to hand back exactly once */
+        this._holdsCapture = false;
         /** The last switch-off's stand-down, which a switch-on waits for — see _watchInfoSetting() */
         this._standingDown = null;
         /** Unregisters the `guildTrialsInfo` listener that outlives cleanup — see _watchInfoSetting() */
@@ -3378,6 +3380,7 @@ class GuildTrials {
         // after another: serially they were three IndexedDB round trips before
         // the first panel could carry stored samples, which is a visible slice
         // of the reported lag on load
+        this._holdsCapture = true;
         const [stored, storedBases, , autoOpened] = await Promise.all([
             loadTrialRecord(this.guildName, Date.now(), this.characterId, { guildId: this._guildId() }),
             loadWorkBases(),
@@ -7537,7 +7540,12 @@ class GuildTrials {
         // off mid-session left the tracker recording with the very path that
         // kept its captures fresh now gone.
         guildMemberSkills.cleanup();
-        guildLoadoutCapture.cleanup();
+        // Once per hold: the registry's cleanup also runs after the setting has already stood the feature down, or
+        // for a feature the setting never let start, and a second release would take the guild roster's hold
+        if (this._holdsCapture) {
+            this._holdsCapture = false;
+            guildLoadoutCapture.cleanup();
+        }
         this.blockHtml.clear();
         document.querySelectorAll(`.${CSS_CLASS}`).forEach((el) => el.remove());
         restoreFightGrids();
