@@ -586,7 +586,10 @@ vi.mock('../../utils/full-backup.js', async (importOriginal) => ({
         leftOut.push(...mocks.leftOut);
         return '{}';
     },
-    importEverything: async () => mocks.importResult,
+    importEverything: async (_payload, options) => {
+        mocks.importOptions = options;
+        return mocks.importResult;
+    },
 }));
 const reloadPrompts = vi.hoisted(() => []);
 vi.mock('../../core/reload-log.js', () => ({
@@ -2284,6 +2287,13 @@ describe('restoring a backup says whether it worked', () => {
         };
         await restore({ formatVersion: 1, stores: { settings: {}, newerStore: {} } });
         expect(globalThis.alert.mock.calls.at(-1)[0]).toContain('Not restored: newerStore (7)');
+    });
+
+    test('a restore from the button asks to be marked until it finishes', async () => {
+        mocks.importResult = { restored: { settings: 12 }, expected: { settings: 12 }, failed: [], complete: true };
+        mocks.importOptions = null;
+        await restore({ formatVersion: 1, stores: { settings: {} } });
+        expect(mocks.importOptions).toEqual({ markUnfinished: true });
     });
 
     test('a backup saved without damaged records says so before and after the restore', async () => {

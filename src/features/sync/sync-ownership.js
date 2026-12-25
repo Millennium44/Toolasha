@@ -230,7 +230,9 @@ export const OWNED_KEY_PREFIXES = [
     'consumablesBuyWidgetPosition',
     'queueMonitor_collapsed',
     'queueSnapshot_',
-    'toolasha_local_', // device-local, but ours — see LOCAL_ONLY_KEY_PREFIXES
+    // Device-local, but ours — see LOCAL_ONLY_KEY_PREFIXES. Among them `toolasha_local_unfinishedRestore`, the mark
+    // of a backup restore whose page closed before it finished (utils/full-backup.js): true of this device only
+    'toolasha_local_',
     'toolasha_sync_', // the sync's own bookkeeping: ours, and device-local too
 
     // Actions panel

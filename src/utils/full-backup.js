@@ -792,6 +792,101 @@ export async function exportEverything() {
 }
 
 /**
+ * Set before a backup restore writes its first store and cleared after its last, so a page that closed in between
+ * is known at the next start. `toolasha_local_` keeps it on this device: out of every backup, export and sync.
+ */
+export const UNFINISHED_RESTORE_KEY = 'toolasha_local_unfinishedRestore';
+
+/** Held by the tab running a restore, so another tab starting meanwhile does not take its marker for a leftover */
+const RESTORE_LOCK = 'toolasha-full-restore';
+
+/** @returns {LockManager|null} The page's locks, or null where there are none */
+function pageLocks() {
+    const locks = typeof navigator !== 'undefined' ? navigator.locks : null;
+    return typeof locks?.request === 'function' ? locks : null;
+}
+
+/**
+ * Run a restore holding {@link RESTORE_LOCK}. A lock that is taken or refused never stops the restore.
+ * @param {() => Promise<*>} run - The restore
+ * @returns {Promise<*>} Its result
+ */
+async function holdingRestoreLock(run) {
+    let started = null;
+    const start = () => (started ??= run());
+    try {
+        await pageLocks()?.request(RESTORE_LOCK, { ifAvailable: true }, start);
+    } catch (error) {
+        // The restore's own failure is thrown below; anything else is the lock's, and the restore goes on without it
+        if (!started) console.warn('[FullBackup] Restoring without a lock:', error);
+    }
+    return start();
+}
+
+/**
+ * The marker a restore left when its page closed before the last store was written.
+ * @param {{wait?: boolean}} [options] - `wait`: wait out a restore running in another tab rather than answer `busy`
+ * @returns {Promise<{busy: boolean, marker: {id: string, at: number, exportedAt: string|null}|null}>} `busy` when
+ *   another tab is restoring now
+ */
+export async function unfinishedRestore({ wait = false } = {}) {
+    const read = async () => {
+        const probed = await storage.tryGet(UNFINISHED_RESTORE_KEY, 'settings');
+        return { busy: false, marker: probed?.found && isRecordMap(probed.value) ? probed.value : null };
+    };
+    const locks = pageLocks();
+    if (!locks) return read();
+    try {
+        return await locks.request(RESTORE_LOCK, { ifAvailable: !wait }, (lock) =>
+            lock ? read() : { busy: true, marker: null }
+        );
+    } catch (error) {
+        console.warn('[FullBackup] Looking for an unfinished restore without a lock:', error);
+        return read();
+    }
+}
+
+/**
+ * Take a restore's marker away: the restore finished, or the player asked not to be told again.
+ * @param {string} id - The marker's own id; another restore's is left alone
+ * @returns {Promise<void>}
+ */
+export async function clearUnfinishedRestore(id) {
+    try {
+        const probed = await storage.tryGet(UNFINISHED_RESTORE_KEY, 'settings');
+        if (probed?.found && probed.value?.id !== id) return;
+        const cleared = await storage.delete(UNFINISHED_RESTORE_KEY, 'settings', { bypassRestoreLatch: true });
+        if (!cleared) console.warn('[FullBackup] The restore marker could not be cleared');
+    } catch (error) {
+        console.warn('[FullBackup] The restore marker could not be cleared:', error);
+    }
+}
+
+/**
+ * Write a restore's marker.
+ *
+ * One that cannot be written does not stop the restore: the player is still told how it ended, unless the page
+ * closes first.
+ * @param {Object} payload - The backup
+ * @returns {Promise<{id: string, followsUnfinished: boolean}|null>} The marker, and whether an earlier restore's was
+ *   still there; null when it was not written
+ */
+async function markRestoreStarted(payload) {
+    const at = Date.now();
+    const id = `${at}-${Math.random().toString(36).slice(2)}`;
+    const exportedAt = typeof payload.exportedAt === 'string' ? payload.exportedAt : null;
+    const earlier = await storage.tryGet(UNFINISHED_RESTORE_KEY, 'settings');
+    const written = await storage.putAll(
+        'settings',
+        { [UNFINISHED_RESTORE_KEY]: { id, at, exportedAt } },
+        { bypassRestoreLatch: true }
+    );
+    if (written === 1) return { id, followsUnfinished: earlier?.found === true };
+    console.warn('[FullBackup] The restore marker could not be written; restoring without it');
+    return null;
+}
+
+/**
  * Restore key/value pairs from a previously exported backup payload.
  *
  * Writes go through `storage.putAll()` (one transaction per store, no
@@ -814,6 +909,8 @@ export async function exportEverything() {
  * @param {Record<string, Record<string, *>>} [options.tombstoneBase] - Per store, this device's tombstone keys as
  *   the caller read them when it decided the write (a sync pull's read before weighing): what the write-time fold
  *   keeps changes made since from. A key not named is read when the restore starts
+ * @param {boolean} [options.markUnfinished] - A player's restore: leave {@link UNFINISHED_RESTORE_KEY} in place until
+ *   the last store is written. A sync pull leaves this off
  * @returns {Promise<{restored: Record<string, number>, expected: Record<string, number>,
  *   failed: Array<{store: string, expected: number, written: number}>, complete: boolean,
  *   skipped: Array<{store: string, entries: number}>}>}
@@ -822,6 +919,18 @@ export async function exportEverything() {
  *   tells the player what a restore did says them too
  */
 export async function importEverything(payload, options = {}) {
+    return options.markUnfinished
+        ? holdingRestoreLock(() => importStores(payload, options))
+        : importStores(payload, options);
+}
+
+/**
+ * {@link importEverything}'s body.
+ * @param {Object} payload - Backup payload
+ * @param {Object} options - Restore options
+ * @returns {Promise<Object>} As {@link importEverything}
+ */
+async function importStores(payload, options) {
     if (!payload || payload.formatVersion !== FORMAT_VERSION) {
         throw new Error(`[FullBackup] Unsupported or missing formatVersion (expected ${FORMAT_VERSION})`);
     }
@@ -861,6 +970,10 @@ export async function importEverything(payload, options = {}) {
     const writtenValues = {};
     /** store -> keys the restore actually wrote (and their tombstone companions), for the per-key latch */
     const written = new Map();
+    let marker = null;
+    /** Whether a store's write was asked for, and whether the last one's answer is in */
+    let touched = false;
+    let reachedEnd = false;
 
     // Land everything already queued before the restore overwrites it: a
     // debounced write that fires afterwards is the pre-restore value going
@@ -870,6 +983,7 @@ export async function importEverything(payload, options = {}) {
     // multi-store restore.
     try {
         await storage.beginRestore?.();
+        if (options.markUnfinished) marker = await markRestoreStarted(payload);
 
         for (const storeName of targetStoreNames) {
             if (!Object.prototype.hasOwnProperty.call(payloadStores, storeName)) {
@@ -921,6 +1035,7 @@ export async function importEverything(payload, options = {}) {
                 tombstonesChanged
             );
             const writeReport = options.strictFolds ? { values: {}, failedFolds: [] } : null;
+            touched = true;
             const count = await storage.putAll(storeName, entries, {
                 bypassRestoreLatch: true,
                 ...(folds ? { folds } : {}),
@@ -966,12 +1081,18 @@ export async function importEverything(payload, options = {}) {
                 if (latch.size > 0) written.set(storeName, latch);
             }
         }
+        reachedEnd = true;
     } finally {
         try {
             // Protect completed stores even if a later store threw. Otherwise
             // endRestore flushes queued pre-restore values straight over them.
             // A store that wrote nothing has nothing restored to protect.
             if (written.size > 0) storage.finishRestore?.(written);
+            // Every store was tried and the caller says which failed, or none was changed: nothing was cut short,
+            // unless an earlier restore was. Before the held writes are flushed, which can take a while
+            if (marker && (reachedEnd || (!touched && !marker.followsUnfinished))) {
+                await clearUnfinishedRestore(marker.id);
+            }
         } finally {
             // Always release the hold, including a failed beginRestore flush.
             await storage.endRestore?.();

@@ -100,6 +100,7 @@ import { getSyncTrace, getSyncDiagnostics, askSyncLeader } from '../features/syn
 import { registerSyncKeys, unregisterSyncKeys, registeredSyncKeys } from '../features/sync/sync-external-keys.js';
 import whatsNew from '../features/settings/whats-new.js';
 import forkBackupPrompt from '../features/settings/fork-backup-prompt.js';
+import unfinishedRestoreNotice from '../features/settings/unfinished-restore-notice.js';
 import settingsMirrorRestore from '../features/settings/settings-mirror-restore.js';
 
 // Dictionary
@@ -265,6 +266,7 @@ toolashaRoot.UI = {
     syncKeys: { register: registerSyncKeys, unregister: unregisterSyncKeys, list: registeredSyncKeys },
     whatsNew,
     forkBackupPrompt,
+    unfinishedRestoreNotice,
     settingsMirrorRestore,
     transmuteRates,
     viewActionButton,

@@ -2301,7 +2301,14 @@ class SettingsUI {
                 // the sync gist's newer stamps, nor its other keys to the gist's
                 // copies, at the next automatic merge
                 syncManager.prepareFullRestore?.(payload);
-                const { restored, failed, complete, skipped = [] } = await importEverything(payload);
+                const {
+                    restored,
+                    failed,
+                    complete,
+                    skipped = [],
+                } = await importEverything(payload, {
+                    markUnfinished: true,
+                });
                 const total = Object.values(restored).reduce((sum, n) => sum + n, 0);
                 // The stores that landed are latched and restored whether or not
                 // the rest did; the sync merge must treat those as this device's

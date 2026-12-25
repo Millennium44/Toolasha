@@ -3778,6 +3778,10 @@ if (combatSimulatorSite === 'metz') {
                 if (startupModeRequest === 'debug') Core.startupMode?.recordInitFailures?.(initFailures);
                 performanceMonitor.mark('startup:complete');
 
+                // A backup restore the page closed on: said first, since everything below is about data it may have left
+                // half replaced
+                await UI.unfinishedRestoreNotice.maybeShow();
+
                 // Offer a full backup before the What's New popup can change any
                 // settings, so a first-time fork user keeps a restore point of
                 // their pre-fork state. Awaited so the two popups never overlap.
