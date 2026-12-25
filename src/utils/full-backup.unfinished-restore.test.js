@@ -16,14 +16,18 @@ vi.mock('../core/storage.js', () => ({
         beginRestore: async () => fake.calls.push('begin'),
         finishRestore: () => fake.calls.push('finish'),
         endRestore: async () => fake.calls.push('end'),
-        delete: async (key, store, options) => {
-            // `finishRestore` has latched the store by now: only a write that says so gets through
-            if (!options?.bypassRestoreLatch) return false;
-            fake.calls.push(`delete ${key}`);
-            return fake.db.get(store).delete(key);
-        },
+        FOLD_DELETE: 'fold-delete',
         putAll: async (store, entries, options) => {
+            // `finishRestore` has latched the store by now: only a write that says so gets through
             if (!options?.bypassRestoreLatch) return 0;
+            if (options.folds?.[KEY]) {
+                const next = options.folds[KEY](fake.db.get(store).get(KEY), entries[KEY]);
+                if (next === 'fold-delete') {
+                    fake.calls.push(`delete ${KEY}`);
+                    fake.db.get(store).delete(KEY);
+                } else fake.db.get(store).set(KEY, next);
+                return 1;
+            }
             if (fake.refuseMarker && KEY in entries) return 0;
             await fake.beforePut?.(store, entries);
             fake.calls.push(KEY in entries ? 'mark' : `put ${store}`);

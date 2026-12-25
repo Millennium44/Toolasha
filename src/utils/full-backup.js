@@ -1008,15 +1008,21 @@ export async function unfinishedRestore({ wait = false } = {}) {
 
 /**
  * Take a restore's marker away: the restore finished, or the player asked not to be told again.
+ *
+ * Checked and deleted in one transaction, so a restore starting in another tab keeps the marker it just wrote. One
+ * that cannot be read stays.
  * @param {string} id - The marker's own id; another restore's is left alone
  * @returns {Promise<void>}
  */
 export async function clearUnfinishedRestore(id) {
     try {
-        const probed = await storage.tryGet(UNFINISHED_RESTORE_KEY, 'settings');
-        if (probed?.found && probed.value?.id !== id) return;
-        const cleared = await storage.delete(UNFINISHED_RESTORE_KEY, 'settings', { bypassRestoreLatch: true });
-        if (!cleared) console.warn('[FullBackup] The restore marker could not be cleared');
+        const clear = (stored) => (stored === undefined || stored?.id === id ? storage.FOLD_DELETE : stored);
+        const settled = await storage.putAll(
+            'settings',
+            { [UNFINISHED_RESTORE_KEY]: null },
+            { bypassRestoreLatch: true, folds: { [UNFINISHED_RESTORE_KEY]: clear }, strictFolds: true }
+        );
+        if (settled !== 1) console.warn('[FullBackup] The restore marker could not be cleared');
     } catch (error) {
         console.warn('[FullBackup] The restore marker could not be cleared:', error);
     }

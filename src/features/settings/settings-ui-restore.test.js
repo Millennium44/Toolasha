@@ -32,12 +32,15 @@ vi.mock('../../core/storage.js', () => {
             get,
             getJSON: get,
             set: async (key, value, store) => Boolean(rows(store).set(key, value)),
-            putAll: async (store, entries) => {
+            FOLD_DELETE: 'fold-delete',
+            putAll: async (store, entries, options) => {
                 await fake.before?.('put', store, entries);
                 if (fake.refuse.has(store) && !Object.keys(entries).some((key) => key.startsWith('toolasha_')))
                     return 0;
                 for (const [key, value] of Object.entries(entries)) {
-                    rows(store).set(key, structuredClone(value));
+                    const next = options?.folds?.[key]?.(rows(store).get(key), value) ?? value;
+                    if (next === 'fold-delete') rows(store).delete(key);
+                    else rows(store).set(key, structuredClone(next));
                     fake.damaged.delete(key);
                 }
                 return Object.keys(entries).length;
