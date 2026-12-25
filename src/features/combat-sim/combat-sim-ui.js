@@ -139,7 +139,6 @@ import { getBestiaryTarget, setBestiaryTarget, requestBestiary } from '../../uti
 import { getKeyCostInfo, getKeyUnitCost } from '../../utils/key-cost.js';
 import performanceMonitor from '../../utils/performance-monitor.js';
 import { capProfitRateCached, liquidityMarkerHtml } from '../../utils/liquidity-cap.js';
-import { badgeHtml, calibrationBadgeFor } from '../../utils/calibration-badge.js';
 import { scrollTokenRate, priceScrollRow, scrollGoldPerStep } from './scroll-pricing.js';
 import { MIRROR_ITEM_HRID, mirrorsToBuy } from '../../utils/mirror-route.js';
 import {
@@ -2534,8 +2533,7 @@ export function bestiaryPlanDetailItems(row, cols) {
         if (skip.has(col.key)) continue;
         const text = allZonesCellText(col.key, row);
         if (text === null) continue;
-        // The table's Profit/hr header carries a calibration badge's markup
-        const label = col.key === 'profit' ? 'Profit/hr' : col.label;
+        const label = col.label;
         const red =
             ((col.key === 'profit' || col.key === 'profitDay') && row[col.key] < 0) ||
             ((col.key === 'deaths' || col.key === 'failsPerDay') && row[col.key] > 0);
@@ -7182,13 +7180,7 @@ class CombatSimUI {
             ...visibleAllZonesSkillColumns(rows),
             { key: 'revenue', label: 'Rev/hr' },
             { key: 'expenses', label: 'Cost/hr' },
-            {
-                key: 'profit',
-                // The sim's track record against archived sessions rides on
-                // the header; a zone with enough sessions of its own gets its
-                // own mark on the cell
-                label: `Profit/hr${badgeHtml(calibrationBadgeFor('combat', { label: 'all-zones sim profit' }))}`,
-            },
+            { key: 'profit', label: 'Profit/hr' },
             ...(bestiaryOn
                 ? [
                       {
@@ -7432,19 +7424,6 @@ class CombatSimUI {
                             // A volume-bounded figure is never shown silently
                             if ((col.key === 'profitDay' || col.key === 'profit') && row.liquidityLimit) {
                                 display += liquidityMarkerHtml(row.liquidityLimit, { compact: true });
-                            }
-
-                            // How the sim's forecast for this zone and tier has
-                            // fared against the sessions actually fought there
-                            if (col.key === 'profit' && row.zoneHrid) {
-                                display += badgeHtml(
-                                    calibrationBadgeFor('combat', {
-                                        actionHrid: row.zoneHrid,
-                                        difficultyTier: Number(row.tier) || 0,
-                                        exact: true,
-                                        label: 'sim profit for this zone',
-                                    })
-                                );
                             }
 
                             // Highlight best value per column in green

@@ -195,25 +195,14 @@ describe('calibrationBadgeFor', () => {
         expect(calibrationBadgeFor('milking', { actionHrid: '/actions/milking/goat', exact: true })).toBeNull();
     });
 
-    it('narrows combat to one zone and tier', async () => {
+    it('never badges combat, which has no drop table to tell luck by', async () => {
         const zone = '/actions/combat/fly';
-        store.ledger = [
-            ...runs(zone, 6, 0.7).map((r) => ({ ...r, difficultyTier: 0, fingerprintMatch: true })),
-            ...runs(zone, 6, 1.0, Date.now() - 10 * DAY).map((r) => ({
-                ...r,
-                difficultyTier: 1,
-                fingerprintMatch: true,
-            })),
-        ];
+        store.ledger = runs(zone, 20, 0.3).map((r) => ({ ...r, difficultyTier: 0, fingerprintMatch: true }));
         await loadCalibrationBadges();
 
-        expect(calibrationBadgeFor('combat', { actionHrid: zone, difficultyTier: 0, exact: true }).text).toBe(
-            '−30% over 6 runs'
-        );
-        expect(calibrationBadgeFor('combat', { actionHrid: zone, difficultyTier: 1, exact: true }).text).toBe(
-            'on target (6 runs)'
-        );
-        expect(calibrationBadgeFor('combat', { actionHrid: zone, difficultyTier: 2, exact: true })).toBeNull();
+        expect(calibrationBadgeFor('combat')).toBeNull();
+        expect(calibrationBadgeFor(zone, { actionHrid: zone, exact: true })).toBeNull();
+        expect(calibrationBadgeFor('/action_types/combat', { actionHrid: zone })).toBeNull();
     });
 
     it('reads the ledger in the shape the recorder stores it, `{clearedAt, entries}`', async () => {
@@ -221,22 +210,6 @@ describe('calibrationBadgeFor', () => {
         await loadCalibrationBadges();
 
         expect(calibrationBadgeFor('milking', { actionHrid: '/actions/milking/cow' })?.text).toBe('−12% over 10 runs');
-    });
-
-    it('counts only gear-matched combat pairs, and ignores the flag for other skills', async () => {
-        const zone = '/actions/combat/fly';
-        store.ledger = [
-            ...runs(zone, 5, 0.8).map((r) => ({ ...r, fingerprintMatch: true })),
-            ...runs(zone, 20, 0.3).map((r) => ({ ...r, fingerprintMatch: false })),
-            ...runs(zone, 20, 0.3).map((r) => ({ ...r, fingerprintMatch: null })),
-            ...runs('/actions/milking/cow', 6, 0.9).map((r) => ({ ...r, id: `m${r.id}` })),
-        ];
-        await loadCalibrationBadges();
-        const badge = calibrationBadgeFor('combat');
-        expect(badge.samples).toBe(5);
-        expect(badge.text).toBe('−20% over 5 runs');
-        // Milking records carry no fingerprintMatch and still count
-        expect(calibrationBadgeFor('milking').samples).toBe(6);
     });
 
     it('excludes records older than 30 days', async () => {
@@ -250,48 +223,32 @@ describe('calibrationBadgeFor', () => {
         expect(badge.text).toBe('−20% over 6 runs');
     });
 
-    it('drops, without throwing, old records that carry no timestamp or gear flag', async () => {
-        const zone = '/actions/combat/fly';
+    it('drops, without throwing, old records that carry no timestamp', async () => {
         const untimed = ({ t: _t, ...rest }) => rest;
         store.ledger = [
             null,
             ...runs('/actions/milking/cow', 6, 0.8),
             ...runs('/actions/milking/cow', 30, 0.1).map((r) => ({ ...untimed(r), id: `old${r.id}` })),
-            ...runs(zone, 6, 0.8).map((r) => ({ ...r, fingerprintMatch: true })),
-            // A combat pair recorded before the gear signature existed
-            ...runs(zone, 30, 0.1).map((r) => ({ ...r, id: `old${r.id}` })),
         ];
         await loadCalibrationBadges();
         expect(calibrationBadgeFor('milking').samples).toBe(6);
-        expect(calibrationBadgeFor('combat').samples).toBe(6);
     });
 
     it('gives no badge when filtering leaves fewer than the floor', async () => {
-        const zone = '/actions/combat/fly';
         store.ledger = [
-            ...runs(zone, BADGE_MIN_SAMPLES - 1, 0.8).map((r) => ({ ...r, fingerprintMatch: true })),
-            ...runs(zone, 40, 0.8).map((r) => ({ ...r, fingerprintMatch: false })),
             ...runs('/actions/milking/cow', BADGE_MIN_SAMPLES - 1, 0.8),
             ...runs('/actions/milking/cow', 40, 0.8, Date.now() - 45 * DAY),
         ];
         await loadCalibrationBadges();
-        expect(calibrationBadgeFor('combat')).toBeNull();
         expect(calibrationBadgeFor('milking')).toBeNull();
     });
 
-    it('states the window, the count and the gear scope in the tooltip', async () => {
-        const zone = '/actions/combat/fly';
-        store.ledger = runs(zone, 8, 0.8).map((r) => ({ ...r, fingerprintMatch: true }));
-        await loadCalibrationBadges();
-        const { title } = calibrationBadgeFor('combat');
-        expect(title).toContain(
-            'Measured over the last 30 days, 8 finished runs in the gear the forecast was made for ('
-        );
-        expect(title).toMatch(/\(.+ – .+\)/);
+    it('states the window and the count in the tooltip', async () => {
         store.ledger = runs('/actions/milking/cow', 8, 0.8);
-        invalidateCalibrationBadges();
         await loadCalibrationBadges();
-        expect(calibrationBadgeFor('milking').title).toContain('Measured over the last 30 days, 8 finished runs (');
+        const { title } = calibrationBadgeFor('milking');
+        expect(title).toContain('Measured over the last 30 days, 8 finished runs (');
+        expect(title).toMatch(/\(.+ – .+\)/);
     });
 
     it('is silent when the setting is off', async () => {
@@ -356,18 +313,5 @@ describe('3.76.0 pairs (#809)', () => {
         await loadCalibrationBadges();
         expect(calibrationBadgeFor('milking', { actionHrid: '/actions/milking/cow' })).toBeNull();
         expect(calibrationBadgeFor('milking')).toBeNull();
-    });
-
-    it('keeps a 3.76.0 combat pair, which never read the broken table', async () => {
-        const zone = '/actions/combat/fly';
-        store.ledger = stamped(runs(zone, 6, 0.7), '3.76.0').map((r) => ({
-            ...r,
-            difficultyTier: 0,
-            fingerprintMatch: true,
-        }));
-        await loadCalibrationBadges();
-        expect(calibrationBadgeFor('combat', { actionHrid: zone, difficultyTier: 0, exact: true }).text).toBe(
-            '−30% over 6 runs'
-        );
     });
 });

@@ -285,14 +285,19 @@ export function xpGoldSplit(records, options = {}) {
     // Gold is paid in drops, so its gap is only a gap when luck does not explain it. XP has no such luck
     const gold = calibrationVerdict(pairedRecords, { noiseOf, minSamples });
     if (gold.state === 'unclear') {
+        // No luck figure at all (combat) is no verdict, which more runs would not change
+        const unjudged = gold.rated === 0;
+        const xpText = xpOff ? 'XP off' : 'XP on target';
         return {
             rated,
             withoutXp,
             xpDeviation,
             goldDeviation,
             verdict: xpOff ? 'xp_off_gold_unknown' : 'gold_unknown',
-            text: xpOff ? 'XP off; gold: not enough runs to tell' : 'XP on target; gold: not enough runs to tell',
-            detail: `${numbers}. Experience is paid per kill, so its gap is the fight. How much of the gold gap is luck cannot be told from these runs.`,
+            text: unjudged ? xpText : `${xpText}; gold: not enough runs to tell`,
+            detail:
+                `${numbers}. Experience is paid per kill, so its gap is the fight.` +
+                (unjudged ? '' : ' How much of the gold gap is luck cannot be told from these runs.'),
         };
     }
     const goldOff = gold.state === 'off' && Math.abs(goldDeviation) >= gapPercent;
@@ -418,6 +423,10 @@ export function cohortSplit(records, options = {}) {
             text: 'Too few per cohort to call',
             detail: `${figures}. ${minSamples} pairs are needed on each side and ${thin}, so the pooled median stands unexplained rather than being split on a handful of runs.`,
         };
+    }
+
+    if (matched.verdict.rated === 0 && mismatched.verdict.rated === 0) {
+        return { ...result, verdict: 'unjudged', text: '', detail: '' };
     }
 
     if (matched.verdict.state === 'unclear' || mismatched.verdict.state === 'unclear') {
@@ -804,11 +813,13 @@ function cohortMovement(cohorts, { gapPercent = DEFAULT_GAP_PERCENT } = {}) {
 
     if (marketSaid && !beyondLuck) {
         const spread = spreadSaid ? 'The spread moved; ' : '';
+        const unjudged = from.verdict?.rated === 0 && to.verdict?.rated === 0;
+        const market = unjudged ? 'no verdict on the market' : 'not enough runs to tell whether the market moved';
         return {
             ...base,
             decidable: spreadSaid,
             verdict: spreadSaid ? 'spread_moved' : 'insufficient',
-            text: `${spread}not enough runs to tell whether the market moved ${boundary} (${figures})`,
+            text: `${spread}${market} ${boundary} (${figures})`,
         };
     }
     if (marketSaid && spreadSaid) {

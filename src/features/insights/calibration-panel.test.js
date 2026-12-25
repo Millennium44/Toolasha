@@ -28,7 +28,12 @@ vi.mock('../../core/config.js', () => ({
 }));
 // Reached only through the pricing-mode sides table, which never asks it for a price
 // No luck at all, so a gap in the totals is a gap: the luck allowance is tested in calibration-math
-vi.mock('../../utils/calibration-noise.js', () => ({ noiseOfRecord: () => ({ variance: 0, maxValue: 0 }) }));
+const noise = vi.hoisted(() => ({ judgesCombat: true }));
+// Combat has no drop table; the older combat tests give it none to judge so their gaps stay gaps
+vi.mock('../../utils/calibration-noise.js', () => ({
+    noiseOfRecord: (record) =>
+        record.actionType === 'combat' && !noise.judgesCombat ? null : { variance: 0, maxValue: 0 },
+}));
 vi.mock('../../api/marketplace.js', () => ({ default: {} }));
 vi.mock('../../utils/panel-geometry.js', () => ({
     saveCollapsed: async () => {},
@@ -799,6 +804,58 @@ describe('the combat card’s verdicts', () => {
         expect(text()).not.toContain('could not be drawn');
         expect(text()).toContain('Too few per cohort to call');
         expect(text()).not.toContain('the gear it never saw');
+    });
+});
+
+describe('combat has no verdict', () => {
+    const fights = (count, actual = 500_000) =>
+        Array.from({ length: count }, (_, i) => ({
+            ...pair('combat', 1_000_000, actual, i + 1),
+            id: `fight-${i}`,
+            actionHrid: '/actions/combat/rat_cave',
+            fingerprintMatch: i % 2 === 0,
+            predictedXpPerHour: 500_000,
+            actualXpPerHour: 500_000,
+        }));
+    const occurrences = (needle) => text().split(needle).length - 1;
+
+    beforeEach(() => {
+        noise.judgesCombat = false;
+    });
+    afterEach(() => {
+        noise.judgesCombat = true;
+    });
+
+    test('the card says so once and never asks for more runs', () => {
+        store.records = fights(14);
+        calibrationPanel.show({ remember: false });
+
+        expect(text()).not.toContain('could not be drawn');
+        expect(text()).toContain('Typical run (median of 14)');
+        expect(occurrences('luck cannot be judged for combat')).toBe(1);
+        expect(text().toLowerCase()).not.toContain('not enough runs to tell');
+        expect(text()).not.toContain('Cohort verdict');
+    });
+
+    test('the overlay tile shows the typical run, not “too early to tell”', () => {
+        registerCalibrationRow();
+        store.records = fights(8);
+        const container = document.createElement('div');
+        store.rows[0].render(container);
+
+        expect(container.textContent).toContain('typical -50.0%');
+        expect(container.textContent).not.toContain('too early');
+        expect(container.title).toContain('luck cannot be judged for combat');
+    });
+
+    test('the tile leads with a skill over combat', () => {
+        registerCalibrationRow();
+        store.records = [...fights(8), pair('milking', 1_000_000, 900_000, 20)];
+        const container = document.createElement('div');
+        store.rows[0].render(container);
+
+        expect(container.textContent).toContain('Milking');
+        expect(container.textContent).not.toContain('Combat');
     });
 });
 

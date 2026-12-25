@@ -386,7 +386,8 @@ function drawCombatCohorts(card, combatRecords) {
     if (!combatRecords.length) return;
 
     const split = cohortSplit(combatRecords, { noiseOf: noiseOfRecord });
-    const decided = split.verdict !== 'insufficient';
+    const unjudged = split.verdict === 'unjudged';
+    const decided = split.verdict !== 'insufficient' && !unjudged;
 
     card.appendChild(
         panelLine(
@@ -398,6 +399,8 @@ function drawCombatCohorts(card, combatRecords) {
                 'never folded into either side.'
         )
     );
+    // The card's own Verdict line has already said there is none for combat
+    if (unjudged) return;
     card.appendChild(
         panelLine(
             'Cohort verdict',
@@ -648,6 +651,7 @@ function drawBidSpread(card, groupRecords) {
 function drawGroup(body, group, all) {
     const gap = group.medianDeviation === null ? null : signedPercent(group.medianDeviation, DEFAULT_GAP_PERCENT);
     const card = panelCard(body, titleCase(group.actionType));
+    const combat = group.actionType === 'combat';
 
     card.appendChild(panelLine('Predicted', perHour(group.predictedMean), ROW_COLORS.dim));
     card.appendChild(panelLine('Actual', perHour(group.actualMean), ROW_COLORS.gold));
@@ -657,7 +661,8 @@ function drawGroup(body, group, all) {
             gap ? gap.text : '—',
             verdictColor(group.verdict),
             'Negative means the run paid less than the calculator predicted. Where much of the value is a rare drop ' +
-                'most runs miss it, so this reads low for an exact calculator; the verdict line below judges totals.' +
+                'most runs miss it, so this reads low for an exact calculator' +
+                (combat ? '.' : '; the verdict line below judges totals.') +
                 (group.rated < DEFAULT_MIN_SAMPLES
                     ? ` Fewer than ${DEFAULT_MIN_SAMPLES} runs is too few to call a gap.`
                     : '')
@@ -665,13 +670,20 @@ function drawGroup(body, group, all) {
     );
 
     card.appendChild(
-        panelLine(
-            'Verdict',
-            verdictLine(group.verdict),
-            verdictColor(group.verdict),
-            'All runs added up against the forecast for the same hours. The luck allowance comes from the drops each ' +
-                'action can roll; a gap inside it is not called. Combat has no drop table to read, so it is never called.'
-        )
+        combat
+            ? panelLine(
+                  'Verdict',
+                  'None: luck cannot be judged for combat',
+                  ROW_COLORS.dim,
+                  'Combat has no drop table to read, so how much of a gap is luck is unknown and none is called.'
+              )
+            : panelLine(
+                  'Verdict',
+                  verdictLine(group.verdict),
+                  verdictColor(group.verdict),
+                  'All runs added up against the forecast for the same hours. The luck allowance comes from the drops ' +
+                      'each action can roll; a gap inside it is not called.'
+              )
     );
 
     const groupRecords = (all || []).filter((record) => (record.actionType || 'unknown') === group.actionType);
@@ -978,9 +990,12 @@ export const calibrationPanel = createPanel({
             overall.appendChild(
                 panelLine('Typical run', overallGap ? overallGap.text : '—', verdictColor(summary.overall.verdict))
             );
-            overall.appendChild(
-                panelLine('Verdict', verdictLine(summary.overall.verdict), verdictColor(summary.overall.verdict))
-            );
+            // Combat alone has no verdict to give, and its own card says why
+            if (summary.groups.some((group) => group.actionType !== 'combat')) {
+                overall.appendChild(
+                    panelLine('Verdict', verdictLine(summary.overall.verdict), verdictColor(summary.overall.verdict))
+                );
+            }
 
             for (const group of summary.groups) drawGroup(body, group, all);
         }
@@ -1019,22 +1034,26 @@ export function registerCalibrationRow() {
             if (!all?.length) return blank(container);
 
             const summary = summarizeCalibration(all, { noiseOf: noiseOfRecord });
-            // A called gap leads, else a skill with a verdict, else the first with enough runs to show
+            // A called gap leads, else a skill with a verdict, else the first with enough runs to show. Combat
+            // can have no verdict, so it shows only when there is no skill to
+            const skills = summary.groups.filter((group) => group.actionType !== 'combat');
             const worst =
                 summary.flagged[0] ||
-                summary.groups.find((group) => group.verdict.state !== 'unclear') ||
-                summary.groups.find((group) => group.rated >= DEFAULT_MIN_SAMPLES) ||
+                skills.find((group) => group.verdict.state !== 'unclear') ||
+                skills.find((group) => group.rated >= DEFAULT_MIN_SAMPLES) ||
+                skills[0] ||
                 summary.groups[0];
             if (!worst || worst.medianDeviation === null) return blank(container);
 
             const { verdict } = worst;
+            const combat = worst.actionType === 'combat';
+            let figure = 'too early to tell';
+            if (combat) figure = `typical ${signedPercent(worst.medianDeviation, DEFAULT_GAP_PERCENT).text}`;
+            else if (verdict.state !== 'unclear') figure = signedPercent(verdict.deviation, DEFAULT_GAP_PERCENT).text;
             row(container, [
                 { text: titleCase(worst.actionType), color: ROW_COLORS.dim, ellipsis: true },
                 {
-                    text:
-                        verdict.state === 'unclear'
-                            ? 'too early to tell'
-                            : signedPercent(verdict.deviation, DEFAULT_GAP_PERCENT).text,
+                    text: figure,
                     color: verdictColor(verdict),
                     bold: worst.flagged,
                 },
@@ -1042,7 +1061,7 @@ export function registerCalibrationRow() {
             ]);
             container.title =
                 `Predicted ${perHour(worst.predictedMean)}, actually ${perHour(worst.actualMean)}.` +
-                `\n${verdictLine(verdict)}` +
+                `\n${combat ? 'No verdict: luck cannot be judged for combat' : verdictLine(verdict)}` +
                 '\nDouble-click for every skill measured.';
         },
         onOpen: () => calibrationPanel.toggle(),

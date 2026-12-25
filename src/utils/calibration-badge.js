@@ -3,8 +3,7 @@
  *
  * The calibration panel knows how each profit forecast has fared against the
  * runs that actually happened; the forecasts themselves are shown somewhere
- * else entirely — the action panel, the action bar, the alchemy rankings, the
- * all-zones sim table — where a number that has been 12% hot for a month reads
+ * else entirely — the action panel, the action bar, the alchemy rankings — where a number that has been 12% hot for a month reads
  * exactly like one that is right. This module carries that track record to
  * the forecast: a small inline marker ("−12% over 40 runs", "on target (38
  * runs)") with a plain-English tooltip, or nothing at all below the sample
@@ -162,13 +161,9 @@ export function describeBadge(group, { minSamples = BADGE_MIN_SAMPLES, label = n
         meaning = `${what} has run cold: all runs together paid ${rounded}% MORE than predicted.`;
     }
     if (allowance !== null) meaning += ` Luck alone would explain up to ${Math.ceil(allowance)}%.`;
-    let measured;
-    if (group.windowDays) {
-        const gear = group.gearMatched ? ' in the gear the forecast was made for' : '';
-        measured = `Measured over the last ${group.windowDays} days, ${samples} finished runs${gear}${window}, totals pooled.`;
-    } else {
-        measured = `Measured over the last ${samples} finished runs${window}, totals pooled.`;
-    }
+    const measured = group.windowDays
+        ? `Measured over the last ${group.windowDays} days, ${samples} finished runs${window}, totals pooled.`
+        : `Measured over the last ${samples} finished runs${window}, totals pooled.`;
     const title =
         `${meaning}\n${measured}` +
         '\nFrom the Prediction Calibration ledger — open that panel for every skill measured.';
@@ -306,26 +301,23 @@ function cachedRecords() {
 /**
  * The summary for one series, memoised until the ledger is re-read.
  *
- * @param {string} actionType - The loot log's skill name, or `combat`
+ * @param {string} actionType - The loot log's skill name
  * @param {Object} [filter] - Narrow to one action
  * @param {string} [filter.actionHrid] - Only records for this action
- * @param {number} [filter.difficultyTier] - Only records at this tier (combat)
  * @returns {Object|null} A group from `summarizeCalibration` with `firstAt`, or
  *   null when nothing is recorded for it yet
  */
-export function getCalibrationGroup(actionType, { actionHrid = null, difficultyTier = null } = {}) {
+export function getCalibrationGroup(actionType, { actionHrid = null } = {}) {
     const type = calibrationActionType(actionType);
     if (!type) return null;
     const records = cachedRecords();
     if (!records) return null;
 
-    const key = `${type}|${actionHrid || ''}|${difficultyTier ?? ''}`;
+    const key = `${type}|${actionHrid || ''}`;
     if (cache.summaries.has(key)) return cache.summaries.get(key);
 
     // Records are stamped on the server's clock (see utils/cleared-record.js)
     const cutoff = serverNow() - BADGE_WINDOW_MS;
-    // Combat pairs measured in gear other than the forecast's (or not signed at all) measure a different build
-    const gearMatched = type === 'combat';
     const matching = records.filter(
         (record) =>
             record &&
@@ -334,9 +326,7 @@ export function getCalibrationGroup(actionType, { actionHrid = null, difficultyT
             record.t >= cutoff &&
             // Forecast on 3.76.0, which scaled enhanced gear ~50x too strongly (#808): kept in the ledger, not counted
             !isBadEnhancementScaleRecord(record) &&
-            (!gearMatched || record.fingerprintMatch === true) &&
-            (actionHrid === null || record.actionHrid === actionHrid) &&
-            (difficultyTier === null || (record.difficultyTier ?? 0) === difficultyTier)
+            (actionHrid === null || record.actionHrid === actionHrid)
     );
     let group = null;
     if (matching.length) {
@@ -346,7 +336,6 @@ export function getCalibrationGroup(actionType, { actionHrid = null, difficultyT
             group = {
                 ...group,
                 windowDays: BADGE_WINDOW_DAYS,
-                gearMatched,
                 firstAt: matching.reduce((earliest, r) => (r.t && r.t < earliest ? r.t : earliest), Infinity),
             };
             if (!Number.isFinite(group.firstAt)) group.firstAt = null;
@@ -368,25 +357,23 @@ export function getCalibrationGroup(actionType, { actionHrid = null, difficultyT
  * @param {string} actionType - Skill name, action-type hrid or action hrid
  * @param {Object} [options] - Narrowing and wording
  * @param {string} [options.actionHrid] - Prefer this action's runs
- * @param {number} [options.difficultyTier] - Only this tier's runs (combat)
  * @param {boolean} [options.exact] - With an `actionHrid`, never fall back to
  *   the skill's series — for a table where every row would otherwise repeat it
  * @param {string} [options.label] - What the forecast is called in the tooltip
- * @returns {Object|null} From `describeBadge`, or null
+ * @returns {Object|null} From `describeBadge`, or null (always for combat, which has no drop table to
+ *   tell luck from a wrong forecast)
  */
-export function calibrationBadgeFor(
-    actionType,
-    { actionHrid = null, difficultyTier = null, exact = false, label = null } = {}
-) {
+export function calibrationBadgeFor(actionType, { actionHrid = null, exact = false, label = null } = {}) {
     if (!calibrationBadgesEnabled()) return null;
     try {
         const type = calibrationActionType(actionType);
+        if (type === 'combat') return null;
         const name = label ?? type;
         if (actionHrid) {
-            const own = describeBadge(getCalibrationGroup(type, { actionHrid, difficultyTier }), { label: name });
+            const own = describeBadge(getCalibrationGroup(type, { actionHrid }), { label: name });
             if (own || exact) return own;
         }
-        const series = getCalibrationGroup(type, { difficultyTier });
+        const series = getCalibrationGroup(type);
         const badge = describeBadge(series, { label: name });
         if (badge && actionHrid) {
             badge.title += `
