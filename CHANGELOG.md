@@ -65,6 +65,7 @@ The watchlist, treasure tracker, transmute walk and Combat Sim key costs show â‰
 
 - Loot log runs, net worth points and archived listings no longer come back after a deletion, also when two devices' clocks disagree.
 - Listings imported soon after a deletion are no longer lost later.
+- Restoring a backup saved without a damaged record no longer brings back market listings you had deleted.
 - An old game tab no longer erases newer party and whisper history.
 
 ### Smaller saved data fixes
