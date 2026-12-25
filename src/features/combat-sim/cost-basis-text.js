@@ -105,11 +105,13 @@ export function ladderSentence(ladder, total = null, detail = null) {
     // A spare another loadout wears is not a free one: using it takes it off that loadout, which gives up its resale
     const forfeitNote = ladder.claimed ? `; using it gives up its resale, ${formatKMB(ladder.claimedForfeit)}` : '';
     if (ladder.alreadyHeld) {
+        // Nothing is bought, but the piece taken off is still sold, and that sale is what the Cost shows
+        const sold = resaleClause(detail);
         if (ladder.claimed) {
-            return `You hold a spare at +${ladder.fromLevel}, which meets +${ladder.toLevel}, but another loadout wears it${forfeitNote}.`;
+            return `You hold a spare at +${ladder.fromLevel}, which meets +${ladder.toLevel}, but another loadout wears it${forfeitNote}${sold}.`;
         }
-        if (ladder.owned) return `You already own it at +${ladder.fromLevel}, which meets +${ladder.toLevel}.`;
-        return `You already hold a spare at +${ladder.fromLevel}, which meets +${ladder.toLevel}.`;
+        if (ladder.owned) return `You already own it at +${ladder.fromLevel}, which meets +${ladder.toLevel}${sold}.`;
+        return `You already hold a spare at +${ladder.fromLevel}, which meets +${ladder.toLevel}${sold}.`;
     }
     const span =
         `Enhance from +${ladder.fromLevel} to +${ladder.toLevel}` +
@@ -219,13 +221,13 @@ export function compactCostLines(
             if (ladder.claimed) {
                 main(
                     `You hold a +${ladder.fromLevel} spare that meets +${ladder.toLevel}, but another loadout wears it: ` +
-                        `using it gives up ${money(ladder.claimedForfeit)} of resale.`
+                        `using it gives up ${money(ladder.claimedForfeit)} of resale${creditClause(detail, false)}.`
                 );
             } else {
                 main(
                     ladder.owned
-                        ? `You already own it at +${ladder.fromLevel}, which meets +${ladder.toLevel}: nothing to buy.`
-                        : `You already hold a +${ladder.fromLevel} spare that meets +${ladder.toLevel}: nothing to buy.`
+                        ? `You already own it at +${ladder.fromLevel}, which meets +${ladder.toLevel}: nothing to buy${creditClause(detail, false)}.`
+                        : `You already hold a +${ladder.fromLevel} spare that meets +${ladder.toLevel}: nothing to buy${creditClause(detail, false)}.`
                 );
             }
         } else if (ladder.mirror) {
