@@ -168,6 +168,10 @@ async function finish(promise, limitMs = 120_000) {
  * How each history is used, through the calls its feature makes. `list` is what the tab shows; `rows` are
  * `{id, rev}` for the model.
  */
+const runsIn = (session) => [session, ...(session.mergedParts || []).flatMap(runsIn)];
+const ownRun = (session) =>
+    (session.mergedParts || []).reduce((left, part) => left - part.totalAttempts, session.totalAttempts);
+
 const HISTORIES = {
     alchemy: {
         perCharacter: true,
@@ -271,10 +275,13 @@ const HISTORIES = {
             api: await load(tab, 'features/enhancement/enhancement-storage.js'),
             // Loaded with the tab: a later import would be the copy of whichever tab opened last
             backup: await load(tab, 'utils/full-backup.js'),
+            sessions: await load(tab, 'features/enhancement/enhancement-session.js'),
             live: null,
         }),
         make: (id, at) => ({ id, itemHrid: '/items/x', startTime: at, lastUpdateTime: at, totalAttempts: 1 }),
-        rowOf: (row) => ({ id: row.id, rev: row.totalAttempts }),
+        rowOf: (row) => ({ id: row.id, rev: ownRun(row) }),
+        // Every run a session holds: its own, and those merged into it
+        holds: (row) => runsIn(row).map((run) => ({ id: run.id, rev: ownRun(run) })),
         list: async (store) => {
             store.live = await store.api.loadSessions();
             return Object.values(store.live);
@@ -301,6 +308,15 @@ const HISTORIES = {
             await store.api.saveCurrentSessionId(null);
         },
         leave: (store) => store.api.resetPendingSessionCache(),
+        // As the tracker does: the later one takes the other in
+        merge: async (store, _tab, rows) => {
+            store.live = await store.api.loadSessions();
+            const [from, into] = rows.map((row) => store.live[row.id]);
+            store.sessions.foldSessions([from, into]);
+            delete store.live[from.id];
+            if ((await store.api.loadCurrentSessionId()) === from.id) await store.api.saveCurrentSessionId(into.id);
+            await store.api.saveSessions(store.live);
+        },
         // A backup from before the deletion: the sessions stored now, and the deleted one
         restore: async (store, tab, row) => {
             const key = `enhancementTracker_sessions_${tab.char}`;
@@ -503,12 +519,13 @@ class Device {
 
 /** One run of a list of operations */
 class World {
-    constructor({ kinds, sync, skew, tabsPerDevice, third }) {
+    constructor({ kinds, sync, skew, tabsPerDevice, third, lastFirst = false }) {
         gist.state = null;
         gist.etag = 0;
         gist.revisions = [];
         this.kinds = kinds;
         this.sync = sync;
+        this.lastFirst = lastFirst;
         this.now = START;
         this.devices = [new Device(this, 'A', 0)];
         if (sync) this.devices.push(new Device(this, 'B', skew));
@@ -644,13 +661,43 @@ class World {
                 const outlived = entry.rev > rev;
                 if (entry.state === 'live' && !outlived) this.note(tab, entry, { state: 'gone', goneRev: rev });
                 else if (outlived && !(history.outlives && entry.state === 'live')) entry.state = 'either';
-                // Deleted twice, the second time from a copy not as far along: the later deletion says how far
-                else if (entry.state === 'gone' && rev < entry.goneRev) entry.state = 'either';
                 if (entry.state === 'gone') entry.row = row;
                 if (this.closeCall({ restored: entry.restored }, device)) entry.state = 'either';
                 entry.deleted = { at: this.now, device };
+                // Merged on one device, deleted as a session of its own on another: either may be the later
+                if (entry.merges) entry.state = 'either';
+                const alone = new Set(shown.map((other) => history.rowOf(other).id));
+                for (const run of history.holds?.(row).slice(1) ?? []) {
+                    const inside = this.model.get(this.key(kind, tab, run.id));
+                    if (alone.has(run.id)) continue;
+                    // Deleted with the session it is in, unless another copy of it is elsewhere
+                    if (inside.merges > 1 || inside.state === 'either') inside.state = 'either';
+                    else if (inside.state === 'live' && inside.rev <= run.rev)
+                        this.note(tab, inside, { state: 'gone', goneRev: run.rev });
+                    if (this.closeCall({ restored: inside.restored }, device)) inside.state = 'either';
+                    inside.deleted = { at: this.now, device };
+                }
                 if ((await finish(history.remove(store, tab, row))) === false) entry.state = 'either';
                 return `${kind} ${tab.char} ${id} at ${rev}`;
+            }
+            case 'merge': {
+                const shown = history.merge ? await finish(history.list(store, tab)) : [];
+                if (shown.length < 2) return null;
+                const from = shown[op.pick % shown.length];
+                const rest = shown.filter((row) => row !== from);
+                const into = rest[(op.pick >> 3) % rest.length];
+                const [taken, taker] = [from, into].map((row) => this.model.get(this.key(kind, tab, row.id)));
+                for (const run of history.holds(from)) {
+                    const entry = this.model.get(this.key(kind, tab, run.id));
+                    // Deleted elsewhere, and merged here before that was heard of
+                    if (entry.state === 'gone') entry.state = 'either';
+                    if (this.closeCall({ restored: entry.restored }, device)) entry.state = 'either';
+                    entry.merges = (entry.merges || 0) + 1;
+                }
+                taken.deleted = { at: this.now, device };
+                const label = `${kind} ${tab.char} ${from.id} (${taken.state}) into ${into.id} (${taker.state})`;
+                await finish(history.merge(store, tab, [from, into]));
+                return label;
             }
             case 'restore': {
                 const scope = `${kind}|${history.perCharacter ? tab.char : '*'}|`;
@@ -663,8 +710,8 @@ class World {
                 if (faulty) return null;
                 await this.land(tab);
                 // Every row of the backup is put back: also one another device deleted and this one still shows
-                for (const row of await finish(history.restore(store, tab, entry.row))) {
-                    const { id, rev } = history.rowOf(row);
+                const rows = await finish(history.restore(store, tab, entry.row));
+                for (const { id, rev } of rows.flatMap((row) => history.holds?.(row) ?? [history.rowOf(row)])) {
                     const back = this.model.get(scope + id);
                     if (back.state === 'gone') {
                         const state = this.closeCall(back, device) ? 'either' : 'live';
@@ -677,10 +724,9 @@ class World {
             }
             case 'clear': {
                 const shown = new Map(
-                    (await finish(history.list(store, tab))).map((row) => {
-                        const { id, rev } = history.rowOf(row);
-                        return [id, rev];
-                    })
+                    (await finish(history.list(store, tab)))
+                        .flatMap((row) => history.holds?.(row) ?? [history.rowOf(row)])
+                        .map(({ id, rev }) => [id, rev])
                 );
                 const scope = `${kind}|${history.perCharacter ? tab.char : '*'}|`;
                 for (const [key, entry] of this.model) {
@@ -811,7 +857,7 @@ class World {
         }
         if (this.sync) {
             for (let round = 0; round < 4; round += 1) {
-                for (const device of this.devices) {
+                for (const device of this.lastFirst ? [...this.devices].reverse() : this.devices) {
                     const tab = () => this.tabs.find((entry) => entry.device === device);
                     this.act(device);
                     this.pass(20 * 60_000);
@@ -848,10 +894,14 @@ class World {
                     if (history.ready) await vi.advanceTimersByTimeAsync(200);
                     if (!history.perCharacter && char !== CHARS[0]) continue;
                     const shown = new Map();
+                    const inside = new Map();
                     for (const row of await finish(history.list(tab.histories[kind], tab))) {
                         const { id, rev } = history.rowOf(row);
                         if (shown.has(id)) wrong.push(`${name} ${kind} ${char} ${id} shown twice`);
                         shown.set(id, rev);
+                        for (const run of history.holds?.(row) ?? []) {
+                            inside.set(run.id, Math.max(run.rev, inside.get(run.id) ?? 0));
+                        }
                     }
                     const problem = await history.check?.(tab.histories[kind]);
                     if (problem) wrong.push(`${name} ${kind} ${char} ${problem}`);
@@ -859,7 +909,8 @@ class World {
                     for (const [key, entry] of this.model) {
                         if (!key.startsWith(scope) || entry.state === 'either') continue;
                         const id = key.slice(scope.length);
-                        const rev = shown.get(id);
+                        // One merged into another is there too
+                        const rev = entry.state === 'live' ? (inside.get(id) ?? shown.get(id)) : shown.get(id);
                         this.compared += 1;
                         if (entry.state === 'gone') {
                             if (rev !== undefined) wrong.push(`${name} ${kind} ${char} ${id} BACK at ${rev}`);
@@ -889,6 +940,7 @@ const WEIGHTS = {
     push: 3,
     pull: 3,
     restore: 0,
+    merge: 0,
 };
 
 /** The operations of one seed, as plain data */
@@ -999,7 +1051,8 @@ afterAll(() => {
 const NO_FAULTS = { failWrites: 0, failReads: 0, block: 0 };
 const skewOf = (seed) => [0, 0, 90_000, -90_000, 3 * HOUR, -3 * HOUR][seed % 6];
 const caseOf = (kinds, seed, sync, weights, third = false) => ({
-    options: { kinds, sync, skew: skewOf(seed), tabsPerDevice: 2, third },
+    // Which device syncs first once all are done
+    options: { kinds, sync, skew: skewOf(seed), tabsPerDevice: 2, third, lastFirst: seed % 4 > 1 },
     ops: operationsOf(seed, { length: 30, sync, weights: { ...WEIGHTS, ...weights }, tabs: third ? 6 : 4 }),
 });
 
@@ -1015,6 +1068,9 @@ describe('random orders end where the model says', () => {
         ['enhancement', 5, true, NO_FAULTS, false],
         ['enhancement', 142, true, NO_FAULTS, false],
         ['enhancement', 63, true, { ...NO_FAULTS, restore: 3 }, true],
+        // ...and these one merged by hand into another
+        ['enhancement', 126, true, { ...NO_FAULTS, restore: 3, merge: 3 }, false],
+        ['enhancement', 213, true, { ...NO_FAULTS, restore: 3, merge: 3 }, true],
     ])('%s, seed %i', async (kind, seed, sync, weights, third) => {
         const { ops, options } = caseOf([kind], seed, sync, weights, third);
         const { wrong, world } = await play(ops, options);
