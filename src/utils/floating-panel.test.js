@@ -602,3 +602,27 @@ describe('a size reset keeps the panel inside the window', () => {
         expect(panel.style.top).toBe('100px');
     });
 });
+
+describe('a drag carried out of the browser window', () => {
+    const move = (x, y) => document.dispatchEvent(new MouseEvent('pointermove', { clientX: x, clientY: y }));
+
+    test.each([
+        ['above', [200, -900]],
+        ['below', [200, 9000]],
+        ['left', [-900, 200]],
+        ['right', [9000, 200]],
+        ['past a corner', [-900, -900]],
+    ])('%s leaves the header on screen', (_side, [x, y]) => {
+        press(10, 8);
+        move(x, y);
+        document.dispatchEvent(new MouseEvent('pointerup'));
+
+        const { left, top } = dropped.mock.calls.at(-1)[0];
+        // The grabbed point stays inside the window, and the top edge is never above it
+        const grabX = parseFloat(left) + 10;
+        expect(grabX).toBeGreaterThanOrEqual(0);
+        expect(grabX).toBeLessThan(window.innerWidth);
+        expect(parseFloat(top)).toBeGreaterThanOrEqual(0);
+        expect(parseFloat(top)).toBeLessThan(window.innerHeight);
+    });
+});

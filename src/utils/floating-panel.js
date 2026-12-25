@@ -150,8 +150,13 @@ export function makeDraggable(panel, handle, onDrop) {
         moved = true;
         // Anchored left/top from here on: a panel positioned from the right edge
         // would jump the moment the window is resized
-        panel.style.left = `${event.clientX - offsetX}px`;
-        panel.style.top = `${event.clientY - offsetY}px`;
+        // The capture keeps the moves coming after the pointer has left the window. Followed out there, the
+        // header ends up off screen with nothing left to drag or close, so the pointer is held inside the window
+        // and the top edge never goes above it
+        const x = Math.min(Math.max(event.clientX, 0), window.innerWidth - 1);
+        const y = Math.min(Math.max(event.clientY, 0), window.innerHeight - 1);
+        panel.style.left = `${x - offsetX}px`;
+        panel.style.top = `${Math.max(0, y - offsetY)}px`;
         panel.style.right = 'auto';
         panel.style.bottom = 'auto';
     };
