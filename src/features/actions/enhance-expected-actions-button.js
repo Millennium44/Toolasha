@@ -15,8 +15,8 @@
  *
  * Where the answer would not be trustworthy the button is disabled and its title says why:
  * no item, no readable Target Level, a target that is not above the current level, a
- * Philosopher's Mirror in the protection slot (a different route the plain calculator does not
- * describe), or a calculator failure.
+ * Philosopher's Mirror on a +0 item (the game never runs it), or a calculator failure. With a
+ * mirror the count is one action per level.
  */
 
 import config from '../../core/config.js';
@@ -70,9 +70,25 @@ export function computeExpectedActions(panel, itemHrid) {
 
         const protectionItem = getProtectionItemFromUI(panel);
         if (protectionItem === MIRROR_HRID) {
+            // One action per level: the mirror's success is certain from max(1, Protect From) up
+            const protectFrom = getProtectFromLevelFromUI(panel);
+            const count = calculateEnhancementWholeAttempts(itemHrid, current, target, protectFrom, MIRROR_HRID);
+            if (!(count > 0)) {
+                return {
+                    ok: false,
+                    reason: "A Philosopher's Mirror needs a copy one level lower, so it does not run on a +0 item",
+                };
+            }
             return {
-                ok: false,
-                reason: "A Philosopher's Mirror in the protection slot changes the route; use the calculator's figures",
+                ok: true,
+                count,
+                expected: count,
+                current,
+                target,
+                headline:
+                    current < protectFrom
+                        ? `${count} actions from +${current} to +${target} if none below +${protectFrom} fails`
+                        : `${count} mirror actions from +${current} to +${target}`,
             };
         }
         // No protection set and the setting on: the best plan, counted the way the Missing Mats bill counts it

@@ -222,7 +222,22 @@ describe('every way it can end without a count', () => {
         expect(computeExpectedActions(panel({ target: '25' }), '/items/sword').ok).toBe(false);
     });
 
-    test("a Philosopher's Mirror in the protection slot", () => {
+    test("a Philosopher's Mirror fills one action per level", () => {
+        const p = panel({ current: 3, target: '6', protection: 'philosophers_mirror' });
+        expect(computeExpectedActions(p, '/items/sword')).toMatchObject({ ok: true, count: 3, target: 6 });
+        syncExpectedActionsButton(p, '/items/sword');
+        button(p).click();
+        expect(repeat(p).value).toBe('3');
+    });
+
+    test('a mirror below Protect From says those attempts are ordinary', () => {
+        const p = panel({ current: 3, target: '6', protectFrom: '5', protection: 'philosophers_mirror' });
+        const result = computeExpectedActions(p, '/items/sword');
+        expect(result).toMatchObject({ ok: true, count: 3 });
+        expect(result.headline).toContain('if none below +5 fails');
+    });
+
+    test("a Philosopher's Mirror on a +0 item, which the game never runs", () => {
         const p = panel({ current: 0, target: '10', protection: 'philosophers_mirror' });
         const result = computeExpectedActions(p, '/items/sword');
         expect(result.ok).toBe(false);
