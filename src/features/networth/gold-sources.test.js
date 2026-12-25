@@ -233,6 +233,29 @@ describe('alchemySessionNet', () => {
         expect(alchemySessionNet({ ...session, catalystOfCoinificationUsed: 0 }, price)).toBe(860);
     });
 
+    test('catalysts are read from the record every tracker keeps, once', () => {
+        const session = {
+            startTime: D20,
+            kind: 'transmute',
+            inputItemHrid: '/items/log',
+            totalAttempts: 10,
+            totalSuccesses: 6,
+            results: { '/items/cheese': { count: 60 } },
+        };
+        const gross = 6000 - 100;
+        // Two catalysts swapped mid-run
+        const swapped = { '/items/prime_catalyst': 4, '/items/coffee': 2 };
+        expect(alchemySessionNet({ ...session, catalystsUsed: swapped }, price)).toBe(gross - 4 * 500 - 2 * 25);
+        expect(alchemySessionNet({ ...session, catalystsUsed: { '/items/new_catalyst': 1 } }, price)).toBeNull();
+        // Coinify and decompose keep the same count in both places
+        const both = { kind: 'decompose', catalystsUsed: { '/items/prime_catalyst': 3 }, primeCatalystUsed: 3 };
+        expect(alchemySessionNet({ ...session, ...both }, price)).toBe(gross - 1500);
+        // From before catalysts were recorded: the one it started with, per success. Recorded and empty is none
+        const predicted = { ...session, predictedCatalystHrid: '/items/prime_catalyst' };
+        expect(alchemySessionNet(predicted, price)).toBe(gross - 3000);
+        expect(alchemySessionNet({ ...predicted, catalystsUsed: {} }, price)).toBe(gross);
+    });
+
     test('no attempts means no input cost even when the input has no price', () => {
         const session = {
             startTime: D20,

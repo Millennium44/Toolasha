@@ -538,6 +538,37 @@ export function combatSessionLootValue(session, price) {
     return { value, items };
 }
 
+/** The per-catalyst counters coinify and decompose sessions keep, from before `catalystsUsed` existed */
+const CATALYST_FIELDS = {
+    catalystOfCoinificationUsed: '/items/catalyst_of_coinification',
+    catalystOfDecompositionUsed: '/items/catalyst_of_decomposition',
+    primeCatalystUsed: '/items/prime_catalyst',
+};
+
+/**
+ * The catalysts an alchemy session spent.
+ *
+ * `catalystsUsed` (hrid to count) is what every tracker records now and all a transmute session ever had.
+ * Coinify and decompose keep the same counts in their own fields too, so the larger of the two is taken. A
+ * transmute session from before either was recorded has the catalyst it started with: one a success, as its
+ * history viewer counts it.
+ *
+ * @param {Object} session - A stored alchemy session, tagged with `kind`
+ * @returns {Map<string, number>} Item hrid to how many were spent
+ */
+function catalystsSpent(session) {
+    const spent = new Map();
+    for (const [hrid, count] of Object.entries(session.catalystsUsed || {})) spent.set(hrid, num(count));
+    for (const [field, hrid] of Object.entries(CATALYST_FIELDS)) {
+        const count = num(session[field]);
+        if (count > (spent.get(hrid) || 0)) spent.set(hrid, count);
+    }
+    if (session.kind === 'transmute' && !session.catalystsUsed && session.predictedCatalystHrid) {
+        spent.set(session.predictedCatalystHrid, num(session.totalSuccesses));
+    }
+    return spent;
+}
+
 /**
  * What one alchemy session added to the account.
  *
@@ -606,13 +637,7 @@ export function alchemySessionNet(
     const inputs = attempts * bulk * num(inputUnit);
 
     let catalysts = 0;
-    for (const [field, hrid] of [
-        ['catalystOfCoinificationUsed', '/items/catalyst_of_coinification'],
-        ['catalystOfDecompositionUsed', '/items/catalyst_of_decomposition'],
-        ['catalystOfTransmutationUsed', '/items/catalyst_of_transmutation'],
-        ['primeCatalystUsed', '/items/prime_catalyst'],
-    ]) {
-        const used = num(session[field]);
+    for (const [hrid, used] of catalystsSpent(session)) {
         if (used <= 0) continue;
         const unit = price(hrid, 0);
         if (!Number.isFinite(unit)) return null;
