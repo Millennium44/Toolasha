@@ -63,7 +63,10 @@ vi.mock('./gathering-profit.js', () => ({ calculateGatheringProfit: async () => 
 vi.mock('./production-profit.js', () => ({
     calculateProductionProfit: async (hrid, options) => game.profit(hrid, options),
 }));
-vi.mock('../../utils/experience-calculator.js', () => ({ calculateExpPerHour: (hrid) => game.exp(hrid) }));
+vi.mock('../../utils/experience-calculator.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    calculateExpPerHour: (hrid) => game.exp(hrid),
+}));
 vi.mock('../../utils/tea-parser.js', () => ({ parseArtisanBonus: () => 0, getDrinkConcentration: () => 0 }));
 
 const dataManager = (await import('../../core/data-manager.js')).default;
@@ -217,6 +220,61 @@ describe('production tile with simulated scrolls', () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+});
+
+describe('Exp/hr of a tile whose profit crafts the upgrade item', () => {
+    // Scrolls raise the final craft's efficiency; the chain is half of the hour's time either way
+    const chained = (hrid, options) => {
+        const plain = profitFor(hrid, options);
+        const eff = dataManager.getPersonalBuffFlatBoost(BREWING, EFFICIENCY);
+        return {
+            ...plain,
+            upgradeChainCrafted: true,
+            upgradeChainActions: [{ actionHrid: '/actions/brewing/base', crafts: 1 }],
+            actionsPerHour: 10,
+            efficiencyMultiplier: 1 + eff,
+        };
+    };
+    const own = () => ({
+        ...expFor(),
+        modifiedXP: 25,
+        xpMultiplier: 1,
+        totalEfficiency: 0,
+        skillHrid: '/skills/brewing',
+    });
+
+    beforeEach(() => {
+        game.profit = chained;
+        game.exp = own;
+        dataManager.getActionDetails.mockImplementation(() => ({
+            type: BREWING,
+            name: 'Tea',
+            experienceGain: { skillHrid: '/skills/brewing', value: 15 },
+        }));
+    });
+
+    test('counts those crafts, sorts by it, and says so on hover', async () => {
+        const { panel, display } = await renderTile();
+        expect(text(display, 'exp')).toBe('Exp/hr: 400');
+        expect(text(display, 'overall')).toBe('Eff. XP/hr: 400');
+        expect(display.querySelector('[data-stat="exp"]').title).toContain('XP of crafting the upgrade item');
+        expect(actionPanelSort.panels.get(panel).expPerHour).toBe(400);
+        expect(actionPanelSort.getCachedStats(HRID).expPerHour).toBe(400);
+    });
+
+    test('with a scroll chosen the cache keeps the scroll-free figure, counted the same way', async () => {
+        choose(EFFICIENCY);
+        const { panel } = await renderTile();
+        expect(actionPanelSort.panels.get(panel).expPerHour).toBe(456);
+        expect(actionPanelSort.getCachedStats(HRID).expPerHour).toBe(400);
+    });
+
+    test('a bought upgrade item leaves the figure and the hover as they were', async () => {
+        game.profit = profitFor;
+        const { display } = await renderTile();
+        expect(text(display, 'exp')).toBe('Exp/hr: 500');
+        expect(display.querySelector('[data-stat="exp"]').title).toBe('');
     });
 });
 

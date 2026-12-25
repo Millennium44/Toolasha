@@ -15,6 +15,7 @@ import { calculateExperienceMultiplier } from './experience-parser.js';
 import { calculateEfficiencyMultiplier } from './efficiency.js';
 import { calculateActionsPerHour, calculateEffectiveActionsPerHour } from './profit-helpers.js';
 import { resolveActionContext } from './action-context.js';
+import { SECONDS_PER_HOUR } from './profit-constants.js';
 
 /**
  * Calculate experience per hour for an action
@@ -31,8 +32,12 @@ import { resolveActionContext } from './action-context.js';
  *     actionsPerHour: number,       // Actions per hour (with efficiency)
  *     xpMultiplier: number,         // Total XP multiplier (Wisdom + Charm)
  *     actionTime: number,           // Time per action in seconds
- *     totalEfficiency: number       // Total efficiency percentage
+ *     totalEfficiency: number,      // Total efficiency percentage
+ *     skillHrid: string             // The skill it trains
  *   }
+ *
+ * The action alone, as the queue runs it. A figure shown beside a profit that also crafts the upgrade item takes
+ * {@link includeUpgradeCrafts} on top.
  */
 export function calculateExpPerHour(actionHrid, actionContext = null, { taskSpeed = false } = {}) {
     const actionDetails = dataManager.getActionDetails(actionHrid);
@@ -95,7 +100,74 @@ export function calculateExpPerHour(actionHrid, actionContext = null, { taskSpee
         xpMultiplier: xpData.totalMultiplier,
         actionTime,
         totalEfficiency,
+        skillHrid,
     };
+}
+
+/**
+ * The experience of an hour that also holds the crafting of the action's upgrade item, as the profit beside it does.
+ *
+ * When a recipe's upgrade item is cheaper to craft than to buy, `profit-calculator.js` puts those crafts in the hour,
+ * so the XP is read off the same hour: fewer finished crafts, each with what its upgrade item's crafts teach. Whether
+ * and how they are crafted is the profit's answer, never worked out again here (it follows the crafting setting, the
+ * stack in the upgrade slot, and scrolls). Only the action's own skill counts: a craft of another skill takes its time
+ * and adds nothing.
+ *
+ * @param {Object|null} experience - From {@link calculateExpPerHour}, for the same gear, drinks and scrolls
+ * @param {Object|null} profitData - From `calculateProductionProfit` for the same action
+ * @returns {Object|null} `experience` itself when the upgrade item is bought, held or absent. Else the same fields per
+ *   finished craft (`modifiedXP`, `actionsPerHour`, `actionTime`), with `upgradeCrafts: {ownSkill, otherSkills}`:
+ *   whether any trains this skill, and the hrids of the other skills the rest train
+ */
+export function includeUpgradeCrafts(experience, profitData) {
+    const crafts = profitData?.upgradeChainCrafted ? profitData.upgradeChainActions || [] : [];
+    const craftsPerHour = (profitData?.actionsPerHour || 0) * (profitData?.efficiencyMultiplier || 0);
+    if (!experience || !crafts.length || !(craftsPerHour > 0)) return experience;
+
+    let modifiedXP = experience.modifiedXP;
+    let ownSkill = false;
+    const otherSkills = new Set();
+    for (const { actionHrid, crafts: count } of crafts) {
+        const gain = dataManager.getActionDetails(actionHrid)?.experienceGain;
+        if (!(gain?.value > 0)) continue;
+        if (gain.skillHrid === experience.skillHrid) {
+            // The same skill is run in the same setup, so the same multiplier applies
+            modifiedXP += count * gain.value * experience.xpMultiplier;
+            ownSkill = true;
+        } else {
+            otherSkills.add(gain.skillHrid);
+        }
+    }
+    return {
+        ...experience,
+        expPerHour: Math.floor(craftsPerHour * modifiedXP),
+        modifiedXP,
+        actionsPerHour: craftsPerHour,
+        actionTime: (SECONDS_PER_HOUR * calculateEfficiencyMultiplier(experience.totalEfficiency)) / craftsPerHour,
+        upgradeCrafts: { ownSkill, otherSkills: [...otherSkills] },
+    };
+}
+
+/**
+ * Hover text for a rate from {@link includeUpgradeCrafts}.
+ * @param {Object|null} experience
+ * @returns {string} Empty when no upgrade item is crafted; plain text with no quotes, safe in a title attribute
+ */
+export function upgradeCraftsNote(experience) {
+    if (!experience?.upgradeCrafts) return '';
+    const name = (skillHrid) =>
+        String(skillHrid || '')
+            .split('/')
+            .pop()
+            .replace(/^./, (letter) => letter.toUpperCase());
+    const { ownSkill, otherSkills } = experience.upgradeCrafts;
+    const counted = ownSkill
+        ? 'the time and the XP of crafting the upgrade item'
+        : 'the time to craft the upgrade item';
+    const others = otherSkills.length
+        ? ` Its ${otherSkills.map(name).join(' and ')} crafts give no ${name(experience.skillHrid)} XP, only take time.`
+        : '';
+    return `Counts ${counted}, as Profit/hr does.${others}`;
 }
 
 /**

@@ -94,6 +94,8 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 // Only the two functions the planner calls; the real one reaches the market
 vi.mock('../../utils/experience-calculator.js', () => ({
+    includeUpgradeCrafts: (experience) => experience,
+    upgradeCraftsNote: () => '',
     calculateMultiLevelProgress: (currentLevel, _currentXP, targetLevel, _eff, actionTime, xpPerAction) => ({
         actionsNeeded: (targetLevel - currentLevel) * 100,
         timeNeeded: (targetLevel - currentLevel) * 100 * actionTime * (xpPerAction > 0 ? 1 : 1),

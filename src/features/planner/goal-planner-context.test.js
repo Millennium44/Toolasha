@@ -169,7 +169,8 @@ vi.mock('../../utils/enhancement-calculator.js', () => ({
     blessedMirrorChance: () => 0,
     mirrorLandingOdds: (usedMirror) => usedMirror.map(() => 1),
 }));
-vi.mock('../../utils/experience-calculator.js', () => ({
+vi.mock('../../utils/experience-calculator.js', async (importOriginal) => ({
+    ...(await importOriginal()),
     calculateExpPerHour: () => ({
         expPerHour: 1000,
         modifiedXP: 10,
@@ -610,6 +611,36 @@ describe('what one goal may plan against', () => {
         const context = await contextOver500Logs();
         expect(context.reservationNote(120, '/items/log', 'mine')).toBe('');
         expect(context.reservationNote(120, '/items/log', 'other')).toBe('120 short — reserved');
+    });
+});
+
+describe('a training rate whose coins include crafting the upgrade item', () => {
+    test('its XP, time and completions are of that same hour', async () => {
+        game.actionDetailMap['/actions/cooking/stew'].experienceGain = { skillHrid: '/skills/cooking', value: 10 };
+        rates.production = {
+            '/actions/cooking/stew': {
+                profitPerHour: -18_000,
+                upgradeChainCrafted: true,
+                upgradeChainActions: [{ actionHrid: '/actions/cooking/stew', crafts: 1 }],
+                actionsPerHour: 180,
+                efficiencyMultiplier: 1,
+            },
+        };
+        const own = { expPerHour: 1000, modifiedXP: 10, actionTime: 10, actionsPerHour: 360 };
+
+        const context = await buildPlannerContext();
+        const [cooking] = context.xpRates('/skills/cooking');
+        // The mocked action has no multiplier of its own, so the craft adds nothing here but its time
+        expect(cooking.actionsPerHour).toBe(180);
+        expect(cooking.actionTime).toBe(20);
+        expect(cooking.countsUpgradeCrafts).toBe(true);
+        // -100 a completion, not -50 as over the 360 the action alone would finish
+        expect(cooking.goldPerHour / cooking.actionsPerHour).toBe(-100);
+
+        rates.production['/actions/cooking/stew'].upgradeChainCrafted = false;
+        const [bought] = (await buildPlannerContext()).xpRates('/skills/cooking');
+        expect(bought).toMatchObject({ xpPerHour: own.expPerHour, xpPerAction: own.modifiedXP, actionTime: 10 });
+        expect(bought.countsUpgradeCrafts).toBeUndefined();
     });
 });
 

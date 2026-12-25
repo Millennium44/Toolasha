@@ -8,7 +8,10 @@
  * game language.
  */
 
+import dataManager from '../core/data-manager.js';
 import { getIconHref } from './game-lookups.js';
+import { parseItemHash } from './item-hash.js';
+import { runningAction } from './combat-actions.js';
 
 const SLOT_SELECTOR = '[class*="SkillActionDetail_upgradeItemSelectorInput"]';
 
@@ -51,4 +54,24 @@ export function upgradeLevelForPanel(panel, upgradeItemHrid) {
     return 0;
 }
 
-export default { readUpgradeSlot, upgradeLevelForPanel };
+/**
+ * Enhancement level of the upgrade stack the character's own queued copy of this action draws.
+ *
+ * Mirrors the action bar's `getProductionUpgradeLevel`: the action names its upgrade stack in
+ * `primaryItemHash`, and a hash naming some other item (or none) means the +0 stack. Of several
+ * queued copies of the action, the one the game runs first wins (`runningAction`, never `[0]`).
+ *
+ * @param {string} actionHrid - The panel's action
+ * @returns {number} Enhancement level, 0 when no queued copy selects an upgrade stack
+ */
+export function queuedUpgradeLevel(actionHrid) {
+    const upgradeHrid = dataManager.getActionDetails(actionHrid)?.upgradeItemHrid;
+    if (!upgradeHrid) return 0;
+    const copies = (dataManager.getCurrentActions?.() || []).filter((a) => a?.actionHrid === actionHrid);
+    const action = runningAction(copies);
+    if (!action?.primaryItemHash) return 0;
+    const { itemHrid, level } = parseItemHash(action.primaryItemHash);
+    return itemHrid === upgradeHrid && Number.isFinite(level) && level > 0 ? level : 0;
+}
+
+export default { readUpgradeSlot, upgradeLevelForPanel, queuedUpgradeLevel };

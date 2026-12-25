@@ -2829,7 +2829,7 @@ export const settingsGroups = {
                 label: 'Profit: Use crafting cost for upgrade items if cheaper',
                 type: 'checkbox',
                 default: true,
-                help: 'When enabled, uses crafting cost instead of market price for upgrade items if cheaper, and factors crafting time into profit/hr calculations.',
+                help: 'When enabled, uses crafting cost instead of market price for upgrade items if cheaper, and counts the time of crafting them in profit/hr and exp/hr, and the exp of the crafts in the same skill.',
             },
             profitCalc_excludeSellTax: {
                 id: 'profitCalc_excludeSellTax',

@@ -27,9 +27,15 @@ import { markToolashaSurface } from '../../utils/surface-marker.js';
 // wherever a player runs into it.
 export const UNPRICED_WARNING_TITLE = 'Leans on an unpriced material — gold figures treat it as free';
 
+/** Hover text for an XP/hr figure in which some action's upgrade item is crafted */
+export const UPGRADE_CRAFTS_XP_TITLE =
+    'When an upgrade item is cheaper to craft than to buy, crafting it is counted as gold/hr counts it: its time, ' +
+    'and the XP of its crafts in this skill';
+
 /**
  * Whether a gold-goal recommendation should carry the "leans on an unpriced material" marker.
- * XP recommendations never touch prices, so the marker is gold-only.
+ * Prices reach an XP recommendation only through whether an upgrade item is crafted or bought, so the marker is
+ * gold-only.
  * @param {string} goal - 'xp', 'gold', or 'both'
  * @param {boolean|undefined} hasMissingPrices
  * @returns {boolean}
@@ -620,9 +626,10 @@ class TeaRecommendation {
             : '';
 
         const definition = goal === 'gold' ? ` title="${goldDefinition(alchemyContext, drilldownAction)}"` : '';
+        const xpTitle = goal === 'xp' && result.countsUpgradeCrafts ? ` title="${UPGRADE_CRAFTS_XP_TITLE}"` : '';
         stats.innerHTML = `
-            <div style="margin-bottom: 4px;">
-                <span${definition} style="color: ${goal === 'xp' ? config.COLOR_INFO : config.COLOR_PROFIT};">
+            <div${xpTitle} style="margin-bottom: 4px;">
+                <span${definition} style=\"color: ${goal === 'xp' ? config.COLOR_INFO : config.COLOR_PROFIT};\">
                     Avg ${goalLabel}/hr: ${avgValue}${unpricedWarningHtml}
                 </span>
             </div>
@@ -1174,6 +1181,7 @@ class TeaRecommendation {
                 margin-bottom: 8px;
             `;
             xpHeader.textContent = `XP/hr: ${formatKMB(xpResult.optimal.avgScore)}`;
+            if (xpResult.countsUpgradeCrafts) xpHeader.title = UPGRADE_CRAFTS_XP_TITLE;
             xpCol.appendChild(xpHeader);
 
             for (const tea of xpResult.optimal.teas) {

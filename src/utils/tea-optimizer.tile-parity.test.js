@@ -7,6 +7,7 @@ import config from '../core/config.js';
 import dataManager from '../core/data-manager.js';
 import marketAPI from '../api/marketplace.js';
 import { calculateProductionProfit } from '../features/actions/production-profit.js';
+import { calculateExpPerHour, includeUpgradeCrafts, upgradeCraftsNote } from './experience-calculator.js';
 import { calculateSaleTax } from './profit-helpers.js';
 import * as talismans from './talisman-bonuses.js';
 import { calculateSkillPerformance, findOptimalTeas, scoreEquipmentSetup } from './tea-optimizer.js';
@@ -132,6 +133,104 @@ describe('an upgrade item that is cheaper to craft than to buy', () => {
         expect(optimizer('bow_3').hasMissingPrices).toBe(false);
         listAt({ [FINE]: 300, [BOW_1]: 400, [BOW_2]: 9_000, [BOW_3]: 20_000 });
         expect(optimizer('bow_3').hasMissingPrices).toBe(true);
+    });
+});
+
+describe('XP/hr when the upgrade item is crafted', () => {
+    const own = (name) => calculateExpPerHour(`/actions/crafting/${name}`);
+    const tileOf = async (name, options) =>
+        includeUpgradeCrafts(own(name), await calculateProductionProfit(`/actions/crafting/${name}`, options));
+    const craftedPrices = { [LUMBER]: 100, [FINE]: 300, [BOW_1]: 5_000, [BOW_2]: 9_000, [BOW_3]: 20_000 };
+
+    beforeEach(() => {
+        const actions = dataManager.initClientData.actionDetailMap;
+        actions['/actions/crafting/bow_1'].experienceGain.value = 5;
+        actions['/actions/crafting/bow_2'].experienceGain.value = 20;
+        actions['/actions/crafting/bow_3'].experienceGain.value = 100;
+    });
+
+    test('its time and its XP are in the hour, down the chain, in the optimizer and on the tile', async () => {
+        listAt(craftedPrices);
+        // Three crafts of 10 s at 49% efficiency, teaching 100, 20 and 5
+        const expected = (3600 / (30 / 1.49)) * 125;
+        const scored = optimizer('bow_3');
+        expect(scored.xpPerHour).toBeCloseTo(expected, 6);
+        expect(scored.countsUpgradeCrafts).toBe(true);
+        const gear = scoreEquipmentSetup('crafting', 'xp', new Map(), 50, new Set(['/actions/crafting/bow_3']));
+        expect(gear).toBeCloseTo(expected, 6);
+        const search = findOptimalTeas('crafting', 'xp', null, 'bow_3', null, null, new Map(), null, null, {
+            collectAll: true,
+            includeEmpty: true,
+        });
+        expect(search.countsUpgradeCrafts).toBe(true);
+        expect(search.evaluatedAll.find((entry) => entry.teas.length === 0).score).toBeCloseTo(expected, 6);
+
+        const tile = await tileOf('bow_3');
+        expect(tile.expPerHour).toBe(Math.floor(expected));
+        expect(tile.modifiedXP).toBeCloseTo(125, 9);
+        // The time a climb is walked with gives the same rate back
+        expect((3600 / tile.actionTime) * (1 + tile.totalEfficiency / 100) * tile.modifiedXP).toBeCloseTo(expected, 6);
+        expect(upgradeCraftsNote(tile)).toBe(
+            'Counts the time and the XP of crafting the upgrade item, as Profit/hr does.'
+        );
+    });
+
+    test('a craft of another skill takes its time and adds no XP', async () => {
+        listAt(craftedPrices);
+        const first = dataManager.initClientData.actionDetailMap['/actions/crafting/bow_1'];
+        first.type = '/action_types/tailoring';
+        first.experienceGain.skillHrid = '/skills/tailoring';
+        first.levelRequirement.skillHrid = '/skills/tailoring';
+        dataManager.characterSkills.push({ skillHrid: '/skills/tailoring', level: 1 });
+
+        // Bow 1 at level 1 has no efficiency: a whole 10 s
+        const expected = (3600 / (20 / 1.49 + 10)) * 120;
+        expect(optimizer('bow_3').xpPerHour).toBeCloseTo(expected, 6);
+        const tile = await tileOf('bow_3');
+        expect(tile.expPerHour).toBe(Math.floor(expected));
+        expect(upgradeCraftsNote(tile)).toBe(
+            'Counts the time and the XP of crafting the upgrade item, as Profit/hr does. ' +
+                'Its Tailoring crafts give no Crafting XP, only take time.'
+        );
+        expect(upgradeCraftsNote(await tileOf('bow_2'))).toBe(
+            'Counts the time to craft the upgrade item, as Profit/hr does. ' +
+                'Its Tailoring crafts give no Crafting XP, only take time.'
+        );
+    });
+
+    test('an upgrade item with no price of its own is crafted, and counted', async () => {
+        listAt({ [LUMBER]: 100, [FINE]: 300, [BOW_3]: 20_000 });
+        expect(optimizer('bow_3').xpPerHour).toBeCloseTo((3600 / (30 / 1.49)) * 125, 6);
+        expect((await tileOf('bow_3')).expPerHour).toBe(Math.floor((3600 / (30 / 1.49)) * 125));
+    });
+
+    test('bought, switched off, flat profit, or an enhanced copy in the slot: the action alone, as before', async () => {
+        const alone = (3600 / (10 / 1.49)) * 100;
+        const expectAlone = async (options) => {
+            const tile = await tileOf('bow_3', options);
+            expect(tile.expPerHour).toBe(Math.floor(alone));
+            expect(upgradeCraftsNote(tile)).toBe('');
+        };
+        listAt({ ...craftedPrices, [BOW_1]: 200, [BOW_2]: 250 });
+        await expectAlone();
+        expect(optimizer('bow_3')).toMatchObject({ xpPerHour: alone, countsUpgradeCrafts: false });
+
+        listAt(craftedPrices);
+        await expectAlone({ upgradeItemLevel: 3 });
+        settings.profitCalc_craftUpgradeItems = false;
+        await expectAlone();
+        expect(optimizer('bow_3')).toMatchObject({ xpPerHour: alone, countsUpgradeCrafts: false });
+        settings.profitCalc_craftUpgradeItems = true;
+        settings.itemTooltip_detailedProfitFlat = true;
+        await expectAlone();
+        expect(optimizer('bow_3')).toMatchObject({ xpPerHour: alone, countsUpgradeCrafts: false });
+    });
+
+    test('the action alone, which the queue row and its total read, never changes', async () => {
+        listAt(craftedPrices);
+        await tileOf('bow_3');
+        expect(own('bow_3')).toMatchObject({ expPerHour: Math.floor((3600 / (10 / 1.49)) * 100), modifiedXP: 100 });
+        expect(includeUpgradeCrafts(null, null)).toBeNull();
     });
 });
 

@@ -67,7 +67,11 @@ vi.mock('../../utils/action-calculator.js', () => ({
             (game.doubledEfficiency || 0) * ({ normal: 0, doubled: 1 }[options.actionContext?.drinkOutcome] ?? 0.5),
     }),
 }));
-vi.mock('../../utils/experience-calculator.js', () => ({ calculateExpPerHour: () => null }));
+vi.mock('../../utils/experience-calculator.js', () => ({
+    includeUpgradeCrafts: (experience) => experience,
+    upgradeCraftsNote: () => '',
+    calculateExpPerHour: () => null,
+}));
 vi.mock('../../utils/drink-calculator.js', () => ({ artisanTeaShortfall: () => [] }));
 vi.mock('../../utils/material-calculator.js', () => ({ calculateMaterialRequirements: () => [] }));
 vi.mock('../actions/missing-materials-button.js', () => ({ openMaterialsList: vi.fn(), openBillOwner: () => null }));

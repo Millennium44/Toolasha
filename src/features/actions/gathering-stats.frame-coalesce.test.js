@@ -37,7 +37,11 @@ vi.mock('./action-filter.js', () => ({ default: { isFilterHidden: () => false } 
 vi.mock('./gathering-profit.js', () => ({
     calculateGatheringProfit: async () => ({ profitPerHour: state.profit, hasMissingPrices: false }),
 }));
-vi.mock('../../utils/experience-calculator.js', () => ({ calculateExpPerHour: () => ({ expPerHour: 100 }) }));
+vi.mock('../../utils/experience-calculator.js', () => ({
+    includeUpgradeCrafts: (experience) => experience,
+    upgradeCraftsNote: () => '',
+    calculateExpPerHour: () => ({ expPerHour: 100 }),
+}));
 vi.mock('../../utils/action-panel-helper.js', () => ({ onActionTile: () => () => {}, resolveActionTile: () => null }));
 
 const stats = (await import('./gathering-stats.js')).default;

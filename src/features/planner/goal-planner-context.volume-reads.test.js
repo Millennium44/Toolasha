@@ -122,6 +122,8 @@ vi.mock('../crafting-plan/crafting-plan-calculator.js', () => ({
     computeBestCraftingPlan: () => null,
 }));
 vi.mock('../../utils/experience-calculator.js', () => ({
+    includeUpgradeCrafts: (experience) => experience,
+    upgradeCraftsNote: () => '',
     calculateExpPerHour: (hrid) => ({
         expPerHour: 1000 + game.actionDetailMap[hrid].fixture.price,
         modifiedXP: 10,

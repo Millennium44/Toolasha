@@ -55,6 +55,11 @@ function getLoadoutSnapshot() {
 // popup uses the same wording so a player sees one consistent warning across surfaces.
 const UNPRICED_WARNING_TITLE = 'Leans on an unpriced material — gold figures treat it as free';
 
+/** Hover text for an XP/hr figure in which some action's upgrade item is crafted */
+const UPGRADE_CRAFTS_XP_TITLE =
+    'When an upgrade item is cheaper to craft than to buy, crafting it is counted as gold/hr counts it: its time, ' +
+    'and the XP of its crafts in this skill';
+
 // The Equipment Progression's gold figures (each row's gold gain, its Payback, the gold sorts)
 // when the skill's actions lean on an item with no market quote. The scorers charge an unpriced
 // input as free (the cost is understated) and value an unpriced product or drop at nothing; an
@@ -1586,7 +1591,9 @@ class SkillingSimulatorUI {
         const stats = document.createElement('div');
         stats.style.cssText = 'display: flex; gap: 20px; margin-bottom: 8px;';
 
-        stats.appendChild(this._makeStat('XP / hr', result.xpPerHour, config.COLOR_INFO));
+        const xpStat = this._makeStat('XP / hr', result.xpPerHour, config.COLOR_INFO);
+        if (result.countsUpgradeCrafts) xpStat.title = UPGRADE_CRAFTS_XP_TITLE;
+        stats.appendChild(xpStat);
         stats.appendChild(
             this._makeStat(
                 'Gold / hr',
@@ -1748,7 +1755,11 @@ class SkillingSimulatorUI {
         if (hasXp || hasGold) {
             const statsRow = document.createElement('div');
             statsRow.style.cssText = 'display: flex; gap: 20px; margin-top: 16px; margin-bottom: 4px;';
-            if (hasXp) statsRow.appendChild(this._makeStat('Avg XP/hr', xpResult.optimal.avgScore, config.COLOR_INFO));
+            if (hasXp) {
+                const xpStat = this._makeStat('Avg XP/hr', xpResult.optimal.avgScore, config.COLOR_INFO);
+                if (xpResult.countsUpgradeCrafts) xpStat.title = UPGRADE_CRAFTS_XP_TITLE;
+                statsRow.appendChild(xpStat);
+            }
             if (hasGold)
                 statsRow.appendChild(
                     this._makeStat(

@@ -60,7 +60,7 @@ import { calculateSuccessXP, calculateFailureXP } from '../enhancement/enhanceme
 import { enhancementParamsFor, describeEnhancementSource } from '../enhancement/enhancement-params-source.js';
 import * as houseCostCalculator from '../../utils/house-cost-calculator.js';
 import { blessedMirrorChance, calculateEnhancement, mirrorLandingOdds } from '../../utils/enhancement-calculator.js';
-import { calculateExpPerHour } from '../../utils/experience-calculator.js';
+import { calculateExpPerHour, includeUpgradeCrafts } from '../../utils/experience-calculator.js';
 import { GATHERING_TYPES, PRODUCTION_TYPES } from '../../utils/profit-constants.js';
 import { calculatePriceAfterTax, calculateDrinksPerHour } from '../../utils/profit-helpers.js';
 import { getPriceAgeString } from '../../utils/market-data.js';
@@ -728,6 +728,8 @@ async function measureGoldRates() {
     const trainingMargin = new Map();
     const trainingDrinkCost = new Map();
     const trainingUpfront = new Map();
+    // The production results themselves, for the crafts of an upgrade item inside their hours
+    const trainingProfit = new Map();
     // What each trained action sells and takes in, so its margin can be held to what the market
     // absorbs the way an earning rate is. Built beside the margin maps, applied after the sweep.
     const trainingSales = [];
@@ -773,6 +775,7 @@ async function measureGoldRates() {
             trainingMargin.set(hrid, trainingMarginOf(profit));
             trainingDrinkCost.set(hrid, trainingDrinkCostOf(profit));
             trainingUpfront.set(hrid, productionUpfrontCost(profit));
+            trainingProfit.set(hrid, profit);
             noteTrainingSales(trainingSales, hrid, profit, productionSaleLines(profit));
             if (!(profit?.profitPerHour > 0)) continue;
             if (costSideIncomplete(profit)) {
@@ -838,7 +841,17 @@ async function measureGoldRates() {
         notes.push('Combat could not be ranked — see the console.');
     }
 
-    return { rates, ironCow, trainingMargin, trainingDrinkCost, trainingUpfront, trainingSales, notes, combatStatus };
+    return {
+        rates,
+        ironCow,
+        trainingMargin,
+        trainingDrinkCost,
+        trainingUpfront,
+        trainingProfit,
+        trainingSales,
+        notes,
+        combatStatus,
+    };
 }
 
 /** Said when no volume could be read for anything */
@@ -1055,7 +1068,8 @@ function measureXpRates(
     goldByAction,
     drinkCostByAction = new Map(),
     upfrontByAction = new Map(),
-    saleCapByAction = new Map()
+    saleCapByAction = new Map(),
+    profitByAction = new Map()
 ) {
     const gameData = dataManager.getInitClientData();
     if (!gameData?.actionDetailMap) return [];
@@ -1069,7 +1083,9 @@ function measureXpRates(
         const measuredType = GATHERING_TYPES.includes(action.type) || PRODUCTION_TYPES.includes(action.type);
 
         try {
-            const experience = calculateExpPerHour(hrid);
+            // The coins are an hour's that also crafts an upgrade item cheaper to make than to buy, so the XP, the
+            // time and the completions are read off that same hour
+            const experience = includeUpgradeCrafts(calculateExpPerHour(hrid), profitByAction.get(hrid));
             if (!experience?.expPerHour) continue;
             rates.push({
                 actionHrid: hrid,
@@ -1083,6 +1099,7 @@ function measureXpRates(
                 totalEfficiency: experience.totalEfficiency,
                 // Completions per hour at the level the margin was measured, efficiency repeats included
                 actionsPerHour: experience.actionsPerHour,
+                ...(experience.upgradeCrafts ? { countsUpgradeCrafts: true } : {}),
                 // Gathering and production are costed above; a missing or unreadable margin
                 // there is unknown, not free. Other types have no calculator to ask.
                 goldPerHour: measuredType ? (goldByAction.get(hrid) ?? null) : 0,
@@ -1136,6 +1153,7 @@ async function measureRouteRates(skillHrid, onProgress) {
     const drinkCost = new Map();
     const upfront = new Map();
     const saleCap = new Map();
+    const profits = new Map();
     const sales = [];
     const breathe = pricingBreather();
     for (const [hrid, action] of Object.entries(gameData.actionDetailMap)) {
@@ -1154,6 +1172,7 @@ async function measureRouteRates(skillHrid, onProgress) {
                 margin.set(hrid, trainingMarginOf(profit));
                 drinkCost.set(hrid, trainingDrinkCostOf(profit));
                 upfront.set(hrid, productionUpfrontCost(profit));
+                profits.set(hrid, profit);
                 noteTrainingSales(sales, hrid, profit, productionSaleLines(profit));
             }
         } catch (error) {
@@ -1163,7 +1182,7 @@ async function measureRouteRates(skillHrid, onProgress) {
     if (!ironCow) await boundTrainingMargins(sales, margin, saleCap, onProgress);
     // Read after the awaits, beside the experience rates: the efficiency inside them is this level's
     const measuredAtLevel = skillState(skillHrid).level;
-    return measureXpRates(skillHrid, margin, drinkCost, upfront, saleCap).map((rate) => {
+    return measureXpRates(skillHrid, margin, drinkCost, upfront, saleCap, profits).map((rate) => {
         const type = gameData.actionDetailMap[rate.actionHrid]?.type;
         const costed = GATHERING_TYPES.includes(type) || PRODUCTION_TYPES.includes(type);
         // A type with no calculator (alchemy) reaches measureXpRates as a free 0. The quick estimate keeps
@@ -1713,6 +1732,7 @@ async function priceContext(measureRates) {
               trainingMargin: new Map(),
               trainingDrinkCost: new Map(),
               trainingUpfront: new Map(),
+              trainingProfit: new Map(),
               trainingSales: [],
               notes: [],
               combatStatus: null,
@@ -1779,7 +1799,8 @@ async function priceContext(measureRates) {
                           measured.trainingMargin,
                           measured.trainingDrinkCost,
                           measured.trainingUpfront,
-                          volumes.trainingSaleCap
+                          volumes.trainingSaleCap,
+                          measured.trainingProfit
                       );
             xpCache.set(skillHrid, ranked);
             return ranked;

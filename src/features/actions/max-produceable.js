@@ -19,7 +19,7 @@ import actionFilter from './action-filter.js';
 import { calculateGatheringProfit } from './gathering-profit.js';
 import { calculateProductionProfit } from './production-profit.js';
 import { formatKMB } from '../../utils/formatters.js';
-import { calculateExpPerHour } from '../../utils/experience-calculator.js';
+import { calculateExpPerHour, includeUpgradeCrafts, upgradeCraftsNote } from '../../utils/experience-calculator.js';
 import { artisanBonusFor } from '../../utils/artisan-bonus.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { onActionTile, resolveActionTile } from '../../utils/action-panel-helper.js';
@@ -527,6 +527,7 @@ class MaxProduceable {
         let hasMissingPrices = false;
         let outputPriceEstimated = false;
         let excludeSellTax = false;
+        let productionData = null;
         const actionDetails = dataManager.getActionDetails(data.actionHrid);
 
         // The chosen scrolls apply when the tiles use them. The calculators (and the exp one below, started in
@@ -551,6 +552,7 @@ class MaxProduceable {
                 excludeSellTax = profitData?.excludeSellTax || false;
             } else if (isProduction) {
                 const profitData = await started.profit;
+                productionData = profitData;
                 profitPerHour = profitData?.profitPerHour || null;
                 hasMissingPrices = profitData?.hasMissingPrices || false;
                 outputPriceEstimated = profitData?.outputPriceEstimated || false;
@@ -561,8 +563,10 @@ class MaxProduceable {
         // The shared sort cache holds sale-valued, scroll-free rates (task cards read it), so the toggle's
         // untaxed tile figure and a scroll-assuming one each need a real taxed twin. Only paid for while one is on.
         let taxedProfitPerHour = null;
+        let realProductionData = productionData;
         if ((excludeSellTax || isSimulated) && (isGathering || isProduction)) {
             const taxed = await runWithoutScrolls(actionDetails.type, () => calculateProfit({ keepSellTax: true }));
+            if (isProduction) realProductionData = taxed;
             taxedProfitPerHour = taxed?.hasMissingPrices ? null : (taxed?.profitPerHour ?? null);
         }
 
@@ -577,17 +581,22 @@ class MaxProduceable {
             simulated: isSimulated,
         });
 
-        // Calculate exp/hr using shared utility
-        const expPerHour = started.exp?.expPerHour || null;
+        // Exp/hr of the hour the profit describes: with the upgrade item's crafts in it when the profit has them
+        const experience = includeUpgradeCrafts(started.exp, productionData);
+        const expPerHour = experience?.expPerHour || null;
 
         // Stored before the hiding below: the best-action pass also compares tiles the text filter hides,
         // and one without these figures would leave no tile marked best
         if (data.displayElement) {
             const realExpPerHour = isSimulated
-                ? runWithoutScrolls(actionDetails.type, () => calculateExpPerHour(data.actionHrid))?.expPerHour || null
+                ? includeUpgradeCrafts(
+                      runWithoutScrolls(actionDetails.type, () => calculateExpPerHour(data.actionHrid)),
+                      realProductionData
+                  )?.expPerHour || null
                 : expPerHour;
             data.maxCrafts = maxCrafts;
             data.expPerHour = expPerHour;
+            data.expNote = upgradeCraftsNote(experience);
             data.hasMissingPrices = hasMissingPrices;
             data.outputPriceEstimated = outputPriceEstimated;
             actionPanelSort.updateExpPerHour(
@@ -685,7 +694,7 @@ class MaxProduceable {
 
         if (showExp && expPerHour !== null && expPerHour > 0) {
             html += `<div class="mwi-action-stat-line" style="white-space: nowrap;">`;
-            html += `<span data-stat="exp" style="color: #fff;">Exp/hr: ${formatKMB(expPerHour)}${scrollMark}</span></div>`;
+            html += `<span data-stat="exp"${data.expNote ? ` title="${data.expNote}"` : ''} style="color: #fff;">Exp/hr: ${formatKMB(expPerHour)}${scrollMark}</span></div>`;
         }
 
         if (

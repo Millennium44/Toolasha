@@ -93,6 +93,8 @@ vi.mock('../combat-sim/direct-enhancement-cost.js', () => ({
 vi.mock('../../utils/enhancement-config.js', () => ({ getAutoDetectedParams: () => game.detected }));
 vi.mock('../../utils/enhancement-input-pricing.js', () => ({ pricingStamp: () => game.pricingStamp }));
 vi.mock('../../utils/experience-calculator.js', () => ({
+    includeUpgradeCrafts: (experience) => experience,
+    upgradeCraftsNote: () => '',
     calculateExpPerHour: (actionHrid) => (actionHrid in game.xp ? game.xp[actionHrid] : { modifiedXP: 100 }),
 }));
 vi.mock('../../utils/market-data.js', () => ({
