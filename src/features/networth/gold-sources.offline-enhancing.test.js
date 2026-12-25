@@ -169,10 +169,10 @@ let logins;
 /**
  * The page is closed at `offline` and comes back at `online` to this queue row.
  * @param {Object} login - `{ offline, online, items, action, running }`; `running`: the queue row by the time
- *   the tracker starts, when an attempt has finished since the login
+ *   the tracker starts, when an attempt has finished since the login. `samePage`: only the connection dropped
  */
-async function reload({ offline, online, items, action, running = action }) {
-    cleanupEnhancementHandlers();
+async function reload({ offline, online, items, action, running = action, samePage = false }) {
+    if (!samePage) cleanupEnhancementHandlers();
     at(online);
     state.characterData = {
         character: { id: '32326', lastOfflineTime: new Date(offline).toISOString() },
@@ -181,7 +181,8 @@ async function reload({ offline, online, items, action, running = action }) {
         characterActions: action ? [action] : [],
     };
     state.actions = running ? [running] : [];
-    setupEnhancementHandlers();
+    if (samePage) state.handlers.character_initialized?.(state.characterData);
+    else setupEnhancementHandlers();
     await settle();
     const { lastOfflineTime } = state.characterData.character;
     const { currentTimestamp } = state.characterData;
@@ -409,6 +410,47 @@ describe('enhancing attempts made while the page was closed', () => {
         await live(4, 7);
         // The one attempt seen by nobody costs an unexplained rest, as before; no level is counted twice
         expect(rows().both).toBe(200 + value(4) - value(0) - 6 * ATTEMPT);
+    });
+
+    test('a connection dropped in an open page is counted once too', async () => {
+        await startRun(0);
+        await live(2, 1);
+        const drop = (hour, items, action) =>
+            reload({
+                offline: `2026-12-25T0${hour}:00:00Z`,
+                online: `2026-12-25T0${hour}:30:00Z`,
+                items,
+                action,
+                samePage: true,
+            });
+        await drop(5, offlineRows(7, 2, 5), row(5, 8));
+        expect(rows().both).toBe(value(5) - value(0) - 8 * ATTEMPT);
+        // Twice more, the second for a single attempt, before anything lands live
+        await drop(6, offlineRows(3, 5, 1), row(1, 11));
+        await live(2, 12);
+        await drop(7, offlineRows(1, 2, 3), row(3, 13));
+        await live(4, 14);
+        expect(rows()).toMatchObject({ both: value(4) - value(0) - 14 * ATTEMPT, unvalued: 0 });
+        // The attempts after a drop are scored from the level the login gave
+        expect(session().attemptsPerLevel[1].success).toBe(1);
+        expect(getOfflineGaps(session())).toHaveLength(3);
+    });
+
+    test('a login that switches character is left to the setup that follows it', async () => {
+        await startRun(0);
+        await live(2, 1);
+        state.actions = [row(5, 8)];
+        state.characterData = {
+            _isCharacterSwitch: true,
+            character: { lastOfflineTime: CAPTURED_OFFLINE },
+            currentTimestamp: CAPTURED_LOGIN,
+            offlineItems: offlineRows(7, 2, 5),
+            characterActions: state.actions,
+        };
+        state.handlers.character_initialized(state.characterData);
+        await settle();
+        expect(getOfflineGaps(session())).toEqual([]);
+        expect(session().gapAttempts).toBe(0);
     });
 
     test('a run carried on from another device before the absence is cut at the level it left at', async () => {

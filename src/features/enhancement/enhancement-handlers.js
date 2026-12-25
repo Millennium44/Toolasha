@@ -104,6 +104,7 @@ export function setupEnhancementHandlers() {
     // delta into the full queue before re-emitting, so by the time this fires
     // dataManager.getCurrentActions() already reflects the merge (see handleActionsUpdated).
     dataManager.on('actions_updated', handleActionsUpdated);
+    dataManager.on('character_initialized', handleReconnect);
 
     // TLA-043 Layer A: handlers are registered above FIRST so a completion can never land in a
     // gap between subscribing and inspecting current state. Only now do we check DataManager's
@@ -334,6 +335,28 @@ async function reconcileReloadGap(session, active) {
     } catch (error) {
         console.error('[EnhancementHandlers] Reconciling the reload gap failed:', error);
     }
+}
+
+/**
+ * The connection dropped and came back in the same open page: the login that follows carries what was done
+ * meanwhile as a page load's does, and nothing sets these handlers up again. The first attempt after it
+ * arrives later than this (the socket holds messages back until the login is in place). A character switch
+ * sets the handlers up afresh and is left to that; so is a run that ended while disconnected, which the
+ * next run's first attempt closes at its last recorded one.
+ * @param {Object} login - The character data
+ */
+function handleReconnect(login) {
+    if (login?._isCharacterSwitch) return;
+    if (!config.getSetting('enhancementTracker') || !enhancementTracker.isInitialized) return;
+    const active = runningAction(
+        dataManager.getCurrentActions(),
+        (action) => action.actionHrid === ENHANCE_ACTION_HRID
+    );
+    const session = enhancementTracker.getCurrentSession();
+    if (session?.state !== SessionState.TRACKING || !isSameRun(session, active)) return;
+    trackedEnhanceActionId = active.id;
+    pendingBaseline = baselineFrom(active);
+    void reconcileReloadGap(session, active);
 }
 
 /**
@@ -946,6 +969,7 @@ async function handleEnhancementResult(action, data) {
 export function cleanupEnhancementHandlers() {
     webSocketHook.off('action_completed', handleActionCompleted);
     dataManager.off('actions_updated', handleActionsUpdated);
+    dataManager.off('character_initialized', handleReconnect);
     trackedEnhanceActionId = null;
     pendingBaseline = null;
 }
