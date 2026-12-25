@@ -61,7 +61,7 @@ import {
     describeGoal,
     describeLeg,
     GOAL_TYPES,
-    reservationLines,
+    reservationClaims,
     RESERVATION_OWNER_PREFIX,
     normalizeGoal,
 } from './goal-planner.js';
@@ -752,9 +752,9 @@ class GoalPlannerPanel {
             if (!reservationsEnabled() || gone()) return;
             // One ledger write for every goal: a save per goal took seconds each
             await reserveMany(
-                this.plans.map((plan) => ({
+                reservationClaims(this.plans).map(({ plan, lines }) => ({
                     ownerId: `${RESERVATION_OWNER_PREFIX}${plan.goalId}`,
-                    lines: reservationLines(plan),
+                    lines,
                     label: `Goal: ${plan.title}`,
                 })),
                 { abandoned: gone }

@@ -1088,7 +1088,8 @@ function creditQueued(claims, queuedBy) {
  * @param {string} itemHrid - The item
  * @param {number} [enhancementLevel] - Which copy
  * @param {Object} [options]
- * @param {string|null} [options.excludeOwner] - The asking owner, whose own claim never counts
+ * @param {string|Array<string>|null} [options.excludeOwner] - The asking owner, whose own claim never counts
+ *   (several, when their claims are for the same work)
  * @param {string|Array<string>|null} [options.forAction] - The action (or actions) the asker is drawing for. A
  *   claim held for the same job is left out too: a plan that claimed what the bag holds for it would otherwise
  *   have the panel of its own craft ask the player to buy it again
@@ -1106,11 +1107,12 @@ export function reservationDetail(
     if (!reservationsEnabled() || typeof itemHrid !== 'string') return { total: 0, byOwner: [] };
 
     const level = Math.max(0, Math.floor(Number(enhancementLevel) || 0));
+    const asking = [excludeOwner].flat();
     const drawnFor = [forAction].flat().filter(Boolean);
     const claims = [];
 
     for (const [ownerId, reservation] of Object.entries(allReservations())) {
-        if (ownerId === excludeOwner) continue;
+        if (asking.includes(ownerId)) continue;
         let count = 0;
         for (const line of reservation?.lines || []) {
             if (line?.itemHrid !== itemHrid || (line.enhancementLevel || 0) !== level) continue;
@@ -1134,7 +1136,7 @@ export function reservationDetail(
  * @param {string} itemHrid - The item
  * @param {number} [enhancementLevel] - Which copy
  * @param {Object} [options]
- * @param {string|null} [options.excludeOwner] - The asking owner
+ * @param {string|Array<string>|null} [options.excludeOwner] - The asking owner
  * @param {string|Array<string>|null} [options.forAction] - See {@link reservationDetail}
  * @param {Object<string, number>|null} [options.queuedBy] - See {@link reservationDetail}
  * @returns {number} Units claimed elsewhere; zero while the feature is off
@@ -1159,7 +1161,7 @@ export function reservedElsewhere(
  * @param {string} itemHrid - The item
  * @param {number} [enhancementLevel] - Which copy
  * @param {Object} [options]
- * @param {string|null} [options.excludeOwner] - The asking owner, whose own claim is not deducted
+ * @param {string|Array<string>|null} [options.excludeOwner] - The asking owner, whose own claim is not deducted
  * @param {string|Array<string>|null} [options.forAction] - See {@link reservationDetail}
  * @param {Object<string, number>|null} [options.queuedBy] - See {@link reservationDetail}
  * @param {number} [options.held] - Units held, if the caller counts them itself
@@ -1186,7 +1188,7 @@ export function effectiveInventory(
  *
  * @param {Array<Object>} rows - Inventory rows from `dataManager.getInventory()`
  * @param {Object} [options]
- * @param {string|null} [options.excludeOwner] - The asking owner
+ * @param {string|Array<string>|null} [options.excludeOwner] - The asking owner
  * @param {string|Array<string>|null} [options.forAction] - See {@link reservationDetail}
  * @returns {Array<Object>} Rows the asking owner may plan against
  */
@@ -1237,7 +1239,7 @@ export function effectiveInventoryRows(rows, { excludeOwner = null, forAction = 
  * @param {string} itemHrid - The item
  * @param {number} [enhancementLevel] - Which copy
  * @param {Object} [options]
- * @param {string|null} [options.excludeOwner] - The asking owner
+ * @param {string|Array<string>|null} [options.excludeOwner] - The asking owner
  * @param {string|Array<string>|null} [options.forAction] - See {@link reservationDetail}
  * @param {Object<string, number>|null} [options.queuedBy] - See {@link reservationDetail}
  * @returns {string} e.g. `300 reserved by "Goal: Cheese sword"`
@@ -1270,7 +1272,7 @@ export function reservationNote(
  * @param {string} itemHrid - The item
  * @param {number} [enhancementLevel] - Which copy
  * @param {Object} [options]
- * @param {string|null} [options.excludeOwner] - The asking owner
+ * @param {string|Array<string>|null} [options.excludeOwner] - The asking owner
  * @param {string|Array<string>|null} [options.forAction] - See {@link reservationDetail}
  * @param {Object<string, number>|null} [options.queuedBy] - See {@link reservationDetail}
  * @returns {string} e.g. `120 short — 300 reserved by "Goal: Cheese sword"`

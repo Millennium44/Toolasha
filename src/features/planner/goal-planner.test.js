@@ -772,10 +772,11 @@ describe('one bagful, shared between the goals', () => {
                 expect(goldLegs([0], { worn: 1, bag: 1 })[0]).toBe('Decompose Cape x1');
             });
 
-            test('two goals on the cape do not both count the one worn copy', () => {
-                // The first takes the worn cape, the second a bag copy: one of the two bag capes is left
-                expect(goldLegs([5, 7], { worn: 1, bag: 2 })[0]).toBe('Decompose Cape x1');
-                expect(goldLegs([5, 7], { worn: 1, bag: 1 })).toEqual(['Milk a Cow x0']);
+            test('two goals on the cape are one cape, which reaches both', () => {
+                // The worn cape is enhanced to +7 past +5, so every bag cape is free
+                expect(goldLegs([5, 7], { worn: 1, bag: 2 })[0]).toBe('Decompose Cape x2');
+                expect(goldLegs([5, 7], { worn: 0, bag: 2 })[0]).toBe('Decompose Cape x1');
+                expect(goldLegs([7, 5], { worn: 0, bag: 1 })).toEqual(['Milk a Cow x0']);
             });
         });
 

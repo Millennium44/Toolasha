@@ -36,7 +36,9 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
     reserveMany: async (entries, { abandoned } = {}) => {
         if (abandoned?.()) return false;
         ledger.writes += 1;
-        for (const { ownerId, label } of entries) ledger.reserved.push({ ownerId, label, character: character.id });
+        for (const { ownerId, label, lines } of entries) {
+            ledger.reserved.push({ ownerId, label, lines, character: character.id });
+        }
         return true;
     },
 }));
@@ -567,6 +569,23 @@ describe('the character-switch boundary', () => {
         expect(ledger.reserved.map((entry) => entry.label)).toEqual(
             goalPlannerPanel.plans.map((plan) => `Goal: ${plan.title}`)
         );
+    });
+
+    test('two goals on one house room reserve their materials once', async () => {
+        ledger.enabled = true;
+        const plan = (targetLevel, count) => ({
+            goalId: `gym${targetLevel}`,
+            title: `Gym ${targetLevel}`,
+            goal: { type: 'house', roomHrid: '/house_rooms/gym', targetLevel },
+            steps: [{ id: 'materials', details: { allMaterials: [{ itemHrid: '/items/log', count }] } }],
+        });
+        goalPlannerPanel.plans = [plan(5, 200), plan(8, 500)];
+        await goalPlannerPanel._recordReservations(() => false);
+
+        expect(ledger.reserved.map(({ ownerId, lines }) => [ownerId, lines])).toEqual([
+            ['goal:gym5', []],
+            ['goal:gym8', [{ itemHrid: '/items/log', count: 500 }]],
+        ]);
     });
 
     test('no goals still sweeps but writes no claims', async () => {

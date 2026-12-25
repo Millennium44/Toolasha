@@ -175,6 +175,18 @@ function heldCount(itemHrid) {
 }
 
 /**
+ * Whose reservations are a goal's own.
+ * @param {string|null} [goalId] - The goal asking
+ * @param {Array<string>} [sharers] - Goals doing the same work
+ * @returns {string|Array<string>|null} For `excludeOwner`
+ */
+function goalOwners(goalId, sharers = []) {
+    if (!goalId) return null;
+    const owner = `${RESERVATION_OWNER_PREFIX}${goalId}`;
+    return sharers.length ? [owner, ...sharers.map((id) => `${RESERVATION_OWNER_PREFIX}${id}`)] : owner;
+}
+
+/**
  * How many of an item one goal may actually plan against.
  *
  * The bag, less what every OTHER goal, crafting plan or open panel has claimed
@@ -187,11 +199,13 @@ function heldCount(itemHrid) {
  *
  * @param {string} itemHrid - The item
  * @param {string|null} [goalId] - The goal asking; its own claim is not deducted
+ * @param {Array<string>} [sharers] - Goals doing the same work (another level of the same skill or room), whose
+ *   claims are not deducted either
  * @returns {number} Count
  */
-function availableCount(itemHrid, goalId = null) {
+function availableCount(itemHrid, goalId = null, sharers = []) {
     return effectiveInventory(itemHrid, 0, {
-        excludeOwner: goalId ? `${RESERVATION_OWNER_PREFIX}${goalId}` : null,
+        excludeOwner: goalOwners(goalId, sharers),
         held: heldCount(itemHrid),
     });
 }
@@ -1776,10 +1790,8 @@ async function priceContext(measureRates) {
         skill: skillState,
         owned: availableCount,
         reservationsOn: reservationsEnabled,
-        reservationNote: (short, itemHrid, goalId) =>
-            shortfallNote(short, itemHrid, 0, {
-                excludeOwner: goalId ? `${RESERVATION_OWNER_PREFIX}${goalId}` : null,
-            }),
+        reservationNote: (short, itemHrid, goalId, sharers) =>
+            shortfallNote(short, itemHrid, 0, { excludeOwner: goalOwners(goalId, sharers) }),
         ownedEnhancementLevel: bestOwnedLevel,
         wornCount,
         houseLevel: (roomHrid) => dataManager.getHouseRoomLevel(roomHrid),

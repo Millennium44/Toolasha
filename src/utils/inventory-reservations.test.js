@@ -287,6 +287,14 @@ describe('what a plan may plan against', () => {
         expect(effectiveInventory(LOGS, 0, { excludeOwner: 'goal:a' })).toBe(500);
     });
 
+    test('owners doing the same work are asked for together, and none of their claims comes off', async () => {
+        await reserve('goal:a', [{ itemHrid: LOGS, count: 300 }]);
+        await reserve('goal:b', [{ itemHrid: LOGS, count: 50 }]);
+        await reserve('goal:c', [{ itemHrid: LOGS, count: 100 }]);
+        expect(effectiveInventory(LOGS, 0, { excludeOwner: ['goal:a', 'goal:b'] })).toBe(400);
+        expect(shortfallNote(1, LOGS, 0, { excludeOwner: ['goal:a', 'goal:b', 'goal:c'] })).toBe('');
+    });
+
     test('another owner’s claim comes off', async () => {
         await reserve('goal:a', [{ itemHrid: LOGS, count: 300 }]);
         expect(effectiveInventory(LOGS, 0, { excludeOwner: 'goal:b' })).toBe(200);
