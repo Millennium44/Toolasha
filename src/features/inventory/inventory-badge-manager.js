@@ -112,7 +112,6 @@ class InventoryBadgeManager {
         this.repricedListeners = new Set(); // Run after a forced reprice has rendered
         this.isInitialized = false;
         this.processedItems = new WeakSet(); // Track processed item containers
-        this.warnedItems = new Set(); // Track items we've already warned about
         this.isCalculating = false; // Guard flag to prevent recursive calls
         this.lastCalculationTime = 0; // Timestamp of last calculation
         this.CALCULATION_COOLDOWN = 250; // 250ms minimum between calculations
@@ -1088,6 +1087,13 @@ class InventoryBadgeManager {
             // Check if item is equipment
             const isEquipment = !!itemDetails?.equipmentDetail;
 
+            // Guild credits, labyrinth tokens and seals reach here only when the player left them out of totals on
+            // purpose, and a currency (a guild token) has no market to miss a price on: none of them is "unpriced"
+            const deliberatelyUnvalued =
+                GUILD_CREDIT_HRIDS.has(itemHrid) ||
+                LABYRINTH_VALUED_HRIDS.has(itemHrid) ||
+                itemDetails?.categoryHrid === '/item_categories/currency';
+
             let askPrice = 0;
             let bidPrice = 0;
 
@@ -1179,21 +1185,23 @@ class InventoryBadgeManager {
                         if (bidPrice === 0) bidPrice = enhancementCost;
                         markPartialCost();
                     }
-                } else if (isEquipment && enhancementLevel === 0 && askPrice === 0 && bidPrice === 0) {
-                    // For unenhanced equipment with no market data, what net worth builds it from: each side's
-                    // materials at that side
-                    const ask = this.baseValueFor(itemHrid, 'ask', pricing);
-                    const bid = this.baseValueFor(itemHrid, 'bid', pricing);
-                    askPrice = ask.price > 0 ? ask.price : 0;
-                    bidPrice = bid.price > 0 ? bid.price : 0;
-                    if (ask.partial || bid.partial) itemElem.dataset.partialValue = itemDetails?.name || itemHrid;
-                } else if (!isEquipment && askPrice === 0 && bidPrice === 0) {
-                    // Non-equipment with no market data - silently skip
-                    if (!this.warnedItems.has(itemHrid)) {
-                        this.warnedItems.add(itemHrid);
-                    }
-                    // Leave values at 0 (no badge will be shown)
                 }
+            }
+
+            // What the market and the enhancement cost leave empty is what net worth falls back on, side by side:
+            // an openable's contents, the material bill, a shop price. An enhanced piece carried at its +0 figure
+            // is a floor; an untradable cape's own bill says whether it is one. A +N piece waits for the Net
+            // Worth feature, like the enhancement cost it stands in for
+            if (!deliberatelyUnvalued && (enhancementLevel === 0 || (isEquipment && networthEnabled))) {
+                const standIn = enhancementLevel > 0 && isCacheableEnhancementCost(itemHrid);
+                const baseValue = (side) => {
+                    const { price, partial } = this.baseValueFor(itemHrid, side, pricing);
+                    if (!(price > 0)) return 0;
+                    if (partial || standIn) itemElem.dataset.partialValue = itemDetails?.name || itemHrid;
+                    return price;
+                };
+                if (askPrice === 0) askPrice = baseValue('ask');
+                if (bidPrice === 0) bidPrice = baseValue('bid');
             }
 
             // Apply market tax if setting is enabled — never for an Iron Cow character,
@@ -1214,12 +1222,6 @@ class InventoryBadgeManager {
             // Store stack totals (for sorting and stack value badges)
             setTileData(itemElem, 'askValue', askPrice * itemCount);
             setTileData(itemElem, 'bidValue', bidPrice * itemCount);
-            // Guild credits, labyrinth tokens and seals reach here only when the player left them out of totals on
-            // purpose, and a currency (a guild token) has no market to miss a price on: none of them is "unpriced"
-            const deliberatelyUnvalued =
-                GUILD_CREDIT_HRIDS.has(itemHrid) ||
-                LABYRINTH_VALUED_HRIDS.has(itemHrid) ||
-                itemDetails?.categoryHrid === '/item_categories/currency';
             if (itemCount > 0 && !deliberatelyUnvalued) {
                 expectPrice = itemDetails?.name || itemHrid;
             }

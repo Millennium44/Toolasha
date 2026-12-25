@@ -157,3 +157,56 @@ describe('unlisted gear, priced by its materials', () => {
         expect(badge).toEqual(networth);
     });
 });
+
+describe('an item the market prices on one side, or not at all', () => {
+    test('an empty side of a craftable piece takes its materials, the quoted side its order', async () => {
+        mocks.book['/items/sword:0'] = { ask: null, bid: 700 };
+        const { badge, networth } = await both('/items/sword');
+        expect(badge).toEqual({ ask: 1800, bid: 2100, partial: false });
+        expect(badge).toEqual(networth);
+    });
+
+    test('an item that is not gear is worth its materials too, per item made', async () => {
+        const { badge, networth } = await both('/items/tea');
+        expect(badge).toEqual({ ask: 45, bid: 30, partial: false });
+        expect(badge).toEqual(networth);
+    });
+
+    test('a +N piece nothing prices at its level is carried at its +0 price, marked as a floor', async () => {
+        mocks.book['/items/sword:0'] = { ask: 900, bid: 700 };
+        const { badge, networth } = await both('/items/sword', 5, 1);
+        expect(badge).toEqual({ ask: 900, bid: 700, partial: true });
+        expect(badge).toEqual(networth);
+    });
+
+    test('a +14 piece whose cost cannot be built keeps its own order and fills only the empty side', async () => {
+        Object.assign(mocks.settings, { networth_highEnhancementUseCost: true, networth_highEnhancementMinLevel: 13 });
+        mocks.book['/items/sword:0'] = { ask: 900, bid: 700 };
+        mocks.book['/items/sword:14'] = { ask: null, bid: 50_000 };
+        const { badge, networth } = await both('/items/sword', 14, 1);
+        expect(badge).toEqual({ ask: 900, bid: 50_000, partial: true });
+        expect(badge).toEqual(networth);
+    });
+
+    test('an item nothing prices at all stays 0 and is named as not included', async () => {
+        mocks.initData.itemDetailMap['/items/relic'] = { name: 'Relic', isTradable: true };
+        const { badge, networth, el } = await both('/items/relic');
+        expect(badge).toEqual({ ask: 0, bid: 0, partial: false });
+        expect(badge).toEqual(networth);
+        expect(el.dataset.expectPrice).toBe('Relic');
+    });
+
+    test('a currency left out of the totals on purpose is not priced by the fallback', async () => {
+        mocks.initData.itemDetailMap['/items/guild_token'] = {
+            name: 'Guild Token',
+            categoryHrid: '/item_categories/currency',
+        };
+        mocks.initData.actionDetailMap['/actions/token'] = {
+            inputItems: [{ itemHrid: '/items/a', count: 1 }],
+            outputItems: [{ itemHrid: '/items/guild_token', count: 1 }],
+        };
+        const { badge, el } = await both('/items/guild_token');
+        expect(badge).toEqual({ ask: 0, bid: 0, partial: false });
+        expect(el.dataset.expectPrice).toBeUndefined();
+    });
+});

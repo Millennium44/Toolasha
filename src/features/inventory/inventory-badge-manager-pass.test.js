@@ -261,8 +261,8 @@ describe('one pricing pass over a large enhanced inventory', () => {
         }
         // The batch price lookup is one per pass, not one per category grid
         expect(mocks.batchCalls).toBe(1);
-        // 20 crafted pieces, each side of each valued once
-        expect(mocks.craftPriceCalls).toBe(40);
+        // 20 crafted pieces, the shield no path prices and the unpriced resource: each side of each valued once
+        expect(mocks.craftPriceCalls).toBe(44);
     });
 
     test('a second pass over unchanged inputs recomputes no enhancement path', async () => {
