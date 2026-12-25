@@ -544,6 +544,30 @@ describe('the switched kit', () => {
         expect(stamina.dto.equipment[CHARM]).toEqual({ hrid: '/items/expert_stamina_charm', enhancementLevel: 3 });
     });
 
+    test('an ability not held is offered only when its book can be read at the Intelligence level', () => {
+        const data = gameData();
+        data.itemDetailMap['/items/puncture'].abilityBookDetail.levelRequirements = [
+            { skillHrid: '/skills/intelligence', level: 50 },
+        ];
+        const build = (over, abilities = []) => {
+            const dto = { ...slasher(), ...over };
+            return buildSwitchedKit(dto, '/items/furious_spear', data, {
+                holdings: new Holdings({ dto, isSelf: true, items: [], abilities, details: data.itemDetailMap }),
+            });
+        };
+        const low = build({ intelligenceLevel: 49 });
+        expect(low.dto.abilities[1]).toBeNull();
+        expect(low.learns).toEqual([]);
+        expect(low.notes.join(' ')).toContain('can be learned yet (Puncture needs Intelligence 50 (has 49))');
+        // At the level, already learned, or with the level not known, it is offered as before
+        expect(build({ intelligenceLevel: 50 }).dto.abilities[1].hrid).toBe('/abilities/puncture');
+        const held = [{ abilityHrid: '/abilities/puncture', level: 5 }];
+        expect(build({ intelligenceLevel: 49 }, held).dto.abilities[1].hrid).toBe('/abilities/puncture');
+        for (const unknown of [{ intelligenceUnknown: true }, { unknownLevels: ['intelligenceLevel'] }]) {
+            expect(build({ intelligenceLevel: 1, ...unknown }).dto.abilities[1].hrid).toBe('/abilities/puncture');
+        }
+    });
+
     test('equivalent tier keeps ★ for ★: a worn ★ +10 switches to the ★ bow held at +10', () => {
         const dto = slasher({ refined: true });
         const pick = weaponsForStyle(dto, gameData(), 'ranged', { match: 'equivalent', makeHoldings: self(dto) });

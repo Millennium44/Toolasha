@@ -194,19 +194,22 @@ function abilityStyleFor(dto, gameData, key) {
 }
 
 /**
- * The level requirements a character misses for an item, worded for a greyed row.
+ * The level requirements a character misses for an item (to wear it) or an ability book (to learn from it), worded
+ * for a greyed row.
  * @param {Object} item - From `itemDetailMap`
  * @param {Object} dto - Player DTO
- * @returns {string[]} e.g. `["Ranged 90 (has 60)"]`, empty when wearable
+ * @returns {string[]} e.g. `["Ranged 90 (has 60)"]`, empty when every requirement is met
  */
 export function unmetRequirements(item, dto) {
     const out = [];
-    for (const requirement of item?.equipmentDetail?.levelRequirements || []) {
+    const requirements = item?.equipmentDetail?.levelRequirements || item?.abilityBookDetail?.levelRequirements || [];
+    for (const requirement of requirements) {
         const skill = String(requirement?.skillHrid || '')
             .split('/')
             .pop();
         if (!skill) continue;
         if (dto?.unknownLevels?.includes?.(`${skill}Level`)) continue;
+        if (skill === 'intelligence' && dto?.intelligenceUnknown) continue;
         const level = Number(dto?.[`${skill}Level`]);
         if (Number.isFinite(level) && level < (requirement.level || 0)) {
             out.push(`${skill.charAt(0).toUpperCase()}${skill.slice(1)} ${requirement.level} (has ${level})`);
@@ -901,15 +904,24 @@ export function buildSwitchedKit(dto, weaponHrid, gameData, options = {}) {
                 .filter((hrid) => fits(hrid) && !guideOrder.includes(hrid))
                 .sort((a, b) => holdings.abilityLevel(b) - holdings.abilityLevel(a)),
         ][0];
-        const learnPick = heldPick ? null : guideOrder.find((hrid) => fits(hrid));
+        // A book cannot be read below its Intelligence level, so an ability not held is offered only when it can be
+        const unlearnable = (hrid) => unmetRequirements(details[abilityBookHrid(hrid)], dto);
+        const wanted = heldPick ? [] : guideOrder.filter(fits);
+        const learnPick = wanted.find((hrid) => !unlearnable(hrid).length);
         const pick = heldPick || learnPick;
         dropped.push(ability.hrid);
         const from = { hrid: ability.hrid, level: ability.level || 0 };
         if (!pick) {
             bar[index] = null;
             abilities.push({ slot: index, from, to: null });
+            const slotName = index === 0 ? 'Special' : index;
+            const why = wanted
+                .map((hrid) => `${abilityDetails[hrid]?.name || hrid} needs ${unlearnable(hrid).join(', ')}`)
+                .join('; ');
             notes.push(
-                `No ${styleLabel(styleKey)} ability fits slot ${index === 0 ? 'Special' : index}: ` +
+                (why
+                    ? `No ${styleLabel(styleKey)} ability for slot ${slotName} can be learned yet (${why}): `
+                    : `No ${styleLabel(styleKey)} ability fits slot ${slotName}: `) +
                     `${abilityDetails[ability.hrid]?.name || ability.hrid} is taken off and the slot left empty.`
             );
             return;
