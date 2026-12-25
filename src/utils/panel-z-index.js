@@ -25,6 +25,9 @@ const panels = new Set();
  */
 const selfManaged = new WeakSet();
 
+/** The observer watching each registered panel for coming out of hiding */
+const showWatchers = new WeakMap();
+
 /**
  * The highest z-index any registered floating panel may reach.
  *
@@ -62,8 +65,11 @@ const CASCADE_STEP = 30;
  * @param {boolean} [options.managedZ=true] - `false` for a panel that decides
  *   its own z-index; it still gets the viewport clamp, but is never renumbered
  *   and never raised by {@link bringPanelToFront}
+ * @param {boolean} [options.clampOnShow=true] - `false` for a panel that places
+ *   itself when it is shown again (the dungeon tracker, which may hang part way
+ *   off after a drag)
  */
-export function registerFloatingPanel(el, { managedZ = true } = {}) {
+export function registerFloatingPanel(el, { managedZ = true, clampOnShow = true } = {}) {
     panels.add(el);
     // Read by text-appearance.js, whose text size and font apply under this
     // marker. Left in place on unregister: the element is still a Toolasha panel
@@ -71,6 +77,16 @@ export function registerFloatingPanel(el, { managedZ = true } = {}) {
     markToolashaSurface(el, 'panel');
     if (managedZ) selfManaged.delete(el);
     else selfManaged.add(el);
+    unwatchShows(el);
+    if (clampOnShow) watchShows(el);
+    holdAfterLayout(el);
+}
+
+/**
+ * Clamp a panel once it has been laid out, if it is still registered.
+ * @param {HTMLElement} el - The panel
+ */
+function holdAfterLayout(el) {
     afterLayout(() => {
         try {
             if (panels.has(el)) clampPanelToViewport(el);
@@ -78,6 +94,33 @@ export function registerFloatingPanel(el, { managedZ = true } = {}) {
             console.error('[PanelZIndex] Holding a panel inside the window failed:', error);
         }
     });
+}
+
+/**
+ * Hold a panel inside the window each time it is shown again. A panel that closes
+ * by hiding measures as nothing while hidden, so a resize or a turned phone in
+ * the meantime passes it by and it would reappear where the old window put it.
+ *
+ * @param {HTMLElement} el - The panel
+ */
+function watchShows(el) {
+    if (typeof MutationObserver !== 'function' || typeof el?.nodeType !== 'number') return;
+    let hidden = el.style.display === 'none';
+    const observer = new MutationObserver(() => {
+        const wasHidden = hidden;
+        hidden = el.style.display === 'none';
+        if (wasHidden && !hidden) holdAfterLayout(el);
+    });
+    observer.observe(el, { attributes: true, attributeFilter: ['style'] });
+    showWatchers.set(el, observer);
+}
+
+/**
+ * @param {HTMLElement} el - The panel to stop watching
+ */
+function unwatchShows(el) {
+    showWatchers.get(el)?.disconnect();
+    showWatchers.delete(el);
 }
 
 /**
@@ -96,6 +139,7 @@ function afterLayout(run) {
 export function unregisterFloatingPanel(el) {
     panels.delete(el);
     selfManaged.delete(el);
+    unwatchShows(el);
 }
 
 /**

@@ -667,7 +667,8 @@ class DungeonTrackerUI {
 
         // Add to page
         document.body.appendChild(this.container);
-        registerFloatingPanel(this.container);
+        // Its own show() keeps it reachable, and a drag may leave it part way off on purpose
+        registerFloatingPanel(this.container, { clampOnShow: false });
 
         // The × sits in the draggable header, so it must not start a drag (the
         // drag handler skips it by id) or reach the header's own handlers
