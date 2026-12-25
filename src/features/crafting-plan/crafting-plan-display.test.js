@@ -532,6 +532,47 @@ describe('the crafting plan and the reservation ledger', () => {
     });
 });
 
+describe('a plan claims what the bag already holds for it, not only what it is short', () => {
+    const twoMaterials = () => ({
+        ...craftPlanBuying('/items/wood', 'Wood', 100),
+        children: ['wood', 'glue', 'string'].map((name) => ({
+            strategy: 'buy',
+            itemHrid: `/items/${name}`,
+            itemName: name,
+            quantity: 100,
+            unitCost: 2,
+            totalCost: 200,
+            children: [],
+        })),
+    });
+    const bag = (counts) =>
+        Object.entries(counts).map(([name, count]) => ({
+            itemHrid: `/items/${name}`,
+            count,
+            itemLocationHrid: '/item_locations/inventory',
+        }));
+
+    test('buying: a material held in full is claimed too, and gets no marketplace tab', async () => {
+        state.useActualMissing = true;
+        state.plan = twoMaterials();
+        // Wood held in two rows and more than needed, glue one short, no string
+        state.inventory = [...bag({ wood: 60, glue: 99 }), ...bag({ wood: 80 })];
+        const section = buildPlanUI('/actions/crafting/wooden_bow');
+        findBuyButton(section).click();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(ledger.reserveCalls.at(-1).lines).toEqual([
+            { itemHrid: '/items/glue', count: 100 },
+            { itemHrid: '/items/string', count: 100 },
+            { itemHrid: '/items/wood', count: 100 },
+        ]);
+        expect(state.openMaterialsList.mock.calls.at(-1)[0]).toEqual([
+            { itemHrid: '/items/glue', count: 100 },
+            { itemHrid: '/items/string', count: 100 },
+        ]);
+    });
+});
+
 describe('the shopping list and its total credit the stock held, as the other readers do', () => {
     const bag = (count) => ({
         itemHrid: '/items/wood',

@@ -86,6 +86,7 @@ vi.mock('../../core/config.js', () => ({
 }));
 vi.mock('../../core/storage.js', () => ({
     default: {
+        getJSON: async (_key, _store, fallback = null) => fallback,
         get: async (key, _store, fallback = null) => world.stored.get(key) ?? fallback,
         tryGet: async (key) =>
             world.stored.has(key)
@@ -119,6 +120,8 @@ vi.mock('../../utils/item-navigation.js', () => ({
     navigateToAction: () => true,
     navigateToAlchemyItem: () => ({ opened: false }),
 }));
+// A walk fills its step's count into that craft's panel a moment later; here a panel keeps the count it opened with
+vi.mock('../../utils/react-input.js', () => ({ setReactInputValue: () => {} }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPrice: () => 1,
@@ -325,7 +328,7 @@ describe('a panel never counts the claim of the plan it is drawn for', () => {
         await openPanel('/actions/crafting/bow', 5);
         expect(shoppingList()).toEqual({});
         await openPanel('/actions/crafting/quiver', 1);
-        expect(missingToBuy()).toEqual({ log: 1 });
+        expect(missingToBuy()).toEqual({ string: 2, log: 1 });
     });
 
     test('a claim with no memory of its actions (synced, reloaded) is still known by what its plan makes', async () => {
@@ -375,5 +378,193 @@ describe('a claim ends with its plan for the panels already drawn', () => {
         await openPanel('/actions/crafting/quiver', 10);
         expect(ledger.allReservations()).toEqual({});
         expect(missingToBuy()).toEqual({ string: 20 });
+    });
+});
+
+describe('a plan claims all it needs, so no other plan is promised the same item', () => {
+    const BOW = 'craftingPlan:/items/bow';
+
+    test('materials held in full, and ones no market sells, are claimed with the rest', async () => {
+        // 5 bows: 10 lumber (4 held, 6 from 12 logs) and 5 logs, glue; everything but one log in the bag
+        world.bag = { '/items/log': 16, '/items/lumber': 4, '/items/glue': 50 };
+        await openPanel('/actions/crafting/bow', 5);
+        await press('Buy Missing Materials');
+        expect(claimsOf(BOW)).toEqual({ '/items/log': 17, '/items/lumber': 4, '/items/glue': 5 });
+        expect(world.opened.at(-1).lines).toEqual([{ itemHrid: '/items/log', count: 17 }]);
+    });
+
+    test('only an unsellable material short: the plan still claims, and no shopping trip opens', async () => {
+        world.bag = { '/items/log': 25, '/items/glue': 4 };
+        await openPanel('/actions/crafting/bow', 5);
+        await press('Buy Missing Materials');
+        expect(claimsOf(BOW)).toEqual({ '/items/log': 25, '/items/glue': 5 });
+        expect(world.opened).toEqual([]);
+    });
+
+    test('a walk with nothing to buy claims it all, and keeps it when a craft step is done', async () => {
+        world.bag = { '/items/log': 25, '/items/glue': 5 };
+        await openPanel('/actions/crafting/bow', 5);
+        await press('Start guided walk');
+        expect(claimsOf(BOW)).toEqual({ '/items/log': 25, '/items/glue': 5 });
+        // The lumber is made: 20 logs gone, 10 lumber landed, both still this walk's
+        world.bag = { '/items/log': 5, '/items/lumber': 10, '/items/glue': 5 };
+        craftingPlanWalk.skip();
+        await settle();
+        expect(craftingPlanWalk.currentStep().actionHrid).toBe('/actions/crafting/bow');
+        expect(claimsOf(BOW)).toEqual({ '/items/log': 5, '/items/lumber': 10, '/items/glue': 5 });
+        await openPanel('/actions/crafting/quiver', 3);
+        expect(shoppingList()).toEqual({ string: 6, log: 3 });
+    });
+});
+
+describe('random plans, bags, queues, walks and reloads', () => {
+    /** Seeded, so a failure is the same run every time */
+    const randomFrom = (seed) => () => {
+        seed = (seed + 0x6d2b79f5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const ACTIONS = Object.keys(RECIPES);
+    const outputOf = (action) => RECIPES[action][0];
+    const actionsOf = (action) => [
+        action,
+        ...Object.keys(RECIPES[action][1]).flatMap((input) => ACTIONS.filter((a) => outputOf(a) === input)),
+    ];
+    const bagOf = (item) => world.bag[item] || 0;
+    /** All a set of crafts uses out of a bag, bought or held: the lumber it has, then logs for the rest */
+    function needOf(jobs, free) {
+        const need = {};
+        for (const [action, count] of jobs) {
+            for (const [item, per] of Object.entries(RECIPES[action][1])) need[item] = (need[item] || 0) + per * count;
+        }
+        const lumber = need['/items/lumber'] || 0;
+        const held = Math.min(lumber, free('/items/lumber'));
+        need['/items/lumber'] = held;
+        need['/items/log'] = (need['/items/log'] || 0) + 2 * (lumber - held);
+        return Object.fromEntries(Object.entries(need).filter(([, count]) => count > 0));
+    }
+    const short = (item) => item.split('/').pop();
+
+    test('nothing is promised twice, and a plan asks only for its need less what is free to it', async () => {
+        const random = randomFrom(20261224);
+        const roll = (max) => Math.floor(random() * max);
+        /** Owner to the crafts its claim is for */
+        const jobs = new Map();
+        let shown = null;
+        let compared = 0;
+        const freeTo = (actions) => (item) => {
+            let left = bagOf(item);
+            for (const [owner, claim] of Object.entries(ledger.allReservations())) {
+                if (jobs.get(owner).some((action) => actions.includes(action))) continue;
+                left -= claim.lines.find((line) => line.itemHrid === item)?.count || 0;
+            }
+            return Math.max(0, left);
+        };
+        const checkClaim = (owner, crafts) =>
+            expect(claimsOf(owner)).toEqual(needOf(crafts, freeTo(crafts.map(([action]) => action))));
+
+        const checkPanel = () => {
+            if (!shown || !panel) return;
+            const [action, count] = shown;
+            const free = freeTo([action]);
+            const need = needOf([shown], free);
+            const buys = shoppingList();
+            for (const [item, total] of Object.entries(need)) {
+                const toBuy = Math.max(0, total - free(item));
+                expect([item, buys[short(item)] || 0]).toEqual([item, toBuy]);
+                // What it takes from the bag and what every other plan has claimed fit in the bag together
+                expect(total - toBuy).toBeLessThanOrEqual(free(item));
+                compared++;
+            }
+            const button = missingToBuy();
+            const queued = {};
+            for (const entry of world.queue) {
+                for (const [item, per] of Object.entries(RECIPES[entry.actionHrid][1])) {
+                    queued[item] = (queued[item] || 0) + per * entry.maxCount;
+                }
+            }
+            for (const [item, per] of Object.entries(RECIPES[action][1])) {
+                if (item === '/items/glue') continue;
+                const toBuy = Math.max(0, per * count - Math.max(0, free(item) - (queued[item] || 0)));
+                expect([item, button[short(item)] || 0]).toEqual([item, toBuy]);
+                compared++;
+            }
+        };
+
+        let walking = null;
+        for (let step = 0; step < 80; step++) {
+            const op = roll(9);
+            if (op === 0) {
+                for (const item of ITEMS.slice(0, 4)) world.bag[item] = roll(4) ? roll(60) : 0;
+                world.handlers.get('items_updated')?.forEach((handler) => handler());
+            } else if (op === 1 || !panel) {
+                shown = [ACTIONS[roll(ACTIONS.length)], 1 + roll(12)];
+                await openPanel(...shown);
+            } else if (op === 2 || op === 3) {
+                const owner = `craftingPlan:${outputOf(shown[0])}`;
+                jobs.set(owner, actionsOf(shown[0]));
+                if (await press('Buy Missing Materials')) checkClaim(owner, [shown]);
+            } else if (op === 4) {
+                const owner = `craftingPlan:${outputOf(shown[0])}`;
+                jobs.set(owner, actionsOf(shown[0]));
+                if (await press('Start guided walk')) {
+                    walking = { owner, crafts: [shown] };
+                    checkClaim(owner, [shown]);
+                }
+            } else if (op === 5) {
+                const crafts = ['/actions/crafting/crossbow', '/actions/crafting/bow'].map((a) => [a, 1 + roll(6)]);
+                const plans = crafts.map(([action, count]) => planFor(outputOf(action), count));
+                const owner = 'taskWalk:/items/bow+/items/crossbow';
+                jobs.set(owner, [...new Set(crafts.flatMap(([action]) => actionsOf(action)))]);
+                const tasks = plans.map((plan) => ({ plan, target: { label: plan.itemName } }));
+                if (await taskCraftingTrain.startMergedWalk({ tasks })) {
+                    walking = { owner, crafts };
+                    await settle();
+                    checkClaim(owner, crafts);
+                }
+            } else if (op === 6 && walking && craftingPlanWalk.active) {
+                const done = craftingPlanWalk.currentStep();
+                const inputs = done.kind === 'craft' ? Object.entries(RECIPES[done.actionHrid][1]) : [];
+                const lands = inputs.length && inputs.every(([item, per]) => bagOf(item) >= per * done.actions);
+                if (lands) {
+                    for (const [item, per] of inputs) world.bag[item] -= per * done.actions;
+                    world.bag[done.itemHrid] = bagOf(done.itemHrid) + done.actions;
+                }
+                craftingPlanWalk.skip();
+                await settle();
+                if (done.kind === 'craft' && craftingPlanWalk.active) checkClaim(walking.owner, walking.crafts);
+            } else if (op === 7) {
+                world.queue = Array.from({ length: roll(3) }, () => ({
+                    actionHrid: ACTIONS[roll(ACTIONS.length)],
+                    hasMaxCount: true,
+                    maxCount: 1 + roll(8),
+                    currentCount: 0,
+                }));
+            } else if (op === 8) {
+                // The page is reloaded: what storage holds stays, everything on screen goes
+                const stored = structuredClone([...world.stored]);
+                craftingPlanWalk.stop('');
+                closePanel();
+                shown = null;
+                craftingPlanDisplay.disable();
+                missingMats.cleanup();
+                await settle();
+                world.stored = new Map(stored);
+                ledger._resetReservations();
+                await ledger.loadReservations();
+                missingMats.initialize();
+                craftingPlanDisplay.initialize();
+                taskCraftingTrain.disable();
+                await settle();
+                expect(ledger.allReservations()).toEqual({});
+            }
+            // Stands for the merged walk's own five second check that its walk is still running
+            taskCraftingTrain._checkWalkLive();
+            await settle();
+            if (panel) await queueMoved();
+            checkPanel();
+        }
+        expect(compared).toBeGreaterThan(200);
     });
 });

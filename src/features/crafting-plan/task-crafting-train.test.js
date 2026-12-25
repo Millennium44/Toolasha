@@ -220,7 +220,11 @@ describe('mergeWalkSteps', () => {
             actions: 1,
             outputCount: 15,
         });
-        expect(mergedMissingLines(taskPlans, 'test-owner')).toEqual([{ itemHrid: '/items/amber', count: 1 }]);
+        // One amber, not two, and the five held pieces the walk spends are its own as well
+        expect(mergedMissingLines(taskPlans, 'test-owner')).toEqual([
+            { itemHrid: '/items/amber', count: 1 },
+            { itemHrid: '/items/crushed_amber', count: 5 },
+        ]);
     });
 
     test('later production does not shrink an earlier merged buy or reservation', () => {
@@ -240,6 +244,27 @@ describe('mergeWalkSteps', () => {
             { itemHrid: '/items/crushed_amber', count: 6 },
             { itemHrid: '/items/amber', count: 1 },
         ]);
+    });
+
+    test('a walk with everything in the bag still claims it, crafted intermediates included', () => {
+        const plan = craft('/items/bow', 1, '/actions/crafting/bow', 1, [
+            buy('/items/amber', 6),
+            craft('/items/lumber', 10, '/actions/crafting/lumber', 10, [buy('/items/log', 20)]),
+        ]);
+        const row = (itemHrid, count) => ({ itemHrid, count, itemLocationHrid: '/item_locations/inventory' });
+        const before = mocks.inventory;
+        mocks.inventory = [row('/items/amber', 50), row('/items/lumber', 4), row('/items/log', 12)];
+        try {
+            const claimed = new Map(mergedMissingLines([plan], 'test-owner').map((l) => [l.itemHrid, l.count]));
+            // 6 lumber left to craft from 12 logs, all held: nothing is short, and all of it is spoken for
+            expect(Object.fromEntries(claimed)).toEqual({
+                '/items/amber': 6,
+                '/items/lumber': 4,
+                '/items/log': 12,
+            });
+        } finally {
+            mocks.inventory = before;
+        }
     });
 
     test('an earlier craft surplus reduces a later merged buy leg once', () => {

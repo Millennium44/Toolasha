@@ -147,8 +147,9 @@ async function sweepPlanClaims(live = livePlanOwners()) {
 }
 
 /**
- * The reservation lines one plan claims: every tradeable material it is still
- * short, in the shape {@link reserve} expects.
+ * The reservation lines one plan claims: every material it spends, the ones it
+ * is still short, the ones the bag already covers and the ones no market sells. A material bought in
+ * full is still this plan's: leaving it out would promise it to the next plan too.
  *
  * Shared by the Buy button and the guided walk's start — both are commitments
  * to the same plan, and deriving the claim twice would risk the two paths
@@ -157,9 +158,10 @@ async function sweepPlanClaims(live = livePlanOwners()) {
  * @param {Object} fullPlan - Root plan node from `computeBestCraftingPlan`
  * @param {string} itemHrid - The item this panel is planning, for the exclude-owner read
  * @param {string} actionHrid - The panel's action: another claim held for this same craft is not in its way
- * @returns {Array<{itemHrid: string, count: number}>} Lines for `reserve()`
+ * @returns {{claim: Array<{itemHrid: string, count: number}>, short: Array<{itemHrid: string, count: number}>}}
+ *   `claim` for `reserve()`; `short` only what the marketplace can still supply, for its tabs
  */
-function missingMaterialLines(fullPlan, itemHrid, actionHrid) {
+function planMaterialLines(fullPlan, itemHrid, actionHrid) {
     // What this plan may actually claim: the bag less every OTHER owner's
     // claim, never its own — a plan that deducted its own claim would grow a
     // shortfall every time it recomputed
@@ -167,8 +169,10 @@ function missingMaterialLines(fullPlan, itemHrid, actionHrid) {
         excludeOwner: planOwner(itemHrid),
         forAction: actionHrid,
     });
-    const missingMaterials = collectMissingMaterials(fullPlan, inventory).filter((material) => material.isTradeable);
-    return missingMaterials.map((material) => ({ itemHrid: material.itemHrid, count: material.required }));
+    const materials = collectMissingMaterials(fullPlan, inventory, { includeHeld: true });
+    const buyable = materials.filter((material) => material.missing > 0 && material.isTradeable);
+    const toLine = (material) => ({ itemHrid: material.itemHrid, count: material.required });
+    return { claim: materials.map(toLine), short: buyable.map(toLine) };
 }
 
 /**
@@ -887,18 +891,19 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
             // above is rendering — no separate re-plan at click time, or the
             // two could disagree about what "this run" means the moment a
             // market price moved between render and click.
-            const lines = missingMaterialLines(plan, output.itemHrid, actionHrid);
-            if (lines.length === 0) return;
+            const { claim, short: lines } = planMaterialLines(plan, output.itemHrid, actionHrid);
+            if (claim.length === 0) return;
 
             // The click is the commitment: from here the plan holds what it
             // needs against every other plan until it is replaced or expires
-            await reserve(planOwner(output.itemHrid), lines, {
+            await reserve(planOwner(output.itemHrid), claim, {
                 label: `Crafting plan: ${dataManager.getItemDetails(output.itemHrid)?.name || output.itemHrid}`,
                 actions: planCraftActions([plan]),
             });
             // A rejected reservation is normal when the ledger is off; only
             // the originating character/session decides whether to continue.
-            if (!isCurrentPlan()) return;
+            // Claimed all the same when what is short cannot be bought: there is only no shopping trip
+            if (!isCurrentPlan() || lines.length === 0) return;
 
             // Route through the shared missing-mats mechanism so the tabs get
             // live inventory tracking: buying a material lowers its badge and
@@ -1052,19 +1057,19 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
 
                 // Starting the walk is at least as much a commitment to the
                 // plan as clicking Buy Missing Materials: claim the same
-                // lines under the same owner so another plan sees this one's
+                // materials under the same owner so another plan sees this one's
                 // materials as taken from the moment the walk begins, not
                 // only once the player manually buys them. A no-op while the
                 // ledger setting is off — `reserve()` itself gates on it.
                 const reserveClaim = () =>
-                    reserve(planOwner(output.itemHrid), missingMaterialLines(plan, output.itemHrid, actionHrid), {
+                    reserve(planOwner(output.itemHrid), planMaterialLines(plan, output.itemHrid, actionHrid).claim, {
                         label: `Crafting plan: ${dataManager.getItemDetails(output.itemHrid)?.name || output.itemHrid}`,
                         actions: planCraftActions([plan]),
                     });
                 await reserveClaim();
                 if (!isCurrentPlan() || !config.getSetting('craftingPlan_guidedWalk')) return;
 
-                // Shrink the claim as the walk consumes it. `missingMaterialLines`
+                // Shrink the claim as the walk consumes it. `planMaterialLines`
                 // is inventory-driven, not step-driven: `collectMissingMaterials`
                 // credits a craft node against whatever of its item the bag
                 // currently holds, so re-running it against `plan` after a

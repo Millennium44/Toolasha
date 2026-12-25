@@ -388,7 +388,7 @@ function landedSince(start, plans) {
 }
 
 /**
- * The reservation lines one merged walk claims.
+ * The reservation lines one merged walk claims: what it is still short and what the bag already covers for it.
  * @param {Array<Object>} plans - Root plan nodes
  * @param {string} ownerId - The walk's own owner, whose claim it never counts against itself
  * @param {Map<string, number>} [heldAtStart] - Task items held when the walk started, for a claim made while it
@@ -401,9 +401,9 @@ export function mergedMissingLines(plans, ownerId, heldAtStart = null) {
         excludeOwner: ownerId,
         forAction: (plans || []).map((plan) => plan.actionHrid),
     });
-    return collectMissingMaterials(mergedMissingRoot(plans, landed), inventory)
-        .filter((material) => material.isTradeable)
-        .map((material) => ({ itemHrid: material.itemHrid, count: material.required }));
+    return collectMissingMaterials(mergedMissingRoot(plans, landed), inventory, { includeHeld: true }).map(
+        (material) => ({ itemHrid: material.itemHrid, count: material.required })
+    );
 }
 
 /** How many of a task's actions are still owed, read off the card. */
