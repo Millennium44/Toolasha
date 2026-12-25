@@ -7859,6 +7859,63 @@ describe('Lab skilling shrine rows priced on part of their bill', () => {
     });
 });
 
+describe('Lab skilling shrine rows nothing prices', () => {
+    const shrine = (description, cost) => ({
+        candidate: { type: 'guild_shrine', description, guildTokenCost: 3_000 },
+        costType: 'guild',
+        cost,
+        tokenCost: 3_000,
+        clearRate: 0.65,
+        clearRateDelta: 0.05,
+    });
+    const results = () => ({
+        baseline: { clearRate: 0.6, xpPerRoom: 100 },
+        results: [
+            shrine('Dear Shrine Lv9', 715_000_000),
+            shrine('Unpriced Shrine Lv9', null),
+            shrine('Cheap Shrine Lv9', 5_000_000),
+        ],
+    });
+
+    test('sorted by Cost, the row with no price comes after every priced one', () => {
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        try {
+            ui._renderSkillingUpgradeResults(results(), container);
+            const header = () =>
+                [...container.querySelectorAll('th')].find((th) => th.textContent.trim().startsWith('Cost'));
+            const names = () =>
+                [...container.querySelectorAll('tr')]
+                    .filter((tr) => tr.querySelector('td'))
+                    .map((tr) => tr.textContent.match(/(Dear|Unpriced|Cheap) Shrine/)?.[1])
+                    .filter(Boolean);
+            header().click();
+            if (!header().textContent.includes('▲')) header().click();
+            expect(header().textContent).toContain('▲');
+            expect(names()).toEqual(['Cheap', 'Dear', 'Unpriced']);
+        } finally {
+            container.remove();
+        }
+    });
+
+    test('its card says the price is missing', () => {
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        const before = ui._viewChoices;
+        ui._viewChoices = { wide: 'cards', narrow: null };
+        try {
+            ui._renderSkillingUpgradeResults(results(), container);
+            const card = (name) =>
+                [...container.querySelectorAll('.mwi-ucard')].find((c) => c.textContent.includes(name));
+            const state = (name) => card(name).querySelector('.mwi-ucard-state').textContent;
+            expect(state('Unpriced Shrine')).not.toBe(state('Cheap Shrine'));
+        } finally {
+            ui._viewChoices = before;
+            container.remove();
+        }
+    });
+});
+
 describe('Lab upgrade results as cards', () => {
     let container;
 
