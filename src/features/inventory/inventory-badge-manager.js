@@ -689,7 +689,7 @@ class InventoryBadgeManager {
      * material is no figure at all (null, and not cached); a usable path whose bill is a floor is
      * cached with its partial flag, which net worth reads back with the cost. A path that cannot be
      * built is remembered across passes until a price, a setting or the character moves, so the
-     * next pass does not run the search again.
+     * next pass does not run the search again. A cost that is a floor is noted in `pass.partialCosts`.
      * @param {string} itemHrid - Item HRID
      * @param {number} enhancementLevel - Enhancement level
      * @param {Object} pass - From {@link createPricingPass}
@@ -710,18 +710,21 @@ class InventoryBadgeManager {
 
         const cacheable = isCacheableEnhancementCost(itemHrid);
         let cost = cacheable ? networthCache.get(itemHrid, enhancementLevel) : null;
+        let partial = cost !== null && networthCache.isPartial(itemHrid, enhancementLevel);
         if (cost === null && !pass.failedPaths?.has(memoKey)) {
             const enhancementPath = calculateEnhancementPath(itemHrid, enhancementLevel, benchParamsFor(itemHrid), {
                 priceContext: 'networth',
             });
             if (usablePath(enhancementPath)) {
                 cost = enhancementPath.optimalStrategy.totalCost;
-                if (cacheable) networthCache.set(itemHrid, enhancementLevel, cost, pathPartial(enhancementPath));
+                partial = pathPartial(enhancementPath);
+                if (cacheable) networthCache.set(itemHrid, enhancementLevel, cost, partial);
             } else {
                 pass.failedPaths?.add(memoKey);
             }
         }
         pass.enhancementCosts.set(memoKey, cost);
+        if (partial) (pass.partialCosts ??= new Set()).add(memoKey);
         return cost;
     }
 
@@ -1100,6 +1103,13 @@ class InventoryBadgeManager {
                 if (estimated) itemElem.dataset.partialValue = itemDetails?.name || itemHrid;
             };
 
+            // An enhancement cost with an input nothing prices in full is a floor, as net worth marks it
+            const markPartialCost = () => {
+                if (pricing.partialCosts?.has(`${itemHrid}:${enhancementLevel}`)) {
+                    itemElem.dataset.partialValue = itemDetails?.name || itemHrid;
+                }
+            };
+
             // Official-value mode: the game's figure prices the item at every level, ahead of the cost
             // rule and the order book alike, exactly as net worth does. Null in order-book mode, for an
             // Iron Cow character, or when the game publishes no value, which leaves the chain below.
@@ -1116,6 +1126,7 @@ class InventoryBadgeManager {
                 if (enhancementCost !== null) {
                     askPrice = enhancementCost;
                     bidPrice = enhancementCost;
+                    markPartialCost();
                 } else {
                     // Enhancement calculation failed, fallback to market price
                     const key = `${itemHrid}:${enhancementLevel}`;
@@ -1151,6 +1162,7 @@ class InventoryBadgeManager {
                     if (enhancementCost !== null) {
                         if (askPrice === 0) askPrice = enhancementCost;
                         if (bidPrice === 0) bidPrice = enhancementCost;
+                        markPartialCost();
                     }
                 } else if (isEquipment && enhancementLevel === 0 && askPrice === 0 && bidPrice === 0) {
                     // For unenhanced equipment with no market data, use crafting cost
