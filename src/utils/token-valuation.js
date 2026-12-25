@@ -91,6 +91,9 @@ export function calculateDungeonTokenValue(
  * @param {string} pricingModeSetting - Config setting key for pricing mode
  * @param {string} respectModeSetting - Config setting key for respect pricing mode flag
  * @param {'ask'|'bid'|null} [forcedSide] - Quote exactly this side of the book, ignoring the pricing settings
+ * @param {{realFirst?: boolean}} [options] - `realFirst`: the best line with a real price on that side wins over a
+ *   better one the value map alone prices, which then sets the rate only when no line has a real price. For a token
+ *   inside a chest, whose figure must rest on something that can really be sold
  * @returns {{value: number, itemHrid: string, via: 'shop'|'essence', estimated: boolean}|null} Coins per token and
  *   the item they come from, or null if no data. `estimated` is true when that item's price is a stand-in from the
  *   official value map (no listing, no custom price), so the token's value is an estimate too
@@ -99,7 +102,8 @@ export function calculateDungeonTokenValueDetail(
     tokenHrid,
     pricingModeSetting = 'profitCalc_pricingMode',
     respectModeSetting = 'expectedValue_respectPricingMode',
-    forcedSide = null
+    forcedSide = null,
+    { realFirst = false } = {}
 ) {
     const gameData = dataManager.getInitClientData();
     if (!gameData) return null;
@@ -113,7 +117,18 @@ export function calculateDungeonTokenValueDetail(
         tokenPriceIsEstimated(itemHrid, pricingModeSetting, respectModeSetting, forcedSide);
 
     const best = tokenValueDetailIn(tokenShop, priceOf, tokenHrid);
-    if (best) return { ...best, via: 'shop', estimated: estimatedAt(best.itemHrid) };
+    if (best) {
+        const estimated = estimatedAt(best.itemHrid);
+        const real =
+            estimated && realFirst
+                ? tokenValueDetailIn(
+                      tokenShop.filter((line) => !estimatedAt(line.itemHrid)),
+                      priceOf,
+                      tokenHrid
+                  )
+                : null;
+        return real ? { ...real, via: 'shop', estimated: false } : { ...best, via: 'shop', estimated };
+    }
 
     // Nothing in the shop is priced: fall back to the token's essence
     const essenceHrid = TOKEN_ESSENCE_MAP[tokenHrid];

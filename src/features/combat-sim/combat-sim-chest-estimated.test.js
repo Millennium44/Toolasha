@@ -65,6 +65,7 @@ vi.mock('../../utils/dungeon-level-gap.js', () => ({ partyLevelGaps: () => ({}) 
 
 const { default: realEvc } = await import('../market/expected-value-calculator.js');
 const { gapMark, unpricedFields } = await import('../../utils/all-zones-snapshot.js');
+const { describeChestValue } = await import('../../utils/chest-value-minimum.js');
 const { dropUnitValue, calculateSimRevenue } = await import('./combat-sim-adapter.js');
 
 const CHEST = '/items/small_treasure_chest';
@@ -232,5 +233,67 @@ describe('a container with only real contents', () => {
         const { floor, unitValue } = dropUnitValue(CHEST, 0);
         expect(floor).toBe(false);
         expect(unitValue).toBeCloseTo(100 + 0.5 * 2 * 1000 + 10 * 100, 6);
+    });
+});
+
+describe('a dungeon token in a chest', () => {
+    const TOKEN = '/items/chimerical_token';
+    const TALON = '/items/griffin_talon';
+    const LEATHER = '/items/griffin_leather';
+    const DEN_CHEST = '/items/chimerical_chest';
+    const line = (itemHrid, count) => ({ itemHrid, costs: [{ itemHrid: TOKEN, count }] });
+    // What every other panel (net worth, badges, Combat Statistics, ROI, tooltips) shows for the chest
+    const shown = (hrid) =>
+        describeChestValue(
+            {
+                ...realEvc.calculateContainerValue(hrid),
+                isPartial: realEvc.calculateContainerValue(hrid).missingCount > 0,
+            },
+            () => realEvc.calculateFirmContainerValue(hrid)
+        );
+
+    beforeEach(() => {
+        mocks.prices = { [TALON]: { price: 9_000_000 }, [LEATHER]: { price: 1_200_000 } };
+        mocks.initData = {
+            shopItemDetailMap: { talon: line(TALON, 3000), leather: line(LEATHER, 600) },
+            openableLootDropMap: {
+                [DEN_CHEST]: [
+                    { itemHrid: TOKEN, dropRate: 1, minCount: 250, maxCount: 550 },
+                    { itemHrid: TALON, dropRate: 0.05, minCount: 1, maxCount: 1 },
+                ],
+                [NESTED]: [{ itemHrid: DEN_CHEST, dropRate: 1, minCount: 2, maxCount: 2 }],
+            },
+        };
+    });
+
+    test('is worth its best really priced shop line when a better one is only a guess', () => {
+        mocks.prices[TALON].estimated = true;
+        // 400 tokens at 1.2M / 600, one sale tax; the guessed talon drop itself still adds nothing
+        const tokens = 400 * 2000 * 0.96;
+        expect(realEvc.resolveSellSideValue(TOKEN).value).toBeCloseTo(2000 * 0.96, 6);
+        expect(dropUnitValue(DEN_CHEST).unitValue).toBeCloseTo(tokens, 6);
+        expect(dropUnitValue(DEN_CHEST, 0).unitValue).toBeCloseTo(400 * 2000, 6);
+        expect(dropUnitValue(NESTED).unitValue).toBeCloseTo(2 * tokens, 6);
+        // The talon is left out, so the figure stays a minimum
+        expect(dropUnitValue(DEN_CHEST).floor).toBe(true);
+        expect(shown(DEN_CHEST)).toEqual({ value: expect.closeTo(tokens, 6), minimum: true });
+        // Only the talon is a guess: the "marked ~ not counted" notes count it alone
+        expect(realEvc.calculateContainerValue(DEN_CHEST).estimatedCount).toBe(1);
+    });
+
+    test('loses the mark when nothing else in the chest is left out', () => {
+        mocks.prices[TALON].estimated = true;
+        mocks.initData.openableLootDropMap[DEN_CHEST].pop();
+        const { floor, partial, unitValue } = dropUnitValue(DEN_CHEST);
+        expect({ floor, partial }).toEqual({ floor: false, partial: false });
+        expect(unitValue).toBeCloseTo(400 * 2000 * 0.96, 6);
+        expect(shown(DEN_CHEST).minimum).toBe(false);
+    });
+
+    test('with no really priced line it still counts as 0, marked', () => {
+        mocks.prices[TALON].estimated = true;
+        mocks.prices[LEATHER].estimated = true;
+        expect(dropUnitValue(DEN_CHEST)).toMatchObject({ unitValue: 0, floor: true });
+        expect(shown(DEN_CHEST)).toEqual({ value: 0, minimum: true });
     });
 });

@@ -707,10 +707,14 @@ class ExpectedValueCalculator {
 
         // Special case: Dungeon Tokens (calculate value from shop items)
         if (this.DUNGEON_TOKENS.includes(itemHrid)) {
+            // The best really priced line, as a Labyrinth Token in a chest is: a better line only the value map
+            // prices must not leave the whole token out of a chest's real-priced figure
             const detail = calculateDungeonTokenValueDetail(
                 itemHrid,
                 'profitCalc_pricingMode',
-                'expectedValue_respectPricingMode'
+                'expectedValue_respectPricingMode',
+                null,
+                { realFirst: true }
             );
             if (detail === null) return null;
             const value = detail.value;
@@ -718,7 +722,7 @@ class ExpectedValueCalculator {
             // tax (as the loot log and the dungeon ROI board value it). The result is netted here and
             // flagged needsTax:false so callers don't tax it twice.
             const net = this.netForContext(value, context);
-            // A token whose best shop item is priced only from the value map is a guess, not a quote
+            // A token none of whose shop items has a real price is a guess, not a quote
             return { value: net, source: 'dungeonToken', needsTax: false, estimated: Boolean(detail.estimated) };
         }
 

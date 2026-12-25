@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const game = vi.hoisted(() => ({
     initClientData: null,
@@ -31,7 +31,7 @@ vi.mock('./market-data.js', () => ({
         return {
             price,
             source: price === null ? null : (game.sources[hrid] ?? 'book'),
-            estimated: Boolean(game.estimatedHrids?.has(hrid)),
+            estimated: Boolean(game.estimatedHrids?.has(hrid) || game.estimatedHrids?.has(`${hrid}@${mode}`)),
         };
     },
     getItemPrices: (hrid) => game.prices[hrid] ?? null,
@@ -389,6 +389,83 @@ describe('calculateDungeonTokenValueDetail', () => {
         } finally {
             game.estimatedHrids = null;
         }
+    });
+
+    describe('realFirst, for a token inside a chest', () => {
+        const TOKEN = '/items/chimerical_token';
+        const line = (itemHrid, count, more = {}) => ({ itemHrid, costs: [{ itemHrid: TOKEN, count }], ...more });
+        const detail = (settings = {}, options = { realFirst: true }) => {
+            game.settings = settings;
+            return calculateDungeonTokenValueDetail(
+                TOKEN,
+                'profitCalc_pricingMode',
+                'expectedValue_respectPricingMode',
+                null,
+                options
+            );
+        };
+
+        beforeEach(() => {
+            game.initClientData.shopItemDetailMap = {
+                talon: line('/items/griffin_talon', 3000),
+                leather: line('/items/griffin_leather', 600),
+                antler: line('/items/jackalope_antler', 1200, { outputCount: 2 }),
+                // Paid for with something else too, so it prices no token
+                mixed: {
+                    itemHrid: '/items/mixed',
+                    costs: [
+                        { itemHrid: TOKEN, count: 1 },
+                        { itemHrid: '/items/coin', count: 1 },
+                    ],
+                },
+                essence: line('/items/chimerical_essence', 1),
+            };
+            game.prices = {
+                '/items/griffin_talon': { ask: 9_000_000, bid: 6_000_000 },
+                '/items/griffin_leather': { ask: 1_500_000, bid: 900_000 },
+                '/items/jackalope_antler': { ask: 1_200_000, bid: 1_080_000 },
+                '/items/mixed': { ask: 9_000_000, bid: 9_000_000 },
+                '/items/chimerical_essence': { ask: 80, bid: 70 },
+            };
+        });
+        afterEach(() => {
+            game.estimatedHrids = null;
+        });
+
+        test('the best really priced line wins over a better guessed one', () => {
+            game.estimatedHrids = new Set(['/items/griffin_talon']);
+            // 1.5M / 600 against two antlers at 1.2M / 1,200 = 2,000
+            expect(detail()).toEqual({
+                value: 2500,
+                itemHrid: '/items/griffin_leather',
+                via: 'shop',
+                estimated: false,
+            });
+            // Without it, the guess stands and says so, as a held token shows
+            expect(detail({}, {})).toMatchObject({ value: 3000, estimated: true });
+        });
+
+        test('real means real on the side the pricing mode sells on', () => {
+            // The leather has a seller but no buyer: only its bid is a guess
+            game.estimatedHrids = new Set(['/items/griffin_talon', '/items/griffin_leather@bid']);
+            expect(detail({ profitCalc_pricingMode: 'conservative' })).toMatchObject({
+                value: 1800,
+                itemHrid: '/items/jackalope_antler',
+                estimated: false,
+            });
+            expect(detail({ profitCalc_pricingMode: 'hybrid' }).itemHrid).toBe('/items/griffin_leather');
+            expect(detail({ expectedValue_respectPricingMode: false }).itemHrid).toBe('/items/jackalope_antler');
+        });
+
+        test('a really priced best line is untouched by guesses below it', () => {
+            game.estimatedHrids = new Set(['/items/griffin_leather', '/items/chimerical_essence']);
+            expect(detail()).toMatchObject({ value: 3000, itemHrid: '/items/griffin_talon', estimated: false });
+        });
+
+        test('with no really priced line the guess stands, marked', () => {
+            game.estimatedHrids = new Set(Object.keys(game.prices));
+            expect(detail()).toMatchObject({ value: 3000, itemHrid: '/items/griffin_talon', estimated: true });
+        });
     });
 
     test('flags the essence fallback as estimated when the essence price is a stand-in', () => {
