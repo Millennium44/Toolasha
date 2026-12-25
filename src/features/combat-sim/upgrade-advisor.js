@@ -3546,6 +3546,7 @@ function enhancementMirrorRoute(candidate, gameData, isSelf = true) {
         mirrorPrice: mirror.mirrorPrice,
         heldLevels: mirror.heldLevels,
         mirrorCount: mirror.mirrorCount,
+        claimedForfeit: mirror.claimedForfeit,
         consumed: mirror.consumed,
     };
 }
@@ -4073,6 +4074,7 @@ function resolveRefineRoute(itemHrid, targetLevel, gameData, { isSelf = true, ca
                         // The levels of `heldLevels` that are worn pieces this row takes off
                         heldWornLevels: mirror.consumed.map((piece) => piece.level),
                         mirrorCount: mirror.mirrorCount,
+                        ...(mirror.claimedForfeit > 0 ? { claimedForfeit: mirror.claimedForfeit } : {}),
                         // The base copies the route buys outright, for the row's Market bill
                         boughtCopies: mirror.boughtCopies,
                     },
@@ -4097,6 +4099,8 @@ function resolveRefineRoute(itemHrid, targetLevel, gameData, { isSelf = true, ca
             fromEquipped: best.copy.equipped,
             isSelf: true,
             baseCost: 0,
+            // Inside the price already; named so the materials and the total can be told apart
+            ...(best.copy.claimed ? { claimed: true, claimedForfeit: sellValue(baseHrid, best.copy.level) } : {}),
             refine: {
                 baseHrid,
                 materialCost: materials.cost,
@@ -4723,6 +4727,7 @@ function resolveUpgradeBuyPrice(itemHrid, enhancementLevel, gameData, options = 
                     mirrorPrice: mirror.mirrorPrice,
                     heldLevels: mirror.heldLevels,
                     mirrorCount: mirror.mirrorCount,
+                    ...(mirror.claimedForfeit > 0 ? { claimedForfeit: mirror.claimedForfeit } : {}),
                 },
             },
         };
@@ -5717,6 +5722,7 @@ function explainUpgradeCostRoutes(candidate, gameData, isSelf) {
                 mirrorPrice: mirror.mirrorPrice,
                 heldLevels: mirror.heldLevels,
                 mirrorCount: mirror.mirrorCount,
+                ...(mirror.claimedForfeit > 0 ? { claimedForfeit: mirror.claimedForfeit } : {}),
             },
         },
     };

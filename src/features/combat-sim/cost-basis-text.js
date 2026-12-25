@@ -23,6 +23,16 @@ function heldMirrorInputsNote(heldLevels) {
 }
 
 /**
+ * The clause for a held copy a build spends out of another loadout: its resale is part of the total, and
+ * without this the parts named fall short of it.
+ * @param {number|undefined} forfeit - Resale given up, already inside the price
+ * @returns {string} Plain text, empty when no such copy is used
+ */
+function claimedCopyNote(forfeit) {
+    return forfeit > 0 ? ` + ${formatKMB(Math.round(forfeit))} resale of a copy another loadout wears` : '';
+}
+
+/**
  * Held levels a mirror uses that are not already named by the forgone-sale sentence (a worn piece the row
  * takes off is named there), so the "using the +10 you hold" note never repeats it.
  * @param {number[]|undefined} heldLevels - Levels of the held copies used
@@ -234,13 +244,13 @@ export function compactCostLines(
             const held = heldMirrorInputsNote(unnamedHeldLevels(ladder.mirror.heldLevels, detail.forgone));
             main(
                 `Mirror build, estimate: +${ladder.toLevel - 1} and +${ladder.toLevel - 2} copies + ` +
-                    `${mirrorsShort(ladder.mirror)}${held} = ${money(total)}${creditClause(detail, false)}.${ratesTail}` +
+                    `${mirrorsShort(ladder.mirror)}${held}${claimedCopyNote(ladder.mirror.claimedForfeit)} = ${money(total)}${creditClause(detail, false)}.${ratesTail}` +
                     forgoneSentence(detail.forgone, total)
             );
         } else if (ladder.refine?.mirror) {
             main(
                 `Mirror build and refine, estimate: base ${money(ladder.refine.mirror.baseCost)}, refining ` +
-                    `${money(ladder.refine.materialCost)} = ${money(total)}${creditClause(detail, false)}.${ratesTail}` +
+                    `${money(ladder.refine.materialCost)}${claimedCopyNote(ladder.refine.mirror.claimedForfeit)} = ${money(total)}${creditClause(detail, false)}.${ratesTail}` +
                     forgoneSentence(detail.forgone, total)
             );
         } else if (ladder.refine) {
@@ -248,7 +258,7 @@ export function compactCostLines(
             const enhance = ladder.refine.enhanceCost > 0 ? `, then ${levels} ${money(ladder.refine.enhanceCost)}` : '';
             main(
                 `Refined${ladder.refine.enhanceCost > 0 ? ', expected' : ''}: ${where} +${ladder.fromLevel}, ` +
-                    `materials ${money(ladder.refine.materialCost)}${enhance} = ${money(total)}${creditClause(detail, false)}.${ratesTail}`
+                    `materials ${money(ladder.refine.materialCost)}${enhance}${claimedCopyNote(ladder.claimedForfeit)} = ${money(total)}${creditClause(detail, false)}.${ratesTail}`
             );
         } else if (ladder.fresh) {
             const base = ladder.baseStonesOnly ? 'stones for a base' : 'fresh base';
