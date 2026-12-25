@@ -754,6 +754,67 @@ function offlineLoginsOf(offlineWindows, productionDays) {
 }
 
 /**
+ * The offline stretches an alchemy run recorded exactly, of the logins the offline row counted.
+ *
+ * None when they cannot be parts of the run: a hand-corrected import can hold fewer attempts than they do.
+ * @param {Object} session - A stored alchemy session
+ * @param {Map<string, Object>} offlineLogins - From `offlineLoginsOf`
+ * @returns {Array<Object>} Its `offlineGaps` entries, each login once
+ */
+function bookedAlchemyGaps(session, offlineLogins) {
+    const gaps = new Map();
+    for (const gap of Array.isArray(session?.offlineGaps) ? session.offlineGaps : []) {
+        const key = `${gap?.from}|${gap?.to}`;
+        if (offlineLogins.has(key) && !gaps.has(key)) gaps.set(key, gap);
+    }
+    const booked = [...gaps.values()];
+    const attempts = booked.reduce((sum, gap) => sum + num(gap.totalAttempts), 0);
+    return attempts > num(session?.totalAttempts) ? [] : booked;
+}
+
+/**
+ * One offline stretch of an alchemy run as a session of its own, to be valued by the same rule.
+ * @param {Object} session - The run
+ * @param {Object} gap - One of its `offlineGaps`
+ * @returns {Object}
+ */
+function alchemyGapSession(session, gap) {
+    return {
+        kind: session.kind,
+        inputItemHrid: session.inputItemHrid,
+        enhancementLevel: session.enhancementLevel,
+        bulkMultiplier: session.bulkMultiplier,
+        totalAttempts: num(gap.totalAttempts),
+        totalCoinsEarned: num(gap.totalCoinsEarned),
+        results: gap.results || {},
+        catalystsUsed: gap.catalystsUsed || {},
+    };
+}
+
+/**
+ * Spread what a run made outside its recorded offline stretches over the days it ran outside them.
+ *
+ * An offline window the run has no record of (an older build resumed it) still takes its share by time.
+ * @param {number} value - The run's net without the gaps
+ * @param {number} from - Its start, epoch ms
+ * @param {number} to - Its end, epoch ms
+ * @param {Array<Object>} gaps - The recorded stretches, already taken off `value`
+ * @param {Array<Array<number>>} offline - `[from, to]` offline windows
+ * @param {Function} onDay - `(dayId, value)`
+ */
+function spreadAroundGaps(value, from, to, gaps, offline, onDay) {
+    if (gaps.length === 0) return spreadOnline(value, from, to, offline, onDay);
+    const length = onlinePieces(
+        from,
+        to,
+        gaps.map((gap) => [gap.from, gap.to])
+    ).reduce((sum, [start, end]) => sum + (end - start), 0);
+    // Nothing but gaps: what is left belongs to the moment the run began
+    if (!(length > 0)) return onDay(localDayId(from), value);
+    return spreadOnline(value * ((to - from) / length), from, to, offline, onDay);
+}
+
+/**
  * How the offline row counted a gap's level change.
  *
  * Read from the login's own record: its figure is kept as it was, while a level can gain or lose its price
@@ -818,6 +879,69 @@ function levelPricer(session, price, basisPrice) {
 }
 
 /**
+ * The offline level changes of a session's item that the offline row holds and the session has no gap for:
+ * logins the tracker never saw (switched off, or its page not started). A run still going across one took the
+ * change in without knowing, so what the row counted comes off the run ({@link offlineMove}).
+ *
+ * Only between the first and last thing seen of a stretch: past its last recorded attempt the change is not
+ * in the run. Told by the middle of the absence, since the login's times are the server's clock and the
+ * stretch's this device's. A gap whose level before is only the last one seen reaches back over the logins
+ * before it already.
+ * @param {Object} session - A stored enhancement session
+ * @param {Array<Object>} stretches - `{ start, end, open }`; `open` marks the one still open
+ * @param {Map<string, Object>} offlineLogins - From {@link offlineLoginsOf}
+ * @param {Array<Object>} booked - From {@link bookedOfflineGaps}
+ * @returns {Array<Object>} As gaps: `{ leg, from, to, startLevel, endLevel, charged, counted }`
+ */
+function missedOfflineMoves(session, stretches, offlineLogins, booked) {
+    const recorded = getOfflineGaps(session);
+    const seen = new Set(recorded.map((gap) => `${gap?.from}|${gap?.to}`));
+    const moves = [];
+    for (const [key, items] of offlineLogins) {
+        const counted = items[session.itemHrid];
+        if (!Number.isFinite(counted?.from) || !Number.isFinite(counted.to) || seen.has(key)) continue;
+        const [from, to] = key.split('|').map(Number);
+        const middle = (from + to) / 2;
+        const stretch = stretches.find(({ start, end, open }) => {
+            const gaps = booked.length > 0 ? recorded.filter((gap) => gap?.leg === start) : [];
+            // Not the time it was closed: a run that ended while nobody watched is closed later than it was seen
+            const lastSeen = open ? Math.max(num(session.lastAttempt?.timestamp), num(session.lastUpdateTime)) : end;
+            return middle > start && middle < Math.max(lastSeen, ...gaps.map((gap) => gap.from));
+        });
+        if (!stretch) continue;
+        const covered = booked.some(
+            (gap) => gap.leg === stretch.start && !gap.levelKnown && middle > gap.end && middle < gap.from
+        );
+        if (covered) continue;
+        moves.push({
+            leg: stretch.start,
+            from,
+            to,
+            startLevel: counted.from,
+            endLevel: counted.to,
+            charged: 0,
+            counted,
+        });
+    }
+    return moves;
+}
+
+/**
+ * The stretches of a session, with the open one marked, for {@link missedOfflineMoves}.
+ * @param {Object} session - A stored enhancement session
+ * @param {number} start - The session's start, epoch ms
+ * @returns {Array<{start: number, end: number, open: boolean}>}
+ */
+function stretchesOf(session, start) {
+    const past = Array.isArray(session?.pastActiveSpans) ? session.pastActiveSpans : [];
+    const segmentStart = num(session.segmentStartTime) || start;
+    return [
+        ...past.map((span) => ({ start: num(span?.start), end: num(span?.end), open: false })),
+        { start: segmentStart, end: sessionSpanEnd(session, segmentStart), open: true },
+    ];
+}
+
+/**
  * What a session's offline gaps put into its single-span net that the offline row holds: their level
  * changes less what the session was charged for them. For a session whose old stretches carry no levels,
  * which cannot be cut into legs.
@@ -841,13 +965,25 @@ function offlineGapNet(gaps, value) {
  * @param {Object} leg - `{ start, end, startLevel, endLevel, cost }`
  * @param {Array<Object>} gaps - From {@link bookedOfflineGaps}
  * @param {Function} value - `(level) => number|null`
+ * @param {Array<Object>} [missed] - From {@link missedOfflineMoves}. What the leg had spent by then is not known,
+ *   so it is not cut there: the change comes off the part it fell in
  * @returns {Array<Object>} The legs on each side of every gap, or the leg itself
  */
-function cutAtOfflineGaps(leg, gaps, value) {
+function cutAtOfflineGaps(leg, gaps, value, missed = []) {
     const parts = [];
     let open = { ...leg };
     // The leg's spend already in a finished part or left to the offline row
     let settled = 0;
+    let waiting = missed.filter((move) => move.leg === leg.start);
+    // The changes up to a point come off the part that ends there
+    const takeMissed = (until) => {
+        const net = offlineGapNet(
+            waiting.filter((move) => move.to <= until),
+            value
+        );
+        waiting = waiting.filter((move) => move.to > until);
+        return net;
+    };
     for (const gap of gaps) {
         if (gap.leg !== leg.start) continue;
         const { cut, move } = offlineMove(gap, value);
@@ -862,12 +998,12 @@ function cutAtOfflineGaps(leg, gaps, value) {
             end: Math.max(open.start, gap.end),
             startLevel: open.startLevel,
             endLevel: gap.startLevel,
-            cost: spent - settled,
+            cost: spent - settled + takeMissed(gap.from),
         });
         settled = spent + gap.charged;
         open = { ...leg, start: gap.start, end: Math.max(gap.start, leg.end), startLevel: gap.endLevel };
     }
-    return [...parts, { ...open, cost: leg.cost - settled }];
+    return [...parts, { ...open, cost: leg.cost - settled + takeMissed(Infinity) }];
 }
 
 /**
@@ -902,7 +1038,13 @@ export function enhancementLegNets(session, start, price, basisPrice = price, of
     if (sessionHasUnpricedInput(session)) return null;
     const past = Array.isArray(session?.pastActiveSpans) ? session.pastActiveSpans : [];
     const gaps = bookedOfflineGaps(session, offlineLogins);
-    if ((past.length === 0 && gaps.length === 0) || !past.every(spanHasLeg) || !session?.itemHrid) return null;
+    const missed = missedOfflineMoves(session, stretchesOf(session, start), offlineLogins, gaps);
+    if (
+        (past.length === 0 && gaps.length === 0 && missed.length === 0) ||
+        !past.every(spanHasLeg) ||
+        !session?.itemHrid
+    )
+        return null;
 
     const value = levelPricer(session, price, basisPrice);
     const segmentStart = num(session.segmentStartTime) || start;
@@ -917,7 +1059,7 @@ export function enhancementLegNets(session, start, price, basisPrice = price, of
             endLevel: num((gaps.length > 0 ? standingLevel(session) : session.currentLevel) ?? session.startLevel),
             cost: num(session.totalCost) - num(session.segmentStartCost),
         },
-    ].flatMap((leg) => cutAtOfflineGaps(leg, gaps, value));
+    ].flatMap((leg) => cutAtOfflineGaps(leg, gaps, value, missed));
 
     const entries = [];
     const unpricedDays = new Set();
@@ -1211,47 +1353,40 @@ export function marketMovement(snapshots) {
 /**
  * What a day of chest opening did to the account.
  *
- * An unopened chest is already carried in net worth at its expected value, so
- * opening it exchanges one valuation for another and the only thing that moves
- * is the gap between them: the loot at market, less the chests' own price.
+ * An unopened chest is already carried in net worth, so opening it exchanges one valuation for another and the
+ * only thing that moves is the gap between them: the loot, less what net worth carried the chest at, less what it
+ * carried the spent chest key at. A dungeon chest valued on its contents is carried net of its key, so its own
+ * figure already says so and the key still in the bag comes off here once.
  *
- * A chest with no price of its own cannot be netted against anything, so the
- * whole opening is left out and counted rather than reported as pure gross
- * income — the mistake the production recorder had to be fixed for. A gained
- * item with no price is counted too, and the day's figure is short by it.
+ * What net worth carried is taken as it was, also when it is a minimum (a content with no price) or 0 (a key
+ * dearer than the contents): anything else would show a gain or loss net worth never had. An opening resting on a
+ * minimum is counted, so the row can be marked an estimate.
+ *
+ * A chest nothing can value cannot be netted against anything, so the whole opening is left out and counted rather
+ * than reported as pure gross income. A gained item with no price is counted too, and the day's figure is short by
+ * it. A key nothing can price is counted, and the opening is kept without it.
  *
  * @param {Object} row - A recorder row `{d, openings: {chestHrid: {count, gained}}}`
- * Opening a dungeon chest also consumes its chest key. Net worth carries a
- * chest it can only value by expected value at that value less the key (so the
- * key is already spent in the carrying figure and charging it again would count
- * it twice), but a chest carried at a market price has no such deduction, and
- * the key leaving the inventory is a real loss on top of it. So the key is
- * charged exactly when the chest is priced by the market. A key nothing can
- * price is counted, and the opening is kept without it.
- *
- * @param {Function} price - `(itemHrid, enhancementLevel) => number|null`
- * @param {Function} [basisPrice] - Cost-basis pricer, defaults to `price`
+ * @param {Function} price - `(itemHrid, enhancementLevel) => number|null`, for the loot
+ * @param {Function} [carriedAt] - `(itemHrid) => {value: number, partial: boolean}|null`, what net worth carries a
+ *   chest or key at; defaults to `price`
  * @param {Function} [chestKeyOf] - `(chestHrid) => keyHrid|null`, the key a chest takes to open
- * @param {Function} [marketPrice] - The raw market quote, with no holding fallback: `price` may fall back to net
- *   worth's own valuation, which would make every chest look market-priced
- * @returns {{value: number, unpricedItems: number, unpricedChests: number, unpricedKeys: number}} The day
+ * @returns {{value: number, unpricedItems: number, unpricedChests: number, unpricedKeys: number,
+ *   partlyPricedChests: number}} The day
  */
-export function chestOpeningDayValue(row, price, basisPrice = price, chestKeyOf = () => null, marketPrice = price) {
+export function chestOpeningDayValue(row, price, carriedAt = wholePrices(price), chestKeyOf = () => null) {
     let value = 0;
     let unpricedItems = 0;
     let unpricedChests = 0;
     let unpricedKeys = 0;
+    let partlyPricedChests = 0;
 
     for (const [chestHrid, entry] of Object.entries(row?.openings || {})) {
         const count = num(entry?.count);
         if (count <= 0) continue;
 
-        // The chest is the cost basis of its own opening, so the deeper
-        // fallback applies: a labyrinth box with no market price still has an
-        // expected value, and netting the contents against that is the
-        // "expected vs real return" the row is for
-        const chestPrice = basisPrice(chestHrid, 0);
-        if (!Number.isFinite(chestPrice)) {
+        const chest = carriedAt(chestHrid);
+        if (!chest) {
             unpricedChests += count;
             continue;
         }
@@ -1268,17 +1403,27 @@ export function chestOpeningDayValue(row, price, basisPrice = price, chestKeyOf 
             loot += unit * amount;
         }
 
-        value += loot - chestPrice * count;
-
         const keyHrid = chestKeyOf(chestHrid);
-        if (keyHrid && Number.isFinite(marketPrice(chestHrid, 0))) {
-            const keyPrice = basisPrice(keyHrid, 0);
-            if (Number.isFinite(keyPrice)) value -= keyPrice * count;
-            else unpricedKeys += count;
-        }
+        const key = keyHrid ? carriedAt(keyHrid) : null;
+        if (keyHrid && !key) unpricedKeys += count;
+
+        value += loot - (chest.value + (key?.value || 0)) * count;
+        if (chest.partial || key?.partial) partlyPricedChests += count;
     }
 
-    return { value, unpricedItems, unpricedChests, unpricedKeys };
+    return { value, unpricedItems, unpricedChests, unpricedKeys, partlyPricedChests };
+}
+
+/**
+ * A plain pricer as a `carriedAt` lookup: every price it knows is whole.
+ * @param {Function} price - `(itemHrid, enhancementLevel) => number|null`
+ * @returns {Function} `(itemHrid) => {value: number, partial: boolean}|null`
+ */
+function wholePrices(price) {
+    return (itemHrid) => {
+        const value = price(itemHrid, 0);
+        return Number.isFinite(value) ? { value, partial: false } : null;
+    };
 }
 
 /**
@@ -1788,12 +1933,22 @@ export function addSpanExcess({ live = [], entries = [], offline = [], add }) {
         if (!(extra > 1e-9 * Math.max(1, watched))) continue;
 
         // The rest belongs to the time nobody watched, and to the whole span
-        // when the watched stretches cover all of it
-        const unwatched = onlinePieces(
+        // when the watched stretches cover all of it. A short drop of the
+        // connection does not end a stretch, so the offline windows inside one
+        // are taken out of it: nobody watched those either
+        const pieces = onlinePieces(
             start,
             end,
-            mine.map((stretch) => [stretch.from, stretch.to])
+            mine.flatMap((stretch) => onlinePieces(stretch.from, stretch.to, offline))
         );
+        // A sliver beside a stretch is the wait for its next completion rather
+        // than time that made anything, so it takes a share only when there is
+        // nothing else for the rest to belong to
+        const missed = pieces.flatMap(([a, b]) => {
+            const online = onlinePieces(a, b, offline);
+            return [...onlinePieces(a, b, online), ...online.filter(([from, to]) => to - from > SAME_RUN_SLACK_MS)];
+        });
+        const unwatched = missed.length > 0 ? missed : pieces;
         const length = unwatched.reduce((sum, [a, b]) => sum + (b - a), 0);
         if (!(length > 0)) {
             spreadOnline(extra, start, end, offline, add);
@@ -1904,6 +2059,8 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  * @param {Function} [input.basisPrice] - Cost-basis fallback for what was consumed
  * @param {Function} [input.holdingPrice] - What net worth carries an item at, for
  *   gains (drops, rewards, chest contents) the market cannot price
+ * @param {Function} [input.carriedAt] - `(itemHrid) => {value, partial}|null`, what net worth carries an opened
+ *   chest and its key at, and whether that is a minimum
  * @param {Function} [input.bulkOf] - `(itemHrid) => number|null`, an alchemy item's bulk multiplier
  * @param {Function} [input.alchemyFeeOf] - `(itemHrid, kind, bulk) => number`, one alchemy attempt's coin fee
  * @param {number} [input.marketTax] - Sell tax rate
@@ -1920,6 +2077,7 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  *   partlyPricedEnhancementSessions: number,
  *   unpricedProductionActions: number,
  *   partialOfflineSessions: number,
+ *   partlyPricedChests: number,
  *   unpricedSourceItems: Object<string, Array<string>>,
  *   combatBasis: {lootLogDays: number, sessionDays: number, liveDays: number, archiveDays: number,
  *     uncoveredDays: number, sessions: number, emptySessions: number, sessionsHeld: number,
@@ -1951,15 +2109,17 @@ export function attributeGoldSources(input) {
         archivedSessionCount = combatSessions.length,
         price = () => null,
         // Cost-basis lookups fall further than income ones: an alchemy input
-        // or an opened chest with no market price can still have a material
-        // cost or an expected value, and "what did this consume" is exactly
-        // the question those answer. Defaults to the plain pricer.
+        // with no market price can still have a material cost or an expected
+        // value, and "what did this consume" is exactly the question those answer. Defaults to the plain pricer.
         basisPrice = price,
         // What net worth carries an item at, for gains the market cannot price
         // — see `createHoldingPricer`. Defaults to the plain pricer.
         holdingPrice = price,
         // Which chest key a chest takes to open: `(chestHrid) => keyHrid|null`
         chestKeyOf = () => null,
+        // What net worth carries an opened chest and its key at: `(itemHrid) => {value, partial}|null`.
+        // Defaults to the gain pricer, every price of it whole
+        carriedAt = null,
         // An alchemy item's bulk multiplier, for sessions that did not record one: `(itemHrid) => number|null`
         bulkOf = () => null,
         // The coins one alchemy attempt costs: `(itemHrid, kind, bulk) => number`
@@ -2124,14 +2284,17 @@ export function attributeGoldSources(input) {
     let unpricedChestItems = 0;
     let unpricedChests = 0;
     let unpricedChestKeys = 0;
+    let partlyPricedChests = 0;
+    const chestCarriedAt = carriedAt || wholePrices(dropPrice);
     for (const row of chestDays || []) {
         if (!row?.d) continue;
-        const day = chestOpeningDayValue(row, dropPrice, basisPrice, chestKeyOf, price);
+        const day = chestOpeningDayValue(row, dropPrice, chestCarriedAt, chestKeyOf);
         add(row.d, 'chests', day.value);
         if (!inWindow.has(row.d)) continue;
         unpricedChestItems += day.unpricedItems;
         unpricedChests += day.unpricedChests;
         unpricedChestKeys += day.unpricedKeys;
+        partlyPricedChests += day.partlyPricedChests;
     }
 
     // Alchemy and enhancement runs are spread over the days they ran, for the
@@ -2143,6 +2306,7 @@ export function attributeGoldSources(input) {
     // it is exact for the common one-day session. A session recorded before
     // the trackers kept an end has no span at all, and `daySharesOfSpan` gives
     // it its start day whole — which is what it always got.
+    const offlineLogins = offlineLoginsOf(offlineWindows, productionDays);
     let unpricedAlchemySessions = 0;
     for (const session of alchemySessions || []) {
         const t = num(session?.startTime);
@@ -2154,10 +2318,25 @@ export function attributeGoldSources(input) {
             continue;
         }
         // A run resumed after a login took in what it made while offline, and the offline row counts that whole
-        spreadOnline(net, t, end, offlineWindows, (day, value) => add(day, 'alchemy', value));
+        const gaps = bookedAlchemyGaps(session, offlineLogins);
+        const offline = gaps.reduce(
+            (sum, gap) =>
+                sum +
+                num(
+                    alchemySessionNet(
+                        alchemyGapSession(session, gap),
+                        price,
+                        basisPrice,
+                        bulkOf,
+                        alchemyFeeOf,
+                        holdingPrice
+                    )
+                ),
+            0
+        );
+        spreadAroundGaps(net - offline, t, end, gaps, offlineWindows, (day, value) => add(day, 'alchemy', value));
     }
 
-    const offlineLogins = offlineLoginsOf(offlineWindows, productionDays);
     let unpricedEnhancementSessions = 0;
     let partlyPricedEnhancementSessions = 0;
     for (const session of enhancementSessions || []) {
@@ -2184,7 +2363,8 @@ export function attributeGoldSources(input) {
             if (shares.some(({ day }) => inWindow.has(day))) unpricedEnhancementSessions += 1;
             continue;
         }
-        const offline = offlineGapNet(gaps, levelPricer(session, price, basisPrice));
+        const missed = missedOfflineMoves(session, stretchesOf(session, t), offlineLogins, gaps);
+        const offline = offlineGapNet([...gaps, ...missed], levelPricer(session, price, basisPrice));
         for (const { day, share } of shares) add(day, 'enhancement', (net - offline) * share);
     }
 
@@ -2460,6 +2640,8 @@ export function attributeGoldSources(input) {
         unpricedChestItems,
         unpricedChests,
         unpricedChestKeys,
+        // Openings whose chest or key net worth itself only carries at a minimum
+        partlyPricedChests,
         unpricedMarketFills,
         // Per priced row (see PRICED_SOURCE_KINDS), the distinct items in the window that had no price and were
         // counted at nothing: `{combat: ['/items/x', '/items/y+3'], ...}`, a key absent or [] when none

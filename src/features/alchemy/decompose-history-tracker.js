@@ -43,7 +43,9 @@ import {
     gapRows,
     idleInGapMs,
     moveResumePoint,
+    noteOfflineGap,
     readOfflineSpan,
+    sessionCounters,
 } from './alchemy-session-resume.js';
 import { ALCHEMY_TRACKER_VERSION } from './alchemy-tracker-version.js';
 
@@ -264,6 +266,7 @@ class DecomposeHistoryTracker {
 
         const idleMs = idleInGapMs(session, span);
         const point = session.resumePoint;
+        const before = sessionCounters(session);
         this.activeSession = session;
         this.itemCounts.reset();
         this.itemCounts.noteEach(point.stacks);
@@ -285,6 +288,12 @@ class DecomposeHistoryTracker {
                 catalystHrid: this.extractItemHrid(running.secondaryItemHash),
                 inventory,
             });
+        }
+        // Logged in again or switched character during that save: the session is closed, and saves go elsewhere
+        if (epoch !== this.epoch) return true;
+        if (noteOfflineGap(session, before, span)) {
+            await this.saveSession(session);
+            if (epoch !== this.epoch) return true;
         }
         if (!(idleMs > 0)) return true;
 

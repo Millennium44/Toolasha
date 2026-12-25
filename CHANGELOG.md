@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Guided walks and goals keep their materials reserved
+
+- A crafting walk's reservation follows your bag as crafts land, lasts through long crafts and ends when the walk does.
+- A goal's expected enhancing materials are reserved, so bulk sell no longer offers them. Enhancing that goal's own item still counts them as yours.
+- Finishing or removing a goal, or turning the Goal Planner off, lets its materials go.
+- The House panel no longer reports a shortfall because of that room's own goal.
+- Two tabs or devices no longer erase each other's reservations, and one left by a reload is released.
+
 ### Profit figures trust fewer odd prices
 
 - Crafting time now follows the same buy-or-craft choice as the cost. With purchases priced at buy offers they could disagree, which put profit per hour off on items made from other crafted items.
@@ -266,13 +274,18 @@ Guild token gold follows your custom buy prices, also in the shrine planner. The
 - The Market History CSV says its total is before tax, and trade stats High is no longer below the average.
 - Missing Mats for a Trainee charm no longer counts the charm being enhanced as a spare.
 
-### Guided walks and goals keep their materials reserved
+### Gold Sources match net worth when chests are opened and items upgraded
 
-- A crafting walk's reservation follows your bag as crafts land, lasts through long crafts and ends when the walk does.
-- A goal's expected enhancing materials are reserved, so bulk sell no longer offers them. Enhancing that goal's own item still counts them as yours.
-- Finishing or removing a goal, or turning the Goal Planner off, lets its materials go.
-- The House panel no longer reports a shortfall because of that room's own goal.
-- Two tabs or devices no longer erase each other's reservations, and one left by a reload is released.
+- An opened chest is taken off at the same value net worth holds it at, partly priced ones included, and the row shows ~ when that was a minimum.
+- Refining or upgrading an enhanced item counts the levels the new item keeps, so it no longer reads as a loss. Days already recorded keep their old figure.
+- An alchemy run that continued while you were away is split by what it really made, so a rare drop no longer shows as a false gain or loss.
+
+### Gold Sources count dropped connections once
+
+- Gathering and combat food during a short connection drop are no longer in both their own row and the Offline row.
+- An enhancing run that ended while disconnected is closed at its last attempt, and a level change made while the tracker was off is counted once.
+- Two quick logins no longer lose the first one's offline income.
+- A market fill another tab recorded is not added again, with its tax, when a tab logs back in.
 
 <!-- shipped in 3.105.0 -->
 

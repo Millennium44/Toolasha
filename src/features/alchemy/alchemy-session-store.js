@@ -19,6 +19,7 @@
  */
 
 import { createChunkedHistory, timeChunkId } from '../../utils/chunked-history.js';
+import { stableStringify } from '../../utils/stable-stringify.js';
 import { pickCosts } from './alchemy-cost-record.js';
 import { hasMistakenRepair, withoutMistakenRepair } from './transmute-session-repair.js';
 
@@ -93,8 +94,8 @@ export function createAlchemySessionStore(baseKey, label) {
  * copy without it wins, and a stamped copy kept anyway has it undone where that
  * is exact (`withoutMistakenRepair`). Then the one
  * seen acting later, then the one whose resume point was dropped (its run is
- * over, which moves nothing else), then the first copy, which in a fold is
- * this device's.
+ * over, which moves nothing else), then the one whose resume point moved later,
+ * then the first copy, which in a fold is this device's.
  *
  * @param {Object} a - One copy (this device's, in a fold)
  * @param {Object} b - The other
@@ -115,7 +116,30 @@ export function mergeSessionCopies(a, b) {
         finite(a.editedAt) !== finite(b.editedAt)
             ? (kept.costs ?? (kept === a ? b : a).costs)
             : pickCosts(a.costs, b.costs);
-    return withoutMistakenRepair(costs && costs !== kept.costs ? { ...kept, costs } : kept);
+    // The offline stretches likewise: a copy an older build resumed, or one pushed between the attempts landing and
+    // the note, lacks them. Across edit revisions the kept copy's stand, whatever the other holds
+    const gaps = finite(a.editedAt) !== finite(b.editedAt) ? kept.offlineGaps : pickGaps(a.offlineGaps, b.offlineGaps);
+    const merged = { ...kept };
+    if (costs) merged.costs = costs;
+    if (gaps) merged.offlineGaps = gaps;
+    const same = merged.costs === kept.costs && merged.offlineGaps === kept.offlineGaps;
+    return withoutMistakenRepair(same ? kept : merged);
+}
+
+/**
+ * The offline stretches to keep when two copies of one session meet: one copy's list whole, the one covering more
+ * attempts. Never both lists together, since the same stretch under other bounds would be taken off twice. A tie is
+ * broken by the lists' own text, so the answer does not depend on which copy comes first and two devices settle.
+ * @param {Array<Object>|undefined} a
+ * @param {Array<Object>|undefined} b
+ * @returns {Array<Object>|undefined}
+ */
+function pickGaps(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b)) return Array.isArray(b) ? b : a;
+    const covered = (gaps) => gaps.reduce((sum, gap) => sum + finite(gap?.totalAttempts), 0);
+    const more = covered(a) - covered(b);
+    if (more !== 0) return more > 0 ? a : b;
+    return stableStringify(a) >= stableStringify(b) ? a : b;
 }
 
 /**
@@ -146,7 +170,10 @@ function keepOneCopy(a, b) {
     const seenA = finite(a.lastActivityTime);
     const seenB = finite(b.lastActivityTime);
     if (seenA !== seenB) return seenB > seenA ? b : a;
-    return a.resumePoint && !b.resumePoint ? b : a;
+    if (!a.resumePoint !== !b.resumePoint) return a.resumePoint ? b : a;
+    // A trade moves the point's stacks and nothing else, so the later move is the newer copy
+    const pointAt = (session) => finite(session.resumePoint?.movedAt ?? session.resumePoint?.at);
+    return pointAt(b) > pointAt(a) ? b : a;
 }
 
 /**

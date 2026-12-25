@@ -59,6 +59,7 @@ const {
     marketMovementText,
     formatAttributionAsText,
     coveredDaysText,
+    netShortMark,
     MODAL_ID,
 } = await import('./gold-sources-panel.js');
 const { restoreGeometry } = await import('../../utils/panel-geometry.js');
@@ -611,6 +612,27 @@ describe('a partly priced Welcome Back session', () => {
 
     test('a whole record carries no mark', () => {
         const row = buildTotalsTable(attribution()).querySelector('.mwi-gold-sources-row-offline');
+        expect(row.textContent).not.toContain('~');
+    });
+});
+
+describe('chests net worth held at a minimum', () => {
+    test('the row and every figure built on it are marked, in the panel, the hover and the copied text', () => {
+        const partly = attribution({ partlyPricedChests: 3, sources: { chests: 40_000_000 } });
+        const row = buildTotalsTable(partly).querySelector('.mwi-gold-sources-row-chests');
+        expect(row.textContent).toContain('~');
+        expect(row.title).toContain('3 chests had contents or a key not fully priced');
+        expect(netShortMark(partly)).toBe('~ ');
+        expect(buildPanelBody(partly).querySelector('.mwi-gold-sources-unpriced-sources').textContent).toContain(
+            'takes off that same minimum'
+        );
+        expect(formatAttributionAsText(partly)).toContain('3 chests had contents');
+    });
+
+    test('whole chests carry no mark', () => {
+        const row = buildTotalsTable(attribution({ partlyPricedChests: 0 })).querySelector(
+            '.mwi-gold-sources-row-chests'
+        );
         expect(row.textContent).not.toContain('~');
     });
 });
