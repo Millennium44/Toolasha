@@ -41,8 +41,10 @@ import { row, blank, shortDuration, ROW_COLORS } from '../../utils/overlay-forma
 import { timeToNextLevel, fastestGaining, skillName } from '../../utils/skill-progress.js';
 import { createSkillHistory } from '../../utils/skill-history.js';
 import { COMBAT_SKILLS } from '../../utils/combat-level.js';
-import { combatLevelPanel, selectedTarget } from '../ui/combat-level-panel.js';
+import { combatLevelPanel, combatSkillRates, selectedTarget } from '../ui/combat-level-panel.js';
 import { activeSkillProgress, activeSkillHrid } from './skill-level-row.js';
+
+const COMBAT_SKILL_HRIDS = new Set(COMBAT_SKILLS.map((name) => `/skills/${name}`));
 
 /** How far back the rate is measured over */
 const WINDOW_MS = 10 * 60 * 1000;
@@ -92,7 +94,12 @@ export function trainingSkill() {
     const table = dataManager.getInitClientData?.()?.levelExperienceTable;
     if (!skills || !table) return null;
 
-    const rates = history.rates();
+    // A combat skill is read from the Combat Level panel's history, which starts with the fight. This row's own
+    // starts just before the first gain, and a dungeon pays once a run: one run then read as if it took seconds
+    const rates = Object.fromEntries(
+        Object.entries(history.rates()).filter(([skillHrid]) => !COMBAT_SKILL_HRIDS.has(skillHrid))
+    );
+    Object.assign(rates, combatSkillRates());
     const hrid = fastestGaining(rates);
     if (!hrid) return null;
 

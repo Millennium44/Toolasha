@@ -19,11 +19,14 @@ vi.mock('../../core/data-manager.js', () => ({
         getSkills: () => game.skills,
         getInitClientData: () => ({ levelExperienceTable: game.table }),
         on: (event, handler) => {
-            game.dmHandlers[event] = handler;
+            // Every listener, as the real bus keeps them: this row and the Combat Level panel both hear a switch
+            const earlier = game.dmHandlers[event];
+            game.dmHandlers[event] = (payload) => {
+                earlier?.(payload);
+                handler(payload);
+            };
         },
-        off: (event, handler) => {
-            if (game.dmHandlers[event] === handler) delete game.dmHandlers[event];
-        },
+        off: () => {},
         getCurrentCharacterId: () => 'char1',
         getCurrentActions: () => game.actions,
         getActionDetails: (hrid) => game.actionDetails[hrid],
@@ -56,7 +59,7 @@ vi.mock('../../utils/experience-parser.js', () => ({
 }));
 
 const { select, clearSelection } = await import('../ui/combat-level-panel.js');
-await import('./skill-ttl-row.js');
+const { trainingSkill } = await import('./skill-ttl-row.js');
 const { registeredRows } = await import('../../utils/overlay-rows.js');
 
 const ttlRow = registeredRows().find((row) => row.key === 'timeToLevel');
@@ -136,6 +139,23 @@ describe('with no target chosen', () => {
         // The level being worked towards, not the one already held: the time
         // beside it is time until that number
         expect(train('melee', 1000000)).toContain('Melee 135');
+    });
+
+    test('a dungeon that pays once a run is timed over the run, not over the seconds since it paid', () => {
+        draw();
+        // Nine and a half minutes of clearing, the payment, and half a minute more
+        const tick = (seconds) => {
+            for (let step = 0; step < seconds / 5; step += 1) {
+                vi.setSystemTime(Date.now() + 5000);
+                draw();
+            }
+        };
+        tick(570);
+        grant('melee', 1_000_000);
+        tick(30);
+
+        // A million in ten minutes
+        expect(trainingSkill().xpPerHour).toBeCloseTo(6_000_000, -1);
     });
 
     test('nothing measurable yet draws nothing rather than a guess', () => {

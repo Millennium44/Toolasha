@@ -144,6 +144,18 @@ function sample() {
 }
 
 /**
+ * What each combat skill is gaining an hour, measured from the start of the fight.
+ * @returns {Object<string, number>} Skill hrid → experience per hour, for those with a rate
+ */
+export function combatSkillRates() {
+    sample();
+    const rates = history.rates();
+    return Object.fromEntries(
+        COMBAT_SKILLS.map((name) => [`/skills/${name}`, rates[`/skills/${name}`]]).filter(([, rate]) => rate)
+    );
+}
+
+/**
  * The session, kept at module scope so closing the panel does not reset it.
  *
  * Closing a panel is not the same gesture as starting a new measurement, and
