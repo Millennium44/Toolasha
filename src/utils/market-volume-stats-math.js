@@ -61,7 +61,8 @@ export function snapPriceTier(price, direction, enhancementLevel = 0) {
     const numeric = Number(price);
     if (!Number.isFinite(numeric) || numeric <= 0) return 0;
 
-    const whole = Math.trunc(numeric);
+    // An average or a midpoint can be a fraction: rounded the way it snaps, so "up" never lands below the price
+    const whole = direction === 'up' ? Math.ceil(numeric) : Math.trunc(numeric);
     if (whole <= 1) return 2;
 
     const step = priceIncrement(whole, enhancementLevel);
