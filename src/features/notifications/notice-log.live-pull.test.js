@@ -7,9 +7,10 @@
  * reappears, or a panel showing the pre-pull list until the next read.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { learnServerClock, resetServerClock } from '../../core/server-clock.js';
 
-const store = vi.hoisted(() => ({ data: new Map(), pullListeners: [] }));
+const store = vi.hoisted(() => ({ data: new Map(), pullListeners: [], writeListeners: [] }));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: { getCurrentCharacterId: () => 'char-1', on: () => {}, off: () => {} },
@@ -17,6 +18,7 @@ vi.mock('../../core/data-manager.js', () => ({
 
 vi.mock('../../core/storage.js', () => ({
     default: {
+        onWrite: (listener) => store.writeListeners.push(listener),
         tryGet: async (key) => {
             const value = store.data.get(key);
             return value === undefined ? { found: false, value: null } : { found: true, value };
@@ -226,5 +228,61 @@ describe('a save folds under what a pull wrote', () => {
         appendNotice({ key: 'new', category: 'buffs', subject: '', text: 'y', urgency: 'normal', at: Date.now() + 10 });
         await flush();
         expect(store.data.get(noticeLogKey('char-1')).entries.map((e) => e.key)).toEqual(['new']);
+    });
+});
+
+describe('clears that outlast the list of cleared notices', () => {
+    beforeEach(() => learnServerClock(Date.now()));
+    afterEach(() => resetServerClock());
+
+    test('a clear made before the server clock is known leaves names only, no mark', async () => {
+        resetServerClock();
+        await loadNoticeLog();
+        appendNotice({ key: 'a', category: 'buffs', subject: '', text: 'a', urgency: 'normal', at: 10 });
+        await clearNotices();
+
+        expect(store.data.get(noticeLogKey('char-1')).clearedUpTo).toBeUndefined();
+    });
+    const many = (from) => Array.from({ length: MAX_ENTRIES }, (_, i) => entry(from + i, `k${from + i}`));
+    const fill = (list) => {
+        for (const one of list) appendNotice({ ...one, at: one.at });
+    };
+
+    test('a copy from before two large clears brings nothing back', async () => {
+        await loadNoticeLog();
+        fill(many(1000));
+        await flush();
+        const stale = JSON.parse(JSON.stringify(store.data.get(noticeLogKey('char-1'))));
+        await clearNotices();
+        fill(many(5000));
+        await clearNotices();
+
+        const merged = mergeNoticeLogs(store.data.get(noticeLogKey('char-1')), stale);
+
+        expect(merged.entries).toEqual([]);
+    });
+
+    test('a notice newer than the clear survives it, and the mark survives a merge with an older record', () => {
+        const merged = mergeNoticeLogs(
+            { entries: [], seenAt: 0, clearedUpTo: 100 },
+            { entries: [entry(50, 'old'), entry(150, 'new')], seenAt: 0 }
+        );
+
+        expect(merged.entries.map((e) => e.key)).toEqual(['new']);
+        expect(merged.clearedUpTo).toBe(100);
+    });
+
+    test('a clear in another tab empties this one', async () => {
+        await loadNoticeLog();
+        appendNotice({ key: 'a', category: 'buffs', subject: '', text: 'a', urgency: 'normal', at: 10 });
+        await flush();
+        const key = noticeLogKey('char-1');
+        // What the other tab's clear left in storage
+        store.data.set(key, { entries: [], seenAt: 20, clearedUpTo: 11 });
+
+        for (const listener of store.writeListeners) listener({ storeName: 'settings', keys: [key], origin: 'remote' });
+        await flush();
+
+        expect(readNotices()).toEqual([]);
     });
 });
