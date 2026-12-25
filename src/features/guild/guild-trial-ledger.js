@@ -80,7 +80,7 @@ import { TRIAL_ACTIVE_MS, trialFromHrid, trialWeekStart } from './guild-trials-m
 import { isUnnamedRowName } from './guild-trial-units.js';
 import { getScheduleHourOffset } from './guild-trial-schedule.js';
 import { isTestServer } from '../../utils/game-server.js';
-import { registerSyncRetention } from '../../utils/sync-merge-registry.js';
+import { registerSyncMerge, registerSyncRetention } from '../../utils/sync-merge-registry.js';
 import { nameKey } from './name-key.js';
 
 /** Object store the ledger lives in — shared with the rest of the guild history */
@@ -605,15 +605,21 @@ function supersedes(held, contribution) {
  *   knows about members who joined after the first trial was folded.
  * @param {boolean} [evidence.perCycle] - Whether one week can hold an encounter more than once;
  *   the test server's several cycles a week, by default
+ * @param {function(Object, Object): boolean} [evidence.replaces] - Whether a contribution replaces the held
+ *   entry for the same trial; {@link supersedes} by default
  * @returns {Object} The updated cycle
  */
-export function accrueTrial(cycle, contribution, { participation = null, perCycle = isTestServer() } = {}) {
+export function accrueTrial(
+    cycle,
+    contribution,
+    { participation = null, perCycle = isTestServer(), replaces = supersedes } = {}
+) {
     if (!contribution?.trialId) return cycle;
 
     const trials = Array.isArray(cycle?.trials) ? cycle.trials : [];
     const heldAt = heldTrialIndex(trials, contribution, perCycle);
     const held = heldAt === -1 ? null : trials[heldAt];
-    if (held && !supersedes(held, contribution)) return cycle;
+    if (held && !replaces(held, contribution)) return cycle;
 
     const members = {};
     for (const [key, tally] of Object.entries(cycle?.members || {})) members[key] = { ...tally };
@@ -717,6 +723,102 @@ function mergeParticipation(held, fresh) {
     }
     return merged;
 }
+
+/**
+ * A cycle record with its trials and keys in one order, so two copies holding the same things compare equal.
+ * @param {Object} cycle - A cycle record
+ * @returns {Object} A copy
+ */
+function canonicalCycle(cycle) {
+    const byKey = (object) =>
+        Object.fromEntries(Object.entries(object || {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+    const trials = [...(cycle?.trials || [])].sort(
+        (a, b) => (a?.at ?? 0) - (b?.at ?? 0) || String(a?.trialId).localeCompare(String(b?.trialId))
+    );
+    return { ...cycle, members: byKey(cycle?.members), participation: byKey(cycle?.participation), trials };
+}
+
+/**
+ * Two copies of one cycle record as one, for a sync.
+ *
+ * Each device only records the fights it watched, so one copy written over the other loses trials. The
+ * incoming trials are folded in by {@link accrueTrial}'s own rules: one trial counts once, and the better
+ * reading of it stands. Two readings of the same basis and damage go to `incoming`, so both devices settle on
+ * one of them. A trial archived before it kept its per-member figures cannot be re-added to the
+ * tallies, so the side holding such a trial alone is the one folded onto.
+ *
+ * @param {Object|null} local - This device's record
+ * @param {Object|null} incoming - The other copy
+ * @returns {Object|null} The merged record
+ */
+export function mergeLedgerCycles(local, incoming) {
+    if (!incoming || typeof incoming !== 'object') return local;
+    if (!local || typeof local !== 'object') return incoming;
+
+    const perCycle = isTestServer();
+    const figureless = (cycle, other) =>
+        (cycle.trials || []).filter(
+            (trial) =>
+                !Array.isArray(trial?.memberFigures) && !(other.trials || []).some((t) => t?.trialId === trial?.trialId)
+        ).length;
+    const swapped = figureless(incoming, local) > figureless(local, incoming);
+    const [base, fresh] = swapped ? [incoming, local] : [local, incoming];
+
+    // Whether the contribution's reading of a held trial is the one to keep. The game's totals over the
+    // stream's, then the fuller damage, then the incoming copy, whichever of the two is the base here
+    const replaces = (held, contribution) => {
+        if (!Array.isArray(held?.memberFigures)) return false;
+        const by =
+            (BASIS_RANK[contribution.basis] ?? 0) - (BASIS_RANK[held.basis] ?? 0) ||
+            (Number(contribution.totals?.damage) || 0) - (Number(held.totals?.damage) || 0);
+        if (by !== 0) return by > 0;
+        return !swapped && JSON.stringify(held.memberFigures) !== JSON.stringify(contribution.memberFigures);
+    };
+
+    let merged = base;
+    for (const trial of fresh.trials || []) {
+        if (!trial?.trialId) continue;
+        if (Array.isArray(trial.memberFigures)) {
+            merged = accrueTrial(
+                merged,
+                { ...trial, weekStart: fresh.weekStart, members: trial.memberFigures },
+                { perCycle, replaces }
+            );
+        } else if (heldTrialIndex(merged.trials || [], trial, perCycle) === -1) {
+            // Its members' figures are only in the other side's tallies: take those not held here as they are
+            const members = { ...(merged.members || {}) };
+            for (const key of trial.memberKeys || []) {
+                if (!members[key] && fresh.members?.[key]) members[key] = fresh.members[key];
+            }
+            merged = { ...merged, members, trials: [...(merged.trials || []), trial] };
+        }
+    }
+    // Rosters are not tied to a trial being new: the freshest reading of each, `incoming` on a tie
+    const participation = mergeParticipation(local.participation, incoming.participation);
+    // A replaced reading leaves its times in the tallies of the device that held it, so both take the span of both
+    const members = {};
+    for (const [key, tally] of Object.entries(merged.members || {})) {
+        const span = [local.members?.[key], incoming.members?.[key], tally];
+        const first = span.map((t) => t?.firstSeen).filter(Number.isFinite);
+        const last = span.map((t) => t?.lastSeen).filter(Number.isFinite);
+        members[key] = {
+            ...tally,
+            ...(first.length ? { firstSeen: Math.min(...first) } : {}),
+            ...(last.length ? { lastSeen: Math.max(...last) } : {}),
+        };
+    }
+    return canonicalCycle({ ...merged, members, participation });
+}
+
+registerSyncMerge({
+    store: 'guildHistory',
+    prefix: 'guildTrialLedger_',
+    merge: mergeLedgerCycles,
+    label: 'Guild trial ledger',
+    // Every write re-reads the stored cycle and folds onto it, and every reader reads it from storage
+    liveSafe: true,
+    sameAs: (local, folded) => JSON.stringify(canonicalCycle(local)) === JSON.stringify(canonicalCycle(folded)),
+});
 
 /**
  * What one cycle can and cannot say about one member's participation.
