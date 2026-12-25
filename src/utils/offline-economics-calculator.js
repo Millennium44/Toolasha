@@ -77,27 +77,32 @@ function resolveUnitValue(itemHrid, enhancementLevel, side, itemDetails) {
  * Enhancing offline takes the item out at one level and puts it back at another: -1 at +2, +1 at +0.
  * Valuing one side alone counted the whole item as a gain (it fell to a level with a price) or a loss (it
  * climbed to one without), when only the difference between the two levels moved.
+ *
+ * Two unpriced rows are each other's sides first: copies at a priced level beside them were crafted, or used
+ * up as protections, and keep their value.
  * @param {Array<{itemHrid: string, enhancementLevel: number, offlineCount: number, resolved: Object|null}>} rows
  * @returns {Map<Object, number>} Units to leave out, by row
  */
 function unpricedLevelChanges(rows) {
-    const leftOut = new Map();
-    for (const unpriced of rows) {
-        if (unpriced.resolved) continue;
-        let units = Math.abs(unpriced.offlineCount);
-        for (const other of rows) {
-            if (units <= 0) break;
-            if (!other.resolved || other.itemHrid !== unpriced.itemHrid) continue;
-            // The other side of the change, never a second item gained or used up beside it
-            if (Math.sign(other.offlineCount) === Math.sign(unpriced.offlineCount)) continue;
-            const free = Math.abs(other.offlineCount) - (leftOut.get(other) || 0);
-            const paired = Math.min(units, free);
-            if (paired <= 0) continue;
-            leftOut.set(other, (leftOut.get(other) || 0) + paired);
-            units -= paired;
+    const paired = new Map();
+    const free = (row) => Math.abs(row.offlineCount) - (paired.get(row) || 0);
+    const unpriced = rows.filter((row) => !row.resolved);
+    for (const others of [unpriced, rows.filter((row) => row.resolved)]) {
+        for (const row of unpriced) {
+            for (const other of others) {
+                // The other side of the change, never a second item gained or used up beside it
+                if (other.itemHrid !== row.itemHrid) continue;
+                if (Math.sign(other.offlineCount) === Math.sign(row.offlineCount)) continue;
+                const units = Math.min(free(row), free(other));
+                if (units <= 0) continue;
+                paired.set(row, (paired.get(row) || 0) + units);
+                paired.set(other, (paired.get(other) || 0) + units);
+            }
         }
     }
-    return leftOut;
+    // An unpriced row is out of the total already
+    for (const row of unpriced) paired.delete(row);
+    return paired;
 }
 
 /**

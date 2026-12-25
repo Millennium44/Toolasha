@@ -194,6 +194,18 @@ describe('calculateOfflineEconomics', () => {
             expect(result.unvaluedItems).toEqual([brush(2, -2), { ...brush(0, 2), levelChange: true }]);
         });
 
+        test('a change between two unpriced levels leaves out no copy at a priced level', () => {
+            priced({ 0: 1000 });
+            // Ten crafted, or ten used up as protections, beside +4 to +5
+            const crafted = calculate([brush(4, -1), brush(0, 10), brush(5, 1)]);
+            expect(crafted.profit).toBe(10_000);
+            expect(crafted.unvaluedItems).toEqual([brush(4, -1), brush(5, 1)]);
+            const protections = calculate([brush(5, 1), brush(0, -10), brush(4, -1)]);
+            expect(protections.profit).toBe(-10_000);
+            // Two climbed out of +4, one of them fell to +0: one of the ten is that one
+            expect(calculate([brush(4, -2), brush(5, 1), brush(0, 10)]).profit).toBe(9000);
+        });
+
         test('both levels priced, or an unpriced gain beside a priced one, are untouched', () => {
             priced({ 0: 1000, 2: 1500 });
             expect(calculate([brush(2, -1), brush(0, 1)])).toMatchObject({ profit: -500, isPartial: false });
