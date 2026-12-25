@@ -591,6 +591,7 @@ function claim() {
     if (who === owner) return;
     generation += 1;
     record.reset();
+    putBack.clear();
     // The in-flight read belongs to the character just left. `record.reset()`
     // has pulled the record out from under it, so it will come back having
     // loaded nothing — and an `ensureLoaded()` that awaited it would hand the
@@ -875,10 +876,20 @@ function releaseStamp(ledger, ownerId, now) {
  * @param {Object} mine - This tab's ledger as the write was asked for
  * @param {Array<string>} owners - The owners this write claimed or released
  * @param {number} now - Epoch ms
+ * @param {Map<string, number>} [onlyMissing] - Claims made only for want of one, see {@link putBack}
  * @returns {Object|undefined} The ledger to store; undefined when it is what is stored
  */
-function foldForWrite(stored, mine, owners, now) {
+function foldForWrite(stored, mine, owners, now, onlyMissing = new Map()) {
     const base = stored && typeof stored === 'object' ? stored : {};
+    if (onlyMissing.size) {
+        const live = structuredClone(base);
+        sweepExpired(live, now);
+        mine = { ...mine };
+        for (const [ownerId, knownRelease] of onlyMissing) {
+            // Claimed or let go by another tab since this one read the ledger: that stands
+            if (live[ownerId] || stampOf(live[RELEASED_KEY]?.[ownerId]) > knownRelease) delete mine[ownerId];
+        }
+    }
     const next = mergeReservations(structuredClone(base), mine);
     for (const ownerId of owners) {
         if (mine[ownerId]) {
@@ -903,12 +914,47 @@ function foldForWrite(stored, mine, owners, now) {
 const writing = new Set();
 
 /**
+ * Claims `reserveMany` put in memory only because the owner held none, until their write lands: owner id to the
+ * release it may go over (0 for none). Every write asked for meanwhile carries them, and each gives way to what
+ * storage holds for the owner by then. A later claim or release of the owner here is an ordinary edit again.
+ * @type {Map<string, number>}
+ */
+const putBack = new Map();
+
+/**
+ * Once written, a claim that was only put back is what storage holds: its own, or the one it gave way to.
+ * @param {Array<string>} owners - The owners the write put back
+ * @param {Object} stored - The ledger as stored
+ * @returns {void}
+ */
+function settlePutBack(owners, stored) {
+    const ledger = record.get();
+    let changed = false;
+    for (const ownerId of owners) {
+        if (!putBack.delete(ownerId)) continue;
+        if (JSON.stringify(ledger[ownerId]) === JSON.stringify(stored[ownerId])) continue;
+        changed = true;
+        if (stored[ownerId]) ledger[ownerId] = structuredClone(stored[ownerId]);
+        else delete ledger[ownerId];
+        const released = stampOf(stored[RELEASED_KEY]?.[ownerId]);
+        if (released) tombstone(ledger, ownerId, released);
+    }
+    if (changed) notifyChanged();
+}
+
+/**
  * Store this tab's edit in one `storage.update`, so no other tab's write lands between the read it is stamped
  * against and the write.
  * @param {Array<string>} owners - The owners just claimed or released in memory
+ * @param {Map<string, number>} [onlyMissing] - Those claimed only for want of one, see {@link putBack}
  * @returns {Promise<boolean>} Whether a write landed
  */
-function commit(owners) {
+function commit(owners, onlyMissing = new Map()) {
+    for (const ownerId of owners) {
+        if (onlyMissing.has(ownerId)) putBack.set(ownerId, onlyMissing.get(ownerId));
+        else putBack.delete(ownerId);
+    }
+    const giveWay = new Map(putBack);
     const storedKey = characterKey(RESERVATIONS_KEY);
     const askedIn = generation;
     const mine = structuredClone(record.get());
@@ -916,12 +962,21 @@ function commit(owners) {
         let result = null;
         try {
             const now = Date.now();
-            result = await storage.update(storedKey, (stored) => foldForWrite(stored, mine, owners, now), STORE);
+            result = await storage.update(
+                storedKey,
+                (stored) => foldForWrite(stored, mine, owners, now, giveWay),
+                STORE
+            );
         } catch (error) {
             console.error('[InventoryReservations] Writing the ledger failed:', error);
         }
         // Refused or failed: the record's own save retries it, unless the character has moved on
-        if (!result) return askedIn === generation ? record.save() : false;
+        if (!result) {
+            if (askedIn !== generation) return false;
+            for (const ownerId of onlyMissing.keys()) putBack.delete(ownerId);
+            return record.save();
+        }
+        if (askedIn === generation) settlePutBack([...onlyMissing.keys()], result.value || {});
         // Taken into memory by the last write only: an earlier one would put back what a later one changed
         if (askedIn === generation && writing.size === 1) adopt(result.value);
         return true;
@@ -1083,6 +1138,7 @@ export async function reserveMany(entries, { abandoned, missingOnly = false, eve
         const now = Date.now();
         sweepExpired(ledger, now);
         const changed = [];
+        const onlyMissing = new Map();
         for (const entry of entries) {
             const ownerId = entry?.ownerId;
             if (typeof ownerId !== 'string' || !ownerId || ownerId === RELEASED_KEY) continue;
@@ -1101,6 +1157,7 @@ export async function reserveMany(entries, { abandoned, missingOnly = false, eve
                 continue;
             }
             const updatedAt = claimStamp(ledger, ownerId, now);
+            if (missingOnly) onlyMissing.set(ownerId, stampOf(ledger[RELEASED_KEY]?.[ownerId]));
             ledger[ownerId] = { label: String(entry.label || ownerId), updatedAt, lines: clean };
             if (entry.enhances) ledger[ownerId].enhances = String(entry.enhances);
             if (ledger[RELEASED_KEY]) {
@@ -1113,7 +1170,7 @@ export async function reserveMany(entries, { abandoned, missingOnly = false, eve
         sweepTombstones(ledger, now);
         capOwners(ledger);
         notifyChanged();
-        return await commit(changed);
+        return await commit(changed, onlyMissing);
     } catch (error) {
         console.error('[InventoryReservations] Reserving failed:', error);
         return false;
@@ -1515,6 +1572,7 @@ export function _resetReservations() {
     generation += 1;
     record.reset();
     claimActions.clear();
+    putBack.clear();
     owner = null;
     loading = null;
     notifyChanged();

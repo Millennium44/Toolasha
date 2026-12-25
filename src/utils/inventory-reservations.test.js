@@ -1220,6 +1220,67 @@ describe('two tabs of one character writing the ledger', () => {
         expect(stored()['goal:a']).toBeUndefined();
         expect(stored()[RELEASED_KEY]['goal:a']).toBeGreaterThan(0);
     });
+
+    describe('putting back a claim another tab changes between the read and the write', () => {
+        /** Run `edit` as another tab right before this tab's next write transaction */
+        const beforeNextWrite = (edit) => {
+            const real = mockStorage.update.getMockImplementation();
+            mockStorage.update.mockImplementationOnce((...args) => {
+                otherTab(edit);
+                return real(...args);
+            });
+        };
+        const priced = (next) => {
+            next['goal:a'] = { label: 'Fresh', updatedAt: Date.now() - 5, lines: line(100) };
+        };
+
+        test.each([false, true])('keeps the claim it made (evenReleased %s)', async (evenReleased) => {
+            await loadReservations();
+            beforeNextWrite(priced);
+            await reserveMany([{ ownerId: 'goal:a', lines: line(9) }], { missingOnly: true, evenReleased });
+            expect(stored()['goal:a'].lines[0].count).toBe(100);
+            expect(allReservations()['goal:a'].lines[0].count).toBe(100);
+
+            // Nor does this tab's next write bring the older figure back
+            await reserve('goal:b', line(1));
+            expect(stored()['goal:a'].lines[0].count).toBe(100);
+        });
+
+        test.each([false, true])('keeps the release it made (evenReleased %s)', async (evenReleased) => {
+            await loadReservations();
+            beforeNextWrite(released('goal:a'));
+            await reserveMany([{ ownerId: 'goal:a', lines: line(9) }], { missingOnly: true, evenReleased });
+            await reserve('goal:b', line(1));
+            expect(stored()['goal:a']).toBeUndefined();
+            expect(allReservations()['goal:a']).toBeUndefined();
+        });
+
+        test('a write asked for meanwhile gives way too', async () => {
+            await loadReservations();
+            await reserve('goal:walk', line(1));
+            beforeNextWrite(priced);
+            const putting = reserveMany([{ ownerId: 'goal:a', lines: line(9) }], { missingOnly: true });
+            while (!allReservations()['goal:a']) await Promise.resolve();
+            restate('goal:walk', line(2));
+            await putting;
+            await flushReservationWrites();
+            expect(stored()['goal:a'].lines[0].count).toBe(100);
+            expect(stored()['goal:walk'].lines[0].count).toBe(2);
+            expect(allReservations()['goal:a'].lines[0].count).toBe(100);
+        });
+
+        test('a claim made here while it is being put back is an ordinary edit', async () => {
+            await loadReservations();
+            beforeNextWrite(priced);
+            const putting = reserveMany([{ ownerId: 'goal:a', lines: line(9) }], { missingOnly: true });
+            while (!allReservations()['goal:a']) await Promise.resolve();
+            restate('goal:a', line(40));
+            await putting;
+            await flushReservationWrites();
+            expect(stored()['goal:a'].lines[0].count).toBe(40);
+            expect(allReservations()['goal:a'].lines[0].count).toBe(40);
+        });
+    });
 });
 
 describe('the load sweep beside another tab', () => {
