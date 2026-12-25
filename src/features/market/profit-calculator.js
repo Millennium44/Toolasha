@@ -595,7 +595,8 @@ class ProfitCalculator {
         const market = resolveItemPrice(upgradeItemHrid, { context: 'profit', side: 'buy' });
         const plan = this.planCraft(
             upgradeItemHrid,
-            market.price,
+            // The resolver answers with the item's own craft cost when nothing sells it: that is no offer to buy at
+            market.production ? 0 : market.price,
             // A skill the chain shares with the final action is run in the same gear and drinks
             { type: actionDetails.type, actionContext, artisanMode, excludeSellTax }
         );
@@ -608,7 +609,7 @@ class ProfitCalculator {
      * Every craft of the chain is an ordinary action: it rolls its own essence and rare drops, Prosperity pays on it
      * (Cheesesmithing, Crafting and Tailoring), and Gourmet can add a copy (Brewing), which saves that share of a
      * craft. None of that is in the craft-or-buy choice: crafting is chosen when its materials cost less than buying,
-     * the choice getProductionCostDetailed and the tooltip's materials table make.
+     * the choice getProductionCostDetailed makes. An item nothing sells has to be crafted.
      *
      * @param {string} itemHrid - The item to craft
      * @param {number|null} buyPrice - What buying it costs, 0 or null when nothing sells it

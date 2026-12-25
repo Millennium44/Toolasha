@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
     itemDetails: {},
     resolvedPrices: {},
     partialPrices: new Set(),
+    craftCostPrices: new Set(),
     partialCrafts: new Set(),
     itemPrices: {},
     marketPrices: {},
@@ -120,6 +121,7 @@ vi.mock('../../utils/profit-helpers.js', () => ({
                   price: mocks.resolvedPrices[key],
                   custom: false,
                   missing: false,
+                  ...(mocks.craftCostPrices.has(key) ? { estimated: true, production: true } : {}),
                   ...(mocks.partialPrices.has(key) ? { estimated: true, production: true, partial: true } : {}),
               }
             : { price: null, custom: false, missing: true };
@@ -136,6 +138,7 @@ beforeEach(() => {
     mocks.itemDetails = {};
     mocks.resolvedPrices = {};
     mocks.partialPrices = new Set();
+    mocks.craftCostPrices = new Set();
     mocks.partialCrafts = new Set();
     mocks.itemPrices = {};
     mocks.marketPrices = {};
@@ -757,7 +760,7 @@ describe('calculateProfit — upgrade-item crafting chain time', () => {
 
         test('yields do not tip the choice: an item that costs less to buy than its materials is bought', async () => {
             yieldingRecipe([ESSENCE]);
-            // 400 to craft, 49 of it back as essence. At 400 the price is the resolver's own craft-cost fallback too
+            // 400 to craft, 49 of it back as essence
             for (const price of [352, 399, 400]) {
                 mocks.resolvedPrices['/items/rune'] = price;
                 const bought = await profitCalculator.calculateProfit('/items/upgraded');
@@ -765,6 +768,62 @@ describe('calculateProfit — upgrade-item crafting chain time', () => {
                 expect(bought.materialCosts[0].askPrice).toBe(price);
                 expect(bought.bonusRevenue.bonusDrops[0].dropsPerAction).toBe(0.2);
             }
+        });
+
+        test('an item nothing sells is crafted, with its time and yields: its price is only its craft cost', async () => {
+            yieldingRecipe([ESSENCE]);
+            mocks.resolvedPrices['/items/rune'] = 400;
+            mocks.craftCostPrices.add('/items/rune');
+
+            const result = await profitCalculator.calculateProfit('/items/upgraded');
+
+            expect(result.upgradeChainCrafted).toBe(true);
+            expect(result.actionTime).toBeCloseTo(50, 6);
+            expect(result.materialCosts[0]).toMatchObject({ askPrice: 400, estimatedPrice: true, missingPrice: false });
+            expect(result.bonusRevenue.bonusDrops[0].dropsPerAction).toBeCloseTo(0.7, 9);
+
+            // Switched off, it stays a bought line at that figure: no crafting time and no yields
+            mocks.settings.profitCalc_craftUpgradeItems = false;
+            const off = await profitCalculator.calculateProfit('/items/upgraded');
+            expect(off.upgradeChainCrafted).toBe(false);
+            expect(off.actionTime).toBeCloseTo(20, 6);
+            expect(off.materialCosts[0]).toMatchObject({ askPrice: 400, isCrafted: false, estimatedPrice: true });
+            expect(off.bonusRevenue.bonusDrops[0].dropsPerAction).toBe(0.2);
+        });
+
+        test('nothing sells the item or its own upgrade item: both are crafted', async () => {
+            yieldingRecipe([ESSENCE]);
+            addChainAction('/actions/cheesesmithing/rune_base', 10, 1, { rolls: [ESSENCE] });
+            mocks.productionCosts['/items/rune_base'] = 150;
+            for (const [item, cost] of [
+                ['/items/rune', 400],
+                ['/items/rune_base', 150],
+            ]) {
+                mocks.resolvedPrices[item] = cost;
+                mocks.craftCostPrices.add(item);
+            }
+
+            const result = await profitCalculator.calculateProfit('/items/upgraded');
+
+            expect(result.upgradeChainActions.map(({ actionHrid }) => actionHrid)).toEqual([
+                '/actions/cheesesmithing/rune',
+                '/actions/cheesesmithing/rune_base',
+            ]);
+            expect(result.actionTime).toBeCloseTo(20 + 30 + 10, 6);
+            expect(result.materialCosts[0].totalCost).toBeCloseTo(400, 6);
+            expect(result.bonusRevenue.bonusDrops[0].dropsPerAction).toBeCloseTo(0.2 + 0.5 + 0.5, 9);
+        });
+
+        test('an upgrade item with no price and no recipe stays unpriced and flagged', async () => {
+            yieldingRecipe([ESSENCE]);
+            delete mocks.initData.actionDetailMap['/actions/cheesesmithing/rune'];
+            delete mocks.productionCosts['/items/rune'];
+
+            const result = await profitCalculator.calculateProfit('/items/upgraded');
+
+            expect(result.upgradeChainCrafted).toBe(false);
+            expect(result.materialCosts[0].missingPrice).toBe(true);
+            expect(result.hasMissingPrices).toBe(true);
         });
 
         test('crafted once its materials cost less than buying, and then its yields count', async () => {
