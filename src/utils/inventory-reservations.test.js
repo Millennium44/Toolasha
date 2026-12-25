@@ -177,6 +177,7 @@ describe('reserveMany: many claims, one write', () => {
         await reserve('goal:keep', [{ itemHrid: LOGS, count: 10 }]);
         await flushReservationWrites();
         mockStorage.set.mockClear();
+        mockStorage.update.mockClear();
 
         const landed = await reserveMany([
             { ownerId: 'goal:a', lines: [{ itemHrid: LOGS, count: 100 }], label: 'Goal: Same name' },
@@ -188,7 +189,7 @@ describe('reserveMany: many claims, one write', () => {
         await flushReservationWrites();
 
         expect(landed).toBe(true);
-        expect(mockStorage.set).toHaveBeenCalledTimes(1);
+        expect(mockStorage.update).toHaveBeenCalledTimes(1);
         const ledger = allReservations();
         expect(ledger['goal:a'].lines[0].count).toBe(120);
         expect(ledger['goal:b'].label).toBe('Goal: Same name');
@@ -201,6 +202,7 @@ describe('reserveMany: many claims, one write', () => {
         await reserve('goal:a', [{ itemHrid: LOGS, count: 100 }]);
         await flushReservationWrites();
         mockStorage.set.mockClear();
+        mockStorage.update.mockClear();
 
         await reserveMany([
             { ownerId: 'goal:a', lines: [] },
@@ -208,28 +210,33 @@ describe('reserveMany: many claims, one write', () => {
         ]);
         await flushReservationWrites();
 
-        expect(mockStorage.set).toHaveBeenCalledTimes(1);
+        expect(mockStorage.update).toHaveBeenCalledTimes(1);
         expect(allReservations()['goal:a']).toBeUndefined();
         expect(allReservations()['goal:b']).toBeDefined();
     });
 
     test('empty input writes nothing', async () => {
         mockStorage.set.mockClear();
+        mockStorage.update.mockClear();
         expect(await reserveMany([])).toBe(false);
         expect(await reserveMany([{ ownerId: 'goal:a', lines: [] }])).toBe(false);
         await flushReservationWrites();
         expect(mockStorage.set).not.toHaveBeenCalled();
+        expect(mockStorage.update).not.toHaveBeenCalled();
     });
 
     test('writes nothing while the ledger is off', async () => {
         mockConfig.enabled = false;
         mockStorage.set.mockClear();
+        mockStorage.update.mockClear();
         expect(await reserveMany([{ ownerId: 'goal:a', lines: [{ itemHrid: LOGS, count: 1 }] }])).toBe(false);
         expect(mockStorage.set).not.toHaveBeenCalled();
+        expect(mockStorage.update).not.toHaveBeenCalled();
     });
 
     test('a caller that has moved on after the load writes nothing', async () => {
         mockStorage.set.mockClear();
+        mockStorage.update.mockClear();
         const landed = await reserveMany([{ ownerId: 'goal:a', lines: [{ itemHrid: LOGS, count: 1 }] }], {
             abandoned: () => true,
         });
@@ -237,6 +244,7 @@ describe('reserveMany: many claims, one write', () => {
         expect(landed).toBe(false);
         expect(allReservations()['goal:a']).toBeUndefined();
         expect(mockStorage.set).not.toHaveBeenCalled();
+        expect(mockStorage.update).not.toHaveBeenCalled();
     });
 });
 
@@ -473,17 +481,21 @@ describe('the setting is off by default and off means inert', () => {
 
     test('reserve writes nothing at all', async () => {
         mockStorage.set.mockClear();
+        mockStorage.update.mockClear();
         expect(await reserve('goal:a', [{ itemHrid: LOGS, count: 300 }])).toBe(false);
         expect(mockStorage.set).not.toHaveBeenCalled();
+        expect(mockStorage.update).not.toHaveBeenCalled();
         expect(allReservations()).toEqual({});
     });
 
     test('a release with nothing to drop still writes nothing', async () => {
         mockStorage.set.mockClear();
+        mockStorage.update.mockClear();
         expect(await release('goal:a')).toBe(false);
         expect(await releaseMissing('goal:', [])).toBe(0);
         await flushReservationWrites();
         expect(mockStorage.set).not.toHaveBeenCalled();
+        expect(mockStorage.update).not.toHaveBeenCalled();
     });
 
     test('an owner that releases while off is gone, not waiting to come back on', async () => {
@@ -746,6 +758,7 @@ describe('pending operations keep their character identity', () => {
             mockDataManager.currentCharacterId = 'ironcow456';
             await ensureReservationsLoaded();
             mockStorage.set.mockClear();
+            mockStorage.update.mockClear();
             finish();
             const result = await pending;
             await flushReservationWrites();
@@ -755,6 +768,7 @@ describe('pending operations keep their character identity', () => {
             expect(allReservations()).toEqual(arriving);
             expect(result).toBe(skipped);
             expect(mockStorage.set).not.toHaveBeenCalled();
+            expect(mockStorage.update).not.toHaveBeenCalled();
         }
     );
 
@@ -767,6 +781,7 @@ describe('pending operations keep their character identity', () => {
         const pending = run();
         mockDataManager.currentCharacterId = 'ironcow456';
         mockStorage.set.mockClear();
+        mockStorage.update.mockClear();
         finish();
         const result = await pending;
         await flushReservationWrites();
@@ -775,6 +790,7 @@ describe('pending operations keep their character identity', () => {
         expect(mockStorage.storeFor('settings').get(KEY)).toEqual(departing);
         expect(result).toBe(skipped);
         expect(mockStorage.set).not.toHaveBeenCalled();
+        expect(mockStorage.update).not.toHaveBeenCalled();
         await ensureReservationsLoaded();
         expect(allReservations()).toEqual(arriving);
     });
@@ -791,6 +807,7 @@ describe('pending operations keep their character identity', () => {
         mockDataManager.currentCharacterId = 'market123';
         await ensureReservationsLoaded();
         mockStorage.set.mockClear();
+        mockStorage.update.mockClear();
         finish();
         const result = await pending;
         await flushReservationWrites();
@@ -799,6 +816,7 @@ describe('pending operations keep their character identity', () => {
         expect(allReservations()).toEqual(newer);
         expect(result).toBe(skipped);
         expect(mockStorage.set).not.toHaveBeenCalled();
+        expect(mockStorage.update).not.toHaveBeenCalled();
     });
 
     test.each(operations)('%s cannot move a queued save to the arriving character', async (name, run) => {
@@ -809,8 +827,8 @@ describe('pending operations keep their character identity', () => {
         await ensureReservationsLoaded();
         const started = Promise.withResolvers();
         const finish = Promise.withResolvers();
-        const write = mockStorage.set.getMockImplementation();
-        mockStorage.set.mockImplementationOnce(async (...args) => {
+        const write = mockStorage.update.getMockImplementation();
+        mockStorage.update.mockImplementationOnce(async (...args) => {
             const written = await write(...args);
             started.resolve();
             await finish.promise;
@@ -847,6 +865,7 @@ describe('pending operations keep their character identity', () => {
         const pending = run();
         mockConfig.enabled = false;
         mockStorage.set.mockClear();
+        mockStorage.update.mockClear();
         finish();
         const result = await pending;
         await flushReservationWrites();
@@ -854,6 +873,7 @@ describe('pending operations keep their character identity', () => {
         expect(mockStorage.storeFor('settings').get(KEY)).toEqual(stored);
         expect(result).toBe(false);
         expect(mockStorage.set).not.toHaveBeenCalled();
+        expect(mockStorage.update).not.toHaveBeenCalled();
     });
 
     test('a load overtaken during expiry cleanup returns no stale claims or change event', async () => {
@@ -1237,5 +1257,89 @@ describe('the load sweep beside another tab', () => {
         expect(stored['goal:dead']).toBeUndefined();
         expect(allReservations()[owner]?.lines[0].count).toBe(70);
         expect(allReservations()['goal:dead']).toBeUndefined();
+    });
+});
+
+describe('a claim stamped ahead of this clock', () => {
+    const ahead = () => Date.now() + 120_000;
+    const line = (count) => [{ itemHrid: LOGS, count }];
+    const stored = () => mockStorage.storeFor('settings').get(KEY);
+    /** Another device's claim, arrived in storage after this tab read the ledger */
+    async function fromAFastClock(owner) {
+        await reserve(owner, line(1));
+        const updatedAt = ahead();
+        const next = structuredClone(stored());
+        next[owner] = { label: 'fast', updatedAt, lines: line(99) };
+        mockStorage.storeFor('settings').set(KEY, next);
+        return updatedAt;
+    }
+
+    test.each([
+        ['reserve', (owner) => reserve(owner, line(3))],
+        ['reserveMany', (owner) => reserveMany([{ ownerId: owner, lines: line(3) }])],
+        ['restate', async (owner) => restate(owner, line(3))],
+    ])('%s still replaces it, stamped just after it', async (_name, write) => {
+        const fast = await fromAFastClock('goal:a');
+        await write('goal:a');
+        await flushReservationWrites();
+
+        expect(stored()['goal:a'].lines[0].count).toBe(3);
+        expect(stored()['goal:a'].updatedAt).toBe(fast + 1);
+        expect(allReservations()['goal:a'].lines[0].count).toBe(3);
+    });
+
+    test.each([
+        ['release', (owner) => release(owner)],
+        ['releaseMissing', () => releaseMissing('goal:', [])],
+        ['restate to nothing', async (owner) => restate(owner, [])],
+        ['an empty reserveMany entry', (owner) => reserveMany([{ ownerId: owner, lines: [] }])],
+    ])('%s still lets it go', async (_name, write) => {
+        await fromAFastClock('goal:a');
+        await write('goal:a');
+        await flushReservationWrites();
+
+        expect(stored()['goal:a']).toBeUndefined();
+        expect(allReservations()['goal:a']).toBeUndefined();
+    });
+
+    test('claim, release, claim, release inside one millisecond ends released', async () => {
+        vi.useFakeTimers();
+        try {
+            for (const count of [1, 2]) {
+                await reserve('goal:a', line(count));
+                expect(stored()['goal:a'].lines[0].count).toBe(count);
+                await release('goal:a');
+                expect(stored()['goal:a']).toBeUndefined();
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    test.each([2, 3, 4])('its stamp does not climb between %i devices syncing', (devices) => {
+        const fast = ahead();
+        const ledgers = Array.from({ length: devices }, () => ({}));
+        ledgers[0] = { 'goal:a': { label: 'x', updatedAt: fast, lines: line(1) } };
+        let gist = {};
+        for (let round = 0; round < 5; round++) {
+            for (let i = 0; i < devices; i++) {
+                ledgers[i] = mergeReservations(ledgers[i], gist);
+                gist = mergeReservations(gist, ledgers[i]);
+            }
+        }
+        for (const ledger of [...ledgers, gist]) expect(ledger['goal:a'].updatedAt).toBe(fast);
+    });
+
+    test('a claim that passes its seven days while the page runs is cut from storage, not folded back', async () => {
+        vi.useFakeTimers();
+        try {
+            await reserve('goal:old', line(5));
+            vi.setSystemTime(Date.now() + RESERVATION_TTL_MS + 1000);
+            await reserve('goal:new', line(1));
+            expect(stored()['goal:old']).toBeUndefined();
+            expect(allReservations()['goal:old']).toBeUndefined();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

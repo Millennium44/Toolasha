@@ -834,15 +834,116 @@ function cleanLines(lines) {
 }
 
 /**
- * The stamp for a claim being made now: later than a release of the same owner this ledger carries, or the
- * fold would drop it as the released copy (the same millisecond, or a release synced from a fast clock).
+ * A claim's or a release's stamp as a number, 0 when there is none to read.
+ * @param {*} stamp - As stored
+ * @returns {number} The stamp
+ */
+function stampOf(stamp) {
+    return Number.isFinite(Number(stamp)) ? Number(stamp) : 0;
+}
+
+/**
+ * The stamp for a claim being made now: later than the claim it replaces and than a release of the same owner,
+ * or the fold would keep the old claim or take this one for the released copy. Either can be ahead of this
+ * clock (another device's), or in the same millisecond.
  * @param {Object} ledger - The ledger
  * @param {string} ownerId - The owner
  * @param {number} now - Epoch ms
  * @returns {number} The stamp
  */
 function claimStamp(ledger, ownerId, now) {
-    return Math.max(now, (Number(ledger[RELEASED_KEY]?.[ownerId]) || 0) + 1);
+    const held = ledger[ownerId] ? stampOf(ledger[ownerId].updatedAt) + 1 : 0;
+    const released = stampOf(ledger[RELEASED_KEY]?.[ownerId]);
+    return Math.max(now, held, released ? released + 1 : 0);
+}
+
+/**
+ * The stamp for a release being made now: no earlier than the claim it lets go.
+ * @param {Object} ledger - The ledger, still holding the claim
+ * @param {string} ownerId - The owner
+ * @param {number} now - Epoch ms
+ * @returns {number} The stamp
+ */
+function releaseStamp(ledger, ownerId, now) {
+    return Math.max(now, stampOf(ledger[ownerId]?.updatedAt), stampOf(ledger[RELEASED_KEY]?.[ownerId]));
+}
+
+/**
+ * What a write stores: this tab's ledger folded into the stored one, the owners it changed stamped against
+ * what is stored, and what has expired cut.
+ * @param {*} stored - The stored ledger
+ * @param {Object} mine - This tab's ledger as the write was asked for
+ * @param {Array<string>} owners - The owners this write claimed or released
+ * @param {number} now - Epoch ms
+ * @returns {Object|undefined} The ledger to store; undefined when it is what is stored
+ */
+function foldForWrite(stored, mine, owners, now) {
+    const base = stored && typeof stored === 'object' ? stored : {};
+    const next = mergeReservations(structuredClone(base), mine);
+    for (const ownerId of owners) {
+        if (mine[ownerId]) {
+            const updatedAt = Math.max(stampOf(mine[ownerId].updatedAt), claimStamp(base, ownerId, 0));
+            next[ownerId] = { ...mine[ownerId], updatedAt };
+            if (next[RELEASED_KEY]) {
+                delete next[RELEASED_KEY][ownerId];
+                if (!Object.keys(next[RELEASED_KEY]).length) delete next[RELEASED_KEY];
+            }
+        } else if (mine[RELEASED_KEY]?.[ownerId]) {
+            const at = releaseStamp(base, ownerId, stampOf(mine[RELEASED_KEY][ownerId]));
+            delete next[ownerId];
+            tombstone(next, ownerId, at);
+        }
+    }
+    sweepExpired(next, now);
+    capOwners(next);
+    return JSON.stringify(next) === JSON.stringify(base) ? undefined : next;
+}
+
+/** Writes asked for and not yet settled */
+const writing = new Set();
+
+/**
+ * Store this tab's edit in one `storage.update`, so no other tab's write lands between the read it is stamped
+ * against and the write.
+ * @param {Array<string>} owners - The owners just claimed or released in memory
+ * @returns {Promise<boolean>} Whether a write landed
+ */
+function commit(owners) {
+    const storedKey = characterKey(RESERVATIONS_KEY);
+    const askedIn = generation;
+    const mine = structuredClone(record.get());
+    const write = (async () => {
+        let result = null;
+        try {
+            const now = Date.now();
+            result = await storage.update(storedKey, (stored) => foldForWrite(stored, mine, owners, now), STORE);
+        } catch (error) {
+            console.error('[InventoryReservations] Writing the ledger failed:', error);
+        }
+        // Refused or failed: the record's own save retries it, unless the character has moved on
+        if (!result) return askedIn === generation ? record.save() : false;
+        // Taken into memory by the last write only: an earlier one would put back what a later one changed
+        if (askedIn === generation && writing.size === 1) adopt(result.value);
+        return true;
+    })();
+    writing.add(write);
+    const done = () => writing.delete(write);
+    write.then(done, done);
+    return write;
+}
+
+/**
+ * Take what a write stored into memory: other tabs' claims, and this one's stamps as they were stored.
+ * @param {*} stored - The stored ledger
+ * @returns {void}
+ */
+function adopt(stored) {
+    const ledger = record.get();
+    const before = JSON.stringify(ownersOnly(ledger));
+    const next = mergeReservations(structuredClone(stored), ledger);
+    for (const key of Object.keys(ledger)) delete ledger[key];
+    Object.assign(ledger, next);
+    if (JSON.stringify(ownersOnly(ledger)) !== before) notifyChanged();
 }
 
 /**
@@ -900,7 +1001,7 @@ export async function reserve(ownerId, lines, { label = '', actions = [] } = {})
 
         // Folded with what is stored, never written over it: another tab of this character may hold claims this
         // one has not read. The fold applies the same releases and caps, so what was dropped here stays dropped
-        return await record.save();
+        return await commit([ownerId]);
     } catch (error) {
         console.error('[InventoryReservations] Reserving failed:', error);
         return false;
@@ -927,17 +1028,19 @@ export function restate(ownerId, lines, { label = '', actions = [] } = {}) {
     const clean = cleanLines(lines);
     if (clean.length && JSON.stringify(current.lines) === JSON.stringify(clean)) return false;
     if (clean.length) {
-        record.get()[ownerId] = { label: String(label || current.label), updatedAt: Date.now(), lines: clean };
+        const updatedAt = claimStamp(record.get(), ownerId, Date.now());
+        record.get()[ownerId] = { label: String(label || current.label), updatedAt, lines: clean };
         claimActions.set(ownerId, new Set(actions));
     } else {
         // Nothing left to claim: released here rather than by `release`, which overwrites the stored ledger
+        const at = releaseStamp(record.get(), ownerId, Date.now());
         delete record.get()[ownerId];
-        tombstone(record.get(), ownerId, Date.now());
+        tombstone(record.get(), ownerId, at);
     }
     notifyChanged();
     // Folded, not overwritten: another tab of this character may have claimed since this one read the ledger,
     // and only this owner's claim is being restated (newest per owner wins, releases stay released)
-    record.save().catch((error) => console.error('[InventoryReservations] Restating failed:', error));
+    commit([ownerId]).catch((error) => console.error('[InventoryReservations] Restating failed:', error));
     return true;
 }
 
@@ -957,9 +1060,11 @@ export function restate(ownerId, lines, { label = '', actions = [] } = {}) {
  *   edit; true means the caller's context (the character) has moved on and nothing is written
  * @param {boolean} [options.missingOnly] - Claim only for owners holding nothing, and release nobody: for
  *   putting back claims from figures that may be older than the ones standing
+ * @param {boolean} [options.evenReleased] - With `missingOnly`, claim for a released owner too: for a consumer
+ *   that released it itself and is taking that back
  * @returns {Promise<boolean>} Whether a write landed
  */
-export async function reserveMany(entries, { abandoned, missingOnly = false } = {}) {
+export async function reserveMany(entries, { abandoned, missingOnly = false, evenReleased = false } = {}) {
     if (!reservationsEnabled() || !Array.isArray(entries) || !entries.length) return false;
     try {
         const askedIn = await ensureLoaded();
@@ -977,19 +1082,21 @@ export async function reserveMany(entries, { abandoned, missingOnly = false } = 
         const ledger = record.get();
         const now = Date.now();
         sweepExpired(ledger, now);
-        let touched = false;
+        const changed = [];
         for (const entry of entries) {
             const ownerId = entry?.ownerId;
             if (typeof ownerId !== 'string' || !ownerId || ownerId === RELEASED_KEY) continue;
             const clean = cleanLines(entry.lines);
             // A released claim is not missing: it was let go on purpose
-            if (missingOnly && (ownerId in ledger || ledger[RELEASED_KEY]?.[ownerId] || !clean.length)) continue;
+            const released = !evenReleased && ledger[RELEASED_KEY]?.[ownerId];
+            if (missingOnly && (ownerId in ledger || released || !clean.length)) continue;
             if (!clean.length) {
                 // A plan that needs nothing holds nothing: same as `release`
                 if (ownerId in ledger) {
+                    const at = releaseStamp(ledger, ownerId, now);
                     delete ledger[ownerId];
-                    tombstone(ledger, ownerId, now);
-                    touched = true;
+                    tombstone(ledger, ownerId, at);
+                    changed.push(ownerId);
                 }
                 continue;
             }
@@ -1000,13 +1107,13 @@ export async function reserveMany(entries, { abandoned, missingOnly = false } = 
                 delete ledger[RELEASED_KEY][ownerId];
                 if (!Object.keys(ledger[RELEASED_KEY]).length) delete ledger[RELEASED_KEY];
             }
-            touched = true;
+            changed.push(ownerId);
         }
-        if (!touched) return false;
+        if (!changed.length) return false;
         sweepTombstones(ledger, now);
         capOwners(ledger);
         notifyChanged();
-        return await record.save();
+        return await commit(changed);
     } catch (error) {
         console.error('[InventoryReservations] Reserving failed:', error);
         return false;
@@ -1034,14 +1141,15 @@ export async function release(ownerId) {
         const ledger = record.get();
         if (!(ownerId in ledger)) return false;
         const now = Date.now();
+        const at = releaseStamp(ledger, ownerId, now);
         delete ledger[ownerId];
         // Not just `delete`: a peer that has not released yet still holds this
         // claim, and the fold cannot tell a deletion from a claim it has never
         // seen. See {@link RELEASED_KEY}.
-        tombstone(ledger, ownerId, now);
+        tombstone(ledger, ownerId, at);
         sweepTombstones(ledger, now);
         notifyChanged();
-        return await record.save();
+        return await commit([ownerId]);
     } catch (error) {
         console.error('[InventoryReservations] Releasing failed:', error);
         return false;
@@ -1070,21 +1178,22 @@ export async function releaseMissing(prefix, liveIds) {
         const live = new Set(liveIds || []);
         const ledger = record.get();
         const now = Date.now();
-        let dropped = 0;
+        const dropped = [];
         for (const id of Object.keys(ledger)) {
             if (id === RELEASED_KEY || !id.startsWith(prefix) || live.has(id)) continue;
+            const at = releaseStamp(ledger, id, now);
             delete ledger[id];
             // Same reason as {@link release}: a deleted goal whose claim is
             // only deleted comes back from the first peer that has not replanned
-            tombstone(ledger, id, now);
-            dropped += 1;
+            tombstone(ledger, id, at);
+            dropped.push(id);
         }
-        if (dropped) {
+        if (dropped.length) {
             sweepTombstones(ledger, now);
             notifyChanged();
-            await record.save();
+            await commit(dropped);
         }
-        return dropped;
+        return dropped.length;
     } catch (error) {
         console.error('[InventoryReservations] Orphan sweep failed:', error);
         return 0;
@@ -1469,7 +1578,8 @@ dataManager.on?.('character_switched', () => {
 });
 
 /** @returns {Promise<*>} The pending writes, for tests and shutdown */
-export function flushReservationWrites() {
+export async function flushReservationWrites() {
+    await Promise.allSettled([...writing]);
     return record.flushed();
 }
 

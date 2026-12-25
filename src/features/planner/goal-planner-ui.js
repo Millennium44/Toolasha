@@ -78,7 +78,7 @@ import {
     saveCombatGear,
 } from './goal-planner-store.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
-import { releaseMissing, reserveMany, reservationsEnabled } from '../../utils/inventory-reservations.js';
+import { releaseMissing, reserveMany, reservationsEnabled, release } from '../../utils/inventory-reservations.js';
 import { GAME_COLORS, GAME_FRAME, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
 import { hasCoarsePointer } from '../../utils/mobile.js';
 import { ENHANCEMENT_SOLVER_MAX_LEVEL, maxLevel } from '../../utils/game-maximums.js';
@@ -426,6 +426,9 @@ class GoalPlannerPanel {
         /** Why the last press of Add did nothing (the list is full), shown under the form it was pressed in */
         this.addNotice = null;
         this.loaded = null;
+        /** The character the planner was switched off for, until its claims are made again */
+        this.switchedOff = null;
+        this._unwatch = null;
         /** The goals are being read, so an empty list says nothing yet; the Next Goal Step tile asks too */
         this.reading = false;
         /** The last read of the goals failed, so an empty list is not "none" */
@@ -525,8 +528,14 @@ class GoalPlannerPanel {
             run: () => this.toggle(),
         });
 
+        this._watchForReached();
+
         // With no pricing: a goal reached or removed since the planner last replanned lets its claim go here
-        if (!this.unread) await this._settleClaims(() => !current());
+        const back = this.switchedOff !== null && this.switchedOff === dataManager.getCurrentCharacterId();
+        if (!this.unread) {
+            this.switchedOff = null;
+            await this._settleClaims(() => !current(), { evenReleased: back });
+        }
     }
 
     /**
@@ -545,7 +554,11 @@ class GoalPlannerPanel {
     disable() {
         // Turned off, not a character switch (which disables with the setting still on): nothing will restate or
         // release the goals' claims while it is off, so they would hide stock until they expired
+        this._unwatch?.();
+        this._unwatch = null;
         if (config.getSetting('goalPlanner') === false) {
+            // Turned back on, these claims are made again from the last plans
+            this.switchedOff = dataManager.getCurrentCharacterId();
             releaseMissing(RESERVATION_OWNER_PREFIX, []).catch((error) =>
                 console.error('[GoalPlanner] Releasing reservations failed:', error)
             );
@@ -609,11 +622,14 @@ class GoalPlannerPanel {
 
     /**
      * Bring the goals' claims into line with the list as read, with no pricing: let go those of goals reached or
-     * gone, and put back from the last plans any that are missing (the planner had been turned off).
+     * gone, and put back from the last plans any that are missing (expired, say).
      * @param {() => boolean} gone - Whether the character or the feature has moved on
+     * @param {Object} [options]
+     * @param {boolean} [options.evenReleased] - The planner is being turned back on: take back the release that
+     *   turning it off made. No player can release a goal's claim by hand, so none of theirs is undone
      * @returns {Promise<void>}
      */
-    async _settleClaims(gone) {
+    async _settleClaims(gone, { evenReleased = false } = {}) {
         const open = new Set(this.goals.filter((goal) => !goalReached(goal)).map((goal) => goal.id));
         try {
             await releaseMissing(
@@ -622,10 +638,31 @@ class GoalPlannerPanel {
             );
             const plans = this.plans.filter((plan) => open.has(plan.goalId));
             if (!plans.length || !reservationsEnabled() || gone()) return;
-            await reserveMany(claimEntries(plans), { abandoned: gone, missingOnly: true });
+            await reserveMany(claimEntries(plans), { abandoned: gone, missingOnly: true, evenReleased });
         } catch (error) {
             console.error('[GoalPlanner] Settling reservations failed:', error);
         }
+    }
+
+    /** Let a goal's claim go as soon as the character has what it asks for, not at the next load */
+    _watchForReached() {
+        this._unwatch?.();
+        let held = new Set(this.goals.filter(goalReached).map((goal) => goal.id));
+        const check = () => {
+            const reached = new Set(this.goals.filter(goalReached).map((goal) => goal.id));
+            for (const id of reached) {
+                if (held.has(id)) continue;
+                release(`${RESERVATION_OWNER_PREFIX}${id}`)?.catch((error) =>
+                    console.error('[GoalPlanner] Releasing reservations failed:', error)
+                );
+            }
+            held = reached;
+        };
+        const events = ['items_updated', 'skills_updated', 'house_rooms_updated'];
+        for (const event of events) dataManager.on?.(event, check);
+        this._unwatch = () => {
+            for (const event of events) dataManager.off?.(event, check);
+        };
     }
 
     /**
@@ -959,6 +996,7 @@ class GoalPlannerPanel {
         this.edits += 1;
         this.removed.add(goalId);
         this.adding.delete(goalId);
+        const before = this.plans;
         this.goals = this.goals.filter((goal) => goal.id !== goalId);
         this.plans = this.plans.filter((plan) => plan.goalId !== goalId);
         // Dropping the state is what stops a running search: it checks it is still the goal's own
@@ -982,17 +1020,43 @@ class GoalPlannerPanel {
             this._status('Removed — press Refresh to price the rest.');
             saveSnapshot(this.plans, owner, this.pricedAt);
             // No replan follows to let the removed goal's claim go
-            await this._settleClaims(() => !current());
-            // Its claim may have been the one standing for another goal on the same thing
-            if (current() && reservationsEnabled()) {
-                await reserveMany(claimEntries(this.plans), { abandoned: () => !current() });
-            }
+            await this._handOverClaim(before, () => !current());
             return;
         }
 
         this._render();
         // While a first pricing runs this only queues the pass that follows it
         await this.replan();
+    }
+
+    /**
+     * Without a replan: release what is no longer an open goal's, and claim for the one goal that takes over a
+     * claim the removed goal was standing for. No other goal is claimed again from these old plans.
+     * @param {Array<Object>} before - The plans with the removed goal's still among them
+     * @param {() => boolean} gone - Whether the character or the feature has moved on
+     * @returns {Promise<void>}
+     */
+    async _handOverClaim(before, gone) {
+        const open = new Set(this.goals.filter((goal) => !goalReached(goal)).map((goal) => goal.id));
+        try {
+            await releaseMissing(
+                RESERVATION_OWNER_PREFIX,
+                [...open].map((id) => `${RESERVATION_OWNER_PREFIX}${id}`)
+            );
+            if (!reservationsEnabled() || gone()) return;
+            const stoodBehind = new Set(
+                claimEntries(before)
+                    .filter((entry) => !entry.lines.length)
+                    .map((entry) => entry.ownerId)
+            );
+            const heirs = claimEntries(this.plans.filter((plan) => open.has(plan.goalId))).filter(
+                (entry) => entry.lines.length && stoodBehind.has(entry.ownerId)
+            );
+            // Released when it was claiming nothing, so that mark is no reason to leave it out
+            if (heirs.length) await reserveMany(heirs, { abandoned: gone, missingOnly: true, evenReleased: true });
+        } catch (error) {
+            console.error('[GoalPlanner] Handing a claim over failed:', error);
+        }
     }
 
     // -------------------------------------------------------------------------

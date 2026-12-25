@@ -33,8 +33,12 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
         return 0;
     },
     // One call is one ledger write: `writes` is what the player waits on
-    reserveMany: async (entries, { abandoned } = {}) => {
+    release: async (ownerId) => {
+        (ledger.released ||= []).push(ownerId);
+    },
+    reserveMany: async (entries, { abandoned, ...options } = {}) => {
         if (abandoned?.()) return false;
+        (ledger.asked ||= []).push({ owners: entries.map((entry) => entry.ownerId), ...options });
         ledger.writes += 1;
         for (const { ownerId, label, lines, enhances } of entries) {
             ledger.reserved.push({ ownerId, label, lines, character: character.id, enhances });
@@ -96,7 +100,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getSkills: () => [{ skillHrid: '/skills/enhancing', level: 90, experience: 90_000 }],
         getHouseRoomLevel: (roomHrid) => character.rooms?.[roomHrid] || 0,
         getInventory: () => character.items || [],
-        on: () => {},
+        on: (event, listener) => (character.listeners ||= new Map()).set(event, listener),
         off: () => {},
     },
 }));
@@ -2230,6 +2234,62 @@ describe('goal claims are let go without a pricing', () => {
         } finally {
             character.rooms = undefined;
             character.items = undefined;
+        }
+    });
+
+    const shared = (id, targetLevel, count) => ({
+        ...plan(house(id, targetLevel)),
+        steps: [{ id: 'm', kind: 'acquire', details: { materials: [{ itemHrid: '/items/log', count }] } }],
+    });
+
+    test('removing before a pricing claims only for the goal taking over the shared claim', async () => {
+        const other = { id: 'other', type: 'skill', skillHrid: '/skills/enhancing', targetLevel: 99 };
+        store.data.goalPlannerGoals_char1 = [house('a', 8), house('b', 7), other];
+        store.data.goalPlannerSnapshot_char1 = {
+            plans: [shared('a', 8, 30), shared('b', 7, 10), plan(other)],
+            computedAt: 1,
+        };
+        goalPlannerPanel.goals = [];
+        ledger.enabled = true;
+        await goalPlannerPanel.initialize();
+        goalPlannerPanel.context = null;
+        ledger.asked = [];
+        await goalPlannerPanel.removeGoal('a');
+        ledger.enabled = false;
+        expect(ledger.asked).toEqual([{ owners: ['goal:b'], missingOnly: true, evenReleased: true }]);
+    });
+
+    test('turning the planner off and on claims again, a plain load does not override releases', async () => {
+        store.data.goalPlannerGoals_char1 = [house('a', 8)];
+        store.data.goalPlannerSnapshot_char1 = { plans: [plan(house('a', 8))], computedAt: 1 };
+        goalPlannerPanel.goals = [];
+        ledger.enabled = true;
+        await goalPlannerPanel.initialize();
+        ledger.plannerOff = true;
+        goalPlannerPanel.disable();
+        ledger.plannerOff = false;
+        ledger.asked = [];
+        await goalPlannerPanel.initialize();
+        goalPlannerPanel.disable();
+        await goalPlannerPanel.initialize();
+        ledger.enabled = false;
+        expect(ledger.asked.map((call) => call.evenReleased)).toEqual([true, false]);
+    });
+
+    test('a goal reached while the game runs lets its claim go then', async () => {
+        character.rooms = { '/house_rooms/library': 6 };
+        store.data.goalPlannerGoals_char1 = [house('a', 7), house('done', 6)];
+        try {
+            await goalPlannerPanel.initialize();
+            ledger.released = [];
+            character.listeners.get('house_rooms_updated')();
+            expect(ledger.released).toEqual([]);
+            character.rooms = { '/house_rooms/library': 7 };
+            character.listeners.get('house_rooms_updated')();
+            character.listeners.get('items_updated')();
+            expect(ledger.released).toEqual(['goal:a']);
+        } finally {
+            character.rooms = undefined;
         }
     });
 });
