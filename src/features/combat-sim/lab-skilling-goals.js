@@ -1241,7 +1241,7 @@ export function describeCost(cost, { short = false } = {}) {
     if (cost.tokens) parts.push(`${fmt(cost.tokens)} tokens`);
     if (cost.cowbells) parts.push(`${fmt(cost.cowbells)} cowbells/min`);
     if (!parts.length) return cost.unpriced ? `${cost.unpriced} unpriced` : 'free';
-    if (cost.unpriced) parts.push(`+ ${cost.unpriced} unpriced`);
+    if (cost.unpriced) parts.push(`${cost.unpriced} unpriced`);
     return parts.join(' + ');
 }
 

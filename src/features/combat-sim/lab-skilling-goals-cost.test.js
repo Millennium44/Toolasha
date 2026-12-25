@@ -14,6 +14,12 @@ describe('large costs in the goal tables', () => {
         expect(describeCost({ gold: null, tokens: 0, cowbells: 0 }, { short: true })).toBe('unpriced');
     });
 
+    test('a total with priced and unpriced rows joins them with one plus sign', () => {
+        expect(describeCost({ gold: 950, tokens: 0, cowbells: 0, unpriced: 1 })).toBe('950 gold + 1 unpriced');
+        expect(describeCost({ gold: 0, tokens: 40, cowbells: 0, unpriced: 2 })).toBe('40 tokens + 2 unpriced');
+        expect(describeCost({ gold: 0, tokens: 0, cowbells: 0, unpriced: 2 })).toBe('2 unpriced');
+    });
+
     test('a plan step prints the short cost and opens to the exact one', () => {
         const step = { index: 1, description: 'Big swap', cost: big, cumulative: big, clearRate: 0.6 };
         const html = renderPlanHtml(
