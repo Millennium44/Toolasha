@@ -13095,7 +13095,10 @@ class CombatSimUI {
             const priorSelect = document.body.style.userSelect;
             document.body.style.userSelect = 'none';
 
+            // A press that drags nothing saves nothing: the rect may be where a small window holds the panel
+            let moved = false;
             const onMove = (ev) => {
+                moved = true;
                 if (mode.includes('e')) {
                     this.panel.style.width = `${Math.max(MIN_PANEL_WIDTH, startWidth + (ev.clientX - startX))}px`;
                 }
@@ -13114,7 +13117,7 @@ class CombatSimUI {
                 document.removeEventListener('pointerup', onUp);
                 document.removeEventListener('pointercancel', onUp);
                 document.body.style.userSelect = priorSelect;
-                this._persistPanelGeometry();
+                if (moved) this._persistPanelGeometry();
             };
             document.addEventListener('pointermove', onMove);
             document.addEventListener('pointerup', onUp);

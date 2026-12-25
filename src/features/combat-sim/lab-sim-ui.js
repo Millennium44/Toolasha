@@ -13931,7 +13931,10 @@ class LabSimUI {
             this.panel.style.right = 'auto';
             bringPanelToFront(this.panel);
 
+            // A press that drags nothing saves nothing: the rect may be where a small window holds the panel
+            let moved = false;
             const onMove = (ev) => {
+                moved = true;
                 const dx = ev.clientX - startX;
                 const newWidth = Math.max(MIN_PANEL_WIDTH, corner === 'left' ? startWidth - dx : startWidth + dx);
                 const newHeight = Math.max(MIN_PANEL_HEIGHT, startHeight + (ev.clientY - startY));
@@ -13945,7 +13948,7 @@ class LabSimUI {
                 document.removeEventListener('pointermove', onMove);
                 document.removeEventListener('pointerup', onUp);
                 document.removeEventListener('pointercancel', onUp);
-                this._persistPanelGeometry();
+                if (moved) this._persistPanelGeometry();
             };
             document.addEventListener('pointermove', onMove);
             document.addEventListener('pointerup', onUp);

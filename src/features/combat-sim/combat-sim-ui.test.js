@@ -23788,3 +23788,29 @@ describe('the panel reads what it remembers in one batch', () => {
         expect(ui._upgradeInputsRestored).toBe(false);
     });
 });
+
+describe('a resize grip that is pressed and not dragged', () => {
+    test('saves nothing: the panel may be where a small window holds it', () => {
+        const panel = document.createElement('div');
+        const handle = document.createElement('div');
+        const previous = ui.panel;
+        ui.panel = panel;
+        const persist = vi.spyOn(ui, '_persistPanelGeometry').mockImplementation(() => {});
+        const send = (target, type) =>
+            target.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX: 10, clientY: 10 }));
+        try {
+            ui._setupResize(handle, 'se');
+            send(handle, 'pointerdown');
+            send(document, 'pointerup');
+            expect(persist).not.toHaveBeenCalled();
+
+            send(handle, 'pointerdown');
+            send(document, 'pointermove');
+            send(document, 'pointerup');
+            expect(persist).toHaveBeenCalledTimes(1);
+        } finally {
+            persist.mockRestore();
+            ui.panel = previous;
+        }
+    });
+});
