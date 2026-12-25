@@ -1841,3 +1841,23 @@ describe('computeBeaconPlan skips a set it has already scored', () => {
         expect(plan.routes).toBe(2);
     });
 });
+
+describe('a torch-capped plan and the room being run', () => {
+    test('the room being run is free to route through, so a chest beside it still fits', () => {
+        // 3 wide: c c c / . . . / T c . / S c .   with room 3 being run (its torch spent)
+        const tiles = [...'ccc...Tc.Sc.'].map((mark, i) => ({
+            cleared: mark === 'c',
+            isEntrance: i === 0,
+            isExit: i === 11,
+            isTreasure: mark === 'T',
+            needsShroud: mark === 'S',
+            isUnknown: false,
+        }));
+
+        const path = computeLabyrinthPathWithin(tiles, 3, { known: true, torch: 2, shroud: 2, paid: 3 });
+
+        expect([...path.chests]).toEqual([6]);
+        expect(path.torchBill).toBe(2);
+        expect(path.route.has(11)).toBe(true);
+    });
+});

@@ -409,6 +409,9 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
         return timeEpsilon * (knownSeconds[idx] ?? slowest);
     };
 
+    // The room being run now is already paid for, so it costs nothing to route through (only known under a cap)
+    const paidFor = (idx) => idx === paid && !tiles[idx]?.needsShroud;
+
     // Entering a tile costs shrouds*W + 1 torch when uncleared, less the reveal
     // tie-break bonus; cleared tiles, the entrance, and tiles already on the
     // route are free. Walls are impassable.
@@ -423,7 +426,7 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
     const enterCost = (idx, routeSet, bestCase) => {
         const t = tiles[idx];
         if (!t) return null;
-        if (t.cleared || t.isEntrance || routeSet.has(idx)) return 0;
+        if (t.cleared || t.isEntrance || paidFor(idx) || routeSet.has(idx)) return 0;
         const shroud = t.needsShroud && !bestCase?.has(idx);
         return shroud
             ? PATH_SHROUD_WEIGHT + 1 - revealEpsilon * revealScore(idx)
@@ -815,7 +818,7 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
         const whole = (i) => Math.ceil(base.dist[i] - revealEpsilon / 2);
         const wholeStep = (i) => {
             if (!tiles[i]) return Infinity;
-            if (tiles[i].cleared || tiles[i].isEntrance) return 0;
+            if (tiles[i].cleared || tiles[i].isEntrance || paidFor(i)) return 0;
             return tiles[i].needsShroud ? PATH_SHROUD_WEIGHT + 1 : 1;
         };
         const lineFree = !reshaped && torchesOf(exitRoute) === baseTorches;
