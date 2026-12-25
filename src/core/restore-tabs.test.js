@@ -1,0 +1,260 @@
+/**
+ * @vitest-environment happy-dom
+ *
+ * A backup restored in one tab while others are open: real storage and importer per tab, over one shared database.
+ */
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { createFakeDb } from '../__fixtures__/fake-idb.js';
+
+/** Channels that pass a message to every other open one up to 3 ms later, copied and in order */
+let channels;
+class FakeChannel {
+    constructor(name) {
+        this.name = name;
+        channels.add(this);
+    }
+    postMessage(data) {
+        for (const other of [...channels]) {
+            if (other === this || other.name !== this.name) continue;
+            other.arrived = other._deliver(other.arrived, structuredClone(data));
+        }
+    }
+    async _deliver(before, data) {
+        const delay = wait(random() * 3);
+        await before;
+        await delay;
+        if (channels.has(this)) this.onmessage?.({ data });
+    }
+    close() {
+        channels.delete(this);
+    }
+}
+
+/** Web Locks for one name each, exclusive or shared alike: first come, first served */
+function fakeLocks() {
+    const queues = new Map();
+    return {
+        request(name, options, run) {
+            const behind = queues.get(name) ?? [];
+            queues.set(name, behind);
+            if (options.ifAvailable && behind.length > 0) return Promise.resolve(run(null));
+            const ahead = behind.at(-1) ?? Promise.resolve();
+            const mine = ahead.then(() => run({})).finally(() => behind.splice(behind.indexOf(held), 1));
+            const held = mine.catch(() => {});
+            behind.push(held);
+            return mine;
+        },
+    };
+}
+
+/** Repeatable, so a round that fails can be run again */
+let seed = 1;
+const random = () => (seed = (seed * 48271) % 0x7fffffff) / 0x7fffffff;
+
+let fake;
+let tabs;
+const backup = { formatVersion: 1, exportedAt: 'x', stores: { settings: { k: 'backup' } } };
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** A tab: its own copy of every module, over the shared database */
+async function openTab() {
+    vi.resetModules();
+    const { default: storage } = await import('./storage.js');
+    const { importEverything } = await import('../utils/full-backup.js');
+    storage.db = fake.db;
+    storage.restoreTabs.hearMs = 30;
+    storage.restoreTabs.listen();
+    const tab = { storage, restore: () => importEverything(backup, { markUnfinished: true }) };
+    tabs.push(tab);
+    return tab;
+}
+
+beforeEach(() => {
+    for (const level of ['warn', 'error']) vi.spyOn(console, level).mockImplementation(() => {});
+    channels = new Set();
+    tabs = [];
+    vi.stubGlobal('BroadcastChannel', FakeChannel);
+    vi.stubGlobal('navigator', { locks: fakeLocks() });
+    fake = createFakeDb({ k: 'old', other: 'old' });
+});
+afterEach(() => {
+    for (const { storage } of tabs) storage.restoreTabs.close();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+});
+
+describe('a backup restored in one tab, with another open', () => {
+    test('the other tab stops saving the restored keys, saves the rest, and is told to reload once', async () => {
+        const other = await openTab();
+        const told = vi.fn();
+        other.storage.restoreTabs.onRestored(told);
+        void other.storage.set('k', 'queued in the other tab', 'settings');
+        const mine = await openTab();
+        expect((await mine.restore()).complete).toBe(true);
+        await wait(10);
+
+        expect(fake.data.get('k')).toBe('backup');
+        expect(await other.storage.set('k', 'memory', 'settings', true)).toBe(false);
+        await other.storage.flushAll();
+        expect(fake.data.get('k')).toBe('backup');
+        expect(await other.storage.set('other', 'new', 'settings', true)).toBe(true);
+        expect(told).toHaveBeenCalledTimes(1);
+        expect(other.storage.restoreTabs.needsReload()).toBe(true);
+        expect(mine.storage.restoreTabs.needsReload()).toBe(true);
+        // Asked for after it happened
+        const late = vi.fn();
+        other.storage.restoreTabs.onRestored(late);
+        expect(late).toHaveBeenCalledTimes(1);
+    });
+
+    test('a save at any moment of the restore, from any tab, does not end up over it', async () => {
+        for (let round = 0; round < 25; round += 1) {
+            seed = round + 1;
+            fake.data.set('k', 'old');
+            const others = [await openTab(), await openTab()];
+            const mine = await openTab();
+            let over = false;
+            const saving = others.map(async ({ storage }, n) => {
+                while (!over) {
+                    const ways = [
+                        () => storage.set('k', `memory ${n}`, 'settings', true),
+                        () => storage.update('k', () => `memory ${n}`, 'settings'),
+                        () => storage.set('k', `memory ${n}`, 'settings').catch(() => {}),
+                        () => storage.flushAll(),
+                    ];
+                    void ways[Math.floor(random() * ways.length)]();
+                    await wait(random() * 20);
+                }
+            });
+            await wait(random() * 10);
+            const result = await mine.restore();
+            await wait(20);
+            over = true;
+            await Promise.all(saving);
+            await wait(5);
+            expect(result.complete).toBe(true);
+            expect(fake.data.get('k'), `round ${round}`).toBe('backup');
+            for (const { storage } of tabs.splice(0)) storage.restoreTabs.close();
+        }
+    }, 30_000);
+
+    test('one that writes nothing leaves the other tab saving, with nothing to reload for', async () => {
+        const other = await openTab();
+        const mine = await openTab();
+        vi.spyOn(mine.storage, 'putAll').mockResolvedValue(0);
+        expect((await mine.restore()).complete).toBe(false);
+        await wait(10);
+        expect(await other.storage.set('k', 'memory', 'settings', true)).toBe(true);
+        expect(fake.data.get('k')).toBe('memory');
+        expect(other.storage.isRestoreInProgress()).toBe(false);
+        expect(other.storage.restoreTabs.needsReload()).toBe(false);
+        expect(mine.storage.restoreTabs.needsReload()).toBe(false);
+    });
+
+    test.each([true, false])('the restoring tab closes part way (locks: %s): saving starts again', async (locks) => {
+        if (!locks) vi.stubGlobal('navigator', {});
+        const other = await openTab();
+        const mine = await openTab();
+        let closes;
+        const closed = new Promise((resolve) => (closes = resolve));
+        // Its lock is let go of as the page dies, and no word is sent; without locks it says so on the way out
+        if (locks) void navigator.locks.request('toolasha-full-restore', {}, () => closed);
+        const session = await mine.storage.restoreTabs.announce(['settings']);
+        void session;
+        await wait(10);
+        const save = other.storage.set('k', 'memory', 'settings', true);
+        await wait(10);
+        expect(fake.data.get('k')).toBe('old');
+        if (locks) closes();
+        else mine.storage.restoreTabs.close();
+        expect(await save).toBe(true);
+        expect(fake.data.get('k')).toBe('memory');
+        expect(other.storage.isRestoreInProgress()).toBe(false);
+    });
+
+    test('a tab that hears of it only once it is done drops its queued save of a restored key, and no other', async () => {
+        const busy = await openTab();
+        void busy.storage.set('k', 'queued', 'settings');
+        void busy.storage.set('other', 'queued', 'settings');
+        const channel = [...channels].find((c) => c === busy.storage.restoreTabs._channel);
+        fake.data.set('k', 'backup');
+        // One after the other in the order sent, as a page coming out of a long task gets them
+        for (const data of [
+            { type: 'begin', id: 'r', stores: ['settings'] },
+            { type: 'landed', id: 'r', store: 'settings', keys: ['k'] },
+        ]) {
+            channel.onmessage({ data });
+            await wait(5);
+        }
+        expect(Object.fromEntries(fake.data)).toEqual({ k: 'backup', other: 'old' });
+        channel.onmessage({ data: { type: 'end', id: 'r' } });
+        await wait(5);
+        expect(Object.fromEntries(fake.data)).toEqual({ k: 'backup', other: 'queued' });
+    });
+
+    test('a page back from the back-forward cache lands nothing until it knows what was restored', async () => {
+        const frozen = await openTab();
+        await frozen.storage.closeForTeardown();
+        let open;
+        vi.spyOn(frozen.storage, 'openDatabase').mockImplementation(async () => {
+            await new Promise((resolve) => (open = resolve));
+            frozen.storage.db = fake.db;
+        });
+        const back = frozen.storage.reopenAfterRestore();
+        expect(frozen.storage.isRestoreInProgress()).toBe(true);
+        open();
+        await back;
+        expect(frozen.storage.isRestoreInProgress()).toBe(false);
+    });
+
+    test('a tab opened during a restore holds its saves too', async () => {
+        const mine = await openTab();
+        const session = await mine.storage.restoreTabs.announce(['settings']);
+        session.landed('settings', ['k']);
+        const late = await openTab();
+        await wait(20);
+        expect(await late.storage.set('k', 'memory', 'settings', true).then(() => fake.data.get('k'))).toBe('old');
+        expect(late.storage.restoreTabs.needsReload()).toBe(true);
+        await session.end();
+    });
+
+    test('a page back from the back-forward cache learns what was restored without it', async () => {
+        const frozen = await openTab();
+        void frozen.storage.set('k', 'memory', 'settings');
+        const flush = frozen.storage.closeForTeardown();
+        await flush;
+        await wait(5);
+        const mine = await openTab();
+        await mine.restore();
+        vi.spyOn(frozen.storage, 'openDatabase').mockImplementation(async () => {
+            frozen.storage.db = fake.db;
+        });
+        await frozen.storage.reopenAfterRestore();
+        expect(await frozen.storage.set('k', 'memory', 'settings', true)).toBe(false);
+        expect(fake.data.get('k')).toBe('backup');
+        expect(frozen.storage.isRestoreInProgress()).toBe(false);
+    });
+
+    test('one whose note for frozen pages cannot be written still counts as restored', async () => {
+        const mine = await openTab();
+        const real = mine.storage.putAll.bind(mine.storage);
+        vi.spyOn(mine.storage, 'putAll').mockImplementation(async (store, entries, options) => {
+            if ('toolasha_local_lastRestore' in entries) throw new Error('storage is gone');
+            return real(store, entries, options);
+        });
+        expect((await mine.restore()).complete).toBe(true);
+    });
+
+    test('a page that was not frozen through one saves as before', async () => {
+        const mine = await openTab();
+        await mine.restore();
+        await wait(5);
+        const next = await openTab();
+        await next.storage.closeForTeardown();
+        vi.spyOn(next.storage, 'openDatabase').mockImplementation(async () => {
+            next.storage.db = fake.db;
+        });
+        await next.storage.reopenAfterRestore();
+        expect(await next.storage.set('k', 'edit', 'settings', true)).toBe(true);
+    });
+});

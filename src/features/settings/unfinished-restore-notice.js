@@ -7,8 +7,10 @@
  * the next start, and again at each one after it until a restore finishes or the player asks it to stop.
  */
 
+import storage from '../../core/storage.js';
 import { askChoice } from '../../utils/choice-dialog.js';
 import { clearUnfinishedRestore, unfinishedRestore } from '../../utils/full-backup.js';
+import { showToast } from '../../utils/toast.js';
 
 /** Once a page: startup runs again on a character switch */
 let checked = false;
@@ -35,6 +37,15 @@ async function say(marker) {
     if (choice === 'forget') await clearUnfinishedRestore(marker.id);
 }
 
+/** Another tab restored a backup under this page, which from now on refuses to save its old copy of that data. */
+function sayRestoredElsewhere() {
+    showToast(
+        'A backup was restored in another tab. Reload this page: it still shows the old data, and changes made here ' +
+            'before reloading will not be kept.',
+        { kind: 'warn', duration: 0, action: { label: 'Reload now', onClick: () => window.location.reload() } }
+    );
+}
+
 /** Look again once the restore another tab is running has ended, however long that takes. */
 async function sayAfterOtherTab() {
     try {
@@ -53,6 +64,7 @@ async function sayAfterOtherTab() {
 async function maybeShow() {
     if (checked) return;
     checked = true;
+    storage.restoreTabs?.onRestored(sayRestoredElsewhere);
     try {
         const { busy, marker } = await unfinishedRestore();
         if (busy) void sayAfterOtherTab();

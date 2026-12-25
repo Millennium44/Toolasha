@@ -978,7 +978,10 @@ export async function exportEverything() {
  */
 export const UNFINISHED_RESTORE_KEY = 'toolasha_local_unfinishedRestore';
 
-/** Held by the tab running a restore, so another tab starting meanwhile does not take its marker for a leftover */
+/**
+ * Held by the tab running a restore, so another tab starting meanwhile does not take its marker for a leftover. The
+ * same name as in `core/restore-tabs.js`
+ */
 const RESTORE_LOCK = 'toolasha-full-restore';
 
 /** How long a restore waits for the lock: a starting tab holds it for one read, another restore for much longer */
@@ -994,7 +997,8 @@ function pageLocks() {
  * Run a restore holding {@link RESTORE_LOCK}. Waited for rather than asked for once: another tab holds it for a
  * moment while it starts. Still taken after {@link RESTORE_LOCK_WAIT_MS}, another tab is restoring, has its
  * failure message open, or is starting on storage that does not answer. Two restores at once would leave a mix of
- * both backups, so this one stops before it writes anything. A browser that has no locks, or refuses one, restores without.
+ * both backups, so this one stops before it writes anything. A browser that has no locks, or refuses one, restores
+ * without.
  * @param {() => Promise<*>} run - The restore
  * @returns {Promise<*>} Its result
  * @throws {Error} When another tab holds the lock
@@ -1189,6 +1193,8 @@ async function importStores(payload, options, mark = { id: null }) {
     /** store -> keys the restore actually wrote (and their tombstone companions), for the per-key latch */
     const written = new Map();
     let marker = null;
+    /** The other open tabs, told of a player's restore */
+    let others = null;
     /** Whether a store's write was asked for, and whether the last one's answer is in */
     let touched = false;
     let reachedEnd = false;
@@ -1204,6 +1210,9 @@ async function importStores(payload, options, mark = { id: null }) {
         if (options.markUnfinished) {
             marker = await markRestoreStarted(payload);
             mark.id = marker?.id ?? null;
+            others = await storage.restoreTabs?.announce(
+                targetStoreNames.filter((name) => Object.hasOwn(payloadStores, name) && availableStoreSet.has(name))
+            );
         }
 
         for (const storeName of targetStoreNames) {
@@ -1299,6 +1308,7 @@ async function importStores(payload, options, mark = { id: null }) {
                 // land over what was just restored
                 if (options.markUnfinished && count === want && latch.size > 0) {
                     storage.finishRestore?.(new Map([[storeName, latch]]));
+                    others?.landed(storeName, latch);
                 }
             } finally {
                 letGo?.();
@@ -1342,8 +1352,12 @@ async function importStores(payload, options, mark = { id: null }) {
                 await clearUnfinishedRestore(marker.id);
             }
         } finally {
-            // Always release the hold, including a failed beginRestore flush.
-            await storage.endRestore?.();
+            // Always release the holds, the other tabs' and one of a failed beginRestore flush.
+            try {
+                await others?.end();
+            } finally {
+                await storage.endRestore?.();
+            }
         }
     }
 

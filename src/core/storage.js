@@ -4,6 +4,8 @@
  * Provides debounced writes to reduce I/O operations
  */
 
+import { RestoreTabs } from './restore-tabs.js';
+
 /**
  * Soft per-store key-count budgets.
  *
@@ -701,6 +703,8 @@ class Storage {
          * @type {Map<string, Set<string>>}
          */
         this._restorePendingKeys = new Map();
+        /** What this page tells the other tabs of its restore, and hears of theirs */
+        this.restoreTabs = new RestoreTabs(this);
         /** Writes made to wait while a restore writes over their keys (see `holdWrites`) */
         this._writeHolds = new Set();
         /** Keys already warned about under the latch, so the console is not flooded */
@@ -911,6 +915,7 @@ class Storage {
             await this.openDatabase();
             this.available = true;
             this._markReady(true);
+            this.restoreTabs.listen();
             return true;
         } catch (error) {
             console.error('[Storage] Initialization failed:', error);
@@ -4284,6 +4289,7 @@ class Storage {
             this._runningTeardownListeners = false;
         }
         this._closingForTeardown = true;
+        this._closedAt = Date.now();
         this._closeWriteChannel();
 
         // Deliberately not awaited — see above. Its rejection is not anyone's to
@@ -4303,6 +4309,8 @@ class Storage {
         const flush = this.flushAll({ awaitInFlight: false, bypassRestoreHold: true }).catch((error) => {
             console.error('[Storage] Flush during page teardown failed:', error);
         });
+        // After the flush has opened its transactions, which leaves out what another tab is restoring over
+        this.restoreTabs.close();
 
         const db = this.db;
         this.db = null;
@@ -4528,14 +4536,19 @@ class Storage {
         // now, and the wait it suppresses is the one this needs.
         this._lastReconnectFailureAt = 0;
 
+        // Timers that ran out while it was frozen hold their writes until it is known what another tab restored
+        this.holdQueue();
         try {
             await this.openDatabase();
             this.available = true;
+            await this.restoreTabs.catchUp(this._closedAt);
             return true;
         } catch (error) {
             console.error('[Storage] Reopening IndexedDB after a bfcache restore failed:', error);
             this.available = false;
             return false;
+        } finally {
+            void this.endRestore();
         }
     }
 
@@ -4689,6 +4702,15 @@ class Storage {
                 'Writes to them are refused until the page reloads, so nothing from before the restore ' +
                 'lands on top of it. Reload now — changes made before reloading will not be kept.'
         );
+    }
+
+    /**
+     * Keep every queued write queued, landing nothing, until `endRestore`: `beginRestore` without its flush, for a
+     * page whose queued values may already be older than what another tab restored.
+     */
+    holdQueue() {
+        this._restoreDepth += 1;
+        this._restoreInProgress = true;
     }
 
     /**
