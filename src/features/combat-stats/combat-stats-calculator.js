@@ -659,9 +659,14 @@ export function calculatePlayerStats(playerData, durationSeconds = null) {
         0
     );
     const keyDataBid = calculateKeyCosts(playerData.loot, duration, { side: 'bid' });
-    // Keys bought at the ask because nobody bids for them. A crafted key is priced from its materials instead
+    // Keys bought at the ask because nobody bids for them. A crafted key is priced from its materials instead,
+    // and a custom price or an Iron Cow value is not read off the book at all
     const keysBidFromAsk = keyDataBid.breakdown.filter(
-        (row) => row.keyCost?.cheaper !== 'craft' && !(marketAPI.getPrice(row.itemHrid)?.bid > 0)
+        (row) =>
+            row.keyCost?.cheaper !== 'craft' &&
+            !ironCowBook(row.itemHrid) &&
+            !(marketAPI.getPrice(row.itemHrid)?.bid > 0) &&
+            getItemPriceInfo(row.itemHrid, { mode: 'bid', context: 'profit', side: 'buy' })?.source !== 'custom'
     ).length;
 
     // Calculate total experience
