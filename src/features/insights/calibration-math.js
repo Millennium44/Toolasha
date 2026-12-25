@@ -405,6 +405,11 @@ export function cohortSplit(records, options = {}) {
     const figures = `matched ${pct(matched.medianDeviation)} (${matched.rated}) · mismatched ${pct(mismatched.medianDeviation)} (${mismatched.rated})`;
     const result = { matched, mismatched, unsigned, figures };
 
+    // Before the sample floor: with no luck figure at all (combat), more runs would not bring a verdict
+    if (matched.rated + mismatched.rated > 0 && !matched.verdict.rated && !mismatched.verdict.rated) {
+        return { ...result, verdict: 'unjudged', text: '', detail: '' };
+    }
+
     if (matched.rated < minSamples || mismatched.rated < minSamples) {
         // Names the side that is SHORT, which is the side this branch was
         // entered for. The clause has to carry its own verb: "and the
@@ -423,10 +428,6 @@ export function cohortSplit(records, options = {}) {
             text: 'Too few per cohort to call',
             detail: `${figures}. ${minSamples} pairs are needed on each side and ${thin}, so the pooled median stands unexplained rather than being split on a handful of runs.`,
         };
-    }
-
-    if (matched.verdict.rated === 0 && mismatched.verdict.rated === 0) {
-        return { ...result, verdict: 'unjudged', text: '', detail: '' };
     }
 
     if (matched.verdict.state === 'unclear' || mismatched.verdict.state === 'unclear') {

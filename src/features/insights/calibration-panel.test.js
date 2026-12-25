@@ -849,6 +849,14 @@ describe('combat has no verdict', () => {
         expect(text()).not.toContain('Cohort verdict');
     });
 
+    test('a thin gear cohort does not promise a verdict at more runs either', () => {
+        store.records = fights(14).map((r, i) => ({ ...r, fingerprintMatch: i >= 2 }));
+        calibrationPanel.show({ remember: false });
+
+        expect(text()).toContain('Gear cohorts');
+        expect(text()).not.toContain('Too few per cohort to call');
+    });
+
     test('the overlay tile shows the typical run, not “too early to tell”', () => {
         registerCalibrationRow();
         store.records = fights(8);
