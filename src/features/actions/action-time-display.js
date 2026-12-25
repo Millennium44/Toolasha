@@ -2803,10 +2803,13 @@ class ActionTimeDisplay {
         let limitType = null;
         let limitLabel = '';
         let materialLimitIsEstimated = false;
+        // Set only for a row whose time is an average it can run past: the longest it can take, Infinity for no bound
+        let longestSeconds = null;
 
         if (isEnhancing) {
             const enhancingTime = this.calculateEnhancingQueueTime(actionObj, actionDetails, inventoryLookup, options);
             if (enhancingTime) {
+                longestSeconds = enhancingTime.longestSeconds ?? null;
                 count = enhancingTime.count;
                 totalTime = enhancingTime.totalTime;
                 actionTimeSeconds = enhancingTime.totalTime;
@@ -2932,6 +2935,7 @@ class ActionTimeDisplay {
             limitLabel,
             materialLimitIsEstimated,
             isEnhancing,
+            longestSeconds,
         };
     }
 
@@ -3968,6 +3972,16 @@ class ActionTimeDisplay {
             }
         }
 
+        // The most attempts the row can take if luck is against it, which its average says nothing about: what was
+        // asked for, or what the materials pay for. A limit resting on expected protection draws is no such bound
+        let longestCount = queuedActions;
+        if (actionObj.hasMaxCount && options.limitCountedByMaterials) {
+            const paid = this.capCountedRequestByMaterials(queuedActions, actionDetails, inventoryLookup, actionObj);
+            if (paid.limitType !== null && !paid.isEstimated) longestCount = paid.count;
+        } else if (!actionObj.hasMaxCount && estimatedFromLimit) {
+            longestCount = Infinity;
+        }
+
         if (usesMirror) {
             // A mirror guarantees the attempt, so exactly one attempt per level remains
             const actions = Math.min(targetLevel - currentLevel, queuedActions);
@@ -3979,7 +3993,9 @@ class ActionTimeDisplay {
         const realisticActions =
             queuedActions === Infinity ? expectedAttempts : Math.min(queuedActions, expectedAttempts);
 
-        return settle(realisticActions, estimatedFromLimit, bagLimit);
+        const settled = settle(realisticActions, estimatedFromLimit, bagLimit);
+        if (!(longestCount > settled.count)) return settled;
+        return { ...settled, longestSeconds: settled.totalTime + (longestCount - settled.count) * perActionTime };
     }
 
     parseActionNameFromDom(actionNameText) {

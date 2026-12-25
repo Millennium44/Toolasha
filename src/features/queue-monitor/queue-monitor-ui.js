@@ -433,6 +433,7 @@ class QueueMonitorUI {
                 seconds: remaining,
                 isLowerBound,
                 offlineStopSeconds,
+                pastEstimate,
             } = queueTimeLeft(snap, elapsed, seenAt, capTrusted);
             const stopsAtOfflineCap = offlineStopSeconds !== undefined;
             const isStale = ageMs > STALE_THRESHOLD;
@@ -446,6 +447,8 @@ class QueueMonitorUI {
                 dotColor = '#666'; // No actions = grey
             } else if (remaining <= 0 && isLowerBound) {
                 dotColor = '#666'; // Grey — counted work with no estimate may still be running
+            } else if (pastEstimate) {
+                dotColor = '#f39c12'; // Yellow: an enhancing run past its average, not known to have ended
             } else if (remaining <= 0 && !snap.hasInfiniteAction) {
                 dotColor = '#e74c3c'; // Red — likely idle (or stopped at the offline cap)
             } else if (remaining < 1800 && !snap.hasInfiniteAction && !isLowerBound) {
@@ -468,6 +471,8 @@ class QueueMonitorUI {
                 timeDisplay = '?';
             } else if (snap.hasInfiniteAction && remaining <= 0) {
                 timeDisplay = '∞';
+            } else if (pastEstimate) {
+                timeDisplay = 'Past estimate';
             } else if (remaining <= 0 && stopsAtOfflineCap) {
                 // Stopped, not finished: work is left that runs once the character is played again
                 timeDisplay = 'Offline limit';
@@ -486,7 +491,9 @@ class QueueMonitorUI {
             html += `<span style="font-weight:600; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${this._escapeHtml(snap.characterName)}</span>`;
             const capTitle = stopsAtOfflineCap
                 ? ` title="Stops at the offline progress limit (${snap.offlineHourCap}h after leaving)"`
-                : '';
+                : pastEstimate
+                  ? ' title="Running past the estimate: enhancing can take more attempts than average"'
+                  : '';
             html += `<span style="color:#aaa; font-size:11px; white-space:nowrap;"${capTitle}>${timeDisplay}</span>`;
             html += `<span style="color:${GAME_COLORS.textDim}; font-size:10px;">${isExpanded ? '▾' : '▸'}</span>`;
             // Hiding is by hand, in two presses, and deletes nothing; the live character is never listed here
@@ -509,6 +516,8 @@ class QueueMonitorUI {
                 let remainingElapsed = Math.max(0, stopsAtOfflineCap ? Math.min(elapsed, offlineStopSeconds) : elapsed);
                 // Every row ahead is finished (so the next untimed row is the one running), and whether
                 // an untimed row has started: nothing behind it can be dated then
+                // The same time spent through the longest each row can run: only a row it covers is surely done
+                let surelyElapsed = remainingElapsed;
                 let priorDone = true;
                 let noEstimate = false;
                 for (const action of snap.actions) {
@@ -522,7 +531,14 @@ class QueueMonitorUI {
                     } else if (action.estimatedSeconds !== null) {
                         const actionRemaining = Math.max(0, action.estimatedSeconds - remainingElapsed);
                         remainingElapsed = Math.max(0, remainingElapsed - action.estimatedSeconds);
-                        actionTimeStr = actionRemaining <= 0 ? 'Done' : timeReadable(actionRemaining);
+                        const longest =
+                            action.longestSeconds === null
+                                ? Infinity
+                                : Math.max(action.estimatedSeconds, action.longestSeconds ?? 0);
+                        const isDone = surelyElapsed >= longest;
+                        surelyElapsed = Math.max(0, surelyElapsed - longest);
+                        if (actionRemaining > 0) actionTimeStr = timeReadable(actionRemaining);
+                        else actionTimeStr = isDone ? 'Done' : 'Past estimate';
                         if (actionRemaining > 0) priorDone = false;
                     } else {
                         actionTimeStr = '?';

@@ -138,3 +138,53 @@ describe('the offline hour cap', () => {
         });
     });
 });
+
+describe('an enhancing row can run past its average', () => {
+    /** An hour on average; `longestSeconds` null is an unlimited row nothing bounds */
+    const enhancing = (longestSeconds) => ({ ...timed(3600), longestSeconds });
+    const queue = (longestSeconds, extra = {}) => ({
+        timestamp: 1_000_000,
+        totalQueueSeconds: 5400,
+        actions: [enhancing(longestSeconds), timed(1800)],
+        ...extra,
+    });
+
+    test('past the estimate with no bound: no end, and never finished', () => {
+        expect(projectedQueueEnd(queue(null))).toBeNull();
+        expect(queueTimeLeft(queue(null), 5399)).toEqual({ seconds: 1, isLowerBound: false });
+        expect(queueTimeLeft(queue(null), 5400)).toEqual({ seconds: 0, isLowerBound: false, pastEstimate: true });
+        expect(queueTimeLeft(queue(null), 9e6).pastEstimate).toBe(true);
+    });
+
+    test('a bounded row ends when its longest run would have', () => {
+        // Two hours at worst, then the half hour behind it
+        expect(projectedQueueEnd(queue(7200)).end).toBe(1_000_000 + 9000 * 1000);
+        expect(queueTimeLeft(queue(7200), 8999).pastEstimate).toBe(true);
+        expect(queueTimeLeft(queue(7200), 9000)).toEqual({ seconds: 0, isLowerBound: false });
+    });
+
+    test('the offline cap still ends it, and is not named before it is reached', () => {
+        const capped = queue(null, { offlineHourCap: 2 });
+        expect(projectedQueueEnd(capped, 0, true)).toEqual({ end: 1_000_000 + 7200 * 1000, offlineCap: true });
+        expect(queueTimeLeft(capped, 600, 0, true)).toEqual({ seconds: 4800, isLowerBound: false });
+        expect(queueTimeLeft(capped, 6000, 0, true).pastEstimate).toBe(true);
+        expect(queueTimeLeft(capped, 7200, 0, true)).toEqual({
+            seconds: 0,
+            isLowerBound: false,
+            offlineStopSeconds: 7200,
+        });
+    });
+
+    test('a cap inside the estimate counts down to it as before', () => {
+        expect(queueTimeLeft(queue(null, { offlineHourCap: 1 }), 600, 0, true)).toEqual({
+            seconds: 3000,
+            isLowerBound: false,
+            offlineStopSeconds: 3600,
+        });
+    });
+
+    test('an enhancing row behind an endless one changes nothing', () => {
+        const snap = { timestamp: 0, totalQueueSeconds: 600, actions: [timed(600), endless, enhancing(null)] };
+        expect(queueTimeLeft(snap, 700)).toEqual({ seconds: 0, isLowerBound: false });
+    });
+});

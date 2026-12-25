@@ -943,3 +943,17 @@ describe('the character names map across devices', () => {
         expect(fold().foldPull(null, null)).toEqual({});
     });
 });
+
+describe('a queue whose enhancing run is past its estimate', () => {
+    const snapshot = (longestSeconds) => ({
+        timestamp: 0,
+        totalQueueSeconds: 600,
+        actions: [{ estimatedSeconds: 600, isInfinite: false, longestSeconds }],
+    });
+
+    test('is overdue, not idle, until its longest run is over', () => {
+        expect(queueState(snapshot(null), 700_000)).toMatchObject({ state: 'overdue', remainingSeconds: null });
+        expect(queueState(snapshot(1200), 700_000).state).toBe('overdue');
+        expect(queueState(snapshot(1200), 1_200_000).state).toBe('idle');
+    });
+});

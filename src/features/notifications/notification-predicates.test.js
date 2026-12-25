@@ -425,3 +425,19 @@ describe('priceTargetReached', () => {
         expect(priceTargetReached(seen({ maxPriceAgeMs: 0 }))).toEqual({ fire: false, armed: true });
     });
 });
+
+describe('an alt whose enhancing run is past its estimate', () => {
+    const alt = (longestSeconds) => ({
+        characterId: '7',
+        characterName: 'Alt',
+        timestamp: 1000,
+        totalQueueSeconds: 600,
+        actions: [{ estimatedSeconds: 600, isInfinite: false, longestSeconds }],
+    });
+
+    test('is not announced as idle while it may still be running', () => {
+        expect(newlyIdleCharacters([alt(null)], 1e9, new Map())).toEqual([]);
+        expect(newlyIdleCharacters([alt(1200)], 1000 + 700_000, new Map())).toEqual([]);
+        expect(newlyIdleCharacters([alt(1200)], 1000 + 1_200_000, new Map())).toHaveLength(1);
+    });
+});

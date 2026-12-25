@@ -677,3 +677,53 @@ describe('hiding a character from the list', () => {
         expect(document.body.textContent).not.toContain('Milking');
     });
 });
+
+describe('an enhancing run past its estimate', () => {
+    async function show(longestSeconds, hoursAgo) {
+        vi.setSystemTime(new Date('2026-09-20T12:00:00Z'));
+        game.snapshots = [
+            {
+                characterId: 7,
+                characterName: 'Alt Cow',
+                timestamp: Date.now() - hoursAgo * 3_600_000,
+                totalQueueSeconds: 3600,
+                hasInfiniteAction: false,
+                hasUnknownAction: false,
+                actions: [
+                    {
+                        actionName: 'Enhance',
+                        hasMaxCount: false,
+                        estimatedSeconds: 3600,
+                        isInfinite: false,
+                        longestSeconds,
+                    },
+                ],
+            },
+        ];
+        queueMonitorUI._expandedChars.add('7');
+        await queueMonitorUI.initialize();
+        return document.body.textContent;
+    }
+
+    afterEach(() => {
+        queueMonitorUI._expandedChars.clear();
+        queueMonitorUI.disable();
+    });
+
+    test('says so instead of Done, and does not count as idle', async () => {
+        const text = await show(null, 2);
+
+        expect(text).not.toContain('Done');
+        // On the character and on the row
+        expect(text.match(/Past estimate/g)).toHaveLength(2);
+        expect(queueMonitorUI._idleCount.idle).toBe(0);
+    });
+
+    test('is Done once even its longest run would have ended', async () => {
+        const text = await show(5400, 2);
+
+        expect(text).not.toContain('Past estimate');
+        expect(text).toContain('Done');
+        expect(queueMonitorUI._idleCount.idle).toBe(1);
+    });
+});

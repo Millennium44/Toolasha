@@ -260,7 +260,7 @@ describe('an unlimited enhancing row with a target level', () => {
         const snapshot = enhanceToTarget(1000);
 
         expect(snapshot.hasInfiniteAction).toBe(false);
-        expect(snapshot.actions[0]).toMatchObject({ isInfinite: false, estimatedSeconds: 200 });
+        expect(snapshot.actions[0]).toMatchObject({ isInfinite: false, estimatedSeconds: 200, longestSeconds: 8000 });
         // The materials are not what ends it
         expect(snapshot.actions[0].endsWithMaterials).toBeUndefined();
         expect(snapshot.totalQueueSeconds).toBe(230);
@@ -271,6 +271,24 @@ describe('an unlimited enhancing row with a target level', () => {
 
         expect(snapshot.actions[0]).toMatchObject({ isInfinite: false, estimatedSeconds: 80, endsWithMaterials: true });
         expect(snapshot.totalQueueSeconds).toBe(110);
+    });
+
+    test('a counted row keeps how long it runs if luck is against it', () => {
+        enhanceToTarget(1000);
+        Object.assign(game.currentActions[0], { hasMaxCount: true, maxCount: 100 });
+        const [row, milk] = queueSnapshot._buildSnapshot('char1', 'Me').actions;
+
+        // 25 attempts on average, 100 asked for
+        expect(row).toMatchObject({ estimatedSeconds: 200, longestSeconds: 800 });
+        expect(milk).not.toHaveProperty('longestSeconds');
+    });
+
+    test('a row no material bounds has no longest run', () => {
+        enhanceToTarget(1000);
+        game.itemDetails['/items/sword'].enhancementCosts = [];
+        const snapshot = queueSnapshot._buildSnapshot('char1', 'Me');
+
+        expect(snapshot.actions[0]).toMatchObject({ estimatedSeconds: 200, longestSeconds: null });
     });
 
     test('stays endless when its attempts cannot be worked out', () => {

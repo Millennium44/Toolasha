@@ -320,8 +320,8 @@ export function windowChange(points, windowMs, now = Date.now()) {
  * @param {number} [seenAt] - This device's last look at the queue, which dates the offline hour cap
  * @param {boolean} [capTrusted] - Whether the offline cap may be applied (`offlineCapTrusted`)
  * @returns {{state: string, remainingSeconds: number|null, stale: boolean, ageMs: number|null, atLeast?: boolean,
- *   offlineCap?: boolean}} State is `unknown`, `idle`, `busy`, `endless` or `untimed` (counted work with no time
- *   estimate); `offlineCap` marks a queue the offline hour cap ends (an `idle` one stopped there, not finished)
+ *   offlineCap?: boolean}} State is `unknown`, `idle`, `busy`, `endless`, `overdue` (enhancing past its estimate) or `untimed`
+ *   (counted work with no time estimate); `offlineCap` marks a queue the offline hour cap ends (an `idle` one stopped there, not finished)
  */
 export function queueState(snapshot, now = Date.now(), seenAt = 0, capTrusted = false) {
     if (!snapshot || !Number.isFinite(snapshot.timestamp)) {
@@ -334,6 +334,7 @@ export function queueState(snapshot, now = Date.now(), seenAt = 0, capTrusted = 
         seconds: remaining,
         isLowerBound,
         offlineStopSeconds,
+        pastEstimate,
     } = queueTimeLeft(snapshot, ageMs / 1000, seenAt, capTrusted);
     const capped = offlineStopSeconds !== undefined ? { offlineCap: true } : {};
 
@@ -343,6 +344,8 @@ export function queueState(snapshot, now = Date.now(), seenAt = 0, capTrusted = 
     }
     // A lower bound that has run to zero says nothing known is left, not that the queue ended
     if (isLowerBound) return { state: 'untimed', remainingSeconds: null, stale, ageMs };
+    // An enhancing run past its average may still be going, so it is not idle
+    if (pastEstimate) return { state: 'overdue', remainingSeconds: null, stale, ageMs };
     if (snapshot.hasInfiniteAction) return { state: 'endless', remainingSeconds: null, stale, ageMs };
     return { state: 'idle', remainingSeconds: 0, stale, ageMs, ...capped };
 }

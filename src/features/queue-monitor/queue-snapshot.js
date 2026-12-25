@@ -118,6 +118,17 @@ function emptiedAtProjectedEnd(snapshot, held, seenAt = 0) {
     return { ...snapshot, timestamp: end };
 }
 
+/**
+ * The longest an enhancing row can run, as a snapshot row stores it.
+ * @param {Object} timing - From the engine's `calculateSingleQueueActionTime`
+ * @returns {number|null|undefined} Seconds, null when nothing bounds it, undefined when the time is no average
+ */
+function longestOf(timing) {
+    if (timing.longestSeconds === null || timing.longestSeconds === undefined) return undefined;
+    if (!(timing.longestSeconds > timing.actionTimeSeconds)) return undefined;
+    return Number.isFinite(timing.longestSeconds) ? timing.longestSeconds : null;
+}
+
 class QueueSnapshot {
     constructor() {
         this.persisted = new Map(); // characterId -> the snapshot last confirmed stored (or loaded)
@@ -268,6 +279,9 @@ class QueueSnapshot {
 
             let estimatedSeconds = null;
             let isBounded = false;
+            // An enhancing row's time is an average. The longest it can run is kept beside it (null: no bound), so
+            // that a reader past the average does not call a row finished that may still be going
+            let longestSeconds;
             let boundedByMaterials = false;
 
             if (!isInfinite) {
@@ -312,6 +326,7 @@ class QueueSnapshot {
                         const answered = timing.count || timing.limitType || timing.totalTime || remainingCount === 0;
                         if (answered && Number.isFinite(timing.actionTimeSeconds)) {
                             estimatedSeconds = timing.actionTimeSeconds;
+                            longestSeconds = longestOf(timing);
                         }
                     }
                     // The monitor displays this as time until the unbounded
@@ -329,6 +344,7 @@ class QueueSnapshot {
                     !hasInfiniteAction && ledger ? this._bound(engine, ledger, action, actionDetails) : null;
                 if (bounded) {
                     estimatedSeconds = bounded.seconds;
+                    longestSeconds = longestOf(bounded.timing);
                     engine.deductQueueActionMaterials(ledger, actionDetails, action, bounded.timing);
                     totalQueueSeconds += estimatedSeconds;
                     isBounded = true;
@@ -347,6 +363,7 @@ class QueueSnapshot {
                 estimatedSeconds,
                 isInfinite: isInfinite && !isBounded,
                 ...(boundedByMaterials ? { endsWithMaterials: true } : {}),
+                ...(longestSeconds !== undefined ? { longestSeconds } : {}),
             });
         }
 
