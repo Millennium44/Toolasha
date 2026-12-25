@@ -24,8 +24,9 @@
 import config from '../../core/config.js';
 import { runInBackground } from '../../utils/background-work.js';
 import storage from '../../core/storage.js';
-import { makeResizable } from '../../utils/floating-panel.js';
-import { saveGeometry, restoreGeometry, clearSize } from '../../utils/panel-geometry.js';
+import { makeDraggable, makeResizable } from '../../utils/floating-panel.js';
+import { saveGeometry, restoreGeometry, clearSize, clampPanelToViewport } from '../../utils/panel-geometry.js';
+import { registerFloatingPanel, unregisterFloatingPanel } from '../../utils/panel-z-index.js';
 import { characterKey } from '../../utils/character-key.js';
 import { labyrinthRunStamp } from '../../utils/labyrinth-session.js';
 import dataManager from '../../core/data-manager.js';
@@ -670,6 +671,7 @@ class LabyrinthRoomLogs {
         this.tabButton = null;
         this.detachResize?.();
         this.detachResize = null;
+        this.releasePanel();
         document.getElementById(PANEL_ID)?.remove();
         this.panel = null;
         this.unlistenPool?.();
@@ -1969,6 +1971,8 @@ class LabyrinthRoomLogs {
         if (panel.style.display === 'none') {
             panel.style.display = 'flex';
             this.render();
+            // The window may have shrunk or turned while this was hidden, where no resize clamp measures it
+            clampPanelToViewport(panel);
         } else {
             panel.style.display = 'none';
         }
@@ -2163,7 +2167,11 @@ class LabyrinthRoomLogs {
         markToolashaSurface(panel, 'panel');
         document.body.appendChild(panel);
 
-        this.setupDrag(panel, header);
+        this.releasePanel();
+        // Dragged by the header like every other panel; registered so a window resize keeps it on screen
+        captureAllLabel.dataset.dragIgnore = 'true';
+        this.detachDrag = makeDraggable(panel, header);
+        registerFloatingPanel(panel);
         // 340px wide and 60vh tall are the defaults, not caps: a resized panel
         // (dragged or restored) lifts both. The grip sits on the panel, outside
         // the list that every redraw rewrites.
@@ -2694,35 +2702,11 @@ class LabyrinthRoomLogs {
             .catch((error) => console.error('[LabyrinthRoomLogs] Clearing the fight record failed:', error));
     }
 
-    setupDrag(panel, header) {
-        // Pointer events so a finger works too; mousedown never fires on a
-        // touchscreen, and touch-action:none stops the browser claiming the
-        // gesture for scrolling
-        header.style.touchAction = 'none';
-
-        const onPointerDown = (e) => {
-            if (e.target.tagName === 'BUTTON') return;
-            e.preventDefault();
-            const rect = panel.getBoundingClientRect();
-            const offsetX = e.clientX - rect.left;
-            const offsetY = e.clientY - rect.top;
-
-            const onPointerMove = (moveEvent) => {
-                panel.style.left = `${moveEvent.clientX - offsetX}px`;
-                panel.style.top = `${moveEvent.clientY - offsetY}px`;
-                panel.style.right = 'auto';
-            };
-            const onPointerUp = () => {
-                document.removeEventListener('pointermove', onPointerMove);
-                document.removeEventListener('pointerup', onPointerUp);
-                document.removeEventListener('pointercancel', onPointerUp);
-            };
-            // Attach document listeners only for the duration of the drag
-            document.addEventListener('pointermove', onPointerMove);
-            document.addEventListener('pointerup', onPointerUp);
-            document.addEventListener('pointercancel', onPointerUp);
-        };
-        header.addEventListener('pointerdown', onPointerDown);
+    /** Let go of the panel's drag handle and its place among the floating panels */
+    releasePanel() {
+        this.detachDrag?.();
+        this.detachDrag = null;
+        if (this.panel) unregisterFloatingPanel(this.panel);
     }
 
     /**

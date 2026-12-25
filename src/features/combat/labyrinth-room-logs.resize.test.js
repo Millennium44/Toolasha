@@ -32,6 +32,7 @@ vi.mock('../../utils/adoption-consent.js', () => ({
 vi.mock('../../core/websocket.js', () => ({ default: { on: () => {}, off: () => {} } }));
 vi.mock('../../utils/panel-geometry.js', () => ({
     markPanelInteracted: vi.fn(),
+    clampPanelToViewport: vi.fn(),
     saveGeometry: vi.fn(async () => {}),
     clearGeometry: vi.fn(async () => {}),
     clearSize: vi.fn(async () => {}),
