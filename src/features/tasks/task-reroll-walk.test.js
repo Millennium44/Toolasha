@@ -2022,6 +2022,24 @@ describe('a click that only changed the label', () => {
         expect(clicks).toEqual(['Milking - Cow:Reroll', 'Milking - Cow:10,000']);
     });
 
+    test('the double click that pressed the trash can does not confirm the discard', async () => {
+        stored.values.taskCapCoinThreshold_7 = 10000;
+        stored.values.taskCapCowbellThreshold_7 = 1;
+        const list = board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        await walk.start();
+        click();
+        expect(clicks).toEqual(['Milking - Cow:trash']);
+        setButtons(list, 1, ['Back', 'Confirm Discard']);
+        vi.advanceTimersByTime(200);
+        expect(chipText()).toBe('▶ Confirm discard #1');
+        click();
+        expect(clicks).toEqual(['Milking - Cow:trash']);
+
+        vi.advanceTimersByTime(700);
+        click();
+        expect(clicks).toEqual(['Milking - Cow:trash', 'Milking - Cow:Confirm Discard']);
+    });
+
     test('a free reroll that lands on another task under the same words waits too', async () => {
         await walk.initialize();
         const q = quest(MILKING);

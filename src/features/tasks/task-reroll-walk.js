@@ -384,8 +384,8 @@ const PENDING_RETRY_LIMIT = 12;
 const PAID_WAIT_LIMIT = 25;
 
 /**
- * How long after the label starts offering another press a Pay click is ignored: a quick second click would pay
- * the new price before it has been read.
+ * How long after the label starts offering another press a Pay or Confirm discard click is ignored: a quick second
+ * click would pay the new price, or lose the task, before the label has been read.
  */
 const RELABEL_GUARD_MS = 700;
 
@@ -2940,7 +2940,8 @@ class TaskRerollWalk {
     _onMainClick() {
         if (this.state === 'ready') {
             // The label has only just changed under the pointer: this click was aimed at the old one
-            if (this.step?.kind === 'pay' && Date.now() - this.relabeledAt < RELABEL_GUARD_MS) return;
+            const costly = this.step?.kind === 'pay' || this.step?.kind === 'confirmDiscard';
+            if (costly && Date.now() - this.relabeledAt < RELABEL_GUARD_MS) return;
             this.advance();
             return;
         }
