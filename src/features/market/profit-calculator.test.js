@@ -755,21 +755,26 @@ describe('calculateProfit — upgrade-item crafting chain time', () => {
             expect(result.costPerItem).toBe(400);
         });
 
-        test('the upgrade item is bought while crafting it costs as much even less its yields', async () => {
+        test('yields do not tip the choice: an item that costs less to buy than its materials is bought', async () => {
             yieldingRecipe([ESSENCE]);
-            mocks.resolvedPrices['/items/rune'] = 351; // 400 to craft, 49 of it back as essence
-
-            const bought = await profitCalculator.calculateProfit('/items/upgraded');
-            expect(bought.upgradeChainCrafted).toBe(false);
+            // 400 to craft, 49 of it back as essence. At 400 the price is the resolver's own craft-cost fallback too
+            for (const price of [352, 399, 400]) {
+                mocks.resolvedPrices['/items/rune'] = price;
+                const bought = await profitCalculator.calculateProfit('/items/upgraded');
+                expect(bought.upgradeChainCrafted).toBe(false);
+                expect(bought.materialCosts[0].askPrice).toBe(price);
+                expect(bought.bonusRevenue.bonusDrops[0].dropsPerAction).toBe(0.2);
+            }
         });
 
-        test('crafting wins once its yields bring it under the market price', async () => {
+        test('crafted once its materials cost less than buying, and then its yields count', async () => {
             yieldingRecipe([ESSENCE]);
-            mocks.resolvedPrices['/items/rune'] = 352;
+            mocks.resolvedPrices['/items/rune'] = 401;
 
             const crafted = await profitCalculator.calculateProfit('/items/upgraded');
             expect(crafted.upgradeChainCrafted).toBe(true);
             expect(crafted.materialCosts[0].askPrice).toBe(400);
+            expect(crafted.bonusRevenue.bonusDrops[0].dropsPerAction).toBeCloseTo(0.7, 9);
         });
 
         test('an unpriced drop earns nothing and marks the profit as short', async () => {
@@ -799,10 +804,10 @@ describe('calculateProfit — upgrade-item crafting chain time', () => {
             }
         });
 
-        test('with the sell tax left out, the drops are untaxed in the profit and in the choice', async () => {
+        test('with the sell tax left out, the drops are untaxed in the profit', async () => {
             yieldingRecipe([ESSENCE]);
             mocks.settings.profitCalc_excludeSellTax = true;
-            mocks.resolvedPrices['/items/rune'] = 351; // 350 net of 50 untaxed essence
+            mocks.resolvedPrices['/items/rune'] = 1000;
 
             const result = await profitCalculator.calculateProfit('/items/upgraded');
 
@@ -810,15 +815,14 @@ describe('calculateProfit — upgrade-item crafting chain time', () => {
             expect(result.profitPerAction).toBeCloseTo(1000 - 400 + 70, 6);
         });
 
-        test('every craft down the chain yields, and a deeper one can flip to crafted on its own yields', async () => {
+        test('every craft down the chain yields, as far down as crafting is the cheaper way', async () => {
             yieldingRecipe([ESSENCE]);
             addChainAction('/actions/cheesesmithing/rune_base', 10, 1, { rolls: [ESSENCE, ESSENCE] });
             addChainAction('/actions/cheesesmithing/rune_ore', 6, 1, { rolls: [ESSENCE] });
-            // The shared craft cost buys the base at 150; it costs 200 to craft, 98 of it back as essence
-            mocks.productionCosts['/items/rune_base'] = 200;
-            mocks.marketPrices['/items/rune_base'] = 150;
-            // The ore is cheap to buy even against its yields
-            mocks.productionCosts['/items/rune_ore'] = 90;
+            mocks.productionCosts['/items/rune_base'] = 150;
+            mocks.marketPrices['/items/rune_base'] = 200;
+            // Crafting the ore costs 5 more than buying it: its 49 of essence does not change that
+            mocks.productionCosts['/items/rune_ore'] = 25;
             mocks.marketPrices['/items/rune_ore'] = 20;
 
             const result = await profitCalculator.calculateProfit('/items/upgraded');
@@ -828,7 +832,7 @@ describe('calculateProfit — upgrade-item crafting chain time', () => {
                 { actionHrid: '/actions/cheesesmithing/rune_base', crafts: 1 },
             ]);
             expect(result.actionTime).toBeCloseTo(20 + 30 + 10, 6);
-            expect(result.materialCosts[0].totalCost).toBeCloseTo(400 - 150 + 200, 6);
+            expect(result.materialCosts[0].totalCost).toBeCloseTo(400, 6);
             expect(result.bonusRevenue.bonusDrops[0].dropsPerAction).toBeCloseTo(0.2 + 0.5 + 1, 9);
         });
 
@@ -856,7 +860,7 @@ describe('calculateProfit — upgrade-item crafting chain time', () => {
             mocks.efficiencyContext.equipment = wearing({ prosperity: 0.05 });
             mocks.itemDetails['/items/upgraded'].sellPrice = 600;
             mocks.itemDetails['/items/rune'].sellPrice = 2000;
-            mocks.resolvedPrices['/items/rune'] = 301; // 400 to craft, 100 of it back in coins
+            mocks.resolvedPrices['/items/rune'] = 1000;
 
             const result = await profitCalculator.calculateProfit('/items/upgraded');
 

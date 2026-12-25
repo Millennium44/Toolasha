@@ -595,8 +595,7 @@ class ProfitCalculator {
         const market = resolveItemPrice(upgradeItemHrid, { context: 'profit', side: 'buy' });
         const plan = this.planCraft(
             upgradeItemHrid,
-            // A figure that is only the item's own craft cost is no offer: nothing sells it
-            market.production ? 0 : market.price,
+            market.price,
             // A skill the chain shares with the final action is run in the same gear and drinks
             { type: actionDetails.type, actionContext, artisanMode, excludeSellTax }
         );
@@ -608,7 +607,8 @@ class ProfitCalculator {
      *
      * Every craft of the chain is an ordinary action: it rolls its own essence and rare drops, Prosperity pays on it
      * (Cheesesmithing, Crafting and Tailoring), and Gourmet can add a copy (Brewing), which saves that share of a
-     * craft. Crafting is chosen when its materials less those yields come under the price; its time is not weighed.
+     * craft. None of that is in the craft-or-buy choice: crafting is chosen when its materials cost less than buying,
+     * the choice getProductionCostDetailed and the tooltip's materials table make.
      *
      * @param {string} itemHrid - The item to craft
      * @param {number|null} buyPrice - What buying it costs, 0 or null when nothing sells it
@@ -669,8 +669,8 @@ class ProfitCalculator {
         if (action.upgradeItemHrid) {
             const price = getItemPrice(action.upgradeItemHrid, { mode, side: 'buy' }) || 0;
             const inner = this.planCraft(action.upgradeItemHrid, price, setup, seen);
-            // The shared craft cost took the cheaper of the two prices for it; `inner.cost` is what it costs here
-            upgradePaid = inner && !(price > 0 && price < inner.rawCost) ? inner.rawCost : price;
+            // What the shared craft cost paid for it; `inner.cost` is what it costs here
+            upgradePaid = inner?.crafted ? inner.rawCost : price;
             if (inner?.crafted) {
                 materials += inner.cost - upgradePaid;
                 partial ||= inner.partial;
@@ -688,12 +688,8 @@ class ProfitCalculator {
             materials += (raw.cost * count - upgradePaid) * ((1 - perCraft('artisanBonus')) / (1 - byChance) - 1);
         }
 
-        const dropValue = drops.reduce((sum, { dropsPerAction, priceEach, taxExempt }) => {
-            const tax = taxExempt || setup.excludeSellTax ? 0 : calculateSaleTax(priceEach);
-            return sum + dropsPerAction * (priceEach - tax);
-        }, 0);
         return {
-            crafted: !(buyPrice > 0) || (materials - dropValue - coins) / copies < buyPrice,
+            crafted: !(buyPrice > 0) || raw.cost < buyPrice,
             cost: materials / copies,
             rawCost: raw.cost,
             partial,
