@@ -357,7 +357,9 @@ export function tokenExchangeOptions(pricingMode = 'ask', { goldPerCredit, conte
     const mode = normalisePricingMode(pricingMode);
     const { exchanges, source } = readTokenCreditExchange(sources);
 
-    const rates = goldPerCredit || buildGoldPerCredit(mode, context ? { context, side: 'buy' } : {});
+    // A token is never sold: it is worth the materials it saves buying. So the buy side of a custom price, for
+    // every caller; net worth, which values holdings, passes its own table
+    const rates = goldPerCredit || buildGoldPerCredit(mode, { side: 'buy', context });
     const values = Object.values(rates)
         .map(Number)
         .filter((value) => value > 0);

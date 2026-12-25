@@ -51,6 +51,8 @@ vi.mock('./production-profit.js', () => ({
     calculateProductionProfit: async (hrid) => ({ profitPerHour: state.profit[hrid], hasMissingPrices: false }),
 }));
 vi.mock('../../utils/experience-calculator.js', () => ({
+    includeUpgradeCrafts: (experience) => experience,
+    upgradeCraftsNote: () => '',
     calculateExpPerHour: (hrid) => ({ expPerHour: state.exp[hrid] }),
 }));
 vi.mock('./tile-scrolls.js', () => ({

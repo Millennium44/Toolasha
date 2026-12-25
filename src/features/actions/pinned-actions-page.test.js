@@ -69,6 +69,13 @@ vi.mock('../../core/data-manager.js', () => ({
         },
     },
 }));
+vi.mock('../../utils/experience-calculator.js', async (importOriginal) => {
+    const original = await importOriginal();
+    return {
+        ...original,
+        calculateExpPerHour: (...args) => mockDataManager.experience ?? original.calculateExpPerHour(...args),
+    };
+});
 vi.mock('./gathering-profit.js', () => ({ calculateGatheringProfit: async () => mockDataManager.gatheringProfit }));
 vi.mock('./production-profit.js', () => ({
     calculateProductionProfit: async () => mockDataManager.productionProfit ?? null,
@@ -380,6 +387,48 @@ describe('gathering prices', () => {
 
         expect(stats.profitPerHour).toBeNull();
         expect(stats.hasMissingPrices).toBe(true);
+    });
+});
+
+describe('XP/hr of an action whose profit crafts the upgrade item', () => {
+    const actionHrid = '/actions/crafting/bow';
+    const details = {
+        type: '/action_types/crafting',
+        experienceGain: { skillHrid: '/skills/crafting', value: 10 },
+    };
+    const crafted = {
+        profitPerHour: 5000,
+        upgradeChainCrafted: true,
+        upgradeChainActions: [{ actionHrid, crafts: 2 }],
+        actionsPerHour: 40,
+        efficiencyMultiplier: 1,
+    };
+
+    afterEach(() => {
+        mockDataManager.productionProfit = null;
+        mockDataManager.experience = null;
+        mockDataManager.actionDetails = {};
+    });
+
+    test('counts those crafts and carries the hover text; a bought one is the action alone', async () => {
+        mockDataManager.actionDetails = { [actionHrid]: details };
+        mockDataManager.productionProfit = crafted;
+        mockDataManager.experience = {
+            expPerHour: 900,
+            modifiedXP: 10,
+            xpMultiplier: 1,
+            totalEfficiency: 0,
+            skillHrid: '/skills/crafting',
+        };
+        // 40 finished an hour, each 10 XP plus two crafts of 10
+        const stats = await page.computeStats(actionHrid, details);
+        expect(stats.expPerHour).toBe(1200);
+        expect(stats.expNote).toContain('XP of crafting the upgrade item');
+
+        mockDataManager.productionProfit = { ...crafted, upgradeChainCrafted: false };
+        const bought = await page.computeStats(actionHrid, details);
+        expect(bought.expPerHour).toBe(900);
+        expect(bought.expNote).toBe('');
     });
 });
 

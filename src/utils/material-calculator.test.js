@@ -864,6 +864,57 @@ describe('calculateEnhancementMaterialRequirements', () => {
         expect(protection.missing).toBe(3);
     });
 
+    test('an item enhanced with more of itself does not count the copies on the bench as material', () => {
+        // The Trainee charms: each attempt costs one more of the same charm
+        state.enhancementResult = { attempts: 5, protectionCount: 0 };
+        state.gameData.itemDetailMap['/items/charm'] = {
+            name: 'Trainee Attack Charm',
+            enhancementCosts: [{ itemHrid: '/items/charm', count: 1 }],
+        };
+        const bag = (count, enhancementLevel = 0) => ({
+            itemLocationHrid: '/item_locations/inventory',
+            itemHrid: '/items/charm',
+            enhancementLevel,
+            count,
+        });
+        const line = (start, copies) =>
+            calculateEnhancementMaterialRequirements('/items/charm', start, 5, null, 0, null, null, copies)[0];
+
+        state.inventory = [bag(6)];
+        expect(line(0, 1)).toMatchObject({ required: 5, have: 5, missing: 0 });
+        state.inventory = [bag(5)];
+        expect(line(0, 1)).toMatchObject({ required: 5, have: 4, missing: 1 });
+        expect(line(0, 3)).toMatchObject({ required: 15, have: 2, missing: 13 });
+        // From +1 the bench holds the +1 copy, which was never in the +0 stack
+        state.inventory = [bag(5), bag(1, 1)];
+        expect(line(1, 1)).toMatchObject({ required: 5, have: 5, missing: 0 });
+        state.inventory = [];
+        expect(line(0, 1)).toMatchObject({ required: 5, have: 0, missing: 5 });
+    });
+
+    test('one stock is not promised both as material and as protection', () => {
+        state.enhancementResult = { attempts: 5, protectionCount: 3 };
+        state.gameData.itemDetailMap['/items/charm'] = {
+            name: 'Trainee Attack Charm',
+            enhancementCosts: [{ itemHrid: '/items/charm', count: 1 }],
+        };
+        state.inventory = [
+            {
+                itemLocationHrid: '/item_locations/inventory',
+                itemHrid: '/items/charm',
+                enhancementLevel: 0,
+                count: 7,
+            },
+        ];
+        const lines = calculateEnhancementMaterialRequirements('/items/charm', 0, 5, '/items/charm', 2);
+
+        // One on the bench, five for the attempts, one left for the three failures
+        expect(lines.map((l) => [l.required, l.available, l.missing])).toEqual([
+            [5, 6, 0],
+            [3, 1, 2],
+        ]);
+    });
+
     test('keeps protection have as owned stock and applies other claims to available only for an owner', () => {
         state.enhancementResult = { attempts: 10, protectionCount: 1 };
         state.gameData.itemDetailMap['/items/protection_scroll'] = { name: 'Protection Scroll', isTradable: true };

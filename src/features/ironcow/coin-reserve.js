@@ -14,6 +14,7 @@
  * fee is the one `utils/alchemy-fees.js` states.
  */
 
+import { mirrorRunSteps } from '../../utils/mirror-route.js';
 import dataManager from '../../core/data-manager.js';
 import { getAlchemyCoinCost, getAlchemyTypeFromActionHrid } from '../../utils/alchemy-fees.js';
 import { compareActionQueueOrder } from '../../utils/combat-actions.js';
@@ -47,13 +48,26 @@ function isCatalystLimited(action, timing) {
 
 /**
  * Whether a queued action can pay gold: enhancing, and the alchemy types the game charges a fee for
- * (coinify is free). Decided by type, before the walk reads what the row spends.
- * @param {string} actionHrid - Full action hrid
+ * (coinify is free). Decided by what the row is, before the walk reads what it spends. With a Philosopher's
+ * Mirror in the slot only the ordinary steps below Protect From pay.
+ * @param {Object} engine - The action-time engine
+ * @param {Object} details - The action's detail
+ * @param {Object} action - The queued action
  * @returns {boolean} True when the action can take coins
  */
-function canPayGold(actionHrid) {
-    const hrid = String(actionHrid);
-    if (hrid.startsWith('/actions/enhancing/')) return true;
+function canPayGold(engine, details, action) {
+    const hrid = String(action.actionHrid);
+    if (hrid.startsWith('/actions/enhancing/')) {
+        if (!engine.getEnhancingProtectionDraw?.(details, action)?.isPhilosophersMirror) return true;
+        const [, , itemHrid, level] = String(action.primaryItemHash).split('::');
+        return mirrorRunSteps({
+            itemHrid,
+            itemDetails: dataManager.getItemDetails(itemHrid),
+            startLevel: Number(level) || 0,
+            targetLevel: action.enhancingMaxLevel || 0,
+            protectFrom: action.enhancingProtectionMinLevel || 0,
+        }).some((step) => step.spend.some((part) => part.itemHrid === COIN));
+    }
     if (!hrid.startsWith('/actions/alchemy/')) return false;
     const type = getAlchemyTypeFromActionHrid(hrid);
     // An alchemy type this cannot name is treated as paying: no reserve beats a low one
@@ -146,7 +160,7 @@ export function walkQueueCoins(engine, actions, inventory) {
         // A gold-paying row behind such a row, counted or not, could run on output the walk never
         // credited (a counted one is capped by the materials held now, an uncounted one by them
         // entirely): no reserve, rather than one short of what the queue will spend
-        if (afterUncredited && canPayGold(action.actionHrid)) {
+        if (afterUncredited && canPayGold(engine, details, action)) {
             return null;
         }
         if (getAlchemyTypeFromActionHrid(action.actionHrid) === 'unrefine') afterUncredited = true;

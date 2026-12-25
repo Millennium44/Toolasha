@@ -58,9 +58,8 @@ function resolveUnitValue(itemHrid, enhancementLevel, side, itemDetails) {
         if (chestKeyHrid) {
             const keyCost = getKeyUnitCost(chestKeyHrid);
             if (!Number.isFinite(keyCost)) return null;
-            const net = value - keyCost;
-            // A floor (unpriced contents) never goes below zero: a held chest can stay shut
-            return { value: partialCount > 0 ? Math.max(0, net) : net, source: 'chestLessKey', partialCount };
+            // Never below zero: a held chest can stay shut
+            return { value: Math.max(0, value - keyCost), source: 'chestLessKey', partialCount };
         }
 
         return { value, source: resolved.source, partialCount };

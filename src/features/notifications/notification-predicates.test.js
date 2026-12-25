@@ -19,6 +19,7 @@ import {
     goalAffordable,
     priceTargetReached,
 } from './notification-predicates.js';
+import { queueTimeLeft } from '../queue-monitor/queue-projection.js';
 
 describe('labyrinthRunState', () => {
     test('the server’s own flag is believed either way', () => {
@@ -441,5 +442,19 @@ describe('an alt whose enhancing run is past its estimate', () => {
         expect(newlyIdleCharacters([alt(1200)], 1000 + 700_000, new Map())).toEqual([]);
         expect(newlyIdleCharacters([alt(1200)], 1000 + 1_200_000, new Map())).toHaveLength(1);
         expect(newlyIdleCharacters([alt(108_000)], 1000 + 1_800_000, new Map())).toHaveLength(1);
+    });
+
+    test('fires the moment the page stops saying past estimate, with or without an offline cap', () => {
+        for (const longest of [null, 1200, 108_000]) {
+            for (const offlineHourCap of [undefined, 0.3, 0.6]) {
+                const snapshot = { ...alt(longest), offlineHourCap };
+                for (let seconds = 600; seconds <= 3000; seconds += 60) {
+                    const page = queueTimeLeft(snapshot, seconds, 0, true);
+                    const fired = isQueueExhausted(snapshot, 1000 + seconds * 1000, 0, true);
+                    expect(fired).toBe(!page.pastEstimate);
+                    if (page.pastEstimate) expect(page.longestLeft).toBeGreaterThan(0);
+                }
+            }
+        }
     });
 });

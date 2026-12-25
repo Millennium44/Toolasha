@@ -45,6 +45,7 @@
 import { createPersistedRecord } from '../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { COMBAT_ENCOUNTERS } from './guild-trials-math.js';
+import { nameMap } from './name-key.js';
 
 /** Object store the plan lives in — the session's store, so both travel together */
 export const PLAN_STORE = 'guildHistory';
@@ -439,7 +440,7 @@ export function comparePlan(plan, participants = [], abilityDetailMap = {}, tria
     const rows = participants || [];
     const verdicts = [];
     const indexByKey = new Map();
-    const byName = {};
+    const byName = nameMap();
     const notInTrial = [];
     const planned = new Set();
 

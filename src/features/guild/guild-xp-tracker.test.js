@@ -610,6 +610,23 @@ describe('the guild leaderboard series is one account-wide record', () => {
         expect(stored('guildXP_Cheesy').Rival).toBeUndefined();
     });
 
+    test('another guild read either side of a board refresh is rated over the refresh, the own guild as it moved', () => {
+        const now = Date.now();
+        const series = [
+            { t: now - 120_000, xp: 100_000 },
+            { t: now, xp: 120_000 },
+        ];
+        guildXPTracker.guildXPHistory = { Milky: structuredClone(series) };
+        guildXPTracker.leaderboardXPHistory = { Rival: structuredClone(series) };
+
+        expect(guildXPTracker.getGuildStats('Rival')).toMatchObject({
+            lastXPH: 60_000,
+            lastHourXPH: 60_000,
+            lastSpanMs: 20 * 60_000,
+        });
+        expect(guildXPTracker.getGuildStats('Milky').lastXPH).toBeCloseTo(600_000, 6);
+    });
+
     test('a cached leaderboard snapshot older than the newest own sample does not lower the current XP', () => {
         guildXPTracker.guildXPHistory = { Milky: [{ t: 10, xp: 1000 }] };
         guildXPTracker.leaderboardXPHistory = { Milky: [{ t: 11, xp: 900 }] };

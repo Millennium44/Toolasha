@@ -65,7 +65,7 @@ vi.mock('../enhancement/tooltip-enhancement.js', () => ({
         mocks.pathCalls.set(key, (mocks.pathCalls.get(key) || 0) + 1);
         // The shield has no usable path at all (an item nothing prices the inputs of)
         if (hrid === '/items/broken_shield') return null;
-        return { optimalStrategy: { totalCost: 1000 * level } };
+        return { optimalStrategy: { totalCost: 1000 * level }, inputsPartial: hrid === '/items/floor_shield' };
     },
 }));
 vi.mock('../../utils/enhancement-config.js', () => ({ getEnhancingParams: () => ({ enhancingLevel: 100 }) }));
@@ -78,6 +78,10 @@ vi.mock('../market/expected-value-calculator.js', () => ({
             return { expectedValue: 500 };
         },
     },
+}));
+// What net worth carries an unenhanced item at with no market price: nothing here (see the craft-cost suite)
+vi.mock('../networth/networth-calculator.js', () => ({
+    networthBaseValue: () => ({ price: 0, partial: false }),
 }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
@@ -230,6 +234,47 @@ describe('no book and no value', () => {
         await pass();
         expect(Number(tiles[0].dataset.askPrice)).toBe(1000);
         expect(Number(tiles[0].dataset.bidPrice)).toBe(0);
+        expect(tiles[0].dataset.partialValue).toBeUndefined();
+    });
+});
+
+describe('an enhancement cost that is a floor', () => {
+    const FLOOR = '/items/floor_shield';
+    const WHOLE = '/items/whole_shield';
+
+    beforeEach(() => {
+        mocks.value = null;
+        setup([
+            [FLOOR, 1, null],
+            [WHOLE, 1, null],
+        ]);
+        for (const hrid of [FLOOR, WHOLE]) {
+            mocks.initData.itemDetailMap[hrid].equipmentDetail = { type: '/equipment_types/off_hand' };
+        }
+        mocks.inventory.forEach((item) => (item.enhancementLevel = 14));
+        document
+            .querySelectorAll('[class*="Item_enhancementLevel"]')
+            .forEach((element) => (element.textContent = '+14'));
+    });
+
+    test.each([
+        ['nothing lists the piece', {}],
+        ['the high-level cost setting prices it', { networth_highEnhancementUseCost: true }],
+    ])('marks the tile when %s, from a fresh path and from the shared cache', async (_name, settings) => {
+        mocks.settings = settings;
+        for (let round = 0; round < 2; round++) {
+            await pass();
+            expect(Number(tiles[0].dataset.askValue)).toBe(14000);
+            expect(tiles[0].dataset.partialValue).toBe('floor_shield');
+            expect(Number(tiles[1].dataset.askValue)).toBe(14000);
+            expect(tiles[1].dataset.partialValue).toBeUndefined();
+        }
+    });
+
+    test('leaves a piece both sides of the book price unmarked', async () => {
+        mocks.priceBatch.set(`${FLOOR}:14`, { ask: 9000, bid: 8000 });
+        await pass();
+        expect(Number(tiles[0].dataset.askValue)).toBe(9000);
         expect(tiles[0].dataset.partialValue).toBeUndefined();
     });
 });

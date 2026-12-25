@@ -17,6 +17,7 @@ import {
     annotateRoomsReached,
     includedSkills,
     mergeMultiSkillGearRows,
+    PLAN_IMPROVE_SIM_BUDGET,
     renderSkillBreakdownHtml,
     skillBreakdown,
     planSkillingGoal,
@@ -736,8 +737,10 @@ describe('planning to a goal', () => {
         const result = await plan(rows, 0.54, { candidateCap: 5, baseSetup: setup });
 
         expect(result.poolSize).toBe(5);
-        // One baseline, one ranking sim per row, then at most five trials a step over five steps
-        expect(result.sims).toBeLessThanOrEqual(1 + 40 + 5 * 5);
+        // One baseline, one ranking sim per row, then at most five trials a step over five steps, and what the
+        // search for a cheaper set may spend, once the steps are walked again
+        expect(result.sims - result.improveSims).toBeLessThanOrEqual(1 + 40 + 5 * 5);
+        expect(result.improveSims).toBeLessThanOrEqual(PLAN_IMPROVE_SIM_BUDGET + 5);
     });
 });
 
@@ -1359,6 +1362,77 @@ describe('a slot taken by a good-value upgrade does not hide the one that reache
         expect(result.totals.gold).toBe(10_100);
         // Nothing cheaper than the greedy set was found: the greedy set never reached
         expect(result.improved).toBe(false);
+    });
+
+    describe('a piece worn in two kits against one piece for each', () => {
+        const [MILK, FORAGE] = ALL;
+        const piece = (hrid, slot, skillKey, cost) => ({
+            candidate: { type: 'skilling_gear', slot, skillKey, upgradeHrid: hrid, upgradeLevel: 0 },
+            costType: 'gold',
+            cost,
+            metricType: 'clearRate',
+        });
+        const shared = (cost) => {
+            const row = piece('/items/shared', BODY, undefined, cost);
+            row.candidate.members = [MILK, FORAGE].map((kit) => piece('/items/shared', BODY, kit, cost).candidate);
+            return row;
+        };
+        const worn = (setup, skill, slot) => setup.skillEquipmentMap[skill]?.[slot]?.hrid;
+        const planWith = (rows, rate, goalRate) =>
+            planSkillingGoal({
+                baseSetup: baseSetup(),
+                rows,
+                evaluate: (setup) => ({ clearRate: rate(setup), xpPerRoom: 0 }),
+                goalRoomLevel: 50,
+                goalRate,
+                yieldFn: async () => {},
+            });
+
+        test('a goal only the two pieces reach is not called unreachable', async () => {
+            // Either piece alone in place of the shared one is a step down (45% against 52%); both are 70%
+            const room = { '/items/shared': 0.52, '/items/milk_top': 0.7, '/items/forage_top': 0.7 };
+            const result = await planWith(
+                [
+                    shared(10),
+                    piece('/items/milk_top', BODY, MILK, 5000),
+                    piece('/items/forage_top', BODY, FORAGE, 5000),
+                ],
+                (setup) => [MILK, FORAGE].reduce((sum, k) => sum + (room[worn(setup, k, BODY)] || 0.2), 0) / 2,
+                0.65
+            );
+            expect(result.reached).toBe(true);
+            expect(result.finalRate).toBeCloseTo(0.7, 10);
+            expect(result.totals.gold).toBe(10_000);
+        });
+
+        test('the cheapest set is found when it shares no row with the first plan', async () => {
+            // The shared piece (+40%) is the best value and needs the legs (+20%) beside it: 300. The two tops
+            // (+30% each) do it for 215, but neither goes with the shared piece
+            const worth = {
+                '/items/shared': 0.2,
+                '/items/milk_top': 0.3,
+                '/items/forage_top': 0.3,
+                '/items/milk_legs': 0.2,
+            };
+            const result = await planWith(
+                [
+                    shared(100),
+                    piece('/items/milk_top', BODY, MILK, 105),
+                    piece('/items/forage_top', BODY, FORAGE, 110),
+                    piece('/items/milk_legs', LEGS, MILK, 200),
+                ],
+                (setup) =>
+                    [MILK, FORAGE].reduce(
+                        (sum, k) => sum + [BODY, LEGS].reduce((s, slot) => s + (worth[worn(setup, k, slot)] || 0), 0),
+                        0.1
+                    ),
+                0.7
+            );
+            expect(result.reached).toBe(true);
+            expect(result.improved).toBe(true);
+            expect(result.totals.gold).toBe(215);
+            expect(result.steps.at(-1).cumulative.gold).toBe(215);
+        });
     });
 
     test('a goal no set reaches still says so, with the best any set reached', async () => {

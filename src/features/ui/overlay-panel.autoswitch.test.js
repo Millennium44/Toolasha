@@ -616,3 +616,10 @@ describe('applying a preset over a layout somebody had already made', () => {
         expect(overlayPanel.settings.visible.dps).toBe(true);
     });
 });
+
+describe('a layout named like a word every object inherits', () => {
+    test('has no activity until one is chosen, and is still listed for the switch', () => {
+        expect(overlayPanel._activityFor('constructor')).toBe(ACTIVITY.NONE);
+        expect(Object.keys(overlayPanel._activityMappings(['constructor']))).toContain('constructor');
+    });
+});

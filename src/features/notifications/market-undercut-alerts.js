@@ -146,11 +146,9 @@ class MarketUndercutAlerts {
             dataManager.off('market_listings_updated', handler);
         });
 
-        // A clock-driven undercut is held back while the tab is offline (see evaluateListing); it is
-        // re-evaluated the moment the connection is back rather than waiting for the next market message
-        connectionState.on('reconnected', handler);
-        this.unregisterHandlers.push(() => connectionState.off('reconnected', handler));
-
+        // An undercut held back while offline (see evaluateListing) is re-evaluated on the reconnect's
+        // character_initialized. Not on connection-state's 'reconnected', which fires before data-manager installs the
+        // new listings: a listing filled during the drop was announced as undercut
         marketAPI.on(handler);
         this.unregisterHandlers.push(() => marketAPI.off(handler));
 

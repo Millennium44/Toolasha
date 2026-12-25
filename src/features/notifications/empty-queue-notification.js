@@ -54,6 +54,8 @@ class EmptyQueueNotification {
         // message or an initial read has seeded it, so a queue that has not
         // loaded is never "low"
         this.lastCount = null;
+        /** A reconnect found the queue empty after it last had actions; looked at once the data is installed */
+        this.ranOutOffline = false;
         this.unregisterHandlers = [];
         this.characterSwitchingHandler = null;
         /** Whether the listeners and timers are already up; a second initialize would double them */
@@ -76,6 +78,16 @@ class EmptyQueueNotification {
         this.lastCount = dataManager.getCurrentActions().length;
         this.registerWebSocketListeners();
 
+        // A queue that ran out while the tab was disconnected sends no actions_updated: look once the
+        // reconnect's data is installed
+        const onInstalled = () => {
+            if (!this.ranOutOffline) return;
+            this.ranOutOffline = false;
+            this.checkActionQueue();
+        };
+        dataManager.on('character_initialized', onInstalled);
+        this.unregisterHandlers.push(() => dataManager.off('character_initialized', onInstalled));
+
         this.characterSwitchingHandler = () => {
             this.disable();
         };
@@ -96,7 +108,9 @@ class EmptyQueueNotification {
         // A login or reconnect replaces the whole queue: reseed from it so the
         // jump from the old length to the new one is not read as a drop
         const initHandler = (data) => {
+            const before = this.lastCount;
             this.lastCount = Array.isArray(data?.characterActions) ? data.characterActions.length : null;
+            this.ranOutOffline = before > 0 && this.lastCount === 0;
             // The queue was refilled while this tab was away (no actions_updated reaches it): the next empty is
             // a fresh transition, not the one already announced before the drop
             if (this.lastCount > 0) this.wasEmpty = false;
@@ -195,6 +209,7 @@ class EmptyQueueNotification {
         this.isInitialized = false;
         this.wasEmpty = false;
         this.lastCount = null;
+        this.ranOutOffline = false;
     }
 }
 

@@ -30,9 +30,11 @@ import {
     artisanPerCraftUnits,
     getArtisanMaterialMode,
 } from '../../utils/artisan-material-mode.js';
-import { readUpgradeSlot } from '../../utils/upgrade-slot.js';
+import { readUpgradeSlot, queuedUpgradeLevel } from '../../utils/upgrade-slot.js';
 import {
     calculateExpPerHour,
+    includeUpgradeCrafts,
+    upgradeCraftsNote,
     calculateMultiLevelProgress,
     calculateLevelFromActions,
 } from '../../utils/experience-calculator.js';
@@ -44,6 +46,7 @@ import { MIN_ACTION_TIME_SECONDS } from '../../utils/profit-constants.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { getChosenScrolls } from './tile-scrolls.js';
+import { calculateProductionProfit } from './production-profit.js';
 import { maxLevel } from '../../utils/game-maximums.js';
 import { SCROLL_BUFF_ITEMS, SELECTION_CHANGED_EVENT } from '../../utils/scroll-buff-values.js';
 import {
@@ -1594,6 +1597,46 @@ class QuickInputButtons {
     }
 
     /**
+     * The XP/hour of this action when the profit section crafts its upgrade item too. The section's own figures stay
+     * the action's alone: a queue of it runs only the last craft, on upgrade items already in the bag.
+     * @param {string} actionHrid
+     * @param {Object} expData - The action's own rate
+     * @returns {Promise<Object>} `expData` itself when the upgrade item is not crafted
+     * @private
+     */
+    async _readUpgradeCrafts(actionHrid, expData) {
+        // The same call the profit section makes, so the two agree on whether the item is crafted. Its arithmetic is
+        // done before the first await, so the panel's armed scrolls are in it.
+        const profitData = await calculateProductionProfit(actionHrid, {
+            upgradeItemLevel: queuedUpgradeLevel(actionHrid),
+        });
+        return includeUpgradeCrafts(expData, profitData);
+    }
+
+    /**
+     * Fill in, or take out, the line {@link _readUpgradeCrafts} is about.
+     * @param {HTMLElement|null} line
+     * @param {Promise<Object>} crafting
+     * @private
+     */
+    async _showUpgradeCraftsXp(line, crafting) {
+        try {
+            const experience = await crafting;
+            const note = upgradeCraftsNote(experience);
+            if (note) {
+                line.textContent =
+                    `With the upgrade item crafted: ${formatWithSeparator(experience.expPerHour)} XP/hour | ` +
+                    `${formatWithSeparator(experience.expPerHour * 24)} XP/day`;
+                line.title = `${note} The figures above are for this action alone, as the queue runs it.`;
+                return;
+            }
+        } catch (error) {
+            console.error('[Quick Input Buttons] Working out the XP with the upgrade item crafted failed:', error);
+        }
+        line?.remove();
+    }
+
+    /**
      * Create level progress section
      * @param {Object} actionDetails - Action details from game data
      * @param {number} actionTime - Time per action in seconds
@@ -1788,8 +1831,13 @@ class QuickInputButtons {
             lines.push(
                 `XP/hour: ${formatWithSeparator(Math.round(xpPerHour))} | XP/day: ${formatWithSeparator(Math.round(xpPerDay))}`
             );
+            // Started here, while the panel's scrolls are armed; its line is filled in once the result is back
+            const crafting =
+                expData && actionDetails.upgradeItemHrid ? this._readUpgradeCrafts(actionDetails.hrid, expData) : null;
+            if (crafting) lines.push('<div class="mwi-upgrade-crafts-xp"></div>');
 
             content.innerHTML = lines.join('<br>');
+            if (crafting) this._showUpgradeCraftsXp(content.querySelector('.mwi-upgrade-crafts-xp'), crafting);
 
             // Set up event listeners for interactive calculator
             const targetLevelInput = content.querySelector('#mwi-target-level-input');

@@ -70,8 +70,8 @@ export function scaledDropRate(rate, perTier = 0, tier = 0, patchRules) {
  * The rate a drop actually lands at, for one player in one zone.
  *
  * Difficulty tier only ever raises a *common* drop's rate — by a flat per-tier
- * step the drop itself carries, and again by a tenth of the base for every
- * tier, exactly as the client's `getScaledDropRate` does. A rare drop is read
+ * step the drop itself carries, and again by a fifth of the base for every
+ * tier (a tenth before the 2026-12-04 patch), as the client's `getScaledDropRate` does. A rare drop is read
  * at its raw `dropRate` and never scaled by tier: the monster tooltip shows
  * `rareDropTable` entries unscaled, and none of the game's rare tables carry a
  * `dropRatePerDifficultyTier` to begin with. Drop-rate gear then multiplies

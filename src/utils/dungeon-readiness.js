@@ -54,8 +54,20 @@ export const UNKNOWN_LEVEL = 'no captured profile';
 /** Why a member's entry keys could not be read */
 export const UNKNOWN_KEYS = 'no key count in party chat yet';
 
-/** One entry key per clear — the one dungeon quantity that needs no measuring */
+/**
+ * Entry keys a clear spends when the caller says nothing: one. A key goes for every regular chest a clear
+ * pays, so a party under five spends several; the caller passes that figure as `keysPerRun`.
+ */
 export const KEYS_PER_RUN = 1;
+
+/** A usable keys-per-clear figure, or the default */
+const perRunOf = (value) => (Number.isFinite(value) && value > 0 ? value : KEYS_PER_RUN);
+
+/** Whole runs a key pile covers */
+const runsFromKeys = (keys, perRun) => Math.floor(keys / perRun + 1e-9);
+
+/** Whole keys a number of runs needs */
+const keysForRuns = (runs, perRun) => Math.ceil(runs * perRun - 1e-9);
 
 /**
  * The largest run count the plan will accept.
@@ -252,15 +264,17 @@ export function typicalRunSeconds(runs, { dungeonName, tier = null } = {}) {
  * @param {string} [input.itemName] - Its display name
  * @param {number} input.held - How many are in the inventory
  * @param {number} input.runsPlanned - How many runs the player intends
+ * @param {number} [input.keysPerRun] - Entry keys one clear spends (one per regular chest it pays)
  * @returns {{itemHrid: string|null, itemName: string, held: number, runsPlanned: number,
  *   runsCovered: number, shortfall: number, enough: boolean}|null} Null outside a dungeon
  */
-export function keyReadiness({ itemHrid, itemName = '', held = 0, runsPlanned = 1 } = {}) {
+export function keyReadiness({ itemHrid, itemName = '', held = 0, runsPlanned = 1, keysPerRun } = {}) {
     if (!itemHrid) return null;
 
     const stock = Math.max(0, Number(held) || 0);
     const planned = Math.max(0, Math.floor(Number(runsPlanned) || 0));
-    const covered = Math.floor(stock / KEYS_PER_RUN);
+    const perRun = perRunOf(keysPerRun);
+    const covered = runsFromKeys(stock, perRun);
 
     return {
         itemHrid,
@@ -268,7 +282,7 @@ export function keyReadiness({ itemHrid, itemName = '', held = 0, runsPlanned = 
         held: stock,
         runsPlanned: planned,
         runsCovered: covered,
-        shortfall: Math.max(0, planned * KEYS_PER_RUN - stock),
+        shortfall: Math.max(0, keysForRuns(planned, perRun) - stock),
         enough: covered >= planned,
     };
 }
@@ -294,6 +308,7 @@ export function keyReadiness({ itemHrid, itemName = '', held = 0, runsPlanned = 
  * @param {number|null} [input.keysHeld] - Entry keys they hold, where stated
  * @param {string} [input.keyName] - What to call the key on their line
  * @param {string} [input.keysFrom] - Where the key count came from
+ * @param {number} [input.keysPerRun] - Entry keys one clear spends
  * @returns {{name: string, isSelf: boolean, combatLevel: number|null, runsCovered: number|null,
  *   secondsLeft: number|null, limitedBy: string|null, unknown: string|null, measuredFrom: string|null,
  *   keysHeld: number|null, keyRunsCovered: number|null, keyName: string, keysUnknown: string|null,
@@ -309,6 +324,7 @@ export function memberReadiness({
     keysHeld = null,
     keyName = '',
     keysFrom = null,
+    keysPerRun,
 } = {}) {
     const keys = Number.isFinite(keysHeld) && keysHeld >= 0 ? Math.floor(keysHeld) : null;
     const row = {
@@ -321,7 +337,7 @@ export function memberReadiness({
         unknown: UNKNOWN_CONSUMABLES,
         measuredFrom: null,
         keysHeld: keys,
-        keyRunsCovered: keys === null ? null : Math.floor(keys / KEYS_PER_RUN),
+        keyRunsCovered: keys === null ? null : runsFromKeys(keys, perRunOf(keysPerRun)),
         keyName: keyName || 'entry keys',
         keysUnknown: keys === null ? UNKNOWN_KEYS : null,
         keysFrom: keys === null ? null : keysFrom,
@@ -372,11 +388,15 @@ export function memberReadiness({
  * @param {Object} input - The party and the plan
  * @param {Array<Object>} input.members - From {@link memberReadiness}
  * @param {number} [input.runsPlanned] - How many runs the party intends
+ * @param {number} [input.keysPerRun] - Entry keys one clear spends
  * @returns {Array<{name: string, has: number|null, needs: number, short: number|null}>} Short
  *   members first, by shortfall descending; members whose count is unknown last
  */
-export function keyShortfalls({ members = [], runsPlanned = 1 } = {}) {
-    const needs = Math.max(0, Math.floor(Number(runsPlanned) || 0)) * KEYS_PER_RUN;
+export function keyShortfalls({ members = [], runsPlanned = 1, keysPerRun } = {}) {
+    const perRun = perRunOf(keysPerRun);
+    const needs = keysForRuns(Math.max(0, Math.floor(Number(runsPlanned) || 0)), perRun);
+    // A share that is not whole makes the need an average, and the line says so
+    const about = Math.abs(perRun - Math.round(perRun)) > 1e-9;
 
     const rows = [];
     for (const member of members || []) {
@@ -388,6 +408,7 @@ export function keyShortfalls({ members = [], runsPlanned = 1 } = {}) {
             has,
             needs,
             short: has === null ? null : needs - has,
+            ...(about ? { about } : {}),
         });
     }
 
@@ -411,8 +432,10 @@ export function keyShortfalls({ members = [], runsPlanned = 1 } = {}) {
  */
 export function formatKeyShortfall(row) {
     if (!row) return '';
-    if (row.short === null) return `${row.name} key count unknown (needs ${row.needs})`;
-    return `${row.name} needs ${row.short} more key${row.short === 1 ? '' : 's'} (has ${row.has} of ${row.needs})`;
+    const about = row.about ? 'about ' : '';
+    if (row.short === null) return `${row.name} key count unknown (needs ${about}${row.needs})`;
+    const keys = `${about}${row.short} more key${row.short === 1 ? '' : 's'}`;
+    return `${row.name} needs ${keys} (has ${row.has} of ${about}${row.needs})`;
 }
 
 /**
@@ -639,6 +662,7 @@ export function readinessFootnotes(model) {
  * @param {Array<string>} [input.lint] - Gear/aura warnings, already worded
  * @param {string} [input.lintScope] - What the lint was allowed to look at
  * @param {{seconds: number, samples: number}|null} [input.runLength] - From `typicalRunSeconds`
+ * @param {number} [input.keysPerRun] - Entry keys one clear spends
  * @returns {Object} The model a renderer draws without deciding anything
  */
 export function buildReadiness({
@@ -650,6 +674,7 @@ export function buildReadiness({
     lint = [],
     lintScope = '',
     runLength = null,
+    keysPerRun,
 } = {}) {
     const model = {
         dungeon: dungeon || null,
@@ -657,8 +682,9 @@ export function buildReadiness({
         runSeconds: runLength?.seconds ?? null,
         runSamples: runLength?.samples ?? 0,
         keys,
+        keysPerRun: perRunOf(keysPerRun),
         keyPlan: keyShortfallCost({ shortfall: keys?.shortfall ?? 0, cost: keyCost }),
-        keyShortfalls: keyShortfalls({ members, runsPlanned }),
+        keyShortfalls: keyShortfalls({ members, runsPlanned, keysPerRun }),
         members: members || [],
         lint: lint || [],
         lintScope,

@@ -36,6 +36,8 @@ vi.mock('./gathering-profit.js', () => ({
     calculateGatheringProfit: async (actionHrid) => state.profitByAction[actionHrid] ?? state.profitData,
 }));
 vi.mock('../../utils/experience-calculator.js', () => ({
+    includeUpgradeCrafts: (experience) => experience,
+    upgradeCraftsNote: () => '',
     calculateExpPerHour: (actionHrid) => ({ expPerHour: actionHrid.endsWith('/apple') ? 50 : 100 }),
 }));
 vi.mock('../../utils/action-panel-helper.js', () => ({ onActionTile: () => () => {}, resolveActionTile: () => null }));

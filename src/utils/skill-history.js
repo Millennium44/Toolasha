@@ -48,12 +48,16 @@ const DEFAULT_SAMPLE_MS = 5000;
  *   lands across a sampling gap (nothing was reading while the panel was closed) starts
  *   after the gap instead, since the skill may have started anywhere inside it; the rate
  *   then reads as unmeasured until twenty seconds of readings exist after it, rather than low.
+ * @param {boolean} [options.startAfterFirstGain] - As `startAtFirstGain`, but from the reading that shows the first
+ *   gain, for experience that arrives in lumps: that gain was earned over a whole fight, and counting it against the
+ *   seconds since it landed read several times too high. Unmeasured until a second gain
  * @returns {{sample: Function, rateFor: Function, rates: Function, readings: Function, clear: Function}}
  */
 export function createSkillHistory({
     windowMs = DEFAULT_WINDOW_MS,
     sampleMs = DEFAULT_SAMPLE_MS,
     startAtFirstGain = false,
+    startAfterFirstGain = false,
 } = {}) {
     // Readings further apart than this mean nothing was sampling in between (the
     // panel closed or its tiles hidden), so the time between them is not known
@@ -102,12 +106,13 @@ export function createSkillHistory({
     function rateFor(skillHrid) {
         const readings = history.get(skillHrid) || [];
         let start = 0;
-        if (startAtFirstGain && readings.length > 1) {
+        if ((startAtFirstGain || startAfterFirstGain) && readings.length > 1) {
             // The leading run of readings with the same experience is time before the skill moved
             while (start + 1 < readings.length && readings[start + 1].xp === readings[start].xp) start += 1;
             // The first gain sits in the interval after that run; if nothing was
             // sampling during it, its start is unknown, so measure from its far end
-            if (start + 1 < readings.length && readings[start + 1].t - readings[start].t > gapMs) start += 1;
+            const unseen = start + 1 < readings.length && readings[start + 1].t - readings[start].t > gapMs;
+            if (unseen || (startAfterFirstGain && start + 1 < readings.length)) start += 1;
         }
         return experiencePerHour(readings[start], readings[readings.length - 1]);
     }

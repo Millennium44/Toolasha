@@ -42,7 +42,7 @@ const dropEntries = [{ itemHrid: '/items/cheese', name: 'Cheese', countPerHour: 
 function render(
     unpriced,
     consumableEntries = [],
-    { timeEstimate = '1h', completionSeconds = 3600, killsPerHour = 100, whole = false } = {}
+    { timeEstimate = '1h', completionSeconds = 3600, killsPerHour = 100, whole = false, rewards = rewardValue } = {}
 ) {
     const container = document.createElement('div');
     taskProfitDisplay._renderCombatEstimateResult(
@@ -54,7 +54,7 @@ function render(
         completionSeconds,
         '',
         0,
-        rewardValue,
+        rewards,
         dropEntries,
         consumableEntries,
         'solo',
@@ -68,6 +68,23 @@ function render(
 }
 
 describe('combat estimate with unpriced items', () => {
+    test('token rewards resting on value-map prices mark the profit, the token line and nothing else', () => {
+        const rewards = {
+            ...rewardValue,
+            taskTokens: 500,
+            total: 1500,
+            isEstimated: true,
+            tokenRewardIsEstimated: true,
+            giftRewardIsEstimated: false,
+        };
+        expect(render({ drops: [], consumables: [] }, [], { rewards })).toContain('~2.5K');
+        expect(render({ drops: ['/items/x'], consumables: [] }, [], { rewards })).toContain('≥ ~2.5K');
+        const text = render({ drops: [], consumables: [] }, [], { rewards, whole: true });
+        expect(text).toContain('Task Tokens: ~500');
+        expect(text).toContain("Purple's Gift: 0");
+        expect(render({ drops: [], consumables: [] }, [], { whole: true })).not.toContain('~');
+    });
+
     test('fully priced reads as a plain figure', () => {
         const line = render({ drops: [], consumables: [] });
         expect(line).toContain('2.0K');

@@ -48,6 +48,14 @@
  * already have had, a false negative is a missed ~540M jackpot. The module
  * leans the way that costs less.
  *
+ * ## A stone made during a disconnect
+ *
+ * The next login carries `offlineItems`, the stacks that changed while the
+ * character was offline, each with its change as `offlineCount`. A rise there
+ * was made by the running action (nobody was playing to buy one), so on a
+ * reconnect of a page that already had a baseline it is announced before the
+ * baseline is read again. A fresh load has no baseline and says nothing.
+ *
  * ## Once per stone, not once per session
  *
  * The event key is built from the new absolute count, which only advances
@@ -123,7 +131,14 @@ class PhiloStoneAlerts {
         // from yet. Re-seeding here rather than only once means a reload of
         // the same character also refreshes the baseline, which is harmless —
         // the stack cannot have shrunk between two reads of the same login.
-        this.characterInitializedHandler = () => this.seedBaseline();
+        this.characterInitializedHandler = (data) => {
+            try {
+                this.checkOffline(data);
+            } catch (error) {
+                console.error('[PhiloStoneAlerts] Reading the offline changes failed:', error);
+            }
+            this.seedBaseline();
+        };
         dataManager.on('character_initialized', this.characterInitializedHandler);
 
         this.characterSwitchingHandler = () => {
@@ -155,6 +170,29 @@ class PhiloStoneAlerts {
         } catch (error) {
             console.error('[PhiloStoneAlerts] Seeding the inventory baseline failed:', error);
         }
+    }
+
+    /**
+     * Announce a stone made while this page was disconnected.
+     * @param {Object} data - `init_character_data`
+     */
+    checkOffline(data) {
+        if (!config.getSetting(MASTER_SETTING) || !this.hasBaseline) return;
+
+        const row = (data?.offlineItems || []).find(
+            (item) => item?.itemHrid === PHILO_HRID && item?.itemLocationHrid === INVENTORY_LOCATION_HRID
+        );
+        const count = Number(row?.count);
+        // Never more than the stack actually rose by, so a stone already announced is not counted again
+        const gained = Math.min(Number(row?.offlineCount) || 0, count - this.lastCount);
+        if (!(gained > 0)) return;
+
+        const name = this.itemName();
+        const message = gained === 1 ? `Transmuting produced a ${name}!` : `Transmuting produced ${gained} ${name}s!`;
+        notificationService.notify(`${EVENT_KEY_PREFIX}:offline:${data?.currentTimestamp ?? ''}:${count}`, message, {
+            title: "Philosopher's Stone!",
+            setting: MASTER_SETTING,
+        });
     }
 
     /** Listen for finished transmute attempts, and for every other change to the stack */

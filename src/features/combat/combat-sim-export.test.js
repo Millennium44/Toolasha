@@ -930,6 +930,19 @@ describe('own abilities export in slot order', () => {
         ]);
     });
 
+    test('your own Moo Pass goes with the export', () => {
+        expect(constructSelfPlayer(character, null).mooPass).toBeUndefined();
+        const passed = { ...character, mooPassBuffs: [{ typeHrid: '/buff_types/wisdom' }] };
+        expect(constructSelfPlayer(passed, null).mooPass).toBe(true);
+    });
+
+    test('active combat scrolls go with the export, other personal buffs do not', () => {
+        const buffs = [{ typeHrid: '/buff_types/wisdom' }, { typeHrid: '/buff_types/gathering' }];
+        const scrolled = { ...character, personalActionTypeBuffsMap: { '/action_types/combat': buffs } };
+        expect(constructSelfPlayer(scrolled, null).scrollBuffs).toEqual(['/buff_types/wisdom']);
+        expect(constructSelfPlayer(character, null).scrollBuffs).toBeUndefined();
+    });
+
     test('cross-domain, the slot-1 ability is the one taken as special', () => {
         const player = constructSelfPlayer(character, null);
         expect(player.abilities.map((a) => a.abilityHrid)).toEqual([

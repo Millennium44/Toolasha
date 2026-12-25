@@ -27,6 +27,13 @@ vi.mock('../../core/config.js', () => ({
     },
 }));
 // Reached only through the pricing-mode sides table, which never asks it for a price
+// No luck at all, so a gap in the totals is a gap: the luck allowance is tested in calibration-math
+const noise = vi.hoisted(() => ({ judgesCombat: true }));
+// Combat has no drop table; the older combat tests give it none to judge so their gaps stay gaps
+vi.mock('../../utils/calibration-noise.js', () => ({
+    noiseOfRecord: (record) =>
+        record.actionType === 'combat' && !noise.judgesCombat ? null : { variance: 0, maxValue: 0 },
+}));
 vi.mock('../../api/marketplace.js', () => ({ default: {} }));
 vi.mock('../../utils/panel-geometry.js', () => ({
     saveCollapsed: async () => {},
@@ -90,6 +97,7 @@ const pair = (actionType, predicted, actual, hoursAgo = 1) => ({
     actionType,
     actionCount: 120,
     predicted,
+    durationSec: 3600,
     actual,
     t: now - hoursAgo * HOUR,
 });
@@ -139,7 +147,7 @@ describe('the panel', () => {
         expect(text()).toContain('Cooking');
         expect(text()).toContain('Recent runs');
         // Six runs agreeing that the forecast is double what the run paid
-        expect(text()).toContain('Persistent gap');
+        expect(text()).toContain('Reads high: totals -50.0%');
         expect(text()).toContain('-50.0%');
     });
 
@@ -331,7 +339,7 @@ describe('the per-version fold', () => {
         expect(text()).toContain('-30.0%');
         // Both series fell together, so the market moved — and it is stated as
         // happening AT the boundary, never because of the release
-        expect(text()).toContain('the market moved');
+        expect(text()).toContain('The market moved');
         expect(text()).toContain('at 3.32 → 3.33');
         expect(text()).not.toMatch(/because of 3\.33/);
     });
@@ -610,17 +618,14 @@ describe('redrawing the alchemy cards', () => {
 });
 
 describe('the persistent-gap line', () => {
-    test('claims what a median shows, not that every run agrees', () => {
-        // Six runs, four far under the forecast and two over it: flagged on the median
+    test('judges the totals, not how many runs missed the same way', () => {
+        // Four runs far under the forecast and two far over it: the median says -50%, the totals -17%
         store.records = [
             ...Array.from({ length: 4 }, (_, i) => pair('milking', 1_000_000, 500_000, i + 1)),
             ...Array.from({ length: 2 }, (_, i) => pair('milking', 1_000_000, 1_500_000, i + 5)),
         ];
         calibrationPanel.show({ remember: false });
-        const titles = [...calibrationPanel.panel.querySelectorAll('[title]')].map((el) => el.title);
-        const line = titles.find((title) => title.includes('missed the same way'));
-        expect(line).toContain('The median of 6 runs');
-        expect(titles.some((title) => /At least \d+ runs agree/.test(title))).toBe(false);
+        expect(text()).toContain('Reads high: totals -16.7%');
     });
 });
 
@@ -639,7 +644,7 @@ describe('the overlay tile', () => {
 
         expect(container.textContent).toContain('Milking');
         expect(container.textContent).toContain('-50.0%');
-        expect(container.title).toContain('This gap has held');
+        expect(container.title).toContain('Reads high');
     });
 
     test('with nothing flagged, leads with a skill that has enough runs, not a one-run outlier', () => {
@@ -664,8 +669,9 @@ describe('the overlay tile', () => {
             return probe.style.color;
         };
         const figureColor = (root) =>
-            [...root.querySelectorAll('*')].find((el) => el.children.length === 0 && el.textContent.trim() === '-75.0%')
-                ?.style.color;
+            [...root.querySelectorAll('*')].find(
+                (el) => el.children.length === 0 && el.textContent.trim() === 'too early to tell'
+            )?.style.color;
 
         registerCalibrationRow();
         store.records = [pair('cooking', 1_000_000, 200_000, 1), pair('cooking', 1_000_000, 300_000, 2)];
@@ -692,19 +698,10 @@ describe('the overlay tile', () => {
         for (const figure of figures) expect(figure.style.color).toBe(asStyled(ROW_COLORS.dim));
     });
 
-    test('the Overall line and each skill under five runs say so in the open, and none at five', () => {
-        const notes = () => text().match(/Too few runs to call a gap \(\d+ of 5\)/g) || [];
-        const cooking = Array.from({ length: 2 }, (_, i) => pair('cooking', 1_000_000, 200_000, i + 1));
-        store.records = cooking;
+    test('the Overall line and a skill on two runs say in the open that they cannot tell', () => {
+        store.records = [pair('cooking', 1_000_000, 200_000, 1), pair('cooking', 1_000_000, 300_000, 2)];
         calibrationPanel.show({ remember: false });
-        expect(notes()).toEqual(Array(2).fill('Too few runs to call a gap (2 of 5)'));
-
-        // Seven runs in all: only the skill with two still says it
-        const milking = Array.from({ length: 5 }, (_, i) => pair('milking', 1_000_000, 900_000, i + 3));
-        store.records = [...cooking, ...milking];
-        calibrationPanel.hide();
-        calibrationPanel.show({ remember: false });
-        expect(notes()).toEqual(['Too few runs to call a gap (2 of 5)']);
+        expect(text().match(/Not enough runs to tell/g)).toHaveLength(2);
         expect(text()).not.toContain('could not be drawn');
     });
 
@@ -798,6 +795,78 @@ describe('the combat card’s verdicts', () => {
         expect(text()).not.toContain('could not be drawn');
         expect(text()).toContain('Too few per cohort to call');
         expect(text()).not.toContain('the gear it never saw');
+    });
+});
+
+describe('the recent runs', () => {
+    test('a single run is left uncolored, however far off', () => {
+        store.records = [pair('milking', 1_000_000, 100_000, 1)];
+        calibrationPanel.show({ remember: false });
+
+        const probe = document.createElement('span');
+        probe.style.color = '#e8ecf5';
+        const figure = [...calibrationPanel.panel.querySelectorAll('span')].find((el) => el.textContent.includes('→'));
+        expect(figure.style.color).toBe(probe.style.color);
+    });
+});
+
+describe('combat has no verdict', () => {
+    const fights = (count, actual = 500_000) =>
+        Array.from({ length: count }, (_, i) => ({
+            ...pair('combat', 1_000_000, actual, i + 1),
+            id: `fight-${i}`,
+            actionHrid: '/actions/combat/rat_cave',
+            fingerprintMatch: i % 2 === 0,
+            predictedXpPerHour: 500_000,
+            actualXpPerHour: 500_000,
+        }));
+    const occurrences = (needle) => text().split(needle).length - 1;
+
+    beforeEach(() => {
+        noise.judgesCombat = false;
+    });
+    afterEach(() => {
+        noise.judgesCombat = true;
+    });
+
+    test('the card says so once and never asks for more runs', () => {
+        store.records = fights(14);
+        calibrationPanel.show({ remember: false });
+
+        expect(text()).not.toContain('could not be drawn');
+        expect(text()).toContain('Typical run (median of 14)');
+        expect(occurrences('luck cannot be judged for combat')).toBe(1);
+        expect(text().toLowerCase()).not.toContain('not enough runs to tell');
+        expect(text()).not.toContain('Cohort verdict');
+    });
+
+    test('a thin gear cohort does not promise a verdict at more runs either', () => {
+        store.records = fights(14).map((r, i) => ({ ...r, fingerprintMatch: i >= 2 }));
+        calibrationPanel.show({ remember: false });
+
+        expect(text()).toContain('Gear cohorts');
+        expect(text()).not.toContain('Too few per cohort to call');
+    });
+
+    test('the overlay tile shows the typical run, not “too early to tell”', () => {
+        registerCalibrationRow();
+        store.records = fights(8);
+        const container = document.createElement('div');
+        store.rows[0].render(container);
+
+        expect(container.textContent).toContain('typical -50.0%');
+        expect(container.textContent).not.toContain('too early');
+        expect(container.title).toContain('luck cannot be judged for combat');
+    });
+
+    test('the tile leads with a skill over combat', () => {
+        registerCalibrationRow();
+        store.records = [...fights(8), pair('milking', 1_000_000, 900_000, 20)];
+        const container = document.createElement('div');
+        store.rows[0].render(container);
+
+        expect(container.textContent).toContain('Milking');
+        expect(container.textContent).not.toContain('Combat');
     });
 });
 

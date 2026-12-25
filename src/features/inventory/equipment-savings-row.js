@@ -69,7 +69,7 @@ import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import marketAPI from '../../api/marketplace.js';
 import networthHistory from '../networth/networth-history.js';
-import { getItemPrices, getPricingMode } from '../../utils/market-data.js';
+import { getItemPriceInfo, getItemPrices, getPricingMode } from '../../utils/market-data.js';
 import { patientTickPrice } from '../../utils/patient-tick.js';
 import { itemRequirementHtml } from '../../utils/item-requirements.js';
 import { getItemHridFromName } from '../../utils/game-lookups.js';
@@ -1113,8 +1113,11 @@ function houseUpgradeCostUncached(houseRoomHrid, targetLevel) {
                 continue;
             }
 
-            const ask = buyPrice(material.itemHrid, 0);
-            if (!(ask > 0)) return null;
+            // A custom buy price first, 0 included, as the house cost and affordability panels count materials
+            const info = getItemPriceInfo(material.itemHrid, { context: 'profit', side: 'buy' });
+            const custom = info?.source === 'custom';
+            const ask = custom ? info.price : buyPrice(material.itemHrid, 0);
+            if (!custom && !(ask > 0)) return null;
             total += ask * count;
         }
     }

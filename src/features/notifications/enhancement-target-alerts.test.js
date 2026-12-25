@@ -18,6 +18,19 @@ const game = vi.hoisted(() => ({
     notified: [],
     notifyResult: { fired: true, channels: ['toast'] },
     activeSocket: null,
+    actions: [],
+    connHandlers: {},
+}));
+
+vi.mock('../../core/connection-state.js', () => ({
+    default: {
+        on: (event, handler) => {
+            game.connHandlers[event] = handler;
+        },
+        off: (event, handler) => {
+            if (game.connHandlers[event] === handler) delete game.connHandlers[event];
+        },
+    },
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -28,6 +41,7 @@ vi.mock('../../core/config.js', () => ({
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getInitClientData: () => game.initClientData,
+        getCurrentActions: () => [...game.actions],
         isFromActiveSocket: (context) => !game.activeSocket || context?.socket === game.activeSocket,
         on: (event, handler) => {
             game.dmHandlers[event] = handler;
@@ -90,12 +104,54 @@ describe('enhancement target alerts', () => {
         game.notified = [];
         game.notifyResult = { fired: true, channels: ['toast'] };
         game.activeSocket = null;
+        game.actions = [];
+        game.connHandlers = {};
         enhancementTargetAlerts.disable();
         await enhancementTargetAlerts.initialize();
     });
 
     afterEach(() => {
         enhancementTargetAlerts.disable();
+    });
+
+    describe('a target reached during a disconnect', () => {
+        const running = (level = 8) => ({ id: 77, ...attempt({ level, target: 10 }).endCharacterAction });
+        const row = (over = {}) => ({ itemHrid: DAGGER, enhancementLevel: 10, count: 1, offlineCount: 1, ...over });
+        const reconnect = ({ actions = [], offlineItems = [] } = {}) => {
+            game.connHandlers.disconnected?.({});
+            game.actions = actions;
+            game.dmHandlers.character_initialized?.({ characterActions: actions, offlineItems });
+        };
+
+        beforeEach(() => {
+            game.actions = [running()];
+        });
+
+        test('is announced once from the login data', () => {
+            reconnect({ offlineItems: [row()] });
+            expect(game.notified.map((n) => n.message)).toEqual([
+                'Enhancer’s Top has reached your enhancement target (+10).',
+            ]);
+
+            reconnect({ offlineItems: [row()] });
+            expect(game.notified).toHaveLength(1);
+        });
+
+        test('says nothing when the action is gone but no item at the target was made', () => {
+            reconnect({ offlineItems: [row({ enhancementLevel: 9 }), row({ offlineCount: -1 })] });
+            expect(game.notified).toEqual([]);
+        });
+
+        test('says nothing while the action is still queued', () => {
+            reconnect({ actions: [running(9)], offlineItems: [row()] });
+            expect(game.notified).toEqual([]);
+        });
+
+        test('says nothing on a login with no drop before it', () => {
+            game.actions = [];
+            game.dmHandlers.character_initialized?.({ characterActions: [], offlineItems: [row()] });
+            expect(game.notified).toEqual([]);
+        });
     });
 
     test('the master switch off wires nothing at all', async () => {

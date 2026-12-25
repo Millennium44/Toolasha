@@ -99,6 +99,8 @@ const utilsExternalGlobals = new Map([
     // The calibration badges' ledger cache: one read of the ledger and one set
     // of memoised summaries, reached from the actions and sim bundles
     [normalize(join(__dirname, 'src/utils/calibration-badge.js')), 'Toolasha.Utils.calibrationBadge'],
+    // The luck figures kept per action, reached from the badges and the ui bundle's panel
+    [normalize(join(__dirname, 'src/utils/calibration-noise.js')), 'Toolasha.Utils.calibrationNoise'],
     [normalize(join(__dirname, 'src/utils/class-weapon.js')), 'Toolasha.Utils.classWeapon'],
     // Tracks the visible viewport — address bar and on-screen keyboard — and
     // publishes it as a CSS property. It holds the listener registration and

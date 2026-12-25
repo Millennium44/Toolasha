@@ -218,4 +218,16 @@ describe('scroll simulator', () => {
 
         expect(game.saved['scroll_simulation_char2']).toBeUndefined();
     });
+
+    test('a loadout named like a word every object inherits has its own scrolls, and only when saved', async () => {
+        game.snapshotName = 'constructor';
+        expect(scrollSimulator.getScrollSetForActionType('/action_types/milking')).toEqual(new Set());
+        expect(scrollSimulator.getScrollsForLoadout('constructor')).toEqual(new Set());
+
+        game.saved = { scroll_simulation_char1: { constructor: ['scroll_a'] } };
+        scrollSimulator.scrollsByLoadout = {};
+        scrollSimulator.initialized = false;
+        await scrollSimulator.initialize();
+        expect(scrollSimulator.getScrollSetForActionType('/action_types/milking')).toEqual(new Set(['scroll_a']));
+    });
 });

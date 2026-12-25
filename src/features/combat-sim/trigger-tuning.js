@@ -859,6 +859,43 @@ export function mean(xs) {
     return xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0;
 }
 
+/** Smallest win rate the expected-attempts figure counts, as the Upgrade tab's rule */
+const WIN_RATE_FLOOR = 0.001;
+
+/**
+ * One setup's expected attempts to clear its labyrinth fights, as one figure per seed. The mean of the list is
+ * the figure from each fight's wins pooled over every seed; the spread is that figure's own error (jackknife:
+ * what it moves by when a seed is left out), so two setups' lists can go straight into `pairedDiff`.
+ *
+ * One over a win rate is not linear: a seed that happened to win a hard fight twice instead of six times counts
+ * for three times the attempts, so the mean of each seed's own attempts overstates both a hard fight and
+ * whatever is saved on it. Pooling the wins first does not.
+ * @param {Array<Object>} samples - One per seed, with `fights: [{ wins, trials }]`; without them each
+ *   sample's own `attempts` is used as it is
+ * @returns {Array<number>} One per sample
+ */
+export function attemptsPerSeed(samples) {
+    const n = samples.length;
+    if (!samples.every((s) => Array.isArray(s?.fights))) return samples.map((s) => Number(s?.attempts) || 0);
+    const pooled = (skip) =>
+        (samples[0]?.fights || []).reduce((sum, _, i) => {
+            let wins = 0;
+            let trials = 0;
+            samples.forEach((s, k) => {
+                if (k === skip) return;
+                wins += Number(s.fights[i]?.wins) || 0;
+                trials += Number(s.fights[i]?.trials) || 0;
+            });
+            // Never won reads as half a win: the rate it is known to be under
+            return sum + 1 / Math.max(WIN_RATE_FLOOR, Math.max(wins, 0.5) / Math.max(trials, 1));
+        }, 0);
+    const all = pooled(-1);
+    if (n < 2) return samples.map(() => all);
+    const without = samples.map((_, k) => pooled(k));
+    const middle = mean(without);
+    return without.map((x) => all + (n - 1) * (middle - x));
+}
+
 /**
  * Paired difference between two score lists measured on the same seeds.
  * @param {Array<number>} a - Candidate scores, one per seed
@@ -1276,7 +1313,7 @@ export async function runTriggerSearch({
             deaths: mean(ms.map((m) => m.deaths)),
             dps: mean(ms.map((m) => m.dps)),
             encounters: mean(ms.map((m) => m.encounters)),
-            attempts: mean(ms.map((m) => m.attempts)),
+            attempts: mean(attemptsPerSeed(baselineSamples)),
             failedRuns: mean(ms.map((m) => m.failedRuns)),
         };
     })();
@@ -1299,6 +1336,13 @@ export async function runTriggerSearch({
             set.map((s) => objectiveScore(scopeMetrics(s, scopeHrids), baseScope, objective, { withProfit }))
         );
     };
+    // The gain a comparison reports. In the labyrinth it comes from the wins pooled over the seeds, while the
+    // choices keep testing each seed's own attempts: that test finds more real gains on a hard fight and is as
+    // rarely fooled, but its mean overstates the saving (see `attemptsPerSeed`)
+    const shownDiff = (winnerSamples, referenceSamples, diff) =>
+        objective === LAB_OBJECTIVE
+            ? pairedDiff(attemptsPerSeed(referenceSamples), attemptsPerSeed(winnerSamples))
+            : diff;
     const profitNotes = () => ({
         profitLeftOut,
         unpriced: [...unpricedSeen].sort(),
@@ -1382,7 +1426,10 @@ export async function runTriggerSearch({
         let bestIndex = 1;
         for (let i = 2; i < entries.length; i++) if (means[i] > means[bestIndex]) bestIndex = i;
         const bestDiff = grid.length > 0 ? pairedDiff(scores[bestIndex], scores[0]) : { mean: 0, se: Infinity };
-        if (grid.length > 0) noteBest(t, t.original, entries[bestIndex], bestDiff, 'screen');
+        if (grid.length > 0) {
+            const shown = shownDiff(measured[bestIndex], measured[0], bestDiff);
+            noteBest(t, t.original, entries[bestIndex], shown, 'screen');
+        }
         screen.push({
             tunable: t,
             range: Math.max(...means) - Math.min(...means),
@@ -1432,7 +1479,10 @@ export async function runTriggerSearch({
             aborted,
         });
         if (!selection || stopped()) return false;
-        if (selection.winner !== before) noteBest(t, before, selection.winner, selection.diff, 'select');
+        if (selection.winner !== before) {
+            const shown = shownDiff(selection.winnerSamples, selection.referenceSamples, selection.diff);
+            noteBest(t, before, selection.winner, shown, 'select');
+        }
         // The selection gain is inflated by having been chosen; half the bar is a cheap way to skip hopeless ones
         if (selection.winner === before || selection.diff.mean < minGain / 2) return false;
 
@@ -1459,7 +1509,8 @@ export async function runTriggerSearch({
             diff = pairedDiff(winnerScores, referenceScores);
             verdict = sequentialVerdict(diff, look, looks.length, minGain);
         }
-        if (diff) noteBest(t, before, selection.winner, diff, 'confirm');
+        const shown = diff && shownDiff(winnerSamples, referenceSamples, diff);
+        if (shown) noteBest(t, before, selection.winner, shown, 'confirm');
         if (verdict !== 'accept') return false;
         // Accepted on three terms with its own item unpriced: the gold it costs was never seen
         if (ownItemUnpriced(t, [winnerSamples, referenceSamples])) {
@@ -1469,7 +1520,7 @@ export async function runTriggerSearch({
 
         state.get(t.key).current = selection.winner;
         overrides[t.key] = selection.winner;
-        record(t, diff, winnerSamples, referenceSamples);
+        record(t, shown, winnerSamples, referenceSamples);
         return true;
     };
 
@@ -1524,9 +1575,10 @@ export async function runTriggerSearch({
             const diff = pairedDiff(tunedScores, origScores);
             const a = metricsMean(tuned, scopeHrids);
             const b = metricsMean(orig, scopeHrids);
+            const shown = shownDiff(tuned, orig, diff);
             combined = {
-                deltaScore: diff.mean,
-                se: diff.se,
+                deltaScore: shown.mean,
+                se: shown.se,
                 deltaXp: a.xp - b.xp,
                 deltaProfit: a.profit - b.profit,
                 deltaDeaths: a.deaths - b.deaths,

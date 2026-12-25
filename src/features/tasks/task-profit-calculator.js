@@ -62,7 +62,8 @@ export function valueOfRewardItem(itemHrid) {
  *
  * @returns {{tokenValue: number|null, giftPerTaskPoint: number|null, bestShopItemHrid?: string,
  *   bestShopTokenCost?: number, partialDrops?: number, isPartial?: boolean,
- *   giftPartialDrops?: number, giftIsPartial?: boolean, error: string|null}} Token value
+ *   isEstimated?: boolean, giftPartialDrops?: number, giftIsPartial?: boolean, giftIsEstimated?: boolean,
+ *   error: string|null}} Token value
  *   breakdown or error state
  */
 export function calculateTaskTokenValue() {
@@ -108,10 +109,13 @@ export function calculateTaskTokenValue() {
         // the token value is a floor
         partialDrops: best.partialDrops || 0,
         isPartial: (best.partialDrops || 0) > 0,
+        // Contents priced only by the game's value map: the figure stands, but it is an estimate
+        isEstimated: (best.estimatedDrops || 0) > 0,
         // Purple's Gift is priced independently of the Task Shop line above — a shop line
         // that priced cleanly does not mean the gift's own contents did.
         giftPartialDrops,
         giftIsPartial,
+        giftIsEstimated: (giftResult?.estimatedCount || 0) > 0,
         error: null,
     };
 }
@@ -141,14 +145,16 @@ export function valueTaskRewards(tokenData, { coins = 0, tokens = 0 } = {}) {
  * claim. The wording is the expected-value tooltip's, so the two agree.
  *
  * @param {number} value - The figure to render
- * @param {{isPartial?: boolean, partialDrops?: number}|null} tokenData - From
+ * A leading "~" marks a figure resting on value-map estimates, as it does there.
+ *
+ * @param {{isPartial?: boolean, partialDrops?: number, isEstimated?: boolean}|null} tokenData - From
  *   {@link calculateTaskTokenValue}
  * @param {Function} [format] - Number formatter, e.g. formatKMB
  * @param {boolean} [compact] - Omit the drop count, for a space-constrained tile
  * @returns {string} Display string
  */
 export function formatTokenFigure(value, tokenData, format = (n) => String(Math.round(n)), compact = false) {
-    const figure = format(value);
+    const figure = `${tokenData?.isEstimated ? '~' : ''}${format(value)}`;
     if (!tokenData?.isPartial) return figure;
     if (compact) return `\u2265 ${figure}`;
 
@@ -189,6 +195,8 @@ export function calculateTaskRewardValue(coinReward, taskTokenReward) {
     const purpleGiftValue = taskTokenReward * tokenData.giftPerTaskPoint;
     const tokenRewardIsPartial = taskTokenReward > 0 && Boolean(tokenData.isPartial);
     const giftRewardIsPartial = taskTokenReward > 0 && Boolean(tokenData.giftIsPartial);
+    const tokenRewardIsEstimated = taskTokenReward > 0 && Boolean(tokenData.isEstimated);
+    const giftRewardIsEstimated = taskTokenReward > 0 && Boolean(tokenData.giftIsEstimated);
 
     return {
         coins: coinReward,
@@ -198,6 +206,9 @@ export function calculateTaskRewardValue(coinReward, taskTokenReward) {
         isPartial: tokenRewardIsPartial || giftRewardIsPartial,
         tokenRewardIsPartial,
         giftRewardIsPartial,
+        isEstimated: tokenRewardIsEstimated || giftRewardIsEstimated,
+        tokenRewardIsEstimated,
+        giftRewardIsEstimated,
         tokenPartialDrops: tokenRewardIsPartial ? tokenData.partialDrops || 0 : 0,
         giftPartialDrops: giftRewardIsPartial ? tokenData.giftPartialDrops || 0 : 0,
         breakdown: {
@@ -620,6 +631,7 @@ export async function calculateTaskProfit(taskData) {
         bestAlternativePerHour,
         hasMissingPrices,
         isPartial: Boolean(rewardValue.isPartial),
+        isEstimated: Boolean(rewardValue.isEstimated),
         rewards: rewardValue,
         action: actionProfit,
         taskInfo: taskInfo,

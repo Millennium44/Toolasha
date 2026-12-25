@@ -14,6 +14,9 @@
  *    their own seeds.
  * 3. Confirm the best on fresh seeds with the threshold search's own rule (a sequential paired t test,
  *    at least `minGain` attempts saved).
+ *    A conditional winner is confirmed beside the better of the two simple choices, "always" and the game's own
+ *    default rows, on the same seeds; when that one is confirmed too and the difference is within noise, the
+ *    simple one is offered, with its own figure.
  * 4. Check every accepted change together against the starting rows on seeds nothing above has seen.
  *
  * Measuring is injected, so the staged logic is testable without the simulator. It only ever simulates;
@@ -29,6 +32,7 @@ import {
     confirmLooks,
     mean,
     pairedDiff,
+    attemptsPerSeed,
     sequentialVerdict,
 } from './trigger-tuning.js';
 
@@ -140,7 +144,7 @@ export function sameRows(a, b) {
  * @param {Object} gameData - Game data payload
  * @param {string} [include] - 'both', 'abilities' or 'consumables'
  * @returns {Array<{key: string, slotType: string, slotIndex: number, itemHrid: string, itemName: string,
- *   rows: Array<Object>, fromDefault: boolean}>}
+ *   rows: Array<Object>, fromDefault: boolean, defaultRows: Array<Object>}>}
  */
 export function conditionSlots(dto, gameData, include = 'both') {
     const out = [];
@@ -161,6 +165,7 @@ export function conditionSlots(dto, gameData, include = 'both') {
                 itemName: detail?.name || slot.hrid.split('/').pop().replace(/_/g, ' '),
                 rows,
                 fromDefault,
+                defaultRows: activeRows({ hrid: slot.hrid }, slotType, gameData).rows,
             });
         });
     }
@@ -172,15 +177,19 @@ export function conditionSlots(dto, gameData, include = 'both') {
  * @param {Object} dto - Player DTO
  * @param {Object} gameData - Game data payload
  * @param {Array<string>} monsterHrids - The fights' monsters
+ * @param {Map<string, number>|null} [monsterTiers] - The highest tier each monster is met at: an ability it only
+ *   has from a higher tier is not in play. Null (the labyrinth, where every monster has its whole kit) counts all
  * @returns {{monsterSelf: Array<string>, monsterOnMe: Array<string>, mine: Array<string>,
  *   myOnTarget: Array<string>, bySlot: Map<string, Array<string>>}} Buff unique hrids; `bySlot` keys a
  *   slot key to the buffs that slot itself grants its owner
  */
-export function buffsInPlay(dto, gameData, monsterHrids) {
+export function buffsInPlay(dto, gameData, monsterHrids, monsterTiers = null) {
     const monsterSelf = [];
     const monsterOnMe = [];
     for (const hrid of monsterHrids || []) {
+        const tier = monsterTiers ? (monsterTiers.get(hrid) ?? 0) : Infinity;
         for (const entry of gameData?.combatMonsterDetailMap?.[hrid]?.abilities || []) {
+            if ((entry?.minDifficultyTier || 0) > tier) continue;
             const sides = abilityBuffSides(gameData?.abilityDetailMap?.[entry?.abilityHrid]);
             monsterSelf.push(...sides.own);
             monsterOnMe.push(...sides.foe);
@@ -227,12 +236,22 @@ export function buffsInPlay(dto, gameData, monsterHrids) {
  * @param {Object} params.dto - Player DTO
  * @param {Object} params.gameData - Game data payload
  * @param {Array<string>} params.monsterHrids - The fights' monsters
+ * @param {Map<string, number>|null} [params.monsterTiers] - As `buffsInPlay` takes it
  * @param {{hp: number, mp: number}} [params.pools] - The player's max HP and MP
  * @param {number} [params.enemyHp] - The fights' largest monster max HP
  * @param {number} [params.cap] - Most conditions
  * @returns {Array<Object>} Rows `{ dependencyHrid, conditionHrid, comparatorHrid, value }`
  */
-export function buildConditionCandidates({ slot, dto, gameData, monsterHrids, pools, enemyHp, cap = CONDITION_CAP }) {
+export function buildConditionCandidates({
+    slot,
+    dto,
+    gameData,
+    monsterHrids,
+    monsterTiers = null,
+    pools,
+    enemyHp,
+    cap = CONDITION_CAP,
+}) {
     const condMap = gameData?.combatTriggerConditionDetailMap || {};
     const depMap = gameData?.combatTriggerDependencyDetailMap || {};
     const out = [];
@@ -253,7 +272,7 @@ export function buildConditionCandidates({ slot, dto, gameData, monsterHrids, po
             push(row(dependencyHrid, cond, CMP_INACTIVE));
         }
     };
-    const inPlay = buffsInPlay(dto, gameData, monsterHrids);
+    const inPlay = buffsInPlay(dto, gameData, monsterHrids, monsterTiers);
 
     buffRows(inPlay.monsterSelf, DEP_TARGET);
 
@@ -374,7 +393,7 @@ export function combineSurvivors(survivors, currentRows) {
 
 /**
  * Fight sims a condition search will run at most, per fight in the group: the screen of every
- * candidate, the pairing stage, a confirmation per slot, and the all-together check.
+ * candidate, the pairing stage, a confirmation per slot (with a simpler choice beside it), and the all-together check.
  * @param {Array<number>} candidateCounts - Single conditions per slot (the screen adds the "always" row list)
  * @param {Object} precision - A PRECISIONS entry
  * @returns {number} Sims per fight
@@ -382,19 +401,22 @@ export function combineSurvivors(survivors, currentRows) {
 export function estimateConditionSimsPerFight(candidateCounts, precision) {
     const seeds = precision?.seeds || 4;
     const confirmSeeds = Math.max(CONFIRM_SEEDS_MIN, seeds);
-    // The reference, the survivors, "always", their pairs, each survivor with the current rows, and the screen's best
-    // current-AND-X entries
-    const pairEntries = 1 + SCREEN_KEEP + 1 + (SCREEN_KEEP * (SCREEN_KEEP - 1)) / 2 + SCREEN_KEEP + SCREEN_KEEP;
+    // The reference, the survivors, "always" and the game's default, the survivors' pairs, each survivor with the
+    // current rows, and the screen's best current-AND-X entries
+    const pairEntries = 1 + SCREEN_KEEP + 2 + (SCREEN_KEEP * (SCREEN_KEEP - 1)) / 2 + SCREEN_KEEP + SCREEN_KEEP;
     let total = 0;
     for (const count of candidateCounts) {
         // Screen: the current rows, each single, "always", and (at most) the current rows with each single
-        total += (1 + count + 1 + count) * SCREEN_SEEDS + pairEntries * seeds + 2 * confirmSeeds;
+        total += (1 + count + 1 + count) * SCREEN_SEEDS + pairEntries * seeds + 3 * confirmSeeds;
     }
     return candidateCounts.length > 0 ? total + 2 * confirmSeeds : 0;
 }
 
 /** Score of one sample: fewer expected attempts is better */
 const scoreOf = (sample) => -(Number(sample?.attempts) || 0);
+
+/** Scores the Lab's reported gains are read from, wins pooled over the seeds (the choices test `scoreOf`) */
+const pooledScores = (samples) => attemptsPerSeed(samples).map((attempts) => -attempts);
 
 /**
  * Run the staged condition search against an injected measure.
@@ -432,8 +454,12 @@ export async function runConditionSearch({
     aborted,
     overBudget,
     onProgress,
-    scoreSets = (sets) => sets.map((set) => set.map(scoreOf)),
+    scoreSets: givenScoreSets = null,
 }) {
+    const scoreSets = givenScoreSets ?? ((sets) => sets.map((set) => set.map(scoreOf)));
+    // What a comparison reports: its own scores, or for the Lab the pooled ones, which do not overstate a hard fight
+    const shownDiff = (candidate, reference, diff) =>
+        givenScoreSets ? diff : pairedDiff(pooledScores(candidate), pooledScores(reference));
     const seeds = precision?.seeds || 4;
     const confirmSeeds = Math.max(CONFIRM_SEEDS_MIN, seeds);
     const accepted = {};
@@ -529,10 +555,15 @@ export async function runConditionSearch({
         // Ranked by screen mean whatever the sign: two halves that only help together can each look
         // slightly worse alone, so a positive mean is not required to earn a place in the pairing stage
         const ranked = replacements
-            .map((entry, i) => ({ ...entry, diff: pairedDiff(...scoreSets([measured[i], refScreen])) }))
+            .map((entry, i) => ({
+                ...entry,
+                samples: measured[i],
+                diff: pairedDiff(...scoreSets([measured[i], refScreen])),
+            }))
             .sort((a, b) => b.diff.mean - a.diff.mean);
         if (ranked.length === 0) continue;
-        noteBest(slot, ranked[0].rows, ranked[0].kind, ranked[0].diff, 'screen');
+        const top = ranked[0];
+        noteBest(slot, top.rows, top.kind, shownDiff(top.samples, refScreen, top.diff), 'screen');
         // "Always" competes for a place in the pairing stage but never displaces one of the top real singles,
         // the only rows the AND-pairs are built from
         const replaceRanked = ranked.filter((c) => c.kind !== 'and-current');
@@ -540,16 +571,23 @@ export async function runConditionSearch({
             .filter((c) => c.kind !== 'always')
             .slice(0, SCREEN_KEEP)
             .map((c) => c.rows);
-        const alwaysEntry = replaceRanked.slice(0, SCREEN_KEEP).find((c) => c.kind === 'always');
         const topAndCurrent = ranked.filter((c) => c.kind === 'and-current').slice(0, SCREEN_KEEP);
 
         // 2. Pairing: the survivors again, their AND-pairs and each with the current rows, on new seeds
         progress(`Conditions: combining for ${slot.itemName}`);
         const pairStream = `cpair:${slot.key}`;
+        // The simple choices go first, so a condition that never matters (it scores exactly the same) loses the tie
+        const defaults = slot.defaultRows || [];
+        const simple = [
+            ...(reference.length > 0 ? [{ rows: [], kind: 'always' }] : []),
+            ...(defaults.length > 0 && !sameRows(defaults, reference) ? [{ rows: defaults, kind: 'default' }] : []),
+        ];
         const entries = [
-            ...survivors.map((rows) => ({ rows, kind: 'replace' })),
-            ...(alwaysEntry ? [{ rows: alwaysEntry.rows, kind: 'always' }] : []),
-            ...combineSurvivors(survivors, reference),
+            ...simple,
+            ...[
+                ...survivors.map((rows) => ({ rows, kind: 'replace' })),
+                ...combineSurvivors(survivors, reference),
+            ].filter((e) => !sameRows(e.rows, defaults)),
         ];
         // The best current-AND-X entries of the screen compete on their own merit
         for (const c of topAndCurrent) {
@@ -566,13 +604,23 @@ export async function runConditionSearch({
         );
         if (stopped() || !refPair || entryPair.some((m) => !m)) break;
         let best = null;
+        let bestSimple = null;
         entries.forEach((entry, i) => {
-            const diff = pairedDiff(...scoreSets([entryPair[i], refPair]));
-            if (!best || diff.mean > best.diff.mean) best = { ...entry, diff };
+            const measuredEntry = {
+                ...entry,
+                diff: pairedDiff(...scoreSets([entryPair[i], refPair])),
+                samples: entryPair[i],
+            };
+            if (!best || measuredEntry.diff.mean > best.diff.mean) best = measuredEntry;
+            if (i < simple.length && (!bestSimple || measuredEntry.diff.mean > bestSimple.diff.mean)) {
+                bestSimple = measuredEntry;
+            }
         });
         // The pick is inflated by having been chosen; half the bar skips hopeless confirmations
-        if (best) noteBest(slot, best.rows, best.kind, best.diff, 'pair');
+        if (best) noteBest(slot, best.rows, best.kind, shownDiff(best.samples, refPair, best.diff), 'pair');
         if (!best || best.diff.mean < minGain / 2) continue;
+        // Confirmed beside the winner, unless it is the winner or is as hopeless as the bar above
+        const rival = bestSimple && bestSimple !== best && bestSimple.diff.mean >= minGain / 2 ? bestSimple : null;
 
         // 3. Confirm on fresh seeds, sequentially, as the threshold search does
         progress(`Conditions: confirming ${slot.itemName}`);
@@ -580,31 +628,46 @@ export async function runConditionSearch({
         const looks = confirmLooks(confirmSeeds);
         let refSamples = [];
         let winSamples = [];
+        let rivalSamples = [];
         let diff = null;
         let verdict = 'continue';
         for (let look = 0; look < looks.length && verdict === 'continue'; look++) {
             const from = look > 0 ? looks[look - 1] : 0;
             const count = looks[look] - from;
-            if (!fits(2 * count)) break;
-            const [moreRef, moreWin] = await Promise.all([
+            if (!fits((rival ? 3 : 2) * count)) break;
+            const [moreRef, moreWin, moreRival] = await Promise.all([
                 measure(at(reference), { stream: confirmStream, count, offset: from, stage: 'confirm' }),
                 measure(at(best.rows), { stream: confirmStream, count, offset: from, stage: 'confirm' }),
+                rival ? measure(at(rival.rows), { stream: confirmStream, count, offset: from, stage: 'confirm' }) : [],
             ]);
-            if (!moreRef || !moreWin || stopped()) break;
+            if (!moreRef || !moreWin || !moreRival || stopped()) break;
             refSamples = refSamples.concat(moreRef);
             winSamples = winSamples.concat(moreWin);
+            rivalSamples = rivalSamples.concat(moreRival);
             diff = pairedDiff(...scoreSets([winSamples, refSamples]));
             verdict = sequentialVerdict(diff, look, looks.length, minGain);
         }
         if (stopped() || capped) break;
+        // Within noise of the winner and itself believed against the current rows: the simpler choice is offered.
+        // Its figure is its own, and the all-together check below measures it again on fresh seeds
+        if (verdict === 'accept' && rival) {
+            const own = pairedDiff(...scoreSets([rivalSamples, refSamples]));
+            const lead = pairedDiff(...scoreSets([winSamples, rivalSamples]));
+            if (accepts(own, minGain) && !accepts(lead, 0)) {
+                best = rival;
+                winSamples = rivalSamples;
+                diff = own;
+            }
+        }
+        const shown = diff && shownDiff(winSamples, refSamples, diff);
         if (verdict !== 'accept') {
-            if (diff) noteBest(slot, best.rows, best.kind, diff, 'confirm');
+            if (shown) noteBest(slot, best.rows, best.kind, shown, 'confirm');
             continue;
         }
 
         // Recorded now so a slot the all-together check later rejects reports this fresh-seed figure, not the
         // pairing stage's selection-biased one
-        noteBest(slot, best.rows, best.kind, diff, 'confirm');
+        noteBest(slot, best.rows, best.kind, shown, 'confirm');
         accepted[slot.key] = best.rows;
         changes.push({
             key: slot.key,
@@ -615,9 +678,9 @@ export async function runConditionSearch({
             fromRows: reference,
             toRows: best.rows,
             kind: best.kind,
-            deltaScore: diff.mean,
-            se: diff.se,
-            seeds: diff.n,
+            deltaScore: shown.mean,
+            se: shown.se,
+            seeds: shown.n,
         });
     }
 
@@ -634,12 +697,13 @@ export async function runConditionSearch({
     if (!before || !after || stopped()) return done();
     const diff = pairedDiff(...scoreSets([after, before]));
     const reliable = accepts(diff, minGain);
+    const shown = shownDiff(after, before, diff);
     const combined = {
-        deltaScore: diff.mean,
-        se: diff.se,
+        deltaScore: shown.mean,
+        se: shown.se,
         seeds: diff.n,
-        attemptsBefore: mean(before.map((s) => Number(s?.attempts) || 0)),
-        attemptsAfter: mean(after.map((s) => Number(s?.attempts) || 0)),
+        attemptsBefore: mean(attemptsPerSeed(before)),
+        attemptsAfter: mean(attemptsPerSeed(after)),
     };
     return done({
         changes: reliable ? changes : [],

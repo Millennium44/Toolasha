@@ -6,8 +6,8 @@
  * The panel answers one question a per-action figure never can: is this
  * calculator *systematically* wrong about this skill? A single run says nothing
  * — drops are random and a rare find swamps any modelling error — so the tile
- * and the panel both lead with the median deviation across runs, and only call a
- * gap persistent once enough runs agree on it.
+ * and the panel show the median deviation across runs as the typical run, and
+ * call a gap only when the pooled totals are off by more than luck explains.
  *
  * Drawing is all this file does. The arithmetic is in `calibration-math.js`, and
  * the pairs come from `prediction-calibration.js` — including combat pairs,
@@ -51,26 +51,28 @@ import {
     DEFAULT_GAP_PERCENT,
     DEFAULT_MIN_SAMPLES,
 } from './calibration-math.js';
+import { noiseOfRecord } from '../../utils/calibration-noise.js';
 
 /**
- * A median's color, dimmed while too few runs back it to call a gap: the per-action and per-version
- * folds withhold such a figure outright, and a group figure on few runs must not read as a finding either.
- * @param {{text: string, color: string}} gap - From `signedPercent`
- * @param {number} rated - Runs behind the median
+ * The color a verdict earns. A median alone earns none: see `calibrationVerdict`.
+ * @param {{state: string}|undefined} verdict
  * @returns {string}
  */
-function gapColor(gap, rated) {
-    return rated >= DEFAULT_MIN_SAMPLES ? gap.color : ROW_COLORS.dim;
+function verdictColor(verdict) {
+    if (verdict?.state === 'off') return ROW_COLORS.bad;
+    return verdict?.state === 'on_target' ? ROW_COLORS.good : ROW_COLORS.dim;
 }
 
 /**
- * Say under a deviation that too few runs back it to call a gap. In the open, not on hover: dim alone reads as style.
- * @param {HTMLElement} card - The card the deviation is on
- * @param {number} rated - Runs behind the median
+ * A verdict in words, with the totals and the luck allowance behind it.
+ * @param {Object} verdict - From `calibrationVerdict`
+ * @returns {string}
  */
-function noteTooFew(card, rated) {
-    if (rated >= DEFAULT_MIN_SAMPLES) return;
-    card.appendChild(panelNote(`Too few runs to call a gap (${rated} of ${DEFAULT_MIN_SAMPLES})`));
+function verdictLine(verdict) {
+    if (verdict.deviation === null) return 'Not enough runs to tell';
+    const figures = `totals ${signedPercent(verdict.deviation, DEFAULT_GAP_PERCENT).text}, luck ±${Math.ceil(verdict.allowance)}%`;
+    if (verdict.state === 'off') return `${verdict.deviation < 0 ? 'Reads high' : 'Reads low'}: ${figures}`;
+    return verdict.state === 'on_target' ? `On target: ${figures}` : `Not enough runs to tell: ${figures}`;
 }
 
 /**
@@ -332,7 +334,7 @@ function drawCombatCaveats(card, combatRecords) {
 function drawCombatXpSplit(card, combatRecords) {
     if (!combatRecords.length) return;
 
-    const split = xpGoldSplit(combatRecords);
+    const split = xpGoldSplit(combatRecords, { noiseOf: noiseOfRecord });
     const xpGap = split.xpDeviation === null ? null : signedPercent(split.xpDeviation, DEFAULT_GAP_PERCENT);
 
     card.appendChild(
@@ -358,7 +360,7 @@ function drawCombatXpSplit(card, combatRecords) {
         panelLine(
             'XP vs gold',
             split.text,
-            split.verdict === 'insufficient'
+            split.verdict === 'insufficient' || split.verdict === 'gold_unknown'
                 ? ROW_COLORS.dim
                 : split.verdict === 'aligned'
                   ? ROW_COLORS.good
@@ -382,8 +384,9 @@ function drawCombatXpSplit(card, combatRecords) {
 function drawCombatCohorts(card, combatRecords) {
     if (!combatRecords.length) return;
 
-    const split = cohortSplit(combatRecords);
-    const decided = split.verdict !== 'insufficient';
+    const split = cohortSplit(combatRecords, { noiseOf: noiseOfRecord });
+    const unjudged = split.verdict === 'unjudged';
+    const decided = split.verdict !== 'insufficient' && !unjudged;
 
     card.appendChild(
         panelLine(
@@ -395,6 +398,8 @@ function drawCombatCohorts(card, combatRecords) {
                 'never folded into either side.'
         )
     );
+    // The card's own Verdict line has already said there is none for combat
+    if (unjudged) return;
     card.appendChild(
         panelLine(
             'Cohort verdict',
@@ -453,7 +458,7 @@ function foldHeading(label, open, onToggle, title = '') {
  * @param {Array<Object>} groupRecords - That group's records
  */
 function drawActionSplit(card, group, groupRecords) {
-    const split = actionSplit(groupRecords);
+    const split = actionSplit(groupRecords, { noiseOf: noiseOfRecord });
     if (!split.actions.length) return;
 
     const open = expandedGroups.has(group.actionType);
@@ -478,7 +483,7 @@ function drawActionSplit(card, group, groupRecords) {
             panelLine(
                 `  ${actionLabel(action.actionHrid)} (${action.rated})`,
                 gap ? gap.text : action.text,
-                gap ? gap.color : ROW_COLORS.dim,
+                verdictColor(action.verdict),
                 action.decided
                     ? `${action.rated} runs of this action, median deviation.`
                     : `${action.rated} runs is too few for this action to be judged on its own, ` +
@@ -532,7 +537,7 @@ function cohortLabel(cohort) {
  * @param {Array<Object>} groupRecords - That group's records
  */
 function drawVersionSplit(card, group, groupRecords) {
-    const split = versionSplit(groupRecords);
+    const split = versionSplit(groupRecords, { noiseOf: noiseOfRecord });
     // One cohort is not a comparison — it is the group median with a version
     // written next to it, and drawing it would invite reading a trend into it
     if (split.cohorts.length < 2) return;
@@ -580,7 +585,7 @@ function drawVersionSplit(card, group, groupRecords) {
             panelLine(
                 `  ${cohortLabel(cohort)} (${cohort.rated})`,
                 gap ? gap.text : cohort.text,
-                gap ? gap.color : ROW_COLORS.dim,
+                verdictColor(cohort.verdict),
                 cohort.decided
                     ? remaining
                     : `${cohort.rated} pairs is too few for this version to be judged on its own, so no ` +
@@ -599,9 +604,10 @@ function drawVersionSplit(card, group, groupRecords) {
             split.movement.text,
             split.movement.decidable && split.movement.verdict !== 'steady' ? ROW_COLORS.gold : ROW_COLORS.dim,
             'The same runs priced twice, compared between the oldest and newest cohorts that can speak. ' +
-                'Both series shifting together is the market being worth different coins; only the ' +
-                'ask-priced one shifting is the spread moving: selling at the ask changed value, not the ' +
-                'goods. Both series are the raw ask and bid figures, whatever your Buy and Sell sides. ' +
+                'The middle of the two series moving is the market being worth different coins; the gap ' +
+                'between them changing is the spread. Both are said when both moved, and a market move only ' +
+                'when luck cannot explain it. Both series are the raw ask and bid figures, whatever your Buy ' +
+                'and Sell sides. ' +
                 'This says what moved at a boundary, not what caused it.'
         )
     );
@@ -644,31 +650,40 @@ function drawBidSpread(card, groupRecords) {
 function drawGroup(body, group, all) {
     const gap = group.medianDeviation === null ? null : signedPercent(group.medianDeviation, DEFAULT_GAP_PERCENT);
     const card = panelCard(body, titleCase(group.actionType));
+    const combat = group.actionType === 'combat';
 
     card.appendChild(panelLine('Predicted', perHour(group.predictedMean), ROW_COLORS.dim));
     card.appendChild(panelLine('Actual', perHour(group.actualMean), ROW_COLORS.gold));
     card.appendChild(
         panelLine(
-            `Deviation (median of ${group.rated})`,
+            `Typical run (median of ${group.rated})`,
             gap ? gap.text : '—',
-            gap ? gapColor(gap, group.rated) : ROW_COLORS.dim,
-            'Negative means the run paid less than the calculator predicted.'
+            verdictColor(group.verdict),
+            'Negative means the run paid less than the calculator predicted. Where much of the value is a rare drop ' +
+                'most runs miss it, so this reads low for an exact calculator' +
+                (combat ? '.' : '; the verdict line below judges totals.') +
+                (group.rated < DEFAULT_MIN_SAMPLES
+                    ? ` Fewer than ${DEFAULT_MIN_SAMPLES} runs is too few to call a gap.`
+                    : '')
         )
     );
-    noteTooFew(card, group.rated);
 
-    if (group.flagged) {
-        card.appendChild(
-            panelLine(
-                'Persistent gap',
-                group.direction === 'optimistic' ? 'Calculator too optimistic' : 'Calculator too pessimistic',
-                ROW_COLORS.bad,
-                // A median past the band says at least half the runs miss that way, not that all of them do
-                `The median of ${group.rated} runs is off by ${DEFAULT_GAP_PERCENT}% or more: at least half of ` +
-                    'them missed the same way.'
-            )
-        );
-    }
+    card.appendChild(
+        combat
+            ? panelLine(
+                  'Verdict',
+                  'None: luck cannot be judged for combat',
+                  ROW_COLORS.dim,
+                  'Combat has no drop table to read, so how much of a gap is luck is unknown and none is called.'
+              )
+            : panelLine(
+                  'Verdict',
+                  verdictLine(group.verdict),
+                  verdictColor(group.verdict),
+                  'All runs added up against the forecast for the same hours. The luck allowance comes from the drops ' +
+                      'each action can roll; a gap inside it is not called.'
+              )
+    );
 
     const groupRecords = (all || []).filter((record) => (record.actionType || 'unknown') === group.actionType);
     drawBidSpread(card, groupRecords);
@@ -688,7 +703,7 @@ function drawGroup(body, group, all) {
  * @param {Array<Object>} all - Every record
  */
 function drawTrend(body, all) {
-    const series = dailySeries(all, { days: 7 });
+    const series = dailySeries(all, { days: 7, noiseOf: noiseOfRecord });
     if (series.length < 2) return;
 
     const card = panelCard(body, 'Last 7 days');
@@ -698,7 +713,7 @@ function drawTrend(body, all) {
             panelLine(
                 `${day.day} (${day.samples})`,
                 `${perHour(day.predictedMean)} → ${perHour(day.actualMean)}  ${gap ? gap.text : ''}`,
-                gap ? gap.color : ROW_COLORS.dim
+                verdictColor(day.verdict)
             )
         );
     }
@@ -727,7 +742,8 @@ function drawRecent(body, all) {
                 isCombat ? combatZoneLabel(record) : `${titleCase(record.actionType)} ×${record.actionCount}`,
                 `${perHour(record.predicted)} → ${perHour(actualOf(record))}  ${gap ? gap.text : ''}` +
                     (isCombat && record.fingerprintMatch !== true ? ' ⚠' : ''),
-                gap ? gap.color : ROW_COLORS.dim,
+                // One run is not judged, so it wears no verdict color
+                undefined,
                 tooltip
             )
         );
@@ -962,7 +978,7 @@ export const calibrationPanel = createPanel({
         }
 
         if (all.length) {
-            const summary = summarizeCalibration(all);
+            const summary = summarizeCalibration(all, { noiseOf: noiseOfRecord });
 
             const overall = panelCard(body, `Overall (${summary.overall.samples} runs)`);
             overall.appendChild(panelLine('Predicted', perHour(summary.overall.predictedMean), ROW_COLORS.dim));
@@ -972,13 +988,14 @@ export const calibrationPanel = createPanel({
                     ? null
                     : signedPercent(summary.overall.medianDeviation, DEFAULT_GAP_PERCENT);
             overall.appendChild(
-                panelLine(
-                    'Deviation',
-                    overallGap ? overallGap.text : '—',
-                    overallGap ? gapColor(overallGap, summary.overall.rated) : ROW_COLORS.dim
-                )
+                panelLine('Typical run', overallGap ? overallGap.text : '—', verdictColor(summary.overall.verdict))
             );
-            noteTooFew(overall, summary.overall.rated);
+            // Combat alone has no verdict to give, and its own card says why
+            if (summary.groups.some((group) => group.actionType !== 'combat')) {
+                overall.appendChild(
+                    panelLine('Verdict', verdictLine(summary.overall.verdict), verdictColor(summary.overall.verdict))
+                );
+            }
 
             for (const group of summary.groups) drawGroup(body, group, all);
         }
@@ -1016,24 +1033,35 @@ export function registerCalibrationRow() {
             const all = records();
             if (!all?.length) return blank(container);
 
-            const summary = summarizeCalibration(all);
-            // Groups are sorted by the size of their median, and the largest is most often the one with a
-            // single run behind it: with nothing flagged, a skill with enough runs to speak leads
-            const speaking = summary.groups.find(
-                (group) => group.rated >= DEFAULT_MIN_SAMPLES && group.medianDeviation !== null
-            );
-            const worst = summary.flagged[0] || speaking || summary.groups[0];
+            const summary = summarizeCalibration(all, { noiseOf: noiseOfRecord });
+            // A called gap leads, else a skill with a verdict, else the first with enough runs to show. Combat
+            // can have no verdict, so it shows only when there is no skill to
+            const skills = summary.groups.filter((group) => group.actionType !== 'combat');
+            const worst =
+                summary.flagged[0] ||
+                skills.find((group) => group.verdict.state !== 'unclear') ||
+                skills.find((group) => group.rated >= DEFAULT_MIN_SAMPLES) ||
+                skills[0] ||
+                summary.groups[0];
             if (!worst || worst.medianDeviation === null) return blank(container);
 
-            const gap = signedPercent(worst.medianDeviation, DEFAULT_GAP_PERCENT);
+            const { verdict } = worst;
+            const combat = worst.actionType === 'combat';
+            let figure = 'too early to tell';
+            if (combat) figure = `typical ${signedPercent(worst.medianDeviation, DEFAULT_GAP_PERCENT).text}`;
+            else if (verdict.state !== 'unclear') figure = signedPercent(verdict.deviation, DEFAULT_GAP_PERCENT).text;
             row(container, [
                 { text: titleCase(worst.actionType), color: ROW_COLORS.dim, ellipsis: true },
-                { text: gap.text, color: gapColor(gap, worst.rated), bold: worst.flagged },
+                {
+                    text: figure,
+                    color: verdictColor(verdict),
+                    bold: worst.flagged,
+                },
                 { text: `${worst.rated} runs`, color: ROW_COLORS.dim, push: true },
             ]);
             container.title =
                 `Predicted ${perHour(worst.predictedMean)}, actually ${perHour(worst.actualMean)}.` +
-                (worst.flagged ? '\nThis gap has held across enough runs to be real.' : '') +
+                `\n${combat ? 'No verdict: luck cannot be judged for combat' : verdictLine(verdict)}` +
                 '\nDouble-click for every skill measured.';
         },
         onOpen: () => calibrationPanel.toggle(),

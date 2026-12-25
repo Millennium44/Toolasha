@@ -813,6 +813,8 @@ function pickStep(trials, goalRate) {
 
 /** Simulations the improvement pass may spend after the greedy plan. */
 export const PLAN_IMPROVE_SIM_BUDGET = 120;
+/** Rows the last pass combines freely: every set of this many is few enough to list (2^14 at most) */
+const PLAN_COMBINE_ROWS = 14;
 
 /**
  * Build a good plan from the candidates to a goal.
@@ -828,8 +830,9 @@ export const PLAN_IMPROVE_SIM_BUDGET = 120;
  *
  * Greedy by value is not guaranteed cheapest, so a plan that reaches the goal
  * then gets a bounded improvement pass: drop any step, or swap a step for one or
- * two unchosen candidates, re-simulating the combination, keeping any cheaper
- * set that still meets the goal. The result is the best plan found, not a proof
+ * two unchosen candidates, then try the cheaper sets left whole (see
+ * `setsByPromise`), re-simulating the combination, keeping any cheaper set that
+ * still meets the goal. The result is the best plan found, not a proof
  * of the cheapest one.
  *
  * The pool is capped for speed. A plan that falls short while the cap left priced candidates out runs
@@ -965,6 +968,7 @@ async function planPass(params, shared, cap, reuse, retry) {
         }
     }
     let remaining = [...pool];
+    const gainOf = (row) => ranking?.goalDelta.get(row) || 0;
 
     while (!aborted && current.clearRate < goalRate - RATE_EPSILON) {
         // Closed off by what is already chosen: a slot is one choice
@@ -1044,6 +1048,7 @@ async function planPass(params, shared, cap, reuse, retry) {
             chosen: applied,
             rate: current.clearRate,
             pool,
+            gainOf,
             goalRate,
             measure: (set) => {
                 report(0.98, {
@@ -1070,6 +1075,7 @@ async function planPass(params, shared, cap, reuse, retry) {
         const better = await improvePlan({
             chosen,
             unchosen: pool.filter((row) => !chosen.includes(row)),
+            gainOf,
             reaches: (set) => {
                 report(0.98, {
                     current: 1,
@@ -1155,19 +1161,21 @@ async function planPass(params, shared, cap, reuse, retry) {
 
 /**
  * Raise a plan that fell short by swapping, one row at a time, the unchosen row that lifts the clear rate most in
- * place of whatever it conflicts with, until the goal is met or no swap helps (within the simulation budget).
+ * place of whatever it conflicts with, until the goal is met or no swap helps; then by trying full sets whole, the
+ * most promising first (all within the simulation budget).
  *
  * @param {Object} params
  * @param {Array<Object>} params.chosen - The greedy plan, in order
  * @param {number} params.rate - Its clear rate
  * @param {Array<Object>} params.pool - Every row weighed
+ * @param {function(Object): number} params.gainOf - A row's gain alone at the goal
  * @param {number} params.goalRate
  * @param {function(Array<Object>): number} params.measure - Simulates a set; its clear rate
  * @param {Function} [params.abortSignal]
  * @param {function(): Promise<void>} params.yieldFn
  * @returns {Promise<{set: Array<Object>, rate: number}|null>} The stronger set, or null when none was found
  */
-async function swapForReach({ chosen, rate, pool, goalRate, measure, abortSignal, yieldFn }) {
+async function swapForReach({ chosen, rate, pool, gainOf, goalRate, measure, abortSignal, yieldFn }) {
     let best = { set: chosen, rate };
     let budget = PLAN_IMPROVE_SIM_BUDGET;
     while (best.rate < goalRate - RATE_EPSILON) {
@@ -1183,20 +1191,59 @@ async function swapForReach({ chosen, rate, pool, goalRate, measure, abortSignal
         }
         if (best === from) break;
     }
+    // One swap at a time cannot trade a piece worn in several kits for the two that beat it together: the sets that
+    // promise most are tried whole. Only full ones: a set with room for one more row is beaten by the one that takes it
+    if (best.rate < goalRate - RATE_EPSILON && pool.some((row) => !best.set.includes(row))) {
+        for (const set of setsByPromise(best.set, pool, gainOf)) {
+            const clash = (row) => set.some((other) => skillingCandidatesConflict(other.candidate, row.candidate));
+            if (!pool.every((row) => set.includes(row) || clash(row))) continue;
+            if (budget-- <= 0 || abortSignal?.()) break;
+            await yieldFn();
+            const reached = measure(set);
+            if (reached > best.rate + GAIN_EPSILON) best = { set, rate: reached };
+            if (best.rate >= goalRate - RATE_EPSILON) break;
+        }
+    }
     return best.set === chosen ? null : best;
+}
+
+/**
+ * Every set of upgrades that can be worn together, the most promising first: by the sum of what each gains alone at
+ * the goal. Drawn from the plan's own rows and the strongest others, {@link PLAN_COMBINE_ROWS} in all.
+ *
+ * @param {Array<Object>} chosen - The plan so far, always among the rows combined
+ * @param {Array<Object>} pool - Every row weighed
+ * @param {function(Object): number} gainOf - A row's gain alone at the goal
+ * @returns {Array<Array<Object>>} Sets, never empty ones
+ */
+function setsByPromise(chosen, pool, gainOf) {
+    const others = pool.filter((row) => !chosen.includes(row)).sort((a, b) => gainOf(b) - gainOf(a));
+    const rows = [...chosen, ...others].slice(0, PLAN_COMBINE_ROWS);
+    const sets = [];
+    const extend = (from, set, promise) => {
+        for (let i = from; i < rows.length; i++) {
+            if (set.some((row) => skillingCandidatesConflict(row.candidate, rows[i].candidate))) continue;
+            const next = { set: [...set, rows[i]], promise: promise + gainOf(rows[i]) };
+            sets.push(next);
+            extend(i + 1, next.set, next.promise);
+        }
+    };
+    extend(0, [], 0);
+    return sets.sort((a, b) => b.promise - a.promise).map((entry) => entry.set);
 }
 
 /**
  * Try to find a cheaper set than the greedy one that still reaches the goal.
  *
  * Moves, in order: drop a step; swap a step for one unchosen candidate; swap a
- * step for two. A set is only simulated if it is cheaper than the best so far
+ * step for two; then any other cheaper set, the most promising first. A set is only simulated if it is cheaper than the best so far
  * (gold, then tokens, then fewer upgrades), so most moves cost nothing. Takes
  * the first improvement and starts over, within the simulation budget.
  *
  * @param {Object} params
  * @param {Array<Object>} params.chosen - The greedy plan, in order
  * @param {Array<Object>} params.unchosen - Pool rows not in it
+ * @param {function(Object): number} params.gainOf - A row's gain alone at the goal
  * @param {function(Array<Object>): boolean} params.reaches - Simulates a set; true when it meets the goal
  * @param {function(): number} params.budget - Simulations left
  * @param {Function} [params.abortSignal]
@@ -1204,7 +1251,7 @@ async function swapForReach({ chosen, rate, pool, goalRate, measure, abortSignal
  * @param {Array<Object>|null} params.inventory - See `costsTogether`
  * @returns {Promise<Array<Object>|null>} A cheaper set, or null when none was found
  */
-async function improvePlan({ chosen, unchosen, reaches, budget, abortSignal, yieldFn, inventory }) {
+async function improvePlan({ chosen, unchosen, gainOf, reaches, budget, abortSignal, yieldFn, inventory }) {
     const price = (set) => {
         const total = sumCosts(costsTogether(set, inventory));
         return {
@@ -1222,6 +1269,15 @@ async function improvePlan({ chosen, unchosen, reaches, budget, abortSignal, yie
     };
     const compatible = (set) =>
         set.every((a, i) => set.every((b, j) => i >= j || !skillingCandidatesConflict(a.candidate, b.candidate)));
+
+    // Sets already simulated and found short, so the last pass does not pay for them again
+    const all = [...chosen, ...unchosen];
+    const idOf = (set) =>
+        set
+            .map((row) => all.indexOf(row))
+            .sort((a, b) => a - b)
+            .join();
+    const short = new Set();
 
     let best = chosen;
     let found = false;
@@ -1252,6 +1308,18 @@ async function improvePlan({ chosen, unchosen, reaches, budget, abortSignal, yie
                 progress = true;
                 break;
             }
+            short.add(idOf(set));
+        }
+    }
+    // What the moves cannot get to (one upgrade in place of two, two for two): with the simulations left, the cheaper
+    // sets are tried whole, the most promising first
+    for (const set of setsByPromise(best, all, gainOf)) {
+        if (short.has(idOf(set)) || !cheaper(price(set), price(best))) continue;
+        if (budget() <= 0 || abortSignal?.()) break;
+        await yieldFn();
+        if (reaches(set)) {
+            best = set;
+            found = true;
         }
     }
     return found ? best : null;

@@ -588,6 +588,47 @@ describe('networth enhancement cost of an untradable cape whose base is an assum
     });
 });
 
+describe('a +13 and up piece whose cost cannot be built falls back on its own level price', () => {
+    const params = { enhancingLevel: 60, toolBonus: 10, blessedTeaBonus: 0, guzzlingBonus: 1 };
+    const gameData = {
+        itemDetailMap: {
+            '/items/sword': {
+                itemLevel: 10,
+                enhancementCosts: [{ itemHrid: '/items/rare_mat', count: 2 }],
+                protectionItemHrids: [],
+            },
+            '/items/rare_mat': { name: 'Rare Mat' },
+        },
+        actionDetailMap: {},
+    };
+    const run = async (levelKeys, levelPrices) => {
+        ctx.priceMap = { '/items/sword:0': 1000, '/items/sword:0_ask': 1000, '/items/sword:0_bid': 900, ...levelKeys };
+        ctx.recipes = {};
+        const partial = new Set();
+        const [value] = await calculateItemValueBatch(
+            [{ itemHrid: '/items/sword', enhancementLevel: 14, count: 2 }],
+            ctx.priceMap,
+            { useHighEnhancementCost: true, minLevel: 13, enhancementParams: params, levelPrices },
+            gameData,
+            partial
+        );
+        terminateItemValueWorkerPool();
+        return { value, partial: partial.has(0) };
+    };
+
+    test('from the price map, and a whole price', async () => {
+        expect(await run({ '/items/sword:14': 8000 })).toEqual({ value: 16000, partial: false });
+    });
+
+    test('from the caller when the price map has no key for the level', async () => {
+        expect(await run({}, { '/items/sword:14': 7000 })).toEqual({ value: 14000, partial: false });
+    });
+
+    test('a level nothing prices still takes the +0 price as a floor', async () => {
+        expect(await run({}, {})).toEqual({ value: 2000, partial: true });
+    });
+});
+
 describe('an untradable cape whose path fails falls back as the main thread does', () => {
     const CAPE = '/items/gatherer_cape';
     const params = { enhancingLevel: 60, toolBonus: 10, blessedTeaBonus: 0, guzzlingBonus: 1 };

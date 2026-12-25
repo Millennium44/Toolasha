@@ -15,6 +15,7 @@
 import { collectFacts, OPENERS } from '../briefing/session-briefing.js';
 import { formatRelativeTime, networthFormatter } from '../../utils/formatters.js';
 import { row, blank, ROW_COLORS, shortDuration } from '../../utils/overlay-format.js';
+import { longestLeftText } from '../queue-monitor/queue-projection.js';
 import { createPanel, panelCard, panelLine, panelNote } from '../../utils/simple-panel.js';
 import { registerRow } from '../../utils/overlay-rows.js';
 import { accountBriefings, nextAttentionText, rankAttention } from './account-briefing.js';
@@ -156,7 +157,7 @@ function changeLabel(label, change, windowMs) {
 /**
  * How a character's queue reads, given how long ago the snapshot was taken.
  * @param {Object} queue - From `queueState`
- * @returns {{text: string, color: string}}
+ * @returns {{text: string, color: string, title?: string}}
  */
 function queueText(queue) {
     if (queue.state === 'unknown') return { text: 'No queue snapshot', color: ROW_COLORS.dim };
@@ -167,7 +168,13 @@ function queueText(queue) {
             color: ROW_COLORS.good,
         };
     if (queue.state === 'endless') return { text: 'Endless action', color: ROW_COLORS.good };
-    if (queue.state === 'overdue') return { text: 'Past estimate', color: ROW_COLORS.dim };
+    if (queue.state === 'overdue') {
+        return {
+            text: 'Past estimate',
+            color: ROW_COLORS.dim,
+            title: `Enhancing can take more attempts than average (${longestLeftText(queue.longestLeft)})`,
+        };
+    }
     if (queue.state === 'untimed') return { text: 'Queue length unknown', color: ROW_COLORS.dim };
     if (queue.offlineCap) return { text: 'Offline limit', color: ROW_COLORS.bad };
     return { text: queue.probably ? 'Probably done' : 'Idle', color: ROW_COLORS.bad };
@@ -322,7 +329,7 @@ function drawCharacters(body, data) {
         detail.style.marginLeft = '10px';
         row(detail, [
             { text: `Last seen ${seen}`, color: ROW_COLORS.dim, ellipsis: true },
-            { text: queue.text, color: queue.color, push: true },
+            { text: queue.text, color: queue.color, push: true, title: queue.title },
         ]);
         // The ✕ sits beside the name; the question it asks is a sentence, so it takes the line below
         appendHideControl(confirmingId === character.id ? detail : headline.firstElementChild, character);

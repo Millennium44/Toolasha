@@ -42,6 +42,18 @@ describe('snapPriceTier', () => {
         expect(snapPriceTier(120, 'up')).toBe(120);
     });
 
+    test('a fractional price, such as a mooket I midpoint, never snaps up to below itself', () => {
+        expect(snapPriceTier(3.5, 'up')).toBe(4);
+        expect(snapPriceTier(163.5, 'up')).toBe(164);
+        expect(snapPriceTier(163.5, 'down')).toBe(163);
+        expect(snapPriceTier(1000.5, 'up', 5)).toBe(1020);
+
+        const rows = [3.5, 3.5, 3].map((p, i) => ({ a: 4, b: 3, p, v: 0, time: 3600 * i }));
+        const stats = computeMarketStats(rows);
+        expect(stats.maxPrice).toBe(4);
+        expect(stats.maxPrice).toBeGreaterThanOrEqual(stats.avgPrice);
+    });
+
     test('non-positive or non-finite input is 0; 1 and below round up to 2', () => {
         expect(snapPriceTier(0, 'down')).toBe(0);
         expect(snapPriceTier(-5, 'up')).toBe(0);

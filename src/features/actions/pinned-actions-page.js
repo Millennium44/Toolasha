@@ -16,7 +16,7 @@ import maxProduceable from './max-produceable.js';
 import combatSimUI from '../combat-sim/combat-sim-ui.js';
 import { calculateGatheringProfit } from './gathering-profit.js';
 import { calculateProductionProfit } from './production-profit.js';
-import { calculateExpPerHour } from '../../utils/experience-calculator.js';
+import { calculateExpPerHour, includeUpgradeCrafts, upgradeCraftsNote } from '../../utils/experience-calculator.js';
 import { numberFormatter } from '../../utils/formatters.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { calculateMaterialRequirements } from '../../utils/material-calculator.js';
@@ -430,6 +430,7 @@ class PinnedActionsPage {
                 level: details.levelRequirement?.level ?? 0,
                 profitPerHour: isWarm ? (cachedStats.profitPerHour ?? null) : null,
                 expPerHour: isWarm ? (cachedStats.expPerHour ?? null) : null,
+                expNote: (isWarm && cachedStats.expNote) || '',
                 liquidityLimit: isWarm ? (cachedStats.liquidityLimit ?? null) : null,
                 hasMissingPrices: isWarm && Boolean(cachedStats.hasMissingPrices),
                 outputPriceEstimated: isWarm && Boolean(cachedStats.outputPriceEstimated),
@@ -478,6 +479,7 @@ class PinnedActionsPage {
             const stats = await this.computeStats(actionHrid, details, pinnedItemHrid);
             row.profitPerHour = stats?.profitPerHour ?? null;
             row.expPerHour = stats?.expPerHour ?? null;
+            row.expNote = stats?.expNote || '';
             row.liquidityLimit = stats?.liquidityLimit ?? null;
             row.hasMissingPrices = Boolean(stats?.hasMissingPrices);
             row.outputPriceEstimated = Boolean(stats?.outputPriceEstimated);
@@ -847,7 +849,7 @@ class PinnedActionsPage {
                 <span style="text-align: right; color: ${action.pending ? '#888' : profitColor}; ${action.pending ? 'font-style: italic;' : ''}">
                     ${profitText}${action.pending ? '' : liquidityMarkerHtml(action.liquidityLimit, { compact: true })}
                 </span>
-                <span style="text-align: right; color: ${action.pending ? '#888' : '#7ec8e3'}; ${action.pending ? 'font-style: italic;' : ''}">
+                <span${action.expNote ? ` title="${action.expNote}"` : ''} style="text-align: right; color: ${action.pending ? '#888' : '#7ec8e3'}; ${action.pending ? 'font-style: italic;' : ''}">
                     ${expText}
                 </span>
             `;
@@ -1205,6 +1207,8 @@ class PinnedActionsPage {
         try {
             let profitPerHour = null;
             let expPerHour = null;
+            let productionData = null;
+            let expNote = '';
             let sells = [];
             let hasMissingPrices = false;
             // A sale price estimated from crafting cost: marked as the action tile marks it
@@ -1226,14 +1230,17 @@ class PinnedActionsPage {
                     sells = sellsFromProfitData(profitData);
                 } else {
                     const profitData = await calculateProductionProfit(actionHrid, { keepSellTax: true });
+                    productionData = profitData;
                     hasMissingPrices = Boolean(profitData?.hasMissingPrices);
                     outputPriceEstimated = Boolean(profitData?.outputPriceEstimated);
                     profitPerHour = hasMissingPrices ? null : (profitData?.profitPerHour ?? null);
                     sells = sellsFromProfitData(profitData);
                 }
 
-                const expData = calculateExpPerHour(actionHrid);
+                // The same hour the profit describes: a crafted upgrade item's time and XP are in both
+                const expData = includeUpgradeCrafts(calculateExpPerHour(actionHrid), productionData);
                 expPerHour = expData?.expPerHour ?? null;
+                expNote = upgradeCraftsNote(expData);
             }
 
             // The ranking seam: the pace this table sorts by is bounded by how
@@ -1251,6 +1258,7 @@ class PinnedActionsPage {
             const stats = {
                 profitPerHour,
                 expPerHour,
+                expNote,
                 liquidityLimit,
                 liquidityChecked: true,
                 hasMissingPrices,

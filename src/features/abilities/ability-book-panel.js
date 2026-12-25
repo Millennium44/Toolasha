@@ -88,9 +88,10 @@ const abilityTargets = new Map();
  *
  * Same measurement a skill rate uses — abilities have an hrid and an experience
  * total, which is all it reads. Ten minutes back rather than session start, so a
- * change of activity shows up rather than being averaged away.
+ * change of activity shows up rather than being averaged away. Measured from after
+ * the first gain, since abilities are paid at the end of a fight.
  */
-const abilityHistory = createSkillHistory({ startAtFirstGain: true });
+const abilityHistory = createSkillHistory({ startAfterFirstGain: true });
 
 /**
  * The target set for one ability.

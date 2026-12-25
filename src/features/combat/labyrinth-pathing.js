@@ -96,98 +96,132 @@ const PATH_SHROUD_WEIGHT = 1e6;
  */
 const CHEST_SEARCH_MAX = 9;
 
+/** Adjacent rooms are kept four to a room in a flat list, the unused places holding this */
+const NO_ROOM = -1;
+
 /**
- * Every way to open a set of chests from a line of rooms, cheapest first: the exact answer to "which rooms
- * reach these chests and the exit for the least", where grafting one chest at a time only guesses.
+ * The cheapest rooms joining every room to every set of chests: the half of the chest search that does not
+ * depend on where the line of rooms runs, so searches over the same ground share it.
  *
- * A Dreyfus-Wagner search. `tree[m][i]` is the cheapest set of rooms that joins room `i` to every chest of
- * the set `m`; `line[m][i]` is the cheapest walk from the ground to `i` with such trees hanging off it for the
- * chests of `m`. A room both share is paid for once.
+ * The row `m` of `tree` holds, for the chests of the set `m`, the cheapest set of rooms that joins each room
+ * to them.
  *
  * @param {Object} args
  * @param {number} args.n - Cell count
  * @param {function(number): number[]} args.neighbors - Adjacent rooms
- * @param {number[]} args.cost - Cost of entering each room, 0 for ground, Infinity for a wall
+ * @param {Float64Array} args.cost - Cost of entering each room, 0 for ground, Infinity for a wall; never negative
  * @param {number[]} args.ground - Rooms already stood on; they count as joined to each other
  * @param {number[]} args.chests - Chest rooms still to open, at most `CHEST_SEARCH_MAX`
- * @param {number} args.target - Where the line ends
- * @param {function(number, number): boolean} [args.step] - Whether the line may walk from one room to the next
- * @returns {Array<{ size: number, cost: number, trace: function(): { line: Set<number>, rooms: Set<number> } }>}
- *   One entry for every chest set that can be reached, most chests first, then cheapest. `rooms` holds the
- *   line too; neither holds the ground.
+ * @returns {Object} The trees and what `chestTours` needs to grow lines from them
  */
-function chestTours({ n, neighbors, cost, ground, chests, target, step = () => true }) {
+function chestTrees({ n, neighbors, cost, ground, chests }) {
     const full = 1 << chests.length;
     const isGround = new Array(n).fill(false);
     for (const g of ground) isGround[g] = true;
-    // from[i]: the room walked from (>= 0), -1 for a start, or -(s + 1) where the set `s` was split off at `i`
-    const table = () => ({ dist: new Array(n).fill(Infinity), from: new Array(n).fill(-1) });
-    const settle = ({ dist, from }, allowed) => {
-        const done = new Array(n).fill(false);
+    const adjacency = (allowed) => {
+        const next = new Int32Array(4 * n).fill(NO_ROOM);
+        for (let u = 0; u < n; u++) {
+            let at = 4 * u;
+            for (const v of neighbors(u)) if (cost[v] !== Infinity && allowed(u, v)) next[at++] = v;
+        }
+        return next;
+    };
+    // One row of `n` rooms per chest set, `m * n + i` being room `i` of the set `m`.
+    // from: the room walked from (>= 0), -1 for a start, or -(s + 1) where the set `s` was split off there
+    const table = () => ({
+        dist: new Float64Array(full * n).fill(Infinity),
+        from: new Int32Array(full * n).fill(-1),
+    });
+    // Rooms not settled yet at their distance, settled ones at Infinity, so one scan finds the next room
+    const open = new Float64Array(n);
+    const settle = ({ dist, from }, m, next) => {
+        const row = m * n;
+        for (let i = 0; i < n; i++) open[i] = dist[row + i];
+        let onGround = false;
         for (;;) {
             let u = -1;
             let best = Infinity;
             for (let i = 0; i < n; i++) {
-                if (!done[i] && dist[i] < best) {
-                    best = dist[i];
+                if (open[i] < best) {
+                    best = open[i];
                     u = i;
                 }
             }
             if (u < 0) return;
-            done[u] = true;
-            const relax = (v) => {
-                if (dist[u] + cost[v] < dist[v]) {
-                    dist[v] = dist[u] + cost[v];
-                    from[v] = u;
+            open[u] = Infinity;
+            for (let at = 4 * u, end = at + 4; at < end; at++) {
+                const v = next[at];
+                if (v === NO_ROOM) break;
+                if (best + cost[v] < dist[row + v]) {
+                    open[v] = dist[row + v] = best + cost[v];
+                    from[row + v] = u;
                 }
-            };
-            for (const v of neighbors(u)) if (allowed(u, v)) relax(v);
-            if (isGround[u]) for (const v of ground) relax(v);
+            }
+            // The first ground room settled brings the rest of the ground as near as any later one could
+            if (isGround[u] && !onGround) {
+                onGround = true;
+                for (const v of ground) {
+                    if (best + cost[v] < dist[row + v]) {
+                        open[v] = dist[row + v] = best + cost[v];
+                        from[row + v] = u;
+                    }
+                }
+            }
         }
     };
-    const anywhere = () => true;
+    // Reach the set `m` by joining the set `s` of `a` and the rest of `m` in `b` in one room, where that is cheaper
+    const join = ({ dist, from }, m, s, a, b) => {
+        const row = m * n;
+        const one = s * n;
+        const other = (m ^ s) * n;
+        for (let i = 0; i < n; i++) {
+            const both = a[one + i] + b[other + i] - cost[i];
+            if (both < dist[row + i]) {
+                dist[row + i] = both;
+                from[row + i] = -(s + 1);
+            }
+        }
+    };
 
-    const tree = [null];
+    const tree = table();
+    const next = adjacency(() => true);
     for (let m = 1; m < full; m++) {
-        const t = table();
         const single = chests.findIndex((_, k) => m === 1 << k);
-        if (single >= 0) t.dist[chests[single]] = cost[chests[single]];
-        for (let s = (m - 1) & m; s > (m ^ s); s = (s - 1) & m) {
-            for (let i = 0; i < n; i++) {
-                if (cost[i] === Infinity) continue;
-                const both = tree[s].dist[i] + tree[m ^ s].dist[i] - cost[i];
-                if (both < t.dist[i]) {
-                    t.dist[i] = both;
-                    t.from[i] = -(s + 1);
-                }
-            }
-        }
-        settle(t, anywhere);
-        tree.push(t);
+        if (single >= 0) tree.dist[m * n + chests[single]] = cost[chests[single]];
+        for (let s = (m - 1) & m; s > (m ^ s); s = (s - 1) & m) join(tree, m, s, tree.dist, tree.dist);
+        settle(tree, m, next);
     }
+    return { n, full, ground, chests, isGround, tree, adjacency, table, settle, join };
+}
 
-    const line = [];
+/**
+ * Every way to open a set of chests from a line of rooms, cheapest first: the exact answer to "which rooms
+ * reach these chests and the exit for the least", where grafting one chest at a time only guesses.
+ *
+ * A Dreyfus-Wagner search over the trees of `chestTrees`. Room `i` of the row `m` of `line` is the cheapest walk
+ * from the ground to `i` with such trees hanging off it for the chests of `m`. A room both share is paid for once.
+ *
+ * @param {Object} trees - What `chestTrees` returned
+ * @param {number} target - Where the line ends
+ * @param {function(number, number): boolean} [step] - Whether the line may walk from one room to the next
+ * @returns {Array<{ size: number, cost: number, trace: function(): { line: Set<number>, rooms: Set<number> } }>}
+ *   One entry for every chest set that can be reached, most chests first, then cheapest. `rooms` holds the
+ *   line too; neither holds the ground.
+ */
+function chestTours(trees, target, step = () => true) {
+    const { n, full, ground, chests, isGround, tree, adjacency, table, settle, join } = trees;
+    const line = table();
+    const next = adjacency(step);
+    for (const g of ground) line.dist[g] = 0;
     for (let m = 0; m < full; m++) {
-        const t = table();
-        if (m === 0) for (const g of ground) t.dist[g] = 0;
-        for (let s = m; s; s = (s - 1) & m) {
-            for (let i = 0; i < n; i++) {
-                if (cost[i] === Infinity) continue;
-                const both = line[m ^ s].dist[i] + tree[s].dist[i] - cost[i];
-                if (both < t.dist[i]) {
-                    t.dist[i] = both;
-                    t.from[i] = -(s + 1);
-                }
-            }
-        }
-        settle(t, step);
-        line.push(t);
+        for (let s = m; s; s = (s - 1) & m) join(line, m, s, tree.dist, line.dist);
+        settle(line, m, next);
     }
 
     const traceTree = (m, i, rooms) => {
         for (let at = i, set = m; ;) {
             if (!isGround[at]) rooms.add(at);
-            const from = tree[set].from[at];
+            const from = tree.from[set * n + at];
             if (from >= 0) at = from;
             else if (from === -1) return;
             else {
@@ -205,7 +239,7 @@ function chestTours({ n, neighbors, cost, ground, chests, target, step = () => t
                 rooms.add(at);
                 walked.add(at);
             }
-            const from = line[set].from[at];
+            const from = line.from[set * n + at];
             if (from >= 0) at = from;
             else if (from === -1) return { line: walked, rooms };
             else {
@@ -218,7 +252,7 @@ function chestTours({ n, neighbors, cost, ground, chests, target, step = () => t
 
     const tours = [];
     for (let m = 0; m < full; m++) {
-        const total = line[m].dist[target];
+        const total = line.dist[m * n + target];
         if (!Number.isFinite(total)) continue;
         tours.push({ size: chests.filter((_, k) => m & (1 << k)).length, cost: total, trace: () => trace(m) });
     }
@@ -286,7 +320,7 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
     const targetIdx = target >= 0 ? target : tiles.findIndex((t) => t?.isExit);
     if (targetIdx < 0) return null;
 
-    const neighbors = (idx) => {
+    const adjacent = tiles.map((_, idx) => {
         const x = idx % cols;
         const out = [];
         if (x > 0) out.push(idx - 1);
@@ -294,7 +328,8 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
         if (idx - cols >= 0) out.push(idx - cols);
         if (idx + cols < tiles.length) out.push(idx + cols);
         return out;
-    };
+    });
+    const neighbors = (idx) => adjacent[idx];
 
     // Sources are the cleared ground you can actually stand on right now: the
     // region flood-connected to the entrance over cleared tiles. A cleared tile
@@ -374,6 +409,9 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
         return timeEpsilon * (knownSeconds[idx] ?? slowest);
     };
 
+    // The room being run now is already paid for, so it costs nothing to route through (only known under a cap)
+    const paidFor = (idx) => idx === paid && !tiles[idx]?.needsShroud;
+
     // Entering a tile costs shrouds*W + 1 torch when uncleared, less the reveal
     // tie-break bonus; cleared tiles, the entrance, and tiles already on the
     // route are free. Walls are impassable.
@@ -388,7 +426,7 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
     const enterCost = (idx, routeSet, bestCase) => {
         const t = tiles[idx];
         if (!t) return null;
-        if (t.cleared || t.isEntrance || routeSet.has(idx)) return 0;
+        if (t.cleared || t.isEntrance || paidFor(idx) || routeSet.has(idx)) return 0;
         const shroud = t.needsShroud && !bestCase?.has(idx);
         return shroud
             ? PATH_SHROUD_WEIGHT + 1 - revealEpsilon * revealScore(idx)
@@ -584,9 +622,10 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
         return seen.size;
     };
     // Cheapest route from the cleared region to the exit that passes through one
-    // room, or null if that room or the exit beyond it is unreachable.
+    // room, or null if that room or the exit beyond it is unreachable. Without a
+    // best case the way to every room is the base search, already done.
     const routeThrough = (waypoint, bestCase) => {
-        const toWp = dijkstra(sources, new Set(), bestCase);
+        const toWp = bestCase ? dijkstra(sources, new Set(), bestCase) : base;
         if (!Number.isFinite(toWp.dist[waypoint])) return null;
         const set = new Set(tracePath(toWp.prev, waypoint, sourceSet));
         const stop = new Set([...sourceSet, ...set]);
@@ -748,17 +787,20 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
     if (wanted.length && wanted.length <= CHEST_SEARCH_MAX) {
         const lineShrouds = shroudsOf(exitRoute);
         const lineReveals = uniqueReveals(exitRoute);
-        const search = (lineFixed, step) => {
-            const kept = lineFixed ? exitRoute : new Set();
-            const tours = chestTours({
+        const treesFrom = (ground, kept) =>
+            chestTrees({
                 n: tiles.length,
                 neighbors,
-                cost: tiles.map((_, i) => enterCost(i, kept) ?? Infinity),
-                ground: lineFixed ? [...sources, ...exitRoute] : sources,
+                cost: Float64Array.from(tiles, (_, i) => enterCost(i, kept) ?? Infinity),
+                ground,
                 chests: wanted,
-                target: lineFixed ? sources[0] : targetIdx,
-                step,
             });
+        // Both searches that may move the way out grow from the same ground
+        let freeTrees = null;
+        const search = (lineFixed, step) => {
+            const tours = lineFixed
+                ? chestTours(treesFrom([...sources, ...exitRoute], exitRoute), sources[0], step)
+                : chestTours((freeTrees ??= treesFrom(sources, new Set())), targetIdx, step);
             for (const tour of tours) {
                 const { line, rooms } = tour.trace();
                 const way = lineFixed ? exitRoute : line;
@@ -776,7 +818,7 @@ export function computeLabyrinthPath(tiles, cols, options = {}) {
         const whole = (i) => Math.ceil(base.dist[i] - revealEpsilon / 2);
         const wholeStep = (i) => {
             if (!tiles[i]) return Infinity;
-            if (tiles[i].cleared || tiles[i].isEntrance) return 0;
+            if (tiles[i].cleared || tiles[i].isEntrance || paidFor(i)) return 0;
             return tiles[i].needsShroud ? PATH_SHROUD_WEIGHT + 1 : 1;
         };
         const lineFree = !reshaped && torchesOf(exitRoute) === baseTorches;

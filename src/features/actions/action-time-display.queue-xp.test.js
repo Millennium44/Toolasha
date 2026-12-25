@@ -63,6 +63,11 @@ vi.mock('../../utils/action-calculator.js', () => ({
 // The repo's one answer to "what does this action teach" — mocked so the test is about the panel,
 // not about wisdom parsing, which experience-calculator's own tests cover
 vi.mock('../../utils/experience-calculator.js', () => ({
+    // A row runs its own action only, on upgrade items already in the bag: it never counts crafting them
+    includeUpgradeCrafts: () => {
+        throw new Error('a queue row counted its upgrade item crafts');
+    },
+    upgradeCraftsNote: () => '',
     calculateExpPerHour: (hrid, context) => {
         game.expContexts.push(context);
         return hrid === '/actions/milking/cow' ? game.expData : null;

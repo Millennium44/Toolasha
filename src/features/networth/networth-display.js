@@ -1239,8 +1239,8 @@ class NetworthInventoryDisplay {
             const label = keyName ? `Key (${keyName})` : 'Key Cost';
             const guess = keyEstimated ? '~' : '';
             html += `<div>\u2212 ${label}: ${guess}${networthFormatter(Math.round(keyPrice))}</div>`;
-            // Net worth never counts a minimum below zero, so neither does its breakdown
-            const net = minimum ? Math.max(0, value - keyPrice) : value - keyPrice;
+            // Net worth never counts a held chest below zero, so neither does its breakdown
+            const net = Math.max(0, value - keyPrice);
             html += `<div>Net: ${floor}${guess}${networthFormatter(Math.round(net))}/chest</div>`;
         }
         const pricedDrops = evData.drops.filter((d) => d.hasPriceData);

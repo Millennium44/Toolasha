@@ -80,7 +80,6 @@ vi.mock('../crafting-plan/crafting-plan-calculator.js', () => ({
 }));
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({
     calculateEnhancementPath: () => null,
-    getProductionChainTime: () => 0,
     getCheapestProtectionPrice: () => null,
     getEnhancementMaterialPrice: () => 0,
 }));
@@ -100,6 +99,8 @@ vi.mock('../../utils/enhancement-calculator.js', () => ({
     mirrorLandingOdds: (usedMirror) => usedMirror.map(() => 1),
 }));
 vi.mock('../../utils/experience-calculator.js', () => ({
+    includeUpgradeCrafts: (experience) => experience,
+    upgradeCraftsNote: () => '',
     calculateExpPerHour: () => ({
         expPerHour: game.gathering ? 1000 : 0,
         modifiedXP: 10,

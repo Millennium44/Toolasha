@@ -15,6 +15,9 @@ const world = vi.hoisted(() => ({
     settings: { actionBar_showProfit: true },
 }));
 
+// No luck at all, so a gap in the totals is a gap: the luck allowance is tested in calibration-math
+vi.mock('../../utils/calibration-noise.js', () => ({ noiseOfRecord: () => ({ variance: 0, maxValue: 0 }) }));
+
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (key, fallback = null) => (key in world.settings ? world.settings[key] : fallback),
@@ -79,6 +82,7 @@ function hotLedger() {
         actionType: 'milking',
         t: Date.now() - 20 * 24 * 3_600_000 + i * 3_600_000,
         predicted: 100_000,
+        durationSec: 3600,
         actual: 88_000,
     }));
 }

@@ -47,6 +47,7 @@ import { currentTarget, loadTarget } from '../../utils/consumable-target.js';
 import combatStatsDataCollector from './combat-stats-data-collector.js';
 import { calculatePlayerStats, describeLuckAdjustment } from './combat-stats-calculator.js';
 import { statsGaps } from './stats-gaps.js';
+import { salesTaxNetted } from './sales-tax-view.js';
 import {
     combatProfitView,
     profitPanel,
@@ -279,6 +280,8 @@ registerRow({
             view.title,
             view.gap,
             warming ? 1 : 0,
+            view.costsOn === false ? 'no-costs' : '',
+            salesTaxNetted() ? '' : 'gross',
             luckNotes.join('~'),
         ].join('|');
     },
@@ -329,6 +332,10 @@ registerRow({
                   'arrives the same way, so a dungeon run reads as a loss until it pays out.\n'
                 : '') +
             `${view.title}.\nDouble-click for the other readings, costs and the MooPass tax.` +
+            `\nAll loot ${salesTaxNetted() ? 'after' : 'before'} sales tax` +
+            (view.costsOn === false ? ', costs switched off' : ', less food, drink and keys') +
+            (view.tax ? ' and MooPass' : '; no MooPass') +
+            '; no volume cap.' +
             (view.tax ? '\nThe middle figure is the weekly MooPass, per day.' : '') +
             (view.gap ? `\n* ${view.gap}` : '') +
             (luckNotes.length ? `\n${luckNotes.join('\n')}` : '');
@@ -500,6 +507,8 @@ function drawSkillingProfit(container, skilling) {
     container.title =
         `${skilling.actionName}: an estimate of ${formatLargeNumber(Math.round(profitPerHour))} coins per hour at your ` +
         `current gear, tea and market (${pricingMode} pricing), not tracked loot.` +
+        `\nWith drinks, materials, essences and rare finds, ${excludeSellTax ? 'no market tax taken' : 'after any market tax'}; ` +
+        'no task rewards or volume cap.' +
         (profitPerHour < 0 ? '\nThis action costs more than it earns at current prices.' : '') +
         (hasMissingPrices
             ? '\nSome inputs or outputs have no market price, so this figure leaves them out and is not the whole.'
@@ -560,7 +569,7 @@ registerRow({
         const luckNotes = [
             ...new Set(party.flatMap((stats) => (stats.chestLuckAdjustments || []).map(describeLuckAdjustment))),
         ];
-        return `${lines.join('|')}#${luckNotes.join('~')}`;
+        return `${lines.join('|')}#${luckNotes.join('~')}#${salesTaxNetted() ? '' : 'gross'}`;
     },
     render: (container) => {
         // A skilling action running: what that action is estimated to earn per
@@ -616,7 +625,10 @@ registerRow({
         const leftOut = party
             .filter((stats) => statsGaps(stats).list)
             .map((stats) => `* ${stats.name || 'You'}, left out: ${statsGaps(stats).list}.`);
-        container.title = [...luckNotes, ...leftOut].join('\n');
+        const definition =
+            `All loot at your Sell price ${salesTaxNetted() ? 'after' : 'before'} sales tax, less food, drink and ` +
+            'keys; no MooPass or volume cap.';
+        container.title = [definition, ...luckNotes, ...leftOut].join('\n');
     },
     // Party Loot rather than the Profit panel: this tile is a coin figure per
     // character, and the question it raises is *what* each of them picked up.

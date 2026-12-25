@@ -1,8 +1,8 @@
 /** @vitest-environment happy-dom */
 /**
  * Inventory Badge Manager — the name→HRID reverse lookup (including the
- * ★ ↔ (R) refined-item aliasing) and the crafting-cost fallback used when an
- * item has no market data. Badge rendering/provider orchestration is DOM
+ * ★ ↔ (R) refined-item aliasing) and which rule prices a tile. What an item with no market
+ * price falls back on is pinned in inventory-badge-manager-craft-cost.test.js. Badge rendering/provider orchestration is DOM
  * glue and not exercised here, except `itemHasBadges`, which is a one-line
  * DOM query worth pinning against real elements.
  */
@@ -11,7 +11,6 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
     initData: null,
-    prices: {},
     inventory: [],
     priceBatch: new Map(),
     yieldSpy: null,
@@ -85,11 +84,14 @@ vi.mock('../market/expected-value-calculator.js', () => ({
         calculateFirmContainerValue: (hrid) => mocks.evFirm?.[hrid] ?? null,
     },
 }));
+// What net worth carries an unenhanced item at with no market price: nothing here (see the craft-cost suite)
+vi.mock('../networth/networth-calculator.js', () => ({
+    networthBaseValue: () => ({ price: 0, partial: false }),
+}));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
-    getItemPrice: (hrid) => mocks.prices[hrid] ?? null,
+    getItemPrice: () => null,
 }));
-vi.mock('../../utils/artisan-bonus.js', () => ({ getArtisanBonus: () => 0.1 }));
 vi.mock('../../utils/number-parser.js', () => ({
     parseItemCount: (text) => parseInt(text, 10) || 0,
     parseShorthandAmount: (text) => parseInt(text, 10) || null,
@@ -121,7 +123,6 @@ const { default: inventoryBadgeManager } = await import('./inventory-badge-manag
 
 beforeEach(() => {
     mocks.initData = { itemDetailMap: {} };
-    mocks.prices = {};
     mocks.inventory = [];
     mocks.priceBatch = new Map();
     mocks.settings = {};
@@ -186,35 +187,6 @@ describe('buildNameToHridMap / findItemHrid', () => {
     test('missing itemDetailMap does not throw and leaves the map empty', () => {
         inventoryBadgeManager.buildNameToHridMap(null);
         expect(inventoryBadgeManager.nameToHridMap.size).toBe(0);
-    });
-});
-
-describe('calculateCraftingCost', () => {
-    test('sums input costs at ask price, applies the real Artisan reduction, adds upgrade cost, divides by output count', () => {
-        mocks.initData = {
-            actionDetailMap: {
-                '/actions/craft/thing': {
-                    upgradeItemHrid: '/items/rune',
-                    inputItems: [{ itemHrid: '/items/wood', count: 4 }],
-                    outputItems: [{ itemHrid: '/items/thing', count: 2 }],
-                },
-            },
-        };
-        mocks.prices = { '/items/wood': 10, '/items/rune': 100 };
-
-        const cost = inventoryBadgeManager.calculateCraftingCost('/items/thing');
-        // (4*10*0.9 + 100) / 2 = 68
-        expect(cost).toBe(68);
-    });
-
-    test('an item with no producing action returns 0', () => {
-        mocks.initData = { actionDetailMap: {} };
-        expect(inventoryBadgeManager.calculateCraftingCost('/items/nothing')).toBe(0);
-    });
-
-    test('missing game data returns 0 rather than throwing', () => {
-        mocks.initData = null;
-        expect(inventoryBadgeManager.calculateCraftingCost('/items/anything')).toBe(0);
     });
 });
 
@@ -758,6 +730,26 @@ describe('high-enhancement equipment follows the net worth value source', () => 
             expect([d.askPrice, d.bidPrice]).toEqual(['3500', '3500']);
         });
 
+        test('a dungeon chest worth less than its key is worth 0, and is not listed as having no price', async () => {
+            mocks.chestKeys[KEYED] = '/items/chimerical_chest_key';
+            mocks.keyCost = 6000;
+            mocks.ev = { [KEYED]: 5000 };
+            const d = await priceChest(KEYED);
+            expect([d.askValue, d.bidValue]).toEqual(['0', '0']);
+            expect(d.expectPrice).toBeUndefined();
+
+            // Contents that are only a floor may hold more than the key costs: still named
+            mocks.ev = { [KEYED]: 5000 };
+            mocks.evEstimated = { [KEYED]: 1 };
+            mocks.evFirm = { [KEYED]: 5000 };
+            try {
+                expect((await priceChest(KEYED)).expectPrice).toBe('Chest');
+            } finally {
+                mocks.evEstimated = null;
+                mocks.evFirm = null;
+            }
+        });
+
         test('a dungeon chest whose key has no price is flagged, and the flag clears when the key prices', async () => {
             mocks.chestKeys[KEYED] = '/items/chimerical_chest_key';
             mocks.keyCost = null;
@@ -882,7 +874,7 @@ describe('dungeon tokens', () => {
     test('a cheap item taxed net keeps whole coins per unit, as the game pays', async () => {
         mocks.settings.invSort_netOfTax = true;
         mocks.priceBatch = new Map([['/items/cheese:0', { ask: 20, bid: 6 }]]);
-        mocks.initData.itemDetailMap['/items/cheese'] = { name: 'Cheese' };
+        mocks.initData.itemDetailMap['/items/cheese'] = { name: 'Cheese', isTradable: true };
         try {
             const el = tokenEl('cheese', 13755);
             await inventoryBadgeManager.calculateItemPrices([el], [], mocks.priceBatch);
@@ -891,6 +883,27 @@ describe('dungeon tokens', () => {
         } finally {
             mocks.settings.invSort_netOfTax = false;
         }
+    });
+
+    test('net-of-tax mode takes nothing off an item the market does not trade', async () => {
+        mocks.settings.invSort_netOfTax = true;
+        mocks.settings.networth_highEnhancementUseCost = true;
+        mocks.networthEnabled = true;
+        mocks.enhancementCost = 1_000_000;
+        const equipmentDetail = { type: '/equipment_types/trinket' };
+        // The game leaves the field out for what it does not trade
+        mocks.initData.itemDetailMap['/items/basic_task_badge'] = { name: 'Basic Task Badge', equipmentDetail };
+        mocks.initData.itemDetailMap['/items/sword'] = { name: 'Sword', equipmentDetail, isTradable: true };
+        const tiles = ['basic_task_badge', 'sword'].map((id) => {
+            const el = tokenEl(id, 1);
+            const level = document.createElement('div');
+            level.className = 'Item_enhancementLevel__x';
+            level.textContent = '+13';
+            el.appendChild(level);
+            return el;
+        });
+        await inventoryBadgeManager.calculateItemPrices(tiles, [], new Map());
+        expect(tiles.map((el) => Number(el.dataset.askValue))).toEqual([1_000_000, 960_000]);
     });
 
     test('net-of-tax mode takes the market cut off a token too', async () => {

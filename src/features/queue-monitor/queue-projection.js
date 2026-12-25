@@ -2,7 +2,18 @@
  * Queue projection - how much of a snapshot's counted time is still ahead, and when the queue ends.
  */
 
+import { timeReadable } from '../../utils/formatters.js';
+
 const HOUR_MS = 3_600_000;
+
+/**
+ * How much longer a run past its estimate can last, in words.
+ * @param {number} longestLeft - Seconds left if luck stays against it, Infinity when nothing bounds the run
+ * @returns {string} e.g. `up to 5h 20m 00s more`
+ */
+export function longestLeftText(longestLeft) {
+    return Number.isFinite(longestLeft) ? `up to ${timeReadable(longestLeft)} more` : 'no upper limit';
+}
 
 /**
  * When the game stops a character that went offline, by the offline hour cap the snapshot was taken with
@@ -100,14 +111,15 @@ export function projectedQueueEnd(snapshot, seenAt = 0, capTrusted = false) {
  * Queues with an endless or untimed row are left as they are.
  *
  * `pastEstimate` is true when the estimate has run out but an enhancing row is likely still going: zero seconds
- * left is then not an end. `probablyFinished` is true past the likely end of a row that could still be going.
+ * left is then not an end. `longestLeft` goes with it: the most seconds the queue can still take, to the end of its
+ * longest run or to the offline cap, whichever is first (Infinity: no bound). `probablyFinished` is true past the likely end of a row that could still be going.
  *
  * @param {Object} snapshot - From queue-snapshot.js
  * @param {number} elapsedSeconds - Seconds since the snapshot was taken
  * @param {number} [seenAt] - Epoch ms of this device's last look at the queue (0 when never)
  * @param {boolean} [capTrusted] - Whether the offline cap may be applied (false: uncapped)
  * @returns {{seconds: number, isLowerBound: boolean, offlineStopSeconds?: number, pastEstimate?: boolean,
- *   probablyFinished?: boolean}} Counted seconds left (never
+ *   longestLeft?: number, probablyFinished?: boolean}} Counted seconds left (never
  *   negative), whether untimed work means the real time left is at least that long, and, only when the offline
  *   cap ends the queue, the seconds after the snapshot at which it does
  */
@@ -136,8 +148,14 @@ export function queueTimeLeft(snapshot, elapsedSeconds, seenAt = 0, capTrusted =
             }
         }
         if (total > 0 && elapsed >= total) {
-            if (elapsed < queueSeconds(snapshot, 'likely')) return { seconds: 0, isLowerBound, pastEstimate: true };
-            if (elapsed < queueSeconds(snapshot, 'longest')) {
+            const longest = queueSeconds(snapshot, 'longest');
+            if (elapsed < queueSeconds(snapshot, 'likely')) {
+                // Not from the projected end, which is the likely one
+                const capEnd = capTrusted ? offlineCapEnd(snapshot, seenAt) : null;
+                const stop = capEnd === null ? longest : Math.min(longest, (capEnd - snapshot.timestamp) / 1000);
+                return { seconds: 0, isLowerBound, pastEstimate: true, longestLeft: stop - elapsed };
+            }
+            if (elapsed < longest) {
                 return { seconds: 0, isLowerBound, probablyFinished: true };
             }
         }

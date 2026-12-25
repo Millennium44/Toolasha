@@ -332,6 +332,8 @@ export function createPriceCache(getItemPriceFn) {
  * @param {number} params.totalTeaCostPerHour - Tea cost per hour
  * @param {number} [params.efficiencyMultiplier=1] - Efficiency multiplier for time scaling
  * @param {boolean} [params.excludeSellTax=false] - Personal-use mode: charge no market tax
+ * @param {number|null} [params.hoursTaken=null] - Hours the count really takes, for a caller that knows them (task
+ *   badge, levels gained on the way); drinks are charged over it. Absent, the count over the hourly rate
  * @param {number} [params.prosperityCoinsPerAction=0] - Talisman Prosperity coins per action (untaxed; not revenue)
  * @returns {Object} Totals and time values
  */
@@ -348,6 +350,7 @@ export function calculateProductionActionTotalsFromBase({
     efficiencyMultiplier = 1,
     excludeSellTax = false,
     prosperityCoinsPerAction = 0,
+    hoursTaken = null,
 }) {
     const effectiveActionsPerHour = calculateEffectiveActionsPerHour(actionsPerHour, efficiencyMultiplier);
     if (!effectiveActionsPerHour || effectiveActionsPerHour <= 0) {
@@ -388,7 +391,7 @@ export function calculateProductionActionTotalsFromBase({
     }, 0);
     const totalMarketTax = excludeSellTax ? 0 : (totalBaseItems + totalGourmetItems) * (outputUnitTax || 0) + bonusTax;
     const totalMaterialCost = materialCosts.reduce((sum, material) => sum + material.totalCost * actionsCount, 0);
-    const hoursNeeded = calculateHoursForActions(actionsCount, effectiveActionsPerHour);
+    const hoursNeeded = hoursTaken ?? calculateHoursForActions(actionsCount, effectiveActionsPerHour);
     const totalTeaCost = totalTeaCostPerHour * hoursNeeded;
     const totalCosts = totalMaterialCost + totalTeaCost + totalMarketTax;
     // Prosperity coins are paid, not sold: they add to profit but are not taxed revenue
@@ -428,6 +431,8 @@ export function calculateProductionActionTotalsFromBase({
  * @param {number} params.drinkCostPerHour - Drink costs per hour
  * @param {number} [params.efficiencyMultiplier=1] - Efficiency multiplier for time scaling
  * @param {boolean} [params.excludeSellTax=false] - Personal-use mode: charge no market tax
+ * @param {number|null} [params.hoursTaken=null] - Hours the count really takes, for a caller that knows them (task
+ *   badge, levels gained on the way); drinks are charged over it. Absent, the count over the hourly rate
  * @returns {Object} Totals and time values
  */
 export function calculateGatheringActionTotalsFromBase({
@@ -441,6 +446,7 @@ export function calculateGatheringActionTotalsFromBase({
     drinkCostPerHour,
     efficiencyMultiplier = 1,
     excludeSellTax = false,
+    hoursTaken = null,
 }) {
     const effectiveActionsPerHour = calculateEffectiveActionsPerHour(actionsPerHour, efficiencyMultiplier);
     if (!effectiveActionsPerHour || effectiveActionsPerHour <= 0) {
@@ -494,7 +500,7 @@ export function calculateGatheringActionTotalsFromBase({
     }
     totalMarketTax += totalGourmetRevenue * rate;
     if (excludeSellTax) totalMarketTax = 0;
-    const hoursNeeded = calculateHoursForActions(actionsCount, effectiveActionsPerHour);
+    const hoursNeeded = hoursTaken ?? calculateHoursForActions(actionsCount, effectiveActionsPerHour);
     const totalDrinkCost = drinkCostPerHour * hoursNeeded;
     const totalCosts = totalDrinkCost + totalMarketTax;
     const totalProfit = totalRevenue - totalCosts;

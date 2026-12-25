@@ -134,6 +134,7 @@ import * as inventoryReservations from '../utils/inventory-reservations.js';
 // The calibration badges beside the forecasts, shared so the actions and sim
 // bundles read one cached ledger (see utils/calibration-badge.js).
 import * as calibrationBadge from '../utils/calibration-badge.js';
+import * as calibrationNoise from '../utils/calibration-noise.js';
 // The buy-versus-craft costing for dungeon keys, shared so the ROI board
 // (combat) and the readiness card (ui) quote one figure for the same key.
 import * as keyCost from '../utils/key-cost.js';
@@ -337,6 +338,7 @@ toolashaRoot.Utils = {
     fightConfidence,
     inventoryReservations,
     calibrationBadge,
+    calibrationNoise,
     keyCost,
     refinedItemCost,
     actionContext,

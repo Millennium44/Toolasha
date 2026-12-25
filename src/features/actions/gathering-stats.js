@@ -18,7 +18,7 @@ import { onActionTile, resolveActionTile } from '../../utils/action-panel-helper
 import { captureOwner, stillOurs, noteTeardown } from '../../utils/init-ownership.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
-import { SELL_TAX_SETTING, sellTaxMarker, sellTaxTitleAttr } from '../../utils/sell-tax-marker.js';
+import { SELL_TAX_SETTING, profitTitleAttr, sellTaxMarker, sellTaxTitleAttr } from '../../utils/sell-tax-marker.js';
 import { SELL_TAX_EXCLUDED_TOOLTIP } from '../../utils/profit-constants.js';
 import {
     onTileScrollsChanged,
@@ -613,7 +613,7 @@ ${SELL_TAX_EXCLUDED_TOOLTIP}`
             const profitColor = profitPerHour >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS;
             const profitSign = profitPerHour >= 0 ? '' : '-';
             html += `<div class="mwi-action-stat-line" style="white-space: nowrap;">`;
-            html += `<span data-stat="profit"${sellTaxTitleAttr(excludeSellTax)} style="color: ${profitColor};">Profit/hr: ${profitSign}${formatKMB(Math.abs(profitPerHour))}${sellTaxMarker(excludeSellTax)}${scrollMark}</span></div>`;
+            html += `<span data-stat="profit"${profitTitleAttr(excludeSellTax)} style="color: ${profitColor};">Profit/hr: ${profitSign}${formatKMB(Math.abs(profitPerHour))}${sellTaxMarker(excludeSellTax)}${scrollMark}</span></div>`;
         }
 
         if (showExp && expPerHour !== null && expPerHour > 0) {

@@ -2829,7 +2829,7 @@ export const settingsGroups = {
                 label: 'Profit: Use crafting cost for upgrade items if cheaper',
                 type: 'checkbox',
                 default: true,
-                help: 'When enabled, uses crafting cost instead of market price for upgrade items if cheaper, and factors crafting time into profit/hr calculations.',
+                help: 'When enabled, uses crafting cost instead of market price for upgrade items if cheaper, and counts the time of crafting them in profit/hr and exp/hr, and the exp of the crafts in the same skill.',
             },
             profitCalc_excludeSellTax: {
                 id: 'profitCalc_excludeSellTax',
@@ -5459,7 +5459,7 @@ export const settingsGroups = {
                 label: 'Prediction Calibration: Show track-record badges beside forecasts',
                 type: 'checkbox',
                 default: true,
-                help: 'Marks profit forecasts (action panel, action bar, alchemy rankings, all-zones sim) with how that forecast has fared against finished runs — e.g. “−12% over 40 runs” when it has run hot, or “on target”. Nothing is shown until enough runs are measured.',
+                help: 'Marks profit forecasts (action panel, action bar, alchemy rankings) with how that forecast has fared against finished runs: “−12% over 40 runs”, “on target”, or “not enough runs to tell” while luck could explain the gap. Nothing is shown before 5 runs.',
                 requires: 'insights_calibration',
             },
         },

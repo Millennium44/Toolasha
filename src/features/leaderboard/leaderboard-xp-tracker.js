@@ -162,8 +162,16 @@ function inLastInterval(arr, interval) {
     return result;
 }
 
+/**
+ * Two readings that differ are at least one board refresh apart, however close together the board was opened: opened
+ * either side of a refresh, twenty minutes of XP was divided by the minute between the two looks.
+ */
+function spanOf(prev, cur) {
+    return cur.t > prev.t ? Math.max(cur.t - prev.t, BOARD_REFRESH_MS) : 0;
+}
+
 function calcXPH(prev, cur) {
-    const tDeltaMs = cur.t - prev.t;
+    const tDeltaMs = spanOf(prev, cur);
     if (tDeltaMs <= 0) return 0;
     return ((cur.xp - prev.xp) / tDeltaMs) * 3600000;
 }
@@ -201,7 +209,7 @@ function calcStats(arr) {
     if (samples < 2) return empty;
 
     const lastXPH = calcXPH(arr[samples - 2], arr[samples - 1]);
-    const lastSpanMs = arr[samples - 1].t - arr[samples - 2].t;
+    const lastSpanMs = spanOf(arr[samples - 2], arr[samples - 1]);
 
     const last1h = inLastInterval(arr, WINDOW_1H);
     const lastHourXPH = last1h.length >= 2 ? calcXPH(last1h[0], last1h[last1h.length - 1]) : 0;
@@ -217,11 +225,11 @@ function calcStats(arr) {
 
     const last1d = idleInto(inLastInterval(arr, WINDOW_1D));
     const lastDayXPH = last1d.length >= 2 ? calcXPH(last1d[0], last1d[last1d.length - 1]) : 0;
-    const daySpanMs = last1d.length >= 2 ? last1d[last1d.length - 1].t - last1d[0].t : 0;
+    const daySpanMs = last1d.length >= 2 ? spanOf(last1d[0], last1d[last1d.length - 1]) : 0;
 
     const last1w = idleInto(inLastInterval(arr, WINDOW_1W));
     const lastWeekXPH = last1w.length >= 2 ? calcXPH(last1w[0], last1w[last1w.length - 1]) : 0;
-    const weekSpanMs = last1w.length >= 2 ? last1w[last1w.length - 1].t - last1w[0].t : 0;
+    const weekSpanMs = last1w.length >= 2 ? spanOf(last1w[0], last1w[last1w.length - 1]) : 0;
 
     return {
         lastXPH,

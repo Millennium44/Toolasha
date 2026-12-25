@@ -39,6 +39,7 @@ import {
     VIEW_LOADOUT_CONTEXT,
 } from '../../utils/view-loadout.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
+import { nameMap } from './name-key.js';
 
 /**
  * Make an element open a player's profile on click.
@@ -273,7 +274,7 @@ export function sortParticipants(participants, complete) {
  * lapses the player is simply offered again — a fetch that never answered is
  * retried, never skipped.
  */
-const trialUnitRequests = {};
+const trialUnitRequests = nameMap();
 
 /** Forget every in-flight stamp — a recapture owes nobody a wait */
 export function resetTrialUnitRequests() {

@@ -166,6 +166,19 @@ describe('the expensive direction: the piece is in the bag', () => {
         expect(pillText()).toBe('Enchanted Gloves not equipped');
     });
 
+    test('a reconnect that installs a different queue repaints', () => {
+        vi.useFakeTimers();
+        game.actions = [{ actionHrid: '/actions/cooking/cheese', ordinal: 1 }];
+        stock('/items/red_culinary_hat');
+        warning.render();
+
+        game.actions = [];
+        game.dmHandlers.character_initialized();
+        vi.runAllTimers();
+
+        expect(document.querySelector(PILL)).toBeNull();
+    });
+
     test('a rule the game data does not confirm is skipped rather than guessed at', () => {
         game.actions = [{ actionHrid: '/actions/cooking/cheese', ordinal: 1 }];
         stock('/items/red_culinary_hat');

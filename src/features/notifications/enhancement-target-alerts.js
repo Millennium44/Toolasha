@@ -33,6 +33,15 @@
  * target again — a fresh item, or a target raised and the grind resumed — is
  * what arms it for the next ending.
  *
+ * ## A target reached during a disconnect
+ *
+ * No attempt message arrives for it, and the finished action is gone from the
+ * login queue, as it also is when it ran out of materials or was cancelled. What
+ * tells them apart is the login message's `offlineItems`: the stacks that changed
+ * while the character was offline. An item at the target level with a positive
+ * `offlineCount` was made then. Only actions this page saw running below their
+ * target when the connection dropped are looked for, so a fresh load says nothing.
+ *
  * A target of zero means no target: the game was told to enhance until stopped,
  * and there is no ending to announce.
  */
@@ -40,6 +49,7 @@
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import webSocketHook from '../../core/websocket.js';
+import connectionState from '../../core/connection-state.js';
 import notificationService from './notification-service.js';
 import { parseItemHash } from '../../utils/item-hash.js';
 
@@ -58,6 +68,8 @@ class EnhancementTargetAlerts {
         this.announced = new Set();
         this.unregisterHandlers = [];
         this.characterSwitchingHandler = null;
+        /** Enhancing actions that were short of their target when the connection dropped, by action id */
+        this.awaiting = new Map();
         /** Whether the listeners and timers are already up; a second initialize would double them */
         this.isInitialized = false;
     }
@@ -74,6 +86,7 @@ class EnhancementTargetAlerts {
         this.isInitialized = true;
 
         this.registerWebSocketListeners();
+        this.registerReconnectListeners();
 
         this.characterSwitchingHandler = () => {
             this.disable();
@@ -95,6 +108,63 @@ class EnhancementTargetAlerts {
 
         webSocketHook.on('action_completed', handler);
         this.unregisterHandlers.push(() => webSocketHook.off('action_completed', handler));
+    }
+
+    /** Note what was still being enhanced when the connection dropped, and look for it at the next login */
+    registerReconnectListeners() {
+        const dropped = () => this.noteRunning();
+        const loggedIn = (data) => {
+            try {
+                this.checkOffline(data);
+            } catch (error) {
+                console.error('[EnhancementTargetAlerts] Reading the offline changes failed:', error);
+            }
+        };
+
+        connectionState.on('disconnected', dropped);
+        dataManager.on('character_initialized', loggedIn);
+        this.unregisterHandlers.push(
+            () => connectionState.off('disconnected', dropped),
+            () => dataManager.off('character_initialized', loggedIn)
+        );
+    }
+
+    /** Remember the queued enhancing actions that have a target still ahead of them */
+    noteRunning() {
+        try {
+            for (const action of dataManager.getCurrentActions?.() || []) {
+                if (action?.actionHrid !== ENHANCE_ACTION_HRID) continue;
+                const target = Math.floor(Number(action.enhancingMaxLevel) || 0);
+                const { itemHrid, level } = parseItemHash(action.primaryItemHash);
+                if (!(target > 0) || !itemHrid || level >= target) continue;
+                this.awaiting.set(action.id, { itemHrid, target });
+                // Below the target again: the pair may be announced once more
+                this.announced.delete(`${itemHrid}:${target}`);
+            }
+        } catch (error) {
+            console.error('[EnhancementTargetAlerts] Reading the queue failed:', error);
+        }
+    }
+
+    /**
+     * Announce the targets that were reached while disconnected.
+     * @param {Object} data - `init_character_data`
+     */
+    checkOffline(data) {
+        const awaiting = [...this.awaiting];
+        this.awaiting.clear();
+        if (!config.getSetting(MASTER_SETTING)) return;
+
+        const stillQueued = new Set((data?.characterActions || []).map((action) => action?.id));
+        for (const [id, { itemHrid, target }] of awaiting) {
+            // Still queued: the next attempt message decides
+            if (stillQueued.has(id)) continue;
+            const made = (data?.offlineItems || []).find(
+                (row) =>
+                    row?.itemHrid === itemHrid && Number(row.offlineCount) > 0 && Number(row.enhancementLevel) >= target
+            );
+            if (made) this.announce(itemHrid, Number(made.enhancementLevel), target);
+        }
     }
 
     /**
@@ -135,6 +205,17 @@ class EnhancementTargetAlerts {
             this.announced.delete(pair);
             return;
         }
+        this.announce(itemHrid, level, target);
+    }
+
+    /**
+     * Say that an item reached its target, once per item/target pair.
+     * @param {string} itemHrid - The enhanced item
+     * @param {number} level - The level it reached
+     * @param {number} target - The level asked for
+     */
+    announce(itemHrid, level, target) {
+        const pair = `${itemHrid}:${target}`;
         if (this.announced.has(pair)) return;
 
         const name = this.itemName(itemHrid);
@@ -169,6 +250,7 @@ class EnhancementTargetAlerts {
         this.unregisterHandlers = [];
         this.isInitialized = false;
         this.announced.clear();
+        this.awaiting.clear();
     }
 }
 

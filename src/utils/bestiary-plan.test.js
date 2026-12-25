@@ -1523,3 +1523,123 @@ describe('fight counts from a fractional count (a party earns fractions of a cre
         expect(fightsFrom(98.2, one).encounters).toBe(fightsFrom(98.2 + 1e-9, one).encounters);
     });
 });
+
+describe('the route is measured against the best split of the time', () => {
+    // Quick's next point is always the soonest, but Rich pays nine points twelve minutes later
+    const quick = zone('quick', { '/monsters/a': 1 });
+    const rich = zone('rich', { '/monsters/b': 1 / 1.2, '/monsters/c': 1 / 1.2, '/monsters/d': 1 / 1.2 });
+    const nearly = { '/monsters/b': 99, '/monsters/c': 99, '/monsters/d': 99 };
+    const zonesOf = (plan) => plan.segments.map((segment) => segment.zoneHrid);
+
+    test('a zone about to cross three thresholds is not lost to one a little sooner', () => {
+        const plan = planBestiaryRoute({ zones: [quick, rich], counts: nearly, hours: 1.3 });
+        expect(plan.totalPoints).toBe(9);
+        expect(zonesOf(plan)[0]).toBe('rich');
+        expect(plan.segments[0].monsters.filter((m) => m.reached)).toHaveLength(3);
+        expect(plan.hoursUsed).toBeCloseTo(1.3, 9);
+        expect(plan.counts['/monsters/b']).toBeGreaterThanOrEqual(100);
+    });
+
+    test('a points target is reached sooner, and stops when it is reached', () => {
+        const plan = planBestiaryRoute({ zones: [quick, rich], counts: nearly, targetPoints: 9 });
+        expect(zonesOf(plan)).toEqual(['rich']);
+        expect(plan.hoursUsed).toBeCloseTo(1.2, 9);
+        expect(plan).toMatchObject({ totalPoints: 9, unreachable: false });
+        expect(plan.hoursUsed).toBeCloseTo(plan.bestSingle.hours, 9);
+    });
+
+    test('the tolerance is how far behind the split the route may fall', () => {
+        // The hops take Quick first and arrive at 11 hours, the split at 10: nine percent sooner
+        const slowRich = zone('rich', { '/monsters/b': 1 });
+        const at = (tolerancePercent) =>
+            planBestiaryRoute({
+                zones: [quick, slowRich],
+                counts: { '/monsters/a': 9, '/monsters/b': 90 },
+                targetPoints: 3,
+                tolerancePercent,
+            });
+        expect(at(10).hoursUsed).toBeCloseTo(11, 9);
+        expect(at(5).hoursUsed).toBeCloseTo(10, 9);
+        expect(at(0).hoursUsed).toBeCloseTo(10, 9);
+    });
+
+    test('credits an earlier stay earned toward a shared monster are not earned twice', () => {
+        const plan = planBestiaryRoute({
+            zones: [
+                zone('one', { '/monsters/shared': 1, '/monsters/a': 1 }),
+                zone('two', { '/monsters/shared': 2, '/monsters/b': 0.5, '/monsters/c': 0.5 }),
+                quick,
+            ],
+            counts: { '/monsters/shared': 95, '/monsters/a': 97, '/monsters/b': 9, '/monsters/c': 9 },
+            hours: 5,
+        });
+        const worth = Object.values(plan.counts).reduce((sum, count) => sum + pointsFromCount(count), 0);
+        expect(plan.totalPoints).toBe(worth - (3 + 3 + 1 + 1));
+        // All four crossings fit: 3 hours in One, 2 in Two
+        expect(plan.totalPoints).toBe(3 + 3 + 2 + 2);
+    });
+
+    test('no split of the hours on a grid beats it: duplicates, empty rates, tiers and nonzero counts', () => {
+        let seed = 5;
+        const random = () => {
+            seed = (seed * 1103515245 + 12345) % 2147483648;
+            return seed / 2147483648;
+        };
+        let compared = 0;
+        for (let run = 0; run < 120; run += 1) {
+            const counts = {};
+            const zones = [0, 1, 2].map((z) => {
+                const rates = {};
+                for (let m = 0; m < 3; m += 1) {
+                    const hrid = `/monsters/${z}-${m}`;
+                    rates[hrid] = random() < 0.2 ? 0 : random() * 60;
+                    counts[hrid] = Math.floor(random() * [1, 12, 120, 5000][Math.floor(random() * 4)]);
+                }
+                return zone(`z${z}`, rates);
+            });
+            // The first zone a tier up: the same monsters, faster
+            const faster = Object.fromEntries(Object.entries(zones[0].creditsPerHour).map(([h, r]) => [h, r * 1.5]));
+            zones.push(zone('z0 T1', faster), { ...zones[1] });
+            const plan = planBestiaryRoute({ zones, counts, hours: 6 });
+            const earned = (rates, hours) =>
+                Object.entries(rates).reduce(
+                    (sum, [h, r]) => sum + pointsFromCount(counts[h] + r * hours) - pointsFromCount(counts[h]),
+                    0
+                );
+            let best = 0;
+            for (let a = 0; a <= 24; a += 1) {
+                for (let b = 0; a + b <= 24; b += 1) {
+                    const points =
+                        earned(faster, a / 4) +
+                        earned(zones[1].creditsPerHour, b / 4) +
+                        earned(zones[2].creditsPerHour, 6 - (a + b) / 4);
+                    best = Math.max(best, points);
+                }
+            }
+            if (best > 0) compared += 1;
+            expect(plan.totalPoints).toBeGreaterThanOrEqual(best);
+            expect(plan.hoursUsed).toBeLessThanOrEqual(6 + 1e-9);
+        }
+        expect(compared).toBeGreaterThan(60);
+    });
+
+    test('every zone of the game at six tiers still plans, and no worse than its best single zone', () => {
+        const zones = [];
+        const counts = {};
+        for (let z = 0; z < 64; z += 1) {
+            for (let tier = 0; tier < 6; tier += 1) {
+                const rates = {};
+                for (let m = 0; m < 6; m += 1) {
+                    // Every other zone shares half of its monsters with the next
+                    const hrid = `/monsters/${(m < 3 && z % 2 ? z - 1 : z) * 10 + m}`;
+                    rates[hrid] = ((z * 7 + m * 13) % 90) + 5 + tier * ((z % 5) - 2);
+                    counts[hrid] = (z * 131 + m * 977) % 4000;
+                }
+                zones.push(zone(`z${z} T${tier}`, rates));
+            }
+        }
+        const plan = planBestiaryRoute({ zones, counts, hours: 168 });
+        expect(plan.totalPoints).toBeGreaterThan(plan.bestSingle.points);
+        expect(plan.segments.reduce((sum, segment) => sum + segment.points, 0)).toBe(plan.totalPoints);
+    });
+});

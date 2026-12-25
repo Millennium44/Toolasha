@@ -48,7 +48,7 @@ import { attachMinimize } from '../../utils/panel-minimize.js';
 import { ROW_COLORS } from '../../utils/overlay-format.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
 import { fitValueToBox } from '../../utils/wrap-long-value.js';
-import { getItemPrices } from '../../utils/market-data.js';
+import { getItemPriceInfo, getItemPrices } from '../../utils/market-data.js';
 import { liveRunSeconds } from '../../utils/combat-run-clock.js';
 import { expectedKills, killComparison } from '../../utils/expected-kills.js';
 import {
@@ -2112,10 +2112,19 @@ function gapReason(scenario, { revenue = true, cost = true, costsAlways = false 
         const keys = scenario.unpricedKeys;
         if (keys) parts.push(`${keys} key type${keys === 1 ? '' : 's'} with no price`);
     }
-    if (!parts.length) return '';
+    const sentences = parts.length ? [`Left out: ${parts.join(', ')}.`] : [];
+    if (cost && (profitView.costsOn || costsAlways)) {
+        const fromAsk = [];
+        const food = scenario.consumablesFromAsk;
+        if (food) fromAsk.push(`${food} consumable${food === 1 ? '' : 's'}`);
+        const keys = scenario.keysFromAsk;
+        if (keys) fromAsk.push(`${keys} key type${keys === 1 ? '' : 's'}`);
+        if (fromAsk.length) sentences.push(`No bid, costed at the ask: ${fromAsk.join(', ')}.`);
+    }
+    if (!sentences.length) return '';
     // Before the first market download every item reads as unpriced, which is not what is wrong with it
     if (marketAPI.isLoaded?.() === false) return 'Market prices are not loaded yet, so these figures leave value out.';
-    return `Left out: ${parts.join(', ')}.`;
+    return sentences.join(' ');
 }
 
 /** A figure that leaves something unpriced out carries the Combat Statistics popup's " *" */
@@ -2214,11 +2223,11 @@ function profitCases(stats) {
             (stats.dailyConsumableCosts?.ask ?? stats.dailyConsumableCosts ?? 0) +
             (stats.dailyKeyCosts?.ask ?? stats.dailyKeyCosts ?? 0),
         bid:
-            (stats.dailyConsumableCosts?.bid ?? stats.dailyConsumableCosts ?? 0) +
-            (stats.dailyKeyCosts?.bid ?? stats.dailyKeyCosts ?? 0),
+            (stats.dailyConsumableCostsBid ?? stats.dailyConsumableCosts ?? 0) +
+            (stats.dailyKeyCostsBid ?? stats.dailyKeyCosts ?? 0),
     };
 
-    // What each side leaves out for want of a price. Food and keys are costed once whichever side is read
+    // What each side leaves out for want of a price
     const food = (stats.consumableBreakdown || []).filter((item) => item.pricePerItem === null).length;
     const keys = stats.unpricedKeys?.length || 0;
     const gaps = (side) => ({
@@ -2226,6 +2235,16 @@ function profitCases(stats) {
         unpricedConsumables: food,
         unpricedKeys: keys,
     });
+    // The same for a case that costs at bid, plus what had to be bought at the ask for want of a bid
+    const bidGaps = (side) => ({
+        ...gaps(side),
+        unpricedKeys: stats.unpricedKeysBid?.length ?? keys,
+        consumablesFromAsk: (stats.consumableBreakdown || []).filter((item) => item.bidFromAsk).length,
+        keysFromAsk: stats.keysBidFromAsk || 0,
+    });
+
+    // Keys follow their own pricing setting, so an ask-cost case says when that setting priced them at bid
+    const askCost = stats.keysAtBid > 0 ? 'Ask, keys at bid' : 'Ask';
 
     // All four ways round the book, each once. Lazy, Mid and Patient are the
     // three worth a name; Ask - Ask is the fourth corner — everything at the
@@ -2238,13 +2257,13 @@ function profitCases(stats) {
             title: 'Lazy Profit',
             shorthand: 'Bid - Ask',
             color: ROW_COLORS.good,
-            equation: 'Revenue (Bid) - Cost (Ask)',
+            equation: `Revenue (Bid) - Cost (${askCost})`,
             revenue: revenue.bid,
             cost: cost.ask,
         },
         {
             key: 'mid',
-            ...gaps('bid'),
+            ...bidGaps('bid'),
             title: 'Mid Profit',
             shorthand: 'Bid - Bid',
             color: ROW_COLORS.accent,
@@ -2254,7 +2273,7 @@ function profitCases(stats) {
         },
         {
             key: 'patient',
-            ...gaps('ask'),
+            ...bidGaps('ask'),
             title: 'Patient Profit',
             shorthand: 'Ask - Bid',
             color: ROW_COLORS.gold,
@@ -2268,7 +2287,7 @@ function profitCases(stats) {
             title: 'Ask - Ask',
             shorthand: '',
             color: '#c79ae8',
-            equation: 'Revenue (Ask) - Cost (Ask)',
+            equation: `Revenue (Ask) - Cost (${askCost})`,
             revenue: revenue.ask,
             cost: cost.ask,
         },
@@ -2302,6 +2321,7 @@ export function combatProfitView(stats) {
         title: headline.title,
         revenue: headline.revenue,
         cost,
+        costsOn: profitView.costsOn,
         tax,
         profit: headline.revenue - cost - tax,
         revenueGap: gapReason(headline, { cost: false }),
@@ -2404,8 +2424,8 @@ export const profitPanel = new CombatPanel({
         for (const scenario of cases) profitBox(body, scenario, tax);
 
         const spread = card(body, 'Difference');
-        // Each side's missing drops move the difference; the costs cancel out of it
-        const patientGap = [gapReason(cases[2], { cost: false }), gapReason(cases[0], { cost: false })].find(Boolean);
+        // The two cases differ in revenue side and in cost side, so either one's gaps move the difference
+        const patientGap = [...new Set([gapReason(cases[2]), gapReason(cases[0])].filter(Boolean))].join(' ');
         // This line shows the costs whatever the Costs switch says
         const dailyCostGap = gapReason(cases[0], { revenue: false, costsAlways: true });
         // Patient against lazy: the tax is in both, so it cancels
@@ -2461,7 +2481,9 @@ const COWBELLS_PER_BAG = 10;
  * @returns {{perWeek: number, perDay: number, bagsNeeded: number, bagPrice: number}}
  */
 function cowbellTax() {
-    const bagPrice = getItemPrices(COWBELL_BAG)?.ask || 0;
+    // A custom buy price first, 0 included, as net worth and the loot log value cowbells; otherwise the ask
+    const info = getItemPriceInfo(COWBELL_BAG, { mode: 'ask', side: 'buy' });
+    const bagPrice = info?.source === 'custom' ? info.price : getItemPrices(COWBELL_BAG)?.ask || null;
 
     let held = 0;
     for (const item of dataManager.getInventory?.() || []) {
@@ -2471,7 +2493,7 @@ function cowbellTax() {
 
     const owed = Math.max(0, BAGS_PER_WEEK * COWBELLS_PER_BAG - held);
     const bagsNeeded = Math.ceil(owed / COWBELLS_PER_BAG);
-    const perWeek = bagPrice * bagsNeeded;
+    const perWeek = (bagPrice ?? 0) * bagsNeeded;
 
     return { perWeek, perDay: perWeek / 7, bagsNeeded, bagPrice };
 }
@@ -2491,7 +2513,7 @@ function taxCard(stats) {
     const block = card(holder, profitView.moopassOn ? 'Paying the MooPass' : 'Pay the MooPass');
 
     const tax = cowbellTax();
-    if (!tax.bagPrice) {
+    if (tax.bagPrice === null) {
         block.appendChild(note('No market price for a Bag of 10 Cowbells yet.'));
         return holder;
     }

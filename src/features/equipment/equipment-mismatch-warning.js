@@ -227,6 +227,8 @@ class EquipmentMismatchWarning {
         this._handlers = {
             actions_updated: () => this.schedule(),
             items_updated: () => this.schedule(),
+            // A reconnect installs a new queue and gear and sends neither of the two above
+            character_initialized: () => this.schedule(),
             character_switched: () => this.schedule(),
             character_switching: () => this.remove(),
         };

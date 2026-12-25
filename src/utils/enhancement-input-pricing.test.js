@@ -181,6 +181,12 @@ describe('priceMaterial', () => {
             outputItems: [{ itemHrid: '/items/bar', count: 1 }],
         };
         expect(priceMaterial('/items/bar')).toMatchObject({ price: 300, unpriced: false, estimated: true });
+        // The per-attempt bill names it once, however often the recipe lists it
+        const bar = { itemHrid: '/items/bar', count: 1 };
+        expect(perAttemptMaterialCost({ enhancementCosts: [bar, bar] })).toMatchObject({
+            cost: 600,
+            estimatedItems: ['/items/bar'],
+        });
     });
 
     test('nothing prices it: null and flagged, never zero', () => {
@@ -447,6 +453,7 @@ describe('perAttemptMaterialCost with the shared rule', () => {
             hasCost: true,
             hasMissingPrices: true,
             hasPartialPrices: false,
+            estimatedItems: [],
         });
     });
 

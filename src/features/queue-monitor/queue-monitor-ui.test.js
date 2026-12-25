@@ -22,6 +22,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { timeReadable } from '../../utils/formatters.js';
 
 const game = vi.hoisted(() => ({
     handlers: new Map(),
@@ -717,6 +718,17 @@ describe('an enhancing run past its estimate', () => {
         // On the character and on the row
         expect(text.match(/Past estimate/g)).toHaveLength(2);
         expect(queueMonitorUI._idleCount.idle).toBe(0);
+    });
+
+    test('says how much longer it can run at most, on hover and on the row', async () => {
+        const text = await show(30 * 3600, 2);
+        const badge = [...document.querySelectorAll('[title]')].find((el) => el.textContent === 'Past estimate');
+
+        expect(badge.title).toContain(`up to ${timeReadable(28 * 3600)} more`);
+        expect(text).toContain(`Past estimate, up to ${timeReadable(28 * 3600)} more`);
+        document.body.innerHTML = '';
+        queueMonitorUI.disable();
+        expect(await show(null, 2)).toContain('Past estimate, no upper limit');
     });
 
     test('past three averages says probably done, and counts as idle', async () => {

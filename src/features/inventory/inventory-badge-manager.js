@@ -16,10 +16,9 @@ import {
     pathPartial,
     isCacheableEnhancementCost,
 } from '../networth/enhancement-cost-rules.js';
+import { networthBaseValue } from '../networth/networth-calculator.js';
 import { validateNetworthCache } from '../networth/networth-cache-validation.js';
 import expectedValueCalculator from '../market/expected-value-calculator.js';
-import { getItemPrice } from '../../utils/market-data.js';
-import { getArtisanBonus } from '../../utils/artisan-bonus.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
 import { parseItemCount } from '../../utils/number-parser.js';
 import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
@@ -113,7 +112,6 @@ class InventoryBadgeManager {
         this.repricedListeners = new Set(); // Run after a forced reprice has rendered
         this.isInitialized = false;
         this.processedItems = new WeakSet(); // Track processed item containers
-        this.warnedItems = new Set(); // Track items we've already warned about
         this.isCalculating = false; // Guard flag to prevent recursive calls
         this.lastCalculationTime = 0; // Timestamp of last calculation
         this.CALCULATION_COOLDOWN = 250; // 250ms minimum between calculations
@@ -652,7 +650,7 @@ class InventoryBadgeManager {
      * inventory, and memos for the per-item figures that cost the most to work out. Built once per
      * pass, so nothing it holds outlives the prices and settings it was computed from.
      * @param {Array|null} inventory - Inventory items
-     * @returns {{priceCache: Map|null, enhancementCosts: Map, craftingCosts: Map, craftIndex: Map|null, validated: boolean}}
+     * @returns {{priceCache: Map|null, enhancementCosts: Map, baseValues: Map, validated: boolean}}
      */
     createPricingPass(inventory) {
         let priceCache = null;
@@ -672,10 +670,8 @@ class InventoryBadgeManager {
             priceCache,
             // `${hrid}:${level}` -> cost, or null when no usable path prices it
             enhancementCosts: new Map(),
-            // hrid -> crafting cost
-            craftingCosts: new Map(),
-            // output hrid -> producing action, built on the first crafting lookup
-            craftIndex: null,
+            // `${hrid}:${side}` -> net worth's {price, partial} for one unenhanced item
+            baseValues: new Map(),
             // Whether the net-worth cost cache has been validated in this pass
             validated: false,
         };
@@ -689,7 +685,7 @@ class InventoryBadgeManager {
      * material is no figure at all (null, and not cached); a usable path whose bill is a floor is
      * cached with its partial flag, which net worth reads back with the cost. A path that cannot be
      * built is remembered across passes until a price, a setting or the character moves, so the
-     * next pass does not run the search again.
+     * next pass does not run the search again. A cost that is a floor is noted in `pass.partialCosts`.
      * @param {string} itemHrid - Item HRID
      * @param {number} enhancementLevel - Enhancement level
      * @param {Object} pass - From {@link createPricingPass}
@@ -710,19 +706,40 @@ class InventoryBadgeManager {
 
         const cacheable = isCacheableEnhancementCost(itemHrid);
         let cost = cacheable ? networthCache.get(itemHrid, enhancementLevel) : null;
+        let partial = cost !== null && networthCache.isPartial(itemHrid, enhancementLevel);
         if (cost === null && !pass.failedPaths?.has(memoKey)) {
             const enhancementPath = calculateEnhancementPath(itemHrid, enhancementLevel, benchParamsFor(itemHrid), {
                 priceContext: 'networth',
             });
             if (usablePath(enhancementPath)) {
                 cost = enhancementPath.optimalStrategy.totalCost;
-                if (cacheable) networthCache.set(itemHrid, enhancementLevel, cost, pathPartial(enhancementPath));
+                partial = pathPartial(enhancementPath);
+                if (cacheable) networthCache.set(itemHrid, enhancementLevel, cost, partial);
             } else {
                 pass.failedPaths?.add(memoKey);
             }
         }
         pass.enhancementCosts.set(memoKey, cost);
+        if (partial) (pass.partialCosts ??= new Set()).add(memoKey);
         return cost;
+    }
+
+    /**
+     * What net worth carries one unenhanced item at on this side, through this pass's memo. The bill walks a
+     * recipe down to priced inputs, so a stack of tiles must not each walk it again.
+     * @param {string} itemHrid - Item HRID
+     * @param {'ask'|'bid'} side - Side of the book
+     * @param {Object} pass - From {@link createPricingPass}
+     * @returns {{price: number, partial: boolean}} Coins per item, and whether the figure is a floor
+     */
+    baseValueFor(itemHrid, side, pass) {
+        const memoKey = `${itemHrid}:${side}`;
+        let value = pass.baseValues.get(memoKey);
+        if (!value) {
+            value = networthBaseValue(itemHrid, side);
+            pass.baseValues.set(memoKey, value);
+        }
+        return value;
     }
 
     /**
@@ -990,6 +1007,8 @@ class InventoryBadgeManager {
             }
 
             if (itemDetails?.isOpenable && !expectedValueCalculator.isInitialized) this._pricedWithoutEv = true;
+            // A chest whose key costs more than its whole contents: worth 0, which is not "no price"
+            let keyTakesAll = false;
 
             // Handle openable containers (chests, crates, caches) the way net worth does: the market
             // price first, per side, and the expected value (less the key cost of a dungeon chest)
@@ -1029,6 +1048,7 @@ class InventoryBadgeManager {
                             const keyCost = getKeyUnitCost(chestKeyHrid);
                             keyUnpriced = keyCost === null;
                             evNet -= keyCost ?? 0;
+                            keyTakesAll = evNet <= 0 && !evPartial;
                         }
                     }
                 }
@@ -1070,6 +1090,13 @@ class InventoryBadgeManager {
             // Check if item is equipment
             const isEquipment = !!itemDetails?.equipmentDetail;
 
+            // Guild credits, labyrinth tokens and seals reach here only when the player left them out of totals on
+            // purpose, and a currency (a guild token) has no market to miss a price on: none of them is "unpriced"
+            const deliberatelyUnvalued =
+                GUILD_CREDIT_HRIDS.has(itemHrid) ||
+                LABYRINTH_VALUED_HRIDS.has(itemHrid) ||
+                itemDetails?.categoryHrid === '/item_categories/currency';
+
             let askPrice = 0;
             let bidPrice = 0;
 
@@ -1100,6 +1127,13 @@ class InventoryBadgeManager {
                 if (estimated) itemElem.dataset.partialValue = itemDetails?.name || itemHrid;
             };
 
+            // An enhancement cost with an input nothing prices in full is a floor, as net worth marks it
+            const markPartialCost = () => {
+                if (pricing.partialCosts?.has(`${itemHrid}:${enhancementLevel}`)) {
+                    itemElem.dataset.partialValue = itemDetails?.name || itemHrid;
+                }
+            };
+
             // Official-value mode: the game's figure prices the item at every level, ahead of the cost
             // rule and the order book alike, exactly as net worth does. Null in order-book mode, for an
             // Iron Cow character, or when the game publishes no value, which leaves the chain below.
@@ -1116,6 +1150,7 @@ class InventoryBadgeManager {
                 if (enhancementCost !== null) {
                     askPrice = enhancementCost;
                     bidPrice = enhancementCost;
+                    markPartialCost();
                 } else {
                     // Enhancement calculation failed, fallback to market price
                     const key = `${itemHrid}:${enhancementLevel}`;
@@ -1151,35 +1186,32 @@ class InventoryBadgeManager {
                     if (enhancementCost !== null) {
                         if (askPrice === 0) askPrice = enhancementCost;
                         if (bidPrice === 0) bidPrice = enhancementCost;
+                        markPartialCost();
                     }
-                } else if (isEquipment && enhancementLevel === 0 && askPrice === 0 && bidPrice === 0) {
-                    // For unenhanced equipment with no market data, use crafting cost
-                    let craftingCost = pricing.craftingCosts.get(itemHrid);
-                    if (craftingCost === undefined) {
-                        pricing.craftIndex ??= this.buildCraftIndex();
-                        craftingCost = this.calculateCraftingCost(itemHrid, pricing.craftIndex);
-                        pricing.craftingCosts.set(itemHrid, craftingCost);
-                    }
-                    if (craftingCost > 0) {
-                        askPrice = craftingCost;
-                        bidPrice = craftingCost;
-                    } else if (!this.warnedItems.has(itemHrid)) {
-                        // No crafting recipe found (likely drop-only item) - silently skip
-                        this.warnedItems.add(itemHrid);
-                    }
-                } else if (!isEquipment && askPrice === 0 && bidPrice === 0) {
-                    // Non-equipment with no market data - silently skip
-                    if (!this.warnedItems.has(itemHrid)) {
-                        this.warnedItems.add(itemHrid);
-                    }
-                    // Leave values at 0 (no badge will be shown)
                 }
+            }
+
+            // What the market and the enhancement cost leave empty is what net worth falls back on, side by side:
+            // an openable's contents, the material bill, a shop price. An enhanced piece carried at its +0 figure
+            // is a floor; an untradable cape's own bill says whether it is one. A +N piece waits for the Net
+            // Worth feature, like the enhancement cost it stands in for
+            if (!deliberatelyUnvalued && (enhancementLevel === 0 || (isEquipment && networthEnabled))) {
+                const standIn = enhancementLevel > 0 && isCacheableEnhancementCost(itemHrid);
+                const baseValue = (side) => {
+                    const { price, partial } = this.baseValueFor(itemHrid, side, pricing);
+                    if (!(price > 0)) return 0;
+                    if (partial || standIn) itemElem.dataset.partialValue = itemDetails?.name || itemHrid;
+                    return price;
+                };
+                if (askPrice === 0) askPrice = baseValue('ask');
+                if (bidPrice === 0) bidPrice = baseValue('bid');
             }
 
             // Apply market tax if setting is enabled — never for an Iron Cow character,
             // which has no market access to pay it on regardless of where the badge's
-            // price came from (vendor, coinify, or the market-price fallback)
-            if (netOfTax) {
+            // price came from (vendor, coinify, or the market-price fallback) — and never for an item the
+            // market does not trade (an enhanced cape or task badge): no sale pays it, as net worth has it
+            if (netOfTax && itemDetails?.isTradable === true) {
                 const taxRate = itemHrid === COWBELL_BAG_HRID ? COWBELL_BAG_TAX : MARKET_TAX;
                 // Per unit and in whole coins, as the game pays it
                 askPrice = floorPriceAfterTax(askPrice, taxRate);
@@ -1193,79 +1225,11 @@ class InventoryBadgeManager {
             // Store stack totals (for sorting and stack value badges)
             setTileData(itemElem, 'askValue', askPrice * itemCount);
             setTileData(itemElem, 'bidValue', bidPrice * itemCount);
-            // Guild credits, labyrinth tokens and seals reach here only when the player left them out of totals on
-            // purpose, and a currency (a guild token) has no market to miss a price on: none of them is "unpriced"
-            const deliberatelyUnvalued =
-                GUILD_CREDIT_HRIDS.has(itemHrid) ||
-                LABYRINTH_VALUED_HRIDS.has(itemHrid) ||
-                itemDetails?.categoryHrid === '/item_categories/currency';
-            if (itemCount > 0 && !deliberatelyUnvalued) {
+            if (itemCount > 0 && !deliberatelyUnvalued && !keyTakesAll) {
                 expectPrice = itemDetails?.name || itemHrid;
             }
         }
         flushExpect();
-    }
-
-    /**
-     * Each item's producing action, for {@link calculateCraftingCost}: the first action (in action
-     * map order) listing it as an output, which is the one a scan of the whole map would stop at.
-     * @returns {Map<string, {action: Object, output: Object}>}
-     */
-    buildCraftIndex() {
-        const index = new Map();
-        const gameData = dataManager.getInitClientData();
-        for (const action of Object.values(gameData?.actionDetailMap || {})) {
-            if (!action.outputItems) continue;
-            for (const output of action.outputItems) {
-                if (!index.has(output.itemHrid)) index.set(output.itemHrid, { action, output });
-            }
-        }
-        return index;
-    }
-
-    /**
-     * Calculate crafting cost for an item (used for unenhanced equipment with no market data)
-     * @param {string} itemHrid - Item HRID
-     * @param {Map} [craftIndex] - From {@link buildCraftIndex}; built here when not given
-     * @returns {number} Total material cost, or 0 if not craftable or an input has no price (a partial bill
-     *   is not a quote, so no badge is drawn rather than one built on a zero-filled input)
-     */
-    calculateCraftingCost(itemHrid, craftIndex = null) {
-        const gameData = dataManager.getInitClientData();
-        if (!gameData) return 0;
-
-        // Find the action that produces this item
-        const found = (craftIndex || this.buildCraftIndex()).get(itemHrid);
-        if (!found) return 0;
-        const { action, output } = found;
-
-        // Found the crafting action, calculate material costs
-        let inputCost = 0;
-
-        // Add input items
-        if (action.inputItems && action.inputItems.length > 0) {
-            for (const input of action.inputItems) {
-                const inputPrice = getItemPrice(input.itemHrid, { mode: 'ask', side: 'buy' }) || 0;
-                if (!(inputPrice > 0) && input.count > 0) return 0;
-                inputCost += inputPrice * input.count;
-            }
-        }
-
-        // Artisan reduces the inputs by the character's real bonus for this skill (none: x1)
-        inputCost *= 1 - getArtisanBonus(action.type);
-
-        // Add upgrade item cost (not affected by Artisan Tea)
-        let upgradeCost = 0;
-        if (action.upgradeItemHrid) {
-            const upgradePrice = getItemPrice(action.upgradeItemHrid, { mode: 'ask', side: 'buy' }) || 0;
-            if (!(upgradePrice > 0)) return 0;
-            upgradeCost = upgradePrice;
-        }
-
-        const totalCost = inputCost + upgradeCost;
-
-        // Divide by output count to get per-item cost
-        return totalCost / (output.count || 1);
     }
 
     /**

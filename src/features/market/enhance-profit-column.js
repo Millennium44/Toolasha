@@ -191,7 +191,10 @@ export function describeRow(route, result, bench = null) {
     if (route.kind === 'mirror') {
         lines.push(`Philosopher's Mirrors: ${Math.round(route.mirrors * 10) / 10}`);
         if (route.mirrorFromLevel) lines.push(`Mirror from: +${route.mirrorFromLevel} (switch level)`);
-        lines.push('Protect from: set per built level');
+        const copies = Object.entries(route.copyProtectFroms || {}).map(
+            ([level, from]) => `+${level} copies ${from > 0 ? `from +${from}` : 'never'}`
+        );
+        lines.push(`Protect from: ${copies.length > 0 ? copies.join(', ') : 'set per built level'}`);
     } else {
         lines.push(route.protectFrom > 0 ? `Protect from: +${route.protectFrom}` : 'Protect from: never');
     }

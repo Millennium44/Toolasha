@@ -36,11 +36,10 @@
  *
  * The alchemy calculator's default is a search over six catalyst-and-tea
  * combinations, priced at market. An iron cow cannot buy a catalyst, so a quote
- * that assumes one is a quote for a loop it cannot run. The success rates below
- * are recomputed through the calculator's own public
- * `calculateSuccessRateBreakdown` with no catalyst and the character's live tea
- * bonus — teas being self-brewed, and so free. Catalysts found as drops only
- * make the real thing better than this figure.
+ * that assumes one is a quote for a loop it cannot run. The success rates are the
+ * ones the calculator gives for no catalyst and the drinks it priced the action
+ * with (the page's resolved loadout or slotted teas) — teas being self-brewed, and
+ * so free. Catalysts found as drops only make the real thing better than this figure.
  *
  * The speed comes from the same setup. Both calculators are asked for the forced
  * no-catalyst combination (`catalystChoice: 'none'`), which keeps the slotted teas
@@ -53,7 +52,6 @@ import dataManager from '../../core/data-manager.js';
 import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
 import { calculateGatheringProfit } from '../actions/gathering-profit.js';
 import { getAlchemyCoinCost } from '../../utils/alchemy-fees.js';
-import { getAlchemySuccessBonus } from '../../utils/buff-parser.js';
 import { formatWithSeparator } from '../../utils/formatters.js';
 import { getItemPriceInfo, getPricingMode } from '../../utils/market-data.js';
 import { HOURS_PER_DAY } from '../../utils/profit-constants.js';
@@ -108,21 +106,6 @@ export function offlineWindow() {
     const reported = dataManager.getOfflineHourCap();
     if (typeof reported === 'number' && reported > 0) return { hours: reported, assumed: false };
     return { hours: ASSUMED_OFFLINE_HOURS, assumed: true };
-}
-
-/**
- * The success rate this character actually gets, with no catalyst bought.
- * @param {Object} result - A result from the alchemy calculator
- * @returns {number} Success rate, 0 to 1
- */
-function ironCowSuccessRate(result) {
-    const breakdown = result?.successRateBreakdown || {};
-    return alchemyProfitCalculator.calculateSuccessRateBreakdown(
-        breakdown.base ?? 0,
-        0,
-        getAlchemySuccessBonus(),
-        breakdown.levelPenalty ?? 0
-    ).total;
 }
 
 /**
@@ -224,8 +207,8 @@ export async function calculateStarfruitLoop() {
         const fruitPerForageAction = fruitOutput?.itemsPerAction || 0;
         const forageActionsPerHour = (foraging.actionsPerHour || 0) * (foraging.efficiencyMultiplier || 1);
 
-        const decomposeRate = ironCowSuccessRate(decompose);
-        const coinifyRate = ironCowSuccessRate(coinify);
+        const decomposeRate = decompose.successRate || 0;
+        const coinifyRate = coinify.successRate || 0;
 
         const decomposeActionsPerHour = decompose.actionsPerHour || 0;
         const coinifyActionsPerHour = coinify.actionsPerHour || 0;

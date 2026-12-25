@@ -879,6 +879,15 @@ class TradeLedgerView {
         }
         line.appendChild(realizedSpan);
 
+        // As the week lines say it: part of the revenue has no cost to compare with
+        if (totals.realizedProfit !== null && totals.unmatchedRevenue > 0) {
+            const unmatchedSpan = document.createElement('span');
+            unmatchedSpan.textContent = ` (+ ${this.formatCoins(totals.unmatchedRevenue)} revenue with unknown cost)`;
+            unmatchedSpan.style.color = '#9ca3af';
+            unmatchedSpan.title = BASIS_TOOLTIP;
+            line.appendChild(unmatchedSpan);
+        }
+
         return line;
     }
 

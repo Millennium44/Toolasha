@@ -13,12 +13,14 @@
  * The planner is that hop, repeated: pick the zone whose next point arrives
  * soonest at its simulated credit rates from the current counts, fight there
  * until that point lands, advance every count the zone touches, and go again
- * until the budget is spent. Greedy, not optimal — a zone whose monsters
- * cross three thresholds within the hour loses to one that crosses a single
- * threshold a minute sooner — but it is deterministic, cheap, and far better
- * than any single zone, which it also reports for comparison.
+ * until the budget is spent. On its own that is short-sighted — a zone whose
+ * monsters cross three thresholds within the hour loses to one that crosses a
+ * single threshold a minute sooner — so {@link bestSplit} also looks for the
+ * best way to share the whole budget out between zones, and the plan uses that
+ * whenever the hops fall behind it by more than the player's tolerance. The
+ * best single zone is reported for comparison.
  *
- * The same hop answers the question the other way round: given a points
+ * The same planner answers the question the other way round: given a points
  * target and no clock, run until the target is crossed and report how long it
  * took and where the time went.
  *
@@ -48,6 +50,9 @@ const MAX_STEPS = 20_000;
  * century of fighting is not an answer anybody wanted.
  */
 const MAX_PLAN_HOURS = 1e6;
+
+/** The loosest tolerance that still counts for something; at it the Score decides and pace never does */
+const MAX_TOLERANCE_FRACTION = 0.99;
 
 /**
  * The soonest point a zone reaches from the current counts.
@@ -181,6 +186,146 @@ function singleZoneHoursToTarget(creditsPerHour, counts, target) {
         if (points >= target) return elapsed;
     }
     return null;
+}
+
+/**
+ * The most steps {@link bestSplit} may take, a few milliseconds of work. Zones are tried best pace first, so when
+ * it runs out the split is the best over the zones that got a turn, and the hops are still there to beat it.
+ */
+const MAX_SPLIT_STEPS = 500_000;
+
+/**
+ * Every moment a zone earns points, from the given counts, with the points earned by then.
+ * @param {Array<{id: number, rate: number}>} rates - The zone's monsters with their credits per hour, all above 0
+ * @param {Float64Array} counts - Credits so far, by monster id
+ * @param {number} limit - Hours to look ahead
+ * @returns {Array<{hours: number, points: number}>} Soonest first; `points` is the running total
+ */
+function crossingsWithin(rates, counts, limit) {
+    const crossings = [];
+    for (const { id, rate } of rates) {
+        const from = counts[id];
+        let worth = pointsFromCount(from);
+        for (let at = nextPointCount(from); (at - from) / rate <= limit; at *= 10) {
+            const after = pointsFromCount(at);
+            crossings.push({ hours: (at - from) / rate, points: after - worth });
+            worth = after;
+        }
+    }
+    crossings.sort((a, b) => a.hours - b.hours);
+    let points = 0;
+    for (const crossing of crossings) {
+        points += crossing.points;
+        crossing.points = points;
+    }
+    return crossings;
+}
+
+/**
+ * How to share a time budget out between the zones for the most points, or reach a points target soonest.
+ *
+ * Only the total time in each zone matters to what the budget earns, not the order, and a stay is only worth ending
+ * at a crossing. So zones are taken one at a time, and for every points total the quickest way there is kept: with
+ * no monster in two zones that is exact. Zones that share monsters are handled by counting the credits the earlier
+ * stays already earned, which is close but not exact: only the quickest way to each total is carried on, and a stay
+ * that would stop just short of a crossing for another zone to finish is not tried.
+ *
+ * @param {Array<Object>} zones - Zones that earn something
+ * @param {Object} start - monsterHrid → credits so far
+ * @param {number} limit - The most hours to use
+ * @param {number} target - Points wanted, or Infinity for as many as fit
+ * @returns {Array<{zone: Object, hours: number}>|null} The stays, or null when nothing earns a point in time (or the
+ *   target is out of reach)
+ */
+function bestSplit(zones, start, limit, target = Infinity) {
+    const ids = new Map();
+    const idOf = (hrid) => {
+        if (!ids.has(hrid)) ids.set(hrid, ids.size);
+        return ids.get(hrid);
+    };
+    // Of two rows with the same monsters (one zone at two tiers), one that is slower at every one is never worth a stay
+    const byMonsters = new Map();
+    for (const zone of zones) {
+        const rates = Object.entries(zone.creditsPerHour)
+            .map(([hrid, rate]) => ({ id: idOf(hrid), rate: Number(rate) || 0 }))
+            .filter(({ rate }) => rate > 0)
+            .sort((a, b) => a.id - b.id);
+        const key = rates.map(({ id }) => id).join();
+        const rivals = byMonsters.get(key) || [];
+        const slower = (a, b) => a.every(({ rate }, i) => rate <= b[i].rate);
+        if (rivals.some((rival) => slower(rates, rival.rates))) continue;
+        byMonsters.set(key, [...rivals.filter((rival) => !slower(rival.rates, rates)), { zone, rates }]);
+    }
+    const startCounts = new Float64Array(ids.size);
+    for (const [hrid, id] of ids) startCounts[id] = start[hrid] || 0;
+
+    const rows = [...byMonsters.values()].flat();
+    for (const row of rows) {
+        row.crossings = crossingsWithin(row.rates, startCounts, limit);
+        row.pace = row.crossings.reduce((best, c) => Math.max(best, c.points / c.hours), 0);
+    }
+    rows.sort((a, b) => b.pace - a.pace);
+    rows.forEach((row, index) => (row.index = index));
+    for (const row of rows) {
+        const own = new Set(row.rates.map(({ id }) => id));
+        row.shares = rows.map((other) => other.rates.some(({ id }) => own.has(id)));
+        row.sharing = row.shares.filter(Boolean).length > 1;
+    }
+
+    // The quickest way found to each points total, fewest points first; more points always take longer
+    let quickest = [{ points: 0, hours: 0, row: null, stay: 0, before: null }];
+    let steps = 0;
+    // A second look lets a zone go again once another has moved a monster they share
+    for (const row of [...rows, ...rows.filter(({ sharing }) => sharing)]) {
+        if (steps > MAX_SPLIT_STEPS) break;
+        const best = [];
+        for (const way of quickest) best[way.points] = way;
+        // What this zone still has to earn depends only on the last stay that moved one of its monsters
+        const crossingsAfter = new Map();
+        for (const way of quickest) {
+            let last = way;
+            while (last.row && !row.shares[last.row.index]) {
+                last = last.before;
+                steps += 1;
+            }
+            let crossings = last.row ? crossingsAfter.get(last) : row.crossings;
+            if (!crossings) {
+                const counts = startCounts.slice();
+                for (let at = last; at.row; at = at.before) {
+                    for (const { id, rate } of at.row.rates) counts[id] += rate * at.stay;
+                    steps += at.row.rates.length;
+                }
+                crossings = crossingsWithin(row.rates, counts, limit - last.hours);
+                crossingsAfter.set(last, crossings);
+                // Working them out costs far more than reading them
+                steps += 20 * (crossings.length + row.rates.length);
+            }
+            for (const crossing of crossings) {
+                const hours = way.hours + crossing.hours;
+                if (hours > limit) break;
+                steps += 1;
+                const points = Math.min(target, way.points + crossing.points);
+                if (!best[points] || hours < best[points].hours) {
+                    best[points] = { points, hours, row, stay: crossing.hours, before: way };
+                }
+                if (points >= target) break;
+            }
+        }
+        quickest = [];
+        let soonest = Infinity;
+        for (let points = best.length - 1; points >= 0; points -= 1) {
+            if (!best[points] || !(best[points].hours < soonest)) continue;
+            soonest = best[points].hours;
+            quickest.push(best[points]);
+        }
+        quickest.reverse();
+    }
+
+    const chosen = quickest[quickest.length - 1];
+    if (!chosen.row || (Number.isFinite(target) && chosen.points < target)) return null;
+    const stays = [];
+    for (let at = chosen; at.row; at = at.before) stays.push({ zone: at.row.zone, hours: at.stay });
+    return stays.reverse();
 }
 
 /**
@@ -720,6 +865,10 @@ function padSegmentFights(segments, zonesByHrid, options) {
  * no-op: only the literal fastest zone qualifies, which is the old behavior
  * exactly.
  *
+ * The hops are then measured against {@link bestSplit}, the best sharing-out of the whole budget. The split is the
+ * plan when the hops earn less than it (or, for a target, arrive later) by more than `tolerancePercent`: the same
+ * price in pace the player agreed to pay for a higher `score`. At a tolerance of 99 or more the hops always stand.
+ *
  * @param {Object} input
  * @param {Array<{zoneHrid: string, name?: string, creditsPerHour: Object, creditsPerKill?: number,
  *   encountersPerHour?: number, isDungeon?: boolean, note?: string, paceLabel?: string, score?: number}>} input.zones -
@@ -810,124 +959,181 @@ export function planBestiaryRoute({
         const raw = Number(count);
         start[hrid] = Number.isFinite(raw) ? Math.max(0, raw) : 0;
     }
-    const state = { ...start };
-
-    const segments = [];
-    const pointsByZone = {};
-    let remaining = budget;
-    let used = 0;
-    let totalPoints = 0;
-    let cappedOut = false;
 
     // Fights for a stay, when the zone's fight rate is known — null otherwise,
     // so a table can say "—" rather than 0
     const fightsFor = (zone, hoursSpent) =>
         Number(zone.encountersPerHour) > 0 ? Number(zone.encountersPerHour) * hoursSpent : null;
 
-    const record = (zone, hoursSpent, result, partial, viaScore = false) => {
-        const last = segments[segments.length - 1];
-        if (last && last.zoneHrid === zone.zoneHrid && !last.partial) {
-            last.hours += hoursSpent;
-            const more = fightsFor(zone, hoursSpent);
-            last.encounters = more === null ? last.encounters : (last.encounters || 0) + more;
-            last.points += result.points;
-            last.partial = partial;
-            last.viaScore = last.viaScore || viaScore;
-            // A monster already listed keeps its original starting count
-            const seen = new Map(last.monsters.map((m) => [m.monsterHrid, m]));
-            for (const m of result.monsters) {
-                const prev = seen.get(m.monsterHrid);
-                if (prev) {
-                    prev.count = m.count;
-                    prev.to = m.reached || !prev.reached ? m.to : prev.to;
-                    prev.reached = prev.reached || m.reached;
-                    prev.points += m.points;
-                } else {
-                    last.monsters.push({ ...m });
-                }
-            }
-            last.monsters.sort((a, b) => {
-                if (a.reached !== b.reached) return a.reached ? -1 : 1;
-                if (a.reached) return b.points - a.points;
-                return a.to - a.count - (b.to - b.count);
-            });
-        } else {
-            segments.push({
-                zoneHrid: zone.zoneHrid,
-                name: zone.name || zone.zoneHrid,
-                hours: hoursSpent,
-                encounters: fightsFor(zone, hoursSpent),
-                points: result.points,
-                partial,
-                isDungeon: Boolean(zone.isDungeon),
-                note: zone.note || null,
-                paceLabel: zone.paceLabel || null,
-                paceWarn: Boolean(zone.paceWarn),
-                viaScore,
-                monsters: result.monsters.map((m) => ({ ...m })),
-            });
-        }
-        pointsByZone[zone.zoneHrid] = (pointsByZone[zone.zoneHrid] || 0) + result.points;
-        totalPoints += result.points;
-    };
-
     // A zone within this fraction of the soonest one's pace is treated as an
     // equally good hop; 0 means only the literal fastest ever qualifies, which
     // is the old, pure-speed behavior exactly.
-    const toleranceFraction = Math.min(0.99, Math.max(0, Number(tolerancePercent) || 0) / 100);
+    const toleranceFraction = Math.min(MAX_TOLERANCE_FRACTION, Math.max(0, Number(tolerancePercent) || 0) / 100);
 
-    for (let step = 0; step < MAX_STEPS && remaining > 1e-9 && usable.length; step += 1) {
-        const candidates = [];
-        for (const zone of usable) {
-            const next = soonestPoint(zone.creditsPerHour, state);
-            if (Number.isFinite(next.hours)) candidates.push({ zone, next });
+    // The zones each monster is fought in: a hop changes the next point of those zones and no others
+    const zonesWith = new Map();
+    for (const zone of usable) {
+        for (const hrid of Object.keys(zone.creditsPerHour)) {
+            if (!zonesWith.has(hrid)) zonesWith.set(hrid, []);
+            zonesWith.get(hrid).push(zone);
         }
-        if (!candidates.length) break;
+    }
 
-        const bestHours = candidates.reduce((min, c) => Math.min(min, c.next.hours), Infinity);
-        // hours <= bestHours / (1 - tolerance) is the same test as "this zone's
-        // rate is within tolerance% of the best rate", stated in hours instead
-        // of in points/hour so it stays exact at the tolerance boundary
-        const window = toleranceFraction > 0 ? bestHours / (1 - toleranceFraction) : bestHours;
+    /**
+     * Walk one route: the stays asked for, then hops until the budget is spent or the target reached.
+     * @param {Array<{zone: Object, hours: number}>} [stays]
+     */
+    const walk = (stays = []) => {
+        const state = { ...start };
+        const segments = [];
+        const pointsByZone = {};
+        let remaining = budget;
+        let used = 0;
+        let totalPoints = 0;
+        let cappedOut = false;
+        const arrived = () => targeting && totalPoints >= target;
 
-        let pick = null;
-        let pickNext = null;
-        let pickScore = -Infinity;
-        for (const { zone, next } of candidates) {
-            if (next.hours > window + 1e-9) continue;
-            const score = Number.isFinite(zone.score) ? zone.score : 0;
-            if (score > pickScore) {
-                pick = zone;
-                pickNext = next;
-                pickScore = score;
+        const record = (zone, hoursSpent, result, partial, viaScore = false) => {
+            const last = segments[segments.length - 1];
+            if (last && last.zoneHrid === zone.zoneHrid && !last.partial) {
+                last.hours += hoursSpent;
+                const more = fightsFor(zone, hoursSpent);
+                last.encounters = more === null ? last.encounters : (last.encounters || 0) + more;
+                last.points += result.points;
+                last.partial = partial;
+                last.viaScore = last.viaScore || viaScore;
+                // A monster already listed keeps its original starting count
+                const seen = new Map(last.monsters.map((m) => [m.monsterHrid, m]));
+                for (const m of result.monsters) {
+                    const prev = seen.get(m.monsterHrid);
+                    if (prev) {
+                        prev.count = m.count;
+                        prev.to = m.reached || !prev.reached ? m.to : prev.to;
+                        prev.reached = prev.reached || m.reached;
+                        prev.points += m.points;
+                    } else {
+                        last.monsters.push({ ...m });
+                    }
+                }
+                last.monsters.sort((a, b) => {
+                    if (a.reached !== b.reached) return a.reached ? -1 : 1;
+                    if (a.reached) return b.points - a.points;
+                    return a.to - a.count - (b.to - b.count);
+                });
+            } else {
+                segments.push({
+                    zoneHrid: zone.zoneHrid,
+                    name: zone.name || zone.zoneHrid,
+                    hours: hoursSpent,
+                    encounters: fightsFor(zone, hoursSpent),
+                    points: result.points,
+                    partial,
+                    isDungeon: Boolean(zone.isDungeon),
+                    note: zone.note || null,
+                    paceLabel: zone.paceLabel || null,
+                    paceWarn: Boolean(zone.paceWarn),
+                    viaScore,
+                    monsters: result.monsters.map((m) => ({ ...m })),
+                });
+            }
+            pointsByZone[zone.zoneHrid] = (pointsByZone[zone.zoneHrid] || 0) + result.points;
+            totalPoints += result.points;
+        };
+
+        for (const { zone, hours: stay } of stays) {
+            // Crossing by crossing, so each count lands on its threshold exactly
+            const slack = stay * 1e-9;
+            for (let left = stay; left > slack && !arrived();) {
+                const next = soonestPoint(zone.creditsPerHour, state);
+                const crosses = next.hours <= left + slack;
+                const spent = crosses ? next.hours : left;
+                record(
+                    zone,
+                    spent,
+                    advance(zone.creditsPerHour, state, spent, crosses ? next.monsterHrid : null),
+                    false
+                );
+                remaining -= spent;
+                used += spent;
+                left -= spent;
             }
         }
-        if (!pick) break;
-        // The route took a slower option than the fastest available because
-        // its score won the tie-break — worth telling the player about
-        const viaScore = pickNext.hours > bestHours + 1e-9;
 
-        // No clock in points mode, so patience is the only stopping rule left
-        if (used + pickNext.hours > MAX_PLAN_HOURS) {
-            cappedOut = true;
-            break;
+        const nextOf = new Map(usable.map((zone) => [zone, soonestPoint(zone.creditsPerHour, state)]));
+        for (let step = 0; step < MAX_STEPS && remaining > 1e-9 && usable.length && !arrived(); step += 1) {
+            const candidates = [];
+            for (const zone of usable) {
+                const next = nextOf.get(zone);
+                if (Number.isFinite(next.hours)) candidates.push({ zone, next });
+            }
+            if (!candidates.length) break;
+
+            const bestHours = candidates.reduce((min, c) => Math.min(min, c.next.hours), Infinity);
+            // hours <= bestHours / (1 - tolerance) is the same test as "this zone's
+            // rate is within tolerance% of the best rate", stated in hours instead
+            // of in points/hour so it stays exact at the tolerance boundary
+            const window = toleranceFraction > 0 ? bestHours / (1 - toleranceFraction) : bestHours;
+
+            let pick = null;
+            let pickNext = null;
+            let pickScore = -Infinity;
+            for (const { zone, next } of candidates) {
+                if (next.hours > window + 1e-9) continue;
+                const score = Number.isFinite(zone.score) ? zone.score : 0;
+                if (score > pickScore) {
+                    pick = zone;
+                    pickNext = next;
+                    pickScore = score;
+                }
+            }
+            if (!pick) break;
+            // The route took a slower option than the fastest available because
+            // its score won the tie-break — worth telling the player about
+            const viaScore = pickNext.hours > bestHours + 1e-9;
+
+            // No clock in points mode, so patience is the only stopping rule left
+            if (used + pickNext.hours > MAX_PLAN_HOURS) {
+                cappedOut = true;
+                break;
+            }
+
+            if (pickNext.hours <= remaining) {
+                const result = advance(pick.creditsPerHour, state, pickNext.hours, pickNext.monsterHrid);
+                record(pick, pickNext.hours, result, false, viaScore);
+                remaining -= pickNext.hours;
+                used += pickNext.hours;
+            } else {
+                // The budget runs out before the next point: fight here for what
+                // is left and show how far each monster got
+                const result = advance(pick.creditsPerHour, state, remaining, null);
+                record(pick, remaining, result, true, viaScore);
+                used += remaining;
+                remaining = 0;
+            }
+            const moved = new Set(Object.keys(pick.creditsPerHour).flatMap((hrid) => zonesWith.get(hrid)));
+            for (const zone of moved) nextOf.set(zone, soonestPoint(zone.creditsPerHour, state));
         }
 
-        if (pickNext.hours <= remaining) {
-            const result = advance(pick.creditsPerHour, state, pickNext.hours, pickNext.monsterHrid);
-            record(pick, pickNext.hours, result, false, viaScore);
-            remaining -= pickNext.hours;
-            used += pickNext.hours;
-        } else {
-            // The budget runs out before the next point: fight here for what
-            // is left and show how far each monster got
-            const result = advance(pick.creditsPerHour, state, remaining, null);
-            record(pick, remaining, result, true, viaScore);
-            used += remaining;
-            remaining = 0;
-        }
-        if (targeting && totalPoints >= target) break;
+        return { state, segments, pointsByZone, used, totalPoints, cappedOut };
+    };
+
+    let route = walk();
+    if (toleranceFraction < MAX_TOLERANCE_FRACTION && usable.length > 1 && (targeting || budget > 0)) {
+        const missed = targeting && route.totalPoints < target;
+        // The hair on top lets in a split that uses the budget to the minute but sums to a rounding error over it
+        const stays = targeting
+            ? bestSplit(usable, start, missed ? MAX_PLAN_HOURS : route.used, target)
+            : bestSplit(usable, start, budget * (1 + 1e-12));
+        const split = stays && walk(stays);
+        const kept = 1 - toleranceFraction;
+        const better =
+            split &&
+            (targeting
+                ? split.totalPoints >= target && (missed || split.used < route.used * kept * (1 - 1e-9))
+                : split.totalPoints * kept > route.totalPoints * (1 + 1e-9));
+        if (better) route = split;
     }
+    const { state, segments, pointsByZone, used, totalPoints, cappedOut } = route;
 
     let bestSingle = null;
     if (targeting) {

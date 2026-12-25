@@ -821,14 +821,24 @@ async function startSessionFor(action, itemHrid, newLevel, baselineLevel, baseli
     });
     if (
         resumableId &&
-        (await enhancementTracker.resumeSessionById(resumableId, firstAttempt ? baselineSeenAt : null))
+        (await enhancementTracker.resumeSessionById(
+            resumableId,
+            firstAttempt ? baselineSeenAt : null,
+            configuredProtectionItem(action)
+        ))
     ) {
         enhancementUI.switchToSession(resumableId);
         enhancementUI.scheduleUpdate();
         return enhancementTracker.getCurrentSession();
     }
 
-    const sessionId = await enhancementTracker.startSession(itemHrid, startLevel, targetLevel, protectFrom);
+    const sessionId = await enhancementTracker.startSession(
+        itemHrid,
+        startLevel,
+        targetLevel,
+        protectFrom,
+        configuredProtectionItem(action)
+    );
     enhancementUI.switchToSession(sessionId);
     enhancementUI.scheduleUpdate();
     return enhancementTracker.getCurrentSession();
@@ -894,7 +904,11 @@ async function handleEnhancementResult(action, data) {
             );
             if (extendableSessionId) {
                 const newTarget = action.enhancingMaxLevel || Math.min(newLevel + 5, ENHANCEMENT_SOLVER_MAX_LEVEL);
-                await enhancementTracker.extendSessionTarget(extendableSessionId, newTarget);
+                await enhancementTracker.extendSessionTarget(
+                    extendableSessionId,
+                    newTarget,
+                    configuredProtectionItem(action)
+                );
                 if (!sameCharacter()) return;
                 currentSession = enhancementTracker.getCurrentSession();
                 isExtended = true;

@@ -3,8 +3,7 @@
  *
  * The calibration panel knows how each profit forecast has fared against the
  * runs that actually happened; the forecasts themselves are shown somewhere
- * else entirely — the action panel, the action bar, the alchemy rankings, the
- * all-zones sim table — where a number that has been 12% hot for a month reads
+ * else entirely — the action panel, the action bar, the alchemy rankings — where a number that has been 12% hot for a month reads
  * exactly like one that is right. This module carries that track record to
  * the forecast: a small inline marker ("−12% over 40 runs", "on target (38
  * runs)") with a plain-English tooltip, or nothing at all below the sample
@@ -31,7 +30,8 @@ import config from '../core/config.js';
 import dataManager from '../core/data-manager.js';
 import storage from '../core/storage.js';
 import { serverNow, localTimeOf } from '../core/server-clock.js';
-import { summarizeCalibration, DEFAULT_MIN_SAMPLES } from '../features/insights/calibration-math.js';
+import { summarizeCalibration, DEFAULT_MIN_SAMPLES, ON_TARGET_PERCENT } from '../features/insights/calibration-math.js';
+import { noiseOfRecord } from './calibration-noise.js';
 import { escapeHtml } from './html-escape.js';
 import { entriesOf } from './cleared-record.js';
 import { isBadEnhancementScaleRecord } from './enhancement-scale-bug.js';
@@ -53,8 +53,7 @@ export const BADGE_MIN_SAMPLES = DEFAULT_MIN_SAMPLES;
 export const BADGE_WINDOW_DAYS = 30;
 export const BADGE_WINDOW_MS = BADGE_WINDOW_DAYS * 24 * 60 * 60 * 1000;
 
-/** Inside this the forecast counts as on target */
-export const ON_TARGET_PERCENT = 5;
+export { ON_TARGET_PERCENT };
 
 /** Past this the gap is painted red rather than amber */
 export const RED_PERCENT = 15;
@@ -132,15 +131,19 @@ function shortDate(t) {
  *   The badge, or null when there is not enough to say
  */
 export function describeBadge(group, { minSamples = BADGE_MIN_SAMPLES, label = null } = {}) {
-    if (!group || !Number.isFinite(group.medianDeviation)) return null;
+    if (!group || !Number.isFinite(group.medianDeviation) || !group.verdict) return null;
     const samples = Number(group.rated) || 0;
     if (samples < minSamples) return null;
 
-    const deviation = group.medianDeviation;
-    const tone = classifyDeviation(deviation);
-    const rounded = Math.round(Math.abs(deviation));
+    // The totals against what luck explains decide; the median alone reads low wherever a rare drop pays much
+    const { state, deviation, allowance } = group.verdict;
+    const off = state === 'off';
+    const tone = off ? classifyDeviation(deviation) : 'neutral';
+    const rounded = Math.round(Math.abs(deviation ?? 0));
     const signed = `${deviation < 0 ? '−' : '+'}${rounded}%`;
-    const text = tone === 'neutral' ? `on target (${samples} runs)` : `${signed} over ${samples} runs`;
+    let text = `not enough runs to tell (${samples})`;
+    if (off) text = `${signed} over ${samples} runs`;
+    else if (state === 'on_target') text = `on target (${samples} runs)`;
 
     const what = label ? `The ${label} forecast` : 'This forecast';
     const window =
@@ -148,20 +151,19 @@ export function describeBadge(group, { minSamples = BADGE_MIN_SAMPLES, label = n
             ? ` (${shortDate(localTimeOf(group.firstAt))} – ${shortDate(localTimeOf(group.lastAt))})`
             : '';
     let meaning;
-    if (tone === 'neutral') {
-        meaning = `${what} has been on target: the typical run paid within ${ON_TARGET_PERCENT}% of what was predicted.`;
+    if (state === 'on_target') {
+        meaning = `${what} has been on target: all runs together paid within ${ON_TARGET_PERCENT}% of what was predicted.`;
+    } else if (!off) {
+        meaning = `Not enough runs to tell whether ${what.charAt(0).toLowerCase()}${what.slice(1)} is off: luck alone could explain the difference.`;
     } else if (deviation < 0) {
-        meaning = `${what} has run hot: the typical run paid ${rounded}% LESS than predicted.`;
+        meaning = `${what} has run hot: all runs together paid ${rounded}% LESS than predicted.`;
     } else {
-        meaning = `${what} has run cold: the typical run paid ${rounded}% MORE than predicted.`;
+        meaning = `${what} has run cold: all runs together paid ${rounded}% MORE than predicted.`;
     }
-    let measured;
-    if (group.windowDays) {
-        const gear = group.gearMatched ? ' in the gear the forecast was made for' : '';
-        measured = `Measured over the last ${group.windowDays} days, ${samples} finished runs${gear}${window}, median of the per-run gaps.`;
-    } else {
-        measured = `Measured over the last ${samples} finished runs${window}, median of the per-run gaps.`;
-    }
+    if (allowance !== null) meaning += ` Luck alone would explain up to ${Math.ceil(allowance)}%.`;
+    const measured = group.windowDays
+        ? `Measured over the last ${group.windowDays} days, ${samples} finished runs${window}, totals pooled.`
+        : `Measured over the last ${samples} finished runs${window}, totals pooled.`;
     const title =
         `${meaning}\n${measured}` +
         '\nFrom the Prediction Calibration ledger — open that panel for every skill measured.';
@@ -299,26 +301,23 @@ function cachedRecords() {
 /**
  * The summary for one series, memoised until the ledger is re-read.
  *
- * @param {string} actionType - The loot log's skill name, or `combat`
+ * @param {string} actionType - The loot log's skill name
  * @param {Object} [filter] - Narrow to one action
  * @param {string} [filter.actionHrid] - Only records for this action
- * @param {number} [filter.difficultyTier] - Only records at this tier (combat)
  * @returns {Object|null} A group from `summarizeCalibration` with `firstAt`, or
  *   null when nothing is recorded for it yet
  */
-export function getCalibrationGroup(actionType, { actionHrid = null, difficultyTier = null } = {}) {
+export function getCalibrationGroup(actionType, { actionHrid = null } = {}) {
     const type = calibrationActionType(actionType);
     if (!type) return null;
     const records = cachedRecords();
     if (!records) return null;
 
-    const key = `${type}|${actionHrid || ''}|${difficultyTier ?? ''}`;
+    const key = `${type}|${actionHrid || ''}`;
     if (cache.summaries.has(key)) return cache.summaries.get(key);
 
     // Records are stamped on the server's clock (see utils/cleared-record.js)
     const cutoff = serverNow() - BADGE_WINDOW_MS;
-    // Combat pairs measured in gear other than the forecast's (or not signed at all) measure a different build
-    const gearMatched = type === 'combat';
     const matching = records.filter(
         (record) =>
             record &&
@@ -327,19 +326,16 @@ export function getCalibrationGroup(actionType, { actionHrid = null, difficultyT
             record.t >= cutoff &&
             // Forecast on 3.76.0, which scaled enhanced gear ~50x too strongly (#808): kept in the ledger, not counted
             !isBadEnhancementScaleRecord(record) &&
-            (!gearMatched || record.fingerprintMatch === true) &&
-            (actionHrid === null || record.actionHrid === actionHrid) &&
-            (difficultyTier === null || (record.difficultyTier ?? 0) === difficultyTier)
+            (actionHrid === null || record.actionHrid === actionHrid)
     );
     let group = null;
     if (matching.length) {
-        const summary = summarizeCalibration(matching);
+        const summary = summarizeCalibration(matching, { noiseOf: noiseOfRecord });
         group = summary.groups.find((candidate) => candidate.actionType === type) || null;
         if (group) {
             group = {
                 ...group,
                 windowDays: BADGE_WINDOW_DAYS,
-                gearMatched,
                 firstAt: matching.reduce((earliest, r) => (r.t && r.t < earliest ? r.t : earliest), Infinity),
             };
             if (!Number.isFinite(group.firstAt)) group.firstAt = null;
@@ -361,25 +357,23 @@ export function getCalibrationGroup(actionType, { actionHrid = null, difficultyT
  * @param {string} actionType - Skill name, action-type hrid or action hrid
  * @param {Object} [options] - Narrowing and wording
  * @param {string} [options.actionHrid] - Prefer this action's runs
- * @param {number} [options.difficultyTier] - Only this tier's runs (combat)
  * @param {boolean} [options.exact] - With an `actionHrid`, never fall back to
  *   the skill's series — for a table where every row would otherwise repeat it
  * @param {string} [options.label] - What the forecast is called in the tooltip
- * @returns {Object|null} From `describeBadge`, or null
+ * @returns {Object|null} From `describeBadge`, or null (always for combat, which has no drop table to
+ *   tell luck from a wrong forecast)
  */
-export function calibrationBadgeFor(
-    actionType,
-    { actionHrid = null, difficultyTier = null, exact = false, label = null } = {}
-) {
+export function calibrationBadgeFor(actionType, { actionHrid = null, exact = false, label = null } = {}) {
     if (!calibrationBadgesEnabled()) return null;
     try {
         const type = calibrationActionType(actionType);
+        if (type === 'combat') return null;
         const name = label ?? type;
         if (actionHrid) {
-            const own = describeBadge(getCalibrationGroup(type, { actionHrid, difficultyTier }), { label: name });
+            const own = describeBadge(getCalibrationGroup(type, { actionHrid }), { label: name });
             if (own || exact) return own;
         }
-        const series = getCalibrationGroup(type, { difficultyTier });
+        const series = getCalibrationGroup(type);
         const badge = describeBadge(series, { label: name });
         if (badge && actionHrid) {
             badge.title += `

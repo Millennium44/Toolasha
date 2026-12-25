@@ -93,6 +93,7 @@ describe('claimValue', () => {
             value: 4100,
             unpricedStacks: 0,
             isPartial: false,
+            isEstimated: false,
         });
     });
 
@@ -129,6 +130,7 @@ describe('claimValue', () => {
             value: null,
             unpricedStacks: 0,
             isPartial: false,
+            isEstimated: false,
         });
     });
 
@@ -193,8 +195,20 @@ describe('goalBands', () => {
         ]);
         const bands = goalBands(claimList, 5);
         expect(bands).toHaveLength(2);
-        expect(bands[0]).toEqual({ label: 'goal ≤ 105', claims: 5, medianPayout: 100, isPartial: false });
-        expect(bands[1]).toEqual({ label: 'goal > 105', claims: 5, medianPayout: 900, isPartial: false });
+        expect(bands[0]).toEqual({
+            label: 'goal ≤ 105',
+            claims: 5,
+            medianPayout: 100,
+            isPartial: false,
+            isEstimated: false,
+        });
+        expect(bands[1]).toEqual({
+            label: 'goal > 105',
+            claims: 5,
+            medianPayout: 900,
+            isPartial: false,
+            isEstimated: false,
+        });
     });
 
     it('returns no bands when one half is too thin to stand on its own', () => {
@@ -241,6 +255,32 @@ describe('analyzeTaskPayouts', () => {
             ['cooking', 5, 6500],
             ['combat', 5, 2500],
         ]);
+    });
+
+    it('carries value-map estimates to the row, its net and its bands without withholding the ranking', () => {
+        const completions = [
+            ...claims({ category: 'combat', n: 10, coins: 1000, startId: 1 }).map((entry, i) => ({
+                ...entry,
+                goalCount: i < 5 ? 10 : 100,
+                // Only the long tasks pay tokens, so only that band rests on the estimate
+                tokens: i < 5 ? 0 : 3,
+            })),
+            ...claims({ category: 'cooking', n: 5, coins: 90000, startId: 100 }).map((entry) => ({
+                ...entry,
+                tokens: 0,
+            })),
+        ];
+        const rerollHistory = completions.map((entry) => ({ taskId: entry.questId, goldSpent: 10 }));
+        const valueRewards = ({ coins, tokens }) => ({ value: coins + tokens * 10000, isEstimated: tokens > 0 });
+
+        const result = analyzeTaskPayouts({ completions, rerollHistory, valueRewards, priceItem });
+        const combat = result.rows.find((row) => row.category === 'combat');
+        const cooking = result.rows.find((row) => row.category === 'cooking');
+
+        expect(combat).toMatchObject({ isEstimated: true, netIsEstimated: true, isPartial: false });
+        expect(combat.bands.map((band) => band.isEstimated)).toEqual([false, true]);
+        expect(cooking).toMatchObject({ isEstimated: false, netIsEstimated: false });
+        expect(result.rankingWithheld).toBe(false);
     });
 
     it('carries partial reward values and withholds comparative rankings', () => {

@@ -57,6 +57,10 @@ vi.mock('../../utils/enhancement-config.js', () => ({
 }));
 vi.mock('../../utils/enhancement-input-pricing.js', () => ({ pricingStamp: () => 'stamp' }));
 vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => world.ironCowCharacter }));
+// The real one reads the loadout store; its own wording is tested in action-context.running.test.js
+vi.mock('../../utils/action-context.js', () => ({
+    describeActionContextSource: (type) => ({ teas: `with your ${type} teas` }),
+}));
 vi.mock('../../utils/artisan-bonus.js', () => ({ getArtisanBonus: () => world.artisan }));
 vi.mock('../../utils/production-index.js', () => ({
     findProducingAction: (hrid) => world.producers[hrid] || null,
@@ -357,6 +361,7 @@ describe('the +0 row', () => {
         expect(ask[0].textContent).toBe('craft —');
         expect(ask[1].textContent).toBe(`best ${formatKMB(560_000, 2)} (2 steps)`);
         expect(ask[1].style.color).toBe('#047857');
+        expect(ask[1].title).toContain('craft-or-buy chain, with your /action_types/crafting teas\n');
     });
 
     test('uncraftable base: no lines', () => {
@@ -383,7 +388,9 @@ describe('the +0 row', () => {
         const table = buildSummary([{ level: 0, ask: '1.2M', bid: null }]);
         feedBooks(SWORD, { 0: { ask: 1_200_000 } });
         allLevels.repaint();
-        expect(lines(table, 0, 'Ask')[0].textContent).toBe(`craft ${formatKMB(900_000, 2)} (1 step)`);
+        const [line] = lines(table, 0, 'Ask');
+        expect(line.textContent).toBe(`craft ${formatKMB(900_000, 2)} (1 step)`);
+        expect(line.title).toContain('direct inputs, bought, with your /action_types/crafting teas\n');
     });
 });
 

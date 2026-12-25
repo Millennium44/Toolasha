@@ -130,10 +130,11 @@ describe('labyrinth entry alerts', () => {
     });
 
     test('fires when the projected instant has passed on an idle tab', () => {
-        // Last entry 49h ago, cooldown 48h → one regenerated an hour ago but the
-        // count in memory has not moved.
-        stock({ entries: 1, lastHoursAgo: 49 });
+        // Last entry 47h ago, cooldown 48h → one regenerates an hour from now and the
+        // count in memory does not move.
+        stock({ entries: 1, lastHoursAgo: 47 });
         labyrinthEntryAlerts.check({ seed: true });
+        vi.setSystemTime(NOW + 2 * HOUR);
         const result = labyrinthEntryAlerts.check();
         expect(result?.fired).toBe(true);
     });
@@ -153,8 +154,9 @@ describe('labyrinth entry alerts', () => {
     });
 
     test('does not repeat the same regeneration instant', () => {
-        stock({ entries: 1, lastHoursAgo: 49 });
+        stock({ entries: 1, lastHoursAgo: 47 });
         labyrinthEntryAlerts.check({ seed: true });
+        vi.setSystemTime(NOW + 2 * HOUR);
         labyrinthEntryAlerts.check();
         const after = game.notified.length;
         labyrinthEntryAlerts.check();
@@ -162,19 +164,22 @@ describe('labyrinth entry alerts', () => {
     });
 
     test('two characters regenerating in the same minute bucket are keyed apart', () => {
-        // char-1 regenerated an entry an hour ago
-        stock({ entries: 1, lastHoursAgo: 49 });
+        // char-1 regenerates an entry while the page is open
+        stock({ entries: 1, lastHoursAgo: 47 });
         labyrinthEntryAlerts.check({ seed: true });
+        vi.setSystemTime(NOW + 2 * HOUR);
         expect(labyrinthEntryAlerts.check()?.fired).toBe(true);
         const firstKey = game.notified.at(-1).key;
 
         // A switch stands the watcher down; the arriving character starts clean
         labyrinthEntryAlerts.disable();
         game.characterId = 'char-2';
+        vi.setSystemTime(NOW);
 
         // Identical stock → same regeneration instant → same minute bucket
-        stock({ entries: 1, lastHoursAgo: 49 });
+        stock({ entries: 1, lastHoursAgo: 47 });
         labyrinthEntryAlerts.check({ seed: true });
+        vi.setSystemTime(NOW + 2 * HOUR);
         expect(labyrinthEntryAlerts.check()?.fired).toBe(true);
         const secondKey = game.notified.at(-1).key;
 
@@ -183,37 +188,60 @@ describe('labyrinth entry alerts', () => {
     });
 
     test('the projection and the server’s own edge are one regeneration, not two', () => {
-        // Projected first on an idle tab: due an hour ago, count not moved yet.
-        stock({ entries: 1, lastHoursAgo: 49 });
+        // Projected first on an idle tab: just due, count not moved yet.
+        stock({ entries: 1, lastHoursAgo: 47 });
         labyrinthEntryAlerts.check({ seed: true });
+        vi.setSystemTime(NOW + 2 * HOUR);
         expect(labyrinthEntryAlerts.check()?.fired).toBe(true);
 
         // Then the server pushes the regeneration it had already made: the count
         // rises and lastLabyrinthTimestamp moves to that same instant.
-        stock({ entries: 2, lastHoursAgo: 1 });
+        stock({ entries: 2, lastHoursAgo: -1 });
         expect(labyrinthEntryAlerts.check()).toBeNull();
         expect(game.notified).toHaveLength(1);
     });
 
     test('a server stamp a few seconds off the projected deadline is still one event', () => {
-        stock({ entries: 1, lastHoursAgo: 49 });
+        stock({ entries: 1, lastHoursAgo: 47 });
         labyrinthEntryAlerts.check({ seed: true });
+        vi.setSystemTime(NOW + 2 * HOUR);
         labyrinthEntryAlerts.check();
         game.characterData.characterInfo = {
             labyrinthEntries: 2,
             labyrinthCooldownHours: 48,
-            lastLabyrinthTimestamp: new Date(NOW - HOUR + 3000).toISOString(),
+            lastLabyrinthTimestamp: new Date(NOW + HOUR + 3000).toISOString(),
         };
         expect(labyrinthEntryAlerts.check()).toBeNull();
         expect(game.notified).toHaveLength(1);
     });
 
     test('the projected alert quotes the stock the regeneration produced, not the stale one', () => {
-        stock({ entries: 1, lastHoursAgo: 49 });
+        stock({ entries: 1, lastHoursAgo: 47 });
         labyrinthEntryAlerts.check({ seed: true });
+        vi.setSystemTime(NOW + 2 * HOUR);
         labyrinthEntryAlerts.check();
         expect(game.notified.at(-1).message).toContain('2/5');
         expect(game.notified.at(-1).message).not.toContain('1/5');
+    });
+
+    test('a deadline already past at load is not announced, nor is the server push of it', () => {
+        stock({ entries: 1, lastHoursAgo: 49 });
+        labyrinthEntryAlerts.check({ seed: true });
+        vi.setSystemTime(NOW + 60_000);
+        expect(labyrinthEntryAlerts.check()).toBeNull();
+
+        stock({ entries: 2, lastHoursAgo: 1 });
+        expect(labyrinthEntryAlerts.check()).toBeNull();
+        expect(game.notified).toEqual([]);
+    });
+
+    test('character data that arrives after start-up is the baseline, not news', () => {
+        game.characterData = null;
+        labyrinthEntryAlerts.check({ seed: true });
+        stock({ entries: 1, lastHoursAgo: 49 });
+
+        expect(labyrinthEntryAlerts.check()).toBeNull();
+        expect(game.notified).toEqual([]);
     });
 
     test('a full stock is announced but never projects a next entry', () => {
@@ -232,8 +260,9 @@ describe('labyrinth entry alerts', () => {
     });
 
     test('while the tab is not connected a regenerated entry is not announced or spent, and fires once after', () => {
-        stock({ entries: 1, lastHoursAgo: 49 });
+        stock({ entries: 1, lastHoursAgo: 47 });
         labyrinthEntryAlerts.check({ seed: true });
+        vi.setSystemTime(NOW + 2 * HOUR);
 
         conn.connected = false;
         expect(labyrinthEntryAlerts.check()).toBeNull();
@@ -256,18 +285,19 @@ describe('labyrinth entry alerts on a device 3 hours fast', () => {
 
     test('one regeneration is announced once, though the clock offset is learned between two checks', () => {
         vi.useFakeTimers();
-        vi.setSystemTime(NOW + 3 * HOUR);
+        vi.setSystemTime(NOW);
         resetServerClock();
         game.settings = { [MASTER_SETTING]: true };
         game.notified = [];
         game.notifyResult = { fired: true, channels: ['toast'] };
         labyrinthEntryAlerts.lastEntries = null;
         labyrinthEntryAlerts.announcedAt = null;
-        stock({ entries: 1, lastHoursAgo: 49 });
+        stock({ entries: 1, lastHoursAgo: 47 });
         labyrinthEntryAlerts.check({ seed: true });
+        vi.setSystemTime(NOW + 5 * HOUR);
         labyrinthEntryAlerts.check();
 
-        learnServerClock(NOW);
+        learnServerClock(NOW + 2 * HOUR);
         labyrinthEntryAlerts.check();
 
         expect(game.notified).toHaveLength(1);

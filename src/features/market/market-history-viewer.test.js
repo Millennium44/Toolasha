@@ -467,6 +467,46 @@ describe('the archive behind the 90-day log', () => {
         vi.unstubAllGlobals();
     });
 
+    test('Export CSV labels the total before tax, as the table does, and the file imports back', async () => {
+        const written = [];
+        vi.stubGlobal(
+            'Blob',
+            class {
+                constructor(parts) {
+                    written.push(...parts);
+                }
+            }
+        );
+        const name = vi.spyOn(marketHistoryViewer, 'getItemName').mockReturnValue('Widget');
+        URL.createObjectURL = vi.fn(() => 'blob:test');
+        URL.revokeObjectURL = vi.fn();
+        const row = {
+            id: 91,
+            itemHrid: '/items/a',
+            createdTimestamp: '2026-10-29T00:00:00.000Z',
+            enhancementLevel: 2,
+            isSell: true,
+            status: 'filled',
+            price: 7,
+            orderQuantity: 5,
+            filledQuantity: 3,
+        };
+        marketHistoryViewer.listings = [row];
+        marketHistoryViewer.exportCSV();
+        name.mockRestore();
+
+        expect(written[0].split('\n')[0]).toContain('"Filled","Total (before tax)","ID"');
+
+        dataManagerMock.getInitClientData = () => ({ itemDetailMap: { '/items/a': { name: 'Widget' } } });
+        estimatedListingAgeMock.allPersonalListings.mockResolvedValue([]);
+        estimatedListingAgeMock.addAnchors.mockClear();
+        await marketHistoryViewer.importCSV(written[0]);
+        expect(estimatedListingAgeMock.addAnchors).toHaveBeenCalledWith([
+            { id: 91, timestamp: new Date(row.createdTimestamp).getTime() },
+        ]);
+        vi.unstubAllGlobals();
+    });
+
     test('Export CSV still writes the file when a stored row has no usable date', () => {
         const written = [];
         vi.stubGlobal(

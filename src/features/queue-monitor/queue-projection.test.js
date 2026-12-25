@@ -153,7 +153,12 @@ describe('an enhancing row can run past its average', () => {
         // Three hours for the enhancing row, then the half hour behind it
         expect(projectedQueueEnd(queue(null)).end).toBe(1_000_000 + 12600 * 1000);
         expect(queueTimeLeft(queue(null), 5399)).toEqual({ seconds: 1, isLowerBound: false });
-        expect(queueTimeLeft(queue(null), 5400)).toEqual({ seconds: 0, isLowerBound: false, pastEstimate: true });
+        expect(queueTimeLeft(queue(null), 5400)).toEqual({
+            seconds: 0,
+            isLowerBound: false,
+            pastEstimate: true,
+            longestLeft: Infinity,
+        });
         expect(queueTimeLeft(queue(null), 12599).pastEstimate).toBe(true);
         expect(queueTimeLeft(queue(null), 9e6)).toEqual({ seconds: 0, isLowerBound: false, probablyFinished: true });
     });
@@ -161,7 +166,7 @@ describe('an enhancing row can run past its average', () => {
     test('a longest run inside three averages ends it surely', () => {
         // Two hours at worst, then the half hour behind it
         expect(projectedQueueEnd(queue(7200)).end).toBe(1_000_000 + 9000 * 1000);
-        expect(queueTimeLeft(queue(7200), 8999).pastEstimate).toBe(true);
+        expect(queueTimeLeft(queue(7200), 8000)).toMatchObject({ pastEstimate: true, longestLeft: 1000 });
         expect(queueTimeLeft(queue(7200), 9000)).toEqual({ seconds: 0, isLowerBound: false });
     });
 
@@ -169,7 +174,9 @@ describe('an enhancing row can run past its average', () => {
         // Thirty hours asked for against a one hour average
         const long = queue(108_000);
         expect(projectedQueueEnd(long).end).toBe(1_000_000 + 12600 * 1000);
-        expect(queueTimeLeft(long, 12600).probablyFinished).toBe(true);
+        // What is left runs to the longest end, not to the likely one the alert goes by
+        expect(queueTimeLeft(long, 12599)).toMatchObject({ pastEstimate: true, longestLeft: 109_800 - 12599 });
+        expect(queueTimeLeft(long, 12600)).toEqual({ seconds: 0, isLowerBound: false, probablyFinished: true });
         expect(queueTimeLeft(long, 109_800)).toEqual({ seconds: 0, isLowerBound: false });
     });
 
@@ -182,12 +189,23 @@ describe('an enhancing row can run past its average', () => {
         const capped = queue(null, { offlineHourCap: 2 });
         expect(projectedQueueEnd(capped, 0, true)).toEqual({ end: 1_000_000 + 7200 * 1000, offlineCap: true });
         expect(queueTimeLeft(capped, 600, 0, true)).toEqual({ seconds: 4800, isLowerBound: false });
-        expect(queueTimeLeft(capped, 6000, 0, true).pastEstimate).toBe(true);
+        expect(queueTimeLeft(capped, 6000, 0, true)).toMatchObject({ pastEstimate: true, longestLeft: 1200 });
+        // The cap bounds nothing where it may not be trusted
+        expect(queueTimeLeft(capped, 6000).longestLeft).toBe(Infinity);
         expect(queueTimeLeft(capped, 7200, 0, true)).toEqual({
             seconds: 0,
             isLowerBound: false,
             offlineStopSeconds: 7200,
         });
+    });
+
+    test('a cap between the likely end and the longest run bounds the time left, and the last look moves it', () => {
+        // Likely over at 3.5 hours; the cap at 5, or 6 when last looked at an hour in
+        const capped = queue(null, { offlineHourCap: 5 });
+        expect(projectedQueueEnd(capped, 0, true)).toEqual({ end: 1_000_000 + 12600 * 1000, offlineCap: false });
+        expect(queueTimeLeft(capped, 6000, 0, true)).toMatchObject({ pastEstimate: true, longestLeft: 12000 });
+        expect(queueTimeLeft(capped, 6000, 1_000_000 + 3_600_000, true).longestLeft).toBe(15600);
+        expect(queueTimeLeft({ ...capped, actions: queue(7200).actions }, 6000, 0, true).longestLeft).toBe(3000);
     });
 
     test('a cap inside the estimate counts down to it as before', () => {

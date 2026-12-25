@@ -148,12 +148,18 @@ export async function calculateItemValueDetailed(item, priceCache = null, credit
                     // Cache the result
                     if (cacheable) networthCache.set(itemHrid, enhancementLevel, itemValue, partial);
                 } else {
-                    // Enhancement calculation failed, fallback to base item price
                     console.warn('[Networth] Enhancement calculation failed for:', itemHrid, '+' + enhancementLevel);
-                    ({ price: itemValue, partial } = priceWithPartial(itemHrid, 0, priceCache, creditRates));
-                    // The +0 figure stands in for an enhanced piece: a floor, never a complete price. An
-                    // untradable cape keeps its own rule (its fallback says whether it is partial)
-                    if (cacheable) partial = true;
+                    // No cost to put ahead of the market: the level's own price is the value, as below the
+                    // cost rule's minimum level. Only a level nothing prices falls back to the base item
+                    const levelPrice = getMarketPrice(itemHrid, enhancementLevel, priceCache, creditRates);
+                    if (levelPrice > 0) {
+                        itemValue = levelPrice;
+                    } else {
+                        ({ price: itemValue, partial } = priceWithPartial(itemHrid, 0, priceCache, creditRates));
+                        // The +0 figure stands in for an enhanced piece: a floor, never a complete price. An
+                        // untradable cape keeps its own rule (its fallback says whether it is partial)
+                        if (cacheable) partial = true;
+                    }
                 }
             }
         } else {
@@ -345,7 +351,12 @@ export function explainTokenValue(itemHrid, creditRates = null) {
         case 'task': {
             const tokenData = calculateTaskTokenValue();
             return tokenData?.tokenValue > 0
-                ? { rate: tokenData.tokenValue, bestItemHrid: tokenData.bestShopItemHrid || null, note: null }
+                ? {
+                      rate: tokenData.tokenValue,
+                      bestItemHrid: tokenData.bestShopItemHrid || null,
+                      note: tokenData.isEstimated ? 'from an estimated price' : null,
+                      ...(tokenData.isEstimated ? { estimated: true } : {}),
+                  }
                 : none;
         }
         case 'dungeon': {
@@ -462,17 +473,18 @@ function chestKeyLeftOut(itemHrid, priceCache = null) {
  * @param {number} enhancementLevel - Enhancement level
  * @param {Map} priceCache - Optional price cache from getPricesBatch()
  * @param {Function} [creditRates] - One run's credit rate tables (see createCreditRateMemo)
+ * @param {'ask'|'bid'|null} [side] - Side to price at; the net worth pricing mode when not given
  * @returns {{price: number, partial: boolean}} Price per item and whether it is a partial bill
  */
-function priceWithPartial(itemHrid, enhancementLevel, priceCache = null, creditRates = null) {
+function priceWithPartial(itemHrid, enhancementLevel, priceCache = null, creditRates = null, side = null) {
     // Special handling for currencies
-    const currencyValue = calculateCurrencyValue(itemHrid, creditRates);
+    const currencyValue = calculateCurrencyValue(itemHrid, creditRates, side);
     if (currencyValue !== null) {
         return { price: currencyValue, partial: false };
     }
 
     // Determine which price field to use based on networth pricing mode
-    const pricingMode = config.getSettingValue('networth_pricingMode') || 'ask';
+    const pricingMode = side || config.getSettingValue('networth_pricingMode') || 'ask';
 
     // Reconciled against the official market value and the value-source setting
     const prices = resolveNetworthPrices(itemHrid, enhancementLevel, priceCache);
@@ -502,11 +514,8 @@ function priceWithPartial(itemHrid, enhancementLevel, priceCache = null, creditR
                 netValue -= getKeyUnitCost(chestKeyHrid) ?? 0;
             }
 
-            // The whole key comes off only part of the contents, which can land below zero. A floor is never
-            // negative: a held chest can stay shut
-            if (chest.minimum) netValue = Math.max(0, netValue);
-
-            return { price: netValue, partial: chest.minimum };
+            // A key dearer than the contents leaves the chest worth nothing, never less: a held chest can stay shut
+            return { price: Math.max(0, netValue), partial: chest.minimum };
         }
 
         // A Task Crystal is never listed or crafted: it is worth the Task Tokens it is bought with, as
@@ -517,7 +526,7 @@ function priceWithPartial(itemHrid, enhancementLevel, priceCache = null, creditR
         }
 
         // Try crafting cost as fallback
-        const bill = craftingBill(itemHrid);
+        const bill = craftingBill(itemHrid, side);
         if (bill.cost > 0) {
             return { price: bill.cost, partial: bill.partial };
         }
@@ -560,12 +569,27 @@ export function networthUnitValue(itemHrid, enhancementLevel = 0) {
 }
 
 /**
+ * What net worth carries one unenhanced item at when its pricing mode is this side: the side's market price,
+ * else what an openable holds, the material bill with every input at the same side, or a shop price.
+ *
+ * Exported for the inventory badges, which show both sides at once and must read the way net worth does.
+ *
+ * @param {string} itemHrid - Item HRID
+ * @param {'ask'|'bid'} side - Side of the book
+ * @returns {{price: number, partial: boolean}} Coins per item, and whether the figure is a floor
+ */
+export function networthBaseValue(itemHrid, side) {
+    return priceWithPartial(itemHrid, 0, null, null, side);
+}
+
+/**
  * Calculate value for currency items
  * @param {string} itemHrid - Item HRID
  * @param {Function} [creditRates] - One run's credit rate tables (see createCreditRateMemo)
+ * @param {'ask'|'bid'|null} [side] - Side to price at; the net worth pricing mode when not given
  * @returns {number|null} Currency value per unit, or null if not a currency
  */
-function calculateCurrencyValue(itemHrid, creditRates = null) {
+function calculateCurrencyValue(itemHrid, creditRates = null, side = null) {
     // Coins: Face value (1 coin = 1 value)
     if (itemHrid === '/items/coin') {
         return 1;
@@ -589,7 +613,7 @@ function calculateCurrencyValue(itemHrid, creditRates = null) {
             bagPrice = marketValueFor('/items/bag_of_10_cowbells', 0, { foreign: marketAPI.liveSourced === true }) || 0;
         }
         if (bagPrice <= 0) {
-            const pricingMode = config.getSettingValue('networth_pricingMode') || 'ask';
+            const pricingMode = side || config.getSettingValue('networth_pricingMode') || 'ask';
             bagPrice = getItemPrice('/items/bag_of_10_cowbells', { mode: pricingMode }) || 0;
         }
         if (bagPrice > 0) {
@@ -695,7 +719,7 @@ export function calculateCraftingCostDetailed(itemHrid) {
     return craftingBill(itemHrid);
 }
 
-function craftingBill(itemHrid) {
+function craftingBill(itemHrid, side = null) {
     // The producing action comes from the once-built index rather than a scan
     // of every action in the game — see getActionIndexes
     const found = getActionIndexes()?.byAnyOutput.get(itemHrid);
@@ -706,7 +730,7 @@ function craftingBill(itemHrid) {
     let inputCost = 0;
     if (action.inputItems && action.inputItems.length > 0) {
         for (const input of action.inputItems) {
-            const inputPrice = priceWithPartial(input.itemHrid, 0, null);
+            const inputPrice = priceWithPartial(input.itemHrid, 0, null, null, side);
             if (inputPrice.partial || (!(inputPrice.price > 0) && input.count > 0)) partial = true;
             inputCost += inputPrice.price * input.count;
         }
@@ -718,7 +742,7 @@ function craftingBill(itemHrid) {
     // Add upgrade item cost (not affected by Artisan Tea)
     let upgradeCost = 0;
     if (action.upgradeItemHrid) {
-        const upgrade = priceWithPartial(action.upgradeItemHrid, 0, null);
+        const upgrade = priceWithPartial(action.upgradeItemHrid, 0, null, null, side);
         // A base cape the "nothing" setting counts as free is a complete bill, not a missing price
         if (!baseCapeIsPlainZero(itemHrid, action.upgradeItemHrid) && (upgrade.partial || !(upgrade.price > 0))) {
             partial = true;
@@ -857,10 +881,10 @@ export function calculateAllAbilitiesCost(characterAbilities, abilityCombatTrigg
  * @returns {{valuation: Object, rate: number|null}} The valuation, and the gold per token or null when unpriced
  */
 function guildTokenRate(pricingMode, creditRates = null) {
-    // Without a run's tables the valuation builds its own, as it always has. It also reads a side it does
-    // not recognise as ask, so only a side it takes as given may borrow the run's table for that side
-    const shareable = creditRates && GUILD_TOKEN_PRICING_SIDES.has(pricingMode);
-    const valuation = explainGuildTokenValue(pricingMode, shareable ? { goldPerCredit: creditRates(pricingMode) } : {});
+    // The same credit table the held credits are valued from. The valuation reads a side it does not
+    // recognise as ask, so the table is built for that side too
+    const side = GUILD_TOKEN_PRICING_SIDES.has(pricingMode) ? pricingMode : 'ask';
+    const valuation = explainGuildTokenValue(pricingMode, { goldPerCredit: goldPerCreditFor(side, creditRates) });
     if (valuation?.assumed) return { valuation, rate: null };
     return { valuation, rate: valuation?.gold > 0 ? valuation.gold : null };
 }
@@ -1108,6 +1132,14 @@ async function calculateItemValuesParallel(items, priceCache, gameData, creditRa
                       capeParams ??= benchParamsFor(item.itemHrid);
                   }
 
+                  // Each piece's own-level price at the pricing mode, for the worker's own fallback: the price
+                  // map only knows the levels the order book lists, and the game may value one it does not
+                  const levelPrices = {};
+                  for (const { itemHrid, enhancementLevel } of itemsNeedingWorkers) {
+                      const price = getMarketPrice(itemHrid, enhancementLevel, priceCache, creditRates);
+                      if (price > 0) levelPrices[`${itemHrid}:${enhancementLevel}`] = price;
+                  }
+
                   try {
                       // The worker reports which of its items are partial crafting bills
                       // (indexes into itemsNeedingWorkers) through the last argument
@@ -1115,7 +1147,14 @@ async function calculateItemValuesParallel(items, priceCache, gameData, creditRa
                       const values = await calculateItemValueBatch(
                           itemsNeedingWorkers,
                           priceMap,
-                          { useHighEnhancementCost, minLevel, enhancementParams, capeFallbacks, capeParams },
+                          {
+                              useHighEnhancementCost,
+                              minLevel,
+                              enhancementParams,
+                              capeFallbacks,
+                              capeParams,
+                              levelPrices,
+                          },
                           gameData,
                           partialIndexes
                       );

@@ -349,7 +349,15 @@ describe('the no-market-sell constraint', () => {
     });
 
     test('self-brewed tea does count, because it costs an iron cow nothing', async () => {
-        buffs.alchemyTeaBonus = 0.05;
+        const tea = '/items/catalytic_tea';
+        game.initClientData = gameData({
+            [tea]: {
+                name: 'Catalytic Tea',
+                consumableDetail: { buffs: [{ typeHrid: '/buff_types/alchemy_success', ratioBoost: 0.05 }] },
+            },
+        });
+        game.drinkSlots = [{ itemHrid: tea }];
+        game.inventory.push({ itemHrid: tea, count: 50 });
         const loop = await calculateStarfruitLoop();
 
         expect(loop.decomposeRate).toBeCloseTo(0.6 * 1.05, 10);
@@ -406,6 +414,18 @@ describe('one setup, whatever the market prices are', () => {
         expect(cheap.decomposeActionsPerHour).toBeCloseTo(225, 6);
         expect(dear).toEqual(cheap);
         expect(unpriced).toEqual(cheap);
+    });
+
+    test('tea success comes from the drinks that set the speed, not the live buff map', async () => {
+        withTeas();
+        // The live map describes some other drinks: no success bonus, then a far bigger one
+        for (const live of [0, 0.5]) {
+            buffs.alchemyTeaBonus = live;
+            const loop = await calculateStarfruitLoop();
+            expect(loop.decomposeActionsPerHour).toBeCloseTo(225, 6);
+            expect(loop.decomposeRate).toBeCloseTo(0.6 * 1.05, 10);
+            expect(loop.coinifyRate).toBeCloseTo(0.7 * 1.05, 10);
+        }
     });
 
     test('a catalyst the market would pick does not reach the speed, success or gold', async () => {

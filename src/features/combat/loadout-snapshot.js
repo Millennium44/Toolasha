@@ -145,8 +145,32 @@ function snapshotsFingerprint(snapshots) {
     return JSON.stringify(entries);
 }
 
+/**
+ * What the loadouts put on for a calculation: gear, teas, talismans, and which one is the default. A rename, a new
+ * order, abilities, food and triggers price nothing, and neither does the server sending the same loadouts again.
+ * The level of a "highest owned" item is left out as in {@link snapshotsFingerprint}.
+ * @param {Object} snapshots - { [characterLoadoutID]: snapshot }
+ * @returns {string} '[]' for none
+ */
+function wornSignature(snapshots) {
+    const entries = Object.keys(snapshots)
+        .sort()
+        .map((id) => {
+            const { actionTypeHrid, isDefault, useExactEnhancement, equipment, drinks, talismanIdMap } = snapshots[id];
+            const worn = (equipment || [])
+                .map((e) => [e.itemLocationHrid, e.itemHrid, useExactEnhancement ? e.enhancementLevel : null].join('|'))
+                .sort();
+            const teas = (drinks || []).map((drink) => drink?.itemHrid || '');
+            const talismans = Object.entries(talismanIdMap || {}).sort(([a], [b]) => a.localeCompare(b));
+            return [id, actionTypeHrid || '', !!isDefault, !!useExactEnhancement, worn, teas, talismans];
+        });
+    return JSON.stringify(entries);
+}
+
 class LoadoutSnapshot {
     constructor() {
+        // `wornSignature` of the loadouts the buff state version last counted
+        this._notedWorn = wornSignature({});
         this.snapshots = {}; // In-memory cache: { [characterLoadoutID]: snapshot }, name inside
         this.characterInitializedHandler = null;
         this.updateListeners = [];
@@ -209,6 +233,20 @@ class LoadoutSnapshot {
                 console.error('[LoadoutSnapshot] Update listener failed:', error);
             }
         }
+    }
+
+    /**
+     * Move the buff state version when the loadouts now put on something else. Costs priced with a saved loadout's
+     * teas and gear are kept under that version, and an edited loadout or another default changes neither the worn
+     * equipment nor the drink slots that otherwise move it. Called after every replacement of `snapshots`, before
+     * the listeners run; a bump re-prices net worth and the badges, so the same loadouts again do nothing.
+     * @private
+     */
+    _noteWorn() {
+        const signature = wornSignature(this.snapshots);
+        if (signature === this._notedWorn) return;
+        this._notedWorn = signature;
+        dataManager.noteLoadoutsChanged?.();
     }
 
     /**
@@ -299,7 +337,8 @@ class LoadoutSnapshot {
             if (!stillOurs(ticket)) return;
             this.snapshots = loaded;
 
-            this._reconcileWithServer();
+            // The reconcile notes its own; a store it agrees with is new to whatever was priced before this read
+            if (!this._reconcileWithServer()) this._noteWorn();
         }
 
         // Whatever the load produced — snapshots, or a genuinely empty store —
@@ -316,7 +355,10 @@ class LoadoutSnapshot {
             if (getStorageKey() !== storageKey) return;
             const hadStored = Object.keys(fresh).length > 0;
             if (hadStored) this.snapshots = fresh;
-            if (!this._reconcileWithServer() && hadStored) this._emitUpdate();
+            if (!this._reconcileWithServer() && hadStored) {
+                this._noteWorn();
+                this._emitUpdate();
+            }
         };
         dataManager.on('character_initialized', this.characterInitializedHandler);
     }
@@ -345,6 +387,7 @@ class LoadoutSnapshot {
         this.snapshots = next;
         storage.setJSON(getStorageKey(), this.snapshots, 'settings');
         this._markReady();
+        this._noteWorn();
         this._emitUpdate();
         return true;
     }
@@ -408,6 +451,7 @@ class LoadoutSnapshot {
         // The server's own word on the loadouts — as loaded as the store gets,
         // whether or not initialize() has run yet
         this._markReady();
+        this._noteWorn();
         this._emitUpdate();
     }
 
@@ -622,6 +666,7 @@ class LoadoutSnapshot {
             // `loadouts_updated` happens to fire again for this character.
             this.snapshots = {};
             this.snapshotsReady = false;
+            this._noteWorn();
         } catch (error) {
             console.error('[Loadout Snapshots] Disable failed part-way:', error);
         } finally {

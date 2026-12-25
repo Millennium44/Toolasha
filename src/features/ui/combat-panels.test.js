@@ -40,7 +40,7 @@ vi.mock('../../core/config.js', () => ({
     default: {
         Z_FLOATING_PANEL: 1100,
         getSetting: (key, fallback) => state.settings[key] ?? fallback ?? false,
-        getSettingValue: (key, fallback) => fallback,
+        getSettingValue: (key, fallback) => state.settings[key] ?? fallback,
     },
 }));
 vi.mock('../../core/data-manager.js', () => ({
@@ -100,7 +100,10 @@ vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPrices: () => ({ ask: 400000, bid: 380000 }),
     getItemPrice: () => null,
-    getItemPriceInfo: () => ({ price: 400000, estimated: false, source: 'market' }),
+    getItemPriceInfo: (hrid) =>
+        hrid === '/items/bag_of_10_cowbells' && state.customBag !== undefined
+            ? { price: state.customBag, estimated: false, source: 'custom' }
+            : { price: 400000, estimated: false, source: 'market' },
 }));
 vi.mock('../../features/combat/combat-dps.js', () => ({
     default: {
@@ -820,6 +823,22 @@ describe('what the panels add over their tiles', () => {
         expect(text).toContain('(Bid - Bid)');
     });
 
+    test('a custom bag price prices the weekly tax, and 0 is free', () => {
+        try {
+            state.customBag = 1_000_000;
+            profitPanel.show();
+            expect(profitPanel.panel.textContent).toContain('25.0M  (25 of 25 bags)');
+
+            state.customBag = 0;
+            profitPanel.hide();
+            profitPanel.show();
+            expect(profitPanel.panel.textContent).toContain('0  (25 of 25 bags)');
+            expect(profitPanel.panel.textContent).not.toContain('No market price for a Bag');
+        } finally {
+            delete state.customBag;
+        }
+    });
+
     test('the tax counts what is already in the bag', () => {
         // 25 bags a week is the price of a MooPass, not the price of *your*
         // MooPass — cowbells accumulate, and charging for all 25 overstates it
@@ -1374,5 +1393,86 @@ describe('a profit that leaves something unpriced out says so', () => {
         );
         expect(daily.nextSibling.textContent).toMatch(/ \*$/);
         click('Costs Off');
+    });
+});
+
+describe('the bid cost cases', () => {
+    const books = {
+        '/items/donut': { ask: 1000, bid: 600 },
+        // Nobody bids: the ask stands in
+        '/items/gummy': { ask: 500, bid: null },
+        '/items/chimerical_entry_key': { ask: 300_000, bid: 200_000 },
+        '/items/chimerical_chest_key': { ask: 900_000, bid: null },
+    };
+    const player = {
+        name: 'You',
+        isCurrentPlayer: true,
+        deathCount: 0,
+        loot: {
+            a: { itemHrid: '/items/coin', count: 9_000_000 },
+            b: { itemHrid: '/items/chimerical_chest', count: 3 },
+        },
+        consumables: [
+            { itemHrid: '/items/donut', consumed: 100, consumedPerDay: 100 },
+            { itemHrid: '/items/gummy', consumed: 100, consumedPerDay: 100 },
+        ],
+    };
+    // A day exactly, so a per-day figure is the run's own
+    const stats = () => calculatePlayerStats(player, 86400);
+    const press = (label) =>
+        [...profitPanel.panel.querySelectorAll('button')].find((b) => b.textContent === label).click();
+
+    test('Mid and Patient buy food, drink and keys at the bid; Lazy and Ask - Ask at the ask', () => {
+        const spy = vi.spyOn(marketAPI, 'getPrice').mockImplementation((hrid) => books[hrid] || null);
+        const loaded = vi.spyOn(marketAPI, 'isLoaded').mockReturnValue(true);
+        state.openable = { '/items/chimerical_chest': true };
+        const own = stats();
+        state.stats = { durationSeconds: 86400, totalEncounters: 1, players: [player] };
+        const atAsk = 100 * 1000 + 100 * 500 + 3 * 300_000 + 3 * 900_000;
+        const atBid = 100 * 600 + 100 * 500 + 3 * 200_000 + 3 * 900_000;
+
+        profitPanel.show();
+        const view = () => combatProfitView(own);
+        expect(view().title).toBe('Mid Profit');
+        expect(view().cost).toBe(atBid);
+        expect(view().costGap).toContain('No bid, costed at the ask: 1 consumable, 1 key type.');
+        press('Mid');
+        expect(view().cost).toBe(atBid);
+        press('Patient');
+        expect(view().cost).toBe(atAsk);
+        expect(view().costGap).not.toContain('No bid');
+        press('Ask');
+        expect(view().cost).toBe(atAsk);
+        press('Lazy');
+        expect(view().title).toBe('Mid Profit');
+        // The calculator's own figures, which the popup and chat line read, are still at the ask
+        expect(own.dailyConsumableCosts).toBe(150_000);
+        expect(own.dailyKeyCosts).toBe(3_600_000);
+        spy.mockRestore();
+        loaded.mockRestore();
+    });
+
+    test('an ask-cost case says when the key setting priced its keys at bid', () => {
+        const spy = vi.spyOn(marketAPI, 'getPrice').mockImplementation((hrid) => books[hrid] || null);
+        state.openable = { '/items/chimerical_chest': true };
+        state.stats = { durationSeconds: 86400, totalEncounters: 1, players: [player] };
+        profitPanel.show();
+        expect(profitPanel.panel.textContent).toContain('Revenue (Ask) - Cost (Ask)');
+        profitPanel.hide();
+
+        state.settings.profitCalc_keyPricingMode = 'bid';
+        profitPanel.show();
+        const text = profitPanel.panel.textContent;
+        expect(text).toContain('Revenue (Bid) - Cost (Ask, keys at bid)');
+        expect(text).toContain('Revenue (Ask) - Cost (Ask, keys at bid)');
+        expect(text).toContain('Revenue (Bid) - Cost (Bid)');
+        profitPanel.hide();
+
+        // Nobody bids for either key: both were charged the ask, so nothing is "at bid"
+        spy.mockImplementation((hrid) => (books[hrid] ? { ...books[hrid], bid: null } : null));
+        profitPanel.show();
+        expect(profitPanel.panel.textContent).toContain('Revenue (Ask) - Cost (Ask)');
+        expect(profitPanel.panel.textContent).not.toContain('keys at bid');
+        spy.mockRestore();
     });
 });

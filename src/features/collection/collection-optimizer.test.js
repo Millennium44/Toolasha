@@ -182,6 +182,7 @@ vi.mock('../../core/config.js', () => ({
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getCharacterCollections: () => game.collections,
+        getInventory: () => game.inventory,
         getCurrentCharacterId: () => game.characterId,
         getInitClientData: () => ({
             itemDetailMap: ITEMS,
@@ -422,7 +423,14 @@ vi.mock('../../utils/game-lookups.js', () => ({
         units: game.shopUnits,
     }),
 }));
-vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => game.ironCow }));
+vi.mock('../../utils/ironcow-valuation.js', () => ({
+    isIronCowCharacter: () => game.ironCow,
+    getIronCowValue: () => game.ironValue,
+}));
+vi.mock('../settings/custom-price-overrides.js', () => ({
+    getCustomPrice: () => null,
+    getCustomPriceVersion: () => 0,
+}));
 // The 4% market tax, off for an Iron Cow
 vi.mock('../../utils/profit-helpers.js', () => ({
     calculatePriceAfterTax: (price) => (game.ironCow ? price : price * 0.96),
@@ -495,6 +503,8 @@ beforeEach(() => {
     game.altProfit = null;
     game.mixedShop = false;
     game.ironCow = false;
+    game.ironValue = null;
+    game.inventory = [];
     VOLUME.perDay = {};
     VOLUME.gate = null;
     VOLUME.asked = [];
@@ -713,6 +723,13 @@ describe("the maintainer's Amber row: Decompose 1472× Earrings Of Essence Find,
         // Priced as the instant path always was: flat at the quote within the book, infeasible past its depth
         expect(buyQuote(route.purchase, 2).gold).toBe(2 * 6_300_000);
         expect(buyQuote(route.purchase, 3).feasible).toBe(false);
+    });
+
+    test('the panel says held materials are still priced', async () => {
+        drawCollectionsTab();
+        optimizer.initialize();
+        await vi.waitFor(() => expect(document.querySelectorAll('.toolasha-collopt-row').length).toBeGreaterThan(0));
+        expect(document.body.textContent).toContain('priced on your Buy side whether or not you already hold them');
     });
 
     test('moving the Buy/Sell dropdowns prices the routes again', async () => {
@@ -1427,6 +1444,55 @@ describe('how a source can be got', () => {
         game.ironCow = true;
         const routes = await buildCollectionRoutes();
         expect(routes.sources.filter((s) => s.route === 'decompose')).toEqual([]);
+    });
+
+    test('an Iron Cow uses a catalyst it cannot get otherwise only while its stock lasts', async () => {
+        game.ironCow = true;
+        game.craftable = new Set(['/items/cheese', '/items/cheese_sword']);
+        game.decomposeSetups = [
+            {},
+            { successRate: 0.5, catalystCostPerHour: 9000, winningCatalystHrid: '/items/prime_catalyst' },
+        ];
+        const setups = async () =>
+            (await buildCollectionRoutes()).sources.filter(
+                (s) => s.route === 'craftDecompose' && s.sourceHrid === '/items/cheese_sword'
+            );
+        expect((await setups()).map((r) => r.setup.catalystHrid)).toEqual([null]);
+
+        game.inventory = [{ itemHrid: '/items/prime_catalyst', count: 3 }];
+        const [plain, burning] = await setups();
+        expect(plain.uses).toBeUndefined();
+        // A catalyst goes with each success: half the actions
+        expect(burning.uses.get('/items/prime_catalyst')).toEqual({ perSource: 0.5, held: 3 });
+        const need = (count) => new Map([['/items/cheese', count]]);
+        expect(evaluateOption('/items/cheese', need(0), burning)).not.toBeNull();
+        expect(evaluateOption('/items/cheese', need(100), burning)).toBeNull();
+    });
+
+    test('held catalysts and teas with a vendor value still run out when no recipe makes more', async () => {
+        game.ironCow = true;
+        game.ironValue = { price: 5, source: 'vendor' };
+        game.craftable = new Set(['/items/cheese', '/items/cheese_sword']);
+        game.decomposeSetups = [
+            {},
+            {
+                successRate: 0.5,
+                catalystCostPerHour: 9000,
+                winningCatalystHrid: '/items/prime_catalyst',
+                consumableCosts: [{ itemHrid: '/items/catalytic_tea', drinksPerHour: 12 }],
+            },
+        ];
+        game.inventory = [
+            { itemHrid: '/items/prime_catalyst', count: 3 },
+            { itemHrid: '/items/catalytic_tea', count: 2 },
+        ];
+        const routes = (await buildCollectionRoutes()).sources.filter(
+            (s) => s.route === 'craftDecompose' && s.sourceHrid === '/items/cheese_sword'
+        );
+        const burning = routes.find((r) => r.setup.catalystHrid === '/items/prime_catalyst');
+        expect(burning.uses.get('/items/prime_catalyst')).toEqual({ perSource: 0.5, held: 3 });
+        // 12 drinks an hour over 100 actions an hour
+        expect(burning.uses.get('/items/catalytic_tea')).toEqual({ perSource: 0.12, held: 2 });
     });
 
     test('a shop offer that also asks for another currency is no shop route', async () => {

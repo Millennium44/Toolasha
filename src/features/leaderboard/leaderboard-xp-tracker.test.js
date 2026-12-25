@@ -213,6 +213,26 @@ describe('leaderboard XP tracker', () => {
         expect(leaderboardXPTracker.getPlayerStats('Millennium44', 'foraging').lastXPH).toBe(0);
     });
 
+    test('opened either side of a refresh, the XP is spread over the refresh and not the minute between', () => {
+        const read = (time, xp) => {
+            vi.setSystemTime(new Date(`2026-01-01T${time}:00Z`));
+            game.handlers.leaderboard_updated({
+                leaderboardCategory: 'foraging',
+                leaderboard: { rows: [{ name: 'Millennium44', value2: xp }] },
+            });
+            return leaderboardXPTracker.getPlayerStats('Millennium44', 'foraging');
+        };
+        // 60,000 an hour; the board moves at :20 and :40
+        read('00:19', 100_000);
+        expect(read('00:21', 120_000)).toMatchObject({ lastXPH: 60_000, lastHourXPH: 60_000, lastDayXPH: 60_000 });
+        // The note beside the rate names the span it was taken over
+        expect(leaderboardXPTracker.getPlayerStats('Millennium44', 'foraging')).toMatchObject({
+            lastSpanMs: 20 * 60_000,
+            daySpanMs: 20 * 60_000,
+        });
+        expect(read('00:41', 140_000).lastXPH).toBe(60_000);
+    });
+
     test('two readings an hour apart give an exact XP/hr', () => {
         game.handlers.leaderboard_updated({
             leaderboardCategory: 'foraging',

@@ -141,9 +141,9 @@ describe('with no target chosen', () => {
         expect(train('melee', 1000000)).toContain('Melee 135');
     });
 
-    test('a dungeon that pays once a run is timed over the run, not over the seconds since it paid', () => {
+    test('a slow fight that pays in lumps is timed over the fight, not over the seconds since it paid', () => {
         draw();
-        // Nine and a half minutes of clearing, the payment, and half a minute more
+        // Nine and a half minutes of fighting, the payment, and half a minute more
         const tick = (seconds) => {
             for (let step = 0; step < seconds / 5; step += 1) {
                 vi.setSystemTime(Date.now() + 5000);

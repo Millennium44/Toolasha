@@ -4,7 +4,7 @@
  * "What should I buy with these tokens?" — the token tooltip ranks the shop by
  * gold per token, but the best-ranked item may trade a handful a week, and a
  * stack of fifty of it is not fifty sales. This panel plans the whole stack:
- * greedy by net gold per token, each item held to what the market could take
+ * the most net gold it can buy, each item held to what the market could take
  * from you in a window (a share of the pooled history's traded volume, the
  * measurement the liquidity cap already uses), and says what is left over.
  *
@@ -451,7 +451,8 @@ class DungeonShopPlanner {
             panelNote(
                 `Values are current ask prices${sellsOneTickLower() ? ' one tick lower' : ''}, or your custom prices, less ${taxPercent}% market tax — sell prices, not a walk down the ` +
                     `order book. Caps: ${result.options.sharePercent}% of ${result.options.days} day(s) of traded ` +
-                    "volume. Buy opens the item's buy dialog with the quantity filled in; you press Buy there."
+                    'volume. The plan is for the most gold in all, so an item with less gold per token is picked when it ' +
+                    "uses your tokens better. Buy opens the item's buy dialog with the quantity filled in; you press Buy there."
             )
         );
     }

@@ -186,6 +186,18 @@ describe('foldSighting', () => {
         expect(observedUse([ended], 'torch')).toEqual([]);
     });
 
+    test('a run first seen on floor 1 after a lost fight was joined mid-way too', () => {
+        // A reload after losing the first room: nothing is cleared, but its torch is already gone
+        const lost = buildLabyrinthUpdated('entry').labyrinth;
+        lost.roomData[0][1].entryCount = 1;
+        lost.torchCount -= 1;
+        const s = foldSighting(start, lost, 1000).state;
+        const { ended } = foldSighting(s, buildLabyrinthUpdated('exit').labyrinth, 2000);
+
+        expect(ended.startTrusted).toBe(false);
+        expect(observedUse([ended], 'torch')).toEqual([]);
+    });
+
     test('a run first seen on floor 1 with rooms already cleared was joined mid-way too', () => {
         const fresh = buildLabyrinthUpdated('entry').labyrinth;
         expect(foldSighting(start, fresh, 1000).state.run.startTrusted).toBe(true);

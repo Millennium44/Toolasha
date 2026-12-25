@@ -60,7 +60,11 @@ vi.mock('./gathering-profit.js', () => ({
     // No await before the arithmetic, like the real one: the figure is fixed when the call starts
     calculateGatheringProfit: async (hrid, options) => game.profit(hrid, options),
 }));
-vi.mock('../../utils/experience-calculator.js', () => ({ calculateExpPerHour: (hrid) => game.exp(hrid) }));
+vi.mock('../../utils/experience-calculator.js', () => ({
+    includeUpgradeCrafts: (experience) => experience,
+    upgradeCraftsNote: () => '',
+    calculateExpPerHour: (hrid) => game.exp(hrid),
+}));
 vi.mock('../../utils/action-panel-helper.js', () => ({ onActionTile: () => () => {}, resolveActionTile: () => null }));
 
 const dataManager = (await import('../../core/data-manager.js')).default;

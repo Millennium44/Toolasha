@@ -56,6 +56,7 @@ vi.mock('../../utils/market-data.js', () => ({
     getItemPriceInfo: (itemHrid, options) => ({
         price: configured.price(itemHrid, options?.side),
         estimated: configured.estimated.has(itemHrid),
+        source: configured.source,
     }),
 }));
 
@@ -868,5 +869,21 @@ describe('calculateIncomeItems marks a drop the configured side cannot price', (
         configured.price = () => 9;
         expect(byHrid(calculateIncomeItems(loot))['/items/odd'].value).toBe(false);
         configured.price = () => null;
+    });
+});
+
+describe('a key bought at the ask for want of a bid', () => {
+    const player = { name: 'You', loot: { a: { itemHrid: '/items/chimerical_chest', count: 3 } }, deathCount: 0 };
+
+    test('is counted, unless the player set its price', () => {
+        keys.costs = {};
+        for (const hrid of ['/items/chimerical_entry_key', '/items/chimerical_chest_key']) {
+            keys.costs[hrid] = { itemHrid: hrid, itemName: hrid, unitCost: 100, cheaper: 'buy' };
+        }
+        market.prices = {};
+        expect(calculatePlayerStats(player, 3600).keysBidFromAsk).toBe(2);
+        configured.source = 'custom';
+        expect(calculatePlayerStats(player, 3600).keysBidFromAsk).toBe(0);
+        configured.source = undefined;
     });
 });

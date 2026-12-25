@@ -186,6 +186,10 @@ export function calculateActionStats(actionDetails, options = {}) {
             actionTime,
             totalEfficiency,
         };
+        // Levels still to gain before level efficiency starts; left out at zero, which is nearly always
+        if (effectiveLevel < effectiveRequirement) {
+            result.levelEfficiencyDeficit = effectiveRequirement - effectiveLevel;
+        }
 
         // Add breakdown if requested
         if (includeBreakdown) {

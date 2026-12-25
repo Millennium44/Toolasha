@@ -659,6 +659,14 @@ class MarketSort {
         // game has dropped, nor draw into a container it replaced
         if (!marketItemsContainer.isConnected) return;
 
+        // Which tiles a badge has to position itself against, all read before anything moves: a style read after
+        // each move makes the browser restyle the page once per tile, ~900 times in one sort
+        const unpositioned = new Set(
+            itemsWithProfit
+                .map((item) => item.element)
+                .filter((element) => element.isConnected && getComputedStyle(element).position === 'static')
+        );
+
         // Reorder DOM elements
         for (const item of itemsWithProfit) {
             if (!item.element.isConnected || item.element.parentElement !== marketItemsContainer) continue;
@@ -671,7 +679,8 @@ class MarketSort {
                 item.detail,
                 item.partial === true,
                 item.partialItems,
-                item.note
+                item.note,
+                unpositioned.has(item.element)
             );
         }
     }
@@ -916,8 +925,17 @@ class MarketSort {
      * @param {boolean} [partial=false] - The figure is a lower bound: shown with "≥" and explained in the title
      * @param {string[]} [partialItems=[]] - Hrids counted at zero, named in the title
      * @param {string} [note=''] - Which outputs are retransmuted, added to the title
+     * @param {boolean} [unpositioned=false] - The tile's computed position is static, so the badge needs it changed
      */
-    addProfitIndicator(itemDiv, profit, detail = null, partial = false, partialItems = [], note = '') {
+    addProfitIndicator(
+        itemDiv,
+        profit,
+        detail = null,
+        partial = false,
+        partialItems = [],
+        note = '',
+        unpositioned = false
+    ) {
         // Remove existing indicator
         const existing = itemDiv.querySelector('.toolasha-profit-indicator');
         if (existing) {
@@ -984,7 +1002,7 @@ class MarketSort {
         `;
 
         // Ensure parent has position relative for absolute positioning
-        if (getComputedStyle(itemDiv).position === 'static') {
+        if (unpositioned) {
             itemDiv.style.position = 'relative';
         }
 

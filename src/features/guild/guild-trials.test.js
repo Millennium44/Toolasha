@@ -166,8 +166,10 @@ vi.mock('../../core/storage.js', () => ({
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPrice: (itemHrid, { mode } = {}) => game.prices[itemHrid]?.[mode] ?? 0,
-    getItemPriceInfo: (itemHrid, { mode } = {}) => {
-        const price = game.prices[itemHrid]?.[mode] ?? 0;
+    getItemPriceInfo: (itemHrid, { mode, side = 'sell' } = {}) => {
+        // A custom price override, which is stated per transaction side
+        const custom = game.prices[itemHrid]?.custom?.[side];
+        const price = custom ?? game.prices[itemHrid]?.[mode] ?? 0;
         return { price, source: price > 0 ? 'book' : null, estimated: false };
     },
 }));
@@ -1113,6 +1115,24 @@ describe('tokenPayoutLine', () => {
         expect(row.value).toContain('≈1,000,000g');
         expect(row.value).toContain('via credit exchange');
         expect(row.title).toContain('Half the base points.');
+    });
+
+    test('a token is valued at what the materials cost to buy, whatever a custom sell price says', () => {
+        game.clientData = {
+            itemDetailMap: {
+                '/items/guild_token': {
+                    guildCreditConversions: [{ creditItemHrid: '/items/guild_credit_1', itemCount: 1, creditCount: 2 }],
+                },
+                '/items/bronze_bar': {
+                    guildCreditConversions: [
+                        { creditItemHrid: '/items/guild_credit_1', itemCount: 10, creditCount: 1 },
+                    ],
+                },
+            },
+        };
+        game.prices = { '/items/bronze_bar': { ask: 100, custom: { buy: 100, sell: 900 } } };
+
+        expect(tokenPayoutLine(500, 'Half the base points.').value).toContain('≈1,000,000g');
     });
 
     test('showGold:false keeps the count and drops the gold, even when priceable', () => {

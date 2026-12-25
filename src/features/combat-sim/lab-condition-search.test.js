@@ -114,6 +114,35 @@ describe('conditionForBuff', () => {
     });
 });
 
+describe('buffs a monster only has from a higher tier', () => {
+    const gated = {
+        ...GAME_DATA,
+        combatMonsterDetailMap: {
+            ...GAME_DATA.combatMonsterDetailMap,
+            [MONSTER]: {
+                ...GAME_DATA.combatMonsterDetailMap[MONSTER],
+                abilities: GAME_DATA.combatMonsterDetailMap[MONSTER].abilities.map((a) =>
+                    a.abilityHrid === '/abilities/frenzy' ? { ...a, minDifficultyTier: 2 } : a
+                ),
+            },
+        },
+    };
+    const proposes = (monsterTiers) => {
+        const dto = dtoFromLoadout(LOADOUT);
+        const [slot] = conditionSlots(dto, gated, 'abilities');
+        const rows = buildConditionCandidates({ slot, dto, gameData: gated, monsterHrids: [MONSTER], monsterTiers });
+        return has(rows, TARGET, 'frenzy', ACTIVE);
+    };
+
+    test('are proposed only where the monster has them', () => {
+        expect(proposes(new Map([[MONSTER, 0]]))).toBe(false);
+        expect(proposes(new Map([[MONSTER, 1]]))).toBe(false);
+        expect(proposes(new Map([[MONSTER, 2]]))).toBe(true);
+        // The labyrinth gives every monster its whole kit
+        expect(proposes(null)).toBe(true);
+    });
+});
+
 describe('the grammar and the engine agree on buff identity', () => {
     afterEach(() => {
         setGameData(null);
@@ -369,6 +398,66 @@ describe('the staged search', () => {
         }
     });
 
+    test('the saving reported on a hard fight is the pooled one, and the choice still rests on each seed', async () => {
+        // Current rows win 2 or 10 of 200 by seed (24 of 800: 33.3 attempts), Frenzy wins 40 (5 attempts)
+        const measure = async (edits, { count, offset = 0 }) =>
+            Array.from({ length: count }, (_, k) => {
+                const good = has2(edits[slot.key] || current, frenzyOn);
+                const wins = good ? 40 : (offset + k) % 2 ? 10 : 2;
+                return { attempts: 200 / wins, fights: [{ wins, trials: 200 }], pools: {}, perPlayer: {} };
+            });
+        const result = await runConditionSearch({
+            slots: [slot],
+            candidatesFor: () => [frenzyOn],
+            measure,
+            precision: { ...PRECISIONS.standard, seeds: 8 },
+            minGain: 0.02,
+        });
+        expect(result.changes).toHaveLength(1);
+        expect(result.combined.seeds).toBe(8);
+        expect(result.combined.attemptsBefore).toBeCloseTo(100 / 3, 6);
+        expect(result.combined.attemptsAfter).toBeCloseTo(5, 6);
+        expect(result.combined.deltaScore).toBeCloseTo(100 / 3 - 5, 6);
+        expect(result.changes[0].deltaScore).toBeLessThan(40);
+    });
+
+    const search = (gainOf, over = {}) =>
+        runConditionSearch({
+            slots: [{ ...slot, ...over }],
+            candidatesFor: () => candidates,
+            measure: stubMeasure(gainOf).measure,
+            precision: PRECISIONS.standard,
+            minGain: 0.02,
+        });
+
+    test('a condition that does no better than "always" is offered as "always"', async () => {
+        // Dropping the current rows is the whole gain; Frenzy active on top of that is luck
+        const result = await search((rows) => (rows.length === 0 ? 0.5 : has2(rows, frenzyOn) ? 0.501 : 0));
+        expect(result.changes).toHaveLength(1);
+        expect(result.changes[0].kind).toBe('always');
+        expect(result.changes[0].toRows).toEqual([]);
+        // The figure shown is that choice's own
+        expect(result.changes[0].deltaScore).toBeCloseTo(0.5, 1);
+        expect(result.reliable).toBe(true);
+    });
+
+    test('a condition that does no better than the default rows is offered as the default rows', async () => {
+        const defaultRows = [toughOff, berserkOn];
+        const result = await search(
+            (rows) => (has2(rows, toughOff) && has2(rows, berserkOn) ? 0.5 : has2(rows, frenzyOn) ? 0.501 : 0),
+            { defaultRows }
+        );
+        expect(result.changes).toHaveLength(1);
+        expect(result.changes[0].kind).toBe('default');
+        expect(result.changes[0].toRows).toEqual(defaultRows);
+    });
+
+    test('a condition clearly better than "always" keeps its place', async () => {
+        const result = await search((rows) => (rows.length === 0 ? 0.5 : has2(rows, frenzyOn) ? 0.7 : 0));
+        expect(result.changes).toHaveLength(1);
+        expect(result.changes[0].toRows.map(rowSignature)).toContain(rowSignature(frenzyOn));
+    });
+
     test('finds current AND X when X alone, replacing the current rows, is worse', async () => {
         // The Toughness-on-a-Mimic shape: "Frenzy active" alone is worse than the default, the default
         // plus it is clearly better
@@ -592,9 +681,9 @@ describe('the staged search', () => {
 
     test('the estimate covers the screen, the pairing, the confirmation and the final check', () => {
         const perFight = estimateConditionSimsPerFight([30, 10], PRECISIONS.standard);
-        // Per slot: (reference + singles + always + current-AND-single) × 2 seeds, 14 pairing entries × 4 seeds,
-        // 2 × 8 confirm; plus 2 × 8 for the final check
-        expect(perFight).toBe(62 * 2 + 56 + 16 + (22 * 2 + 56 + 16) + 16);
+        // Per slot: (reference + singles + always + current-AND-single) × 2 seeds, 15 pairing entries × 4 seeds,
+        // 3 × 8 confirm (a simpler choice beside the winner); plus 2 × 8 for the final check
+        expect(perFight).toBe(62 * 2 + 60 + 24 + (22 * 2 + 60 + 24) + 16);
         expect(estimateConditionSimsPerFight([], PRECISIONS.standard)).toBe(0);
     });
 });

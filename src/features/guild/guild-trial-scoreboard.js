@@ -90,6 +90,7 @@ import {
     savedBannerHTML,
     wireHistoryList,
 } from '../combat/meter-history.js';
+import { nameMap } from './name-key.js';
 
 /** Class every part of this panel carries, so teardown is one query */
 export const PANEL_CLASS = 'mwi-trial-scoreboard';
@@ -499,7 +500,7 @@ export function modalStatsForBreakdown(breakdown, modal = guildTrialStatsModal) 
     // modal opened and they survive a refresh, so they are preferred where
     // present. The scraped modal is the fallback for a build that has not seen
     // the message, or a trial watched before this feature existed.
-    const wire = { ...breakdown.reported };
+    const wire = nameMap(breakdown.reported);
     for (const [name, stats] of Object.entries(breakdown.reportedUnnamed || {})) {
         const held = wire[name];
         wire[name] = held

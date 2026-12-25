@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Saves hold up when the page closes or the disk refuses
+
+- A save still waiting when you close or reload the page is now written, and one that failed is no longer lost when a newer one follows.
+- Prices and order books seen while the market stays open are saved as you go, instead of only once updates pause.
+- XP history is written to disk about ten times less often while you play.
+- Overlay layouts changed in two tabs at the same moment no longer undo each other, and a list edit made just before a quick character switch is kept.
+- Saved parties keep details a newer version added.
+
 ### Profit figures trust fewer odd prices
 
 - Crafting time now follows the same buy-or-craft choice as the cost. With purchases priced at buy offers they could disagree, which put profit per hour off on items made from other crafted items.
@@ -71,7 +79,6 @@ The watchlist, treasure tracker, transmute walk and Combat Sim key costs show �
 ### Smaller saved data fixes
 
 - An enhancing session no longer continues into a run with a different protection level after a reload.
-- Calibration says when a deviation rests on too few runs.
 - Settings restored from an older backup get the upgrades they still need.
 - An unanswered popup at startup no longer holds up the health checks.
 
@@ -183,13 +190,89 @@ Task cards and statistics show ⚠ when the sale price behind a profit is a gues
 - Searching for cheaper food no longer cancels Lab sims running at the same time.
 - Drop luck takes half the time and far less memory, and the page does less work on an unsorted bag and on order book updates.
 
-### Saves hold up when the page closes or the disk refuses
+### Inventory and net worth agree on what things are worth
 
-- A save still waiting when you close or reload the page is now written, and one that failed is no longer lost when a newer one follows.
-- Prices and order books seen while the market stays open are saved as you go, instead of only once updates pause.
-- XP history is written to disk about ten times less often while you play.
-- Overlay layouts changed in two tabs at the same moment no longer undo each other, and a list edit made just before a quick character switch is kept.
-- Saved parties keep details a newer version added.
+- Inventory badges value a side with no order the way net worth does, and mark it when incomplete.
+- A +13 or higher piece uses its own market price when an enhancing material has no price, instead of its +0 price.
+- A dungeon chest whose key costs more than its contents counts as 0 instead of taking gold off.
+- Capes and task badges, which cannot be sold, no longer lose market tax, and totals show ≥ for a partly priced enhanced piece.
+- The bid value of unlisted refined gear and master charms prices materials at bid.
+
+### Best profit an hour looks at quicker routes
+
+- Craft & Enhance weighs quicker protection plans, not only the cheapest, and names the plan when it is not the cheapest.
+- The Profit/h column considers building Philosopher's Mirror copies the quicker way, and the hover shows where to protect each.
+- Craft & Enhance says "price estimated" when an enhancing material has only an estimated price.
+- Craft costs follow a saved loadout as soon as you edit it or make another one the default, and the enhancing column and tooltip name the teas they count.
+
+### Exp per hour counts crafting the upgrade item
+
+When Profit/hr crafts the item you upgrade from, Exp/hr now counts that time and exp too, so it often reads lower and sorting or tea picks can change. The hover says so, and the action panel shows it on its own line.
+
+### Philosopher's Mirror runs are planned as the game takes them
+
+A copy must be held on steps below Protect From, and a +0 item never runs. Missing Mats and the E button count one action per level with its mirrors and copies, and the tracker and coin reserve no longer treat the run as ordinary enhancing.
+
+### Goal, token and collection plans find the cheaper way
+
+- Skilling goal plans find the cheaper set of upgrades and no longer call a reachable goal unreachable.
+- The dungeon token plan buys the split worth the most gold in all, and the Bestiary plan weighs the best way to split your time between zones.
+- Collection plans drop steps they turn out not to need. On Iron Cow they count held catalysts and teas only while they last.
+- Rare-drop achievements rank by drops an hour at your own speed, and show the figure.
+- Weapon Switch uses ability books you hold even when the budget is spent.
+
+### Alerts catch up after a disconnect
+
+- An empty queue, a stopped labyrinth run, an enhancement target or a Philosopher's Stone made while you were disconnected is announced when you are back.
+- Listings filled meanwhile are no longer called undercut, and level-ups are not announced twice.
+- A second low combat supply is announced after the first, and the gear warning updates.
+- A tab that reloads into the old version still offers the update.
+
+### Queue times follow how runs really end
+
+- Enhancing rows that may stop at their count or materials use the true average, which was 15 to 23% too long.
+- "Past estimate" on an alt's enhancing queue says how much longer it can run at most.
+- Queue times count the levels you gain on the way.
+- Profit on a task counts your badge and charges drinks for the real time, and the tea warning counts only what your materials allow.
+- Ability Book time to level is right from the first fights, and the leaderboard's XP/h no longer spikes around a refresh.
+
+### Calibration no longer mistakes luck for a wrong forecast
+
+- All runs are added up and compared with what the drop tables make likely, and it says when there are not enough runs to tell. Combat gets no verdict.
+- The ask and bid line says whether the market, the spread or both moved.
+
+### Trigger tuning only offers what helps
+
+- Conditions on buffs the monsters cannot cast at that tier are no longer tried, and "always" or the default is offered when a condition does no better.
+- The Lab's tuner no longer overstates the attempts it saves on fights you rarely win.
+- A simulation that fails stops its remaining work.
+- Your active scrolls and Moo Pass come along when you export your build to a combat sim.
+
+### Profit panels say what they count
+
+- Combat Profit's Mid and Patient cases cost food, drink and keys at the bid, so the panel and the Combat Revenue tile can read higher.
+- Profit tiles, Offline Economics, the tea recommendation and the Skilling Optimizer say on hover what their gold counts.
+- The alchemy item picker, watchlist and task rewards mark figures resting on a missing or estimated price.
+- Own use, the Moo Pass tax and house goals use your custom buy prices, and the Star Fruit loop counts one set of teas.
+
+### Guild tokens and exchanges use your prices
+
+Guild token gold follows your custom buy prices, also in the shrine planner. The exchange advisor compares only whole exchanges and marks items nobody is selling. A player or guild named constructor no longer breaks trial records.
+
+### Dungeon and labyrinth fixes
+
+- Dungeon readiness counts one entry key per chest, so small parties are not told their keys cover more runs than they do.
+- A torch-limited labyrinth path no longer drops a chest reached through the room you are running, and floors with many treasure rooms take half the time to work out.
+- Torch averages leave out a run joined after a lost fight, and skilling upgrades sorted by tries lead with the one that opens a room.
+
+### Smaller fixes to buttons, names and chat
+
+- The Missing Mats button follows its setting at once.
+- The command palette ignores the Enter that confirms Chinese or Japanese text, and keeps your place while layouts load.
+- `/item constructor` no longer fails, nor does a loadout, layout or tab with that name.
+- A skilling loadout named like a combat one keeps its Scroll Simulation button.
+- The Market History CSV says its total is before tax, and trade stats High is no longer below the average.
+- Missing Mats for a Trainee charm no longer counts the charm being enhanced as a spare.
 
 <!-- shipped in 3.105.0 -->
 

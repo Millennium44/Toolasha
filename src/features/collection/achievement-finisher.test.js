@@ -118,6 +118,10 @@ vi.mock('../combat/loadout-snapshot.js', () => ({
         },
     },
 }));
+// Ten seconds an action and no efficiency: 360 actions an hour
+vi.mock('../../utils/action-calculator.js', () => ({
+    calculateActionStats: () => ({ actionTime: 10, totalEfficiency: 0 }),
+}));
 vi.mock('../../utils/bonus-revenue-calculator.js', () => ({
     // Gear tagged with its own Rare Find wins, so a test can tell which gear was read
     getRareFindParts: (type, equipment) => ({ total: equipment?.rareFind ?? game.rareFind }),
@@ -462,7 +466,7 @@ describe('hints on the game achievement cards', () => {
         game.inventory = [];
         achievementsTab(ANY_OF_ACHIEVEMENTS);
         finisher.initialize();
-        expect(lineOf('Buttered Up').textContent).toContain('level met · ~1 in 100.0K actions');
+        expect(lineOf('Buttered Up').textContent).toContain('level met · ~1 in 100.0K actions · ~0.0036 an hour');
         goOf('Buttered Up').click();
         expect(nav.navigateToAction).toHaveBeenLastCalledWith('/actions/milking/unicow');
         // Levelling up changes the pick: the line is rebuilt and Go follows it

@@ -71,7 +71,7 @@ const actionDetailMap = {
 };
 
 const { default: dataManager } = await import('../core/data-manager.js');
-const { getProductionCostDetailed, getProductionChainTime } = await import('./enhancement-pricing.js');
+const { getProductionCostDetailed } = await import('./enhancement-pricing.js');
 
 function stock(id, itemHrid, count, itemLocationHrid = INV) {
     handlers.get('items_updated')({ endCharacterItems: [{ id, itemHrid, itemLocationHrid, count }] });
@@ -127,8 +127,8 @@ describe('Artisan Tea stock and the production cost memo', () => {
         expect(cost()).toBeCloseTo(270, 9);
     });
 
-    test('the chain-time memo shares the key, and an action_completed stock change bumps too', () => {
-        expect(getProductionChainTime('/items/iron_bar')).toBeDefined();
+    test('an action_completed stock change bumps too', () => {
+        expect(cost()).toBeCloseTo(270, 9);
         const before = dataManager.getBuffStateVersion();
         handlers.get('action_completed')({
             endCharacterAction: { id: 9, isDone: true, actionHrid: '/actions/crafting/iron_bar' },
@@ -149,17 +149,14 @@ describe('worst-case Artisan rounds the inputs of a crafted item per craft', () 
     });
 });
 
-describe('one acquisition route for the cost and the chain time', () => {
+describe('craft or buy an upgrade item', () => {
     const WC = 'worst-case';
     // Upgrade bar: 270 crafted averaged, 300 crafted whole, 285 on the market
     test('worst-case buys the bar everywhere; the default crafts it everywhere', () => {
         expect(getProductionCostDetailed('/items/iron_blade', 'ask', 'profit', WC).cost).toBe(285);
-        expect(getProductionChainTime('/items/iron_blade', WC)).toBe(4);
-
         expect(getProductionCostDetailed('/items/iron_blade').cost).toBeCloseTo(270, 9);
-        expect(getProductionChainTime('/items/iron_blade')).toBe(10);
         // the cache keeps the two modes apart
-        expect(getProductionChainTime('/items/iron_blade', WC)).toBe(4);
+        expect(getProductionCostDetailed('/items/iron_blade', 'ask', 'profit', WC).cost).toBe(285);
     });
 });
 

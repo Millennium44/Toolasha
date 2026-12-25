@@ -632,27 +632,31 @@ export function sweepProtectFrom({
  * @param {Object} args - Same shape as {@link sweepProtectFrom}, plus:
  * @param {boolean} [args.hasMissingPrices=false] - Whether the caller's material
  *   tally left something unpriced (from `perAttemptMaterialCost`)
+ * @param {boolean} [args.everyPlan=false] - Add `others`, every other plan of the sweep in the same shape: a dearer
+ *   plan can be the quicker one, which a caller that rates the run per hour has to weigh
  * @returns {{cost: number, protectFrom: number, protectionItemHrid: string|null,
  *   attempts: number, protections: number, xp: number, seconds: number, hasMissingPrices: boolean}|null} The
  *   cheapest plan, or null when the run cannot be priced at all
  */
-export function cheapestProtectPlan({ hasMissingPrices = false, ...args }) {
+export function cheapestProtectPlan({ hasMissingPrices = false, everyPlan = false, ...args }) {
     const { rows, cheapestIndex } = sweepProtectFrom(args);
     const row = rows[cheapestIndex];
     // Nothing priced at all: not a free run, an unknown one
     if (!row || !(row.expectedCost > 0)) return null;
 
-    return {
-        cost: row.expectedCost,
-        protectFrom: row.protectFrom,
-        protectionItemHrid: row.itemHrid,
-        attempts: row.attempts,
-        protections: row.protections,
+    const planOf = (entry) => ({
+        cost: entry.expectedCost,
+        protectFrom: entry.protectFrom,
+        protectionItemHrid: entry.itemHrid,
+        attempts: entry.attempts,
+        protections: entry.protections,
         // Expected XP and seconds of the same run, for a caller that rates the run per hour
-        xp: row.xp,
-        seconds: row.time,
+        xp: entry.xp,
+        seconds: entry.time,
         hasMissingPrices: Boolean(hasMissingPrices),
-    };
+    });
+    if (!everyPlan) return planOf(row);
+    return { ...planOf(row), others: rows.filter((other) => other !== row && other.expectedCost > 0).map(planOf) };
 }
 
 const MEMO_LIMIT = 16;

@@ -27,9 +27,15 @@ import { markToolashaSurface } from '../../utils/surface-marker.js';
 // wherever a player runs into it.
 export const UNPRICED_WARNING_TITLE = 'Leans on an unpriced material — gold figures treat it as free';
 
+/** Hover text for an XP/hr figure in which some action's upgrade item is crafted */
+export const UPGRADE_CRAFTS_XP_TITLE =
+    'When an upgrade item is cheaper to craft than to buy, crafting it is counted as gold/hr counts it: its time, ' +
+    'and the XP of its crafts in this skill';
+
 /**
  * Whether a gold-goal recommendation should carry the "leans on an unpriced material" marker.
- * XP recommendations never touch prices, so the marker is gold-only.
+ * Prices reach an XP recommendation only through whether an upgrade item is crafted or bought, so the marker is
+ * gold-only.
  * @param {string} goal - 'xp', 'gold', or 'both'
  * @param {boolean|undefined} hasMissingPrices
  * @returns {boolean}
@@ -49,6 +55,18 @@ export function headlineValueText(goal, optimal) {
     if (!optimal) return '0';
     if (shouldWarnUnpriced(goal, optimal.hasMissingPrices)) return 'n/a (estimated)';
     return formatKMB(optimal.avgScore);
+}
+
+/**
+ * What the popup's Gold/hr counts, for its hover. An alchemy result is one item.
+ * @param {Object|null} alchemyContext - Set for alchemy
+ * @param {string|null} [drilldownAction] - Set when one action is shown
+ * @returns {string}
+ */
+export function goldDefinition(alchemyContext, drilldownAction = null) {
+    if (alchemyContext) return 'For this item, after any sell tax and tea cost.';
+    if (drilldownAction) return 'For this action, after sell tax and tea cost.';
+    return 'After sell tax and tea cost, average over the profitable actions.';
 }
 
 /**
@@ -97,6 +115,7 @@ export function buildXpFloorSection(choice) {
     `;
     const headline = document.createElement('div');
     headline.style.cssText = 'color: rgba(255, 255, 255, 0.8); margin-bottom: 4px;';
+    headline.title = 'Gold/hr here is for this one action or item, after any sell tax and tea cost.';
     section.appendChild(headline);
     const floor = choice.floorPercent;
 
@@ -606,9 +625,11 @@ class TeaRecommendation {
             ? ` <sup title="${UNPRICED_WARNING_TITLE}" style="cursor: help;">⚠</sup>`
             : '';
 
+        const definition = goal === 'gold' ? ` title="${goldDefinition(alchemyContext, drilldownAction)}"` : '';
+        const xpTitle = goal === 'xp' && result.countsUpgradeCrafts ? ` title="${UPGRADE_CRAFTS_XP_TITLE}"` : '';
         stats.innerHTML = `
-            <div style="margin-bottom: 4px;">
-                <span style="color: ${goal === 'xp' ? config.COLOR_INFO : config.COLOR_PROFIT};">
+            <div${xpTitle} style="margin-bottom: 4px;">
+                <span${definition} style="color: ${goal === 'xp' ? config.COLOR_INFO : config.COLOR_PROFIT};">
                     Avg ${goalLabel}/hr: ${avgValue}${unpricedWarningHtml}
                 </span>
             </div>
@@ -1160,6 +1181,7 @@ class TeaRecommendation {
                 margin-bottom: 8px;
             `;
             xpHeader.textContent = `XP/hr: ${formatKMB(xpResult.optimal.avgScore)}`;
+            if (xpResult.countsUpgradeCrafts) xpHeader.title = UPGRADE_CRAFTS_XP_TITLE;
             xpCol.appendChild(xpHeader);
 
             for (const tea of xpResult.optimal.teas) {

@@ -107,6 +107,8 @@ const currentMaterialsTabs = [];
 let domObserverUnregister = null;
 let enhancementDomObserverUnregister = null;
 let unsubscribeRefresh = null;
+/** Unregisters the two setting listeners */
+let settingUnsubscribes = [];
 let processedPanels = new WeakSet();
 let processedEnhancingPanels = new WeakSet();
 let enhancingPanelWatchers = [];
@@ -180,6 +182,7 @@ const PRODUCTION_TYPES = [
 ];
 
 /** Label every Missing Mats button carries */
+const MIRROR_HRID = '/items/philosophers_mirror';
 const ENHANCE_ACTION_HRID = '/actions/enhancing/enhance';
 const ENHANCE_INVENTORY_LOCATION = '/item_locations/inventory';
 const BUTTON_LABEL = 'Missing Mats Marketplace';
@@ -204,7 +207,8 @@ export function buyableMissing(materials) {
  * a floor; a line priced off the game's official value rather than a listing is counted too.
  *
  * @param {Array<Object>} materials - Lines from the material calculator
- * @param {(itemHrid: string) => {price: number|null, estimated?: boolean}} [priceOf] - Unit price of a line
+ * @param {(itemHrid: string, enhancementLevel: number) => {price: number|null, estimated?: boolean}} [priceOf] -
+ *   Unit price of a line
  * @returns {{total: number, unpriced: string[], estimated: string[]}} Coins, and the names left out or estimated
  */
 export function missingBuyTotal(materials, priceOf = defaultBuyPrice) {
@@ -212,7 +216,7 @@ export function missingBuyTotal(materials, priceOf = defaultBuyPrice) {
     const unpriced = [];
     const estimated = [];
     for (const line of buyableMissing(materials)) {
-        const info = priceOf(line.itemHrid) || {};
+        const info = priceOf(line.itemHrid, line.enhancementLevel || 0) || {};
         if (!(info.price > 0)) {
             unpriced.push(line.itemName);
             continue;
@@ -226,10 +230,11 @@ export function missingBuyTotal(materials, priceOf = defaultBuyPrice) {
 /**
  * Unit price of a material to buy: the buy side of the pricing mode, quoted off the order book.
  * @param {string} itemHrid - Material
+ * @param {number} [enhancementLevel] - Level of the line; a +9 copy is its own listing
  * @returns {{price: number|null, estimated: boolean}} Price and whether it is an estimate
  */
-function defaultBuyPrice(itemHrid) {
-    return getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy', marketQuote: true });
+function defaultBuyPrice(itemHrid, enhancementLevel = 0) {
+    return getItemPriceInfo(itemHrid, { enhancementLevel, context: 'profit', side: 'buy', marketQuote: true });
 }
 
 /**
@@ -243,9 +248,10 @@ function defaultBuyPrice(itemHrid) {
  */
 export function bundleBuyPriceOf(materials) {
     if (!wantsTesterShop(materials)) return undefined;
-    return (itemHrid) => {
-        const coins = testerShopCoinCost(itemHrid);
-        return coins > 0 ? { price: coins, estimated: false } : defaultBuyPrice(itemHrid);
+    return (itemHrid, enhancementLevel = 0) => {
+        // The shop's price is for the item as it sells it, never for an enhanced copy
+        const coins = enhancementLevel > 0 ? 0 : testerShopCoinCost(itemHrid);
+        return coins > 0 ? { price: coins, estimated: false } : defaultBuyPrice(itemHrid, enhancementLevel);
     };
 }
 
@@ -318,16 +324,36 @@ export function initialize() {
     // A catalyst picked in the profit display's what-if joins the bill
     alchemyWhatIfUnsubscribe = onCatalystWhatIfChange(() => scheduleAlchemyUpdate());
 
+    // Either setting changes what an open panel should show, and nothing else would redraw it
+    settingUnsubscribes = ['actions_missingMaterialsButton', 'actions_missingMaterialsButton_ignoreQueue'].map((key) =>
+        config.onSettingChange?.(key, redrawOpenPanels)
+    );
+
     // Process existing panels
     processActionPanels();
     processExistingEnhancingPanels();
     document.querySelectorAll(ALCHEMY_PANEL_SELECTOR).forEach((panel) => processAlchemyPanel(panel));
 }
 
+/** Redraw the button on every panel now open, after one of its settings changed */
+function redrawOpenPanels() {
+    document.querySelectorAll('[class*="SkillActionDetail_skillActionDetail"]').forEach((panel) => {
+        const input = findActionInput(panel);
+        if (input) updateButtonForPanel(panel, input.value);
+    });
+    document
+        .querySelectorAll('[class*="SkillActionDetail_enhancingComponent"]')
+        .forEach((panel) => updateEnhancementButton(panel));
+    scheduleAlchemyUpdate();
+}
+
 /**
  * Cleanup function
  */
 export function cleanup() {
+    for (const unsubscribe of settingUnsubscribes) unsubscribe?.();
+    settingUnsubscribes = [];
+
     if (domObserverUnregister) {
         domObserverUnregister();
         domObserverUnregister = null;
@@ -697,12 +723,21 @@ function updateEnhancementButton(panel) {
         }
     }
     const mirrorRoute = plan?.route === 'mirror';
+    // The player's own mirror in the slot: one action per level, nothing expected about it
+    const mirrorSlot = protectionItemHrid === MIRROR_HRID;
+    const runActions = mirrorSlot
+        ? calculateEnhancementWholeAttempts(itemHrid, startLevel, targetLevel, protectFromLevel, MIRROR_HRID)
+        : null;
+    const limitToRun = (count) => (count === null || runActions === null ? count : Math.min(count, runActions));
+    if (mirrorSlot) planNote = describeMirrorSlot(startLevel, targetLevel, protectFromLevel);
 
     // The whole attempts the bill covers untouched: the repeat count, else the expected attempts rounded up
     // A mirror route is several builds, not one run: it has no attempts figure to adjust
     const computedAttempts = mirrorRoute
         ? null
-        : (repeatCount ?? calculateEnhancementWholeAttempts(itemHrid, startLevel, targetLevel, resolvedProtectFrom));
+        : mirrorSlot
+          ? limitToRun(repeatCount ?? runActions)
+          : (repeatCount ?? calculateEnhancementWholeAttempts(itemHrid, startLevel, targetLevel, resolvedProtectFrom));
 
     // Any change to the setup the numbers describe resets the player's adjustments
     const key = [
@@ -722,6 +757,7 @@ function updateEnhancementButton(panel) {
     }
     // Controls outlive a refresh, so they read the current computed value and renderer from here
     adjust.computed = computedAttempts;
+    adjust.limit = runActions;
 
     const strategyInfo =
         autoProtection && !mirrorRoute
@@ -745,7 +781,7 @@ function updateEnhancementButton(panel) {
     // Build (or rebuild, after an adjustment) just the button from the current adjustments
     const renderButton = () => {
         panel.querySelector('#mwi-missing-mats-button')?.remove();
-        const attempts = adjust.attempts ?? repeatCount;
+        const attempts = limitToRun(adjust.attempts ?? repeatCount);
         const missingMaterials = planRequirementLines(plan, {
             itemHrid,
             startLevel,
@@ -816,6 +852,25 @@ function updateEnhancementButton(panel) {
         }
     }
     renderButton();
+}
+
+/**
+ * What a bill with the player's own Philosopher's Mirror in the slot assumes.
+ * @param {number} startLevel - Current enhancement level
+ * @param {number} targetLevel - Target enhancement level
+ * @param {number} protectFromLevel - The panel's Protect From Level
+ * @returns {string} Note for the button's tooltip
+ */
+function describeMirrorSlot(startLevel, targetLevel, protectFromLevel) {
+    if (startLevel < 1) {
+        return "A Philosopher's Mirror needs a copy one level lower, so the game does not run one on a +0 item.";
+    }
+    const note =
+        "Philosopher's Mirror: each action raises one level and spends a mirror and a copy one level lower, with no materials.";
+    const mirrorFrom = Math.max(1, protectFromLevel || 0);
+    if (startLevel >= mirrorFrom) return note;
+    const from = mirrorFrom < targetLevel ? `Below +${mirrorFrom} (Protect From)` : 'Below Protect From';
+    return `${note} ${from} the attempts are ordinary ones that keep the mirror, counted as if none fail; a copy one level lower must still be held.`;
 }
 
 /**
@@ -890,7 +945,9 @@ function createAdjustControls(adjust) {
     );
 
     attempts.input.addEventListener('input', () => {
-        const value = clampAdjustment(attempts.input.value, adjust.computed);
+        let value = clampAdjustment(attempts.input.value, adjust.computed);
+        // A mirror run stops at the target, whatever is typed
+        if (value !== null && Number.isFinite(adjust.limit)) value = Math.min(value, adjust.limit);
         // An empty box falls back to the computed attempts rather than buying for nothing
         adjust.attempts = value === adjust.computed ? null : value;
         adjust.render();
@@ -944,7 +1001,7 @@ function createEnhancementMissingMaterialsButton(
         notes.push(
             'The mirror route builds several copies and joins them, so Repeat and Attempts do not apply; Copies does. What you hold counts toward each step.'
         );
-    } else if (repeatCount === null) {
+    } else if (repeatCount === null && protectionItemHrid !== MIRROR_HRID) {
         notes.push(
             'Repeat is ∞: quantities cover the expected attempts to reach the target, rounded up to whole attempts.'
         );
@@ -959,6 +1016,13 @@ function createEnhancementMissingMaterialsButton(
     } else if (adjustedAttempts) {
         notes.push(`Quantities are for ${repeatCount} attempts, as set in the Attempts box.`);
     }
+    if (protectionItemHrid === MIRROR_HRID) {
+        const unsold = missingMaterials.filter((line) => line.isTradeable === false && line.missing > 0);
+        if (unsold.length) {
+            const list = unsold.map((line) => `${line.itemName} ×${formatWithSeparator(line.missing)}`).join(', ');
+            notes.push(`Not sold on the market: ${list}.`);
+        }
+    }
     const summary = describeMissingMaterials(missingMaterials, {
         note: notes.join('\n'),
         withTotal: true,
@@ -966,7 +1030,7 @@ function createEnhancementMissingMaterialsButton(
     });
     button.textContent = summary.label;
     // Nothing missing leaves the summary without a tooltip; a plan the player did not set still says what it assumed
-    button.title = summary.title || planNote;
+    button.title = summary.title || (protectionItemHrid === MIRROR_HRID ? notes.join('\n') : planNote);
     button.disabled = disabled;
     button.style.cssText = `
         width: 100%;

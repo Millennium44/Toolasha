@@ -157,6 +157,8 @@ vi.mock('../../utils/efficiency.js', () => ({ gourmetBonusFor: () => 0, calculat
 // artisan-tea-runs-dry warning (drink-calculator.test.js owns that arithmetic).
 vi.mock('../../utils/drink-calculator.js', () => ({ artisanTeaShortfall: () => [] }));
 vi.mock('../../utils/experience-calculator.js', () => ({
+    includeUpgradeCrafts: (experience) => experience,
+    upgradeCraftsNote: () => '',
     calculateExpPerHour: (actionHrid) =>
         actionHrid === '/actions/crafting/crushed_amber'
             ? { expPerHour: 1000, actionsPerHour: 500 }

@@ -10,6 +10,7 @@ import { calculateEnhancement, protectionKeepChance } from './enhancement-calcul
 import { resolveActionContext, resolveLoadoutContext } from './action-context.js';
 import { runningAction } from './combat-actions.js';
 import { parseItemHash } from './item-hash.js';
+import { mirrorRunSteps } from './mirror-route.js';
 import { effectiveInventory, INVENTORY_LOCATION, reservedElsewhere, shortfallNote } from './inventory-reservations.js';
 import {
     artisanInputTotal as calculateTotalRequired,
@@ -641,17 +642,96 @@ function runEnhancementCalc(itemDetails, startLevel, targetLevel, protectFromLev
     });
 }
 
+const PHILOSOPHERS_MIRROR_HRID = '/items/philosophers_mirror';
+
+/**
+ * The bill of a mirror run: a mirror and a copy one level lower (the unrefined base item for a refined one)
+ * per mirrored action, the enhancement costs of any ordinary action, and one unspent copy for each of those.
+ * @returns {Array<Object>} Lines like the other bills'; a copy above +0 carries its `enhancementLevel`
+ */
+function mirrorRunRequirements(itemHrid, startLevel, targetLevel, protectFromLevel, repeatCount, ownerId, copies) {
+    const itemDetailMap = dataManager.getInitClientData().itemDetailMap;
+    const itemDetails = itemDetailMap[itemHrid];
+    const steps = mirrorRunSteps({
+        itemHrid,
+        itemDetails,
+        startLevel,
+        targetLevel,
+        protectFrom: protectFromLevel,
+        maxActions: repeatCount ?? Infinity,
+    });
+    const mirrored = steps.filter((step) => step.mirrored).map((step) => step.level);
+    const ordinary = steps.filter((step) => !step.mirrored).map((step) => step.level);
+    const copyHrid = itemDetails.baseItemHrids?.[0] || itemHrid;
+    const inventory = dataManager.getInventory() || [];
+    const materials = [];
+
+    const add = (hrid, level, required) => {
+        const details = itemDetailMap[hrid];
+        if (!details || !(required > 0)) return;
+        const held = (level > 0 ? 0 : unclaimedBoughtCount(hrid)) + heldInBag(inventory, hrid, level);
+        // The items on the bench are not spare copies of themselves
+        const have = hrid === itemHrid && level === startLevel ? Math.max(0, held - copies) : held;
+        const available = ownerId ? effectiveInventory(hrid, level, { excludeOwner: ownerId, held: have }) : have;
+        const missing = Math.max(0, required - available);
+        const reserved = ownerId ? reservedElsewhere(hrid, level, { excludeOwner: ownerId }) : 0;
+        const reservedNote =
+            missing > 0 && have >= required ? shortfallNote(missing, hrid, level, { excludeOwner: ownerId }) : '';
+        materials.push({
+            itemHrid: hrid,
+            itemName: level > 0 ? `${details.name} +${level}` : details.name,
+            ...(level > 0 ? { enhancementLevel: level } : {}),
+            required,
+            have,
+            queued: 0,
+            available,
+            missing,
+            ...(reserved > 0 ? { reserved } : {}),
+            ...(reservedNote ? { reservedNote } : {}),
+            isTradeable: details.isTradable === true,
+            isUpgradeItem: false,
+        });
+    };
+
+    for (const cost of itemDetails.enhancementCosts || []) {
+        if (cost.itemHrid === '/items/coin') continue;
+        add(cost.itemHrid, 0, Math.ceil(cost.count * ordinary.length) * copies);
+    }
+    add(PHILOSOPHERS_MIRROR_HRID, 0, mirrored.length * copies);
+    // A copy that is only held is not spent, so one serves every item taken to the target
+    for (const level of ordinary) add(copyHrid, level - 1, 1);
+    for (const level of mirrored) add(copyHrid, level - 1, copies);
+
+    return materials;
+}
+
 /**
  * Whole attempts the enhancement bill covers when Repeat is infinite: the expected attempts, rounded up.
  * @param {string} itemHrid - Item HRID being enhanced
  * @param {number} startLevel - Current enhancement level
  * @param {number} targetLevel - Target enhancement level
  * @param {number} protectFromLevel - Level at which protection begins (0 = never)
+ * @param {string|null} [protectionItemHrid] - With a Philosopher's Mirror: one action per level, none at +0
  * @returns {number|null} Whole attempts, or null when the item cannot be computed
  */
-export function calculateEnhancementWholeAttempts(itemHrid, startLevel, targetLevel, protectFromLevel) {
+export function calculateEnhancementWholeAttempts(
+    itemHrid,
+    startLevel,
+    targetLevel,
+    protectFromLevel,
+    protectionItemHrid = null
+) {
     const itemDetails = dataManager.getInitClientData()?.itemDetailMap?.[itemHrid];
     if (!itemDetails) return null;
+    if (protectionItemHrid === PHILOSOPHERS_MIRROR_HRID) {
+        return mirrorRunSteps({
+            itemHrid,
+            itemDetails,
+            startLevel,
+            targetLevel,
+            protectFrom: protectFromLevel,
+        }).length;
+    }
     const calc = runEnhancementCalc(itemDetails, startLevel, targetLevel, protectFromLevel);
     return Math.ceil(calc.attempts - 1e-9);
 }
@@ -692,6 +772,18 @@ export function calculateEnhancementMaterialRequirements(
 
     const copyCount = Math.max(1, Math.floor(Number(copies)) || 1);
 
+    if (protectionItemHrid === PHILOSOPHERS_MIRROR_HRID) {
+        return mirrorRunRequirements(
+            itemHrid,
+            startLevel,
+            targetLevel,
+            protectFromLevel,
+            repeatCount,
+            ownerId,
+            copyCount
+        );
+    }
+
     const enhancementCosts = itemDetails.enhancementCosts || [];
     if (enhancementCosts.length === 0) {
         return [];
@@ -709,6 +801,10 @@ export function calculateEnhancementMaterialRequirements(
     // A line's total is read back out of a data attribute with parseInt; at 1e21 and past, String() writes
     // "1e+21", which reads as 1. Capped at the largest exact integer, it is always plain digits.
 
+    // The +0 copies on the enhancement bench, one per copy taken to the target: they cannot also be spent as a
+    // material (a Trainee charm is enhanced with more of itself) or as protection
+    const benchCopies = (hrid) => (hrid === itemHrid && startLevel === 0 ? copyCount : 0);
+
     // Process enhancement cost materials
     for (const cost of enhancementCosts) {
         // Skip coins — not tradeable, auto-deducted by the game
@@ -722,7 +818,8 @@ export function calculateEnhancementMaterialRequirements(
         }
 
         const totalQuantity = Math.min(Number.MAX_SAFE_INTEGER, Math.ceil(cost.count * wholeAttempts) * copyCount);
-        const have = unclaimedBoughtCount(cost.itemHrid) + heldInBag(inventory, cost.itemHrid);
+        const held = unclaimedBoughtCount(cost.itemHrid) + heldInBag(inventory, cost.itemHrid);
+        const have = Math.max(0, held - benchCopies(cost.itemHrid));
         const available = ownerId ? effectiveInventory(cost.itemHrid, 0, { excludeOwner: ownerId, held: have }) : have;
         const missing = Math.max(0, totalQuantity - available);
         const reserved = ownerId ? reservedElsewhere(cost.itemHrid, 0, { excludeOwner: ownerId }) : 0;
@@ -747,8 +844,7 @@ export function calculateEnhancementMaterialRequirements(
     }
 
     // Add protection item if applicable
-    // Skip Philosopher's Mirror — special mechanic, not consumed as standard protection
-    if (calc.protectionCount > 0 && protectionItemHrid && protectionItemHrid !== '/items/philosophers_mirror') {
+    if (calc.protectionCount > 0 && protectionItemHrid) {
         // Protections scale with the attempts bought for, as the materials do: expected protections
         // per expected attempt, times the attempts shown (no change when the attempts are the expected ones)
         const protectionPerCopy =
@@ -760,18 +856,19 @@ export function calculateEnhancementMaterialRequirements(
 
         if (protDetails) {
             const held = unclaimedBoughtCount(protectionItemHrid) + heldInBag(inventory, protectionItemHrid);
-            // When this item is the +0 copy on the enhancement bench, that copy cannot also be
-            // consumed as protection, and each copy taken to the target has its own. Keep protection inventory
-            // separate from its target copies.
-            const benchCopy = protectionItemHrid === itemHrid && startLevel === 0 ? copyCount : 0;
-            const have = Math.max(0, held - benchCopy);
-            const available = ownerId
+            const have = Math.max(0, held - benchCopies(protectionItemHrid));
+            const free = ownerId
                 ? effectiveInventory(protectionItemHrid, 0, { excludeOwner: ownerId, held: have })
                 : have;
+            // The same item as a material above took its share of the one stock first
+            const spoken = materials
+                .filter((line) => line.itemHrid === protectionItemHrid)
+                .reduce((sum, line) => sum + line.required, 0);
+            const available = Math.max(0, free - spoken);
             const missing = Math.max(0, totalProtection - available);
             const reserved = ownerId ? reservedElsewhere(protectionItemHrid, 0, { excludeOwner: ownerId }) : 0;
             const reservedNote =
-                missing > 0 && have >= totalProtection
+                missing > 0 && have - spoken >= totalProtection
                     ? shortfallNote(missing, protectionItemHrid, 0, { excludeOwner: ownerId })
                     : '';
 

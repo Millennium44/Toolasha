@@ -16,6 +16,7 @@ vi.mock('../../core/dom-observer.js', () => ({
 const LEVEL_XP = vi.hoisted(() => Array.from({ length: 201 }, (_, i) => i * i * 100));
 
 const game = vi.hoisted(() => ({
+    actions: {},
     itemDetails: {},
     inventory: [],
     equipment: new Map(),
@@ -26,7 +27,7 @@ const game = vi.hoisted(() => ({
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
-        getActionDetails: (_hrid) => null,
+        getActionDetails: (hrid) => game.actions[hrid] ?? null,
         getItemDetails: (hrid) => game.itemDetails[hrid] ?? null,
         getInventory: () => {
             if (game.inventoryThrows) throw new Error('inventory unreadable');
@@ -99,6 +100,14 @@ vi.mock('../../utils/action-calculator.js', () => ({
     }),
 }));
 
+const production = vi.hoisted(() => ({ profit: null, calls: [] }));
+vi.mock('./production-profit.js', () => ({
+    calculateProductionProfit: async (hrid, options) => {
+        production.calls.push([hrid, options]);
+        return production.profit;
+    },
+}));
+
 vi.mock('../../utils/experience-parser.js', () => ({
     calculateExperienceMultiplier: () => ({ totalMultiplier: 1 }),
 }));
@@ -140,6 +149,7 @@ function context(panel, nameEl, actionHrid, actionDetails) {
 beforeEach(() => {
     document.body.innerHTML = '';
     game.itemDetails = { [LOG]: { itemHrid: LOG, name: 'Log', itemLevel: 1 } };
+    game.actions = {};
     game.inventory = [];
     game.equipment = new Map();
     game.skills = [{ skillHrid: '/skills/woodcutting', level: 5, experience: 2500 }];
@@ -246,5 +256,63 @@ describe('Max when the inventory cannot be read', () => {
         button(panel, 'Max').click();
 
         expect(input.value).toBe('3');
+    });
+});
+
+describe('the XP line when the profit crafts the upgrade item', () => {
+    const BASE = '/actions/woodcutting/base';
+    const line = (panel) => panel.querySelector('.mwi-upgrade-crafts-xp');
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const gain = (value, skill = 'woodcutting') => ({
+        type: `/action_types/${skill}`,
+        baseTimeCost: 10e9,
+        experienceGain: { skillHrid: `/skills/${skill}`, value },
+    });
+    const openUpgrade = () => {
+        const details = { ...gain(10), upgradeItemHrid: '/items/base' };
+        game.actions[CHOP_LOG] = details;
+        return open(details);
+    };
+
+    beforeEach(() => {
+        production.calls = [];
+        game.actions = { [BASE]: gain(5) };
+        production.profit = {
+            upgradeChainCrafted: true,
+            upgradeChainActions: [{ actionHrid: BASE, crafts: 1 }],
+            actionsPerHour: 180,
+            efficiencyMultiplier: 1,
+        };
+    });
+
+    test('is added under the action figures, which stay as the queue runs them', async () => {
+        const { panel } = openUpgrade();
+        await settle();
+        // 360 an hour at 10 XP alone; 180 at 15 with the craft behind each
+        expect(panel.textContent).toContain('XP/hour: 3,600 |');
+        expect(line(panel).textContent).toBe('With the upgrade item crafted: 2,700 XP/hour | 64,800 XP/day');
+        expect(line(panel).title).toContain('as the queue runs it');
+        expect(production.calls).toEqual([[CHOP_LOG, { upgradeItemLevel: 0 }]]);
+    });
+
+    test('is gone when the upgrade item is bought, and when the profit cannot be worked out', async () => {
+        production.profit = { ...production.profit, upgradeChainCrafted: false };
+        const bought = openUpgrade();
+        await settle();
+        expect(bought.panel.textContent).toContain('XP/hour: 3,600 |');
+        expect(line(bought.panel)).toBeNull();
+
+        document.body.innerHTML = '';
+        production.profit = null;
+        const unknown = openUpgrade();
+        await settle();
+        expect(line(unknown.panel)).toBeNull();
+    });
+
+    test('an action with no upgrade item asks for no profit', async () => {
+        const { panel } = open();
+        await settle();
+        expect(line(panel)).toBeNull();
+        expect(production.calls).toEqual([]);
     });
 });

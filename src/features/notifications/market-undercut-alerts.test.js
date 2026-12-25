@@ -52,10 +52,15 @@ vi.mock('../../core/connection-state.js', () => ({
         },
     },
 }));
-/** Flip the tab back online the way the real state does: set it, then emit 'reconnected' */
-const goOnline = () => {
+/**
+ * Flip the tab back online the way the real app does: connection-state emits 'reconnected' first, then
+ * data-manager installs the login's listings and emits character_initialized
+ */
+const goOnline = (install = () => {}) => {
     conn.connected = true;
     for (const handler of [...(conn.handlers.get('reconnected') || [])]) handler({});
+    install();
+    game.dmHandlers.character_initialized?.({});
 };
 beforeEach(() => {
     conn.connected = true;
@@ -781,6 +786,19 @@ describe('market undercut alerts', () => {
 
             check();
             expect(game.notified).toHaveLength(1);
+        });
+
+        test('a listing filled during the drop is not announced as undercut on reconnect', () => {
+            game.listings = [listing()];
+            setPrice('/items/cheese', 0, 274000, 270000);
+
+            conn.connected = false;
+            check();
+
+            goOnline(() => {
+                game.listings = [];
+            });
+            expect(game.notified).toHaveLength(0);
         });
     });
 });

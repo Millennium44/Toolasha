@@ -234,16 +234,20 @@ export function triggerUseFromResult(simResult, hrids) {
 }
 
 /**
- * Every monster a zone or dungeon can spawn, from its spawn tables.
+ * Every monster a zone or dungeon can spawn, from its spawn tables, with the highest tier it is met at: the
+ * spawn's own tier plus the selected one, as the engine builds it.
  * @param {Object} gameData - Game data payload
  * @param {string} zoneHrid - Zone action hrid
- * @returns {Array<string>} Monster hrids, each once
+ * @param {number} [difficultyTier] - Selected tier
+ * @returns {Map<string, number>} Monster hrid → tier
  */
-export function zoneMonsterHrids(gameData, zoneHrid) {
+export function zoneMonsterTiers(gameData, zoneHrid, difficultyTier = 0) {
     const info = gameData?.actionDetailMap?.[zoneHrid]?.combatZoneInfo;
-    const hrids = new Set();
+    const tiers = new Map();
     const add = (spawn) => {
-        if (spawn?.combatMonsterHrid) hrids.add(spawn.combatMonsterHrid);
+        if (!spawn?.combatMonsterHrid) return;
+        const tier = (Number(spawn.difficultyTier) || 0) + (Number(difficultyTier) || 0);
+        tiers.set(spawn.combatMonsterHrid, Math.max(tier, tiers.get(spawn.combatMonsterHrid) ?? 0));
     };
     for (const spawn of info?.fightInfo?.randomSpawnInfo?.spawns || []) add(spawn);
     for (const spawn of info?.fightInfo?.bossSpawns || []) add(spawn);
@@ -253,7 +257,17 @@ export function zoneMonsterHrids(gameData, zoneHrid) {
     for (const wave of Object.values(info?.dungeonInfo?.fixedSpawnsMap || {})) {
         for (const spawn of wave || []) add(spawn);
     }
-    return [...hrids];
+    return tiers;
+}
+
+/**
+ * Every monster a zone or dungeon can spawn.
+ * @param {Object} gameData - Game data payload
+ * @param {string} zoneHrid - Zone action hrid
+ * @returns {Array<string>} Monster hrids, each once
+ */
+export function zoneMonsterHrids(gameData, zoneHrid) {
+    return [...zoneMonsterTiers(gameData, zoneHrid).keys()];
 }
 
 /**
@@ -263,6 +277,7 @@ export function zoneMonsterHrids(gameData, zoneHrid) {
  * @param {Object} params.gameData - Game data payload
  * @param {Object} params.dto - The selected player's DTO
  * @param {string} params.zoneHrid - Zone
+ * @param {number} [params.difficultyTier] - Tier
  * @param {string} [params.include] - 'both', 'abilities' or 'consumables'
  * @param {string} [params.precision] - A PRECISIONS key
  * @param {number} [params.maxConditionSims] - Ceiling on the run's condition sims
@@ -272,12 +287,14 @@ export function estimateConditionRun({
     gameData,
     dto,
     zoneHrid,
+    difficultyTier = 0,
     include = 'both',
     precision = DEFAULT_PRECISION,
     maxConditionSims = MAX_CONDITION_SIMS,
 }) {
     const p = PRECISIONS[precision] || PRECISIONS[DEFAULT_PRECISION];
-    const monsterHrids = zoneMonsterHrids(gameData, zoneHrid);
+    const monsterTiers = zoneMonsterTiers(gameData, zoneHrid, difficultyTier);
+    const monsterHrids = [...monsterTiers.keys()];
     const counts = conditionSlots(dto, gameData, include).map(
         (slot) =>
             buildConditionCandidates({
@@ -285,6 +302,7 @@ export function estimateConditionRun({
                 dto,
                 gameData,
                 monsterHrids,
+                monsterTiers,
                 // The pools are not known before the run; any positive figure yields the same number of rows
                 pools: { hp: 1000, mp: 1000 },
                 enemyHp: 1000,
@@ -309,6 +327,7 @@ export function estimateTriggerRun({
     playerDTOs,
     playerIndex,
     zoneHrid,
+    difficultyTier = 0,
     scope = 'me',
     include = 'both',
     precision = DEFAULT_PRECISION,
@@ -330,6 +349,7 @@ export function estimateTriggerRun({
               gameData,
               dto: playerDTOs[playerIndex],
               zoneHrid,
+              difficultyTier,
               include,
               precision: precisionKey,
               maxConditionSims,
@@ -405,6 +425,7 @@ export async function runTriggerOptimization(params, onProgress, options = {}) {
         playerDTOs,
         playerIndex,
         zoneHrid,
+        difficultyTier,
         scope,
         include,
         precision: precisionKey,
@@ -678,7 +699,8 @@ export async function runTriggerOptimization(params, onProgress, options = {}) {
                     set.map((s) => objectiveScore(scopeMetrics(s, scopeHrids), baseScope, objective, { withProfit }))
                 );
             };
-            const monsterHrids = zoneMonsterHrids(gameData, zoneHrid);
+            const monsterTiers = zoneMonsterTiers(gameData, zoneHrid, difficultyTier);
+            const monsterHrids = [...monsterTiers.keys()];
             const hpOf = monsterMaxHpReader(gameData);
             // Tier-aware: each spawn's own tier offset plus the selected tier, as the threshold search reads it
             const enemyHp = zoneEnemyHp(gameData, zoneHrid, difficultyTier, hpOf)?.single || 0;
@@ -690,6 +712,7 @@ export async function runTriggerOptimization(params, onProgress, options = {}) {
                         dto: startDto,
                         gameData,
                         monsterHrids,
+                        monsterTiers,
                         pools: referenceSamples?.find((s) => s?.pools?.[startDto.hrid])?.pools?.[startDto.hrid],
                         enemyHp,
                     }),

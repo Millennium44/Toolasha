@@ -300,6 +300,7 @@ export function isZeroEnhancingEstimate(timing) {
  * @returns {string} Formatted text, or '∞'
  */
 export function formatEnhancingUnlimitedText(timing) {
+    if (timing?.limitType === 'mirror') return '0 attempts — a mirror does not run on a +0 item';
     if (isZeroEnhancingEstimate(timing)) return '0 attempts — not enough materials';
     if (!isBoundedEnhancingEstimate(timing)) return '∞';
     const mark = timing.materialLimitIsEstimated ? '~' : '';

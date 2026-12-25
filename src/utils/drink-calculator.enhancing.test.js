@@ -5,7 +5,7 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const game = vi.hoisted(() => ({ currentActions: [], actions: {}, items: {}, characterData: null }));
+const game = vi.hoisted(() => ({ currentActions: [], actions: {}, items: {}, characterData: null, inventory: [] }));
 
 vi.mock('../core/data-manager.js', () => ({
     default: {
@@ -16,9 +16,10 @@ vi.mock('../core/data-manager.js', () => ({
         getActionDetails: (hrid) => game.actions[hrid] ?? null,
         getItemDetails: (hrid) => game.items[hrid] ?? null,
         getCurrentActions: () => game.currentActions,
+        getEquipment: () => new Map(),
         getSkills: () => [{ skillHrid: '/skills/woodcutting', level: 100 }],
         getElapsedSecondsInCurrentUnit: () => 0,
-        getInventory: () => [],
+        getInventory: () => game.inventory,
         getActionDrinkSlots: () => [],
         getAchievementBuffFlatBoost: () => 0,
         getAchievementBuffRatioBoost: () => 0,
@@ -54,16 +55,20 @@ const ENHANCING = '/action_types/enhancing';
 const ENHANCE = '/actions/enhancing/enhance';
 const CUT = '/actions/woodcutting/tree';
 
-/** A counted enhancing row from +0; mirrored rows take exactly `target` attempts */
+/**
+ * A counted enhancing row `target` levels short of done. A mirrored one takes exactly that many attempts, from +2, the
+ * lowest level the game starts a mirror at (from +0 it never runs); any other starts at +0
+ */
 function row(itemLevel, { maxCount = 1000, target = 5, mirror = true, id = 1 } = {}) {
+    const from = mirror ? 2 : 0;
     game.items[`/items/sword_${itemLevel}`] = { itemLevel, name: 'Sword' };
     return {
         id,
         ordinal: id,
         actionHrid: ENHANCE,
-        primaryItemHash: `1::/item_locations/inventory::/items/sword_${itemLevel}::0`,
+        primaryItemHash: `1::/item_locations/inventory::/items/sword_${itemLevel}::${from}`,
         secondaryItemHash: mirror ? '1::/item_locations/inventory::/items/philosophers_mirror::0' : '',
-        enhancingMaxLevel: target,
+        enhancingMaxLevel: from + target,
         hasMaxCount: true,
         maxCount,
         currentCount: 0,
@@ -73,6 +78,7 @@ function row(itemLevel, { maxCount = 1000, target = 5, mirror = true, id = 1 } =
 const cut = { id: 9, ordinal: 9, actionHrid: CUT, hasMaxCount: true, maxCount: 7, currentCount: 0 };
 
 beforeEach(() => {
+    game.inventory = [];
     game.items = {};
     game.actions = {
         [ENHANCE]: { type: ENHANCING, baseTimeCost: 12e9 },
@@ -151,5 +157,109 @@ describe('calculateQueueTimeSeconds, enhancing', () => {
             expect(calculateQueueTimeSeconds(ENHANCING)).toBe(0);
             expect(calculateQueueTimeSeconds('/action_types/woodcutting')).toBeCloseTo(70, 6);
         }
+    });
+});
+
+describe('calculateQueueTimeSeconds with the inventory loaded', () => {
+    const PLANK = '/actions/crafting/plank';
+    const CRAFTING = '/action_types/crafting';
+    const plank = (id, maxCount) => ({
+        id,
+        ordinal: id,
+        actionHrid: PLANK,
+        hasMaxCount: maxCount > 0,
+        maxCount,
+        currentCount: 0,
+    });
+    const logs = (count) => ({
+        itemHrid: '/items/log',
+        count,
+        enhancementLevel: 0,
+        itemLocationHrid: '/item_locations/inventory',
+    });
+
+    beforeEach(() => {
+        game.actions[PLANK] = {
+            type: CRAFTING,
+            hrid: PLANK,
+            inputItems: [{ itemHrid: '/items/log', count: 2 }],
+            outputItems: [{ itemHrid: '/items/plank', count: 1 }],
+        };
+        game.inventory = [logs(100)];
+    });
+
+    test('a counted row stops at the materials the rows ahead leave', () => {
+        // Logs for 50: 30, then 20 of the 500 asked for, whatever order the list is in
+        game.currentActions = [plank(2, 500), plank(1, 30)];
+        expect(calculateQueueTimeSeconds(CRAFTING)).toBeCloseTo(500, 6);
+    });
+
+    test('an unlimited row counts until its materials run out, and the next skill follows it', () => {
+        game.currentActions = [plank(1, 0), cut];
+        expect(calculateQueueTimeSeconds(CRAFTING)).toBeCloseTo(500, 6);
+        expect(calculateQueueTimeSeconds('/action_types/woodcutting')).toBeCloseTo(70, 6);
+    });
+
+    const held = (itemHrid, count, enhancementLevel = 0) => ({
+        itemHrid,
+        count,
+        enhancementLevel,
+        itemLocationHrid: '/item_locations/inventory',
+    });
+
+    test('a mirrored enhancing row takes a step for each copy a level lower', () => {
+        game.currentActions = [row(100)];
+        const copies = [1, 2, 3, 4, 5].map((level) => held('/items/sword_100', level === 2 ? 2 : 1, level));
+        game.inventory = [held('/items/philosophers_mirror', 9), ...copies];
+        expect(calculateQueueTimeSeconds(ENHANCING)).toBeCloseTo(5 * 12, 6);
+
+        // No +3 copy for the step from +4
+        game.inventory = game.inventory.filter((item) => item.enhancementLevel !== 3);
+        expect(calculateQueueTimeSeconds(ENHANCING)).toBeCloseTo(2 * 12, 6);
+    });
+
+    test('an enhancing row stops at the materials it has, and one whose cost is unknown is not taken as paid for by none', () => {
+        const sword = row(100, { mirror: false });
+        game.currentActions = [sword];
+        game.inventory = [held('/items/sword_100', 1), held('/items/ore', 20)];
+        const unknownCost = calculateQueueTimeSeconds(ENHANCING);
+
+        // Ore for two attempts
+        game.items['/items/sword_100'].enhancementCosts = [{ itemHrid: '/items/ore', count: 10 }];
+        expect(calculateQueueTimeSeconds(ENHANCING)).toBeCloseTo(2 * 12, 6);
+        game.inventory[1].count = 1_000_000;
+        expect(calculateQueueTimeSeconds(ENHANCING)).toBeCloseTo(unknownCost, 6);
+        expect(unknownCost).toBeGreaterThan(5 * 12);
+
+        // An item the game data does not have, and an inventory that has not arrived
+        delete game.items['/items/sword_100'];
+        expect(calculateQueueTimeSeconds(ENHANCING)).toBeGreaterThan(0);
+        game.items['/items/sword_100'] = { itemLevel: 100, enhancementCosts: [{ itemHrid: '/items/ore', count: 10 }] };
+        game.inventory = null;
+        expect(calculateQueueTimeSeconds(ENHANCING)).toBeCloseTo(unknownCost, 6);
+    });
+
+    test('a mirror on a +0 item never runs, so it adds nothing', () => {
+        const never = { ...row(100), primaryItemHash: '1::/item_locations/inventory::/items/sword_100::0' };
+        game.currentActions = [never, { ...plank(2, 10) }];
+        expect(calculateQueueTimeSeconds(ENHANCING)).toBe(0);
+        expect(calculateQueueTimeSeconds(CRAFTING)).toBeCloseTo(100, 6);
+    });
+
+    test('nothing behind an endless row counts', () => {
+        game.currentActions = [
+            plank(1, 10),
+            { ...cut, id: 2, ordinal: 2, hasMaxCount: false, maxCount: 0 },
+            plank(3, 10),
+        ];
+        expect(calculateQueueTimeSeconds(CRAFTING)).toBeCloseTo(100, 6);
+    });
+
+    test('a counted fight ahead is passed over, and a queue of nothing else is zero', () => {
+        game.actions['/actions/combat/fly'] = { type: '/action_types/combat' };
+        const fight = { id: 1, ordinal: 1, actionHrid: '/actions/combat/fly', hasMaxCount: true, maxCount: 9 };
+        game.currentActions = [fight, plank(2, 10)];
+        expect(calculateQueueTimeSeconds(CRAFTING)).toBeCloseTo(100, 6);
+        expect(calculateQueueTimeSeconds(ENHANCING)).toBe(0);
     });
 });

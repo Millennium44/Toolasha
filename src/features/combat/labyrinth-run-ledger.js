@@ -62,7 +62,7 @@ import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { labyrinthRunStamp } from '../../utils/labyrinth-session.js';
 import { characterKey } from '../../utils/character-key.js';
 import { labyrinthRunState } from '../notifications/notification-predicates.js';
-import { foldFloors, closeFloors, mergeFloors } from './labyrinth-run-floors.js';
+import { foldFloors, closeFloors, mergeFloors, gridCodes } from './labyrinth-run-floors.js';
 import { setLiveFloor, clearLiveFloor, setLedgerRecording } from './labyrinth-live-floor.js';
 
 const STORAGE_KEY = 'labyrinthRunLedger';
@@ -233,13 +233,13 @@ export function foldSighting(state, labyrinth, nowMs) {
             )
         );
         // Only a run first seen at the door measures true spend; one first
-        // seen on floor 2+, or on floor 1 with rooms already cleared (a
-        // reload there), was joined mid-way and its start is just "wherever
-        // we came in"
+        // seen on floor 2+, or on floor 1 with rooms already cleared or
+        // entered (a reload there; a lost fight clears nothing but costs a
+        // torch), was joined mid-way and its start is just "wherever we came in"
         const firstFloor = Math.floor(Number(labyrinth?.currentFloor) || 0);
         const startTrusted = previous
             ? (previous.startTrusted ?? false)
-            : firstFloor <= 1 && !floorFold.floors[firstFloor]?.partial;
+            : firstFloor <= 1 && !floorFold.floors[firstFloor]?.partial && !anyRoomEntered(labyrinth?.roomData);
         return {
             state: {
                 phase: 'active',
@@ -272,6 +272,15 @@ export function foldSighting(state, labyrinth, nowMs) {
         state: { phase: 'ended', run: null, endedKey: state.run.key },
         ended: withFloors({ ...state.run, endedAt: nowMs }, state.grid),
     };
+}
+
+/**
+ * Whether any room on the grid has been entered: a torch has been spent on it, cleared or not.
+ * @param {Array|null|undefined} roomData
+ * @returns {boolean}
+ */
+function anyRoomEntered(roomData) {
+    return (gridCodes(roomData) || []).some((row) => /[eX]/.test(row));
 }
 
 /**

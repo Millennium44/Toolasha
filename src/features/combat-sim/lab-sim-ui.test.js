@@ -5723,6 +5723,30 @@ describe('the Skilling tab’s room levels, goal planner and Sim together', () =
         expect(goalResults().textContent).toContain('Top B');
     });
 
+    test('sorted by the change in tries, the upgrade that opens a room leads and unstated changes are last', () => {
+        const container = document.createElement('div');
+        const gear = (description, triesDelta) =>
+            tableRow({ candidate: { description }, rooms: { affected: 1, total: 2 }, tries: 7, triesDelta });
+        const results = [
+            gear('Still stuck A', NaN),
+            gear('Small help', -0.5),
+            gear('Still stuck B', NaN),
+            gear('Hurts', 0.3),
+            gear('Opens the room', -Infinity),
+            gear('Big help', -2),
+        ];
+        ui._renderSkillingUpgradeResults({ baseline: { clearRate: 0.5 }, results }, container);
+        const header = () =>
+            [...container.querySelectorAll('th')].find((cell) => cell.textContent.startsWith('\u0394Tries'));
+        header().click();
+        header().click();
+        const rows = [...container.querySelectorAll('tr[data-skilling-gold-row]')].map((tr) => tr.textContent);
+        const order = ['Opens the room', 'Big help', 'Small help', 'Hurts', 'Still stuck A', 'Still stuck B'];
+        expect(rows).toHaveLength(6);
+        order.forEach((name, index) => expect(rows[index]).toContain(name));
+        expect(rows[0]).toContain('-\u221e');
+    });
+
     test('a gear row shows its rooms and tries, and unfolds into one line per room', () => {
         const lines = [
             {

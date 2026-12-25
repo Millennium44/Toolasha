@@ -550,14 +550,15 @@ describe('calculateOfflineEconomics: dungeon chests', () => {
         expect(result.partialItems).toHaveLength(1);
     });
 
-    test('a fully priced chest worth less than its key counts the loss, and other openables pay no key', () => {
+    test('a fully priced chest worth less than its key counts as 0, and other openables pay no key', () => {
         mockGetKeyUnitCost.mockReturnValue(1500);
 
         const result = calculateOfflineEconomics(
             session(chest('/items/pirate_chest', 2), chest('/items/large_treasure_chest', 1))
         );
 
-        expect(result.revenue).toBe(2 * -500 + 1000);
+        expect(result.revenue).toBe(1000);
+        expect(result.isPartial).toBe(false);
         expect(mockGetKeyUnitCost).toHaveBeenCalledTimes(1);
     });
 });

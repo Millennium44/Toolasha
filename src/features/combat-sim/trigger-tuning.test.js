@@ -29,6 +29,7 @@ import {
     profitValuation,
     SCORE_FLOORS,
     pairedDiff,
+    attemptsPerSeed,
     accepts,
     tCritical,
     tCdf,
@@ -581,6 +582,31 @@ describe('paired statistics and the acceptance rule', () => {
         expect(d.mean).toBeCloseTo(1.5, 6);
         expect(d.se).toBeGreaterThan(0);
         expect(d.n).toBe(4);
+    });
+
+    test('labyrinth attempts come from the wins pooled over the seeds, not the mean of each seed', () => {
+        const seeds = (...wins) => wins.map((w) => ({ attempts: 200 / w, fights: [{ wins: w, trials: 200 }] }));
+        const list = attemptsPerSeed(seeds(2, 10, 2, 10));
+        expect(list).toHaveLength(4);
+        // 24 wins of 800; each seed's own attempts averaged says 60
+        expect(list.reduce((a, b) => a + b, 0) / 4).toBeCloseTo(800 / 24, 9);
+        // Seeds that agree have no spread, and an unlucky seed reads as more attempts than a lucky one
+        expect(new Set(attemptsPerSeed(seeds(5, 5, 5))).size).toBe(1);
+        expect(list[0]).toBeGreaterThan(list[1]);
+        // Never won, over every seed together, is half a win; a lone seed is its own figure
+        const never = [0, 0].map(() => ({ fights: [{ wins: 0, trials: 100 }] }));
+        expect(pairedDiff(attemptsPerSeed(never), [0, 0]).mean).toBeCloseTo(400, 9);
+        expect(attemptsPerSeed(seeds(4))).toEqual([50]);
+        expect(attemptsPerSeed([])).toEqual([]);
+        // Two fights add up, and samples without their fights keep their own figure
+        const two = {
+            fights: [
+                { wins: 1, trials: 2 },
+                { wins: 1, trials: 4 },
+            ],
+        };
+        expect(attemptsPerSeed([two, two])).toEqual([6, 6]);
+        expect(attemptsPerSeed([{ attempts: 3 }, { attempts: 5 }])).toEqual([3, 5]);
     });
 
     test('a single seed has no error bar and is never accepted', () => {

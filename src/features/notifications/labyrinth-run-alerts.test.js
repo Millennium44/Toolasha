@@ -261,6 +261,20 @@ describe('the stop', () => {
         expect(game.wsHandlers.actions_updated).toBeUndefined();
     });
 
+    test('a run that stopped while disconnected is announced once the reconnect data is installed', async () => {
+        game.actions = [LAB];
+        await labyrinthRunAlerts.initialize();
+
+        // No actions_updated reaches a dead tab; the login payload carries the queue
+        game.actions = [];
+        game.characterData = { labyrinth: { isActive: true, currentFloor: 7, startedAt: '2026-12-01T00:00:00Z' } };
+        game.dmHandlers.character_initialized(game.characterData);
+        game.dmHandlers.character_initialized(game.characterData);
+
+        expect(game.notified).toHaveLength(1);
+        expect(game.notified[0].message).toContain('floor 7');
+    });
+
     test('the first stop after a character switch is not swallowed as a duplicate', async () => {
         game.actions = [LAB];
         await labyrinthRunAlerts.initialize();

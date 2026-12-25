@@ -95,7 +95,7 @@ export function trainingSkill() {
     if (!skills || !table) return null;
 
     // A combat skill is read from the Combat Level panel's history, which starts with the fight. This row's own
-    // starts just before the first gain, and a dungeon pays once a run: one run then read as if it took seconds
+    // starts just before the first gain, and a slow fight pays in lumps: the first then read as if it took seconds
     const rates = Object.fromEntries(
         Object.entries(history.rates()).filter(([skillHrid]) => !COMBAT_SKILL_HRIDS.has(skillHrid))
     );

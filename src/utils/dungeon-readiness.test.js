@@ -630,3 +630,45 @@ describe('who is short of keys, and by how much', () => {
         expect(model.keyShortfalls).toEqual([{ name: 'bun', has: 12, needs: 15, short: 3 }]);
     });
 });
+
+describe('a small party spends several keys per clear', () => {
+    // One key per regular chest; five chest shares a clear, split between the party
+    test.each([
+        [1, 5],
+        [2, 2.5],
+        [3, 5 / 3],
+        [4, 1.25],
+        [5, 1],
+    ])('party of %i', (partySize, perRun) => {
+        const held = 40;
+        const runs = 30;
+        const model = buildReadiness({
+            keys: keyReadiness({ itemHrid: '/items/sinister_entry_key', held, runsPlanned: runs, keysPerRun: perRun }),
+            members: [memberReadiness({ name: 'Me', keysHeld: held, keysPerRun: perRun })],
+            runsPlanned: runs,
+            keysPerRun: perRun,
+        });
+        // Walk the runs one at a time, spending the keys each pays chests for
+        let spent = 0;
+        let covered = 0;
+        while (spent + perRun <= held + 1e-9) {
+            spent += perRun;
+            covered += 1;
+        }
+        const need = Math.ceil(runs * perRun - 1e-9);
+        expect(model.keys.runsCovered).toBe(covered);
+        expect(model.members[0].keyRunsCovered).toBe(covered);
+        expect(model.keys.shortfall).toBe(Math.max(0, need - held));
+        expect(model.keys.enough).toBe(held >= need);
+        expect(model.keyShortfalls[0]?.short ?? 0).toBe(Math.max(0, need - held));
+    });
+});
+
+test('a need made from a share of a chest is copied out as about, a whole one is not', () => {
+    const members = [{ name: 'bun', keysHeld: 4 }];
+    const [share] = keyShortfalls({ members, runsPlanned: 10, keysPerRun: 1.25 });
+    const [whole] = keyShortfalls({ members, runsPlanned: 10, keysPerRun: 5 });
+
+    expect(formatKeyShortfall(share)).toBe('bun needs about 9 more keys (has 4 of about 13)');
+    expect(formatKeyShortfall(whole)).toBe('bun needs 46 more keys (has 4 of 50)');
+});

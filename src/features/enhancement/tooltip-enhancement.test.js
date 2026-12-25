@@ -709,7 +709,7 @@ describe('the base item, when crafting it is cheaper than buying it', () => {
 
             expect(data.optimalStrategy.baseAskIsCrafted).toBe(true);
             expect(data.optimalStrategy.baseAskPrice).toBe(10);
-            expect(buildEnhancementTooltipHTML(data)).toContain('Craft Item');
+            expect(buildEnhancementTooltipHTML(data)).toMatch(/Craft Item<div[^>]*>with no teas<\/div>/);
         } finally {
             undo();
         }
@@ -1031,7 +1031,7 @@ describe('production cost memo', () => {
     const CRAFTED = '/items/test_crafted';
 
     test('is served from cache until a price update, then recomputed against the new prices', async () => {
-        const { getProductionCost, getProductionChainTime } = await import('./tooltip-enhancement.js');
+        const { getProductionCost } = await import('./tooltip-enhancement.js');
         gameData.itemDetailMap[CRAFTED] = { name: 'Test Crafted' };
         gameData.actionDetailMap = {
             '/actions/crafting/test_crafted': {
@@ -1044,7 +1044,6 @@ describe('production cost memo', () => {
         const originalAsk = prices[MATERIAL].ask;
         try {
             expect(getProductionCost(CRAFTED, 'ask')).toBe(2 * originalAsk);
-            expect(getProductionChainTime(CRAFTED)).toBe(20);
 
             // The market moves but nobody has said so: the memo still answers
             prices[MATERIAL].ask = originalAsk + 1000;
@@ -1054,7 +1053,6 @@ describe('production cost memo', () => {
             expect(priceListeners.length).toBeGreaterThan(0);
             for (const listener of priceListeners) listener();
             expect(getProductionCost(CRAFTED, 'ask')).toBe(2 * (originalAsk + 1000));
-            expect(getProductionChainTime(CRAFTED)).toBe(20);
         } finally {
             prices[MATERIAL].ask = originalAsk;
             for (const listener of priceListeners) listener();
@@ -1304,8 +1302,11 @@ describe('enhancementRouteCandidates: a mirror plan for every switch level', () 
     const setMirror = (ask) => {
         prices[MIRROR] = ask === null ? undefined : { ask, bid: ask };
     };
+    let releaseItem = null;
     afterEach(() => {
         prices[MIRROR] = { ask: 2000, bid: 1900 };
+        releaseItem?.();
+        releaseItem = null;
     });
     // What the order-book column weighs: profit per hour at a sale price, after tax
     const perHour = (c, price) => (price * (1 - MARKET_TAX) - c.totalCost) / c.hours;
@@ -1320,7 +1321,7 @@ describe('enhancementRouteCandidates: a mirror plan for every switch level', () 
         const path = calculateEnhancementPath(ITEM, LEVEL, enhancingConfig);
         expect(path.optimalStrategy.usedMirror).toBe(false);
         const { candidates } = enhancementRouteCandidates(ITEM, LEVEL, enhancingConfig);
-        const mirrors = candidates.filter((c) => c.kind === 'mirror');
+        const mirrors = candidates.filter((c) => c.kind === 'mirror' && !c.copyProtectFroms);
         // One plan per switch level from +3 to the target, none repeated
         expect(mirrors.map((c) => c.mirrorFromLevel).sort((x, y) => x - y)).toEqual([3, 4, 5, 6, 7, 8, 9, 10]);
         const cheapest = candidates.reduce((best, c) => (c.totalCost < best.totalCost ? c : best));
@@ -1340,7 +1341,7 @@ describe('enhancementRouteCandidates: a mirror plan for every switch level', () 
         const before = calculateEnhancementPath(ITEM, LEVEL, enhancingConfig);
         expect(before.optimalStrategy.usedMirror).toBe(true);
         const { candidates } = enhancementRouteCandidates(ITEM, LEVEL, enhancingConfig);
-        const mirrors = candidates.filter((c) => c.kind === 'mirror');
+        const mirrors = candidates.filter((c) => c.kind === 'mirror' && !c.copyProtectFroms);
         const from = mirrors.map((c) => c.mirrorFromLevel);
         expect(new Set(from).size).toBe(from.length);
         expect(mirrors[0].totalCost).toBe(before.optimalStrategy.totalCost);
@@ -1360,6 +1361,41 @@ describe('enhancementRouteCandidates: a mirror plan for every switch level', () 
             const consumed = strategy.consumedItems.reduce((sum, item) => sum + item.totalCost, 0);
             expect(consumed + strategy.philosopherMirrorCost).toBeCloseTo(strategy.totalCost, 6);
         }
+    });
+
+    test('a mirror plan also comes with its copies built quicker for more gold, never slower and never cheaper', () => {
+        setMirror(400_000);
+        // A dear copy of the item to protect with: the cheapest copies protect late or never, the quick ones early
+        const savedItem = prices[ITEM];
+        releaseItem = () => (prices[ITEM] = savedItem);
+        prices[ITEM] = { ask: 60_000, bid: 59_000 };
+        const { candidates } = enhancementRouteCandidates(ITEM, LEVEL, enhancingConfig);
+        const mirrors = candidates.filter((c) => c.kind === 'mirror' && c.mirrorSwitchLevel === 8);
+        const [plain, ...quicker] = mirrors;
+        expect(plain.copyProtectFroms).toBeUndefined();
+        expect(quicker.length).toBeGreaterThan(0);
+        // Switching at +8 combines +6 and +7 copies: +10 is 3 of the +7 and 2 of the +6, and 4 mirrors
+        const built = (level, protectFrom) =>
+            enhancementRouteCandidates(ITEM, level, enhancingConfig).candidates.find(
+                (c) => c.kind === 'protection' && c.protectFrom === protectFrom
+            );
+        let last = plain;
+        for (const plan of quicker) {
+            expect(Object.keys(plan.copyProtectFroms)).toEqual(['6', '7']);
+            const six = built(6, plan.copyProtectFroms[6]);
+            const seven = built(7, plan.copyProtectFroms[7]);
+            expect(plan.totalCost).toBeCloseTo(2 * six.totalCost + 3 * seven.totalCost + 4 * 400_000, 2);
+            const attempts = 2 * six.attempts + 3 * seven.attempts + 4;
+            expect(plan.attempts).toBeCloseTo(attempts, 6);
+            expect(plan.totalTime).toBeCloseTo((attempts * six.totalTime) / six.attempts, 4);
+            expect(plan.protections).toBeCloseTo(2 * six.protections + 3 * seven.protections, 6);
+            expect(plan.totalCost).toBeGreaterThanOrEqual(last.totalCost);
+            expect(plan.totalTime).toBeLessThan(last.totalTime);
+            last = plan;
+        }
+        // At a price high enough, building the copies quicker is the better hour
+        const rich = perHour(last, 500_000_000);
+        expect(rich).toBeGreaterThan(perHour(plain, 500_000_000));
     });
 
     test('a mirror nobody prices makes no mirror plan, never a free one', () => {

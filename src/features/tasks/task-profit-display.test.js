@@ -372,6 +372,33 @@ describe('task reward completeness in the profit breakdown', () => {
         expect(html).not.toContain('Total Profit: 600');
     });
 
+    test('a reward resting on value-map prices marks the total, the reward line and the marginal', async () => {
+        const { default: display } = await import('./task-profit-display.js');
+        const html = display.buildBreakdownHTML({
+            type: 'production',
+            hasMissingPrices: false,
+            isPartial: false,
+            isEstimated: true,
+            rewards: {
+                error: null,
+                coins: 100,
+                taskTokens: 400,
+                purpleGift: 0,
+                tokenRewardIsEstimated: true,
+                giftRewardIsEstimated: false,
+                breakdown: { tokensReceived: 2, tokenValue: 200, giftPerTaskPoint: 0 },
+            },
+            action: { totalProfit: 500, breakdown: { quantity: 1, materialCost: 0, perAction: 500 }, details: null },
+            totalProfit: 1000,
+            marginalProfit: 700,
+        });
+
+        expect(html).toContain('Task Tokens: ~400');
+        expect(html).toContain("Purple's Gift: 0");
+        expect(html).toMatch(/Total Profit: ~1[.,]0/);
+        expect(html).toContain('Marginal (vs best alternative): ~');
+    });
+
     test('a partial task reward marks the combined total as a floor', async () => {
         const { default: display } = await import('./task-profit-display.js');
         const html = display.buildBreakdownHTML({

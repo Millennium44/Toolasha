@@ -4,6 +4,7 @@ import {
     dashToUnknown,
     isWorstFirst,
     singleFightHeaderSort,
+    sortUpgradeRows,
     SINGLE_FIGHT_BEST_DIR,
 } from './lab-upgrade-cards.js';
 
@@ -15,6 +16,23 @@ describe('lab upgrade cards, the pure half', () => {
         expect(dashToUnknown('free')).toBe('free');
         expect(dashToUnknown('0')).toBe('0');
         expect(dashToUnknown('+17.7M back')).toBe('+17.7M back');
+    });
+
+    test('a change in tries nobody can state stays last both ways, and an upgrade that opens a room leads', () => {
+        const order = (values, dir) => {
+            const rows = values.map((v) => ({ v }));
+            sortUpgradeRows(rows, 'v', dir);
+            return rows.map((r) => r.v);
+        };
+        // Costs: unknown, a credit, free, two alike
+        const costs = [Infinity, 500, -200, Infinity, 0, 500];
+        expect(order(costs, 'asc')).toEqual([-200, 0, 500, 500, Infinity, Infinity]);
+        expect(order(costs, 'desc')).toEqual([Infinity, Infinity, 500, 500, 0, -200]);
+        // Tries: a room still never cleared (NaN), a room opened (minus Infinity)
+        const tries = [NaN, -0.5, 0.2, -Infinity, NaN, -Infinity, -3];
+        expect(order(tries, 'asc')).toEqual([-Infinity, -Infinity, -3, -0.5, 0.2, NaN, NaN]);
+        expect(order(tries, 'desc')).toEqual([0.2, -0.5, -3, -Infinity, -Infinity, NaN, NaN]);
+        expect(order(['b', 'c', 'a'], 'desc')).toEqual(['c', 'b', 'a']);
     });
 
     test('entries keep the table order, lead with the sorted column and print the table text', () => {

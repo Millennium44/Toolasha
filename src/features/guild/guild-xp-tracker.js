@@ -23,6 +23,7 @@ import { createRevisionGate } from '../../utils/leaderboard-revision.js';
 import { setScheduleHourOffset } from './guild-trial-schedule.js';
 import { noteServerTime, recordIdleCheck, resetIdleWeekState } from './guild-idle-week.js';
 import { loadoutIdChanges, signupFieldsFromGuildChar, signupFieldsFromUpdate } from './guild-trial-signups.js';
+import { nameMap } from './name-key.js';
 
 const STORE_NAME = 'guildHistory';
 /**
@@ -223,11 +224,12 @@ export function normalizeXPSeries(arr) {
  * Calculate XP/hr between two data points.
  * @param {{t: number, xp: number}} prev
  * @param {{t: number, xp: number}} cur
+ * @param {number} [minSpanMs] - The least time the source can have taken to move
  * @returns {number} XP per hour
  */
-function calcXPH(prev, cur) {
-    const tDeltaMs = cur.t - prev.t;
-    if (tDeltaMs <= 0) return 0;
+function calcXPH(prev, cur, minSpanMs = 0) {
+    if (cur.t <= prev.t) return 0;
+    const tDeltaMs = Math.max(cur.t - prev.t, minSpanMs);
     return ((cur.xp - prev.xp) / tDeltaMs) * 3600000;
 }
 
@@ -236,23 +238,24 @@ function calcXPH(prev, cur) {
 /**
  * Compute XP/hr stats for a history array.
  * @param {Array} arr - [{t, xp}, ...]
+ * @param {number} [minSpanMs] - The least time the source can have taken to move, for a board that refreshes
  * @returns {{lastXPH: number, lastHourXPH: number, lastDayXPH: number, lastSpanMs: number,
  *   hourSpanMs: number, daySpanMs: number, chart: Array}} A span of 0 means that rate could not be measured, not that it is zero
  */
-export function calcStats(arr) {
+export function calcStats(arr, minSpanMs = 0) {
     const empty = { lastXPH: 0, lastHourXPH: 0, lastDayXPH: 0, lastSpanMs: 0, hourSpanMs: 0, daySpanMs: 0, chart: [] };
     if (!arr || arr.length < 2) return empty;
 
     // Last XP/h (between last two entries)
-    const lastXPH = calcXPH(arr[arr.length - 2], arr[arr.length - 1]);
+    const lastXPH = calcXPH(arr[arr.length - 2], arr[arr.length - 1], minSpanMs);
 
     // Last hour XP/h
     const last1h = inLastInterval(arr, WINDOW_1H);
-    const lastHourXPH = last1h.length >= 2 ? calcXPH(last1h[0], last1h[last1h.length - 1]) : 0;
+    const lastHourXPH = last1h.length >= 2 ? calcXPH(last1h[0], last1h[last1h.length - 1], minSpanMs) : 0;
 
     // Last day XP/h
     const last1d = inLastInterval(arr, WINDOW_1D);
-    const lastDayXPH = last1d.length >= 2 ? calcXPH(last1d[0], last1d[last1d.length - 1]) : 0;
+    const lastDayXPH = last1d.length >= 2 ? calcXPH(last1d[0], last1d[last1d.length - 1], minSpanMs) : 0;
 
     // Chart: weekly data at 10m resolution
     const last1w = inLastInterval(arr, WINDOW_1W);
@@ -264,13 +267,14 @@ export function calcStats(arr) {
         chart.push({
             t: cur.t,
             tD: cur.t - prev.t,
-            xpH: calcXPH(prev, cur),
+            xpH: calcXPH(prev, cur, minSpanMs),
         });
     }
 
-    const lastSpanMs = arr[arr.length - 1].t - arr[arr.length - 2].t;
-    const hourSpanMs = last1h.length >= 2 ? last1h[last1h.length - 1].t - last1h[0].t : 0;
-    const daySpanMs = last1d.length >= 2 ? last1d[last1d.length - 1].t - last1d[0].t : 0;
+    const spanOf = (prev, cur) => (cur.t > prev.t ? Math.max(cur.t - prev.t, minSpanMs) : 0);
+    const lastSpanMs = spanOf(arr[arr.length - 2], arr[arr.length - 1]);
+    const hourSpanMs = last1h.length >= 2 ? spanOf(last1h[0], last1h[last1h.length - 1]) : 0;
+    const daySpanMs = last1d.length >= 2 ? spanOf(last1d[0], last1d[last1d.length - 1]) : 0;
 
     return { lastXPH, lastHourXPH, lastDayXPH, lastSpanMs, hourSpanMs, daySpanMs, chart };
 }
@@ -466,7 +470,7 @@ export function pruneDepartedMembers(history, currentIds) {
 export function mergeXPHistories(stored, memory) {
     const base = stored && typeof stored === 'object' ? stored : {};
     const fresh = memory && typeof memory === 'object' ? memory : {};
-    const out = {};
+    const out = nameMap();
     for (const name of new Set([...Object.keys(base), ...Object.keys(fresh)])) {
         const storedArr = Array.isArray(base[name]) ? base[name] : [];
         const memArr = Array.isArray(fresh[name]) ? fresh[name] : [];
@@ -501,7 +505,7 @@ export function mergeXPHistories(stored, memory) {
  */
 function trimXPHistoriesToWeek(map) {
     if (!map || typeof map !== 'object') return map;
-    const out = {};
+    const out = nameMap();
     for (const [name, series] of Object.entries(map)) {
         if (!Array.isArray(series) || series.length <= 2) {
             out[name] = series;
@@ -601,9 +605,9 @@ class GuildXPTracker {
         this.guildCreatedAt = null;
         this.guildType = null;
         this.currentWeekStartAt = null;
-        this.guildXPHistory = {}; // own guild's name → [{t, xp}], from its own messages
+        this.guildXPHistory = nameMap(); // own guild's name → [{t, xp}], from its own messages
         /** guildName → [{t, xp}] read off the global guild leaderboard, account-wide */
-        this.leaderboardXPHistory = {};
+        this.leaderboardXPHistory = nameMap();
         this.memberXPHistory = {}; // characterID → [{t, xp}]
         this.memberMeta = {}; // characterID → {name, gameMode, joinTime, invitedBy, ...}
         /**
@@ -645,9 +649,9 @@ class GuildXPTracker {
     _resolveLoad(probe, memory, key) {
         if (probe === null) {
             console.warn(`[GuildXPTracker] ${key} could not be read; keeping the in-memory copy`);
-            return memory && typeof memory === 'object' ? memory : {};
+            return nameMap(memory);
         }
-        return probe.found && probe.value && typeof probe.value === 'object' ? probe.value : {};
+        return nameMap(probe.found && probe.value && typeof probe.value === 'object' ? probe.value : null);
     }
 
     /**
@@ -755,7 +759,7 @@ class GuildXPTracker {
 
     /** @returns {Object<string, Array<{t: number, xp: number}>>} Every guild's combined series */
     _combinedHistories() {
-        const out = {};
+        const out = nameMap();
         for (const name of new Set([...Object.keys(this.guildXPHistory), ...Object.keys(this.leaderboardXPHistory)])) {
             out[name] = this._seriesOf(name);
         }
@@ -1002,7 +1006,7 @@ class GuildXPTracker {
         // Metadata is all the trials features need; history is the setting's own business
         if (!this._recordsHistory()) {
             // Another guild's history must not be merged into this one when tracking comes back
-            if (guildName !== previousGuildName) this.guildXPHistory = {};
+            if (guildName !== previousGuildName) this.guildXPHistory = nameMap();
             if (this.ownGuildID !== previousGuildID) this.memberXPHistory = {};
             return;
         }
@@ -1030,7 +1034,7 @@ class GuildXPTracker {
         // leave is rewritten only once the account-wide one has landed.
         const foreign = guildProbe === null ? [] : Object.keys(this.guildXPHistory).filter((n) => n !== guildName);
         if (foreign.length) {
-            const moved = {};
+            const moved = nameMap();
             for (const name of foreign) {
                 moved[name] = this.guildXPHistory[name];
                 delete this.guildXPHistory[name];
@@ -1210,7 +1214,7 @@ class GuildXPTracker {
         this.ownGuildLevel = typeof guild.level === 'number' ? guild.level : this.ownGuildLevel;
         this.guildCreatedAt = guild.createdAt;
         if (!this._recordsHistory()) {
-            if (previous && previous !== name) this.guildXPHistory = {};
+            if (previous && previous !== name) this.guildXPHistory = nameMap();
             this.guildType = guild.guildType || this.guildType;
             this.currentWeekStartAt = guild.currentWeekStartAt || this.currentWeekStartAt;
             this._notifyMetaChanged();
@@ -1503,7 +1507,10 @@ class GuildXPTracker {
      * @returns {{lastXPH: number, lastHourXPH: number, lastDayXPH: number, chart: Array}}
      */
     getGuildStats(guildName) {
-        return calcStats(this._seriesOf(guildName));
+        // Another guild is read off the board alone, which moves every 20 minutes: two readings that differ are at
+        // least that far apart, however close together the board was opened
+        const boardOnly = !this.guildXPHistory[guildName]?.length;
+        return calcStats(this._seriesOf(guildName), boardOnly ? LEADERBOARD_REFRESH_MS : 0);
     }
 
     /**
@@ -1798,8 +1805,8 @@ class GuildXPTracker {
         this.guildSnapshotID = null;
         this.ownGuildLevel = null;
         this.guildCreatedAt = null;
-        this.guildXPHistory = {};
-        this.leaderboardXPHistory = {};
+        this.guildXPHistory = nameMap();
+        this.leaderboardXPHistory = nameMap();
         this.memberXPHistory = {};
         this.memberMeta = {};
         this.memberMetaAt = null;

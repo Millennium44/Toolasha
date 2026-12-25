@@ -72,6 +72,7 @@ const {
     default: column,
     computeProfitPerHour,
     buildLevelCandidates,
+    describeRow,
     pickRoute,
     ENHANCE_PROFIT_SETTING,
     BENCH_STORAGE_KEY,
@@ -618,6 +619,16 @@ describe('both sides of the book and the route per price', () => {
         expect(low.title).toMatch(/Philosopher's Mirrors: 2.5/);
         expect(low.title).toMatch(/Mirror from: \+3/);
         expect(low.title).toMatch(/switching at \+3/);
+    });
+
+    test('a mirror plan with its copies built quicker names the protect-from level of each', () => {
+        const mirror = route({ kind: 'mirror', protectFrom: null, mirrors: 4, mirrorFromLevel: 8, protections: 4 });
+        const plain = describeRow(mirror, { revenue: 10, profit: 5, profitPerHour: 1 });
+        expect(plain).toContain('Protect from: set per built level');
+        const quick = { ...mirror, copyProtectFroms: { 6: 0, 7: 5 } };
+        expect(describeRow(quick, { revenue: 10, profit: 5, profitPerHour: 1 })).toContain(
+            'Protect from: +6 copies never, +7 copies from +5'
+        );
     });
 
     test('the tooltip adds exp/h of the chosen route, from that route', () => {

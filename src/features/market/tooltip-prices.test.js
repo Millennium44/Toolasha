@@ -323,6 +323,8 @@ vi.mock('../../utils/market-data.js', () => ({
             settings.pricingMode
         ] ?? ['ask', 'bid'];
         const side = options?.mode ?? sides[options?.side === 'buy' ? 0 : 1];
+        const custom = priceState.info[hrid]?.custom?.[options?.side];
+        if (custom !== undefined) return { price: custom, source: 'custom', estimated: false };
         const base = priceState.info[hrid]?.[side];
         const price =
             base != null && !options?.mode && options?.side === 'buy' && side === 'bid' && settings.patientTickBuy
@@ -1009,6 +1011,51 @@ describe('held materials: craft vs sell them', () => {
             heldCraftCompare(data({ itemHrid: '/items/marksman_bracers' }), null, { sellOf: (hrid) => quotes[hrid] })
                 .estimated
         ).toBe(false);
+    });
+});
+
+describe('own-use against a custom buy price', () => {
+    const hrid = '/items/marksman_bracers';
+    const data = {
+        itemHrid: hrid,
+        totalItemsPerHour: 100,
+        materialCostPerHour: 4_000_000,
+        itemPrice: { ask: 50_000, bid: 45_000 },
+        pricingMode: 'patientBuy',
+    };
+    afterEach(() => delete priceState.info[hrid]);
+
+    test('the custom price is the buy figure, with no patient tick', () => {
+        priceState.info[hrid] = { custom: { buy: 30_000 } };
+        const compared = ownUseCompare(data);
+        expect(compared.buy).toBe(30_000);
+        expect(compared.cheaper).toBe('buy');
+        expect(ownUseLine(compared).text).toContain('(custom)');
+    });
+
+    test('a custom 0 is free, not the market price', () => {
+        priceState.info[hrid] = { custom: { buy: 0 } };
+        const compared = ownUseCompare(data);
+        expect(compared.buy).toBe(0);
+        expect(compared.cheaper).toBe('buy');
+        expect(compared.saves).toBe(40_000);
+    });
+});
+
+describe('own-use unit cost against a custom buy price of 0', () => {
+    const hrid = '/items/marksman_bracers';
+    afterEach(() => delete priceState.info[hrid]);
+
+    test('a free item costs nothing to hold, not its make cost', async () => {
+        priceState.info[hrid] = { custom: { buy: 0 } };
+        const craft = {
+            itemHrid: hrid,
+            totalItemsPerHour: 100,
+            materialCostPerHour: 4_000_000,
+            itemPrice: { ask: 50_000, bid: 45_000 },
+            pricingMode: 'hybrid',
+        };
+        expect(await tooltipPrices.selfUseOwnUseCost(hrid, null, craft)).toBe(0);
     });
 });
 

@@ -92,10 +92,23 @@ describe('empty queue notification', () => {
         expect(game.notified).toHaveLength(2);
     });
 
+    test('a queue that ran out while offline is announced once the reconnect data is installed', () => {
+        game.actions = [{ actionHrid: '/actions/foraging/x' }];
+        game.wsHandlers.actions_updated({});
+
+        game.wsHandlers.init_character_data({ characterActions: [] });
+        game.actions = [];
+        game.dmHandlers.character_initialized({});
+        game.dmHandlers.character_initialized({});
+
+        expect(game.notified).toEqual([{ key: 'empty-queue', message: 'Your action queue is empty!' }]);
+    });
+
     test('a reconnect into a still-empty queue does not repeat the announcement', () => {
         game.actions = [];
         game.wsHandlers.actions_updated({});
         game.wsHandlers.init_character_data({ characterActions: [] });
+        game.dmHandlers.character_initialized({});
         game.wsHandlers.actions_updated({});
         expect(game.notified).toHaveLength(1);
     });

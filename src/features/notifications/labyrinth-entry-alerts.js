@@ -156,11 +156,18 @@ class LabyrinthEntryAlerts {
         const forecast = this.forecast(now);
         if (!forecast.ok) return null;
 
+        // The first readable forecast is the baseline, whoever asked for it: character data often arrives after
+        // `initialize`, and what was already true then is not news
+        const baseline = seed || this.lastEntries == null;
         const rose = this.lastEntries != null && forecast.entries > this.lastEntries;
         const projectedDue = forecast.available && forecast.entries < forecast.maxEntries;
         this.lastEntries = forecast.entries;
 
-        if (seed) return null;
+        if (baseline) {
+            // A deadline already past counts as told, so neither the poll nor the server's push of it speaks
+            if (projectedDue) this.announcedAt = serverTimeOf(forecast.nextEntryAt);
+            return null;
+        }
         if (!rose && !projectedDue) return null;
 
         // The instant the regeneration happened, named the same way by either

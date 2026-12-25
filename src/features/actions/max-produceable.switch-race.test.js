@@ -74,7 +74,11 @@ vi.mock('./action-panel-sort.js', () => ({
 vi.mock('./action-filter.js', () => ({ default: { isFilterHidden: () => false } }));
 vi.mock('./gathering-profit.js', () => ({ calculateGatheringProfit: async () => null }));
 vi.mock('./production-profit.js', () => ({ calculateProductionProfit: async () => null }));
-vi.mock('../../utils/experience-calculator.js', () => ({ calculateExpPerHour: () => null }));
+vi.mock('../../utils/experience-calculator.js', () => ({
+    includeUpgradeCrafts: (experience) => experience,
+    upgradeCraftsNote: () => '',
+    calculateExpPerHour: () => null,
+}));
 vi.mock('../../utils/tea-parser.js', () => ({ parseArtisanBonus: () => 0, getDrinkConcentration: () => 0 }));
 vi.mock('../../utils/action-panel-helper.js', () => ({
     onActionTile: () => {

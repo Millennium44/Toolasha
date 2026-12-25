@@ -95,7 +95,11 @@ vi.mock('./action-filter.js', () => ({
 
 vi.mock('./gathering-profit.js', () => ({ calculateGatheringProfit: async () => null }));
 vi.mock('./production-profit.js', () => ({ calculateProductionProfit: async () => null }));
-vi.mock('../../utils/experience-calculator.js', () => ({ calculateExpPerHour: () => null }));
+vi.mock('../../utils/experience-calculator.js', () => ({
+    includeUpgradeCrafts: (experience) => experience,
+    upgradeCraftsNote: () => '',
+    calculateExpPerHour: () => null,
+}));
 
 vi.mock('../../utils/tea-parser.js', () => ({
     parseArtisanBonus: () => buffs.artisanBonus,

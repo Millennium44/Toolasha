@@ -167,6 +167,13 @@ describe('skill milestone alerts', () => {
         ]);
     });
 
+    test('the same milestone replayed later, as after a reconnect, is told once', () => {
+        const line = levelUp();
+        send(line);
+        send(line);
+        expect(game.notified).toHaveLength(1);
+    });
+
     test('malformed metadata is skipped rather than thrown on', () => {
         send({
             message: {

@@ -80,7 +80,11 @@ vi.mock('./gathering-profit.js', () => ({
         return game.gatheringProfit;
     },
 }));
-vi.mock('../../utils/experience-calculator.js', () => ({ calculateExpPerHour: () => null }));
+vi.mock('../../utils/experience-calculator.js', () => ({
+    includeUpgradeCrafts: (experience) => experience,
+    upgradeCraftsNote: () => '',
+    calculateExpPerHour: () => null,
+}));
 vi.mock('../market/profit-calculator.js', () => ({
     default: {
         calculateProfit: async (...args) => {

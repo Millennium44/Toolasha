@@ -833,10 +833,10 @@ function setupTabClickListeners(panel) {
                     }
                     removeExpectedActionsButton(panel);
                 } else {
-                    // Enhance tab clicked - show calculator if item is selected
+                    // Enhance tab clicked - show calculator if item is selected. Redrawn even when one is still
+                    // up: it may have been drawn from the Current Action tab, without this tab's slot and fields
                     const itemHrid = panel.dataset.mwiItemHrid;
-                    if (itemHrid && !existingDisplay) {
-                        // Re-render calculator
+                    if (itemHrid) {
                         await displayEnhancementStats(panel, itemHrid);
                     }
                     syncExpectedActionsButton(panel, itemHrid || null);

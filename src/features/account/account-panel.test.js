@@ -226,6 +226,14 @@ describe('drawing the account', () => {
         expect(text()).toContain('Idle');
     });
 
+    test('an alt whose enhancing is past its estimate says on hover how much longer it can run', () => {
+        const queue = { state: 'overdue', remainingSeconds: null, longestLeft: 5 * 3600, stale: false, ageMs: HOUR };
+        state.account.characters[1].queue = queue;
+        accountPanel.show({ remember: false });
+        const badge = [...document.querySelectorAll('[title]')].find((el) => el.textContent === 'Past estimate');
+        expect(badge.title).toMatch(/up to 5h.* more/);
+    });
+
     test("an alt past an enhancing run's likely end reads as probably done", () => {
         state.account.characters[1].queue = { ...state.account.characters[1].queue, probably: true };
         accountPanel.show({ remember: false });

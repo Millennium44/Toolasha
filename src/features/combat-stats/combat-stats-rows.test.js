@@ -500,3 +500,16 @@ describe('Total Profit with unpriced drops, food or keys', () => {
         expect(versionOf('totalProfit')).not.toBe(clean);
     });
 });
+
+describe('what the two profit tiles say they count', () => {
+    test('Total Profit and Combat Revenue each say it in one line', () => {
+        collector.data = run({ name: 'Alice', income: 100 });
+        game.dmHandlers.character_switching();
+        expect(titleOf('totalProfit')).toContain(
+            'All loot at your Sell price after sales tax, less food, drink and keys; no MooPass or volume cap.'
+        );
+        expect(titleOf('combatRevenue')).toContain(
+            'All loot after sales tax, less food, drink and keys; no MooPass; no volume cap.'
+        );
+    });
+});

@@ -471,6 +471,15 @@ describe('the controls', () => {
         expect(data.getAttribute('data-ce-data')).toBe('estimated');
     });
 
+    test('an enhancing material priced from an estimate is noted the same way', async () => {
+        state.rows = [row('est', { estimatedInputs: [], estimatedMaterials: ['/items/gem'] })];
+        openBoard();
+        await flush();
+        const data = state.panel.panel.querySelector('[data-ce-data]');
+        expect(data.textContent).toBe('price estimated');
+        expect(data.getAttribute('data-ce-data')).toBe('estimated');
+    });
+
     test('an unpriced drink reads as a drink, not an input', async () => {
         state.rows = [row('tea', { target: unpricedLevel(['tea'], { craftCostPerUnit: null }) })];
         openBoard();
@@ -812,6 +821,24 @@ describe('protection copies crafted at craft cost', () => {
         expect(title('sword')).toContain('2.5 copies of sword crafted at craft cost');
         expect(title('sword')).toContain('90 s more per item');
         expect(title('ring')).toContain('2.5 copies of sinister ring crafted at craft cost');
+    });
+
+    test('a plan taken for its hour and not its cost is named in the Enhance cell', async () => {
+        const enhance = run({
+            selfCopyCrafts: 0,
+            forTheHour: true,
+            protectFrom: 7,
+            protectionItemHrid: '/items/mirror_of_protection',
+        });
+        state.rows = [
+            row('sword', { route: { route: 'craft', offered: false, enhance } }),
+            row('ring', { route: { route: 'craft', offered: false, enhance: { ...enhance, protectFrom: 0 } } }),
+        ];
+        openBoard();
+        await flush();
+        const title = (name) => state.panel.panel.querySelectorAll(`[data-ce-row$="/${name}"] td`)[4].title;
+        expect(title('sword')).toContain('Protects from +7 with mirror of protection: not the cheapest');
+        expect(title('ring')).toContain('Uses no protection: not the cheapest');
     });
 
     test('a run that crafts none says nothing about it', async () => {
@@ -1285,6 +1312,21 @@ describe('by dungeon', () => {
             ['sword', false],
         ]);
         expect(ready.craft.map((r) => [r.itemName, r.estimated])).toEqual([['shield', true]]);
+    });
+
+    test('an estimated enhancing material marks the enhanced suggestion, not the +0 one', async () => {
+        state.rows = dungeonRows().map((r) =>
+            r.itemName === 'shield' ? { ...r, estimatedMaterials: ['/items/gem'] } : r
+        );
+        board.initialize();
+        board.suggestionsFor('/items/chimerical_token');
+        await flush();
+        const ready = board.suggestionsFor('/items/chimerical_token');
+        expect(ready.enhance.map((r) => [r.itemName, r.estimated])).toEqual([
+            ['shield', true],
+            ['sword', false],
+        ]);
+        expect(ready.craft.map((r) => [r.itemName, r.estimated])).toEqual([['shield', false]]);
     });
 
     test('stale rows are not offered: the ranking runs again first', async () => {

@@ -33,8 +33,10 @@ import {
     LAB_OBJECTIVE,
     ROUND_GROWTH,
     applyTriggerValues,
+    attemptsPerSeed,
     collectTunables,
     estimateTriggerSims,
+    mean,
     runTriggerSearch,
 } from './trigger-tuning.js';
 
@@ -543,13 +545,9 @@ export async function runLabTriggerOptimization(params, onProgress, options = {}
             const baseline = await kept.get(`baseline|${signature({})}`);
             const before = pooledWinRates(finalOrig || baseline, fights.length);
             const after = finalTuned ? pooledWinRates(finalTuned, fights.length) : fights.map(() => null);
-            // The totals are what the search scored: the mean over seeds of each seed's attempts, on its
-            // half-win floor, so "before − after" is the saving the all-together check reports. The
-            // per-fight win rates above are pooled, which suits a rate but not this figure.
-            const meanAttempts = (samples) =>
-                samples?.length
-                    ? samples.reduce((s, sample) => s + (Number(sample?.attempts) || 0), 0) / samples.length
-                    : null;
+            // From the wins pooled over the seeds, as the search reports its gains, so "before − after" is the
+            // saving the all-together check reports
+            const meanAttempts = (samples) => (samples?.length ? mean(attemptsPerSeed(samples)) : null);
             groupOut = {
                 key: group.key,
                 name: group.name,

@@ -39,6 +39,8 @@ import { perAttemptMaterialCost, priceProtection, pricingStamp } from '../../uti
 import bundledLoadoutSnapshot from '../combat/loadout-snapshot.js';
 import { getRareFindParts } from '../../utils/bonus-revenue-calculator.js';
 import { resolveActionContext } from '../../utils/action-context.js';
+import { calculateActionStats } from '../../utils/action-calculator.js';
+import { calculateActionsPerHour } from '../../utils/profit-helpers.js';
 import { getAutoDetectedParams } from '../../utils/enhancement-config.js';
 import { loadoutSnapshot, missingMaterialsButton } from '../../utils/bundle-bridge.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
@@ -212,6 +214,10 @@ export function readinessText(res, ready, clientData, ownCombatLevel, progress =
     // A rare-drop target: the odds per action; the item cannot be bought, so no price for it
     if (Number.isFinite(ready.dropRate) && ready.dropRate > 0) {
         parts.push(`~1 in ${formatKMB(Math.round(1 / ready.dropRate))} actions`);
+        if (ready.perHour > 0) {
+            const hourly = Number(ready.perHour.toPrecision(2));
+            parts.push(`~${hourly >= 1000 ? formatKMB(hourly) : hourly} an hour`);
+        }
         const chosen = res.candidates?.find((cand) => cand.actionHrid === ready.actionHrid);
         // Nothing to make the action from: no materials line
         if (ready.owned === true && !(chosen?.inputs?.length > 0)) return parts.join(' · ');
@@ -776,6 +782,26 @@ class AchievementFinisher {
                 return enhanceParams;
             },
             enhanceCache: new Map(),
+            // Actions an hour at the character's own speed and efficiency, for the gear the game equips there
+            actionsPerHourFor: (actionHrid) => {
+                try {
+                    const details = clientData?.actionDetailMap?.[actionHrid];
+                    if (!details?.type || !skills) return null;
+                    const actionContext = resolveActionContext(details.type);
+                    const stats = calculateActionStats(details, {
+                        skills,
+                        equipment: actionContext?.equipment,
+                        actionContext,
+                        itemDetailMap: clientData.itemDetailMap || {},
+                        includeCommunityBuff: true,
+                    });
+                    if (!stats) return null;
+                    return calculateActionsPerHour(stats.actionTime) * (1 + stats.totalEfficiency / 100);
+                } catch (error) {
+                    console.error('[AchievementFinisher] Action rate unreadable:', error);
+                    return null;
+                }
+            },
             // Rare Find (%) on an action, from the same sources the profit calculators use; null when unreadable
             rareFindFor: (actionHrid) => {
                 try {

@@ -1649,6 +1649,7 @@ function planSkillGoal(goal, context, stepId = 'train') {
         description: best
             ? `Train ${label} ${level} → ${target} — ${best.label}` +
               (actionsNeeded !== null ? `, ${formatKMB(Math.round(actionsNeeded))} actions` : '') +
+              (best.countsUpgradeCrafts ? ' (its upgrade items crafted too)' : '') +
               goldNote
             : `Train ${label} ${level} → ${target}`,
         goldDelta,

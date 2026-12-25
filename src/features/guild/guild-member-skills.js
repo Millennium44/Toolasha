@@ -40,6 +40,7 @@ import { fillProfileCommand, findChatInput, openPlayerProfile } from '../../util
 import { GAME } from '../../utils/selectors.js';
 import { createPersistedRecord } from '../../utils/persisted-record.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
+import { nameKey, nameMap } from './name-key.js';
 
 /** Object store the captures live in — shared with the rest of the guild history */
 const STORE_NAME = 'guildHistory';
@@ -178,7 +179,7 @@ export function orderUnitsToAsk(units, requests, localName = null) {
         .trim()
         .toLowerCase();
     return units
-        .map((unit, index) => ({ unit, index, at: Number(requests?.[unit.name.toLowerCase()]) || 0 }))
+        .map((unit, index) => ({ unit, index, at: Number(requests?.[nameKey(unit.name)]) || 0 }))
         .sort(
             (a, b) =>
                 Number(a.unit.name.toLowerCase() === local) - Number(b.unit.name.toLowerCase() === local) ||
@@ -386,13 +387,13 @@ export function nextMemberToLog(members, captures = {}, now = Date.now(), reques
     const roster = (members || []).filter((member) => member?.name);
     // A capture taken before the last "redo" is due again, however fresh it is
     const held = (name) => {
-        const capture = captures?.[String(name).toLowerCase()] || null;
+        const capture = captures?.[nameKey(name)] || null;
         if (!capture) return null;
         if ((capture.at || 0) <= dueBefore) return null;
         // A single-member redo: due until a capture newer than the request exists
         return (Number(capture.redoRequestedAt) || 0) >= (capture.at || 0) ? null : capture;
     };
-    const awaiting = (name) => now - (Number(requests?.[String(name).toLowerCase()]) || 0) < REQUEST_TIMEOUT_MS;
+    const awaiting = (name) => now - (Number(requests?.[nameKey(name)]) || 0) < REQUEST_TIMEOUT_MS;
 
     let logged = 0;
     let stale = 0;
@@ -446,9 +447,9 @@ class GuildMemberSkills {
         /** Unsubscribe from the loadout capture's events; see {@link initialize} */
         this.offCaptured = null;
         /** name → when their profile was asked for, so a click in flight is not a click done */
-        this.requests = {};
+        this.requests = nameMap();
         /** name → when their battle unit was clicked; a sheet in flight is not a sheet held */
-        this.unitRequests = {};
+        this.unitRequests = nameMap();
         /** Captures taken at or before this are due again; see {@link redoAll} */
         this.dueBefore = 0;
         /** Told after a stored load lands and after a profile is captured; see {@link onChanged} */
@@ -555,8 +556,8 @@ class GuildMemberSkills {
     forget() {
         this.record?.reset();
         this.guildName = null;
-        this.requests = {};
-        this.unitRequests = {};
+        this.requests = nameMap();
+        this.unitRequests = nameMap();
         this.dueBefore = 0;
     }
 
@@ -565,7 +566,7 @@ class GuildMemberSkills {
      * @param {{name: string|null}} event - From `guildLoadoutCapture.onCaptured`
      */
     _onUnitCaptured(event) {
-        const key = String(event?.name || '').toLowerCase();
+        const key = nameKey(event?.name);
         if (key) delete this.unitRequests[key];
     }
 
@@ -655,7 +656,7 @@ class GuildMemberSkills {
             const capture = extractProfileSkills(message);
             if (!capture) return;
 
-            const key = capture.name.toLowerCase();
+            const key = nameKey(capture.name);
             const pruned = pruneRenamedEntries(this.captures, capture, key);
             this.captures = { ...pruned, [key]: capture };
             this._notifyChanged();
@@ -683,10 +684,10 @@ class GuildMemberSkills {
      */
     redoAll(at = Date.now()) {
         this.dueBefore = at;
-        this.requests = {};
+        this.requests = nameMap();
         // The unit suppression too, or a redo leaves up to 20s of "in flight"
         // standing between the button and a fighter everybody wants re-read
-        this.unitRequests = {};
+        this.unitRequests = nameMap();
         return Object.keys(this.captures).length;
     }
 
@@ -696,7 +697,7 @@ class GuildMemberSkills {
      * @param {number} [at] - Clock
      */
     redoMember(name, at = Date.now()) {
-        const key = String(name || '').toLowerCase();
+        const key = nameKey(name);
         const capture = this.captures[key];
         if (!capture) return;
 
@@ -754,12 +755,12 @@ class GuildMemberSkills {
 
         const seen = new Map();
         for (const entry of capture.seen?.() || []) {
-            seen.set(String(entry?.name || '').toLowerCase(), Number(entry?.at) || 0);
+            seen.set(nameKey(entry?.name), Number(entry?.at) || 0);
         }
 
         const localName = dataManager.getCurrentCharacterName?.() || dataManager.characterData?.characterInfo?.name;
         for (const unit of orderUnitsToAsk(units, this.unitRequests, localName)) {
-            const key = unit.name.toLowerCase();
+            const key = nameKey(unit.name);
             const at = seen.get(key) || 0;
             if (at > this.dueBefore && now - at < UNIT_FRESH_MS) continue;
             if (now - (Number(this.unitRequests[key]) || 0) < REQUEST_TIMEOUT_MS) continue;
@@ -797,7 +798,7 @@ class GuildMemberSkills {
         const state = this.progress(now);
         const unit = this.nextBattleUnit(now);
         if (!unit?.el) return { opened: null, how: 'no-unit', logged: state.logged, total: state.total };
-        this.unitRequests[unit.name.toLowerCase()] = now;
+        this.unitRequests[nameKey(unit.name)] = now;
         clickThroughReact(unit.el, { reactFirst: true });
         return { opened: unit.name, how: 'unit', logged: state.logged, total: state.total };
     }
@@ -817,7 +818,7 @@ class GuildMemberSkills {
 
         const row = this._findMemberRow(name);
         if (row) {
-            this.requests[name.toLowerCase()] = now;
+            this.requests[nameKey(name)] = now;
             row.click();
             return result('row');
         }
@@ -827,7 +828,7 @@ class GuildMemberSkills {
         // falls back to the /profile command when that handler is missing, and
         // returns false only when neither route fires (e.g. chat is closed too).
         const opened = openPlayerProfile(name, { logPrefix: 'GuildMemberSkills' });
-        if (opened) this.requests[name.toLowerCase()] = now;
+        if (opened) this.requests[nameKey(name)] = now;
         return result(opened ? 'chat' : 'no-chat');
     }
 
@@ -893,7 +894,7 @@ class GuildMemberSkills {
      * @returns {number|null} The level
      */
     levelFor(name, skillHrid) {
-        const capture = this.captures?.[String(name || '').toLowerCase()];
+        const capture = this.captures?.[nameKey(name)];
         const level = Number(capture?.skills?.[skillHrid]);
         return Number.isFinite(level) ? level : null;
     }

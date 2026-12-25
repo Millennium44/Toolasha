@@ -1898,7 +1898,19 @@ class MarketHistoryViewer {
             alert('Older (archived) listings could not be read, so the export would be incomplete. Try again later.');
             return;
         }
-        const headers = ['Date', 'Item', 'Enhancement', 'Type', 'Status', 'Price', 'Quantity', 'Filled', 'Total', 'ID'];
+        // The import reads the columns by position, so the total may carry the table's own label
+        const headers = [
+            'Date',
+            'Item',
+            'Enhancement',
+            'Type',
+            'Status',
+            'Price',
+            'Quantity',
+            'Filled',
+            'Total (before tax)',
+            'ID',
+        ];
         // The listed date whatever the table shows. A row imported before imports checked their dates may have
         // none: blank, since one bad row must not stop the whole export
         const listedDate = (listing) => {

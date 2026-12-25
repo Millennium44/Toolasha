@@ -364,17 +364,57 @@ function maxSkillTeaBonus(skillName, itemDetailMap, concentration) {
 }
 
 /**
- * Calculate XP/hour for an action with a specific tea combination
+ * XP/hour for an action with a specific tea combination, across the Invigoration outcomes. When the profit beside it
+ * crafts the upgrade item, the hour holds those crafts too: their time, and the XP of those that train the scored
+ * skill. The outcomes are weighted by the time each fills, as {@link calculateProductionGoldPerHour} weighs them.
  * @param {Object} actionDetails - Action details from game data
- * @param {Object} buffs - Parsed tea buffs
+ * @param {Object} buffs - Parsed tea buffs, both outcomes
+ * @param {number} playerLevel - Player's skill level
+ * @param {Object} otherEfficiency - Other efficiency sources
+ * @param {Object} context - Equipment, itemDetailMap; one object per search. `countsUpgradeCrafts` is set on it when
+ *   an upgrade item is crafted
+ * @param {function(Object): boolean} [canStart] - Whether one outcome's buffs let the action start
+ * @returns {number} XP per hour
+ */
+function calculateXpPerHour(actionDetails, buffs, playerLevel, otherEfficiency, context, canStart = () => true) {
+    const upgradeCraft = actionDetails.upgradeItemHrid
+        ? upgradeCraftFigures(
+              actionDetails,
+              buffs,
+              playerLevel,
+              otherEfficiency,
+              context,
+              scoredArtisan(actionDetails.type, buffs)
+          )
+        : null;
+    if (upgradeCraft) context.countsUpgradeCrafts = true;
+    const score = (drinks) =>
+        canStart(drinks)
+            ? xpOutcome(actionDetails, drinks, playerLevel, otherEfficiency, context, upgradeCraft)
+            : { xp: 0, span: 1 };
+    const plain = score(buffs);
+    if (!buffs.doubled) return plain.xp;
+    const doubled = score(buffs.doubled);
+    if (!upgradeCraft) return (1 - buffs.invigoration) * plain.xp + buffs.invigoration * doubled.xp;
+    const plainShare = (1 - buffs.invigoration) * plain.span;
+    const doubledShare = buffs.invigoration * doubled.span;
+    return (plainShare * plain.xp + doubledShare * doubled.xp) / (plainShare + doubledShare);
+}
+
+/**
+ * One Invigoration outcome of {@link calculateXpPerHour} (the only one when the line is not worn).
+ * @param {Object} actionDetails - Action details from game data
+ * @param {Object} buffs - One outcome's tea buffs
  * @param {number} playerLevel - Player's skill level
  * @param {Object} otherEfficiency - Other efficiency sources (house, equipment, etc.)
  * @param {Object} context - Additional context (equipment, itemDetailMap)
- * @returns {number} XP per hour
+ * @param {{seconds: number, xp: number}|null} upgradeCraft - From {@link upgradeCraftFigures}
+ * @returns {{xp: number, span: number}} XP per hour, and how much longer a craft takes with its upgrade item's
+ *   crafting than without (1 when the item is bought)
  */
-function calculateXpPerHour(actionDetails, buffs, playerLevel, otherEfficiency, context) {
+function xpOutcome(actionDetails, buffs, playerLevel, otherEfficiency, context, upgradeCraft) {
     if (!actionDetails.experienceGain?.value) {
-        return 0;
+        return { xp: 0, span: 1 };
     }
 
     const { equipment, itemDetailMap } = context;
@@ -417,7 +457,10 @@ function calculateXpPerHour(actionDetails, buffs, playerLevel, otherEfficiency, 
             (otherEfficiency.houseSpeed || 0) +
             (otherEfficiency.personalSpeed || 0) +
             (otherEfficiency.guildSpeed || 0));
-    const baseActionsPerHour = calculateActionsPerHour(actionTime);
+    // Every efficiency repeat needs its own upgrade item, and the minimum action time applies to each action
+    const ownTime = Math.max(MIN_ACTION_TIME_SECONDS, actionTime);
+    const chainTime = (upgradeCraft?.seconds || 0) * efficiencyMultiplier;
+    const baseActionsPerHour = calculateActionsPerHour(ownTime + chainTime);
     const actionsPerHour = calculateEffectiveActionsPerHour(baseActionsPerHour, efficiencyMultiplier);
 
     // Get the FULL XP multiplier from all sources
@@ -436,9 +479,9 @@ function calculateXpPerHour(actionDetails, buffs, playerLevel, otherEfficiency, 
         experienceMultiplier(totalWisdomWithOurTea, charmExperience, actionDetails.type) *
         (1 + (currentXpData.epiphany || 0));
 
-    // XP per hour
-    const baseXp = actionDetails.experienceGain.value;
-    return actionsPerHour * baseXp * xpMultiplier;
+    // XP per hour; the upgrade item's crafts of this skill are made in the same setup, so at the same multiplier
+    const baseXp = actionDetails.experienceGain.value + (upgradeCraft?.xp || 0);
+    return { xp: actionsPerHour * baseXp * xpMultiplier, span: (ownTime + chainTime) / ownTime };
 }
 
 /**
@@ -757,8 +800,8 @@ function upgradeChain(actionDetails, artisan) {
  * @param {Object} context - Equipment, itemDetailMap; also holds what the next call can use again: the parts of each
  *   craft no drink changes, and the chain per Artisan reduction
  * @param {{type: string, bonus: number}} artisan - From {@link scoredArtisan}
- * @returns {{cost: number, seconds: number, revenue: number}|null} Per upgrade item; `revenue` is after tax. Null when
- *   the item is bought
+ * @returns {{cost: number, seconds: number, revenue: number, xp: number}|null} Per upgrade item; `revenue` is after
+ *   tax, `xp` the base XP of the crafts that train the final action's skill. Null when the item is bought
  */
 function upgradeCraftFigures(actionDetails, buffs, playerLevel, otherEfficiency, context, artisan) {
     const { equipment, itemDetailMap } = context;
@@ -809,6 +852,8 @@ function upgradeCraftFigures(actionDetails, buffs, playerLevel, otherEfficiency,
     }
     if (!chain.length) return null;
 
+    const trains = ({ experienceGain }) =>
+        experienceGain?.value > 0 && experienceGain.skillHrid === actionDetails.experienceGain?.skillHrid;
     // From the far end of the chain to the upgrade item itself
     let made = null;
     for (const { action, count, cost, upgradeCost, revenue, outcomes: elsewhere } of [...chain].reverse()) {
@@ -841,6 +886,7 @@ function upgradeCraftFigures(actionDetails, buffs, playerLevel, otherEfficiency,
                 (Math.max(MIN_ACTION_TIME_SECONDS, outcomes[0].actionTime) / efficiency + (made?.seconds || 0)) /
                 copies,
             revenue: (revenue + (made?.revenue || 0)) / copies,
+            xp: ((trains(action) ? action.experienceGain.value : 0) + (made?.xp || 0)) / copies,
         };
     }
     return made;
@@ -1847,7 +1893,8 @@ export function findOptimalTeas(
 
     // Whether each action's gold score depends on an unpriced item. A combination changes that only through its
     // Artisan (which decides whether an upgrade item is crafted or bought), so it is worked out once per reduction
-    // rather than per combination. Only meaningful for the gold goal; xp scoring never touches prices.
+    // rather than per combination. Only meaningful for the gold goal: prices reach an XP score only through whether
+    // an upgrade item is crafted or bought, never as an amount.
     const unpricedByArtisan = new Map();
     const unpricedActions = (artisan) => {
         if (!unpricedByArtisan.has(artisan.bonus)) {
@@ -1941,9 +1988,7 @@ export function findOptimalTeas(
                 const gate = outcomeCanStart(action, playerLevel, normalizedSkill);
 
                 if (canStart && goal === 'xp') {
-                    score = mixScores(buffs, (b) =>
-                        gate(b) ? calculateXpPerHour(action, b, playerLevel, otherEfficiency, calcContext) : 0
-                    );
+                    score = calculateXpPerHour(action, buffs, playerLevel, otherEfficiency, calcContext, gate);
                     totalScore += score;
                 } else if (canStart && isGathering) {
                     score = mixScores(buffs, (b) =>
@@ -2100,6 +2145,8 @@ export function findOptimalTeas(
         skill: skillName,
         goal,
         playerLevel,
+        // An XP score that counts crafting an action's upgrade item, as its gold score does
+        countsUpgradeCrafts: calcContext.countsUpgradeCrafts === true,
         drinkConcentration,
         otherEfficiency,
         actionsEvaluated: alchemyContext ? 1 : actions.length,
@@ -2653,9 +2700,7 @@ export function calculateSkillPerformance(
         }
 
         const gate = outcomeCanStart(action, playerLevel, normalizedSkill);
-        const xp = mixScores(buffs, (b) =>
-            gate(b) ? calculateXpPerHour(action, b, playerLevel, otherEfficiency, calcContext) : 0
-        );
+        const xp = calculateXpPerHour(action, buffs, playerLevel, otherEfficiency, calcContext, gate);
         if (xp > 0) {
             totalXp += xp;
         }
@@ -2701,6 +2746,8 @@ export function calculateSkillPerformance(
         // average above and are left out of the gold one, so a caller can say why a figure is low
         blockedActionCount,
         actionsOffered: actions.length,
+        // Some action's XP and gold both count crafting its upgrade item
+        countsUpgradeCrafts: calcContext.countsUpgradeCrafts === true,
     };
 }
 

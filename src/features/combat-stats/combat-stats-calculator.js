@@ -311,9 +311,12 @@ export function calculateIncomeBreakdown(lootMap) {
  *
  * @param {Object} lootMap - totalLootMap from player data
  * @param {number} durationSeconds - Combat duration in seconds (for daily rate)
+ * @param {Object} [options]
+ * @param {'ask'|'bid'} [options.side] - Cost the keys (or their materials) at this side instead of the key
+ *   setting's; the setting still decides between buying and crafting
  * @returns {Object} { ask, bid, dailyCost, breakdown, pricingMode, estimated, unpriced: string[] }
  */
-export function calculateKeyCosts(lootMap, durationSeconds) {
+export function calculateKeyCosts(lootMap, durationSeconds, { side } = {}) {
     let totalCost = 0;
     const breakdown = [];
     // Resolved once for the whole run: `priceSide` is the market side (ask/bid)
@@ -321,7 +324,8 @@ export function calculateKeyCosts(lootMap, durationSeconds) {
     // cheaper-of-the-two comparison. Passing `priceSide` alone as `describeKeyCost`'s
     // `mode` would force the market basis (see that function's `options.mode ?
     // 'market' : resolved.basis` fallback) and silently ignore a `craft` setting.
-    const { priceSide: keyPricingSetting, basis: keyPricingBasis } = resolveKeyPricing();
+    const { priceSide: settingSide, basis: keyPricingBasis } = resolveKeyPricing();
+    const keyPricingSetting = side || settingSide;
 
     if (!lootMap) {
         return {
@@ -404,9 +408,10 @@ export function calculateKeyCosts(lootMap, durationSeconds) {
  * Calculate consumable costs based on actual consumption with baseline estimates
  * Uses weighted average: 90% actual data + 10% baseline estimate (like MCS)
  *
- * `pricePerItem`/`totalCost` stay the raw ask (unchanged — the Combat Profit
- * panel's Lazy/Mid/Patient scenarios and the Combat Statistics popup's own
- * Ask/Bid toggle read these). `priceValue`/`totalCostValue` are the new,
+ * `pricePerItem`/`totalCost` stay the raw ask (the Combat Profit panel's ask-cost
+ * cases and the Combat Statistics popup's own Ask/Bid toggle read these).
+ * `priceBid` is the raw bid, or the ask where there is none (`bidFromAsk`), for
+ * the panel's bid-cost cases. `priceValue`/`totalCostValue` are the new,
  * third figure: consumables are a purchase, so they are costed at the
  * configured *buy* side (`getItemPrice`'s `'buy'`) — the same setting Party
  * Loot's loot income now follows on the sell side.
@@ -446,6 +451,9 @@ export function calculateConsumableCosts(consumables, durationSeconds) {
 
         totalCost += itemCost;
 
+        // The bid cases of the Combat Profit panel buy by order. No bid on the book: the ask stands in, marked
+        const bidPrice = Number(prices?.bid) > 0 ? Number(prices.bid) : null;
+
         // Same null-means-unpriced rule as above, at whichever side the Buy
         // setting resolves to (Instant/Patient/Patient +1)
         const configured = getItemPriceInfo(consumable.itemHrid, { context: 'profit', side: 'buy' });
@@ -468,6 +476,8 @@ export function calculateConsumableCosts(consumables, durationSeconds) {
             consumedPerDay: consumable.consumedPerDay || 0,
             pricePerItem: itemPrice,
             totalCost: itemCost,
+            priceBid: bidPrice ?? itemPrice,
+            bidFromAsk: bidPrice === null && itemPrice !== null,
             priceValue,
             priceEstimated,
             totalCostValue: itemCostValue,
@@ -605,10 +615,10 @@ export function calculatePlayerStats(playerData, durationSeconds = null) {
     // Returned as `{ask, bid, value}`, because every banked figure (Party Loot,
     // the Total Profit tile) reads a side off it. As a bare number `.bid` was
     // undefined and those figures charged a run nothing for its food and
-    // drink. `ask` and `bid` carry the one raw-ask figure (a consumable is
-    // bought, so the Lazy/Mid/Patient scenarios and the Ask/Bid popup toggle
-    // both price it at the ask whichever side they read income at); `value` is
-    // the configured Buy-side figure Party Loot now reads instead.
+    // drink. `ask` and `bid` carry the one raw-ask figure (the Ask/Bid popup
+    // toggle prices a purchase at the ask whichever side it reads income at);
+    // `value` is the configured Buy-side figure Party Loot reads instead. The
+    // panel's bid-cost cases read the `...Bid` fields below.
     const consumableData = calculateConsumableCosts(playerData.consumables, duration);
     const consumableCosts = { ask: consumableData.total, bid: consumableData.total, value: consumableData.totalValue };
     const consumableBreakdown = consumableData.breakdown;
@@ -643,6 +653,26 @@ export function calculatePlayerStats(playerData, durationSeconds = null) {
     const dailyProfitBid = dailyIncomeBid - dailyConsumableCosts - dailyKeyCosts;
     const dailyProfitValue = dailyIncomeValue - dailyConsumableCostsValue - dailyKeyCosts;
 
+    // The same costs bought by order, for the panel's "(Bid)" cost cases
+    const dailyConsumableCostsBid = consumableBreakdown.reduce(
+        (sum, item) => sum + (item.consumedPerDay || 0) * item.priceBid,
+        0
+    );
+    const keyDataBid = calculateKeyCosts(playerData.loot, duration, { side: 'bid' });
+    // Keys bought at the ask because nobody bids for them. A crafted key is priced from its materials instead,
+    // and a custom price or an Iron Cow value is not read off the book at all
+    const offBook = (row) =>
+        Boolean(ironCowBook(row.itemHrid)) ||
+        getItemPriceInfo(row.itemHrid, { mode: 'bid', context: 'profit', side: 'buy' })?.source === 'custom';
+    const hasBid = (row) => marketAPI.getPrice(row.itemHrid)?.bid > 0;
+    const crafted = (row) => row.keyCost?.cheaper === 'craft';
+    const keysBidFromAsk = keyDataBid.breakdown.filter((row) => !crafted(row) && !offBook(row) && !hasBid(row)).length;
+    // Keys the key setting itself priced at bid, for the panel's ask-cost cases to say so
+    const keysAtBid =
+        keyData.pricingMode === 'bid'
+            ? keyBreakdown.filter((row) => crafted(row) || (!offBook(row) && hasBid(row))).length
+            : 0;
+
     // Calculate total experience
     const totalExp = calculateTotalExperience(playerData.experience);
 
@@ -671,8 +701,13 @@ export function calculatePlayerStats(playerData, durationSeconds = null) {
         consumableBreakdown,
         dailyConsumableCosts,
         dailyConsumableCostsValue,
+        dailyConsumableCostsBid,
         keyCosts,
         dailyKeyCosts,
+        dailyKeyCostsBid: keyDataBid.dailyCost,
+        unpricedKeysBid: keyDataBid.unpriced,
+        keysBidFromAsk,
+        keysAtBid,
         keyBreakdown,
         // Keys the run used that nothing prices: left out of the key costs, so the profit reads high
         unpricedKeys: keyData.unpriced,

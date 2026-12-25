@@ -1172,6 +1172,21 @@ describe('Stop never reads as a confirmation or a failure', () => {
         expect(out.error).toBeTruthy();
     });
 
+    test('a trigger verify that failed starts no more simulations and reports no more progress', async () => {
+        sim.onRun = () => {
+            if (sim.calls.length === 1) throw new Error('boom');
+        };
+        const onProgress = vi.fn();
+        const out = await verifyTriggerChanges({ result: triggerResult(), seeds: 40, onProgress });
+        expect(out.error).toBe('boom');
+        const [started, reported] = [sim.calls.length, onProgress.mock.calls.length];
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(sim.calls).toHaveLength(started);
+        // Only the first lanes were already running
+        expect(started).toBeLessThan(80);
+        expect(onProgress).toHaveBeenCalledTimes(reported);
+    });
+
     test('another simulator cancelling a lab trigger verify mid-run is a failure, not a partial', async () => {
         sim.onLabRun = () => {
             if (sim.labCalls.length > 4) throw new Error('Cancelled');

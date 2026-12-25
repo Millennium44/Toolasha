@@ -78,7 +78,7 @@ vi.mock('./task-profit-calculator.js', () => ({
     // Exercise the "≥" wiring without duplicating the real module's own
     // rounding/pluralisation — that belongs to its test file.
     formatTokenFigure: (value, tokenData) =>
-        tokenData?.isPartial ? `≥ ${Math.round(value)}` : String(Math.round(value)),
+        `${tokenData?.isPartial ? '≥ ' : ''}${tokenData?.isEstimated ? '~' : ''}${Math.round(value)}`,
     valueTaskRewards: (tokenData, { coins = 0, tokens = 0 } = {}) => {
         if (!tokenData || tokenData.error || !Number.isFinite(tokenData.tokenValue)) return null;
         const giftPerTaskPoint = Number.isFinite(tokenData.giftPerTaskPoint) ? tokenData.giftPerTaskPoint : 0;
@@ -424,6 +424,29 @@ describe('an action nobody can price', () => {
         expect(section.textContent).toContain('Net of Rerolls≥');
     });
 
+    test('a token resting on value-map prices marks every total it enters, and none it does not', async () => {
+        game.valuation = { tokenValue: 2000, giftPerTaskPoint: 10000, giftIsEstimated: true, error: null };
+        game.actionProfits['Foraging - Egg'] = { totalValue: 30000, hasMissingPrices: false };
+        const draw = async (tokens) => {
+            game.quests = [task({ id: 1, coins: 1000, tokens, actionHrid: '/actions/foraging/egg' })];
+            const rewards = await taskStatistics.calculateRewardsSummary();
+            rewards.rerollSpend = { gold: 1000, cowbells: 0, cowbellValue: 200000, totalValue: 1000 };
+            rewards.netTotal = rewards.combinedTotal - rewards.rerollSpend.totalValue;
+            return (
+                taskStatistics.createActionProfitSection(rewards).textContent +
+                taskStatistics.createRewardsSection(rewards, '#fff').textContent
+            );
+        };
+
+        const text = await draw(1);
+        for (const label of ['Combined Total', 'Net of Rerolls', "Purple's Gift", 'Total Reward Value']) {
+            expect(text).toContain(`${label}~`);
+        }
+        // The shop line itself is priced from the book
+        expect(text).toContain('Tokens Value2000');
+        expect(await draw(0)).not.toContain('~');
+    });
+
     test('a partial Task Shop line does not float a board with no tokens on it', async () => {
         // The shop's best line is a partial chest, but this board claimed no
         // tokens at all — the partial line never enters the combined total
@@ -655,6 +678,20 @@ describe('the realized-payout-by-type card', () => {
 
         const stats = await taskStatistics.calculateAllStatistics();
         expect(cardText(stats)).toContain('Cooking / Combat');
+    });
+
+    test('marks payouts that rest on value-map prices and still ranks them', async () => {
+        game.valuation = { tokenValue: 2000, giftPerTaskPoint: 8000, isEstimated: true, error: null };
+        game.claimLog = [
+            ...claims({ category: 'combat', n: 6, coins: 1000, startId: 1 }),
+            ...claims({ category: 'cooking', n: 6, coins: 90000, startId: 100, tokens: 0 }),
+        ];
+
+        const stats = await taskStatistics.calculateAllStatistics();
+        const text = cardText(stats);
+        expect(text).toContain('Combat (6)~');
+        expect(text).not.toContain('Cooking (6)~');
+        expect(stats.payouts.rankingWithheld).toBe(false);
     });
 
     test('labels partial Gift valuations as floors and withholds category ranking', async () => {

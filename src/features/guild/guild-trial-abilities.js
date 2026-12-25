@@ -56,6 +56,7 @@ import { inferClass, newCastLog, noteCast, WEAPON_PASSIVE_STATS } from '../../ut
 import { applyClassOverride } from '../../utils/class-override.js';
 import { isAuraAbility } from '../../utils/party-lint.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
+import { nameMap } from './name-key.js';
 
 /** Object store the session lives in — shared with the rest of the guild history */
 export const SESSION_STORE = 'guildHistory';
@@ -600,7 +601,7 @@ class GuildTrialAbilities {
          * read back after a reload would be a claim about a trial that has
          * ended. See `src/utils/class-inference.js`.
          */
-        this.casts = {};
+        this.casts = nameMap();
         /**
          * The live trial's key (its boss, lowercased), so a sectioned plan is
          * compared by that trial's section. Null compares every line.
@@ -736,7 +737,7 @@ class GuildTrialAbilities {
         if (known(previous) && known(characterId) && String(previous) !== String(characterId)) {
             this.session = null;
             this.roster = [];
-            this.casts = {};
+            this.casts = nameMap();
             // A fold still in flight for the departing character's session must not adopt into the arriving one's
             this._sessionGeneration = (this._sessionGeneration || 0) + 1;
         }
@@ -1158,7 +1159,7 @@ class GuildTrialAbilities {
      * @returns {Object<string, Object>} Lowercased name → verdict
      */
     classes(abilityDetailMap = this._abilityMap()) {
-        const map = {};
+        const map = nameMap();
         const partyThreat = this._partyThreatBaseline();
         for (const row of this.participants()) {
             const name = String(row.name || '')
@@ -1379,7 +1380,7 @@ class GuildTrialAbilities {
     _start(at) {
         // A new trial is new evidence: the previous hour's casts say nothing
         // about who turned up for this one
-        this.casts = {};
+        this.casts = nameMap();
         this.session = {
             startedAt: at,
             lastActivityAt: at,

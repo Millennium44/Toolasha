@@ -17,7 +17,7 @@
 import dataManager from '../core/data-manager.js';
 import { getDrinkConcentration } from './tea-parser.js';
 import { resolveActionContext, resolveLoadoutContext } from './action-context.js';
-import { runningAction } from './combat-actions.js';
+import { compareActionQueueOrder, runningAction } from './combat-actions.js';
 import { alchemyLevelRequirement } from './alchemy-level.js';
 import { calculateActionStats } from './action-calculator.js';
 import { calculateEfficiencyMultiplier } from './efficiency.js';
@@ -180,8 +180,40 @@ function countInventoryByHrid(inventory, hrids) {
 }
 
 /**
+ * The queue's rows of one action type, timed by the action-time engine as every other queue figure is: in order, on
+ * one running ledger, so a row stops at the materials the rows ahead leave it and an unlimited one ends with them.
+ * Nothing behind an endless row counts, since it never starts.
+ * @param {string} actionTypeHrid - e.g. "/action_types/woodcutting"
+ * @param {Array<Object>} queuedActions - The character's queue
+ * @param {Array<Object>} inventory - What is held
+ * @returns {number|null} Seconds, or null when the engine or the inventory has not loaded
+ */
+function ledgerQueueSeconds(actionTypeHrid, queuedActions, inventory) {
+    const engine = actionTimeDisplay();
+    if (!inventory?.length || !engine?.buildInventoryLookup || !engine.deductQueueActionMaterials) return null;
+    const ledger = engine.buildInventoryLookup(inventory);
+    let seconds = 0;
+    for (const action of [...queuedActions].sort(compareActionQueueOrder)) {
+        if (action.isDone) continue;
+        const details = dataManager.getActionDetails(action.actionHrid);
+        if (!details || details.type === '/action_types/combat' || action.actionHrid.includes('/combat/')) {
+            if (!action.hasMaxCount) break;
+            continue;
+        }
+        const timing = engine.calculateSingleQueueActionTime(action, details, ledger, {
+            limitCountedByMaterials: true,
+        });
+        engine.deductQueueActionMaterials(ledger, details, action, timing);
+        if (timing.isTrulyInfinite) break;
+        if (details.type === actionTypeHrid && Number.isFinite(timing.totalTime)) seconds += timing.totalTime;
+    }
+    return seconds;
+}
+
+/**
  * Calculate total remaining queue time in seconds for a given action type.
- * Only counts finite queued actions (infinite queues are skipped).
+ * The action-time engine answers when it and the inventory are loaded (see `ledgerQueueSeconds`). Without them only
+ * counted rows are added up, each for its full count.
  * Enhancing rows are timed by the action-time engine (expected attempts at the enhancing speed);
  * without the engine they are left out rather than timed with the skilling efficiency rule.
  *
@@ -199,6 +231,8 @@ export function calculateQueueTimeSeconds(actionTypeHrid) {
     const queuedActions = dataManager.getCurrentActions() || [];
     // The entry running now reads the gear worn now; every other entry runs on the loadout it was queued under
     const running = runningAction(queuedActions);
+    const timed = ledgerQueueSeconds(actionTypeHrid, queuedActions, dataManager.getInventory?.());
+    if (timed !== null) return timed;
     let totalSeconds = 0;
 
     for (const queuedAction of queuedActions) {

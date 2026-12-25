@@ -475,6 +475,24 @@ describe('fixtures where each step was already best stay as they were', () => {
         expect(chain.partialItems).toEqual(['/items/rare']);
     });
 
+    test('a pouch that decomposes into coins is not marked partial for them: a coin has no book and needs none', () => {
+        engine.itemDetails = {
+            '/items/pouch': gear([
+                ['/items/coin', 5000],
+                ['/items/term_c', 2],
+            ]),
+            '/items/coin': { alchemyDetail: null },
+            '/items/term_c': { alchemyDetail: null },
+        };
+        engine.bids = { '/items/term_c': 1000 };
+        engine.candidates = { '/items/pouch': [setup(500, 3600)] };
+        const chain = decomposeChain('/items/pouch');
+        expect(chain.netPerHour).toBeCloseTo((5000 + 1920 - 500) * 3600);
+        expect(chain.partial).toBe(false);
+        expect(chain.partialItems).toEqual([]);
+        expect(chain.partlyUnpriced).toBe(false);
+    });
+
     test('a step whose own ask is unknown is still unsolvable', () => {
         engine.itemDetails = {
             '/items/item_a': gear([['/items/term_c', 2]]),

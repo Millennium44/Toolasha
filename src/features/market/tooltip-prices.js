@@ -452,17 +452,22 @@ export function ownUseCompare(profitData, actionDetail = null) {
 
     const priceBasis = ownUseBuyBasis(profitData?.pricingMode);
     const itemPrice = profitData?.itemPrice;
-    let buy = Number(itemPrice?.[priceBasis]);
+    // A custom buy price is what the item costs this player, as it already is for the materials; 0 is free
+    const info = profitData?.itemHrid
+        ? getItemPriceInfo(profitData.itemHrid, { context: 'profit', side: 'buy' })
+        : null;
+    const custom = info?.source === 'custom';
+    let buy = Number(custom ? info.price : itemPrice?.[priceBasis]);
     // Patient +1 tick, the same move getItemPriceInfo makes for a patient buy —
     // but not on a bid estimated from the value map, which has no queue to jump
-    if (buy > 0 && priceBasis === 'bid' && !itemPrice?.bidEstimated) {
+    if (!custom && buy > 0 && priceBasis === 'bid' && !itemPrice?.bidEstimated) {
         buy = patientTickPrice(buy, 'buy', 'bid', {
             ask: Number(itemPrice?.ask),
             askEstimated: Boolean(itemPrice?.askEstimated),
             itemHrid: profitData?.itemHrid,
         });
     }
-    if (!(buy > 0)) return { make, buy: null, saves: null, cheaper: null, priceBasis };
+    if (!(buy > 0) && !custom) return { make, buy: null, saves: null, cheaper: null, priceBasis };
 
     const saves = Math.abs(buy - make);
     // Within a percent of the price you would pay the two are the same
@@ -470,7 +475,7 @@ export function ownUseCompare(profitData, actionDetail = null) {
     // not have. The band tracks the buy side deliberately: on a bid basis the
     // reference is lower, so the band narrows with the number it qualifies.
     const cheaper = saves < buy * 0.01 ? 'even' : make < buy ? 'make' : 'buy';
-    return { make, buy, saves, cheaper, priceBasis };
+    return { make, buy, saves, cheaper, priceBasis, ...(custom ? { custom } : {}) };
 }
 
 /**
@@ -486,7 +491,8 @@ export function ownUseCompare(profitData, actionDetail = null) {
 export function ownUseLine(comparison) {
     if (!comparison) return null;
     const make = formatKMB(comparison.make);
-    const basis = comparison.priceBasis === 'bid' ? 'bid' : 'ask';
+    const book = comparison.priceBasis === 'bid' ? 'bid' : 'ask';
+    const basis = comparison.custom ? 'custom' : book;
     if (comparison.buy === null) {
         return { text: `Own use: make ≈${make} (no ${basis}s)`, color: config.COLOR_TOOLTIP_INFO };
     }
@@ -3438,7 +3444,11 @@ class TooltipPrices {
         const comparison = profitData
             ? ownUseCompare(profitData, dataManager.getActionDetails?.(profitData.actionHrid) ?? null)
             : null;
-        const buyCandidates = [comparison?.buy, decompose?.requirementCosts?.[0]?.price].filter((v) => v > 0);
+        // comparison.buy is null when unpriced, so a 0 there is a custom price saying free
+        const decomposeBuy = decompose?.requirementCosts?.[0]?.price;
+        const buyCandidates = [comparison?.buy ?? null, decomposeBuy > 0 ? decomposeBuy : null].filter(
+            (v) => v !== null
+        );
         return ownUseUnitCost({
             make: comparison?.make ?? null,
             buy: buyCandidates.length > 0 ? Math.min(...buyCandidates) : null,

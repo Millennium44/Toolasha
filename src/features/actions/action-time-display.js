@@ -30,7 +30,7 @@ import { calculateEfficiencyMultiplier, getActionEfficiencyContext } from '../..
 import { getEssenceFindBonus, getRareFindParts } from '../../utils/bonus-revenue-calculator.js';
 import { processingConversions } from '../../utils/gathering-processing.js';
 import { parseGatheringQuantityBonus, parseEquipmentTalismanBuff } from '../../utils/equipment-parser.js';
-import { calculateExpPerHour } from '../../utils/experience-calculator.js';
+import { calculateExpPerHour, calculateLevelFromActions } from '../../utils/experience-calculator.js';
 import { getCommunityGatheringQuantity } from '../../utils/community-buffs.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { isMobileMode } from '../../utils/mobile.js';
@@ -46,7 +46,7 @@ import { getItemPriceInfo, getRawMarketAskPrice } from '../../utils/market-data.
 import { resolveActionContext, resolveLoadoutContext } from '../../utils/action-context.js';
 import { upgradeOutputLevels } from '../../utils/upgrade-enhancement.js';
 import { affordableActions } from '../../utils/material-calculator.js';
-import { capProfitData, liquidityMarkerHtml } from '../../utils/liquidity-cap.js';
+import { capProfitData, sellsFromProfitData, liquidityMarkerHtml } from '../../utils/liquidity-cap.js';
 import { badgeHtml, calibrationBadgeFor } from '../../utils/calibration-badge.js';
 import {
     calculateProductionActionTotalsFromBase,
@@ -59,6 +59,7 @@ import { calculateEnhancementPredictions } from '../enhancement/enhancement-xp.j
 import { calcXpPerAction } from '../alchemy/alchemy-rankings.js';
 import { BASE_SUCCESS_RATES } from '../../utils/enhancement-calculator.js';
 import { parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
+import { MIN_ACTION_TIME_SECONDS } from '../../utils/profit-constants.js';
 import { compareActionQueueOrder, runningAction } from '../../utils/combat-actions.js';
 import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
@@ -79,6 +80,7 @@ import {
 } from '../../utils/all-zones-snapshot.js';
 import { characterKey } from '../../utils/character-key.js';
 import { netInputPerAttempt } from '../../utils/transmute-self-return.js';
+import { mirrorRunSteps } from '../../utils/mirror-route.js';
 import {
     drinkEffectConcentration,
     resolveLoadoutTalismans,
@@ -2775,6 +2777,84 @@ class ActionTimeDisplay {
     }
 
     /**
+     * What one completion of a gathering or production row adds to its skill, and where that skill stands when the
+     * row starts: the character's level and experience plus what the rows ahead of it earn.
+     * Enhancing and alchemy have no fixed experience per action and answer null, as on the action panel.
+     * @param {Object} actionDetails - Action details from game data
+     * @param {Object} actionObj - The queued action
+     * @param {Object|null} inventoryLookup - The queue's running ledger, which carries the experience earned so far
+     * @param {Object|null} [actionContext] - Gear and drinks to use instead of the row's own
+     * @returns {{skillHrid: string, xpEach: number, skillLevel: number, level: number, xp: number, table: Object}|null}
+     */
+    rowSkillProgress(actionDetails, actionObj, inventoryLookup, actionContext = null) {
+        const skillHrid = actionDetails?.experienceGain?.skillHrid;
+        if (!skillHrid || !(actionDetails.experienceGain.value > 0)) return null;
+        if (actionDetails.type === '/action_types/alchemy' || actionDetails.type === '/action_types/enhancing')
+            return null;
+        const skill = dataManager.getSkills()?.find((entry) => entry.skillHrid === skillHrid);
+        const table = dataManager.getInitClientData()?.levelExperienceTable;
+        if (!skill || !table) return null;
+        const context = actionContext ?? this.queuedActionContext(actionDetails, actionObj);
+        const xpEach = calculateExpPerHour(actionDetails.hrid ?? actionObj?.actionHrid, context)?.modifiedXP;
+        if (!(xpEach > 0)) return null;
+        const xp = (skill.experience || 0) + (inventoryLookup?.xpBySkill?.[skillHrid] || 0);
+        let level = skill.level;
+        while (table[level + 1] !== undefined && xp >= table[level + 1]) level += 1;
+        return { skillHrid, xpEach, skillLevel: skill.level, level, xp, table };
+    }
+
+    /**
+     * The timed actions a gathering or production row takes for `count` queued ones. Efficiency repeats cost no
+     * time, and every level gained on the way (in this row or in one ahead of it) adds 1% to it, as the action
+     * panel's "Total time" counts it.
+     * @param {Object} actionDetails - Action details from game data
+     * @param {Object} actionObj - The queued action
+     * @param {number} count - Queued actions the row performs
+     * @param {{totalEfficiency: number, levelEfficiencyDeficit?: number}} stats - From `calculateActionStats`
+     * @param {Object|null} [inventoryLookup] - The queue's running ledger
+     * @param {Object|null} [actionContext] - Gear and drinks to use instead of the row's own
+     * @returns {number} Whole timed actions, Infinity for an endless row
+     */
+    baseActionsForRow(actionDetails, actionObj, count, stats, inventoryLookup = null, actionContext = null) {
+        const { totalEfficiency, levelEfficiencyDeficit = 0 } = stats;
+        const flat = Math.ceil(count / calculateEfficiencyMultiplier(totalEfficiency));
+        if (!Number.isFinite(count) || count <= 0) return flat;
+        const start = this.rowSkillProgress(actionDetails, actionObj, inventoryLookup, actionContext);
+        if (!start) return flat;
+        const { level, skillLevel, xp, xpEach, table } = start;
+        const levelsToCome = table[level + 1] !== undefined && xp + count * xpEach >= table[level + 1];
+        const gained = level - skillLevel;
+        if (gained <= 0 && !levelsToCome) return flat;
+        // One second an action, so the time that comes back is the number of timed actions
+        return Math.round(
+            calculateLevelFromActions(
+                level,
+                xp,
+                count,
+                totalEfficiency + Math.max(0, gained - levelEfficiencyDeficit),
+                1,
+                xpEach,
+                table,
+                Math.max(0, levelEfficiencyDeficit - gained)
+            ).timeElapsed
+        );
+    }
+
+    /**
+     * Put a row's experience on the ledger, so the rows behind it start at the level it leaves.
+     * @param {Object} inventoryLookup - The queue's running ledger
+     * @param {Object} actionDetails - Action details from game data
+     * @param {Object} actionObj - The queued action
+     * @param {number} performed - Queued actions the row performs
+     */
+    bankRowExperience(inventoryLookup, actionDetails, actionObj, performed) {
+        const progress = this.rowSkillProgress(actionDetails, actionObj, inventoryLookup);
+        if (!progress) return;
+        const earned = (inventoryLookup.xpBySkill ??= {});
+        earned[progress.skillHrid] = (earned[progress.skillHrid] || 0) + progress.xpEach * performed;
+    }
+
+    /**
      * Calculate time for a single queued action
      * @param {Object} actionObj - Action object from dataManager cache
      * @param {Object} actionDetails - Action details from dataManager
@@ -2817,7 +2897,7 @@ class ActionTimeDisplay {
                 // enhancing row inside its materials rests on the player's request, not on a
                 // material channel, and must not be labelled — or marked — as if it did.
                 if (enhancingTime.limitType) {
-                    materialLimit = enhancingTime.count;
+                    materialLimit = enhancingTime.limitCount;
                     limitType = enhancingTime.limitType;
                 }
                 // Independent of the label: an uncounted row's figure comes straight from the
@@ -2853,7 +2933,7 @@ class ActionTimeDisplay {
                 };
             }
 
-            const { actionTime, totalEfficiency } = timeData;
+            const { actionTime } = timeData;
 
             if (isInfinite) {
                 const artisanBonus = this.getArtisanBonusForAction(
@@ -2896,8 +2976,14 @@ class ActionTimeDisplay {
             }
 
             if (!isTrulyInfinite && count > 0) {
-                const avgActionsPerBaseAction = calculateEfficiencyMultiplier(totalEfficiency);
-                baseActionsNeeded = Math.ceil(count / avgActionsPerBaseAction);
+                baseActionsNeeded = this.baseActionsForRow(
+                    actionDetails,
+                    actionObj,
+                    count,
+                    timeData,
+                    inventoryLookup,
+                    options.actionContext ?? null
+                );
                 // Scoped by (id, currentCount), so this only ever subtracts for the action
                 // actually in progress — a queued action gets 0 back and is unaffected
                 const elapsedInCurrentUnit = dataManager.getElapsedSecondsInCurrentUnit(
@@ -3534,14 +3620,7 @@ class ActionTimeDisplay {
         }
 
         // Calculate time-consuming actions needed
-        let baseActionsNeeded;
-        if (!action.hasMaxCount && materialLimit !== null) {
-            // Material-limited infinite action - convert queued actions to time-consuming actions
-            baseActionsNeeded = Math.ceil(materialLimit / avgActionsPerBaseAction);
-        } else {
-            // Finite action or inventory-count infinite - remainingQueuedActions is queued actions
-            baseActionsNeeded = Math.ceil(remainingQueuedActions / avgActionsPerBaseAction);
-        }
+        const baseActionsNeeded = this.baseActionsForRow(actionDetails, action, remainingQueuedActions, stats);
         // Subtract what the in-progress base action has already run for. baseActionsNeeded
         // counts that unit as a whole one, so without this the ETA re-anchors to a fresh full
         // action on every reload/remount and walks later each time.
@@ -3656,7 +3735,7 @@ class ActionTimeDisplay {
         }
 
         // Line 3: Profit display (async, non-blocking)
-        this.updateActionBarProfit(action, remainingQueuedActions);
+        this.updateActionBarProfit(action, remainingQueuedActions, totalTimeSeconds);
 
         // Line 4: "So far this run" — synchronous, from the item flow recorder's
         // own in-memory ledger, so it draws on the same pass as the time line
@@ -3754,8 +3833,12 @@ class ActionTimeDisplay {
         // the target: the line gives the climb if none fail and names where the mirror starts
         const mirrorFrom = Math.max(1, protectFrom);
         const mirrorNotYet = usesMirror && currentLevel < mirrorFrom;
+        // A +0 item never runs with a mirror in the slot
+        const mirrorNever = usesMirror && currentLevel < 1;
 
-        const effectiveAttempts = usesMirror ? targetLevel - currentLevel : expectedAttempts;
+        const effectiveAttempts = usesMirror
+            ? mirrorRunSteps({ itemHrid, startLevel: currentLevel, targetLevel, protectFrom }).length
+            : expectedAttempts;
         const effectiveProtections = usesMirror ? 0 : expectedProtections;
 
         // Calculate current level success rate
@@ -3809,11 +3892,13 @@ class ActionTimeDisplay {
         }
         statsToAppend.push(`${actualSuccessRate.toFixed(1)}% success`);
         statsToAppend.push(
-            mirrorNotYet
-                ? `${formatWithSeparator(effectiveAttempts)} to target if none fail · ${
-                      mirrorFrom >= targetLevel ? 'mirror never used' : `mirror from +${mirrorFrom}`
-                  }`
-                : `~${formatWithSeparator(effectiveAttempts)} to target`
+            mirrorNever
+                ? 'a mirror does not run on a +0 item'
+                : mirrorNotYet
+                  ? `${formatWithSeparator(effectiveAttempts)} to target if none fail · ${
+                        mirrorFrom >= targetLevel ? 'mirror never used' : `mirror from +${mirrorFrom}`
+                    }`
+                  : `~${formatWithSeparator(effectiveAttempts)} to target`
         );
 
         if (protectFrom > 0 && effectiveProtections > 0) {
@@ -3865,7 +3950,7 @@ class ActionTimeDisplay {
      *   per-attempt costs can pay for, the same rule every other action type follows. Off by
      *   default: this helper also answers for a single, unqueued action, where the whole bag
      *   is the right basis and the requested count is what the player asked to run.
-     * @returns {Object|null} `{ count, totalTime }`, carrying `limitType` and
+     * @returns {Object|null} `{ count, totalTime }`, carrying `limitType`, `limitCount` and
      *   `materialLimitIsEstimated` as well when the cap actually bound, or null if cannot calculate
      */
     calculateEnhancingQueueTime(actionObj, actionDetails, inventoryLookup, options = {}) {
@@ -3879,18 +3964,15 @@ class ActionTimeDisplay {
 
         if (targetLevel <= currentLevel) return null;
 
-        const predictions = calculateEnhancementPredictions(
-            itemHrid,
-            currentLevel,
-            targetLevel,
-            protectFrom,
-            this.enhancementRowOptions(actionObj)
-        );
+        const predictions = calculateEnhancementPredictions(itemHrid, currentLevel, targetLevel, protectFrom, {
+            ...this.enhancementRowOptions(actionObj),
+            withAttemptsWithin: true,
+        });
         if (!predictions || predictions.expectedAttempts <= 0) return null;
 
         const perActionTime = predictions.perActionTime;
 
-        // Philosopher's Mirror guarantees success — exactly (target - current) actions
+        // With a Philosopher's Mirror in the slot the climb is one action per level, and none at all at +0
         let usesMirror = false;
         if (actionObj.secondaryItemHash) {
             const { itemHrid: secItemHrid } = this.parseItemHash(actionObj.secondaryItemHash);
@@ -3908,7 +3990,7 @@ class ActionTimeDisplay {
         // handed a request to cap, its figure *is* the material limit, and when that limit is
         // what stopped it the row has a channel to name just like a capped counted one. Without
         // it the row drew a bare `[time]` and said nothing about the materials that bound it.
-        const settle = (rawCount, estimatedFromLimit = false, bagLimit = null) => {
+        const settle = (rawCount, estimatedFromLimit = false, bagLimit = null, averageWithin = null) => {
             let finalCount = Number.isFinite(rawCount) ? Math.max(0, rawCount) : 0;
             let cap = null;
             if (options.limitCountedByMaterials && actionObj.hasMaxCount) {
@@ -3926,6 +4008,8 @@ class ActionTimeDisplay {
                     cap = capped;
                 }
             }
+            const typicalCount = finalCount;
+            if (averageWithin) finalCount = Math.min(finalCount, averageWithin(Math.min(queuedActions, paidCount)));
             const elapsed = dataManager.getElapsedSecondsInCurrentUnit(
                 actionObj.id,
                 actionObj.currentCount,
@@ -3937,9 +4021,10 @@ class ActionTimeDisplay {
                 // into it. A row that reaches its target level first is bounded by the
                 // enhancement, not by a material channel, and must not be labelled as if it
                 // were — the same rule the counted branch follows through `cap.limitType`.
-                if (bagLimit?.limitType && Number.isFinite(bagLimit.count) && finalCount >= bagLimit.count) {
+                if (bagLimit?.limitType && Number.isFinite(bagLimit.count) && typicalCount >= bagLimit.count) {
                     return {
                         count: finalCount,
+                        limitCount: bagLimit.count,
                         totalTime,
                         limitType: bagLimit.limitType,
                         materialLimitIsEstimated: estimatedFromLimit,
@@ -3953,6 +4038,7 @@ class ActionTimeDisplay {
             }
             return {
                 count: finalCount,
+                limitCount: cap.count,
                 totalTime,
                 limitType: cap.limitType,
                 materialLimitIsEstimated: cap.isEstimated || estimatedFromLimit,
@@ -3979,16 +4065,30 @@ class ActionTimeDisplay {
         // The most attempts the row can take if luck is against it, which its average says nothing about: what was
         // asked for, or what the materials pay for. A limit resting on expected protection draws is no such bound
         let longestCount = queuedActions;
+        let paidCount = Infinity;
         if (actionObj.hasMaxCount && options.limitCountedByMaterials) {
             const paid = this.capCountedRequestByMaterials(queuedActions, actionDetails, inventoryLookup, actionObj);
-            if (paid.limitType !== null && !paid.isEstimated) longestCount = paid.count;
+            if (paid.limitType !== null) {
+                paidCount = paid.count;
+                if (!paid.isEstimated) longestCount = paid.count;
+            }
         } else if (!actionObj.hasMaxCount && estimatedFromLimit) {
             longestCount = Infinity;
         }
 
         if (usesMirror) {
+            // A +0 row never runs. It names the mirror as what stops it, counted or not, so the queue total and the
+            // activity page do not take the zero for an answer that could not be worked out
+            if (currentLevel < 1) return { count: 0, totalTime: 0, limitType: 'mirror', limitCount: 0 };
+
             // A mirror guarantees the attempt, so exactly one attempt per level remains
-            const actions = Math.min(targetLevel - currentLevel, queuedActions);
+            const actions = mirrorRunSteps({
+                itemHrid,
+                startLevel: currentLevel,
+                targetLevel,
+                protectFrom,
+                maxActions: queuedActions,
+            }).length;
             return settle(actions, estimatedFromLimit, bagLimit);
         }
 
@@ -3996,8 +4096,11 @@ class ActionTimeDisplay {
         const expectedAttempts = predictions.expectedAttemptsExact ?? predictions.expectedAttempts;
         const realisticActions =
             queuedActions === Infinity ? expectedAttempts : Math.min(queuedActions, expectedAttempts);
+        // The run stops at the target or at the last attempt it may make, whichever comes first, so its average is
+        // below both: the smaller of the two read up to 1.75 times too long. The smaller one still picks the label
+        const averageWithin = (most) => predictions.expectedAttemptsWithin?.(most) ?? Infinity;
 
-        const settled = settle(realisticActions, estimatedFromLimit, bagLimit);
+        const settled = settle(realisticActions, estimatedFromLimit, bagLimit, averageWithin);
         if (!(longestCount > settled.count)) return settled;
         return { ...settled, longestSeconds: settled.totalTime + (longestCount - settled.count) * perActionTime };
     }
@@ -4561,45 +4664,39 @@ class ActionTimeDisplay {
     }
 
     /**
-     * What each step of a Philosopher's Mirror row costs, for as many steps as the bag pays for.
-     *
-     * From max(1, Protect From) up a step spends one mirror and one copy of the item one level below it (the
-     * unrefined base item for a refined one) and none of the item's enhancement costs. Below that level the
-     * mirror is kept and the step is an ordinary attempt at those costs, counted as if none fail.
+     * The steps of a Philosopher's Mirror row the bag pays for, by the rule in {@link mirrorRunSteps}. An ordinary
+     * step also needs a copy one level lower in the bag, which it does not spend.
      *
      * @param {Object} actionObj - Character action object
      * @param {Object} byEnhancedKey - Stock by `hrid::level`; read, never mutated
      * @returns {{steps: Array<Array<{itemHrid: string, level: number, count: number}>>, shortOf: string|null}} One
-     *   bill per step from the current level, and the item that stops the row before its target (null for none)
+     *   bill per step from the current level, and the item that stops the row before its target (null for none,
+     *   and for a +0 item, which no purchase would get running)
      */
     getMirrorRowSteps(actionObj, byEnhancedKey) {
         const { itemHrid, level: currentLevel } = this.parseItemHash(actionObj.primaryItemHash);
-        const targetLevel = actionObj.enhancingMaxLevel || 0;
-        const mirrorFrom = Math.max(1, actionObj.enhancingProtectionMinLevel || 0);
-        const itemDetails = dataManager.getItemDetails(itemHrid);
-        const copyHrid = itemDetails?.baseItemHrids?.[0] || itemHrid;
         // The copy on the bench is not spare
         const left = { [`${itemHrid}::${currentLevel}`]: (byEnhancedKey[`${itemHrid}::${currentLevel}`] || 0) - 1 };
+        const stock = (part) => {
+            const key = `${part.itemHrid}::${part.level}`;
+            left[key] ??= byEnhancedKey[key] || 0;
+            return key;
+        };
         const steps = [];
-        for (let level = currentLevel; level < targetLevel; level++) {
-            const bill =
-                level >= mirrorFrom
-                    ? [
-                          { itemHrid: PHILOSOPHERS_MIRROR_HRID, level: 0, count: 1 },
-                          { itemHrid: copyHrid, level: level - 1, count: 1 },
-                      ]
-                    : (itemDetails?.enhancementCosts || []).map((cost) => ({
-                          itemHrid: cost.itemHrid,
-                          level: 0,
-                          count: cost.count,
-                      }));
-            for (const part of bill) {
-                const key = `${part.itemHrid}::${part.level}`;
-                left[key] ??= byEnhancedKey[key] || 0;
+        for (const step of mirrorRunSteps({
+            itemHrid,
+            itemDetails: dataManager.getItemDetails(itemHrid),
+            startLevel: currentLevel,
+            targetLevel: actionObj.enhancingMaxLevel || 0,
+            protectFrom: actionObj.enhancingProtectionMinLevel || 0,
+        })) {
+            if (step.hold && left[stock(step.hold)] < 1) return { steps, shortOf: step.hold.itemHrid };
+            for (const part of step.spend) {
+                const key = stock(part);
                 if (left[key] < part.count) return { steps, shortOf: part.itemHrid };
                 left[key] -= part.count;
             }
-            steps.push(bill);
+            steps.push(step.spend);
         }
         return { steps, shortOf: null };
     }
@@ -5497,6 +5594,8 @@ class ActionTimeDisplay {
             performed = Math.min(performed, Math.max(0, limit.maxActions));
         }
         if (performed <= 0) return 0;
+        if (options.ignoreCatalyst !== true)
+            this.bankRowExperience(inventoryLookup, actionDetails, actionObj, performed);
         const credit = () => {
             this.creditQueueActionOutputs(inventoryLookup, actionDetails, actionObj, performed, creditStochastic);
             return performed;
@@ -5896,7 +5995,7 @@ class ActionTimeDisplay {
                             currentAction
                         );
                         if (timeData) {
-                            const { actionTime, totalEfficiency } = timeData;
+                            const { actionTime } = timeData;
                             const limitResult = this.calculateMaterialLimit(
                                 actionDetails,
                                 inventoryLookup,
@@ -5925,8 +6024,13 @@ class ActionTimeDisplay {
                             if (materialLimit !== null) {
                                 // Material-limited infinite action - calculate time
                                 count = materialLimit; // Max queued actions based on materials
-                                const avgActionsPerBaseAction = calculateEfficiencyMultiplier(totalEfficiency);
-                                baseActionsNeeded = Math.ceil(count / avgActionsPerBaseAction);
+                                baseActionsNeeded = this.baseActionsForRow(
+                                    actionDetails,
+                                    currentAction,
+                                    count,
+                                    timeData,
+                                    inventoryLookup
+                                );
                                 const elapsedInCurrentUnit = dataManager.getElapsedSecondsInCurrentUnit(
                                     currentAction.id,
                                     currentAction.currentCount,
@@ -5964,13 +6068,16 @@ class ActionTimeDisplay {
                             currentAction
                         );
                         if (timeData) {
-                            const { actionTime, totalEfficiency } = timeData;
-
-                            // Calculate average queued actions per time-consuming action
-                            const avgActionsPerBaseAction = calculateEfficiencyMultiplier(totalEfficiency);
+                            const { actionTime } = timeData;
 
                             // Calculate time-consuming actions needed
-                            baseActionsNeeded = Math.ceil(count / avgActionsPerBaseAction);
+                            baseActionsNeeded = this.baseActionsForRow(
+                                actionDetails,
+                                currentAction,
+                                count,
+                                timeData,
+                                inventoryLookup
+                            );
                             const elapsedInCurrentUnit = dataManager.getElapsedSecondsInCurrentUnit(
                                 currentAction.id,
                                 currentAction.currentCount,
@@ -6146,7 +6253,7 @@ class ActionTimeDisplay {
                         if (isReachable) accumulatedTime += enhancingTime.totalTime;
                         // Only when the cap bound, as in the non-enhancing branch below
                         if (enhancingTime.limitType) {
-                            materialLimit = enhancingTime.count;
+                            materialLimit = enhancingTime.limitCount;
                             limitType = enhancingTime.limitType;
                         }
                         // As in the shared helper: the estimate marker is not tied to a named
@@ -6167,7 +6274,7 @@ class ActionTimeDisplay {
                     const timeData = this.calculateActionTime(actionDetails, actionObj.actionHrid, actionObj);
                     if (!timeData) continue;
 
-                    const { actionTime, totalEfficiency } = timeData;
+                    const { actionTime } = timeData;
 
                     // Calculate material limit for infinite actions
                     if (isInfinite) {
@@ -6220,8 +6327,13 @@ class ActionTimeDisplay {
                         totalTime = Infinity;
                     } else {
                         // Calculate time-consuming actions needed
-                        const avgActionsPerBaseAction = calculateEfficiencyMultiplier(totalEfficiency);
-                        baseActionsNeeded = Math.ceil(count / avgActionsPerBaseAction);
+                        baseActionsNeeded = this.baseActionsForRow(
+                            actionDetails,
+                            actionObj,
+                            count,
+                            timeData,
+                            inventoryLookup
+                        );
                         totalTime = baseActionsNeeded * actionTime;
                         if (isReachable) accumulatedTime += totalTime;
                         actionTimeSeconds = totalTime;
@@ -6684,9 +6796,13 @@ class ActionTimeDisplay {
         // value is gross revenue, identical with or without the tax, so only profit mode is marked.
         if (profitData.excludeSellTax && valueMode !== 'estimated_value') this._sellTaxExcludedRows.add(action);
 
+        // Drinks are charged over the row's own time, which counts the task badge and the levels gained on the way
+        const hoursTaken = Number.isFinite(action.timeSeconds) ? action.timeSeconds / 3600 : null;
+
         if (profitData.baseOutputs) {
             const totals = calculateGatheringActionTotalsFromBase({
                 actionsCount,
+                hoursTaken,
                 actionsPerHour: profitData.actionsPerHour,
                 baseOutputs: profitData.baseOutputs,
                 bonusDrops: profitData.bonusRevenue?.bonusDrops || [],
@@ -6702,6 +6818,7 @@ class ActionTimeDisplay {
 
         const totals = calculateProductionActionTotalsFromBase({
             actionsCount,
+            hoursTaken,
             actionsPerHour: profitData.actionsPerHour,
             outputAmount: profitData.outputAmount || 1,
             outputPrice: profitData.outputPrice,
@@ -7071,7 +7188,52 @@ class ActionTimeDisplay {
         this.runElement.innerHTML = `<span style="color:#888;">${label}:</span> ${valueHtml}`;
     }
 
-    async updateActionBarProfit(action, remainingActions) {
+    /**
+     * What a gathering or production result spends on drinks an hour (0 for any other shape).
+     * @param {Object|null} profitData - From the gathering or production profit calculator
+     * @returns {number} Coins per hour
+     */
+    drinkCostPerHour(profitData) {
+        const cost = Number(profitData?.baseOutputs ? profitData.drinkCostPerHour : profitData?.totalTeaCostPerHour);
+        return Number.isFinite(cost) ? cost : 0;
+    }
+
+    /**
+     * A profit result at the pace the action really runs at. The calculators know nothing of tasks, so while the
+     * action is one, the worn task badge speeds up everything that is counted by the action, but not the drinks,
+     * which are bought by the hour. The 3 second floor of an action still holds.
+     * @param {string} actionHrid - The running action
+     * @param {Object|null} profitData - From the profit calculators; never changed
+     * @returns {{profitData: Object|null, sells: Array<Object>|null}} `sells` is what the faster pace has to sell, for
+     *   the volume cap; null when the pace is the calculator's own
+     */
+    taskBadgePace(actionHrid, profitData) {
+        const own = { profitData, sells: null };
+        const { profitPerHour, actionsPerHour } = profitData ?? {};
+        if (!(actionsPerHour > 0) || typeof profitPerHour !== 'number') return own;
+        if (!dataManager.isTaskAction?.(actionHrid)) return own;
+        const badge = 1 + (dataManager.getTaskSpeedBonus() || 0) / 100;
+        const pace = Math.min(3600 / MIN_ACTION_TIME_SECONDS, actionsPerHour * badge) / actionsPerHour;
+        if (!(pace > 1)) return own;
+        const drinks = this.drinkCostPerHour(profitData);
+        return {
+            profitData: {
+                ...profitData,
+                actionsPerHour: actionsPerHour * pace,
+                profitPerHour: (profitPerHour + drinks) * pace - drinks,
+            },
+            sells: sellsFromProfitData(profitData).map((sold) => ({ ...sold, unitsPerHour: sold.unitsPerHour * pace })),
+        };
+    }
+
+    /**
+     * Fill the action bar's "Profit: X/hr · remaining Y" line for the running action.
+     * @param {Object} action - The running action
+     * @param {number} remainingActions - Queued actions left, Infinity for an endless run
+     * @param {number|null} [remainingSeconds] - The time shown for them, which the drinks are charged over
+     * @returns {Promise<void>}
+     */
+    async updateActionBarProfit(action, remainingActions, remainingSeconds = null) {
         if (!this.profitElement) return;
         if (!config.getSetting('actionBar_showProfit')) {
             this.profitElement.innerHTML = '';
@@ -7112,7 +7274,8 @@ class ActionTimeDisplay {
             // Display seam: the quoted pace is bounded by how fast the outputs
             // actually trade. A copy — the calculators themselves stay raw for
             // every non-display consumer.
-            profitData = await capProfitData(profitData);
+            const badge = this.taskBadgePace(actionHrid, profitData);
+            profitData = await capProfitData(badge.profitData, badge.sells);
 
             if (this.activeBarProfitId !== calcId) return;
 
@@ -7161,9 +7324,15 @@ class ActionTimeDisplay {
                 const perActionBasis = Number.isFinite(profitData.uncappedProfitPerHour)
                     ? profitData.uncappedProfitPerHour
                     : profitPerHour;
-                const profitPerAction =
-                    perActionBasis / (profitData.actionsPerHour * (profitData.efficiencyMultiplier || 1));
-                const remainingProfit = profitPerAction * remainingActions;
+                const completionsPerHour = profitData.actionsPerHour * (profitData.efficiencyMultiplier || 1);
+                // Drinks are bought by the hour, so they are charged over the time shown on the bar
+                const drinksPerHour = this.drinkCostPerHour(profitData);
+                const hoursLeft = Number.isFinite(remainingSeconds)
+                    ? remainingSeconds / 3600
+                    : remainingActions / completionsPerHour;
+                const remainingProfit =
+                    ((perActionBasis + drinksPerHour) / completionsPerHour) * remainingActions -
+                    drinksPerHour * hoursLeft;
                 const remColor =
                     remainingProfit >= 0
                         ? config.getSettingValue('color_profit', '#4ade80')

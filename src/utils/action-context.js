@@ -128,13 +128,35 @@ export function resolveActionTalismans(actionTypeHrid) {
 }
 
 /**
+ * Which teas {@link resolveActionContext} counts for this action type, in words. A loadout that names no teas leaves
+ * the slotted ones in, and a tea with no stock and no time left counts for nothing, so neither is credited here.
+ * @param {string} actionTypeHrid - e.g. "/action_types/crafting"
+ * @returns {string} "with your <loadout> teas", "with the teas you have on now" or "with no teas"
+ */
+function describeActionTeas(actionTypeHrid) {
+    if (!resolveActionContext(actionTypeHrid).drinks.length) return 'with no teas';
+    const own = !runningPick(actionTypeHrid) && loadouts().getSnapshotDrinksForSkill(actionTypeHrid);
+    const name = own ? loadouts().getSnapshotInfoForSkill?.(actionTypeHrid)?.name : null;
+    return name ? `with your ${name} teas` : 'with the teas you have on now';
+}
+
+/**
  * Which gear {@link resolveActionContext} puts on for this action type, in words: the loadout it wears, or the gear
  * worn now. Read in the same tick as the context so a label never names other gear than the numbers used.
  *
  * @param {string} actionTypeHrid - e.g. "/action_types/cooking"
- * @returns {{key: string, label: string}}
+ * @returns {{key: string, label: string, teas: string}} `teas` names the drinks alone, for a figure only they change
  */
 export function describeActionContextSource(actionTypeHrid) {
+    return { ...describeGearSource(actionTypeHrid), teas: describeActionTeas(actionTypeHrid) };
+}
+
+/**
+ * The gear half of {@link describeActionContextSource}.
+ * @param {string} actionTypeHrid
+ * @returns {{key: string, label: string}}
+ */
+function describeGearSource(actionTypeHrid) {
     const pick = runningPick(actionTypeHrid);
     if (pick?.kind === 'worn' && pick.unloaded) {
         return {

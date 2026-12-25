@@ -231,6 +231,7 @@ registerRow({
             partialDrops:
                 (tokens > 0 && valuation?.isPartial ? valuation.partialDrops || 0 : 0) +
                 (tokens > 0 && valuation?.giftIsPartial ? valuation.giftPartialDrops || 0 : 0),
+            isEstimated: tokens > 0 && Boolean(valuation?.isEstimated || valuation?.giftIsEstimated),
         };
 
         const rates = measuredRates();

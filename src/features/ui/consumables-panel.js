@@ -118,6 +118,7 @@ import {
     typicalRunSeconds,
     MAX_RUNS_PLANNED,
 } from '../../utils/dungeon-readiness.js';
+import { chestsPerCompletion } from '../../utils/dungeon-chest-luck.js';
 import {
     KEY_PRICING_MODES,
     KEY_PRICING_SETTING,
@@ -1057,7 +1058,14 @@ class ConsumablesPanel {
         const keyCounts = this._partyKeyCounts(actionHrid);
         const roster = mergePartyRoster(slotMembers, [...Object.keys(keyCounts), ...this._battleNames(actionHrid)]);
 
+        // Everyone who shares the chests. A slot map with ids in it is the party as it stands; the game empties it
+        // during a run, when the names the run itself gave are what is left.
+        const disbanded = characterData.partyInfo?.party?.status === 'disbanded';
+        const filled = disbanded ? 0 : slotMembers.filter((m) => m.characterID || m.characterName).length;
+        const partySize = filled || roster.filter((m) => m.characterName).length || 1;
+
         return {
+            partySize,
             actionHrid,
             tier,
             stale,
@@ -1212,7 +1220,11 @@ class ConsumablesPanel {
         const keyCost = this._keyCost(keyHrid);
         const chest = keyHrid ? this._chestKeyStatus(context, keyHrid) : null;
 
+        const { keysPerRun, quantityRead } = this._entryKeysPerRun(context.partySize);
+
         const signature = [
+            keysPerRun,
+            quantityRead ? 1 : 0,
             context.actionHrid,
             context.tier,
             context.stale ? 1 : 0,
@@ -1247,13 +1259,14 @@ class ConsumablesPanel {
 
         // The key row never uses the measured pile: `_keyForecast`'s rate is
         // derived from chests dropped this session, and before the run there is
-        // no session. One key per clear is arithmetic, and is enough.
+        // no session. Keys per clear come from the party's share of the chests instead.
         const keyName = (keyHrid && dataManager.getItemDetails?.(keyHrid)?.name) || '';
         const keys = keyReadiness({
             itemHrid: keyHrid,
             itemName: keyName,
             held: keysHeld,
             runsPlanned: this.dungeonRuns,
+            keysPerRun,
         });
 
         const roster = context.roster.length
@@ -1290,6 +1303,7 @@ class ConsumablesPanel {
                 keysHeld: keyHrid ? heldKeys : null,
                 keyName: keyName || 'entry keys',
                 keysFrom: isSelf ? 'your inventory' : 'the party key-count message',
+                keysPerRun,
             });
         });
 
@@ -1304,6 +1318,7 @@ class ConsumablesPanel {
             dungeon: { actionHrid: context.actionHrid, name: context.name, tier: context.tier },
             runsPlanned: this.dungeonRuns,
             keys,
+            keysPerRun,
             keyCost,
             members,
             lint: lint.warnings,
@@ -1316,7 +1331,8 @@ class ConsumablesPanel {
         model.chestKeys = null;
         if (chest) {
             const runs = model.runsPlanned;
-            const expectedChests = Math.ceil(runs * (chest.ratio ?? 1) - 1e-9);
+            // Every regular and refinement chest takes a chest key, and a small party is paid more chests
+            const expectedChests = Math.ceil(runs * keysPerRun * (chest.ratio ?? 1) - 1e-9);
             model.chestKeys = {
                 itemName: chest.itemName,
                 held: chest.held,
@@ -1325,6 +1341,15 @@ class ConsumablesPanel {
                 short: Math.max(0, expectedChests - chest.held),
                 measured: chest.ratio !== null,
             };
+        }
+
+        if (!quantityRead) {
+            model.footnotes.unshift(
+                'No battle read yet, so only the community drop quantity buff is counted in the keys a clear spends: ' +
+                    'with a drop quantity bonus of your own, your keys may cover fewer runs than shown.'
+            );
+        } else if (model.members.length > 1) {
+            model.footnotes.push('The keys a clear spends are worked out with your drop quantity bonus for everyone.');
         }
 
         if (context.stale) {
@@ -1339,9 +1364,44 @@ class ConsumablesPanel {
     }
 
     /**
+     * Entry keys one clear spends: one per regular chest, five shares split between the party, with your drop
+     * quantity on top (read from the last battle; none read counts no bonus, and the card says so). The same
+     * figure is applied to every member, as the measured key rate is.
+     *
+     * @param {number} partySize - How many split the chests
+     * @returns {{keysPerRun: number, quantityRead: boolean}}
+     */
+    _entryKeysPerRun(partySize) {
+        const id = dataManager.getCurrentCharacterId?.();
+        const fought = dataManager.battleData?.players?.find((player) => player?.character?.id === id);
+        let quantity = Number(fought?.combatDetails?.combatStats?.combatDropQuantity);
+        if (!Number.isFinite(quantity)) {
+            const own = combatStatsDataCollector.getLatestData?.()?.players?.find((player) => player?.isCurrentPlayer);
+            quantity = Number(own?.combatStats?.combatDropQuantity);
+        }
+        const quantityRead = Number.isFinite(quantity);
+        // Before any battle: the community buff is readable at the door and every member has it
+        const dropQuantity = quantityRead ? quantity : this._communityDropQuantity();
+        const keysPerRun = chestsPerCompletion({ partySize, dropQuantity });
+        return { keysPerRun, quantityRead };
+    }
+
+    /**
+     * The combat drop quantity the server's community buff gives everyone now.
+     * @returns {number} 0 when the buff is off or the game data is not loaded
+     */
+    _communityDropQuantity() {
+        const hrid = '/community_buff_types/combat_drop_quantity';
+        const level = Number(dataManager.getCommunityBuffLevel?.(hrid)) || 0;
+        const buff = dataManager.getInitClientData?.()?.communityBuffTypeDetailMap?.[hrid]?.buff;
+        if (!(level > 0) || !buff) return 0;
+        return (Number(buff.flatBoost) || 0) + (Number(buff.flatBoostLevelBonus) || 0) * (level - 1);
+    }
+
+    /**
      * A member's food and drinks: the forecasts the readiness card rates them by.
      *
-     * Entry keys have their own exact one-per-clear inventory coverage on the card. Their measured chest rate is
+     * Entry keys have their own inventory coverage on the card. Their measured chest rate is
      * only used for the consumables table and must not make known food unread. No key row is a supply here: this
      * dungeon's keys are the card's own key line, and a row for another dungeon's key (the last battle was fought
      * there) spends nothing in this one.
@@ -1439,6 +1499,8 @@ class ConsumablesPanel {
             // says "to buy": that is the route the reader can always take, and
             // naming a craft nothing has priced would be the worse guess.
             const route = plan?.cheaper === 'craft' ? 'to craft' : 'to buy';
+            const perClear = this._keysPerClearText(model.keysPerRun);
+            const about = this._aboutRuns(model.keysPerRun);
             // What is missing, in the figure the rest of the script uses for a
             // shortfall: the count to go and buy, not the count to end up
             // holding. Only for you — a party member's shortfall is stated on
@@ -1449,13 +1511,14 @@ class ConsumablesPanel {
                 this._readinessLine(
                     model.keys.itemName,
                     short > 0
-                        ? `${formatWithSeparator(model.keys.held)} held · covers ${formatWithSeparator(model.keys.runsCovered)} · ${formatWithSeparator(short)} ${route}`
-                        : `${formatWithSeparator(model.keys.held)} held · covers ${formatWithSeparator(model.keys.runsPlanned)}`,
+                        ? `${formatWithSeparator(model.keys.held)} held · covers ${about}${formatWithSeparator(model.keys.runsCovered)} · ${formatWithSeparator(short)} ${route}`
+                        : // With keys to spare the plan is covered outright; "about" stays for a pile with no run over
+                          `${formatWithSeparator(model.keys.held)} held · covers ${model.keys.runsCovered > model.keys.runsPlanned ? '' : about}${formatWithSeparator(model.keys.runsPlanned)}`,
                     short > 0 ? ROW_COLORS.bad : ROW_COLORS.good,
                     short > 0
-                        ? `One entry key per clear, counted from your inventory. ${formatWithSeparator(short)} more ` +
-                              `to buy or craft for ${formatWithSeparator(model.keys.runsPlanned)} runs. This one is exact.`
-                        : 'One entry key per clear, counted from your inventory. This one is exact.'
+                        ? `${perClear} Counted from your inventory: ${formatWithSeparator(short)} more ` +
+                              `to buy or craft for ${formatWithSeparator(model.keys.runsPlanned)} runs.`
+                        : `${perClear} Counted from your inventory.`
                 )
             );
             const routeNote = this._keyRouteNote(plan);
@@ -1506,14 +1569,14 @@ class ConsumablesPanel {
                         [
                             held,
                             {
-                                text: `${formatWithSeparator(member.keyRunsCovered)} run${member.keyRunsCovered === 1 ? '' : 's'}`,
+                                text: `${this._aboutRuns(model.keysPerRun)}${formatWithSeparator(member.keyRunsCovered)} run${member.keyRunsCovered === 1 ? '' : 's'}`,
                                 color: short ? ROW_COLORS.bad : COLORS.textDim,
                             },
                             { text: 'food unknown', color: COLORS.textDim },
                             shortSegment,
                         ],
-                        `Keys stated by ${member.keysFrom} — one per clear, so they cover ` +
-                            `${formatWithSeparator(member.keyRunsCovered)} ` +
+                        `Keys stated by ${member.keysFrom}. ${this._keysPerClearText(model.keysPerRun)} They cover ` +
+                            `${this._aboutRuns(model.keysPerRun)}${formatWithSeparator(member.keyRunsCovered)} ` +
                             `runs. Food and drinks are incomplete: ${member.unknown}.`
                     )
                 );
@@ -1523,7 +1586,8 @@ class ConsumablesPanel {
             const runs =
                 limit.runs === null
                     ? shortDuration(limit.secondsLeft)
-                    : `${formatWithSeparator(limit.runs)} run${limit.runs === 1 ? '' : 's'}`;
+                    : `${limit.source === 'keys' ? this._aboutRuns(model.keysPerRun) : ''}` +
+                      `${formatWithSeparator(limit.runs)} run${limit.runs === 1 ? '' : 's'}`;
             section.appendChild(
                 this._memberLine(
                     label,
@@ -1546,7 +1610,8 @@ class ConsumablesPanel {
             const when =
                 first.runsCovered === null
                     ? shortDuration(first.secondsLeft)
-                    : `${formatWithSeparator(first.runsCovered)} run${first.runsCovered === 1 ? '' : 's'}`;
+                    : `${first.source === 'keys' ? this._aboutRuns(model.keysPerRun) : ''}` +
+                      `${formatWithSeparator(first.runsCovered)} run${first.runsCovered === 1 ? '' : 's'}`;
             // The sample size is on the face of it, not only in the tooltip:
             // "you stop first" out of one readable member is a much weaker
             // claim than out of five, and it must look it. A member counted
@@ -1585,7 +1650,8 @@ class ConsumablesPanel {
      *
      * The chests per run are measured from this session's loot when a regular chest has dropped:
      * regular and refinement chests both take a chest key, so the ratio of all chests to regular ones
-     * is the chests a clear earns. Without a measurement it is one per clear, which is the floor.
+     * is the chests a clear earns for each regular one. Without a measurement it counts the regular chests
+     * alone, which is the floor.
      *
      * @param {Object} context - From `_dungeonContext`
      * @param {string} keyHrid - The dungeon's entry key
@@ -1623,6 +1689,27 @@ class ConsumablesPanel {
     }
 
     /**
+     * @param {number} perRun - Entry keys one clear spends
+     * @returns {string} The sentence that says so
+     */
+    _keysPerClearText(perRun) {
+        const shown = Math.round(perRun * 10) / 10;
+        const spread = this._aboutRuns(perRun)
+            ? ' A share that is not whole is paid as whole chests by chance, so runs covered are an average.'
+            : '';
+        return `A clear spends one entry key per chest it pays, about ${formatWithSeparator(shown)} a clear here.${spread}`;
+    }
+
+    /**
+     * A share that is not whole is paid as whole chests by chance, so a run count made from it is an average.
+     * @param {number} perRun - Entry keys one clear spends on average
+     * @returns {string} 'about ' before such a count, '' when every clear spends the same
+     */
+    _aboutRuns(perRun) {
+        return Math.abs(perRun - Math.round(perRun)) > 1e-9 ? 'about ' : '';
+    }
+
+    /**
      * The chest-key line of the readiness card: chests the plan earns, keys held, keys short.
      * @param {Object} model - From `_readinessModel`
      * @returns {HTMLElement|null}
@@ -1640,7 +1727,7 @@ class ConsumablesPanel {
             chest.short > 0 ? ROW_COLORS.bad : ROW_COLORS.good,
             (chest.measured
                 ? "Chests per run measured from this session's drops (regular and refinement chests both take a chest key)."
-                : 'No chest has dropped yet this session, so this assumes one chest per run — refinement chests would add more.') +
+                : 'No chest has dropped yet this session, so this counts regular chests only — refinement chests would add more.') +
                 '\nRunning out of chest keys does not stop a run; it leaves chests unopened.'
         );
     }
