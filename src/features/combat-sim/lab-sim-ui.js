@@ -11786,6 +11786,15 @@ class LabSimUI {
                     )
                 );
             }
+            if (detail.freedCreditCapped) {
+                parts.push(
+                    line(
+                        `Resale credit capped at what the upgrade costs: the after-tax resale of ${money(detail.freedRawCredit)} ` +
+                            'for what it frees looks out of line with the market.',
+                        '#ff9800'
+                    )
+                );
+            }
         }
 
         // A mirror that spends the worn piece instead of selling it: the sale given up is not a line of the

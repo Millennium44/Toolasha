@@ -143,6 +143,26 @@ describe('refine and enhance rows name the resale credit that lands the Cost', (
     });
 });
 
+describe('an enhance whose freed piece has an outlier bid', () => {
+    // From explainUpgradeCost: a 50M enhance frees a piece bid at 300M, so the credit is held to the 50M
+    const detail = {
+        source: 'sim',
+        enhancementPath: true,
+        buys: [],
+        credits: [{ hrid: '/items/mace', name: 'Mace', enhancementLevel: 3, price: 300_000_000 }],
+        gross: 50_000_000,
+        credit: 50_000_000,
+        net: 0,
+        freedCreditCapped: true,
+        freedRawCredit: 300_000_000,
+    };
+
+    test('the line says the resale was cut to the cost, not that the upgrade is free', () => {
+        const [line] = compactCostLines(detail, { isEnhancement: true, fromLevel: 5, toLevel: 7 });
+        expect(line.text).toContain('less 50.0M for your +3 sold = 0 (resale capped at the purchase)');
+    });
+});
+
 describe('a swap that keeps one piece and sells another', () => {
     const detail = {
         source: 'market',

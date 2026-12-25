@@ -157,7 +157,8 @@ function creditClause(detail, market) {
         out += market
             ? `, sell your ${levels || 'current piece'} for ${money(amount)} after tax = ${money(detail.net)}`
             : `, less ${money(amount)}${levels ? ` for your ${levels} sold` : ' resale'} = ${money(detail.net)}`;
-        if (detail.creditCapped) out += ' (resale capped at the purchase)';
+        // `freedCreditCapped`: the pieces an enhance frees, held to what the row costs in the same way
+        if (detail.creditCapped || detail.freedCreditCapped) out += ' (resale capped at the purchase)';
     }
     if (unsold.length) {
         const levels = unsold.map((credit) => `+${credit.enhancementLevel}`).join(' and ');

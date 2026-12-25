@@ -4795,6 +4795,19 @@ describe('the cost breakdown', () => {
         expect(html).toContain('credit = 7,000,000');
     });
 
+    test('a freed piece whose bid was cut to the cost says so', () => {
+        const html = ui._renderCostBreakdown({
+            buys: [],
+            credits: [{ name: 'Mace', enhancementLevel: 3, price: 300_000_000 }],
+            gross: 50_000_000,
+            net: 0,
+            freedCreditCapped: true,
+            freedRawCredit: 300_000_000,
+        });
+        expect(html).toContain('Resale credit capped at what the upgrade costs');
+        expect(html).toContain('300,000,000');
+    });
+
     test('a priced credit still reads as money back', () => {
         const html = ui._renderCostBreakdown({
             buys: [{ name: 'Fire Top', enhancementLevel: 7, price: 5_000_000 }],
