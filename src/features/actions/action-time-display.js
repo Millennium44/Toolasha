@@ -3768,6 +3768,8 @@ class ActionTimeDisplay {
         let limitingItemHrid = null;
         // A limit that rests on the expected protection draw is not an exact count of actions
         let materialLimitIsEstimated = false;
+        // A mirror row whose bag covers the whole climb is ended by its target, which the line must not call materials
+        let endsAtTarget = false;
 
         if (!action.hasMaxCount) {
             // Infinite action — one limit, covering both the per-attempt enhancement costs and
@@ -3779,6 +3781,7 @@ class ActionTimeDisplay {
             const limitResult = this.calculateMaterialLimit(actionDetails, inventoryLookup, 0, action);
             if (limitResult) {
                 materialLimit = limitResult.maxActions;
+                endsAtTarget = limitResult.limitType === null;
                 // Extract item HRID from limitType (e.g. "material:/items/foo" → "/items/foo")
                 if (limitResult.limitType?.startsWith('material:')) {
                     limitingItemHrid = limitResult.limitType.slice('material:'.length);
@@ -3833,9 +3836,10 @@ class ActionTimeDisplay {
             const clockTime = formatCompletionTime(completionTime, !isToday);
 
             const itemIconHtml = this.getItemIconHtml(limitingItemHrid);
-            const matsLabel = itemIconHtml ? `${itemIconHtml}:` : 'Mats:';
+            const matsLabel = endsAtTarget ? '' : itemIconHtml ? `${itemIconHtml}:` : 'Mats:';
             const timeText = buildActionTimeText(timeRemainingMode, timeStr, clockTime);
-            this.displayElement.innerHTML = `<span style="display: inline-flex; flex-wrap: nowrap; align-items: baseline; gap: 0.25em;"><span>⏱</span>${matsLabel} ${timeText} (${materialLimitIsEstimated ? '~' : ''}${formatWithSeparator(materialLimit)} actions)</span>`;
+            const labelled = [matsLabel, timeText].filter(Boolean).join(' ');
+            this.displayElement.innerHTML = `<span style="display: inline-flex; flex-wrap: nowrap; align-items: baseline; gap: 0.25em;"><span>⏱</span>${labelled} (${materialLimitIsEstimated ? '~' : ''}${formatWithSeparator(materialLimit)} actions)</span>`;
         } else {
             this.displayElement.innerHTML = '';
         }

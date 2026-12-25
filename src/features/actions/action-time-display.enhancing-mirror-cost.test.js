@@ -186,3 +186,25 @@ describe('a mirror row costs mirrors and copies, not materials', () => {
         });
     });
 });
+
+describe("the action bar's line for an unlimited mirror row", () => {
+    const line = (inventory) => {
+        game.inventory = inventory;
+        actionTimeDisplay.displayElement = document.createElement('div');
+        actionTimeDisplay.buildEnhancingDisplay(row(), game.actionDetails[ENHANCE], document.createElement('div'));
+        return actionTimeDisplay.displayElement.textContent;
+    };
+    const copies = [stack(BOOTS, 1, 2), stack(BOOTS, 2, 3), stack(BOOTS, 1, 4)];
+
+    test('a row its target stops does not read as running out of materials', () => {
+        const text = line([stack(MIRROR, 5), ...copies]);
+        expect(text).toContain('(3 actions)');
+        expect(text).not.toContain('Mats');
+    });
+
+    test('a row the mirrors stop still says so', () => {
+        const text = line([stack(MIRROR, 2), ...copies]);
+        expect(text).toContain('Mats:');
+        expect(text).toContain('(2 actions)');
+    });
+});
