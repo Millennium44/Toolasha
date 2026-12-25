@@ -2330,6 +2330,7 @@ describe('restoring a backup says whether it worked', () => {
         expect(button.textContent).toBe('Saved, incomplete');
         expect(mocks.downloads.at(-1)).toMatch(/-incomplete\.json$/);
         expect(globalThis.alert.mock.calls.at(-1)[0]).toContain('xpHistory (1 record)');
+        expect(globalThis.alert.mock.calls.at(-1)[0]).toContain('only with this version of Toollennium or a newer one');
 
         globalThis.alert.mockClear();
         await settingsUI.handleFullBackup(button);

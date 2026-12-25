@@ -104,7 +104,7 @@ async function maybeShow() {
             if (missing) {
                 showToast(
                     `This backup is not complete. Left out, because they are damaged on this device: ${missing}. ` +
-                        'Everything else was saved.',
+                        'Everything else was saved. Restore this file only with this version or a newer one.',
                     { kind: 'warn', duration: 0 }
                 );
             }

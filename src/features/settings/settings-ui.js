@@ -2248,7 +2248,9 @@ class SettingsUI {
                 alert(
                     `This backup is not complete. Left out, because they are damaged on this device: ${missing}. ` +
                         'Everything else was saved. Keep any older backup that may still hold them; ' +
-                        'Settings → Diagnostics names each one.'
+                        'Settings → Diagnostics names each one.\n\n' +
+                        'Restore this file only with this version of Toollennium or a newer one: an older version ' +
+                        'can overwrite good data that belongs with the records left out.'
                 );
             }
         } catch (error) {
