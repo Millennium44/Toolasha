@@ -258,10 +258,7 @@ describe('two supplies low at once', () => {
             players: [
                 {
                     isCurrentPlayer: true,
-                    breakdown: [
-                        eating('/items/cheese', 'Cheese', cheese, 1),
-                        eating('/items/tea', 'Tea', tea, 1),
-                    ],
+                    breakdown: [eating('/items/cheese', 'Cheese', cheese, 1), eating('/items/tea', 'Tea', tea, 1)],
                 },
             ],
         };
