@@ -148,12 +148,18 @@ export async function calculateItemValueDetailed(item, priceCache = null, credit
                     // Cache the result
                     if (cacheable) networthCache.set(itemHrid, enhancementLevel, itemValue, partial);
                 } else {
-                    // Enhancement calculation failed, fallback to base item price
                     console.warn('[Networth] Enhancement calculation failed for:', itemHrid, '+' + enhancementLevel);
-                    ({ price: itemValue, partial } = priceWithPartial(itemHrid, 0, priceCache, creditRates));
-                    // The +0 figure stands in for an enhanced piece: a floor, never a complete price. An
-                    // untradable cape keeps its own rule (its fallback says whether it is partial)
-                    if (cacheable) partial = true;
+                    // No cost to put ahead of the market: the level's own price is the value, as below the
+                    // cost rule's minimum level. Only a level nothing prices falls back to the base item
+                    const levelPrice = getMarketPrice(itemHrid, enhancementLevel, priceCache, creditRates);
+                    if (levelPrice > 0) {
+                        itemValue = levelPrice;
+                    } else {
+                        ({ price: itemValue, partial } = priceWithPartial(itemHrid, 0, priceCache, creditRates));
+                        // The +0 figure stands in for an enhanced piece: a floor, never a complete price. An
+                        // untradable cape keeps its own rule (its fallback says whether it is partial)
+                        if (cacheable) partial = true;
+                    }
                 }
             }
         } else {
@@ -1113,6 +1119,14 @@ async function calculateItemValuesParallel(items, priceCache, gameData, creditRa
                       capeParams ??= benchParamsFor(item.itemHrid);
                   }
 
+                  // Each piece's own-level price at the pricing mode, for the worker's own fallback: the price
+                  // map only knows the levels the order book lists, and the game may value one it does not
+                  const levelPrices = {};
+                  for (const { itemHrid, enhancementLevel } of itemsNeedingWorkers) {
+                      const price = getMarketPrice(itemHrid, enhancementLevel, priceCache, creditRates);
+                      if (price > 0) levelPrices[`${itemHrid}:${enhancementLevel}`] = price;
+                  }
+
                   try {
                       // The worker reports which of its items are partial crafting bills
                       // (indexes into itemsNeedingWorkers) through the last argument
@@ -1120,7 +1134,14 @@ async function calculateItemValuesParallel(items, priceCache, gameData, creditRa
                       const values = await calculateItemValueBatch(
                           itemsNeedingWorkers,
                           priceMap,
-                          { useHighEnhancementCost, minLevel, enhancementParams, capeFallbacks, capeParams },
+                          {
+                              useHighEnhancementCost,
+                              minLevel,
+                              enhancementParams,
+                              capeFallbacks,
+                              capeParams,
+                              levelPrices,
+                          },
                           gameData,
                           partialIndexes
                       );

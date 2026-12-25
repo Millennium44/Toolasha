@@ -567,6 +567,9 @@ function calculateItemValue(data) {
             if (cost !== null && cost > 0) {
                 itemValue = cost;
                 if (pathFlags.partial) flags.partial = true;
+            } else if (priceMap[itemHrid + ':' + enhancementLevel] > 0) {
+                // No cost to put ahead of the market: the level's own price, as the main thread falls back
+                itemValue = priceMap[itemHrid + ':' + enhancementLevel];
             } else {
                 // Fallback to base item price, production cost or shop price
                 itemValue = fallbackBasePrice(itemHrid, priceMap, recipes, shopCosts, flags, inputPrices);
@@ -814,6 +817,10 @@ export async function calculateItemValueBatch(items, priceMap, configOptions, ga
     for (const item of items) {
         const levelKey = `${item.itemHrid}:${item.enhancementLevel || 0}`;
         if (levelKey in priceMap) prunedPriceMap[levelKey] = priceMap[levelKey];
+        // The caller's own reading of the level's price, which also covers a level the price map has no key for
+        else if (configOptions.levelPrices?.[levelKey] > 0) {
+            prunedPriceMap[levelKey] = configOptions.levelPrices[levelKey];
+        }
     }
 
     // The shop's coin price of each enhanced piece in the batch: the last fallback the main thread's

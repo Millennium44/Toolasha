@@ -421,6 +421,63 @@ describe('calculateItemValue', () => {
         expect(value).toBe(50000);
     });
 
+    describe('a +13 and up piece whose enhancement cost cannot be built (an unpriced input)', () => {
+        const PIECE = { itemHrid: '/items/sword', enhancementLevel: 14, count: 2 };
+        beforeEach(() => {
+            mocks.settings.networth_highEnhancementUseCost = true;
+            mocks.settings.networth_highEnhancementMinLevel = 13;
+            mocks.settings.networth_valueSource = 'orderBook';
+            mocks.settings.networth_pricingMode = 'bid';
+            mocks.enhancementPaths['/items/sword:14'] = 4200;
+            mocks.partialPaths.add('/items/sword:14');
+        });
+        const base = ['/items/sword:0', { ask: 1000, bid: 900 }];
+
+        test("is worth its own level's price, a whole one, not the +0 price", async () => {
+            const cache = new Map([base, ['/items/sword:14', { ask: 9000, bid: 8000 }]]);
+            expect(await calculateItemValueDetailed(PIECE, cache)).toEqual({ value: 16000, partial: false });
+        });
+
+        test("takes the game's value for a level the order book does not list", async () => {
+            mocks.marketValues = { marketValuesVersion: 1, marketItemValues: { '/items/sword': { 14: 7000 } } };
+            expect(await calculateItemValueDetailed(PIECE, new Map([base]))).toEqual({ value: 14000, partial: false });
+        });
+
+        test('keeps the +0 price as a floor when only the other side of its level is quoted', async () => {
+            const cache = new Map([base, ['/items/sword:14', { ask: 9000, bid: null }]]);
+            expect(await calculateItemValueDetailed(PIECE, cache)).toEqual({ value: 1800, partial: true });
+        });
+
+        test('the sweep hands the worker those same own-level prices', async () => {
+            mocks.itemDetails['/items/sword'] = { itemLevel: 10, name: 'Sword' };
+            mocks.initData = { houseRoomDetailMap: {}, actionDetailMap: {} };
+            mocks.batchPrices['/items/sword:14'] = { ask: 9000, bid: 8000 };
+            mocks.marketValues = { marketValuesVersion: 1, marketItemValues: { '/items/sword': { 16: 7000 } } };
+            mocks.combinedData = {
+                characterItems: [14, 15, 16].map((enhancementLevel) => ({
+                    itemHrid: '/items/sword',
+                    enhancementLevel,
+                    count: 1,
+                    itemLocationHrid: '/item_locations/inventory',
+                })),
+                myMarketListings: [],
+                characterHouseRoomMap: {},
+                characterAbilities: [],
+                abilityCombatTriggersMap: {},
+                itemDetailMap: mocks.itemDetails,
+            };
+            workerBatch.mockClear();
+            workerBatch.mockResolvedValue([1, 2, 3]);
+            await calculateNetworth();
+
+            // +15 has no price of its own and is left out, so the worker falls back to the +0 one
+            expect(workerBatch.mock.calls[0][2].levelPrices).toEqual({
+                '/items/sword:14': 8000,
+                '/items/sword:16': 7000,
+            });
+        });
+    });
+
     test('high-enhancement items stay on market pricing below the configured minimum level', async () => {
         mocks.settings.networth_highEnhancementUseCost = true;
         mocks.settings.networth_highEnhancementMinLevel = 13;
@@ -2752,7 +2809,12 @@ describe('a total never reads as whole when it rests on a missing price', () => 
         mocks.enhancementPaths[`${SWORD_HRID}:12`] = 90000;
         mocks.partialPaths.add(`${SWORD_HRID}:12`);
 
-        expect(await calculateItemValueDetailed({ itemHrid: SWORD_HRID, enhancementLevel: 12, count: 1 })).toEqual({
+        // The +0 book only: no +12 quote exists
+        const priceCache = new Map([[`${SWORD_HRID}:0`, { ask: 1000, bid: 900 }]]);
+
+        expect(
+            await calculateItemValueDetailed({ itemHrid: SWORD_HRID, enhancementLevel: 12, count: 1 }, priceCache)
+        ).toEqual({
             value: 1000,
             partial: true,
         });
