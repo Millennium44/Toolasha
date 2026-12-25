@@ -2611,7 +2611,9 @@ class OverlayPanel {
      * @returns {string} One of `ACTIVITY`
      */
     _activityFor(name) {
-        const stored = (this.settings.layoutActivity || {})[name];
+        const chosen = this.settings.layoutActivity || {};
+        // Layout names are typed by the player, and "constructor" is one
+        const stored = Object.hasOwn(chosen, name) ? chosen[name] : null;
         if (stored) return stored;
         return isPreset(name) ? PRESET_LAYOUTS[name].activity : ACTIVITY.NONE;
     }
@@ -4752,7 +4754,7 @@ class OverlayPanel {
      * @returns {Object} `{ [layoutName]: activity }`
      */
     _activityMappings(saved) {
-        const mappings = {};
+        const mappings = Object.create(null);
         for (const name of [...saved, ...Object.keys(PRESET_LAYOUTS)]) {
             // A saved layout shadowing a preset is listed once, with whatever
             // the player said about it — the same precedence the dropdown uses
