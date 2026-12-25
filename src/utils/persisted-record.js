@@ -41,7 +41,7 @@
  * transaction (`storage.update`), which IndexedDB serializes across every tab,
  * so each fold sees whatever the other tab committed. The coalescing window
  * `storage.set`'s debounce gave is kept by delaying the save itself
- * ({@link ATOMIC_DEFER_MS}): the fold runs when the write does, not when it
+ * ({@link ATOMIC_DEFER_MS}, or the record's own `deferMs`): the fold runs when the write does, not when it
  * was asked for. Storage's flushes cannot see a delay that is not theirs, so a
  * hidden tab, a closing page, a sync flush and a character switch each land
  * the waiting save from here. A write that does not commit leaves the record
@@ -79,6 +79,32 @@ const ATOMIC_DEPARTING_RETRIES = 5;
 const atomicRecords = new Set();
 let atomicLifecycleHooked = false;
 
+/** Records that are not atomic and have a save asked for and not yet handed to storage */
+const unhandedRecords = new Set();
+let unhandedHooked = false;
+
+/**
+ * On a reload, Chromium lands nothing first opened at `pagehide`; what is opened at `beforeunload` does land. The
+ * page may still stay (the unload can be called off), so only do here what a page that stays can live with.
+ */
+function onBeforeUnload(listener) {
+    if (typeof window !== 'undefined') window.addEventListener?.('beforeunload', listener);
+}
+
+/**
+ * A plain save waits its turn behind the one before it, which answers only when its debounced write lands, and a
+ * page closed in that wait had never handed the newer save to storage. Write those as the page closes.
+ */
+function hookUnhanded() {
+    if (unhandedHooked || typeof storage.onBeforeTeardown !== 'function') return;
+    unhandedHooked = true;
+    const write = () => {
+        for (const record of unhandedRecords) record._writeUnhandedBeforeTeardown();
+    };
+    storage.onBeforeTeardown(write);
+    onBeforeUnload(write);
+}
+
 /**
  * Every record that asked to be told of a sync pull (`onPulled`). One subscriber to the sync serves them
  * all; it is made when the first such record is created.
@@ -104,9 +130,12 @@ function hookAtomicLifecycle() {
     if (atomicLifecycleHooked) return;
     atomicLifecycleHooked = true;
     if (typeof storage.onBeforeTeardown === 'function') {
-        storage.onBeforeTeardown(() => {
+        const write = () => {
             for (const record of atomicRecords) record._writeBeforeTeardown();
-        });
+        };
+        storage.onBeforeTeardown(write);
+        // The close's own write, not `_releaseDeferred()`: that one awaits `prepare` before it opens its transaction
+        onBeforeUnload(write);
     }
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
         document.addEventListener('visibilitychange', () => {
@@ -369,7 +398,10 @@ function mergeKeyedArrays(base, stored, held, options) {
  *   tombstones, say). Resolving `false` says that read could not be made, and stands the load
  *   or save down exactly as an unreadable probe does; a reset during it does the same.
  * @param {boolean} [options.atomic=false] - Fold and write in one `storage.update` transaction,
- *   delayed by {@link ATOMIC_DEFER_MS} unless `immediate` (see the module header)
+ *   delayed by `deferMs` unless `immediate` (see the module header)
+ * @param {number} [options.deferMs=3000] - Atomic records only: how long a save waits for others to join it,
+ *   counted from the first (later ones do not restart it). A browser that dies without closing the page loses up
+ *   to this much, so raise it only for a large record of small losses. Retries of a failed write do not use it
  * @param {(record: Object) => (void|Promise<void>)} [options.onPulled] - Called after a sync pull has
  *   written this record's key under a running page and the record has been loaded, so the owner can
  *   take the pulled data in. Not called for a pull of another character's key, nor before the first
@@ -401,6 +433,7 @@ export function createPersistedRecord({
     label = 'PersistedRecord',
     prepare = null,
     atomic = false,
+    deferMs = ATOMIC_DEFER_MS,
     mergeAfterReset = null,
     onPulled = null,
     onCommitted = null,
@@ -452,7 +485,7 @@ export function createPersistedRecord({
      * @returns {boolean}
      */
     const isAtomic = () => atomic && typeof storage.update === 'function';
-    const deferMs = atomic && !immediate ? ATOMIC_DEFER_MS : 0;
+    const saveDelay = atomic && !immediate ? deferMs : 0;
     /** The delayed save that every save asked for meanwhile joins: `{promise, resolve, timer}` */
     let deferred = null;
     /** An atomic save has been asked for and its transaction not yet opened */
@@ -803,7 +836,7 @@ export function createPersistedRecord({
          * returns the waiting one, since that will fold in the memory of the
          * moment it runs.
          *
-         * An `atomic` record's save waits {@link ATOMIC_DEFER_MS} first (not
+         * An `atomic` record's save waits `deferMs` first (not
          * when `immediate`), and every save asked for meanwhile joins it.
          * @param {Object} [options]
          * @param {boolean} [options.overwrite=false] - Write memory as-is; for
@@ -815,8 +848,8 @@ export function createPersistedRecord({
             if (overwrite || !isAtomic()) return record._queueSave({ overwrite, onLanded });
             if (!unwritten) unwrittenKey = key();
             unwritten = true;
-            if (deferMs === 0) return record._queueSave({ overwrite: false });
-            return deferred ? deferred.promise : armDeferred(deferMs);
+            if (saveDelay === 0) return record._queueSave({ overwrite: false });
+            return deferred ? deferred.promise : armDeferred(saveDelay);
         },
 
         /**
@@ -851,8 +884,42 @@ export function createPersistedRecord({
             const waiting = deferred;
             deferred = null;
             if (waiting) clearTimeout(waiting.timer);
-            directWrite = issueUpdate(key(), generation, mergeBeforeTeardown || merge);
+            // Under the key it was asked for: the character id can have moved with no `reset()` yet
+            directWrite = issueUpdate(unwrittenKey ?? key(), generation, mergeBeforeTeardown || merge);
             waiting?.resolve(directWrite);
+        },
+
+        /**
+         * The page is closing: write each save storage has not been handed, this character's from memory and a
+         * departed one's from the copy `reset()` kept, in a transaction opened now. A record whose merge needs an
+         * awaited `prepare` cannot, unless it names a fold that does without.
+         */
+        _writeUnhandedBeforeTeardown() {
+            if (typeof storage.update !== 'function') return;
+            const written = new Set();
+            for (const meta of queuedSaves) {
+                const departed = meta.askedIn !== generation;
+                if (departed && !meta.snapshot) continue;
+                const value = departed ? meta.snapshot.value : memory;
+                const fold = departed ? mergeAfterReset || merge : mergeBeforeTeardown || merge;
+                if (written.has(value) || (prepare && !(departed ? mergeAfterReset : mergeBeforeTeardown))) continue;
+                written.add(value);
+                storage.update(
+                    departed ? meta.snapshot.key : meta.key,
+                    (current, found) => (!found || current == null ? value : fold(current, value)),
+                    store
+                );
+            }
+        },
+
+        /**
+         * A save left `queuedSaves`: nothing more to write for it at a page close.
+         * @param {Object} meta
+         * @private
+         */
+        _handed(meta) {
+            queuedSaves.delete(meta);
+            if (queuedSaves.size === 0) unhandedRecords.delete(record);
         },
 
         /**
@@ -898,6 +965,8 @@ export function createPersistedRecord({
             const meta = { askedIn, key: askedKey, snapshot: undefined };
             if (!overwrite && !isAtomic()) {
                 queuedSaves.add(meta);
+                unhandedRecords.add(record);
+                hookUnhanded();
                 meta.owner = record;
                 meta.done = new Promise((resolve) => {
                     meta.finish = resolve;
@@ -959,7 +1028,7 @@ export function createPersistedRecord({
                             memoryVersion += 1;
                         }
                     }
-                    queuedSaves.delete(meta);
+                    record._handed(meta);
                     // Resolved before the call: `set` queues the value synchronously
                     // when the database is open, ahead of any flush this wakes.
                     handOff();
@@ -975,13 +1044,16 @@ export function createPersistedRecord({
                         // A merge that needs an awaited `prepare` cannot run inside a transaction
                         overwrite || prepare
                             ? { onLanded: overwrite ? onLanded : undefined }
-                            : { fold: (stored, held) => (stored === undefined ? held : merge(stored, held)) }
+                            : {
+                                  fold: (stored, held) => (stored === undefined ? held : merge(stored, held)),
+                                  keepFailed: true,
+                              }
                     );
                 } catch (error) {
                     console.error(`[${label}] Saving ${base} failed:`, error);
                     return false;
                 } finally {
-                    queuedSaves.delete(meta);
+                    record._handed(meta);
                     if (meta.slot) {
                         const open = openSavesByKey.get(meta.slot);
                         open?.delete(meta);
@@ -1001,7 +1073,7 @@ export function createPersistedRecord({
              * @returns {Promise<boolean>} Whether a write landed
              */
             const writeDeparting = async () => {
-                queuedSaves.delete(meta);
+                record._handed(meta);
                 const box = meta.snapshot;
                 if (box === undefined || (prepare && !mergeAfterReset)) return false;
                 handOff();
@@ -1010,6 +1082,7 @@ export function createPersistedRecord({
                     const fold = mergeAfterReset || merge;
                     box.landing = storage.set(box.key, box.value, store, immediate, {
                         fold: (stored, held) => (stored === undefined ? held : fold(stored, held)),
+                        keepFailed: true,
                     });
                 }
                 return await box.landing;
@@ -1326,12 +1399,12 @@ function createThreeWayRecord({ merge, threeWay, ...options }) {
     /**
      * Hand an ask to storage. Synchronous up to `storage.set`, which queues it at once when the database is
      * open, so every flush from here on reaches it.
-     * @param {{key: string, value: *, line: ?Object, under: ?Object}} fields - What is asked
+     * @param {{key: string, value: *, line: ?Object, under: ?Object}} fields - What is asked (`view` is noted here)
      * @returns {Promise<boolean>} Whether a write that carries it landed
      */
     const land = (fields) => {
         const seq = ++lastSeq;
-        const ask = { ...fields, seq, folded: false, refused: false };
+        const ask = { ...fields, seq, view: epoch, folded: false, refused: false };
         unlanded.set(ask.key, ask);
         const fold = (stored) => {
             ask.refused = false;
@@ -1451,11 +1524,16 @@ function createThreeWayRecord({ merge, threeWay, ...options }) {
         const viewLine = trustMemory && copy ? line : null;
         const key = viewLine ? viewLine.key : keyNow();
         const waiting = unlanded.get(key);
+        // An ask of this same view (same line, no load or reset since) is carried or undone by this value, but
+        // what lies beneath it is not: that comes along. Any other ask goes beneath whole. Judged by the line
+        // alone, two asks without one read as the same view across a switch away and back, and the second save
+        // replaced the first in storage's queue, losing everything the first stood on
+        const sameView = waiting && waiting.line === viewLine && waiting.view === epoch;
         return land({
             key,
             value: copy ? copy.value : record.get(),
             line: viewLine,
-            under: waiting && waiting.line !== viewLine ? waiting : null,
+            under: !waiting ? null : sameView ? waiting.under : waiting,
         });
     };
     record.flushed = async () => {

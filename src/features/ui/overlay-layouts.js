@@ -43,6 +43,7 @@
  * them is a rule you can only test by lying about the clock.
  */
 
+import storage from '../../core/storage.js';
 import { serverNow } from '../../core/server-clock.js';
 import { pruneTombstones, stampAfter, tombstoneStamp } from '../../utils/deletion-tombstones.js';
 import { createCuratedRecord, mergeMaps } from '../../utils/persisted-record.js';
@@ -357,6 +358,43 @@ export function flushLayoutWrites() {
 }
 
 /**
+ * Change the stored map: read, change and write in one transaction, so a save or delete made in another tab at
+ * the same instant is what this one starts from. Read and written apart, the later tab wrote its own map whole
+ * and the other tab's layout was gone.
+ *
+ * @param {(map: Object) => Object} change - The new map from the stored one
+ * @returns {Promise<Object>} The live map as it now stands; unchanged when nothing could be written
+ */
+async function changeLayouts(change) {
+    // A storage without `update` (a test double) gets a read and then a write
+    if (typeof storage.update !== 'function') {
+        const current = await loadStoredLayouts();
+        const next = change(current);
+        // The map that is actually stored, so a failed write leaves the dropdown
+        // showing what exists rather than a name that only ever lived in memory
+        return liveLayouts((await writeLayouts(next)) ? record.get() : current);
+    }
+    try {
+        const result = await storage.update(
+            LAYOUTS_KEY,
+            (current) => {
+                const next = change(current && typeof current === 'object' && !Array.isArray(current) ? current : {});
+                // As a fold of itself (tombstones bounded), as `writeLayouts` puts down
+                return mergeLayoutMaps(next, next);
+            },
+            STORE
+        );
+        if (result) {
+            record.set(result.value);
+            return liveLayouts(result.value);
+        }
+    } catch (error) {
+        console.error('[OverlayLayouts] Saving the layouts failed:', error);
+    }
+    return liveLayouts(await loadStoredLayouts());
+}
+
+/**
  * Save an arrangement under a name, replacing one of the same name.
  *
  * @param {string} name - Layout name
@@ -364,13 +402,7 @@ export function flushLayoutWrites() {
  * @returns {Promise<Object>} The map as it now stands
  */
 export function saveLayout(name, file) {
-    return inTurn(async () => {
-        const current = await loadStoredLayouts();
-        const next = putLayout(current, name, file);
-        // The map that is actually stored, so a failed write leaves the dropdown
-        // showing what exists rather than a name that only ever lived in memory
-        return liveLayouts((await writeLayouts(next)) ? record.get() : current);
-    });
+    return inTurn(() => changeLayouts((map) => putLayout(map, name, file)));
 }
 
 /**
@@ -380,11 +412,7 @@ export function saveLayout(name, file) {
  * @returns {Promise<Object>} The map as it now stands
  */
 export function deleteLayout(name) {
-    return inTurn(async () => {
-        const current = await loadStoredLayouts();
-        const next = removeLayout(current, name, { removedAt: serverNow() });
-        return liveLayouts((await writeLayouts(next)) ? record.get() : current);
-    });
+    return inTurn(() => changeLayouts((map) => removeLayout(map, name, { removedAt: serverNow() })));
 }
 
 /**
