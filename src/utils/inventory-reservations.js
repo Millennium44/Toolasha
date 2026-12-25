@@ -67,7 +67,9 @@
 
 import config from '../core/config.js';
 import dataManager from '../core/data-manager.js';
+import storage from '../core/storage.js';
 
+import { characterKey } from './character-key.js';
 import { createPersistedRecord } from './persisted-record.js';
 import { registerSyncMerge } from './sync-merge-registry.js';
 
@@ -691,6 +693,24 @@ function sweepTombstones(ledger, now) {
 }
 
 /**
+ * Cut what has expired out of the stored ledger.
+ * @param {string} storedKey - The character's ledger key
+ * @param {number} now - Epoch ms
+ * @returns {Promise<Object|null>} As `storage.update`
+ */
+function sweepStored(storedKey, now) {
+    return storage.update(
+        storedKey,
+        (stored) => {
+            if (!stored || typeof stored !== 'object') return undefined;
+            const next = structuredClone(stored);
+            return sweepExpired(next, now) ? next : undefined;
+        },
+        STORE
+    );
+}
+
+/**
  * Read the ledger back from storage, whatever the setting says.
  *
  * Separate from {@link loadReservations} because a release must be able to load
@@ -706,13 +726,23 @@ async function readLedger() {
     try {
         claim();
         const askedIn = generation;
+        const storedKey = characterKey(RESERVATIONS_KEY);
         const before = JSON.stringify(ownersOnly(record.get()));
         const loaded = await record.load({ authoritative: true });
         if (!isCurrent(askedIn)) return {};
+        const now = Date.now();
+        if (sweepExpired(record.get(), now)) {
+            // An expired claim carries no tombstone, so a fold would bring it straight back: it has to be cut from
+            // the stored record. Cut there, in one transaction, by what is stored: never by this tab's copy, which
+            // another tab may have added to or renewed since it was read
+            await sweepStored(storedKey, now);
+            if (!isCurrent(askedIn)) return {};
+            // What another tab renewed is still stored, and this copy has just dropped it
+            await record.load();
+            if (!isCurrent(askedIn)) return {};
+            sweepExpired(record.get(), now);
+        }
         const ledger = record.get();
-        // The one write that replaces the stored ledger: an expired claim carries no tombstone, so a fold would
-        // bring it straight back. It follows the read above at once
-        if (sweepExpired(ledger, Date.now())) await record.save({ overwrite: true });
         if (!isCurrent(askedIn)) return {};
         // Start-up, enabling the feature and a character switch adopt stored claims with no reserve() call;
         // a table drawn against the empty ledger needs telling

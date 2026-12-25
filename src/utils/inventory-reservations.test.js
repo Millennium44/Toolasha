@@ -57,6 +57,13 @@ const mockStorage = vi.hoisted(() => {
             storeFor(storeName).set(key, structuredClone(value));
             return true;
         }),
+        update: vi.fn(async (key, mutate, storeName = 'settings') => {
+            if (mockStorage.unavailable) return null;
+            const store = storeFor(storeName);
+            const next = mutate(structuredClone(store.get(key)), store.has(key));
+            if (next !== undefined) store.set(key, structuredClone(next));
+            return { written: next !== undefined, value: structuredClone(store.get(key)) };
+        }),
         delete: vi.fn(async (key, storeName = 'settings') => {
             storeFor(storeName).delete(key);
             return true;
@@ -857,8 +864,8 @@ describe('pending operations keep their character identity', () => {
         mockStorage.storeFor('settings').set(IRONCOW, ledger(50));
         const started = Promise.withResolvers();
         const finish = Promise.withResolvers();
-        const write = mockStorage.set.getMockImplementation();
-        mockStorage.set.mockImplementationOnce(async (...args) => {
+        const write = mockStorage.update.getMockImplementation();
+        mockStorage.update.mockImplementationOnce(async (...args) => {
             const written = await write(...args);
             started.resolve();
             await finish.promise;
@@ -1192,5 +1199,43 @@ describe('two tabs of one character writing the ledger', () => {
         expect(allReservations()['goal:a']).toBeUndefined();
         expect(stored()['goal:a']).toBeUndefined();
         expect(stored()[RELEASED_KEY]['goal:a']).toBeGreaterThan(0);
+    });
+});
+
+describe('the load sweep beside another tab', () => {
+    const claimAt = (count, updatedAt) => ({ label: 'x', updatedAt, lines: [{ itemHrid: LOGS, count }] });
+    const stale = () => Date.now() - RESERVATION_TTL_MS - 1000;
+
+    /** Run `edit` on storage between this tab's read of the ledger and its sweep's write */
+    function betweenReadAndWrite(edit) {
+        const read = mockStorage.tryGet.getMockImplementation();
+        mockStorage.tryGet.mockImplementationOnce(async (...args) => {
+            const answer = await read(...args);
+            const next = structuredClone(mockStorage.storeFor('settings').get(KEY));
+            edit(next);
+            mockStorage.storeFor('settings').set(KEY, next);
+            return answer;
+        });
+    }
+
+    test.each([
+        ['reserved', 'goal:theirs'],
+        ['renewed a claim this tab thinks expired', 'goal:old'],
+    ])('keeps what another tab %s in between', async (_what, owner) => {
+        mockStorage.storeFor('settings').set(KEY, {
+            'goal:old': claimAt(1, stale()),
+            'goal:dead': claimAt(2, stale()),
+        });
+        betweenReadAndWrite((next) => {
+            next[owner] = claimAt(70, Date.now());
+        });
+
+        await loadReservations();
+
+        const stored = mockStorage.storeFor('settings').get(KEY);
+        expect(stored[owner]?.lines[0].count).toBe(70);
+        expect(stored['goal:dead']).toBeUndefined();
+        expect(allReservations()[owner]?.lines[0].count).toBe(70);
+        expect(allReservations()['goal:dead']).toBeUndefined();
     });
 });
