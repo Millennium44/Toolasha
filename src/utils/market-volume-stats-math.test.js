@@ -216,6 +216,13 @@ describe('computeMarketStats — golden test against the source formulas', () =>
         expect(stats.avgPrice).toBeCloseTo(1600 / 15, 10); // unaffected by the unpriced row
     });
 
+    test('an hour with volume -1 (none recorded) takes nothing off the total', () => {
+        const none = { a: 110, b: 90, p: 100, v: -1, time: hour * 3600 + 20 };
+        expect(computeMarketStats([...rows, none, none]).volume).toBe(15);
+        expect(computeMarketStats([none]).volume).toBe(0);
+        expect(computeMarketStats([...rows, none], 0, { volumeMerged: true }).volume).toBe(15);
+    });
+
     test('an empty window is all zeros', () => {
         expect(computeMarketStats([])).toEqual({
             hasData: false,

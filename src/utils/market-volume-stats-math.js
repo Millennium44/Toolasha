@@ -255,7 +255,9 @@ export function computeMarketStats(rows, enhancementLevel = 0, { volumeMerged = 
     // A merged window can contain volume even if none of the price observations fell within it.
     const hasData = safeRows.length > 0 || readings.length > 0;
     const volume =
-        volumeMerged && readings.length === 0 ? null : readings.reduce((sum, row) => sum + (Number(row.v) || 0), 0);
+        volumeMerged && readings.length === 0
+            ? null
+            : readings.reduce((sum, row) => sum + Math.max(0, Number(row.v) || 0), 0);
 
     // See the module doc comment: unlike the source, both the average and the
     // median exclude non-positive prices from numerator and denominator alike.
