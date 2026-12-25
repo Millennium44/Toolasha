@@ -4578,18 +4578,29 @@ class ActionTimeDisplay {
         // Format: "characterID::itemLocation::itemHrid::enhancementLevel"
         const isEnhancingAction = actionDetails.type === '/action_types/enhancing';
         if (isEnhancingAction && actionObj && actionObj.primaryItemHash) {
-            const { itemHrid } = this.parseItemHash(actionObj.primaryItemHash);
+            const { itemHrid, level: benchLevel } = this.parseItemHash(actionObj.primaryItemHash);
             if (itemHrid) {
                 const itemData = dataManager.getItemDetails(itemHrid);
                 const costs = itemData?.enhancementCosts;
                 let minLimit = Infinity;
                 let limitingType = 'unknown';
 
+                // The protection channel. `deductQueueActionMaterials` spends the same draw
+                // from the same helper, so what binds here is also what is charged.
+                const protection = this.getEnhancingProtectionDraw(actionDetails, actionObj);
+                const protectionLevel = protection?.selfStack?.level ?? protection?.stackLevel ?? 0;
+
                 if (Array.isArray(costs) && costs.length > 0) {
                     for (const cost of costs) {
                         noteProvenance(cost.itemHrid);
-                        const available = byHrid[cost.itemHrid] || 0;
-                        const maxFromThis = Math.floor(available / cost.count);
+                        // The game spends the +0 stack of a cost (a grandmaster charm takes +0 trainee charms),
+                        // so enhanced copies buy nothing. A trainee charm costs itself: the bench copy is not spare,
+                        const benchCopies = cost.itemHrid === itemHrid && benchLevel === 0 ? 1 : 0;
+                        const available = Math.max(0, (byEnhancedKey[`${cost.itemHrid}::0`] || 0) - benchCopies);
+                        // and one that protects itself spends the same stack twice over
+                        const alsoProtects = protection?.itemHrid === cost.itemHrid && protectionLevel === 0;
+                        const perAttempt = cost.count + (alsoProtects ? protection.perAction : 0);
+                        const maxFromThis = Math.floor(available / perAttempt);
                         if (maxFromThis < minLimit) {
                             minLimit = maxFromThis;
                             limitingType = cost.itemHrid.includes('coin') ? 'gold' : `material:${cost.itemHrid}`;
@@ -4597,9 +4608,6 @@ class ActionTimeDisplay {
                     }
                 }
 
-                // The protection channel. `deductQueueActionMaterials` spends the same draw
-                // from the same helper, so what binds here is also what is charged.
-                const protection = this.getEnhancingProtectionDraw(actionDetails, actionObj);
                 if (protection?.isEstimated) {
                     // Sticky even when protections are not what binds: a draw that turns out
                     // heavier than expected could bind after all.
