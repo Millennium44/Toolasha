@@ -2137,6 +2137,13 @@ describe('the token breakdown', () => {
         itemLocationHrid: '/item_locations/inventory',
     });
 
+    test('a task token priced through value-map contents says its rate is from an estimated price', () => {
+        mocks.taskTokenValue = { tokenValue: 2500, isEstimated: true };
+        expect(explainTokenValue('/items/task_token')).toMatchObject({ rate: 2500, note: 'from an estimated price' });
+        mocks.taskTokenValue = { tokenValue: 2500, isEstimated: false };
+        expect(explainTokenValue('/items/task_token').note).toBeNull();
+    });
+
     /**
      * A sweep over an inventory of coins, cheese and one of every token kind.
      * @returns {Promise<Object>} networthData

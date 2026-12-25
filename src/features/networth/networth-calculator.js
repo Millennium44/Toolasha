@@ -345,7 +345,12 @@ export function explainTokenValue(itemHrid, creditRates = null) {
         case 'task': {
             const tokenData = calculateTaskTokenValue();
             return tokenData?.tokenValue > 0
-                ? { rate: tokenData.tokenValue, bestItemHrid: tokenData.bestShopItemHrid || null, note: null }
+                ? {
+                      rate: tokenData.tokenValue,
+                      bestItemHrid: tokenData.bestShopItemHrid || null,
+                      note: tokenData.isEstimated ? 'from an estimated price' : null,
+                      ...(tokenData.isEstimated ? { estimated: true } : {}),
+                  }
                 : none;
         }
         case 'dungeon': {

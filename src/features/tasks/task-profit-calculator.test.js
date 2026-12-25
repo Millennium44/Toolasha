@@ -220,6 +220,32 @@ describe("Purple's Gift accrual", () => {
         expect(valuation.isPartial).toBe(false);
     });
 
+    test('contents priced only by the value map are carried from the chest and the gift separately', () => {
+        market.expectedValues['/items/large_treasure_chest'] = {
+            expectedValue: 60000,
+            missingCount: 0,
+            estimatedCount: 2,
+        };
+        expect(calculateTaskTokenValue()).toMatchObject({
+            isEstimated: true,
+            giftIsEstimated: false,
+            isPartial: false,
+        });
+        expect(calculateTaskRewardValue(5, 3)).toMatchObject({
+            isEstimated: true,
+            tokenRewardIsEstimated: true,
+            giftRewardIsEstimated: false,
+            isPartial: false,
+        });
+
+        market.expectedValues['/items/large_treasure_chest'] = 60000;
+        market.expectedValues['/items/purples_gift'] = { expectedValue: 400000, missingCount: 0, estimatedCount: 1 };
+        expect(calculateTaskTokenValue()).toMatchObject({ isEstimated: false, giftIsEstimated: true });
+        expect(calculateTaskRewardValue(5, 3)).toMatchObject({ isEstimated: true, giftRewardIsEstimated: true });
+        // No tokens: neither figure enters the reward, so nothing in it is an estimate
+        expect(calculateTaskRewardValue(5, 0)).toMatchObject({ isEstimated: false, giftRewardIsEstimated: false });
+    });
+
     test('a gift with no expected value at all is unknown, not free', () => {
         delete market.expectedValues['/items/purples_gift'];
 
@@ -588,6 +614,8 @@ describe('formatTokenFigure', () => {
 
     test('the compact form keeps the marker and drops the count, for a tile', () => {
         expect(formatTokenFigure(1234, { isPartial: true, partialDrops: 3 }, kmb, true)).toBe('≥ 1234c');
+        expect(formatTokenFigure(1234, { isPartial: true, isEstimated: true }, kmb, true)).toBe('≥ ~1234c');
+        expect(formatTokenFigure(1234, { isEstimated: true }, kmb)).toBe('~1234c');
     });
 
     test('no valuation at all is treated as firm rather than throwing', () => {

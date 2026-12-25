@@ -50,14 +50,16 @@ const roundedKMB = (value) => formatKMB(Math.round(value));
  *
  * @param {Object|null} tokenValue - From {@link calculateTaskTokenValue}
  * @param {number} tokensReceived - Task tokens actually counted into this total
- * @returns {{isPartial: boolean, partialDrops: number}}
+ * @returns {{isPartial: boolean, partialDrops: number, isEstimated: boolean}} `isEstimated`: some of it is priced only
+ *   by the game's value map
  */
 function rewardTotalPartial(tokenValue, tokensReceived) {
     const tokenPartial = tokensReceived > 0 && Boolean(tokenValue?.isPartial);
     const giftPartial = tokensReceived > 0 && Boolean(tokenValue?.giftIsPartial);
     const partialDrops =
         (tokenPartial ? tokenValue.partialDrops || 0 : 0) + (giftPartial ? tokenValue.giftPartialDrops || 0 : 0);
-    return { isPartial: tokenPartial || giftPartial, partialDrops };
+    const isEstimated = tokensReceived > 0 && Boolean(tokenValue?.isEstimated || tokenValue?.giftIsEstimated);
+    return { isPartial: tokenPartial || giftPartial, partialDrops, isEstimated };
 }
 
 class TaskStatistics {
@@ -240,6 +242,7 @@ class TaskStatistics {
                     return {
                         value,
                         isPartial: hasTokens && Boolean(tokenValue.isPartial || tokenValue.giftIsPartial),
+                        isEstimated: hasTokens && Boolean(tokenValue.isEstimated || tokenValue.giftIsEstimated),
                     };
                 },
                 priceItem: (itemHrid) => {
@@ -959,7 +962,7 @@ class TaskStatistics {
             section.appendChild(
                 this.createRow(
                     `${row.label} (${row.claims})`,
-                    `${row.isPartial ? '≥ ' : ''}${roundedKMB(row.medianPayout)}`,
+                    `${row.isPartial ? '≥ ' : ''}${row.isEstimated ? '~' : ''}${roundedKMB(row.medianPayout)}`,
                     config.COLOR_GOLD
                 )
             );
@@ -968,7 +971,7 @@ class TaskStatistics {
                 section.appendChild(
                     this.createRow(
                         `  net of rerolls (${row.attributed} of ${row.claims})`,
-                        `${row.netIsPartial ? '≥ ' : ''}${roundedKMB(row.netMedian)}`,
+                        `${row.netIsPartial ? '≥ ' : ''}${row.netIsEstimated ? '~' : ''}${roundedKMB(row.netMedian)}`,
                         row.netMedian >= 0 ? config.COLOR_PROFIT : config.COLOR_LOSS
                     )
                 );
@@ -978,7 +981,7 @@ class TaskStatistics {
                 section.appendChild(
                     this.createRow(
                         `  ${band.label} (${band.claims})`,
-                        `${band.isPartial ? '≥ ' : ''}${roundedKMB(band.medianPayout)}`,
+                        `${band.isPartial ? '≥ ' : ''}${band.isEstimated ? '~' : ''}${roundedKMB(band.medianPayout)}`,
                         config.COLOR_TEXT_SECONDARY
                     )
                 );
@@ -1164,6 +1167,7 @@ class TaskStatistics {
             const giftPartial = {
                 isPartial: rewards.totalTokens > 0 && partial?.giftIsPartial,
                 partialDrops: rewards.totalTokens > 0 ? partial?.giftPartialDrops : 0,
+                isEstimated: rewards.totalTokens > 0 && partial?.giftIsEstimated,
             };
             section.appendChild(
                 this.createRow(
@@ -1261,7 +1265,7 @@ class TaskStatistics {
         const combinedStr =
             rewards.combinedTotal === null
                 ? 'N/A (token value unavailable)'
-                : `${combinedIsPartial ? '≥ ' : ''}${formatKMB(Math.round(rewards.combinedTotal))}${estimatedMark}${combinedSuffix}`;
+                : `${combinedIsPartial ? '≥ ' : ''}${rewardPartial.isEstimated ? '~' : ''}${formatKMB(Math.round(rewards.combinedTotal))}${estimatedMark}${combinedSuffix}`;
         section.appendChild(this.createRow('Combined Total', combinedStr, config.COLOR_ACCENT));
 
         // Reroll spend already sunk into this board, and the total net of it
@@ -1296,7 +1300,7 @@ class TaskStatistics {
                     'Net of Rerolls',
                     rewards.netTotal === null
                         ? 'N/A (token value unavailable)'
-                        : `${combinedIsPartial ? '≥ ' : ''}${formatKMB(Math.round(rewards.netTotal))}${estimatedMark}${combinedSuffix}`,
+                        : `${combinedIsPartial ? '≥ ' : ''}${rewardPartial.isEstimated ? '~' : ''}${formatKMB(Math.round(rewards.netTotal))}${estimatedMark}${combinedSuffix}`,
                     netColor
                 )
             );

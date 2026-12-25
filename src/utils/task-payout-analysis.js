@@ -87,16 +87,17 @@ export function median(values) {
  *
  * @param {Object} entry - Completion entry `{coins, tokens, items}`
  * @param {Object} pricing - Valuation hooks
- * @param {Function} pricing.valueRewards - `({coins, tokens, taskCount}) => number|null|{value, isPartial}`
+ * @param {Function} pricing.valueRewards - `({coins, tokens, taskCount}) => number|null|{value, isPartial, isEstimated}`
  * @param {Function} pricing.priceItem - `(itemHrid) => number|null`, per unit
- * @returns {{value: number|null, unpricedStacks: number, isPartial: boolean}} Claim value and completeness
+ * @returns {{value: number|null, unpricedStacks: number, isPartial: boolean, isEstimated: boolean}} Claim value and completeness
  */
 export function claimValue(entry, { valueRewards, priceItem } = {}) {
     const rewardValue = valueRewards
         ? valueRewards({ coins: entry?.coins || 0, tokens: entry?.tokens || 0, taskCount: 1 })
         : null;
     const base = typeof rewardValue === 'number' ? rewardValue : rewardValue?.value;
-    if (base === null || base === undefined) return { value: null, unpricedStacks: 0, isPartial: false };
+    if (base === null || base === undefined)
+        return { value: null, unpricedStacks: 0, isPartial: false, isEstimated: false };
 
     let items = 0;
     let unpricedStacks = 0;
@@ -109,7 +110,12 @@ export function claimValue(entry, { valueRewards, priceItem } = {}) {
         }
     }
 
-    return { value: base + items, unpricedStacks, isPartial: Boolean(rewardValue?.isPartial || unpricedStacks > 0) };
+    return {
+        value: base + items,
+        unpricedStacks,
+        isPartial: Boolean(rewardValue?.isPartial || unpricedStacks > 0),
+        isEstimated: Boolean(rewardValue?.isEstimated),
+    };
 }
 
 /**
@@ -162,6 +168,7 @@ export function goalBands(claims, minClaims = MIN_CLAIMS) {
         claims: bandClaims.length,
         medianPayout: median(bandClaims.map((claim) => claim.value)),
         isPartial: bandClaims.some((claim) => claim.isPartial),
+        isEstimated: bandClaims.some((claim) => claim.isEstimated),
     }));
 }
 
@@ -172,7 +179,7 @@ export function goalBands(claims, minClaims = MIN_CLAIMS) {
  * @param {Array<Object>} params.completions - Completion entries from the tracker
  * @param {Array<Object>} [params.rerollHistory] - Retired-task reroll records
  * @param {number} [params.cowbellValue=0] - Coins per cowbell, for the spend join
- * @param {Function} params.valueRewards - `({coins, tokens, taskCount}) => number|null|{value, isPartial}`
+ * @param {Function} params.valueRewards - `({coins, tokens, taskCount}) => number|null|{value, isPartial, isEstimated}`
  * @param {Function} params.priceItem - `(itemHrid) => number|null`, per unit
  * @param {number} [params.minClaims=MIN_CLAIMS] - Per-row gate
  * @returns {{rows: Array<Object>, thin: Array<Object>, totalClaims: number, valuedClaims: number,
@@ -203,7 +210,12 @@ export function analyzeTaskPayouts({
         if (!entry) continue;
         totalClaims += 1;
 
-        const { value, unpricedStacks: skipped, isPartial = false } = claimValue(entry, { valueRewards, priceItem });
+        const {
+            value,
+            unpricedStacks: skipped,
+            isPartial = false,
+            isEstimated = false,
+        } = claimValue(entry, { valueRewards, priceItem });
         unpricedStacks += skipped;
         if (skipped > 0) unpricedClaims += 1;
         // A claim the token valuation could not price at all is not a zero-payer
@@ -219,6 +231,7 @@ export function analyzeTaskPayouts({
             value,
             net: attributedSpend === null ? null : value - attributedSpend,
             isPartial,
+            isEstimated,
         };
         if (claims) claims.push(claim);
         else byCategory.set(category, [claim]);
@@ -242,7 +255,9 @@ export function analyzeTaskPayouts({
             netMedian: attributed.length >= minClaims ? median(attributed.map((claim) => claim.net)) : null,
             attributed: attributed.length,
             isPartial: claims.some((claim) => claim.isPartial),
+            isEstimated: claims.some((claim) => claim.isEstimated),
             netIsPartial: attributed.some((claim) => claim.isPartial),
+            netIsEstimated: attributed.some((claim) => claim.isEstimated),
             bands: goalBands(claims, minClaims),
         });
     }

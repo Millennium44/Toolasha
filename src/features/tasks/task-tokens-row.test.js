@@ -334,6 +334,13 @@ describe('a token valuation that is only a floor', () => {
         expect(draw().textContent).toContain('≥');
     });
 
+    test('a valuation resting on value-map prices is marked an estimate', () => {
+        game.valuation = { tokenValue: 4000, giftPerTaskPoint: 1000, giftIsEstimated: true, error: null };
+        expect(draw().textContent).toContain('~');
+        game.quests = [task(0)];
+        expect(draw().textContent).not.toContain('~');
+    });
+
     test('a fully priced valuation carries no marker', () => {
         game.valuation = {
             tokenValue: 4000,

@@ -167,6 +167,15 @@ describe('isCurrencyValueGuessed', () => {
         expect(mocks.dungeonDetail).toHaveBeenCalledTimes(1);
     });
 
+    test('a task token is a guess when its best chest or its gift share holds a value-map price', () => {
+        mocks.task.mockReturnValue({ tokenValue: 100, isEstimated: true });
+        expect(isCurrencyValueGuessed('/items/task_token')).toBe(true);
+        mocks.task.mockReturnValue({ tokenValue: 100, isEstimated: false, giftIsEstimated: true });
+        expect(isCurrencyValueGuessed('/items/task_token')).toBe(true);
+        mocks.task.mockReturnValue({ tokenValue: 100, isEstimated: false, giftIsEstimated: false });
+        expect(isCurrencyValueGuessed('/items/task_token')).toBe(false);
+    });
+
     test('a loose cowbell is a guess when the bag it is a tenth of is priced from the value map', () => {
         mocks.getItemPriceInfo.mockImplementation((hrid, { mode }) => ({
             price: 1_000_000,

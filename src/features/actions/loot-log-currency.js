@@ -111,8 +111,8 @@ export function resolveCurrencyValue(baseHrid, side = 'ask') {
 }
 
 /**
- * Whether the coins {@link resolveCurrencyValue} gives for a dungeon token or a loose cowbell are a guess: the best
- * shop item (or the bag) has no listing and no custom price, so the game's value map stands in.
+ * Whether the coins {@link resolveCurrencyValue} gives for a task or dungeon token or a loose cowbell are a guess: the
+ * best shop item, its contents (or the bag) has no listing and no custom price, so the game's value map stands in.
  * @param {string} baseHrid - Item HRID without an enhancement suffix
  * @param {'ask'|'bid'} [side] - The book side the loot log column quotes, as for {@link resolveCurrencyValue}
  * @returns {boolean} True when the token's value is a value-map stand-in
@@ -121,6 +121,11 @@ export function isCurrencyValueGuessed(baseHrid, side = 'ask') {
     const bookSide = side === 'bid' ? 'bid' : 'ask';
     // A cowbell is a tenth of the bag: the same bag price resolveCurrencyValue reads
     if (baseHrid === COWBELL_HRID) return Boolean(getItemPriceInfo(COWBELL_BAG_HRID, { mode: bookSide })?.estimated);
+    // The best Task Shop chest or the gift share holds a value-map price
+    if (baseHrid === TASK_TOKEN_HRID) {
+        const token = calculateTaskTokenValue();
+        return Boolean(token?.isEstimated || token?.giftIsEstimated);
+    }
     if (!DUNGEON_TOKEN_HRIDS.has(baseHrid)) return false;
     return Boolean(calculateDungeonTokenValueDetail(baseHrid, undefined, undefined, bookSide)?.estimated);
 }

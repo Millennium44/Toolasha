@@ -296,6 +296,17 @@ function calculateTaskTotalSeconds(profitData) {
 }
 
 /**
+ * The marks in front of a figure that holds the task's token rewards: "≥" when some contents have no price, "~" when
+ * some are priced only by the game's value map.
+ * @param {boolean} [isPartial] - The figure is a floor
+ * @param {boolean} [isEstimated] - The figure rests on an estimate
+ * @returns {string} Prefix
+ */
+function rewardMark(isPartial, isEstimated) {
+    return `${isPartial ? '≥ ' : ''}${isEstimated ? '~' : ''}`;
+}
+
+/**
  * The mark a figure carries when it rests on a crafted item nobody quotes (priced from its crafting cost),
  * the same one the action tile and the pinned page put after theirs.
  * @param {Object} profitData - Profit calculation result
@@ -3001,7 +3012,9 @@ class TaskProfitDisplay {
                 : Math.round(totalDropValue - totalConsumableCost + rewardValue.total);
         const profitIsPartial = Boolean(rewardValue.isPartial) || hasUnpricedDrop;
         const totalProfitLabel =
-            totalProfit === null ? '-- ⚠' : `${profitIsPartial ? '≥ ' : ''}${formatKMB(totalProfit)}`;
+            totalProfit === null
+                ? '-- ⚠'
+                : `${rewardMark(profitIsPartial, rewardValue.isEstimated)}${formatKMB(totalProfit)}`;
 
         const profitColor =
             totalProfit === null ? config.COLOR_ACCENT : totalProfit >= 0 ? '#4ade80' : config.COLOR_LOSS;
@@ -3045,10 +3058,12 @@ class TaskProfitDisplay {
             const tokenPartial = {
                 isPartial: rewardValue.tokenRewardIsPartial,
                 partialDrops: rewardValue.tokenPartialDrops,
+                isEstimated: rewardValue.tokenRewardIsEstimated,
             };
             const giftPartial = {
                 isPartial: rewardValue.giftRewardIsPartial,
                 partialDrops: rewardValue.giftPartialDrops,
+                isEstimated: rewardValue.giftRewardIsEstimated,
             };
             lines.push(
                 `<div style="margin-left: 10px;">Task Tokens: ${formatTokenFigure(rewardValue.taskTokens, tokenPartial, formatKMB)}</div>`
@@ -3172,7 +3187,7 @@ class TaskProfitDisplay {
                 // cost against it uses the same basis the rate has
                 ratingLine.dataset.ratingHours = `${totalHours}`;
                 ratingLine.style.color = config.COLOR_ACCENT;
-                ratingLine.textContent = `⚡ ${isPartialRating ? '≥ ' : ''}${formatKMB(ratingValue)} ${unitLabel}`;
+                ratingLine.textContent = `⚡ ${rewardMark(isPartialRating, ratingMode === RATING_MODE_GOLD && rewardValue.isEstimated)}${formatKMB(ratingValue)} ${unitLabel}`;
             }
             container.appendChild(ratingLine);
 
@@ -3377,7 +3392,7 @@ class TaskProfitDisplay {
             `;
             const totalProfitLabel = profitData.hasMissingPrices
                 ? '-- ⚠'
-                : `${profitData.isPartial ? '≥ ' : ''}${formatKMB(Math.round(profitData.totalProfit))}${estimatedSaleMark(profitData)}`;
+                : `${rewardMark(profitData.isPartial, profitData.isEstimated)}${formatKMB(Math.round(profitData.totalProfit))}${estimatedSaleMark(profitData)}`;
             profitLine.innerHTML = `💰 ${totalProfitLabel} | <span style="display: inline-block; margin-right: 0.25em;">⏱</span> ${timeEstimate} ▸`;
 
             const breakdownSection = document.createElement('div');
@@ -3418,7 +3433,7 @@ class TaskProfitDisplay {
                 breakdownSection.style.display = isHidden ? 'block' : 'none';
                 const updatedProfitLabel = profitData.hasMissingPrices
                     ? '-- ⚠'
-                    : `${profitData.isPartial ? '≥ ' : ''}${formatKMB(Math.round(profitData.totalProfit))}${estimatedSaleMark(profitData)}`;
+                    : `${rewardMark(profitData.isPartial, profitData.isEstimated)}${formatKMB(Math.round(profitData.totalProfit))}${estimatedSaleMark(profitData)}`;
                 profitLine.innerHTML = `💰 ${updatedProfitLabel} | <span style="display: inline-block; margin-right: 0.25em;">⏱</span> ${timeEstimate} ${isHidden ? '▾' : '▸'}`;
             };
             profitLine.addEventListener('click', profitLineListener);
@@ -3499,7 +3514,7 @@ class TaskProfitDisplay {
                 ratingLine.style.color = config.COLOR_ACCENT;
                 const estimated =
                     ratingMode === RATING_MODE_GOLD ? estimatedSaleMark(profitData, profitData.taskInfo?.quantity) : '';
-                ratingLine.textContent = `⚡ ${ratingData.isPartial ? '≥ ' : ''}${ratingValue} ${ratingData.unitLabel}${estimated}`;
+                ratingLine.textContent = `⚡ ${rewardMark(ratingData.isPartial, ratingMode === RATING_MODE_GOLD && profitData.isEstimated)}${ratingValue} ${ratingData.unitLabel}${estimated}`;
             }
 
             profitContainer.appendChild(ratingLine);
@@ -3609,10 +3624,12 @@ class TaskProfitDisplay {
             const tokenPartial = {
                 isPartial: profitData.rewards.tokenRewardIsPartial,
                 partialDrops: profitData.rewards.tokenPartialDrops,
+                isEstimated: profitData.rewards.tokenRewardIsEstimated,
             };
             const giftPartial = {
                 isPartial: profitData.rewards.giftRewardIsPartial,
                 partialDrops: profitData.rewards.giftPartialDrops,
+                isEstimated: profitData.rewards.giftRewardIsEstimated,
             };
             lines.push(
                 `<div style="margin-left: 10px;">Task Tokens: ${formatTokenFigure(profitData.rewards.taskTokens, tokenPartial, formatKMB)}</div>`
@@ -3915,7 +3932,7 @@ class TaskProfitDisplay {
               : config.COLOR_LOSS;
         const totalProfitLabel = profitData.hasMissingPrices
             ? '-- ⚠'
-            : `${profitData.isPartial ? '≥ ' : ''}${formatKMB(profitData.totalProfit)}${estimatedSaleMark(profitData)}`;
+            : `${rewardMark(profitData.isPartial, profitData.isEstimated)}${formatKMB(profitData.totalProfit)}${estimatedSaleMark(profitData)}`;
         lines.push(
             `<div style="font-weight: bold; color: ${totalProfitColor};">Total Profit: ${totalProfitLabel}</div>`
         );
@@ -3928,7 +3945,7 @@ class TaskProfitDisplay {
             const altPerHour = formatKMB(Math.round(profitData.bestAlternativePerHour || 0));
             lines.push(
                 `<div style="color: ${marginalColor};" title="Total profit minus what the best alternative action you have priced (${altPerHour}/hr) would have earned over the same time">` +
-                    `Marginal (vs best alternative): ${formatTotalValue(profitData.marginalProfit)}${estimatedSaleMark(profitData)}</div>`
+                    `Marginal (vs best alternative): ${rewardMark(false, profitData.isEstimated)}${formatTotalValue(profitData.marginalProfit)}${estimatedSaleMark(profitData)}</div>`
             );
             lines.push(
                 `<div style="color: #888; margin-left: 10px;">Opportunity cost: -${formatKMB(Math.round(profitData.opportunityCost || 0))} @ ${altPerHour}/hr</div>`
