@@ -1042,6 +1042,23 @@ describe('own-use against a custom buy price', () => {
     });
 });
 
+describe('own-use unit cost against a custom buy price of 0', () => {
+    const hrid = '/items/marksman_bracers';
+    afterEach(() => delete priceState.info[hrid]);
+
+    test('a free item costs nothing to hold, not its make cost', async () => {
+        priceState.info[hrid] = { custom: { buy: 0 } };
+        const craft = {
+            itemHrid: hrid,
+            totalItemsPerHour: 100,
+            materialCostPerHour: 4_000_000,
+            itemPrice: { ask: 50_000, bid: 45_000 },
+            pricingMode: 'hybrid',
+        };
+        expect(await tooltipPrices.selfUseOwnUseCost(hrid, null, craft)).toBe(0);
+    });
+});
+
 describe('own-use make vs buy', () => {
     /** Per-hour figures for a bench making 100 items from 4M of spend */
     const data = (overrides = {}) => ({
