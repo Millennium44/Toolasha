@@ -79,7 +79,8 @@ vi.mock('../../utils/market-data.js', () => ({
     getItemPrices: () => null,
 }));
 vi.mock('../../utils/marketplace-tabs.js', () => ({ navigateToMarketplace: () => {} }));
-vi.mock('../../utils/consumable-forecast.js', () => ({
+vi.mock('../../utils/consumable-forecast.js', async (importOriginal) => ({
+    withBuyOrders: (await importOriginal()).withBuyOrders,
     forecastAll: () => [],
     costPerDaySides: () => ({ ask: 0, bid: 0, askUnpriced: 0, bidUnpriced: 0, askUnknown: 0, bidUnknown: 0 }),
     partyOutlook: () => ({ you: null, party: null, partyName: null }),

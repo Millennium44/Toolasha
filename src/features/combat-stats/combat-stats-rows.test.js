@@ -12,7 +12,7 @@
  * name for up to four seconds after a switch.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const game = vi.hoisted(() => ({
     dmHandlers: {},
@@ -32,6 +32,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getCurrentActions: () => game.actions,
         getActionDetails: (hrid) => game.actionDetails[hrid],
         getCurrentCharacterId: () => game.characterId,
+        getMarketListings: () => game.listings,
         on: (event, handler) => {
             game.dmHandlers[event] = handler;
         },
@@ -87,11 +88,13 @@ vi.mock('../../utils/market-data.js', () => ({
     getItemPrices: () => null,
 }));
 vi.mock('../../utils/marketplace-tabs.js', () => ({ navigateToMarketplace: () => {} }));
-vi.mock('../../utils/consumable-forecast.js', () => ({
+vi.mock('../../utils/consumable-forecast.js', async (importOriginal) => ({
+    withBuyOrders: (await importOriginal()).withBuyOrders,
     forecastAll: (breakdown) => (typeof game.forecasts === 'function' ? game.forecasts(breakdown) : game.forecasts),
     firstToRunOut: () => null,
     costPerDaySides: () => game.consumableSides,
-    partyOutlook: () => game.partySummary || { you: game.outlook, party: null, partyName: null },
+    partyOutlook: (players) =>
+        game.outlookFrom?.(players) || game.partySummary || { you: game.outlook, party: null, partyName: null },
     drinkRatePerDay: () => 0,
 }));
 vi.mock('../../utils/consumable-target.js', () => ({
@@ -449,5 +452,34 @@ describe('Combat Revenue marks a figure that leaves something unpriced out', () 
         expect(renderRow('combatRevenue')).toContain('90/day*');
         expect(renderRow('combatRevenue')).not.toContain('10*');
         expect(titleOf('combatRevenue')).toContain('* Left out: 1 drop.');
+    });
+});
+
+describe('Consumables run-out with bought but unclaimed stock', () => {
+    afterEach(() => {
+        game.outlookFrom = null;
+        game.listings = null;
+        game.forecasts = [];
+    });
+
+    test('counts your unclaimed buy orders, as the Consumables panel does; a party member’s are not yours', () => {
+        const drink = { itemHrid: '/items/super_tea', secondsLeft: 3600, perDay: 24, held: 1, rateKnown: true };
+        game.forecasts = () => [drink];
+        game.listings = [{ itemHrid: '/items/super_tea', isSell: false, unclaimedItemCount: 4 }];
+        game.outlookFrom = (players) => ({
+            you: players.find((player) => player.isCurrent).forecasts[0],
+            party: players.find((player) => !player.isCurrent).forecasts[0],
+            partyName: 'Bob',
+        });
+        collector.data = {
+            durationSeconds: 600,
+            players: [{ name: 'Alice', isCurrentPlayer: true }, { name: 'Bob' }],
+        };
+        game.dmHandlers.character_switching();
+
+        // 4 unclaimed at 24 a day is four more hours on your 1 hour; Bob stays at 1 hour
+        const text = renderRow('consumables');
+        expect(text).toContain('You:5h');
+        expect(text).toContain('Party:1h');
     });
 });

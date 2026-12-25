@@ -39,6 +39,7 @@ import {
     costPerDaySides,
     partyOutlook,
     drinkRatePerDay,
+    withBuyOrders,
 } from '../../utils/consumable-forecast.js';
 import { keyRowsForData, withLiveCounts } from '../../utils/dungeon-party-keys.js';
 import { isSkillingActionType, runningActionTypeHrid, skillingConsumables } from '../../utils/skilling-consumables.js';
@@ -812,11 +813,13 @@ function skillingPayload() {
     if (!isSkillingActionType(type)) return null;
 
     const view = skillingConsumables(type);
-    const forecasts = view.forecasts;
+    // Bought but unclaimed stock counts towards the run-out, as in the Consumables panel
+    const listings = dataManager.getMarketListings?.();
+    const forecasts = view.forecasts.map((entry) => withBuyOrders(entry, listings));
     const soonest = firstToRunOut(forecasts);
     return {
         type,
-        view,
+        view: { ...view, forecasts },
         soonest,
         limiting: soonest || forecasts.find((entry) => !entry.rateKnown) || forecasts[0] || null,
         unknown: forecasts.filter((entry) => !entry.rateKnown).length,
@@ -1087,10 +1090,13 @@ function forecastPlayers() {
         const keyRows = keys.get(player);
         if (keyRows?.entry) forecasts.push(keyRows.entry);
 
+        // The same credit for unclaimed buys; only yours, since the listings are this character's
+        const listings = player.isCurrentPlayer ? dataManager.getMarketListings?.() : null;
+
         return {
             name: player.name || 'Unknown',
             isCurrent: !!player.isCurrentPlayer,
-            forecasts,
+            forecasts: listings ? forecasts.map((entry) => withBuyOrders(entry, listings)) : forecasts,
             // Never in `forecasts`: running out of chest keys stops nothing
             chestKey: keyRows?.chest || null,
         };
