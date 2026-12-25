@@ -166,6 +166,54 @@ export function meetsLevelRequirements(itemDetail, playerDTO) {
 }
 
 /**
+ * Whether the character could put an ability on their bar: it is learned already, or its book's level requirements
+ * are met. The game disables Learn on a book below them ("level not met", its `isAbilityBookRequirementsMet`); in the
+ * tables every one is an Intelligence level, 60 at most. A level never known is not held against the ability.
+ * @param {string} abilityHrid - The ability
+ * @param {Object} playerDTO - The loadout's player
+ * @param {Object} gameData - Game data payload
+ * @param {Object} options - The generator's options
+ * @param {boolean} [options.isSelf] - False for any player other than the live character, whose learned abilities are
+ *   not known
+ * @param {Map<string, string>} [options.unlearnable] - Told of an ability that is refused: hrid → e.g.
+ *   "Frenzy (Intelligence 60)"
+ * @returns {boolean}
+ */
+function canLearnAbility(abilityHrid, playerDTO, gameData, { isSelf, unlearnable = null } = {}) {
+    if (ownedAbilityLevel(abilityHrid, isSelf !== false) > 0) return true;
+    const book = gameData.itemDetailMap?.[abilityHrid.replace('/abilities/', '/items/')];
+    const unmet = (book?.abilityBookDetail?.levelRequirements || []).filter((requirement) => {
+        const skill = String(requirement?.skillHrid || '')
+            .split('/')
+            .pop();
+        if (!skill || playerDTO?.unknownLevels?.includes?.(`${skill}Level`)) return false;
+        if (skill === 'intelligence' && playerDTO?.intelligenceUnknown) return false;
+        const level = Number(playerDTO?.[`${skill}Level`]);
+        return Number.isFinite(level) && level < (requirement.level || 0);
+    });
+    if (!unmet.length) return true;
+    const name = gameData.abilityDetailMap?.[abilityHrid]?.name || abilityHrid.split('/').pop();
+    const needs = unmet.map(({ skillHrid, level }) => {
+        const skill = skillHrid.split('/').pop();
+        return `${skill[0].toUpperCase()}${skill.slice(1)} ${level}`;
+    });
+    unlearnable?.set(abilityHrid, `${name} (${needs.join(', ')})`);
+    return false;
+}
+
+/**
+ * The sentence that says which abilities an analysis did not offer because their books cannot be learned yet.
+ * @param {Map<string, string>} unlearnable - Filled by `generateCandidates`
+ * @returns {string|null} Null when nothing was left out
+ */
+function unlearnableNote(unlearnable) {
+    if (!unlearnable.size) return null;
+    const names = [...unlearnable.values()];
+    const more = names.length > 6 ? `, and ${names.length - 6} more` : '';
+    return `Not offered, the book needs a higher level to learn: ${names.slice(0, 6).join(', ')}${more}.`;
+}
+
+/**
  * The style group a weapon belongs to for weapon-for-weapon swaps: its damage style, except that a bulwark is a
  * group of its own. A bulwark carries only defensive damage in the game data (no smash), and a bulwark build is
  * not a mace build, so the two never stand in for each other. Matched on the name, as the build guide
@@ -1160,10 +1208,11 @@ function guideSwapAllowed(guide, currentHrid, incomingHrid) {
  * @param {Object} gameData - Game data payload
  * @param {Object} guide - From `buildGuidePlan`
  * @param {Array} candidates - Candidate list (mutated)
- * @param {boolean} isSelf - False for an imported profile or party member, whose book bag
- *   the live character's `ownedAbility` read cannot answer for
+ * @param {Object} options - The generator's options; `isSelf` is false for an imported profile or party member, whose
+ *   book bag the live character's `ownedAbility` read cannot answer for
  */
-function addGuideEmptySlotCandidates(playerDTO, gameData, guide, candidates, isSelf) {
+function addGuideEmptySlotCandidates(playerDTO, gameData, guide, candidates, options) {
+    const isSelf = options.isSelf !== false;
     const abilities = playerDTO.abilities || [];
     const equipped = new Set(abilities.filter((a) => a).map((a) => a.hrid));
     const slotOpen = abilitySlotUnlocks(playerDTO, gameData);
@@ -1180,14 +1229,15 @@ function addGuideEmptySlotCandidates(playerDTO, gameData, guide, candidates, isS
     for (const abHrid of guide.offers) {
         const abDetail = gameData.abilityDetailMap?.[abHrid];
         if (!abDetail || equipped.has(abHrid)) continue;
+        if (!(abDetail.isSpecialAbility ? specialSlotFree : freeNormals.length > 0)) continue;
+        if (!canLearnAbility(abHrid, playerDTO, gameData, options)) continue;
         let slotIdx;
         if (abDetail.isSpecialAbility) {
-            slotIdx = specialSlotFree ? 0 : -1;
+            slotIdx = 0;
         } else {
-            slotIdx = freeNormals.length > 0 ? freeNormals[normalOffers % freeNormals.length] : -1;
-            if (slotIdx >= 0) normalOffers++;
+            slotIdx = freeNormals[normalOffers % freeNormals.length];
+            normalOffers++;
         }
-        if (slotIdx < 0) continue;
         // No style guard here: every abHrid is a guide offer, and the guide's set
         // is style-correct by construction (see the swap loop). The heuristic would
         // wrongly drop a universal aura into an empty special slot.
@@ -1229,7 +1279,8 @@ function addGuideEmptySlotCandidates(playerDTO, gameData, guide, candidates, isS
  *   precedence over `guildShrineTargetLevel`, skipping any shrine it does not name;
  *   `guildShrineCapToGuild` limits shrine targets to the guild's own shrine building levels. `isSelf`
  *   (default true) gates the guide's empty-slot fill level off the live character's own book
- *   bag — false for an imported profile or party member, who the sim has no book bag for.
+ *   bag — false for an imported profile or party member, who the sim has no book bag for. `unlearnable` is a Map
+ *   told of each ability not offered because its book cannot be learned yet (see `canLearnAbility`).
  * @returns {Array} Candidates: [{slot, currentHrid, currentLevel, upgradeHrid, upgradeLevel, description, type}]
  */
 export function generateCandidates(
@@ -1724,6 +1775,7 @@ export function generateCandidates(
                     } else if (!isAbilityCompatible(getAbilityCombatStyle(abDetail), playerStyle)) {
                         continue;
                     }
+                    if (!canLearnAbility(abHrid, playerDTO, gameData, options)) continue;
 
                     const swapName = abDetail.name || abHrid.split('/').pop();
                     candidates.push({
@@ -1746,7 +1798,7 @@ export function generateCandidates(
             }
         }
 
-        if (guide) addGuideEmptySlotCandidates(playerDTO, gameData, guide, candidates, options.isSelf !== false);
+        if (guide) addGuideEmptySlotCandidates(playerDTO, gameData, guide, candidates, options);
     }
 
     if (mode === 'combat_level') {
@@ -5935,7 +5987,7 @@ function explainUpgradeCostWithoutMirror(candidate, gameData, isSelf) {
  * @param {boolean} isSelf - Whether that player is the live character
  * @returns {{candidateModes: string[], candidates: Array<Object>}}
  */
-function buildAnalysisCandidates(params, playerDTO, gameData, isSelf) {
+function buildAnalysisCandidates(params, playerDTO, gameData, isSelf, unlearnable = null) {
     const {
         playerDTOs,
         communityBuffs,
@@ -5983,7 +6035,7 @@ function buildAnalysisCandidates(params, playerDTO, gameData, isSelf) {
             guildShrineTargetLevel,
             // Keep the paired guild-shrine fields together; a source guard enforces this invariant.
             // prettier-ignore
-            { auraSwapsOnly, communityBuffTargetLevel, guildShrineTargets, guildShrineCapToGuild, isSelf, playerCount: playerDTOs.length, skipSkillingRooms, abilitySteps, combatLevelType, combatLevelBoost, combatLevelSteps, houseSteps, guildShrineSteps, enhancementSteps, enhancementStepKind, houseNonCombatBundle }
+            { auraSwapsOnly, communityBuffTargetLevel, guildShrineTargets, guildShrineCapToGuild, isSelf, playerCount: playerDTOs.length, skipSkillingRooms, abilitySteps, combatLevelType, combatLevelBoost, combatLevelSteps, houseSteps, guildShrineSteps, enhancementSteps, enhancementStepKind, houseNonCombatBundle, unlearnable }
         )
     );
     // Candidates the caller asked for by name, alongside whatever the mode
@@ -6186,7 +6238,8 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     // A resumed run is valued on the snapshot it started with, so its old and new rows share one price basis
     const priceCache = new Map(resume ? resume.priceEntries : []);
 
-    const { candidateModes, candidates } = buildAnalysisCandidates(params, playerDTO, gameData, isSelf);
+    const unlearnable = new Map();
+    const { candidateModes, candidates } = buildAnalysisCandidates(params, playerDTO, gameData, isSelf, unlearnable);
     // Saved rows only fit the candidate list they were measured from, position for position
     if (resume) {
         const keys = candidates.map(candidateAssignmentKey);
@@ -7156,6 +7209,8 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         talismanNote: candidateModes.includes('talisman')
             ? talismanResultNote({ inputs: params.talismanInputs ?? null, isSelf, candidates: candidatesWithCost })
             : null,
+        // Which ability swaps are missing because the book cannot be learned yet (null when none)
+        unlearnableNote: unlearnableNote(unlearnable),
         // Explains an empty house result rather than leaving it as "no upgrades"
         houseScan: candidateModes.includes('house')
             ? describeHouseScan(playerDTO, gameData, { skipSkillingRooms })
@@ -9017,6 +9072,7 @@ export async function runLabyrinthUpgradeAnalysis(params, onProgress, options = 
 
     // Generate candidates ('combined' runs equipment and ability levels together)
     const labCandidateModes = upgradeMode === 'combined' ? ['equipment', 'ability_level'] : [upgradeMode];
+    const unlearnable = new Map();
     const candidates = labCandidateModes.flatMap((mode) =>
         generateCandidates(
             playerDTO,
@@ -9035,7 +9091,7 @@ export async function runLabyrinthUpgradeAnalysis(params, onProgress, options = 
             // whose only combat-facing buffs are the global wisdom and rare find
             // every room grants has nothing it could move here
             // prettier-ignore
-            { auraSwapsOnly, houseWinRateOnly: true, guildShrineTargets, guildShrineCapToGuild, isSelf, abilitySteps, enhancementSteps, enhancementStepKind, combatLevelType, combatLevelBoost, combatLevelSteps, houseSteps, guildShrineSteps }
+            { auraSwapsOnly, houseWinRateOnly: true, guildShrineTargets, guildShrineCapToGuild, isSelf, unlearnable, abilitySteps, enhancementSteps, enhancementStepKind, combatLevelType, combatLevelBoost, combatLevelSteps, houseSteps, guildShrineSteps }
         )
     );
 
@@ -9401,6 +9457,8 @@ export async function runLabyrinthUpgradeAnalysis(params, onProgress, options = 
         roomLevels,
         // Gear left out because it changes only stats a Labyrinth fight never reads; `[{description, stats}]`
         skippedInert,
+        // Which ability swaps are missing because the book cannot be learned yet (null when none)
+        unlearnableNote: unlearnableNote(unlearnable),
     };
 }
 
@@ -11373,6 +11431,7 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
     // Keyed by what the candidate actually changes rather than by skill, since
     // combat levels are one per skill but equipment is many per slot.
     const candidatesByKey = new Map();
+    const unlearnable = new Map();
     /**
      * Add one candidate to the pool, or reconcile it with the one already there.
      * @param {Object} candidate - From a generator
@@ -11417,7 +11476,7 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
                 // house room that can only move XP or loot is a row that can
                 // only report the sims' own noise
                 // prettier-ignore
-                { auraSwapsOnly, houseWinRateOnly: true, guildShrineTargets, guildShrineCapToGuild, abilitySteps, enhancementSteps, enhancementStepKind, combatLevelType, combatLevelBoost, combatLevelSteps, houseSteps, guildShrineSteps }
+                { auraSwapsOnly, houseWinRateOnly: true, guildShrineTargets, guildShrineCapToGuild, unlearnable, abilitySteps, enhancementSteps, enhancementStepKind, combatLevelType, combatLevelBoost, combatLevelSteps, houseSteps, guildShrineSteps }
             );
             for (const candidate of fightCandidates) {
                 pool(candidate.type === 'ability_swap' ? pooledSwapCandidate(candidate, gameData) : candidate);
@@ -11803,6 +11862,8 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
         archetypes,
         // Gear left out because it changes only stats a Labyrinth fight never reads; `[{description, stats}]`
         skippedInert,
+        // Which ability swaps are missing because the book cannot be learned yet (null when none)
+        unlearnableNote: unlearnableNote(unlearnable),
         // Handed back so a combination check re-runs against the same random
         // draws and the same trial counts, rather than against a fresh sample
         pairing: { seed: simSeed, rules: [...pairedRules.entries()] },

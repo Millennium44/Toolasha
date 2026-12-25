@@ -1384,3 +1384,25 @@ describe('Ability order: the best of many orders is held to the bar for that man
         expect(ui._abilityOrderRanking(gold, BASE, 'dps')[0].within).toBe(false);
     });
 });
+
+describe('abilities left out because their book cannot be learned yet', () => {
+    const NOTE = 'Not offered, the book needs a higher level to learn: Frenzy (Intelligence 60).';
+    const draw = (over) => {
+        const container = document.createElement('div');
+        container.id = 'mwi-csim-upgrade-results';
+        ui.panel = document.createElement('div');
+        ui.panel.append(container);
+        ui._renderUpgradeResults({ baseline: {}, results: [], unlearnableNote: NOTE, ...over });
+        return container.textContent;
+    };
+    afterEach(() => {
+        ui.panel = null;
+        ui._upgradeResultsData = null;
+    });
+
+    test('an empty table gives them as the reason, not the equipment', () => {
+        expect(draw()).toContain(`No upgrade candidates found. ${NOTE}`);
+        expect(draw()).not.toContain('Ensure equipment');
+        expect(draw({ unlearnableNote: null })).toContain('Ensure equipment is configured');
+    });
+});

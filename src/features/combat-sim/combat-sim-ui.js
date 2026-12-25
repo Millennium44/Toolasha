@@ -18022,13 +18022,15 @@ class CombatSimUI {
      * The sentence an empty Upgrade result opens with. When House was ticked and every room it could raise is
      * already at max, that is why nothing was generated, and it is said plainly rather than blamed on equipment.
      * @param {Object|null} scan - houseScan from the analysis
-     * @returns {string} Plain text
+     * @param {string|null} [unlearnableNote] - Ability swaps left out because the book cannot be learned yet
+     * @returns {string} HTML-safe text
      * @private
      */
-    _emptyUpgradeMessage(scan) {
+    _emptyUpgradeMessage(scan, unlearnableNote = null) {
         if (scan && scan.rooms > 0 && scan.combatRelevant > 0 && scan.belowCap === 0) {
             return `Every house room is already at max level (${scan.combatRelevant} combat rooms checked), so there is nothing to upgrade.`;
         }
+        if (unlearnableNote) return `No upgrade candidates found. ${escapeAttribute(unlearnableNote)}`;
         return 'No upgrade candidates found. Ensure equipment is configured.';
     }
 
@@ -22674,7 +22676,7 @@ class CombatSimUI {
             container.innerHTML =
                 (results.testRules ? upgradeTestRulesBadgeHtml() : '') +
                 (foodHtml ||
-                    `<div style="color:#888; text-align:center; padding:20px;">${this._emptyUpgradeMessage(results.houseScan)}${this._houseScanNote(results.houseScan)}</div>`);
+                    `<div style="color:#888; text-align:center; padding:20px;">${this._emptyUpgradeMessage(results.houseScan, results.unlearnableNote)}${this._houseScanNote(results.houseScan)}</div>`);
             container.innerHTML += this._renderAbilityOrderSection([], results);
             this._wireAbilityOrder(container);
             this._enhanceCollapsibles(container);
@@ -22748,6 +22750,12 @@ class CombatSimUI {
             html =
                 `<div data-upgrade-talisman-note style="margin:0 0 8px; font-size:11px; color:${GAME_COLORS.textDim};">` +
                 `${escapeAttribute(results.talismanNote)}</div>` +
+                html;
+        }
+        if (results.unlearnableNote) {
+            html =
+                `<div data-upgrade-unlearnable-note style="margin:0 0 8px; font-size:11px; color:${GAME_COLORS.textDim};">` +
+                `${escapeAttribute(results.unlearnableNote)}</div>` +
                 html;
         }
         const stoppedEarlyText = stoppedEarlySummaryText(results.results);

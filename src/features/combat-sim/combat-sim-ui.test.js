@@ -20994,6 +20994,13 @@ describe('upgrade results as cards', () => {
             expect(container().textContent).not.toContain('Ensure equipment is configured');
         });
 
+        test('abilities whose book cannot be learned yet are named above the table', () => {
+            draw();
+            const note = 'Not offered, the book needs a higher level to learn: Frenzy (Intelligence 60).';
+            ui._renderUpgradeResults({ ...ui._upgradeResultsData, unlearnableNote: note });
+            expect(container().querySelector('[data-upgrade-unlearnable-note]').textContent).toBe(note);
+        });
+
         test('an empty result keeps the equipment message when House is not the cause', () => {
             draw({}, []);
             for (const houseScan of [null, { rooms: 12, withBuffs: 9, combatRelevant: 5, belowCap: 2 }]) {

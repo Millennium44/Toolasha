@@ -9,7 +9,8 @@
  * lock that in with a Critical Aura whose buff data deliberately misclassifies.
  */
 
-import { describe, test, expect } from 'vitest';
+import { afterEach, describe, test, expect } from 'vitest';
+import dataManager from '../../core/data-manager.js';
 import { generateCandidates } from './upgrade-advisor.js';
 
 function gameData(criticalAuraEffects) {
@@ -72,5 +73,70 @@ describe('aura group OR-alternative is offered on the guide path', () => {
             { buffs: [{ typeHrid: '/buff_types/critical_rate', multiplierForSkillHrid: '/skills/melee' }] },
         ];
         expect(offersAuraSwap(gameData(misclassifying))).toBe(true);
+    });
+});
+
+describe('a book the character cannot read is not offered', () => {
+    // Real requirements: Ice Spear's book needs Intelligence 20, Critical Aura's 40 (initClientData 2026-12-22)
+    const withBooks = () => {
+        const data = gameData([{ buffs: [{ typeHrid: '/buff_types/critical_rate' }] }]);
+        // An off-guide ability the game data knows, so there is something to swap Ice Spear in for
+        data.abilityDetailMap['/abilities/fireball'] = data.abilityDetailMap['/abilities/entangle'];
+        for (const [id, level] of [
+            ['ice_spear', 20],
+            ['critical_aura', 40],
+        ]) {
+            data.itemDetailMap[`/items/${id}`] = {
+                abilityBookDetail: { levelRequirements: [{ skillHrid: '/skills/intelligence', level }] },
+            };
+        }
+        return data;
+    };
+    const offered = (over, options = { isSelf: false }) => {
+        const dto = { ...player(), ...over };
+        const candidates = generateCandidates(
+            dto,
+            withBooks(),
+            'ability_swap',
+            0,
+            'increment',
+            false,
+            null,
+            null,
+            0,
+            null,
+            null,
+            0,
+            options
+        );
+        return ['critical_aura', 'ice_spear'].filter((id) =>
+            candidates.some((candidate) => candidate.upgradeHrid === `/abilities/${id}`)
+        );
+    };
+    // The last two slots empty, so Ice Spear fills one instead of replacing
+    const emptySlot = () => ({ abilities: [...player().abilities.slice(0, 3), null, null] });
+
+    afterEach(() => {
+        dataManager.characterData = null;
+    });
+
+    test('swaps and empty slots are held to the Intelligence level, at the level counting as met', () => {
+        expect(offered({ intelligenceLevel: 19 })).toEqual([]);
+        expect(offered({ intelligenceLevel: 20 })).toEqual(['ice_spear']);
+        expect(offered({ intelligenceLevel: 40 })).toEqual(['critical_aura', 'ice_spear']);
+        expect(offered({ intelligenceLevel: 19, ...emptySlot() })).toEqual([]);
+        expect(offered({ intelligenceLevel: 40, ...emptySlot() })).toEqual(['critical_aura', 'ice_spear']);
+    });
+
+    test('a level never known is not held against it', () => {
+        expect(offered({ intelligenceLevel: 1, intelligenceUnknown: true })).toEqual(['critical_aura', 'ice_spear']);
+        expect(offered({ intelligenceLevel: 1, unknownLevels: ['intelligenceLevel'] })).toHaveLength(2);
+        expect(offered({})).toHaveLength(2);
+    });
+
+    test('one the live character learned already is offered, to them only', () => {
+        dataManager.characterData = { characterAbilities: [{ abilityHrid: '/abilities/critical_aura', level: 5 }] };
+        expect(offered({ intelligenceLevel: 19 }, { isSelf: true })).toEqual(['critical_aura']);
+        expect(offered({ intelligenceLevel: 19 }, { isSelf: false })).toEqual([]);
     });
 });

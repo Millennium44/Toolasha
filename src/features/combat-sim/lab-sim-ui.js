@@ -6649,11 +6649,11 @@ class LabSimUI {
                             (note.trailer ? ` ${note.trailer}` : '')
                     );
                 }
-                if (analysisResult?.skippedInert?.length) {
-                    this._setStatus(
-                        `${this.panel.querySelector('#mwi-labsim-status')?.textContent || ''}` +
-                            describeInertSkips(analysisResult.skippedInert)
-                    );
+                const leftOut =
+                    describeInertSkips(analysisResult?.skippedInert) +
+                    (analysisResult?.unlearnableNote ? ` ${analysisResult.unlearnableNote}` : '');
+                if (leftOut) {
+                    this._setStatus(`${this.panel.querySelector('#mwi-labsim-status')?.textContent || ''}${leftOut}`);
                 }
                 // The remembered set is per character and has no undo: writing this
                 // run under the character who arrived mid-analysis would delete the
@@ -9636,7 +9636,9 @@ class LabSimUI {
                 : '<div style="color:#888; font-size:12px; padding:20px 0; text-align:center;">No results — check that combat skip levels and loadouts are set.</div>';
             this._viewRedraws.delete(checked ? 'checked-combat' : 'combat');
             if (!checked) {
-                const note = analysisResult?.queuedNote?.trailer || '';
+                const note = [analysisResult?.queuedNote?.trailer, analysisResult?.unlearnableNote]
+                    .filter(Boolean)
+                    .join(' ');
                 this._setStatus('All-fights analysis produced no results.' + (note ? ` ${note}` : ''));
             }
             return;
@@ -10056,6 +10058,7 @@ class LabSimUI {
                     : '.') +
                 describeArchetypes(analysisResult.archetypes) +
                 describeInertSkips(analysisResult.skippedInert) +
+                (analysisResult.unlearnableNote ? ` ${analysisResult.unlearnableNote}` : '') +
                 (this._houseScanNote ? ` House rooms: ${this._houseScanNote}.` : '') +
                 (queuedNote?.trailer ? ` ${queuedNote.trailer}` : '')
         );

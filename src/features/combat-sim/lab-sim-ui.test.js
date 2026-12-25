@@ -6718,9 +6718,11 @@ describe('the all-fights Combat levels table', () => {
                     { description: 'Advanced Ranged Charm +3 → +7', stats: 'focusTraining, rangedExperience' },
                     { description: 'Expert Task Badge +3 → +7', stats: 'taskDamage' },
                 ],
+                unlearnableNote: 'Not offered: Frenzy (Intelligence 60).',
             },
             container
         );
+        expect(ui.panel.querySelector('#mwi-labsim-status').textContent).toContain('Frenzy (Intelligence 60)');
         const status = ui.panel.querySelector('#mwi-labsim-status').textContent;
         expect(status).toContain('Not simulated');
         expect(status).toContain('2 gear upgrades');
