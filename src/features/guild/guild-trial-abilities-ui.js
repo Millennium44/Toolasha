@@ -2033,6 +2033,8 @@ let offPulled = null;
 
 /** The trial-tick handler, kept so cleanup can unsubscribe exactly it */
 let onTrialTick = null;
+/** Moves at each start and stop, so a start still reading its fold state does not listen after a stop */
+let run = 0;
 
 /** The lifecycle messages a live trial announces itself with */
 const TRIAL_TICK_MESSAGES = ['new_guild_battle', 'new_guild_skilling'];
@@ -2145,6 +2147,8 @@ export default {
      * @returns {Promise<void>}
      */
     initialize: async (guildName = null) => {
+        run += 1;
+        const thisRun = run;
         // Initialized by the trials feature, so a switched-off Guild Trials
         // never offers it
         registerCommand({
@@ -2175,10 +2179,12 @@ export default {
         // Which cards the player keeps folded, restored before the first draw
         try {
             const saved = await storage.getJSON(COLLAPSED_CARDS_KEY, 'settings', []);
+            if (thisRun !== run) return;
             collapsedCards.clear();
             for (const key of Array.isArray(saved) ? saved : []) collapsedCards.add(String(key));
         } catch (error) {
             console.error('[GuildTrialAbilitiesUI] Loading fold state failed:', error);
+            if (thisRun !== run) return;
         }
 
         // A new trial's first tick blanks a session left over from the last
@@ -2200,6 +2206,7 @@ export default {
         await guildTrialAbilities.initialize(guildName);
     },
     cleanup: () => {
+        run += 1;
         unregisterCommand('Trial Abilities');
         offCaptured?.();
         offCaptured = null;

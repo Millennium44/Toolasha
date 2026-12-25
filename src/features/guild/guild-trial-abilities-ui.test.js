@@ -2110,3 +2110,28 @@ describe('a sync pull while the panel is open', () => {
         expect(spy).not.toHaveBeenCalled();
     });
 });
+
+describe('switched off while it is still starting', () => {
+    test('a tick after the stop is not listened to, and one start is left after off and on', async () => {
+        const { default: webSocketHook } = await import('../../core/websocket.js');
+        const on = vi.spyOn(webSocketHook, 'on');
+        const off = vi.spyOn(webSocketHook, 'off');
+        const listening = () =>
+            on.mock.calls.filter(([type]) => type === 'new_guild_battle').length -
+            off.mock.calls.filter(([type]) => type === 'new_guild_battle').length;
+        try {
+            const starting = feature.initialize('Cats');
+            feature.cleanup();
+            await starting;
+            expect(listening()).toBe(0);
+
+            const first = feature.initialize('Cats');
+            feature.cleanup();
+            await Promise.all([first, feature.initialize('Cats')]);
+            expect(listening()).toBe(1);
+        } finally {
+            on.mockRestore();
+            off.mockRestore();
+        }
+    });
+});
