@@ -482,6 +482,80 @@ describe('simulating checked rows together', () => {
     });
 });
 
+describe('one worn piece given up by several skills is sold once', () => {
+    // Milking and foraging both wear old_body. Each new top costs 1,000 and its row counts on selling old_body for
+    // `sale`, as `explainUpgradeCost` itemizes it
+    const top = (hrid, skillKey, sale, over = {}) => ({
+        ...gearRow(hrid, BODY, 1000 - sale, 0.1, { type: 'skilling_gear', skillKey, ...over }),
+        costDetail: {
+            gross: 1000,
+            credits: [{ hrid: '/items/old_body', enhancementLevel: 0, price: sale }],
+            credit: sale,
+            net: 1000 - sale,
+        },
+    });
+    const milkTop = top('/items/top_a', '/skills/milking', 400);
+    const forageTop = top('/items/top_b', '/skills/foraging', 400);
+
+    test('Sim together credits the shared piece once, at its dearest quote', async () => {
+        const costOf = async (rows) =>
+            (await simulateCombination({ rows, baseSetup: baseSetup(), evaluate, roomLevel: 50 })).costs.gold;
+
+        expect(await costOf([milkTop, forageTop])).toBe(1600);
+        // Whatever the order, the larger of two unequal quotes is the one kept
+        const lower = top('/items/top_b', '/skills/foraging', 300);
+        expect(await costOf([milkTop, lower])).toBe(1600);
+        expect(await costOf([lower, milkTop])).toBe(1600);
+        // A third kit does not sell it again, and a different level is another piece
+        const third = top('/items/top_a', '/skills/woodcutting', 400);
+        expect(await costOf([milkTop, forageTop, third])).toBe(2600);
+        const other = structuredClone(forageTop);
+        other.costDetail.credits[0].enhancementLevel = 5;
+        expect(await costOf([milkTop, other])).toBe(1200);
+    });
+
+    test('an unpriced row stays unpriced and takes no sale from a priced one', async () => {
+        const unpriced = { ...forageTop, cost: null };
+        const combo = await simulateCombination({
+            rows: [unpriced, milkTop],
+            baseSetup: baseSetup(),
+            evaluate,
+            roomLevel: 50,
+        });
+        expect(combo.costs).toMatchObject({ gold: 600, unpriced: 1 });
+    });
+
+    test('the plan charges the second step in full, so its steps add up to its total', async () => {
+        const plan = await planSkillingGoal({
+            baseSetup: baseSetup(),
+            rows: [milkTop, forageTop],
+            evaluate,
+            goalRoomLevel: 50,
+            goalRate: 0.7,
+            yieldFn: async () => {},
+        });
+        expect(plan.reached).toBe(true);
+        expect(plan.steps.map((s) => s.cost.gold)).toEqual([600, 1000]);
+        expect(plan.steps.map((s) => s.cumulative.gold)).toEqual([600, 1600]);
+        expect(plan.totals.gold).toBe(1600);
+    });
+
+    test('the plan picks the set that is cheapest once the piece is sold once', async () => {
+        // Milking plus foraging reads 1,200 row by row but costs 1,600; milking plus legs at 700 costs 1,300
+        const legs = gearRow('/items/legs_a', LEGS, 700, 0.08, { currentHrid: '/items/old_legs' });
+        const plan = await planSkillingGoal({
+            baseSetup: baseSetup(),
+            rows: [milkTop, forageTop, legs],
+            evaluate,
+            goalRoomLevel: 50,
+            goalRate: 0.67,
+            yieldFn: async () => {},
+        });
+        expect(plan.reached).toBe(true);
+        expect(plan.totals.gold).toBe(1300);
+    });
+});
+
 describe('the cost a row is paid in', () => {
     test('tokens and cowbells are counted, gold is only what the row is priced in', () => {
         expect(rowCost({ costType: 'token', tokenCost: 5 })).toEqual({ gold: 0, tokens: 5, cowbells: 0 });

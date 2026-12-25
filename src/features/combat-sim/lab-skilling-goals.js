@@ -532,6 +532,49 @@ export function sumCosts(costs) {
     return total;
 }
 
+/**
+ * What a priced row counts on getting for each piece it gives up, by item and level.
+ * A credit held below what the pieces fetch (`credit`, the route's cap) is shared out in proportion.
+ * @param {Object} row - Skilling analysis row
+ * @returns {Map<string, number>} Item@level → gold credited
+ */
+function rowSales(row) {
+    const out = new Map();
+    if (rowCost(row).gold === null) return out;
+    const credits = (row?.costDetail?.credits || []).filter((piece) => piece?.hrid && piece.price > 0);
+    const full = credits.reduce((sum, piece) => sum + piece.price, 0);
+    const credited = Number.isFinite(row?.costDetail?.credit) ? row.costDetail.credit : full;
+    const share = full > 0 ? Math.min(1, Math.max(0, credited) / full) : 0;
+    for (const piece of credits) {
+        const key = `${piece.hrid}@${piece.enhancementLevel || 0}`;
+        out.set(key, (out.get(key) || 0) + piece.price * share);
+    }
+    return out;
+}
+
+/**
+ * What each of several rows costs when they are bought together, in order.
+ *
+ * Each row's own cost is net of selling the piece it replaces. One piece can be worn in several skills' kits, so
+ * two rows for different skills can each count on the same sale; it is sold once, as the merged rows already
+ * price it. Later rows get back only what their quote exceeds the ones before it by.
+ *
+ * @param {Array<Object>} rows - Skilling analysis rows, in the order taken
+ * @returns {Array<{gold: number|null, tokens: number, cowbells: number}>} Parallel to `rows`; sum with `sumCosts`
+ */
+export function costsTogether(rows) {
+    const sold = new Map();
+    return rows.map((row) => {
+        const cost = rowCost(row);
+        for (const [key, price] of rowSales(row)) {
+            const before = sold.get(key) || 0;
+            cost.gold += Math.min(price, before);
+            sold.set(key, Math.max(price, before));
+        }
+        return cost;
+    });
+}
+
 /** Gold to rank on: a refund is no better than free, an unpriced row is never free. */
 function rankGold(cost) {
     return cost.gold === null ? Infinity : Math.max(0, cost.gold);
@@ -622,7 +665,7 @@ export async function simulateCombination({ rows, baseSetup, evaluate, roomLevel
     const baseline = evaluate(baseSetup, roomLevel);
     const combined = evaluate(setup, roomLevel);
     const clearRateDelta = combined.clearRate - baseline.clearRate;
-    const costs = sumCosts(kept.map(rowCost));
+    const costs = sumCosts(costsTogether(kept));
 
     let maxRoomLevel = null;
     let floor = null;
@@ -897,7 +940,14 @@ async function planPass(params, shared, cap, reuse, retry) {
             const result = run(trialSetup);
             const gain = result.clearRate - current.clearRate;
             if (gain > GAIN_EPSILON) {
-                trials.push({ row, setup: trialSetup, result, rate: result.clearRate, gain, cost: rowCost(row) });
+                trials.push({
+                    row,
+                    setup: trialSetup,
+                    result,
+                    rate: result.clearRate,
+                    gain,
+                    cost: costsTogether([...applied, row]).at(-1),
+                });
             }
         }
         if (aborted || !trials.length) break;
@@ -913,7 +963,7 @@ async function planPass(params, shared, cap, reuse, retry) {
             row: chosen.row,
             description: chosen.row.candidate?.description || 'Upgrade',
             cost: chosen.cost,
-            cumulative: sumCosts(applied.map(rowCost)),
+            cumulative: sumCosts(costsTogether(applied)),
             clearRate: current.clearRate,
             gain: chosen.gain,
             maxRoomLevel: null,
@@ -969,6 +1019,7 @@ async function planPass(params, shared, cap, reuse, retry) {
             steps.length = 0;
             let walk = baseSetup;
             let before = baselineRate;
+            const costs = costsTogether(chosen);
             for (const row of chosen) {
                 walk = applySkillingCandidate(walk, row.candidate, targetSkill);
                 current = run(walk);
@@ -976,8 +1027,8 @@ async function planPass(params, shared, cap, reuse, retry) {
                     index: steps.length + 1,
                     row,
                     description: row.candidate?.description || 'Upgrade',
-                    cost: rowCost(row),
-                    cumulative: sumCosts(chosen.slice(0, steps.length + 1).map(rowCost)),
+                    cost: costs[steps.length],
+                    cumulative: sumCosts(costs.slice(0, steps.length + 1)),
                     clearRate: current.clearRate,
                     gain: current.clearRate - before,
                     maxRoomLevel: null,
@@ -1009,7 +1060,7 @@ async function planPass(params, shared, cap, reuse, retry) {
             aborted,
             baselineRate,
             finalRate: current.clearRate,
-            totals: sumCosts(chosen.map(rowCost)),
+            totals: sumCosts(costsTogether(chosen)),
             poolSize: pool.length,
             sims: shared.sims,
             improved,
@@ -1039,7 +1090,7 @@ async function planPass(params, shared, cap, reuse, retry) {
  */
 async function improvePlan({ chosen, unchosen, reaches, budget, abortSignal, yieldFn }) {
     const price = (set) => {
-        const total = sumCosts(set.map(rowCost));
+        const total = sumCosts(costsTogether(set));
         return {
             gold: total.unpriced ? Infinity : total.gold,
             tokens: total.tokens,
