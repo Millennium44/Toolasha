@@ -713,3 +713,51 @@ describe('what the queue is credited with agrees with what the engine will run',
         expect(queued.starved).toEqual([]);
     });
 });
+
+describe('a mirror row behind output the walk does not credit', () => {
+    const ENHANCE = '/actions/enhancing/enhance';
+    const FLY = '/actions/combat/fly';
+    const BOOTS = '/items/chimerical_boots';
+    const MIRROR = '/items/philosophers_mirror';
+
+    function enhancing(level, protectFrom, secondary = MIRROR) {
+        return {
+            ...queued(2, ENHANCE, { maxCount: 5 }),
+            primaryItemHash: `42::/item_locations/inventory::${BOOTS}::${level}`,
+            secondaryItemHash: secondary ? `42::/item_locations/inventory::${secondary}::0` : '',
+            enhancingMaxLevel: 12,
+            enhancingProtectionMinLevel: protectFrom,
+        };
+    }
+
+    beforeEach(() => {
+        game.itemDetails[BOOTS] = { hrid: BOOTS, name: 'Boots', enhancementCosts: [{ itemHrid: COIN, count: 100 }] };
+        game.itemDetails[MIRROR] = { hrid: MIRROR, name: "Philosopher's Mirror" };
+        game.actionDetails[ENHANCE] = { hrid: ENHANCE, name: 'Enhance', type: '/action_types/enhancing' };
+        game.actionDetails[FLY] = { hrid: FLY, name: 'Fly', type: '/action_types/combat' };
+    });
+
+    const walk = (row) => {
+        game.currentActions = [queued(1, FLY, { maxCount: 50 }), row];
+        return walkQueueCoins(engine);
+    };
+
+    test('pays no gold from Protect From up, so the reserve still stands', () => {
+        const walked = walk(enhancing(10, 5));
+
+        expect(walked).not.toBeNull();
+        expect(coinReserve(walked.stages).reserve).toBe(0);
+    });
+
+    test('a +0 item never runs, so it pays nothing either', () => {
+        expect(walk(enhancing(0, 5))).not.toBeNull();
+    });
+
+    test('with ordinary steps below Protect From it can pay, so no reserve is given', () => {
+        expect(walk(enhancing(3, 5))).toBeNull();
+    });
+
+    test('without a mirror an enhance can pay', () => {
+        expect(walk(enhancing(10, 5, ''))).toBeNull();
+    });
+});
