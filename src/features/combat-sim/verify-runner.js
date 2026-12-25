@@ -818,12 +818,26 @@ export async function verifyTriggerChanges({
     const confirmHours = (precision.pointHours / precision.seeds) * ROUND_GROWTH * ROUND_GROWTH;
     const hoursPerSeed = confirmHours * hoursMultiplier * (confirmSeeds / seeds);
     const fresh = freshSeed(result.baseSeed);
-    const limit = createLimiter(concurrency());
+    const lanes = createLimiter(concurrency());
     const stopped = () => Boolean(abortSignal?.());
+    // A sim that failed loses the verify: the queue starts nothing more for it, and the sims in flight report nothing
+    let failed = false;
+    const limit = (task) =>
+        lanes(async () => {
+            if (failed) return null;
+            try {
+                return await task();
+            } catch (error) {
+                failed = true;
+                throw error;
+            }
+        });
     const fightCount = lab ? ctx.fights.length : 1;
     const total = seeds * 2 * fightCount;
     const tally = { done: 0 };
-    const report = (description) => onProgress?.({ current: Math.min(tally.done, total), total, description });
+    const report = (description) => {
+        if (!failed) onProgress?.({ current: Math.min(tally.done, total), total, description });
+    };
 
     let outcome;
     try {
