@@ -986,10 +986,10 @@ export const settingsGroups = {
                 type: 'checkbox',
                 default: false,
                 help:
-                    'On, a plan claims what it needs from your bag and other plans plan against what is left, so two ' +
-                    'plans needing the same 500 logs no longer both count them. Goal claims last until the goal goes, ' +
-                    'crafting plan claims 7 days. Queued sales claim too. Budget and missing-materials claims last ' +
-                    'while open.',
+                    'A plan claims what it needs from your bag and other plans use what is left, so two plans ' +
+                    'needing the same logs no longer both count them. A crafting plan claims until its panel, ' +
+                    'shopping trip and walk are done, a goal until it is gone. Queued sales, budgets and missing ' +
+                    'materials claim while open.',
             },
             actions_artisanMaterialMode: {
                 id: 'actions_artisanMaterialMode',
