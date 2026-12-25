@@ -1395,3 +1395,60 @@ describe('a profit that leaves something unpriced out says so', () => {
         click('Costs Off');
     });
 });
+
+describe('the bid cost cases', () => {
+    const books = {
+        '/items/donut': { ask: 1000, bid: 600 },
+        // Nobody bids: the ask stands in
+        '/items/gummy': { ask: 500, bid: null },
+        '/items/chimerical_entry_key': { ask: 300_000, bid: 200_000 },
+        '/items/chimerical_chest_key': { ask: 900_000, bid: null },
+    };
+    const player = {
+        name: 'You',
+        isCurrentPlayer: true,
+        deathCount: 0,
+        loot: {
+            a: { itemHrid: '/items/coin', count: 9_000_000 },
+            b: { itemHrid: '/items/chimerical_chest', count: 3 },
+        },
+        consumables: [
+            { itemHrid: '/items/donut', consumed: 100, consumedPerDay: 100 },
+            { itemHrid: '/items/gummy', consumed: 100, consumedPerDay: 100 },
+        ],
+    };
+    // A day exactly, so a per-day figure is the run's own
+    const stats = () => calculatePlayerStats(player, 86400);
+    const press = (label) =>
+        [...profitPanel.panel.querySelectorAll('button')].find((b) => b.textContent === label).click();
+
+    test('Mid and Patient buy food, drink and keys at the bid; Lazy and Ask - Ask at the ask', () => {
+        const spy = vi.spyOn(marketAPI, 'getPrice').mockImplementation((hrid) => books[hrid] || null);
+        const loaded = vi.spyOn(marketAPI, 'isLoaded').mockReturnValue(true);
+        state.openable = { '/items/chimerical_chest': true };
+        const own = stats();
+        state.stats = { durationSeconds: 86400, totalEncounters: 1, players: [player] };
+        const atAsk = 100 * 1000 + 100 * 500 + 3 * 300_000 + 3 * 900_000;
+        const atBid = 100 * 600 + 100 * 500 + 3 * 200_000 + 3 * 900_000;
+
+        profitPanel.show();
+        const view = () => combatProfitView(own);
+        expect(view().title).toBe('Mid Profit');
+        expect(view().cost).toBe(atBid);
+        expect(view().costGap).toContain('No bid, costed at the ask: 1 consumable, 1 key type.');
+        press('Mid');
+        expect(view().cost).toBe(atBid);
+        press('Patient');
+        expect(view().cost).toBe(atAsk);
+        expect(view().costGap).not.toContain('No bid');
+        press('Ask');
+        expect(view().cost).toBe(atAsk);
+        press('Lazy');
+        expect(view().title).toBe('Mid Profit');
+        // The calculator's own figures, which the popup and chat line read, are still at the ask
+        expect(own.dailyConsumableCosts).toBe(150_000);
+        expect(own.dailyKeyCosts).toBe(3_600_000);
+        spy.mockRestore();
+        loaded.mockRestore();
+    });
+});

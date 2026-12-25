@@ -2112,10 +2112,19 @@ function gapReason(scenario, { revenue = true, cost = true, costsAlways = false 
         const keys = scenario.unpricedKeys;
         if (keys) parts.push(`${keys} key type${keys === 1 ? '' : 's'} with no price`);
     }
-    if (!parts.length) return '';
+    const sentences = parts.length ? [`Left out: ${parts.join(', ')}.`] : [];
+    if (cost && (profitView.costsOn || costsAlways)) {
+        const fromAsk = [];
+        const food = scenario.consumablesFromAsk;
+        if (food) fromAsk.push(`${food} consumable${food === 1 ? '' : 's'}`);
+        const keys = scenario.keysFromAsk;
+        if (keys) fromAsk.push(`${keys} key type${keys === 1 ? '' : 's'}`);
+        if (fromAsk.length) sentences.push(`No bid, costed at the ask: ${fromAsk.join(', ')}.`);
+    }
+    if (!sentences.length) return '';
     // Before the first market download every item reads as unpriced, which is not what is wrong with it
     if (marketAPI.isLoaded?.() === false) return 'Market prices are not loaded yet, so these figures leave value out.';
-    return `Left out: ${parts.join(', ')}.`;
+    return sentences.join(' ');
 }
 
 /** A figure that leaves something unpriced out carries the Combat Statistics popup's " *" */
@@ -2214,17 +2223,24 @@ function profitCases(stats) {
             (stats.dailyConsumableCosts?.ask ?? stats.dailyConsumableCosts ?? 0) +
             (stats.dailyKeyCosts?.ask ?? stats.dailyKeyCosts ?? 0),
         bid:
-            (stats.dailyConsumableCosts?.bid ?? stats.dailyConsumableCosts ?? 0) +
-            (stats.dailyKeyCosts?.bid ?? stats.dailyKeyCosts ?? 0),
+            (stats.dailyConsumableCostsBid ?? stats.dailyConsumableCosts ?? 0) +
+            (stats.dailyKeyCostsBid ?? stats.dailyKeyCosts ?? 0),
     };
 
-    // What each side leaves out for want of a price. Food and keys are costed once whichever side is read
+    // What each side leaves out for want of a price
     const food = (stats.consumableBreakdown || []).filter((item) => item.pricePerItem === null).length;
     const keys = stats.unpricedKeys?.length || 0;
     const gaps = (side) => ({
         unpricedDrops: stats.unpricedDrops?.[side] || 0,
         unpricedConsumables: food,
         unpricedKeys: keys,
+    });
+    // The same for a case that costs at bid, plus what had to be bought at the ask for want of a bid
+    const bidGaps = (side) => ({
+        ...gaps(side),
+        unpricedKeys: stats.unpricedKeysBid?.length ?? keys,
+        consumablesFromAsk: (stats.consumableBreakdown || []).filter((item) => item.bidFromAsk).length,
+        keysFromAsk: stats.keysBidFromAsk || 0,
     });
 
     // All four ways round the book, each once. Lazy, Mid and Patient are the
@@ -2244,7 +2260,7 @@ function profitCases(stats) {
         },
         {
             key: 'mid',
-            ...gaps('bid'),
+            ...bidGaps('bid'),
             title: 'Mid Profit',
             shorthand: 'Bid - Bid',
             color: ROW_COLORS.accent,
@@ -2254,7 +2270,7 @@ function profitCases(stats) {
         },
         {
             key: 'patient',
-            ...gaps('ask'),
+            ...bidGaps('ask'),
             title: 'Patient Profit',
             shorthand: 'Ask - Bid',
             color: ROW_COLORS.gold,
@@ -2404,8 +2420,8 @@ export const profitPanel = new CombatPanel({
         for (const scenario of cases) profitBox(body, scenario, tax);
 
         const spread = card(body, 'Difference');
-        // Each side's missing drops move the difference; the costs cancel out of it
-        const patientGap = [gapReason(cases[2], { cost: false }), gapReason(cases[0], { cost: false })].find(Boolean);
+        // The two cases differ in revenue side and in cost side, so either one's gaps move the difference
+        const patientGap = [...new Set([gapReason(cases[2]), gapReason(cases[0])].filter(Boolean))].join(' ');
         // This line shows the costs whatever the Costs switch says
         const dailyCostGap = gapReason(cases[0], { revenue: false, costsAlways: true });
         // Patient against lazy: the tax is in both, so it cancels
