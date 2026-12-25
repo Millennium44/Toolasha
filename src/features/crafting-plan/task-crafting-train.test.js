@@ -405,7 +405,11 @@ describe('mergeWalkSteps', () => {
             // 20 owed; the hats take the 15 held and 15 of those 20
             expect(stepFor(steps, leather).actions).toBe(20);
             expect(stepFor(steps, 'buy:/items/hide').count).toBe(60);
-            expect(mergedMissingLines(plans, 'test-owner')).toEqual([{ itemHrid: '/items/hide', count: 60 }]);
+            // The claim holds the leather the hats take from the bag as well as the hide to buy
+            expect(mergedMissingLines(plans, 'test-owner')).toEqual([
+                { itemHrid: '/items/hide', count: 60 },
+                { itemHrid: '/items/leather', count: 15 },
+            ]);
         });
 
         test('it also shrinks a leg the other plan would buy', () => {
