@@ -907,9 +907,11 @@ export function restate(ownerId, lines, { label = '', actions = [] } = {}) {
  * @param {Object} [options]
  * @param {() => boolean} [options.abandoned] - Checked after the ledger loads, the only await before the
  *   edit; true means the caller's context (the character) has moved on and nothing is written
+ * @param {boolean} [options.missingOnly] - Claim only for owners holding nothing, and release nobody: for
+ *   putting back claims from figures that may be older than the ones standing
  * @returns {Promise<boolean>} Whether a write landed
  */
-export async function reserveMany(entries, { abandoned } = {}) {
+export async function reserveMany(entries, { abandoned, missingOnly = false } = {}) {
     if (!reservationsEnabled() || !Array.isArray(entries) || !entries.length) return false;
     try {
         const askedIn = await ensureLoaded();
@@ -927,6 +929,7 @@ export async function reserveMany(entries, { abandoned } = {}) {
             const ownerId = entry?.ownerId;
             if (typeof ownerId !== 'string' || !ownerId || ownerId === RELEASED_KEY) continue;
             const clean = cleanLines(entry.lines);
+            if (missingOnly && (ownerId in ledger || !clean.length)) continue;
             if (!clean.length) {
                 // A plan that needs nothing holds nothing: same as `release`
                 if (ownerId in ledger) {

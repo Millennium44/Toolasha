@@ -210,6 +210,47 @@ function input(attributes = {}) {
 const EXPECTED_MATERIALS_NOTE = 'expected materials — enhancing is random';
 
 /**
+ * Whether the character already has what a goal asks for. A goal that cannot be told reads as not reached.
+ * @param {Object} goal - A stored goal
+ * @returns {boolean} Whether it is reached
+ */
+function goalReached(goal) {
+    const target = Number(goal?.targetLevel);
+    if (goal?.type === 'house') return target > 0 && Number(dataManager.getHouseRoomLevel?.(goal.roomHrid)) >= target;
+    if (goal?.type === 'skill') {
+        const skill = dataManager.getSkills?.()?.find((entry) => entry.skillHrid === goal.skillHrid);
+        return target > 0 && Number(skill?.level) >= target;
+    }
+    if (goal?.type !== 'equipment') return false;
+    return Boolean(
+        dataManager
+            .getInventory?.()
+            ?.some(
+                (row) =>
+                    row.itemHrid === goal.itemHrid &&
+                    row.count > 0 &&
+                    row.itemLocationHrid !== '/item_locations/market_listing' &&
+                    (row.enhancementLevel || 0) >= (Number(goal.enhancementLevel) || 0)
+            )
+    );
+}
+
+/**
+ * The ledger entries for a set of plans.
+ * @param {Array<Object>} plans - Plans, in goal order
+ * @returns {Array<Object>} For `reserveMany`
+ */
+function claimEntries(plans) {
+    return reservationClaims(plans).map(({ plan, lines }) => ({
+        ownerId: `${RESERVATION_OWNER_PREFIX}${plan.goalId}`,
+        lines,
+        label: `Goal: ${plan.title}`,
+        // Kept on the claim, so the enhancing panel knows it with the planner off or not loaded
+        enhances: plan.steps?.find((step) => step.kind === 'enhance' && !step.done)?.details?.itemHrid,
+    }));
+}
+
+/**
  * What a step would have you buy, and which existing machinery buys it.
  *
  * Four shapes, and each one already has a home:
@@ -483,6 +524,9 @@ class GoalPlannerPanel {
             hint: 'Ordered steps to a goal, costed',
             run: () => this.toggle(),
         });
+
+        // With no pricing: a goal reached or removed since the planner last replanned lets its claim go here
+        if (!this.unread) await this._settleClaims(() => !current());
     }
 
     /**
@@ -499,6 +543,13 @@ class GoalPlannerPanel {
      * coins, presented as this one's.
      */
     disable() {
+        // Turned off, not a character switch (which disables with the setting still on): nothing will restate or
+        // release the goals' claims while it is off, so they would hide stock until they expired
+        if (config.getSetting('goalPlanner') === false) {
+            releaseMissing(RESERVATION_OWNER_PREFIX, []).catch((error) =>
+                console.error('[GoalPlanner] Releasing reservations failed:', error)
+            );
+        }
         this.generation += 1;
         unregisterCommand('Goal Planner');
         this._clearVolumeRetry();
@@ -554,6 +605,27 @@ class GoalPlannerPanel {
         this.reading = false;
         this.unread = !readable;
         this._render();
+    }
+
+    /**
+     * Bring the goals' claims into line with the list as read, with no pricing: let go those of goals reached or
+     * gone, and put back from the last plans any that are missing (the planner had been turned off).
+     * @param {() => boolean} gone - Whether the character or the feature has moved on
+     * @returns {Promise<void>}
+     */
+    async _settleClaims(gone) {
+        const open = new Set(this.goals.filter((goal) => !goalReached(goal)).map((goal) => goal.id));
+        try {
+            await releaseMissing(
+                RESERVATION_OWNER_PREFIX,
+                [...open].map((id) => `${RESERVATION_OWNER_PREFIX}${id}`)
+            );
+            const plans = this.plans.filter((plan) => open.has(plan.goalId));
+            if (!plans.length || !reservationsEnabled() || gone()) return;
+            await reserveMany(claimEntries(plans), { abandoned: gone, missingOnly: true });
+        } catch (error) {
+            console.error('[GoalPlanner] Settling reservations failed:', error);
+        }
     }
 
     /**
@@ -763,16 +835,7 @@ class GoalPlannerPanel {
             await releaseMissing(RESERVATION_OWNER_PREFIX, live);
             if (!reservationsEnabled() || gone()) return;
             // One ledger write for every goal: a save per goal took seconds each
-            await reserveMany(
-                reservationClaims(this.plans).map(({ plan, lines }) => ({
-                    ownerId: `${RESERVATION_OWNER_PREFIX}${plan.goalId}`,
-                    lines,
-                    label: `Goal: ${plan.title}`,
-                    // Kept on the claim, so the enhancing panel knows it with the planner off or not loaded
-                    enhances: plan.steps?.find((step) => step.kind === 'enhance' && !step.done)?.details?.itemHrid,
-                })),
-                { abandoned: gone }
-            );
+            await reserveMany(claimEntries(this.plans), { abandoned: gone });
         } catch (error) {
             console.error('[GoalPlanner] Recording reservations failed:', error);
         }
@@ -918,6 +981,12 @@ class GoalPlannerPanel {
             this._render();
             this._status('Removed — press Refresh to price the rest.');
             saveSnapshot(this.plans, owner, this.pricedAt);
+            // No replan follows to let the removed goal's claim go
+            await this._settleClaims(() => !current());
+            // Its claim may have been the one standing for another goal on the same thing
+            if (current() && reservationsEnabled()) {
+                await reserveMany(claimEntries(this.plans), { abandoned: () => !current() });
+            }
             return;
         }
 
