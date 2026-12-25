@@ -1345,8 +1345,8 @@ class ConsumablesPanel {
 
         if (!quantityRead) {
             model.footnotes.unshift(
-                'No battle read yet, so no drop quantity bonus is counted in the keys a clear spends: ' +
-                    'your keys may cover fewer runs than shown.'
+                'No battle read yet, so only the community drop quantity buff is counted in the keys a clear spends: ' +
+                    'with a drop quantity bonus of your own, your keys may cover fewer runs than shown.'
             );
         } else if (model.members.length > 1) {
             model.footnotes.push('The keys a clear spends are worked out with your drop quantity bonus for everyone.');
@@ -1380,8 +1380,22 @@ class ConsumablesPanel {
             quantity = Number(own?.combatStats?.combatDropQuantity);
         }
         const quantityRead = Number.isFinite(quantity);
-        const keysPerRun = chestsPerCompletion({ partySize, dropQuantity: quantityRead ? quantity : 0 });
+        // Before any battle: the community buff is readable at the door and every member has it
+        const dropQuantity = quantityRead ? quantity : this._communityDropQuantity();
+        const keysPerRun = chestsPerCompletion({ partySize, dropQuantity });
         return { keysPerRun, quantityRead };
+    }
+
+    /**
+     * The combat drop quantity the server's community buff gives everyone now.
+     * @returns {number} 0 when the buff is off or the game data is not loaded
+     */
+    _communityDropQuantity() {
+        const hrid = '/community_buff_types/combat_drop_quantity';
+        const level = Number(dataManager.getCommunityBuffLevel?.(hrid)) || 0;
+        const buff = dataManager.getInitClientData?.()?.communityBuffTypeDetailMap?.[hrid]?.buff;
+        if (!(level > 0) || !buff) return 0;
+        return (Number(buff.flatBoost) || 0) + (Number(buff.flatBoostLevelBonus) || 0) * (level - 1);
     }
 
     /**

@@ -93,6 +93,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getMarketListings: () => game.listings,
         getEquipment: () => game.equipment,
         getInitClientData: () => game.clientData,
+        getCommunityBuffLevel: () => game.communityLevel,
         getCurrentActions: () => game.currentActions,
         get characterData() {
             return game.characterData;
@@ -1317,7 +1318,7 @@ describe('the readiness card is not stale', () => {
 
     test('the card says when no drop quantity has been read', () => {
         partyAtTheDoor(100);
-        const note = /no drop quantity bonus is counted/;
+        const note = /only the community drop quantity buff is counted/;
         expect(consumablesPanel._readinessModel(players(9000)).footnotes.join(' ')).toMatch(note);
 
         // A bonus read as zero is the same key count, but no longer a guess
@@ -1339,6 +1340,25 @@ describe('the readiness card is not stale', () => {
         partyAtTheDoor(100);
         game.characterData.partyInfo.partySlotMap = { 1: { characterID: 'char1', characterName: 'Me' } };
         expect(drawn()).not.toContain('about');
+    });
+
+    test('before any battle the community drop quantity buff is still counted', () => {
+        partyAtTheDoor(100);
+        game.communityLevel = 20;
+        game.clientData = {
+            ...game.clientData,
+            communityBuffTypeDetailMap: {
+                '/community_buff_types/combat_drop_quantity': {
+                    buff: { flatBoost: 0.2, flatBoostLevelBonus: 0.005 },
+                },
+            },
+        };
+
+        const model = consumablesPanel._readinessModel(players(9000));
+
+        // 2.5 chests each, 29.5% more: 3.2375 keys a clear
+        expect(model.keysPerRun).toBeCloseTo(3.2375);
+        expect(model.keys.runsCovered).toBe(30);
     });
 
     test('a solo run spends five keys a clear', () => {
