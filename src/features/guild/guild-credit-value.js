@@ -1642,7 +1642,7 @@ class GuildCreditValue {
             const conv = (item.guildCreditConversions || []).find((c) => c.creditItemHrid === creditHrid);
             if (!conv) continue;
 
-            const sellPrice = getItemPrice(hrid, { mode: 'ask', side: 'buy' });
+            const { price: sellPrice, estimated } = getItemPriceInfo(hrid, { mode: 'ask', side: 'buy' });
             const buyPrice = getItemPrice(hrid, { mode: 'bid', side: 'buy' });
             if (!sellPrice && !buyPrice) continue;
 
@@ -1658,6 +1658,8 @@ class GuildCreditValue {
                 buyPrice,
                 sellGPC,
                 buyGPC,
+                // Whether anything is actually on sale at `sellPrice`, or it is the game's value for an empty book
+                sellQuoted: sellGPC !== null && !estimated,
             });
         }
 
@@ -3471,11 +3473,8 @@ class GuildCreditValue {
         const validRows = rows.filter((r) => r.sellGPC !== null || r.buyGPC !== null);
         if (validRows.length === 0) return;
 
-        const bestRow = [...validRows].sort((a, b) => {
-            const aVal = a.sellGPC ?? Infinity;
-            const bVal = b.sellGPC ?? Infinity;
-            return aVal - bVal;
-        })[0];
+        // The advice says to go and buy the best row, so it has to be one somebody is selling
+        const bestRow = validRows.filter((r) => r.sellQuoted).sort((a, b) => a.sellGPC - b.sellGPC)[0] || null;
 
         const advisor = document.createElement('div');
         advisor.className = 'mwi-exchange-advisor';
@@ -3496,8 +3495,15 @@ class GuildCreditValue {
             : validRows.find((r) => r.name === selectedItemName);
 
         if (!selectedRow) {
-            // Item in modal has no conversion for this credit type
-            advisor.innerHTML = `<div style="color:#6b7280; text-align:center;">Selected item has no conversion for this credit</div>`;
+            // No conversion for this credit type, or one whose item has no price at all
+            const details = dataManager.getInitClientData()?.itemDetailMap || {};
+            const item = selectedItemHrid
+                ? details[selectedItemHrid]
+                : Object.values(details).find((detail) => detail?.name === selectedItemName);
+            const converts = (item?.guildCreditConversions || []).some((c) => c.creditItemHrid === creditHrid);
+            advisor.innerHTML = `<div style="color:#6b7280; text-align:center;">${
+                converts ? 'Selected item has no price to compare' : 'Selected item has no conversion for this credit'
+            }</div>`;
             modalEl.querySelector(`.${CSS_CLASS}`)?.insertAdjacentElement('afterend', advisor);
             return;
         }
@@ -3513,7 +3519,8 @@ class GuildCreditValue {
         // A selected enhanced copy is a distinct marketplace quote. Missing
         // data at that level must stay unknown instead of inheriting the base
         // item's bid.
-        const sellPrice = getItemPrice(selectedRow.hrid, {
+        // Nor is the game's value for an item nobody bids on: it cannot be sold at that.
+        const sellPrice = quotedPrice(selectedRow.hrid, {
             mode: 'bid',
             enhancementLevel: selectedEnhancementLevel,
         });
@@ -3523,8 +3530,9 @@ class GuildCreditValue {
         const perExchange = Math.max(1, selectedRow.itemCount || 1);
         const directCredits = Math.floor(rawQuantity / perExchange) * selectedRow.creditCount;
 
-        if (!sellPrice || sellPrice <= 0 || !bestRow.sellPrice || bestRow.sellPrice <= 0) {
-            advisor.innerHTML = `<div style="color:#6b7280; text-align:center;">Best: <b style="color:#e0e0e0;">${bestRow.name}</b> — no price data for comparison</div>`;
+        if (!(sellPrice > 0) || !bestRow) {
+            const best = bestRow ? `Best: <b style="color:#e0e0e0;">${bestRow.name}</b> — ` : '';
+            advisor.innerHTML = `<div style="color:#6b7280; text-align:center;">${best}no price data for comparison</div>`;
             modalEl.querySelector(`.${CSS_CLASS}`)?.insertAdjacentElement('afterend', advisor);
             return;
         }

@@ -1049,6 +1049,49 @@ describe('guild credit value — exchange advisor sell/rebuy math', () => {
         expect(modal.querySelector('.mwi-exchange-max')).toBeNull();
     });
 
+    describe('a side of the book with nothing on it', () => {
+        afterEach(() => {
+            game.estimated = {};
+        });
+
+        test('the item to rebuy is one somebody is selling, not one priced off the game value', () => {
+            // Nobody sells Steel Bar: 50 is only the game's value for it. Bronze Bar (1,000/credit) is on sale
+            game.estimated = { '/items/steel_bar': { ask: true } };
+            const modal = buildAdvisorModal('Trade Credit', { spriteId: 'iron_bar', quantity: 60 });
+            game.observers['GuildPanel_exchangeModalContent'](modal);
+
+            const text = modal.querySelector('.mwi-exchange-advisor').textContent;
+            expect(text).toContain('Buy Bronze Bar');
+            expect(text).not.toContain('Steel Bar');
+        });
+
+        test('with nothing on sale there is no best item to name', () => {
+            game.estimated = Object.fromEntries(
+                ['bronze_bar', 'iron_bar', 'steel_bar'].map((name) => [`/items/${name}`, { ask: true }])
+            );
+            const modal = buildAdvisorModal('Trade Credit', { spriteId: 'iron_bar', quantity: 60 });
+            game.observers['GuildPanel_exchangeModalContent'](modal);
+            expect(modal.querySelector('.mwi-exchange-advisor').textContent).toBe('no price data for comparison');
+        });
+
+        test('a held item nobody bids on is not sold at the game value', () => {
+            game.estimated = { '/items/iron_bar': { bid: true } };
+            const modal = buildAdvisorModal('Trade Credit', { spriteId: 'iron_bar', quantity: 60 });
+            game.observers['GuildPanel_exchangeModalContent'](modal);
+            const text = modal.querySelector('.mwi-exchange-advisor').textContent;
+            expect(text).toContain('Best: Steel Bar');
+            expect(text).toContain('no price data for comparison');
+        });
+
+        test('an unpriced item that converts is not said to have no conversion', () => {
+            delete game.prices['/items/iron_bar'];
+            const modal = buildAdvisorModal('Trade Credit', { spriteId: 'iron_bar', quantity: 60 });
+            game.observers['GuildPanel_exchangeModalContent'](modal);
+            const text = modal.querySelector('.mwi-exchange-advisor').textContent;
+            expect(text).toBe('Selected item has no price to compare');
+        });
+    });
+
     test('switching only the enhancement badge text refreshes the same item sale value', async () => {
         game.clientData = {
             itemDetailMap: {
