@@ -42,6 +42,14 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
+/**
+ * @returns {Promise<void>} Once a flush has sent what is queued
+ */
+async function flush() {
+    storage.flushAll();
+    await vi.advanceTimersByTimeAsync(10);
+}
+
 describe('a kept write that commits late', () => {
     test('is not queued for another try', async () => {
         const release = slow();
@@ -102,7 +110,7 @@ describe('a kept write that commits late', () => {
 
     test.each([
         ['its timer', () => vi.advanceTimersByTimeAsync(3100)],
-        ['a flush', () => (storage.flushAll(), vi.advanceTimersByTimeAsync(10))],
+        ['a flush', flush],
     ])('is left out of a holder already sent by %s when the report comes', async (_name, send) => {
         const release = await timedOut();
         storage.set('record', { b: 2 }, 'settings', false, options);
