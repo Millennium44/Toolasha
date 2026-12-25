@@ -14,6 +14,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - The House panel no longer reports a shortfall because of that room's own goal.
 - Two tabs or devices no longer erase each other's reservations, and one left by a reload is released.
 
+### Saves hold up when the page closes or the disk refuses
+
+- A save still waiting when you close or reload the page is now written, and one that failed is no longer lost when a newer one follows.
+- Prices and order books seen while the market stays open are saved as you go, instead of only once updates pause.
+- XP history is written to disk about ten times less often while you play.
+- Overlay layouts changed in two tabs at the same moment no longer undo each other, and a list edit made just before a quick character switch is kept.
+- Saved parties keep details a newer version added.
+
 ### Profit figures trust fewer odd prices
 
 - Crafting time now follows the same buy-or-craft choice as the cost. With purchases priced at buy offers they could disagree, which put profit per hour off on items made from other crafted items.

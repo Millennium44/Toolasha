@@ -296,6 +296,12 @@ function formatTimeLeft(ms) {
     return parts.join(' ') || '< 1 minute';
 }
 
+/**
+ * How often the history is written while XP comes in. A week of it is several hundred KB, rewritten whole each
+ * time; a browser that dies without closing the page loses at most this much of the newest samples.
+ */
+const SAVE_EVERY_MS = 30_000;
+
 class XPTracker {
     constructor() {
         this.initialized = false;
@@ -308,9 +314,10 @@ class XPTracker {
             empty: () => ({}),
             merge: mergeXPHistory,
             // One save per action_completed would be a probe and a merge each time; atomic folds
-            // and writes in a single transaction after a 3 s coalescing delay, and lands the
+            // and writes in a single transaction after a coalescing delay, and lands the
             // waiting save on page close, hide and character switch
             atomic: true,
+            deferMs: SAVE_EVERY_MS,
             label: 'XPTracker',
         });
         this.combatSession = {}; // skillId → { startExp, startTime, lastExp }
@@ -841,6 +848,8 @@ class XPTracker {
 
     disable() {
         noteTeardown(this);
+        // Also the first step of a character switch: land the samples still waiting now
+        this.history.flushed();
         this.timerRegistry.clearAll();
 
         this.unregisterObservers.forEach((fn) => fn());

@@ -150,12 +150,80 @@ describe('the XP history is written atomically and coalesced', () => {
         storageMock.update.mockClear();
 
         for (let i = 1; i <= 30; i++) xpTracker._onActionCompleted(action(2 * HOUR + i * 1000, 20 + i));
-        await vi.advanceTimersByTimeAsync(2500);
+        await vi.advanceTimersByTimeAsync(29_000);
         expect(writes()).toBe(0);
-        await vi.advanceTimersByTimeAsync(1000);
+        await vi.advanceTimersByTimeAsync(2000);
 
         expect(writes()).toBe(1);
         expect(stored().milking.at(-1).xp).toBe(50);
+    });
+
+    test('steady actions are written every 30 seconds, never put off by the next one', async () => {
+        vi.useFakeTimers();
+        await xpTracker._onCharacterInit(init('char1', 2 * HOUR, 20));
+        await xpTracker.history.flushed();
+        storageMock.update.mockClear();
+
+        for (let i = 1; i <= 60; i++) {
+            xpTracker._onActionCompleted(action(2 * HOUR + i * 2000, 20 + i));
+            await vi.advanceTimersByTimeAsync(2000);
+        }
+        expect(writes()).toBeGreaterThanOrEqual(3);
+        expect(writes()).toBeLessThanOrEqual(4);
+    });
+
+    test('hiding the tab lands the samples still waiting', async () => {
+        vi.useFakeTimers();
+        await xpTracker._onCharacterInit(init('char1', 2 * HOUR, 20));
+        await xpTracker.history.flushed();
+
+        xpTracker._onActionCompleted(action(3 * HOUR, 30));
+        const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+        document.dispatchEvent(new Event('visibilitychange'));
+        await vi.advanceTimersByTimeAsync(0);
+        visibility.mockRestore();
+
+        expect(stored().milking.map((s) => s.xp)).toEqual([20, 30]);
+    });
+
+    test('turning the tracker off lands the samples still waiting', async () => {
+        vi.useFakeTimers();
+        await xpTracker._onCharacterInit(init('char1', 2 * HOUR, 20));
+        await xpTracker.history.flushed();
+
+        xpTracker._onActionCompleted(action(3 * HOUR, 30));
+        xpTracker.disable();
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(stored().milking.map((s) => s.xp)).toEqual([20, 30]);
+    });
+
+    test('a page closed after the character id moved, before the next login, files the samples correctly', async () => {
+        vi.useFakeTimers();
+        await xpTracker._onCharacterInit(init('char1', 2 * HOUR, 20));
+        await xpTracker.history.flushed();
+
+        xpTracker._onActionCompleted(action(3 * HOUR, 30));
+        game.characterId = 'char2';
+        for (const listener of storageMock.teardownListeners) listener('pagehide');
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(stored().milking.map((s) => s.xp)).toEqual([20, 30]);
+        expect(storageMock.storeFor('xpHistory').has('xpHistory_char2')).toBe(false);
+    });
+
+    test('a write that fails is tried again after 3 seconds, not after the long delay', async () => {
+        vi.useFakeTimers();
+        await xpTracker._onCharacterInit(init('char1', 2 * HOUR, 20));
+        await xpTracker.history.flushed();
+
+        xpTracker._onActionCompleted(action(3 * HOUR, 30));
+        storageMock.unavailable = true;
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(stored().milking.map((s) => s.xp)).toEqual([20]);
+        storageMock.unavailable = false;
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(stored().milking.map((s) => s.xp)).toEqual([20, 30]);
     });
 
     test('page close lands the samples still waiting', async () => {
@@ -181,7 +249,10 @@ describe('the XP history is written atomically and coalesced', () => {
 
         game.characterId = 'char2';
         await xpTracker._onCharacterInit(init('char2', 4 * HOUR, 9));
-        await vi.advanceTimersByTimeAsync(5000);
+        await vi.advanceTimersByTimeAsync(0);
+        // The departing samples at once, not after the delay
+        expect(stored().milking.map((s) => s.xp)).toEqual([20, 30]);
+        await vi.advanceTimersByTimeAsync(30_000);
 
         expect(stored().milking.map((s) => s.xp)).toEqual([20, 30]);
         expect(
@@ -206,7 +277,7 @@ describe('the XP history is written atomically and coalesced', () => {
             ],
             foraging: [{ t: 3 * HOUR, xp: 5 }],
         });
-        await vi.advanceTimersByTimeAsync(3000);
+        await vi.advanceTimersByTimeAsync(30_000);
 
         expect(stored().milking.map((s) => s.xp)).toEqual([20, 30, 40]);
         expect(stored().foraging.map((s) => s.xp)).toEqual([5]);
