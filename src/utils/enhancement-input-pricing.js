@@ -455,18 +455,21 @@ export function getCheapestProtectionPrice(itemHrid, options = {}) {
  * @param {Object} [options] - Options
  * @param {'profit'|'networth'} [options.context='profit'] - Whose pricing mode to read
  * @param {'ask'|'bid'|'average'} [options.mode] - Force one book side
- * @returns {{cost: number, hasCost: boolean, hasMissingPrices: boolean, hasPartialPrices: boolean}}
+ * @returns {{cost: number, hasCost: boolean, hasMissingPrices: boolean, hasPartialPrices: boolean,
+ *   estimatedItems: string[]}} `estimatedItems` are the materials priced by an estimate, not a live order
  */
 export function perAttemptMaterialCost(itemDetails, { context = 'profit', mode } = {}) {
     // A craft-priced material with an unpriced input is a partial figure: carry that out, so a caller
     // does not add the bill up as complete
     let hasPartialPrices = false;
+    const estimatedItems = [];
     const total = perAttemptMaterialCostFrom(itemDetails, {
         priceMaterial: (hrid) => {
             const priced = priceMaterial(hrid, { context, mode });
             if (priced.partial) hasPartialPrices = true;
+            if (priced.price > 0 && priced.estimated && !estimatedItems.includes(hrid)) estimatedItems.push(hrid);
             return priced.price || 0;
         },
     });
-    return { ...total, hasPartialPrices };
+    return { ...total, hasPartialPrices, estimatedItems };
 }

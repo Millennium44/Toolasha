@@ -228,6 +228,8 @@ export function quoteDirectEnhancement(
                 protectionOptions.find((o) => o.itemHrid === itemHrid)?.crafted
                     ? Number(entry.protections) || 0
                     : 0,
+            // Materials priced by an estimate, for a caller that marks them
+            ...(materials.estimatedItems?.length ? { estimatedMaterials: materials.estimatedItems } : {}),
         });
         if (!everyPlan) return quoteOf(plan);
         return { ...quoteOf(plan), otherPlans: plan.others.filter((other) => !isFloor(other)).map(quoteOf) };

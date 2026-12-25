@@ -588,6 +588,21 @@ describe('buy mode, estimates, teas and the price stamp', () => {
         expect(row.notes.join(' ')).toContain('estimate');
     });
 
+    test('an enhancing material with an estimated price is noted, apart from the crafting inputs', async () => {
+        const quote = game.enhanceQuotes['/items/sword'];
+        game.enhanceQuotes['/items/sword'] = { ...quote, estimatedMaterials: ['/items/gem', '/items/gem'] };
+        const [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });
+        expect(row.target.status).toBe('ok');
+        expect(row.estimatedMaterials).toEqual(['/items/gem']);
+        expect(row.estimatedInputs).toEqual([]);
+        expect(row.notes.join(' ')).toContain('An enhancing material has an estimated price');
+        clearCraftEnhanceCache();
+        game.enhanceQuotes['/items/sword'] = quote;
+        const [plain] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });
+        expect(plain.estimatedMaterials).toEqual([]);
+        expect(plain.notes.join(' ')).not.toContain('enhancing material');
+    });
+
     test('an unpriced drink has its own reason', async () => {
         game.profits['/actions/cheesesmithing/sword'].teaCosts = [{ itemHrid: '/items/tea', missingPrice: true }];
         const [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });

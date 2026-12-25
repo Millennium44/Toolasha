@@ -104,6 +104,15 @@ describe('quoteDirectEnhancement', () => {
         expect(quick.seconds).toBeLessThan(plain.seconds);
     });
 
+    test('a material priced by an estimate is named on the quote and on every other plan', () => {
+        expect(quoteDirectEnhancement(SWORD, 0, 3, gameData).estimatedMaterials).toBeUndefined();
+        state.materials = { ...state.materials, estimatedItems: ['/items/gem'] };
+        state.protection = { price: 50, itemHrid: '/items/mirror_of_protection', partial: false };
+        const quote = quoteDirectEnhancement(SWORD, 0, 5, gameData, { everyPlan: true });
+        expect(quote.otherPlans.length).toBeGreaterThan(0);
+        for (const plan of [quote, ...quote.otherPlans]) expect(plan.estimatedMaterials).toEqual(['/items/gem']);
+    });
+
     test('an unpriced material is null, a no-op is free with no time, a missing recipe is null', () => {
         state.materials = { cost: 100, hasCost: true, hasMissingPrices: true };
         expect(quoteDirectEnhancement(SWORD, 0, 3, gameData)).toBeNull();

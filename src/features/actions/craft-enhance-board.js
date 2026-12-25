@@ -552,7 +552,9 @@ class CraftEnhanceBoard {
                     profitPerUnit: row[level].profitPerUnit,
                     levelMet: row.levelMet,
                     // An input priced only from the game's value estimate: the window marks it, so must a reader
-                    estimated: (row.estimatedInputs?.length ?? 0) > 0,
+                    estimated:
+                        (row.estimatedInputs?.length ?? 0) > 0 ||
+                        (level === 'target' && (row.estimatedMaterials?.length ?? 0) > 0),
                 }));
         return {
             status: 'ok',
@@ -1145,9 +1147,10 @@ class CraftEnhanceBoard {
         const flags = [...new Set([...t.reasons, ...b.reasons])];
         const labels = flags.map((reason) => REASON_LABELS[reason] || reason);
         // An input priced from the game's value estimate is usable but not a live order
-        if (row.estimatedInputs?.length) labels.push('price estimated');
+        const estimated = Boolean(row.estimatedInputs?.length || row.estimatedMaterials?.length);
+        if (estimated) labels.push('price estimated');
         const data = cell(labels.join(', '), { color: labels.length ? WARN : MUTED });
-        data.setAttribute('data-ce-data', flags.length ? 'unpriced' : row.estimatedInputs?.length ? 'estimated' : 'ok');
+        data.setAttribute('data-ce-data', flags.length ? 'unpriced' : estimated ? 'estimated' : 'ok');
         data.title = [
             ...row.notes,
             reasonText(t) ? `+${target}: ${reasonText(t)}` : '',

@@ -975,6 +975,14 @@ export function buildCraftEnhanceRow({
     }
     sweep.push({ ...target, route: route.route, variants: rated.variants });
     const best = bestLevelOf(sweep);
+    // Any priced run of the row can be the one shown (the volume cap switches between them), so each one's count
+    const estimatedMaterials = [
+        ...new Set(
+            sweep.flatMap((entry) =>
+                (entry.variants ?? []).flatMap((v) => v.routeInfo?.enhance?.estimatedMaterials ?? [])
+            )
+        ),
+    ];
 
     return {
         ...recipe,
@@ -991,10 +999,15 @@ export function buildCraftEnhanceRow({
         dungeonInputs: priced.dungeonInputs,
         heldInputs: priced.heldInputs || [],
         estimatedInputs: priced.estimated || [],
+        // Enhancing materials priced by an estimate: they touch the enhanced levels, never +0
+        estimatedMaterials,
         sunkInputs: [
             ...new Set(priced.dungeonInputs.filter((input) => input.sunk && input.amount > 0).map((i) => i.itemHrid)),
         ],
-        notes,
+        notes:
+            estimatedMaterials.length > 0
+                ? [...notes, 'An enhancing material has an estimated price, not a live order.']
+                : notes,
         // Filled in by the window for visible rows: {known, unitsPerDay}, null until asked
         volume: null,
     };
