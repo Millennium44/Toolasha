@@ -243,6 +243,31 @@ describe('two saves of a key a restore is holding', () => {
         expect(storage.pendingWrites.size).toBe(0);
     });
 
+    test.each([
+        ['a save', () => storage.set('k', 'memory', 'settings', true), 'newer'],
+        ['several keys', () => storage.setMany({ k: 'memory' }), 'newer'],
+        ['a delete', () => saves.delete(), 'newer'],
+        ['a save alone', () => storage.set('k', 'memory', 'settings', true), 'memory'],
+        ['a delete alone', () => saves.delete(), undefined],
+    ])('%s still waiting for a connection when the page closes again keeps its place', async (_n, save, want) => {
+        void storage.closeForTeardown();
+        let open;
+        vi.spyOn(storage, 'openDatabase').mockImplementation(async () => {
+            await new Promise((resolve) => (open = resolve));
+            storage._adoptConnection({ ...fake.db, close() {} });
+        });
+        void storage.reopenAfterRestore();
+        void save();
+        void storage.closeForTeardown();
+        await settle();
+        if (want === 'newer') void storage.set('k', 'newer', 'settings', true);
+        const back = storage.reopenAfterRestore();
+        open();
+        await back;
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        expect(fake.data.get('k')).toBe(want);
+    });
+
     test('a merging save made while the page closes is not replaced by a later one', async () => {
         fake.data.set('k', { old: 0 });
         void storage.closeForTeardown();
