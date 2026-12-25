@@ -23,7 +23,7 @@ vi.mock('../../core/config.js', () => ({
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
 vi.mock('./task-icons.js', () => ({ default: {} }));
-vi.mock('./task-icon-filters.js', () => ({ default: { addFilterBar: () => {} } }));
+vi.mock('./task-icon-filters.js', () => ({ default: { addFilterBar: () => {}, removeFilterBar: () => {} } }));
 vi.mock('./task-reroll-protection.js', () => ({ default: { isProtected: () => false } }));
 
 const { default: taskSorter } = await import('./task-sorter.js');

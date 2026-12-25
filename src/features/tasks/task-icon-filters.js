@@ -32,6 +32,8 @@ const STORAGE_KEYS = {
 
 class TaskIconFilters {
     constructor() {
+        /** Moves each time the bar is taken down, so one still waiting on its reads is not drawn after */
+        this.barGeneration = 0;
         this.filterIcons = new Map(); // Map of filter ID -> DOM element
         this.currentCounts = new Map(); // Map of filter ID -> task count
         this.taskListObserver = null;
@@ -255,6 +257,16 @@ class TaskIconFilters {
             this.settingChangeHandler = null;
         }
 
+        this.removeFilterBar();
+    }
+
+    /**
+     * Take the filter bar down, and any bar still being built with it. The Task sorter places the bar,
+     * so it calls this when it is switched off.
+     */
+    removeFilterBar() {
+        this.barGeneration += 1;
+
         // Disconnect task list observer
         if (this.taskListObserver) {
             this.taskListObserver();
@@ -282,12 +294,16 @@ class TaskIconFilters {
         if (headerElement.querySelector('[data-mwi-task-filters]')) {
             return;
         }
+        const generation = this.barGeneration;
 
         // Ensure state is loaded before creating icons so persisted state is reflected
         await this.loadState();
 
         // Ensure manifest URLs are loaded before creating icons
         this.manifestUrls = await assetManifest.fetchManifest();
+
+        // Taken down during those reads, or drawn by another call that was waiting on them too
+        if (generation !== this.barGeneration || headerElement.querySelector('[data-mwi-task-filters]')) return;
 
         // Find the task panel container to observe task list
         // DOM structure: Grandparent > TaskBoardInfo (parent) > TaskSlotCount (header)

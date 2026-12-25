@@ -452,6 +452,7 @@ class TaskSorter {
             this.sortButton.remove();
         }
         this.sortButton = null;
+        taskIconFilters.removeFilterBar();
 
         if (this.readClickHandler) {
             document.removeEventListener('click', this.readClickHandler, true);
