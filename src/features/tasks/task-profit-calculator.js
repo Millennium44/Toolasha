@@ -18,6 +18,7 @@ import {
 import { getItemPrice } from '../../utils/market-data.js';
 import { findBestTaskShopValue } from '../../utils/task-shop-value.js';
 import { actionStartEligibility } from '../../utils/craft-start-eligibility.js';
+import { mixOutcomes } from '../../utils/talisman-bonuses.js';
 import {
     COWBELL_BAG_HRID,
     COWBELL_BAG_TAX,
@@ -449,6 +450,24 @@ async function calculateGatheringTaskProfit(actionHrid, quantity, remainingQuant
 }
 
 /**
+ * The per-action figures of a production profit, averaged over actions.
+ *
+ * Invigoration mixes its two drink outcomes by time, and an hour with doubled drinks finishes more actions. A task
+ * is a count of actions, so its Gourmet, materials and drops weigh each outcome by the actions it does.
+ * @param {Object} profitData - {@link calculateProductionProfit} result
+ * @returns {Object} Where to read the per-action fields from (the profit itself without Invigoration)
+ */
+function perActionFigures(profitData) {
+    const parts = (profitData.outcomeRuns || []).map(({ weight, value }) => ({
+        weight: weight * value.actionsPerHour * (value.efficiencyMultiplier || 1),
+        value,
+    }));
+    const actions = parts.reduce((sum, part) => sum + part.weight, 0);
+    if (!(actions > 0)) return profitData;
+    return mixOutcomes(parts.map(({ weight, value }) => ({ weight: weight / actions, value })));
+}
+
+/**
  * Calculate production task profit
  * @param {string} actionHrid - Action HRID
  * @param {number} quantity - Total actions the task asks for
@@ -483,16 +502,17 @@ async function calculateProductionTaskProfit(actionHrid, quantity, remainingQuan
 
     const hasMissingPrices = profitData.hasMissingPrices;
 
-    const bonusDrops = profitData.bonusRevenue?.bonusDrops || [];
+    const perAction = perActionFigures(profitData);
+    const bonusDrops = perAction.bonusRevenue?.bonusDrops || [];
     // Tea is charged per hour, so its duration carries the task speed bonus too
     const baseParams = {
         actionsPerHour: withTaskSpeed(profitData.actionsPerHour),
         outputAmount: profitData.outputAmount || 1,
         outputPrice: profitData.outputPrice,
         priceAfterTax: profitData.priceAfterTax,
-        gourmetBonus: profitData.gourmetBonus || 0,
+        gourmetBonus: perAction.gourmetBonus || 0,
         bonusDrops,
-        materialCosts: profitData.materialCosts,
+        materialCosts: perAction.materialCosts,
         totalTeaCostPerHour: profitData.totalTeaCostPerHour,
         efficiencyMultiplier: profitData.efficiencyMultiplier || 1,
         prosperityCoinsPerAction: profitData.prosperityCoinsPerAction || 0,
@@ -525,17 +545,17 @@ async function calculateProductionTaskProfit(actionHrid, quantity, remainingQuan
         // Include detailed data for expandable display
         details: {
             profitPerHour: profitData.profitPerHour,
-            materialCosts: profitData.materialCosts,
+            materialCosts: perAction.materialCosts,
             teaCosts: profitData.teaCosts,
             outputAmount: profitData.outputAmount,
             itemName: profitData.itemName,
             itemHrid: profitData.itemHrid,
-            gourmetBonus: profitData.gourmetBonus,
+            gourmetBonus: perAction.gourmetBonus,
             priceEach: profitData.outputPrice,
             outputPriceMissing: profitData.outputPriceMissing,
             actionsPerHour: profitData.actionsPerHour,
             efficiencyMultiplier: profitData.efficiencyMultiplier || 1,
-            bonusRevenue: profitData.bonusRevenue, // Pass through bonus revenue data
+            bonusRevenue: perAction.bonusRevenue, // Pass through bonus revenue data
         },
     };
 }

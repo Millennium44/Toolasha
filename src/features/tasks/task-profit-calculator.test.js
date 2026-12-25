@@ -504,6 +504,43 @@ describe('marginal value against the best alternative', () => {
     });
 });
 
+describe('Invigoration drinks', () => {
+    test('a task is the mix of whole outcomes, weighed by the actions each one does', async () => {
+        market.expectedValues['/items/purples_gift'] = 0;
+        game.initClientData.actionDetailMap['/actions/cooking/donut'] = { name: 'Donut' };
+        const run = (efficiencyMultiplier, gourmetBonus, sugar) => ({
+            actionsPerHour: 600,
+            outputAmount: 1,
+            outputPrice: 1000,
+            priceAfterTax: 960,
+            gourmetBonus,
+            materialCosts: [{ itemHrid: '/items/sugar', itemName: 'Sugar', amount: sugar, totalCost: sugar * 500 }],
+            bonusRevenue: { bonusDrops: [] },
+            totalTeaCostPerHour: 6000,
+            efficiencyMultiplier,
+            hasMissingPrices: false,
+        });
+        const runs = [
+            { weight: 0.75, value: run(1.2, 0.12, 0.9) },
+            { weight: 0.25, value: run(1.6, 0.24, 0.8) },
+        ];
+        actions.production = { ...run(1.3, 0.15, 0.875) };
+        Object.defineProperty(actions.production, 'outcomeRuns', { value: runs, enumerable: false });
+
+        const task = { description: 'Cooking - Donut', coinReward: 0, taskTokenReward: 0, quantity: 7800 };
+        const result = await calculateTaskProfit(task);
+
+        // 780 actions an hour: 540 with the drinks as they are, 240 with them doubled. 7,800 is 10 hours
+        const hourly = 540 * (960 * 1.12 - 450) + 240 * (960 * 1.24 - 400) - 6000;
+        expect(result.action.hoursNeeded).toBeCloseTo(10, 6);
+        expect(result.totalProfit).toBeCloseTo(hourly * 10, 4);
+        // The lines the card opens to are the same mix, so they still add up to the total
+        const { gourmetBonus, materialCosts } = result.action.details;
+        expect(materialCosts[0].amount * 7800).toBeCloseTo((540 * 0.9 + 240 * 0.8) * 10, 6);
+        expect(7800 * (960 * (1 + gourmetBonus) - materialCosts[0].totalCost) - 60000).toBeCloseTo(hourly * 10, 4);
+    });
+});
+
 describe('an output nobody quotes', () => {
     const cooking = { description: 'Cooking - Donut', coinReward: 0, taskTokenReward: 0, quantity: 10 };
 
