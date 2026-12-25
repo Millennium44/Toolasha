@@ -2357,10 +2357,11 @@ export function calculateSkillPerformance(
         if (gold > 0) {
             totalGold += gold;
             goldCount++;
-            if (actionHasUnpricedMaterials(action, isGathering, gameData) || teaCost.hasMissingPrices) {
-                hasMissingPrices = true;
-            }
+            if (teaCost.hasMissingPrices) hasMissingPrices = true;
         }
+        // Flagged whatever the sign, as findOptimalTeas does: an output nobody prices is what makes the action
+        // read as a loss, and the 0 shown for it is then no answer
+        if (actionHasUnpricedMaterials(action, isGathering, gameData)) hasMissingPrices = true;
     }
 
     return {
@@ -2369,8 +2370,8 @@ export function calculateSkillPerformance(
         xpPerHour: totalXp / actions.length,
         goldPerHour: goldCount > 0 ? totalGold / goldCount : 0,
         teaCostPerHour: teaCost.total,
-        // See actionHasUnpricedMaterials: true when goldPerHour counts an action whose score
-        // depends on an item with no price data, treated as free rather than excluded.
+        // See actionHasUnpricedMaterials: true when a runnable action's gold depends on an item with no
+        // price data (an input treated as free, an output as worth nothing), counted in goldPerHour or not.
         hasMissingPrices,
         // Actions the drinks' Action Level buff stops from starting: they count as 0 in the XP
         // average above and are left out of the gold one, so a caller can say why a figure is low
