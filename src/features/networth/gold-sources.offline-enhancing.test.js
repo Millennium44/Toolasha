@@ -153,8 +153,8 @@ const row = (level, currentCount, id = 'a1') => ({
 const at = (time) => vi.setSystemTime(typeof time === 'string' ? Date.parse(time) : time);
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-async function startRun(level) {
-    state.actions = [row(level, 0)];
+async function startRun(level, currentCount = 0) {
+    state.actions = [row(level, currentCount)];
     await state.handlers.actions_updated({ endCharacterActions: state.actions });
 }
 
@@ -581,6 +581,44 @@ describe('enhancing attempts made while the page was closed', () => {
         expect(rows(old()).both).toBeCloseTo(-9 * ATTEMPT, 6);
         await live(1, 10);
         expect(rows(old()).both).toBeCloseTo(value(1) - value(0) - 10 * ATTEMPT, 6);
+    });
+
+    test.each([
+        ['with the level read off its login', true],
+        ['with only the level it last saw', false],
+    ])('a second device’s gap that overlaps the first counts from where the first ended, %s', async (_, known) => {
+        await startRun(0, 79);
+        await live(3, 80);
+        await reload({
+            offline: '2026-12-25T05:00:00Z',
+            online: '2026-12-25T05:30:00Z',
+            items: offlineRows(70, 3, 4),
+            action: row(4, 150),
+        });
+        await reload({
+            offline: '2026-12-25T06:00:00Z',
+            online: '2026-12-25T06:30:00Z',
+            items: offlineRows(150, 4, 1),
+            action: row(1, 300),
+        });
+        await live(2, 301);
+        const both = value(2) - value(0) - 222 * ATTEMPT;
+        expect(rows().both).toBe(both);
+
+        // The second login was another device's, which last saw the run at attempt 100, at +2
+        const [first, second] = getOfflineGaps(session());
+        const theirs = { ...second, startCount: 100, spent: 0 };
+        if (!known) {
+            delete theirs.levelKnown;
+            theirs.startLevel = 2;
+        }
+        for (const offlineGaps of [
+            [first, theirs],
+            [theirs, first],
+        ]) {
+            const merged = { ...structuredClone(session()), offlineGaps };
+            expect(rows({ sessions: [merged] })).toMatchObject({ both, unvalued: 0 });
+        }
     });
 
     test('two tabs’ copies of one gap leave it out once', async () => {

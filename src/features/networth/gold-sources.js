@@ -777,8 +777,9 @@ function offlineMove(gap, value) {
  *
  * That row values the login's own item changes, which are the attempts' materials and the item's level
  * change, so the enhancement row must not count them again. A gap whose window that row does not hold is
- * left out here, and stays with the session. Two copies of one gap (each of two open tabs recorded it)
- * overlap in attempts and count once.
+ * left out here, and stays with the session. Two devices' copies of a session can overlap in attempts, the
+ * later one having last seen the run before the other's login: together they cover the union, so the later gap
+ * begins where the earlier ended, and one that reaches no further is the same gap again.
  * @param {Object} session - A stored enhancement session
  * @param {Map<string, Object>} offlineLogins - From {@link offlineLoginsOf}
  * @returns {Array<Object>} The gaps, each with `counted`: what the offline row counted this item's levels at,
@@ -791,8 +792,12 @@ function bookedOfflineGaps(session, offlineLogins) {
         .map((gap) => ({ ...gap, counted: offlineLogins.get(`${gap.from}|${gap.to}`)[session.itemHrid] }));
     for (const gap of gaps.sort((a, b) => a.leg - b.leg || a.count - b.count)) {
         const before = kept.at(-1);
-        if (before?.leg === gap.leg && gap.startCount < before.count) continue;
-        kept.push(gap);
+        if (before?.leg !== gap.leg || gap.startCount >= before.count) {
+            kept.push(gap);
+        } else if (gap.count > before.count) {
+            // A level read off the login is the one it left at, after the earlier gap; one last seen before is not
+            kept.push({ ...gap, startLevel: gap.levelKnown ? gap.startLevel : before.endLevel });
+        }
     }
     return kept;
 }
@@ -846,6 +851,8 @@ function cutAtOfflineGaps(leg, gaps, value) {
     for (const gap of gaps) {
         if (gap.leg !== leg.start) continue;
         const { cut, move } = offlineMove(gap, value);
+        // Another device's copy can have seen less spent by its gap than an earlier part already holds
+        const spent = Math.max(gap.spent, settled);
         if (!cut) {
             settled += gap.charged - move;
             continue;
@@ -855,9 +862,9 @@ function cutAtOfflineGaps(leg, gaps, value) {
             end: Math.max(open.start, gap.end),
             startLevel: open.startLevel,
             endLevel: gap.startLevel,
-            cost: gap.spent - settled,
+            cost: spent - settled,
         });
-        settled = gap.spent + gap.charged;
+        settled = spent + gap.charged;
         open = { ...leg, start: gap.start, end: Math.max(gap.start, leg.end), startLevel: gap.endLevel };
     }
     return [...parts, { ...open, cost: leg.cost - settled }];
