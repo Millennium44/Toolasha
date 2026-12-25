@@ -3782,6 +3782,36 @@ describe('a repeating dungeon action, run after run', () => {
         expect(tracker.isTracking).toBe(false);
     });
 
+    test.each([
+        ['one wave short', 9, 8],
+        ['the new battle of the last two waves missed', 8, 8],
+    ])('the stored average of a lagging last completion divides by all the waves: %s', async (_name, current, done) => {
+        beTracking({
+            startTime: T0,
+            currentWave: current,
+            wavesCompleted: done,
+            maxWaves: 10,
+            battleId: 1,
+            waveTimes: Array(done).fill(WAVE_MS),
+            partyNames: ['Marketcow'],
+        });
+        tracker.lastWaveEndTime = T0 + done * WAVE_MS;
+        const completions = [];
+        const listener = (run, completed) => completed && completions.push(completed);
+        tracker.onUpdate(listener);
+
+        vi.setSystemTime(T0 + 10 * WAVE_MS);
+        tracker.onActionCompleted({
+            endCharacterAction: { actionHrid: DEN, wave: 0, isDone: false },
+            endCharacterItems: [item('/items/chimerical_chest', 2999)],
+        });
+        await flush();
+        tracker.offUpdate(listener);
+
+        expect(completions[0]?.wavesCompleted).toBe(10);
+        expect(completions[0]?.avgWaveTime).toBe(WAVE_MS);
+    });
+
     test('an ordinary wave’s drops do not end the run', async () => {
         beTracking({ currentWave: 4, wavesCompleted: 3, maxWaves: 10, battleId: 1, partyNames: ['Marketcow'] });
 

@@ -2340,15 +2340,18 @@ class DungeonTracker {
         // Update waves completed
         // BUGFIX: Wave 50 completion sends wave: 0, so use currentWave instead
         const actualWaveNumber = action.wave === 0 ? this.currentRun.currentWave : action.wave;
+        // The entry pushed below: the waves done before it, and how many it was counted as covering
+        let timedEntry = null;
         if (Number.isFinite(waveStart)) {
             // A missed completion runs several waves into one entry, so the waves the entries cover
             // are counted beside them: the average divides by those, not by the number of entries.
             // A run joined part-way first times only the waves from the one it was joined at.
             const done = this.currentRun.wavesCompleted || 0;
             const joinedAt = this.currentRun.joinedMidRun ? (this.currentRun.joinedAtWave ?? actualWaveNumber) : 1;
-            const covered = actualWaveNumber - (done > 0 ? done : joinedAt - 1);
-            this.currentRun.timedWaves =
-                (this.currentRun.timedWaves ?? this.waveTimes.length) + (covered > 1 ? covered : 1);
+            const base = done > 0 ? done : joinedAt - 1;
+            const covered = actualWaveNumber - base;
+            timedEntry = { base, counted: covered > 1 ? covered : 1 };
+            this.currentRun.timedWaves = (this.currentRun.timedWaves ?? this.waveTimes.length) + timedEntry.counted;
             this.waveTimes.push(waveEndTime - waveStart);
         }
         this.lastWaveEndTime = waveEndTime;
@@ -2391,6 +2394,12 @@ class DungeonTracker {
             // key, which settle it even when a missed `new_battle` left the wave
             // count short of the last wave.
             if (this.currentRun.maxWaves) {
+                // A final update whose wave count lags (wave 0 reads `currentWave`) timed the waves up to the
+                // last one, so its entry covers them too, not only the ones it was counted as
+                if (timedEntry && this.currentRun.wavesCompleted < this.currentRun.maxWaves) {
+                    const through = Math.max(1, this.currentRun.maxWaves - timedEntry.base);
+                    this.currentRun.timedWaves += through - timedEntry.counted;
+                }
                 this.currentRun.wavesCompleted = Math.max(this.currentRun.wavesCompleted, this.currentRun.maxWaves);
             }
             // The action goes on, so the next run's wave 1 is ~3 s away. Arm the
