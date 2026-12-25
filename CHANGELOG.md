@@ -64,6 +64,35 @@ The watchlist, treasure tracker, transmute walk and Combat Sim key costs show â‰
 - Dragging a player color saves once, when you finish.
 - The game's Refresh button is hidden during a listing walk in any language.
 
+### Profits no longer lean on guessed or missing prices
+
+- Combat Statistics and Dungeon ROI leave out drops that only have a guessed price, and Dungeon ROI no longer treats food with no price as free.
+- The Combat Sim, All Zones, Party Finder, queue and tasks mark a profit when a chest holds something with no price or a running cost is only an estimate.
+- A dungeon chest's tokens count at the best shop item with a real price, instead of 0 when the best one has no listing.
+
+### Alchemy figures for crates, orbs and Task Crystals
+
+Items with no level now get exact alchemy profit, XP and time. Transmute and decompose history keep the part of an output that had a price instead of dropping its whole value.
+
+### The labyrinth Path passes the treasure rooms
+
+The way out is now picked together with the chests, so the same chests take fewer torches and none is missed that the same shrouds would open. The Next and Beacon buttons only do the step they show: if something changed, the press updates the button instead.
+
+### Labyrinth accuracy counts only wins it had predicted
+
+A prediction that arrived or was lost during a fight could count its win on the wrong side, which made the sim look too pessimistic. Totals saved before this keep that small lean.
+
+### Collection plans and rerolls
+
+- Collection plans no longer include steps the target does not need, and finish with a cheaper step when there is one.
+- The reroll walk's spent total counts late payments and leaves out unconfirmed ones, and a quick double click can no longer pay a price that has just changed.
+
+### Guild credit and trial fixes
+
+- Exchange advice follows the amount you type and only names items somebody is selling. Shrine Missing Mats counts an item two credits share once.
+- The trial ledger no longer calls a new member a no-show for weeks before they joined.
+- Trials keep the newest tier when two tabs or devices are combined, and kits read before a reload in the combat hour stay.
+
 <!-- shipped in 3.105.0 -->
 
 ### Right prices for items new to the market
