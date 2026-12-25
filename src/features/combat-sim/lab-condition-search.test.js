@@ -114,6 +114,35 @@ describe('conditionForBuff', () => {
     });
 });
 
+describe('buffs a monster only has from a higher tier', () => {
+    const gated = {
+        ...GAME_DATA,
+        combatMonsterDetailMap: {
+            ...GAME_DATA.combatMonsterDetailMap,
+            [MONSTER]: {
+                ...GAME_DATA.combatMonsterDetailMap[MONSTER],
+                abilities: GAME_DATA.combatMonsterDetailMap[MONSTER].abilities.map((a) =>
+                    a.abilityHrid === '/abilities/frenzy' ? { ...a, minDifficultyTier: 2 } : a
+                ),
+            },
+        },
+    };
+    const proposes = (monsterTiers) => {
+        const dto = dtoFromLoadout(LOADOUT);
+        const [slot] = conditionSlots(dto, gated, 'abilities');
+        const rows = buildConditionCandidates({ slot, dto, gameData: gated, monsterHrids: [MONSTER], monsterTiers });
+        return has(rows, TARGET, 'frenzy', ACTIVE);
+    };
+
+    test('are proposed only where the monster has them', () => {
+        expect(proposes(new Map([[MONSTER, 0]]))).toBe(false);
+        expect(proposes(new Map([[MONSTER, 1]]))).toBe(false);
+        expect(proposes(new Map([[MONSTER, 2]]))).toBe(true);
+        // The labyrinth gives every monster its whole kit
+        expect(proposes(null)).toBe(true);
+    });
+});
+
 describe('the grammar and the engine agree on buff identity', () => {
     afterEach(() => {
         setGameData(null);

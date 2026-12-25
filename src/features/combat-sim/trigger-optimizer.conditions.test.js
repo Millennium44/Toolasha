@@ -30,7 +30,7 @@ vi.mock('../../utils/market-data.js', () => ({
     getItemPrice: (hrid) => prices.map[hrid] ?? null,
 }));
 
-const { runTriggerOptimization, estimateConditionRun, zoneMonsterHrids, monsterMaxHpReader } =
+const { runTriggerOptimization, estimateConditionRun, zoneMonsterHrids, zoneMonsterTiers, monsterMaxHpReader } =
     await import('./trigger-optimizer.js');
 
 const HOUR_NS = 3600 * 1e9;
@@ -430,5 +430,26 @@ describe('Combat Sim condition search', () => {
             '/monsters/d',
         ]);
         expect(zoneMonsterHrids(data, '/actions/combat/missing')).toEqual([]);
+    });
+
+    test('zoneMonsterTiers adds the selected tier to the highest spawn tier of each monster', () => {
+        const spawn = (hrid, difficultyTier) => ({ combatMonsterHrid: hrid, difficultyTier });
+        const data = {
+            actionDetailMap: {
+                '/actions/combat/z': {
+                    combatZoneInfo: {
+                        fightInfo: {
+                            randomSpawnInfo: { spawns: [spawn('/monsters/a', 0), spawn('/monsters/b', 1)] },
+                            bossSpawns: [spawn('/monsters/a', 2), spawn('/monsters/c')],
+                        },
+                    },
+                },
+            },
+        };
+        expect(Object.fromEntries(zoneMonsterTiers(data, '/actions/combat/z', 1))).toEqual({
+            '/monsters/a': 3,
+            '/monsters/b': 2,
+            '/monsters/c': 1,
+        });
     });
 });

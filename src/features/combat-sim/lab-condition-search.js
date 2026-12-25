@@ -173,15 +173,19 @@ export function conditionSlots(dto, gameData, include = 'both') {
  * @param {Object} dto - Player DTO
  * @param {Object} gameData - Game data payload
  * @param {Array<string>} monsterHrids - The fights' monsters
+ * @param {Map<string, number>|null} [monsterTiers] - The highest tier each monster is met at: an ability it only
+ *   has from a higher tier is not in play. Null (the labyrinth, where every monster has its whole kit) counts all
  * @returns {{monsterSelf: Array<string>, monsterOnMe: Array<string>, mine: Array<string>,
  *   myOnTarget: Array<string>, bySlot: Map<string, Array<string>>}} Buff unique hrids; `bySlot` keys a
  *   slot key to the buffs that slot itself grants its owner
  */
-export function buffsInPlay(dto, gameData, monsterHrids) {
+export function buffsInPlay(dto, gameData, monsterHrids, monsterTiers = null) {
     const monsterSelf = [];
     const monsterOnMe = [];
     for (const hrid of monsterHrids || []) {
+        const tier = monsterTiers ? (monsterTiers.get(hrid) ?? 0) : Infinity;
         for (const entry of gameData?.combatMonsterDetailMap?.[hrid]?.abilities || []) {
+            if ((entry?.minDifficultyTier || 0) > tier) continue;
             const sides = abilityBuffSides(gameData?.abilityDetailMap?.[entry?.abilityHrid]);
             monsterSelf.push(...sides.own);
             monsterOnMe.push(...sides.foe);
@@ -228,12 +232,22 @@ export function buffsInPlay(dto, gameData, monsterHrids) {
  * @param {Object} params.dto - Player DTO
  * @param {Object} params.gameData - Game data payload
  * @param {Array<string>} params.monsterHrids - The fights' monsters
+ * @param {Map<string, number>|null} [params.monsterTiers] - As `buffsInPlay` takes it
  * @param {{hp: number, mp: number}} [params.pools] - The player's max HP and MP
  * @param {number} [params.enemyHp] - The fights' largest monster max HP
  * @param {number} [params.cap] - Most conditions
  * @returns {Array<Object>} Rows `{ dependencyHrid, conditionHrid, comparatorHrid, value }`
  */
-export function buildConditionCandidates({ slot, dto, gameData, monsterHrids, pools, enemyHp, cap = CONDITION_CAP }) {
+export function buildConditionCandidates({
+    slot,
+    dto,
+    gameData,
+    monsterHrids,
+    monsterTiers = null,
+    pools,
+    enemyHp,
+    cap = CONDITION_CAP,
+}) {
     const condMap = gameData?.combatTriggerConditionDetailMap || {};
     const depMap = gameData?.combatTriggerDependencyDetailMap || {};
     const out = [];
@@ -254,7 +268,7 @@ export function buildConditionCandidates({ slot, dto, gameData, monsterHrids, po
             push(row(dependencyHrid, cond, CMP_INACTIVE));
         }
     };
-    const inPlay = buffsInPlay(dto, gameData, monsterHrids);
+    const inPlay = buffsInPlay(dto, gameData, monsterHrids, monsterTiers);
 
     buffRows(inPlay.monsterSelf, DEP_TARGET);
 
