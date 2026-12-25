@@ -189,6 +189,16 @@ function draw(body) {
                     : 'Records the payload wrote over this device’s copy, folds excluded.'
             )
         );
+        if (store.deleted) {
+            card.appendChild(
+                panelLine(
+                    'Deleted',
+                    String(store.deleted),
+                    undefined,
+                    'Older records removed here because the downloaded ones pushed them out of what is kept.'
+                )
+            );
+        }
         card.appendChild(
             panelLine(
                 'Held',
