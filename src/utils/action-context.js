@@ -170,10 +170,15 @@ function activeDrinksOf(rawDrinks) {
     // slot says so (`isActive` with time remaining). Dropping it the moment the stack hit zero
     // made every prediction jump the instant the last tea was consumed, minutes before the buff
     // it was still enjoying actually ended.
-    const inventory = dataManager.getInventory() || [];
-    const inStock = (hrid) => inventory.some((i) => i.itemHrid === hrid && (i.count || 0) > 0);
-    const stillRunning = (d) => d?.isActive === true && (d?.duration || 0) > 0;
-    return (rawDrinks || []).filter((d) => d?.itemHrid && (inStock(d.itemHrid) || stillRunning(d)));
+    // The bag is copied each time it is asked for, and pricing asks for a context once per crafted item: it
+    // is read only for a drink that is not running
+    let inventory = null;
+    const inStock = (hrid) => {
+        inventory ??= dataManager.getInventory() || [];
+        return inventory.some((i) => i.itemHrid === hrid && (i.count || 0) > 0);
+    };
+    const stillRunning = (d) => d.isActive === true && (d.duration || 0) > 0;
+    return (rawDrinks || []).filter((d) => d?.itemHrid && (stillRunning(d) || inStock(d.itemHrid)));
 }
 
 /**

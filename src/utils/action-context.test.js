@@ -245,3 +245,40 @@ describe('resolveRunningContext (the running action never takes the skill defaul
         expect(result.drinks).toEqual(CURRENT_DRINKS);
     });
 });
+
+describe('reading the bag', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        loadoutSnapshot.getSnapshotDrinksForSkill.mockReturnValue(null);
+        dataManager.getInventory.mockReturnValue([
+            { itemHrid: '/items/stocked_tea', count: 2 },
+            { itemHrid: '/items/none_left_tea', count: 0 },
+        ]);
+    });
+
+    test('once for any number of drinks that need it', () => {
+        const slots = [
+            { itemHrid: '/items/stocked_tea' },
+            null,
+            { itemHrid: '/items/none_left_tea' },
+            { itemHrid: '/items/running_tea', isActive: true, duration: 5 },
+            { itemHrid: '/items/never_held_tea', isActive: false, duration: 5 },
+        ];
+        dataManager.getActionDrinkSlots.mockReturnValue(slots);
+        expect(resolveActionContext(TYPE).drinks).toEqual([slots[0], slots[3]]);
+        expect(dataManager.getInventory).toHaveBeenCalledTimes(1);
+    });
+
+    test('not at all with no drink slotted, or only running ones', () => {
+        const running = { itemHrid: '/items/running_tea', isActive: true, duration: 5 };
+        for (const [slots, kept] of [
+            [null, []],
+            [[null, null, null], []],
+            [[running, null], [running]],
+        ]) {
+            dataManager.getActionDrinkSlots.mockReturnValue(slots);
+            expect(resolveActionContext(TYPE).drinks).toEqual(kept);
+        }
+        expect(dataManager.getInventory).not.toHaveBeenCalled();
+    });
+});
