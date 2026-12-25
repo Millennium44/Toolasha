@@ -68,6 +68,8 @@ class MentionPopup {
      * @param {Function} onClose - Callback when popup is closed (to clear mentions)
      */
     open(channel, mentions, channelDisplayName, onClose) {
+        // The channel being replaced has been seen: it closes like any other, so its mentions stop counting
+        if (this.container && this.currentChannel !== channel) this.onCloseFn?.();
         this.currentChannel = channel;
         this.onCloseFn = onClose;
         this.currentMentions = mentions;

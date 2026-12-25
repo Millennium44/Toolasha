@@ -256,3 +256,23 @@ describe('mention popup: updateIfOpen (deletion refresh)', () => {
         expect(document.querySelector('#mwi-mention-popup-title').textContent).toBe('Mentions — General');
     });
 });
+
+describe('opening another channel over an open popup', () => {
+    const line = [{ sName: 'Someone', m: 'hi @Me', t: '2026-01-01T00:00:00.000Z' }];
+
+    test('closes the replaced channel once, and a re-open of the same channel closes nothing', () => {
+        const general = vi.fn();
+        const trade = vi.fn();
+        mentionPopup.open('/chat_channel_types/general', line, 'General', general);
+        mentionPopup.open('/chat_channel_types/general', line, 'General', general);
+        expect(general).not.toHaveBeenCalled();
+
+        mentionPopup.open('/chat_channel_types/trade', line, 'Trade', trade);
+        expect(general).toHaveBeenCalledTimes(1);
+        expect(trade).not.toHaveBeenCalled();
+
+        mentionPopup.close();
+        expect(general).toHaveBeenCalledTimes(1);
+        expect(trade).toHaveBeenCalledTimes(1);
+    });
+});
