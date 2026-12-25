@@ -23,7 +23,6 @@ import {
 } from '../enhancement/tooltip-enhancement.js';
 import { getEnhancingParams } from '../../utils/enhancement-config.js';
 import { formatKMB } from '../../utils/formatters.js';
-import { goalPlanner } from '../../utils/bundle-bridge.js';
 import { INVENTORY_LOCATION, effectiveInventory } from '../../utils/inventory-reservations.js';
 import {
     calculateEnhancementMaterialRequirements,
@@ -191,11 +190,12 @@ export function resolveBestProtectionPlan(itemHrid, targetLevel, { startLevel = 
  * What the player holds of an item at one enhancement level.
  * @param {string} itemHrid - Item
  * @param {number} level - Enhancement level
- * @param {string|Array<string>|null} [ownerId] - Reservation owners whose claims do not reduce what is available
+ * @param {string|null} [ownerId] - Reservation owner whose own claims do not reduce what is available
+ * @param {string|null} [enhancing] - The item being enhanced: a goal's claim for enhancing it does not count either
  * @returns {{have: number, available: number}} Bag count (plus bought-but-unclaimed at +0) and what is left once
  *   other owners' claims are taken out
  */
-export function heldCopies(itemHrid, level, ownerId = MISSING_MATS_OWNER) {
+export function heldCopies(itemHrid, level, ownerId = MISSING_MATS_OWNER, enhancing = null) {
     const inventory = dataManager.getInventory() || [];
     let bag = 0;
     for (const row of inventory) {
@@ -208,13 +208,13 @@ export function heldCopies(itemHrid, level, ownerId = MISSING_MATS_OWNER) {
         }
     }
     const have = bag + (level === 0 ? unclaimedBoughtCount(itemHrid) : 0);
-    const available = effectiveInventory(itemHrid, level, { excludeOwner: ownerId, held: have });
+    const available = effectiveInventory(itemHrid, level, { excludeOwner: ownerId, enhancing, held: have });
     return { have, available };
 }
 
 /** A holdings lookup: (itemHrid, level) => count or {have, available}; normalized to {have, available} */
-function normalizeHoldings(holdings) {
-    const lookup = holdings || ((hrid, level) => heldCopies(hrid, level));
+function normalizeHoldings(holdings, enhancing = null) {
+    const lookup = holdings || ((hrid, level) => heldCopies(hrid, level, undefined, enhancing));
     return (hrid, level) => {
         const value = lookup(hrid, level);
         if (value && typeof value === 'object') {
@@ -242,7 +242,7 @@ function normalizeHoldings(holdings) {
  *   bill is scaled by
  */
 export function mirrorRouteSteps(plan, holdings, copies = 1) {
-    const lookup = normalizeHoldings(holdings);
+    const lookup = normalizeHoldings(holdings, plan?.itemHrid);
     const n = Math.max(1, Math.floor(Number(copies)) || 1);
     const ordered = [...plan.leaves].sort((a, b) => a.level - b.level || Number(b.primary) - Number(a.primary));
     const pool = new Map();
@@ -269,18 +269,6 @@ export function mirrorRouteSteps(plan, holdings, copies = 1) {
 }
 
 /**
- * Whose claims a plan's figures leave out: the asker's own, and a goal's for enhancing this same item (a mirror
- * route is only planned from a +0 copy).
- * @param {string|null} ownerId - The asker
- * @param {Object} plan - A resolved plan
- * @returns {string|Array<string>|null} For `excludeOwner`
- */
-function askingFor(ownerId, plan) {
-    const goalOwners = ownerId ? goalPlanner()?.enhanceClaimOwners?.(plan.itemHrid, 0) || [] : [];
-    return goalOwners.length ? [ownerId, ...goalOwners] : ownerId;
-}
-
-/**
  * What a mirror route still has to buy, as material lines the Missing Mats tabs read.
  *
  * Starts from the strategy's own bill and takes out what held copies cover: a covered leaf drops its share of
@@ -293,8 +281,7 @@ function askingFor(ownerId, plan) {
  *   isTradeable, isUpgradeItem, plus unitPrice, partial and kind for pricing
  */
 export function mirrorRouteRequirements(plan, { ownerId = MISSING_MATS_OWNER, copies = 1, holdings } = {}) {
-    const asker = askingFor(ownerId, plan);
-    const lookup = normalizeHoldings(holdings || ((hrid, level) => heldCopies(hrid, level, asker)));
+    const lookup = normalizeHoldings(holdings || ((hrid, level) => heldCopies(hrid, level, ownerId, plan.itemHrid)));
     const n = Math.max(1, Math.floor(Number(copies)) || 1);
     const steps = mirrorRouteSteps(plan, lookup, n);
 
@@ -495,8 +482,9 @@ function mirrorsText(count) {
  *   next: Object|null, text: string, lines: string[]}} `buys` and `total` are null when the lines are unknown
  */
 export function summarizeBestProtectionPlan(plan, holdings, { requirements = null, copies = 1, ownerId } = {}) {
-    const asker = askingFor(ownerId ?? MISSING_MATS_OWNER, plan);
-    const lookup = normalizeHoldings(holdings || ((hrid, level) => heldCopies(hrid, level, asker)));
+    const lookup = normalizeHoldings(
+        holdings || ((hrid, level) => heldCopies(hrid, level, ownerId ?? MISSING_MATS_OWNER, plan.itemHrid))
+    );
     const isMirror = plan.route === 'mirror';
     const steps = isMirror ? mirrorRouteSteps(plan, lookup, copies) : [];
     const lines =

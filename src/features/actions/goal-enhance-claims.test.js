@@ -2,7 +2,7 @@
  * A goal reserves what its enhancing run expects to use. The enhancing panel's own readers, against the real
  * ledger, must not count that claim against the player enhancing the same item.
  */
-import { describe, test, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
+import { describe, test, expect, beforeAll, beforeEach, vi } from 'vitest';
 import * as mathjs from 'mathjs';
 
 const CAPE = '/items/cape';
@@ -62,29 +62,23 @@ beforeAll(() => {
     globalThis.math = mathjs;
 });
 
-/** The goal planner as the panels reach it: goal "a" plans to enhance the cape from +0 */
-function goalsLoaded() {
-    window.Toolasha = {
-        Actions: {
-            goalPlanner: {
-                enhanceClaimOwners: (itemHrid, level) => (itemHrid === CAPE && level >= 0 ? ['goal:a'] : []),
-            },
+/** Goal "a" as the planner records it: reserved for enhancing the cape, with no planner running afterwards */
+const reserveGoal = (enhances = CAPE) =>
+    ledger.reserveMany([
+        {
+            ownerId: 'goal:a',
+            enhances,
+            lines: [
+                { itemHrid: LOG, count: 100 },
+                { itemHrid: CHARM, count: 3 },
+            ],
         },
-    };
-}
+    ]);
 
 beforeEach(async () => {
-    globalThis.window ??= globalThis;
     ledger._resetReservations();
     world.bag = { [LOG]: 100, [CHARM]: 3 };
-    await ledger.reserve('goal:a', [
-        { itemHrid: LOG, count: 100 },
-        { itemHrid: CHARM, count: 3 },
-    ]);
-});
-
-afterEach(() => {
-    delete window.Toolasha;
+    await reserveGoal();
 });
 
 const ownRoute = () =>
@@ -107,25 +101,36 @@ const MIRROR_PLAN = {
 
 describe('the enhancing panel’s bill beside a goal for the same item', () => {
     test('counts what the goal reserved for it, and asks only for the rest', () => {
-        goalsLoaded();
         expect(ownRoute()[0]).toMatchObject({ itemHrid: LOG, required: 120, available: 100, missing: 20 });
     });
 
     test('another goal’s or plan’s claim still counts', async () => {
-        goalsLoaded();
         await ledger.reserve('craftingPlan:/items/bow', [{ itemHrid: LOG, count: 30 }]);
         expect(ownRoute()[0]).toMatchObject({ available: 70, missing: 50 });
     });
 
     test('a mirror route’s bill and summary read the same', () => {
-        goalsLoaded();
         const lines = planRequirementLines(MIRROR_PLAN, {});
         expect(lines.find((line) => line.itemHrid === LOG)).toMatchObject({ required: 120, missing: 20 });
         const summary = summarizeBestProtectionPlan({ ...MIRROR_PLAN, mirrorCount: 0, protectFrom: 0 });
         expect(summary.buys.find((line) => line.itemHrid === LOG).count).toBe(20);
     });
 
-    test('before the goals are loaded the stored claim still counts', () => {
+    test('a goal enhancing another item, or with no item recorded, still counts', async () => {
+        await reserveGoal('/items/boots');
         expect(ownRoute()[0]).toMatchObject({ available: 0, missing: 120 });
+        await reserveGoal(null);
+        expect(ownRoute()[0]).toMatchObject({ available: 0, missing: 120 });
+    });
+
+    test('the level of the copy does not matter', () => {
+        const lines = planRequirementLines(null, {
+            itemHrid: CAPE,
+            startLevel: 3,
+            targetLevel: 5,
+            protectFrom: 0,
+            repeatCount: 60,
+        });
+        expect(lines[0]).toMatchObject({ available: 100, missing: 20 });
     });
 });

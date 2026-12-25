@@ -21,7 +21,7 @@ import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { testerShopEnabled, testerGearPrice, MIRROR_HRID } from '../../utils/tester-shop.js';
 import storage from '../../core/storage.js';
 import { loadWhenReady } from '../../utils/deferred-load.js';
-import { goalPlanner, missingMaterialsButton } from '../../utils/bundle-bridge.js';
+import { missingMaterialsButton } from '../../utils/bundle-bridge.js';
 import { calculatePriceAfterTax, resolveItemPrice } from '../../utils/profit-helpers.js';
 import {
     chooseProtectionOptions,
@@ -1219,8 +1219,7 @@ export function protectSweepHTML({
             // Copies a crafting or goal plan has claimed are not spare
             const level = levelFor(hrid, optionLevel);
             // A goal enhancing this same item reserved them for this very run
-            const excludeOwner = goalPlanner()?.enhanceClaimOwners?.(itemDetails.hrid, benchLevel) || null;
-            const held = effectiveInventory(hrid, level, { excludeOwner });
+            const held = effectiveInventory(hrid, level, { enhancing: itemDetails.hrid });
             return hrid === itemDetails.hrid && level === benchLevel ? Math.max(0, held - 1) : held;
         };
         const sweepSellOf = (hrid, optionLevel) => {

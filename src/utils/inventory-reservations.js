@@ -201,6 +201,8 @@ function capTombstones(released) {
  * @property {string} label - Human name for the visibility line ("Goal: Cheese sword")
  * @property {number} updatedAt - When this claim was last made, in epoch ms
  * @property {Array<ReservationLine>} lines - What the owner claims
+ * @property {string} [enhances] - The item a goal's claim is for enhancing; the panels enhancing it leave the
+ *   claim out. An older build ignores it, and a claim stored without it counts everywhere
  */
 
 /**
@@ -502,14 +504,6 @@ const changeListeners = new Set();
 export function onReservationsChanged(listener) {
     changeListeners.add(listener);
     return () => changeListeners.delete(listener);
-}
-
-/**
- * For a change in whose claim an asker leaves out, with the claims themselves unchanged: what a panel counts is
- * different all the same.
- */
-export function announceReservations() {
-    notifyChanged();
 }
 
 /**
@@ -909,7 +903,7 @@ export function restate(ownerId, lines, { label = '', actions = [] } = {}) {
  * ledger and saved once, so storage ends up holding either the old set or the
  * new one, never a prefix of it.
  *
- * @param {Array<{ownerId: string, lines: Array<Object>, label?: string}>} entries - The claims
+ * @param {Array<{ownerId: string, lines: Array<Object>, label?: string, enhances?: string}>} entries - The claims
  * @param {Object} [options]
  * @param {() => boolean} [options.abandoned] - Checked after the ledger loads, the only await before the
  *   edit; true means the caller's context (the character) has moved on and nothing is written
@@ -943,6 +937,7 @@ export async function reserveMany(entries, { abandoned } = {}) {
                 continue;
             }
             ledger[ownerId] = { label: String(entry.label || ownerId), updatedAt: now, lines: clean };
+            if (entry.enhances) ledger[ownerId].enhances = String(entry.enhances);
             if (ledger[RELEASED_KEY]) {
                 delete ledger[RELEASED_KEY][ownerId];
                 if (!Object.keys(ledger[RELEASED_KEY]).length) delete ledger[RELEASED_KEY];
@@ -1136,13 +1131,15 @@ function creditQueued(claims, queuedBy) {
  * @param {Object<string, number>|null} [options.queuedBy] - For a reader that also takes the action queue's inputs
  *   off its stock, and only then: units of this item each queued action will use. A claim's units that a queued step
  *   of its own plan will use are left out, or they would be deducted twice
+ * @param {string|null} [options.enhancing] - The item on an enhancing panel: a goal's claim for enhancing it is
+ *   not someone else's there, whether or not the goal planner is running
  * @returns {{total: number, byOwner: Array<{ownerId: string, label: string, count: number}>}}
  *   Claims by everyone else, largest first
  */
 export function reservationDetail(
     itemHrid,
     enhancementLevel = 0,
-    { excludeOwner = null, forAction = null, queuedBy = null } = {}
+    { excludeOwner = null, forAction = null, queuedBy = null, enhancing = null } = {}
 ) {
     if (!reservationsEnabled() || typeof itemHrid !== 'string') return { total: 0, byOwner: [] };
 
@@ -1152,7 +1149,7 @@ export function reservationDetail(
     const claims = [];
 
     for (const [ownerId, reservation] of Object.entries(allReservations())) {
-        if (asking.includes(ownerId)) continue;
+        if (asking.includes(ownerId) || (enhancing && reservation?.enhances === enhancing)) continue;
         let count = 0;
         for (const line of reservation?.lines || []) {
             if (line?.itemHrid !== itemHrid || (line.enhancementLevel || 0) !== level) continue;
@@ -1184,9 +1181,9 @@ export function reservationDetail(
 export function reservedElsewhere(
     itemHrid,
     enhancementLevel = 0,
-    { excludeOwner = null, forAction = null, queuedBy = null } = {}
+    { excludeOwner = null, forAction = null, queuedBy = null, enhancing = null } = {}
 ) {
-    return reservationDetail(itemHrid, enhancementLevel, { excludeOwner, forAction, queuedBy }).total;
+    return reservationDetail(itemHrid, enhancementLevel, { excludeOwner, forAction, queuedBy, enhancing }).total;
 }
 
 /**
@@ -1210,11 +1207,14 @@ export function reservedElsewhere(
 export function effectiveInventory(
     itemHrid,
     enhancementLevel = 0,
-    { excludeOwner = null, forAction = null, queuedBy = null, held } = {}
+    { excludeOwner = null, forAction = null, queuedBy = null, enhancing = null, held } = {}
 ) {
     const owned = held === undefined ? heldInInventory(itemHrid, enhancementLevel) : Math.max(0, Number(held) || 0);
     if (!reservationsEnabled()) return owned;
-    return Math.max(0, owned - reservedElsewhere(itemHrid, enhancementLevel, { excludeOwner, forAction, queuedBy }));
+    return Math.max(
+        0,
+        owned - reservedElsewhere(itemHrid, enhancementLevel, { excludeOwner, forAction, queuedBy, enhancing })
+    );
 }
 
 /**
@@ -1294,9 +1294,14 @@ export function effectiveInventoryRows(rows, { excludeOwner = null, forAction = 
 export function reservationNote(
     itemHrid,
     enhancementLevel = 0,
-    { excludeOwner = null, forAction = null, queuedBy = null } = {}
+    { excludeOwner = null, forAction = null, queuedBy = null, enhancing = null } = {}
 ) {
-    const { total, byOwner } = reservationDetail(itemHrid, enhancementLevel, { excludeOwner, forAction, queuedBy });
+    const { total, byOwner } = reservationDetail(itemHrid, enhancementLevel, {
+        excludeOwner,
+        forAction,
+        queuedBy,
+        enhancing,
+    });
     if (!(total > 0) || !byOwner.length) return '';
 
     const [largest, ...rest] = byOwner;
@@ -1328,9 +1333,9 @@ export function shortfallNote(
     short,
     itemHrid,
     enhancementLevel = 0,
-    { excludeOwner = null, forAction = null, queuedBy = null } = {}
+    { excludeOwner = null, forAction = null, queuedBy = null, enhancing = null } = {}
 ) {
-    const note = reservationNote(itemHrid, enhancementLevel, { excludeOwner, forAction, queuedBy });
+    const note = reservationNote(itemHrid, enhancementLevel, { excludeOwner, forAction, queuedBy, enhancing });
     if (!note) return '';
     return `${Math.max(0, Math.floor(Number(short) || 0)).toLocaleString()} short — ${note}`;
 }

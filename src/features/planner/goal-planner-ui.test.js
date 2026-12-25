@@ -24,9 +24,6 @@ const character = vi.hoisted(() => ({ id: 'char1' }));
 const ledger = vi.hoisted(() => ({ enabled: false, reserved: [], swept: [], onSweep: null, writes: 0 }));
 vi.mock('../../utils/inventory-reservations.js', () => ({
     onReservationsChanged: () => () => {},
-    announceReservations: () => {
-        ledger.announced = (ledger.announced || 0) + 1;
-    },
     reservationsEnabled: () => ledger.enabled,
     effectiveInventory: (_hrid, _level, { held = 0 } = {}) => held,
     shortfallNote: () => '',
@@ -39,8 +36,8 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
     reserveMany: async (entries, { abandoned } = {}) => {
         if (abandoned?.()) return false;
         ledger.writes += 1;
-        for (const { ownerId, label, lines } of entries) {
-            ledger.reserved.push({ ownerId, label, lines, character: character.id });
+        for (const { ownerId, label, lines, enhances } of entries) {
+            ledger.reserved.push({ ownerId, label, lines, character: character.id, enhances });
         }
         return true;
     },
@@ -2133,35 +2130,19 @@ describe('whose reservations a house room’s are', () => {
     });
 });
 
-describe('whose enhancing claim an enhancing panel leaves out', () => {
-    const run = (itemHrid, startLevel, done = false) => ({
-        kind: 'enhance',
-        done,
-        details: { itemHrid, startLevel, targetLevel: 10 },
-    });
-
-    test('a goal still enhancing this item, from the level it starts at or above', () => {
+describe('an enhancing goal’s claim', () => {
+    test('records which item it is for, so the enhancing panel can tell', async () => {
+        ledger.enabled = true;
+        const run = (done) => ({ kind: 'enhance', done, details: { itemHrid: '/items/cape' } });
+        const log = { kind: 'acquire', done: false, details: { materials: [{ itemHrid: '/items/log', count: 2 }] } };
         goalPlannerPanel.plans = [
-            { goalId: 'a', steps: [run('/items/cape', 3)] },
-            { goalId: 'b', steps: [run('/items/boots', 0)] },
-            { goalId: 'c', steps: [run('/items/cape', 0, true)] },
+            { goalId: 'a', title: 'x', goal: { id: 'a' }, steps: [log, run(false)] },
+            { goalId: 'b', title: 'y', goal: { id: 'b' }, steps: [log, run(true)] },
         ];
-        expect(goalPlannerPanel.enhanceClaimOwners('/items/cape', 3)).toEqual(['goal:a']);
-        expect(goalPlannerPanel.enhanceClaimOwners('/items/cape', 7)).toEqual(['goal:a']);
-        expect(goalPlannerPanel.enhanceClaimOwners('/items/cape', 2)).toEqual([]);
-        expect(goalPlannerPanel.enhanceClaimOwners('/items/hat', 3)).toEqual([]);
+        ledger.reserved = [];
+        await goalPlannerPanel._recordReservations(() => false);
+        expect(ledger.reserved.map((claim) => claim.enhances)).toEqual(['/items/cape', undefined]);
         goalPlannerPanel.plans = [];
-    });
-
-    test('before the goals are loaded none is left out, and loading them says so to the panels', async () => {
-        expect(goalPlannerPanel.enhanceClaimOwners('/items/cape', 0)).toEqual([]);
-        store.data.goalPlannerSnapshot_char1 = {
-            plans: [{ goalId: 'a', title: 'x', steps: [run('/items/cape', 0)] }],
-            computedAt: 1,
-        };
-        ledger.announced = 0;
-        await goalPlannerPanel.load();
-        expect(ledger.announced).toBe(1);
-        expect(goalPlannerPanel.enhanceClaimOwners('/items/cape', 0)).toEqual(['goal:a']);
+        ledger.enabled = false;
     });
 });

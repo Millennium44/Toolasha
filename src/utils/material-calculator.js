@@ -18,7 +18,6 @@ import {
     usesWorstCaseRounding,
 } from './artisan-material-mode.js';
 import { artisanBonusFor } from './artisan-bonus.js';
-import { goalPlanner } from './bundle-bridge.js';
 
 export { ARTISAN_MATERIAL_MODE } from './artisan-material-mode.js';
 
@@ -833,8 +832,7 @@ export function calculateEnhancementMaterialRequirements(
     const calc = runEnhancementCalc(itemDetails, startLevel, targetLevel, protectFromLevel, protectionItemHrid);
 
     // A goal enhancing this item reserved these very materials: its claim is not someone else's here
-    const goalOwners = ownerId ? goalPlanner()?.enhanceClaimOwners?.(itemHrid, startLevel) || [] : [];
-    const asker = goalOwners.length ? [ownerId, ...goalOwners] : ownerId;
+    const asker = { excludeOwner: ownerId, enhancing: itemHrid };
 
     const inventory = dataManager.getInventory() || [];
     const materials = [];
@@ -865,13 +863,11 @@ export function calculateEnhancementMaterialRequirements(
         const totalQuantity = Math.min(Number.MAX_SAFE_INTEGER, Math.ceil(cost.count * wholeAttempts) * copyCount);
         const held = unclaimedBoughtCount(cost.itemHrid) + heldInBag(inventory, cost.itemHrid);
         const have = Math.max(0, held - benchCopies(cost.itemHrid));
-        const available = ownerId ? effectiveInventory(cost.itemHrid, 0, { excludeOwner: asker, held: have }) : have;
+        const available = ownerId ? effectiveInventory(cost.itemHrid, 0, { ...asker, held: have }) : have;
         const missing = Math.max(0, totalQuantity - available);
-        const reserved = ownerId ? reservedElsewhere(cost.itemHrid, 0, { excludeOwner: asker }) : 0;
+        const reserved = ownerId ? reservedElsewhere(cost.itemHrid, 0, asker) : 0;
         const reservedNote =
-            missing > 0 && have >= totalQuantity
-                ? shortfallNote(missing, cost.itemHrid, 0, { excludeOwner: asker })
-                : '';
+            missing > 0 && have >= totalQuantity ? shortfallNote(missing, cost.itemHrid, 0, asker) : '';
 
         materials.push({
             itemHrid: cost.itemHrid,
@@ -903,7 +899,7 @@ export function calculateEnhancementMaterialRequirements(
             const held = unclaimedBoughtCount(protectionItemHrid) + heldInBag(inventory, protectionItemHrid);
             const have = Math.max(0, held - benchCopies(protectionItemHrid));
             const free = ownerId
-                ? effectiveInventory(protectionItemHrid, 0, { excludeOwner: asker, held: have })
+                ? effectiveInventory(protectionItemHrid, 0, { ...asker, held: have })
                 : have;
             // The same item as a material above took its share of the one stock first
             const spoken = materials
@@ -911,10 +907,10 @@ export function calculateEnhancementMaterialRequirements(
                 .reduce((sum, line) => sum + line.required, 0);
             const available = Math.max(0, free - spoken);
             const missing = Math.max(0, totalProtection - available);
-            const reserved = ownerId ? reservedElsewhere(protectionItemHrid, 0, { excludeOwner: asker }) : 0;
+            const reserved = ownerId ? reservedElsewhere(protectionItemHrid, 0, asker) : 0;
             const reservedNote =
                 missing > 0 && have - spoken >= totalProtection
-                    ? shortfallNote(missing, protectionItemHrid, 0, { excludeOwner: asker })
+                    ? shortfallNote(missing, protectionItemHrid, 0, asker)
                     : '';
 
             materials.push({

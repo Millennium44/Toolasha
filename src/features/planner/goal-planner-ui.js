@@ -78,12 +78,7 @@ import {
     saveCombatGear,
 } from './goal-planner-store.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
-import {
-    announceReservations,
-    releaseMissing,
-    reserveMany,
-    reservationsEnabled,
-} from '../../utils/inventory-reservations.js';
+import { releaseMissing, reserveMany, reservationsEnabled } from '../../utils/inventory-reservations.js';
 import { GAME_COLORS, GAME_FRAME, setButtonVariant, styleGameButton } from '../../utils/game-look.js';
 import { hasCoarsePointer } from '../../utils/mobile.js';
 import { ENHANCEMENT_SOLVER_MAX_LEVEL, maxLevel } from '../../utils/game-maximums.js';
@@ -473,33 +468,6 @@ class GoalPlannerPanel {
             .map((goal) => `${RESERVATION_OWNER_PREFIX}${goal.id}`);
     }
 
-    /**
-     * The goals whose own reservation must not count against an enhancing panel: those still planning to
-     * enhance this item, from a level the panel's copy has reached. Only the furthest goal on an item claims
-     * anything, so no other goal's need is left out.
-     * @param {string} itemHrid - Item on the enhancing panel
-     * @param {number} [level] - Its enhancement level there
-     * @returns {Array<string>} Ledger owner ids
-     */
-    enhanceClaimOwners(itemHrid, level = 0) {
-        return this.plans
-            .filter((plan) =>
-                plan.steps?.some(
-                    (step) =>
-                        step.kind === 'enhance' &&
-                        !step.done &&
-                        step.details?.itemHrid === itemHrid &&
-                        (Number(level) || 0) >= (Number(step.details.startLevel) || 0)
-                )
-            )
-            .map((plan) => `${RESERVATION_OWNER_PREFIX}${plan.goalId}`);
-    }
-
-    /** Panels drawn before these plans were in place counted an enhancing goal's claim against its own item */
-    _announceEnhanceClaims() {
-        if (this.plans.some((plan) => plan.steps?.some((step) => step.kind === 'enhance'))) announceReservations();
-    }
-
     /** Feature-registry entry point: read the goals back and reopen if left open */
     async initialize() {
         const current = this._currentOperation();
@@ -586,7 +554,6 @@ class GoalPlannerPanel {
         this.reading = false;
         this.unread = !readable;
         this._render();
-        this._announceEnhanceClaims();
     }
 
     /**
@@ -738,7 +705,6 @@ class GoalPlannerPanel {
             this._render();
             saveSnapshot(this.plans, owner, this.pricedAt);
             await this._recordReservations(gone);
-            if (!gone()) this._announceEnhanceClaims();
         } catch (error) {
             if (gone()) return;
             console.error('[GoalPlanner] Planning failed:', error);
@@ -802,6 +768,8 @@ class GoalPlannerPanel {
                     ownerId: `${RESERVATION_OWNER_PREFIX}${plan.goalId}`,
                     lines,
                     label: `Goal: ${plan.title}`,
+                    // Kept on the claim, so the enhancing panel knows it with the planner off or not loaded
+                    enhances: plan.steps?.find((step) => step.kind === 'enhance' && !step.done)?.details?.itemHrid,
                 })),
                 { abandoned: gone }
             );

@@ -109,8 +109,9 @@ vi.mock('../../utils/inventory-reservations.js', async (importOriginal) => {
     const actual = await importOriginal();
     return {
         ...actual,
-        effectiveInventory: (hrid, level = 0, { excludeOwner } = {}) => {
-            const claimed = [excludeOwner].flat().includes('goal:a') ? 0 : state.reservedElsewhere[hrid] || 0;
+        effectiveInventory: (hrid, level = 0, { enhancing } = {}) => {
+            // `goalFor` is the item a goal's claim is for enhancing
+            const claimed = enhancing && enhancing === state.goalFor ? 0 : state.reservedElsewhere[hrid] || 0;
             return Math.max(0, actual.heldInInventory(hrid, level) - claimed);
         },
     };
@@ -179,6 +180,7 @@ beforeEach(() => {
     state.inventory = [];
     state.actions = [];
     state.reservedElsewhere = {};
+    state.goalFor = null;
     state.taxRate = 0;
     state.sellPrices = {};
     state.craftPrices = {};
@@ -586,15 +588,9 @@ describe('protect-from sweep spending held protection', () => {
         state.sellPrices = { [PROTECTOR]: 3_000 };
         state.inventory = [stack(PROTECTOR, 10)];
         state.reservedElsewhere = { [PROTECTOR]: 7 };
-        const enhanceClaimOwners = vi.fn(() => ['goal:a']);
-        window.Toolasha = { Actions: { goalPlanner: { enhanceClaimOwners } } };
-        try {
-            const stats = await render({ itemName: 'Cheese Sword +3' });
-            expect(groupHeader(stats, 'Cheese Sword Protector').textContent).toContain('10 held');
-            expect(enhanceClaimOwners).toHaveBeenCalledWith(SWORD, 3);
-        } finally {
-            delete window.Toolasha;
-        }
+        state.goalFor = SWORD;
+        const stats = await render({ itemName: 'Cheese Sword +3' });
+        expect(groupHeader(stats, 'Cheese Sword Protector').textContent).toContain('10 held');
     });
 
     test('an enhanced copy on the bench is not one of the +0 spares', async () => {
