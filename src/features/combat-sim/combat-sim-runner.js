@@ -351,7 +351,7 @@ export function testOnlyHridsMissing(message) {
     return testOnlyHridsIn(message, { skip: ['gameData'], only: missing });
 }
 
-export function runWorkerChunk(message, onProgress, { signal } = {}) {
+export function runWorkerChunk(message, onProgress, { signal, scoped = Boolean(signal) } = {}) {
     return new Promise((resolve, reject) => {
         if (signal?.aborted) {
             reject(new Error('Simulation canceled.'));
@@ -373,9 +373,9 @@ export function runWorkerChunk(message, onProgress, { signal } = {}) {
         const worker = wrapper.worker;
         // Cleared by `releaseWorker`, so a pooled worker is not still marked
         // for the next chunk that borrows it
-        wrapper.scoped = Boolean(signal);
+        wrapper.scoped = scoped;
         activeWorkers.push(wrapper);
-        const pending = { reject, scoped: Boolean(signal) };
+        const pending = { reject, scoped };
         pendingRejects.push(pending);
 
         let stallTimer = null;
@@ -907,6 +907,13 @@ export async function runSimulation(params, onProgress, { preempt = true, worker
         onProgress(totalPercent);
     };
 
+    // One chunk failing loses the run, so the others are stopped with it: left alone they would keep their
+    // workers busy, and keep reporting progress, for a run that has already ended
+    const run = new AbortController();
+    const stopRun = () => run.abort();
+    if (signal?.aborted) stopRun();
+    signal?.addEventListener('abort', stopRun, { once: true });
+
     // Launch all workers in parallel
     const promises = chunks.map((chunkHours, i) => {
         const taskId = ++taskIdCounter;
@@ -933,11 +940,20 @@ export async function runSimulation(params, onProgress, { preempt = true, worker
                 workerProgress[i] = percent;
                 reportProgress();
             },
-            signal ? { signal } : {}
+            // Only the caller's own signal makes a chunk its owner's, out of the shared cancels' reach
+            { signal: run.signal, scoped: Boolean(signal) }
         );
     });
 
-    const results = await Promise.all(promises);
+    let results;
+    try {
+        results = await Promise.all(promises);
+    } catch (error) {
+        stopRun();
+        throw error;
+    } finally {
+        signal?.removeEventListener('abort', stopRun);
+    }
 
     if (onProgress) onProgress(100);
 

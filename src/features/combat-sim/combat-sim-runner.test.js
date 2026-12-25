@@ -1061,6 +1061,38 @@ describe('a payload the browser refuses to clone', () => {
     });
 });
 
+describe('a split run that loses one worker', () => {
+    const start = (built, onProgress, options) => {
+        const run = runSimulation(
+            { gameData: gameDataPayload(), zoneHrid: '/actions/combat/fly', difficultyTier: 0, hours: 80 },
+            onProgress,
+            options
+        );
+        expect(built.length).toBeGreaterThan(1);
+        return run;
+    };
+
+    test.each([
+        ['an ordinary run', {}],
+        ['a run with its own signal', { preempt: false, signal: new AbortController().signal }],
+    ])('%s stops its other workers', async (_name, options) => {
+        const { built } = stubWorkerPool({ deferred: true });
+        const run = start(built, null, options);
+        const others = built.slice(1);
+        built[0].onerror({ message: 'out of memory' });
+        await expect(run).rejects.toThrow('out of memory');
+        expect(others.every((worker) => worker.terminated)).toBe(true);
+    });
+
+    test('and an ordinary run is still one the next run replaces', async () => {
+        const { built } = stubWorkerPool({ deferred: true });
+        const run = start(built, null);
+        cancelActiveSimulations();
+        await expect(run).rejects.toThrow('Cancelled');
+        expect(built.every((worker) => worker.terminated)).toBe(true);
+    });
+});
+
 describe('a run that carries its own stop signal', () => {
     test('another run starting leaves it running; its own signal stops it', async () => {
         const { built } = stubWorkerPool({ deferred: true });
