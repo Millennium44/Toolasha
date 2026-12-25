@@ -2204,9 +2204,12 @@ class Storage {
         }
         // Of several under one save only the last counts, each replacing the one before
         if (newer.fold && !(newer.under?.asked > asked)) {
-            const own = newer.under?.own ?? { fold: newer.fold, over: newer.over };
+            const own = newer.under?.own ?? { fold: newer.fold, over: newer.over, opaque: newer.opaque };
             const entry = { value, fold, over: own.over, commit: { landed: false, asked } };
-            Object.assign(newer, foldOverQueued(own.fold, key, newer.value, entry), { under: { own, asked } });
+            // As `entryOver`: what it was already standing on is in its fold alone, not in its value
+            const opaque = Boolean(own.opaque || own.over?.length || newer.held);
+            newer.commit.aborted = false;
+            Object.assign(newer, foldOverQueued(own.fold, key, newer.value, entry), { opaque, under: { own, asked } });
         }
         return new Promise((resolve) => newer.resolvers.push(resolve));
     }
@@ -3726,12 +3729,14 @@ class Storage {
         this._emitWrite(storeName, keys.length > WRITE_CHANNEL_KEYS_MAX ? null : keys, 'local');
 
         const asked = ++this._askedCount;
-        const allOf = async (saves) => (await Promise.all(saves)).every((result) => result !== false);
+        const allSaved = async (saves) => (await Promise.all(saves)).every((result) => result !== false);
         if (this._closingForTeardown) {
-            return allOf(keys.map((key) => this._debouncedSave(key, entries[key], storeName, null, null, true, asked)));
+            return allSaved(
+                keys.map((key) => this._debouncedSave(key, entries[key], storeName, null, null, true, asked))
+            );
         }
 
-        const queued = () => allOf(keys.map((key) => this._queueWaited(key, entries[key], storeName, null, asked)));
+        const queued = () => allSaved(keys.map((key) => this._queueWaited(key, entries[key], storeName, null, asked)));
         const connected = this.db ? true : await this._awaitConnection({ onClose: queued });
         if (connected.queued !== undefined) return connected.queued;
         if (keys.some((key) => this._refuseDuringRestore(key, storeName, 'save'))) return false;

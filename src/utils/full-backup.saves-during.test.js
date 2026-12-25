@@ -269,6 +269,17 @@ describe('two saves of a key a restore is holding', () => {
         expect(fake.data.get('k')).toBe(want);
     });
 
+    test('several keys, and one, saved while the page closes are answered when it is back', async () => {
+        void storage.closeForTeardown();
+        const saved = [storage.setMany({ k: 'memory', other: 'memory' }), storage.setMany({ several: 1 })];
+        vi.spyOn(storage, 'openDatabase').mockImplementation(async () => {
+            storage._adoptConnection({ ...fake.db, close() {} });
+        });
+        await storage.reopenAfterRestore();
+        expect(await Promise.all(saved)).toEqual([true, true]);
+        expect(Object.fromEntries(fake.data)).toEqual({ k: 'memory', other: 'memory', several: 1 });
+    });
+
     test('two holds, one ending first: the writes waiting go in the order made', async () => {
         const first = storage.holdWrites(null);
         void storage.putAll('settings', { k: 'memory' });
