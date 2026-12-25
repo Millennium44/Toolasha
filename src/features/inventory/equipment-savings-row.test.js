@@ -3155,6 +3155,24 @@ describe('the Equipment Watch tile summarises its own inputs', () => {
         expect(container.title).not.toContain('affordable now');
     });
 
+    test('a list with nothing priced has no progress for the panel to draw either', () => {
+        game.prices = {};
+        watchTarget('/items/holy_sword', 0);
+
+        expect(everything()).toMatchObject({ fraction: null, affordable: false, unpriced: 1 });
+    });
+
+    test('an affordable piece beside an unpriced one says how many are unpriced', () => {
+        game.prices = { '/items/holy_sword:0': { ask: 1, bid: 1 } };
+        watchTarget('/items/holy_sword', 0);
+        watchTarget('/items/rough_boots', 0);
+
+        const container = document.createElement('div');
+        tile().render(container);
+
+        expect(container.textContent).not.toContain('All affordable');
+    });
+
     test('adding, pinning and dropping a target each move it', () => {
         const empty = version();
 

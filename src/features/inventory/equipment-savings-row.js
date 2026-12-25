@@ -2836,7 +2836,9 @@ function costEverything() {
     ];
 
     const { cost, unpriced } = totalSavings(outstanding);
-    const progress = savingsProgress(outstanding.length ? cost : null, spendable());
+    // A list with nothing priced has no sum to make progress against: a total of 0 is not "affordable"
+    const known = outstanding.length && !(unpriced && !(cost > 0));
+    const progress = savingsProgress(known ? cost : null, spendable());
 
     return {
         targets,
@@ -4090,7 +4092,7 @@ function percentLine(target) {
  */
 function statusText(target) {
     if (target.done) return 'Reached';
-    if (target.cost === null) return 'unpriced';
+    if (target.cost === null || target.fraction === null) return 'unpriced';
     if (target.affordable) return 'Affordable';
 
     // The shortfall rather than the percentage: a percentage of an amount you
