@@ -254,6 +254,9 @@ async function seedGist() {
     });
 }
 
+// Large payloads: under a second alone, has passed the 5 s default on a loaded machine
+const SLOW_CASE = { timeout: 30_000 };
+
 describe('cutting a payload', () => {
     test('the parts are verbatim spans: joined, they are the text, for every shape', async () => {
         const shapes = [
@@ -790,7 +793,7 @@ describe('a file deleted between the listing and its download', () => {
 });
 
 describe('the review round', () => {
-    test('a pressed push too big for the gist is refused before it asks anything', async () => {
+    test('a pressed push too big for the gist is refused before it asks anything', SLOW_CASE, async () => {
         await seedGist();
         const small = payloadText({ settings: { a: 1 } });
         await writeSyncGist('tok', GIST, baseManifest(small), createSplitSource(small, { passphrase: 'p' }), 0, null);
@@ -851,7 +854,7 @@ describe('the review round', () => {
         }
     });
 
-    test('two generations of a large gist stay under what GitHub lists, and read whole', async () => {
+    test('two generations of a large gist stay under what GitHub lists, and read whole', SLOW_CASE, async () => {
         await seedGist();
         // Over a hundred records each a part of its own, rewritten in full by a change of passphrase
         const big = {};
