@@ -6945,6 +6945,25 @@ describe('upgrade row handoff', () => {
         expect(upgradeRowActionsHtml(candidate({ type: 'combat_level' }))).toBe('');
     });
 
+    test('a checked ability: no buttons at cost 0; Watch and Market but no Save when books are needed', () => {
+        const row = (cost) => ({
+            cost,
+            costDetail: { books: { books: cost > 0 ? 3 : 0 } },
+            candidate: {
+                type: 'ability_swap',
+                checkedAbility: true,
+                slot: 'ability_0',
+                upgradeHrid: '/abilities/critical_aura',
+                upgradeLevel: 7,
+            },
+        });
+        expect(upgradeRowActionsHtml(row(0))).toBe('');
+        const html = upgradeRowActionsHtml(row(3000));
+        expect(html).not.toContain('Save for this');
+        expect(html).toContain('Watch');
+        expect(html).toContain('Market');
+    });
+
     test('an ability-order row is free and draws no Save, Watch or Market buttons', () => {
         const row = {
             cost: 0,

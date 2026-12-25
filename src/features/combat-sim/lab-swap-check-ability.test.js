@@ -740,29 +740,6 @@ describe('a character who already holds the ability higher', () => {
     });
 });
 
-describe('row actions for a checked ability', () => {
-    const row = (cost) => ({
-        cost,
-        costDetail: { books: { books: cost > 0 ? 3 : 0 } },
-        candidate: {
-            type: 'ability_swap',
-            checkedAbility: true,
-            slot: 'ability_0',
-            upgradeHrid: CRIT_AURA,
-            upgradeLevel: 7,
-        },
-    });
-
-    test('no buttons at cost 0; Watch and Market but no Save when books are needed', async () => {
-        const { upgradeRowActionsHtml } = await import('./combat-sim-ui.js');
-        expect(upgradeRowActionsHtml(row(0))).toBe('');
-        const html = upgradeRowActionsHtml(row(3000));
-        expect(html).not.toContain('Save for this');
-        expect(html).toContain('Watch');
-        expect(html).toContain('Market');
-    });
-});
-
 describe('the ability order section is ranked apart from the paid swaps', () => {
     const { extractAbilityOrderSection, buildCombatAbilityOrderCandidates } = orderApi;
     const fight = (dto, loadoutId, loadoutName) => ({
