@@ -121,8 +121,8 @@ function meanOfPositive(rows, field) {
  *
  * Method: group rows by hour (`floor(time / 3600)`). For each hour, take the
  * mean ask and mean bid of that hour's positive `a`/`b` values, and of the
- * previous hour (falling back to the current hour's own average when the
- * previous hour has none). A row's volume then goes:
+ * previous hour (either falling back to the other's average when it has
+ * none). A row's volume then goes:
  * - entirely to "bought" when its price is at or above either hour's mean ask
  * - entirely to "sold" when its price is at or above neither ask but at or
  *   below either hour's mean bid
@@ -149,8 +149,8 @@ export function splitBuySellVolume(rows) {
 
     for (let i = 0; i < hours.length; i += 1) {
         const hourRows = byHour.get(hours[i]);
-        const curAsk = meanOfPositive(hourRows, 'a');
-        const curBid = meanOfPositive(hourRows, 'b');
+        let curAsk = meanOfPositive(hourRows, 'a');
+        let curBid = meanOfPositive(hourRows, 'b');
 
         let lastAsk = curAsk;
         let lastBid = curBid;
@@ -162,6 +162,9 @@ export function splitBuySellVolume(rows) {
             const prevBid = meanOfPositive(prevRows, 'b');
             lastAsk = prevAsk > 0 ? prevAsk : curAsk;
             lastBid = prevBid > 0 ? prevBid : curBid;
+            // A side with no quote this hour takes the hour before's, never a bid or an ask of 0
+            curAsk = curAsk > 0 ? curAsk : lastAsk;
+            curBid = curBid > 0 ? curBid : lastBid;
         }
 
         for (const row of hourRows) {

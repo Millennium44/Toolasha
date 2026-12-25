@@ -135,6 +135,15 @@ describe('splitBuySellVolume — golden test against the source formulas', () =>
         expect(splitBuySellVolume([near, later])).toEqual({ buyVolume: 40, sellVolume: 0 });
     });
 
+    test('an hour quoted on one side only takes the other side from the hour before, not a price of 0', () => {
+        const before = { a: 120, b: 100, p: 110, v: 0, time: (hour - 1) * 3600 };
+        const at = (row) => splitBuySellVolume([before, { p: 105, v: 40, time: hour * 3600, ...row }]);
+        const both = { buyVolume: 10, sellVolume: 30 };
+        expect(at({ a: 120, b: 100 })).toEqual(both);
+        expect(at({ a: 120, b: -1 })).toEqual(both);
+        expect(at({ a: -1, b: 100 })).toEqual(both);
+    });
+
     test('zero volume rows and rows with no time contribute nothing', () => {
         expect(splitBuySellVolume([{ a: 110, b: 90, p: 100, v: 0, time: hour * 3600 }])).toEqual({
             buyVolume: 0,
