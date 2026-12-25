@@ -20,10 +20,27 @@ import { itemHridFromIcon } from '../../utils/item-icon.js';
 import { GAME } from '../../utils/selectors.js';
 import { allowNavRowToWrap } from '../../utils/market-nav-row.js';
 import listingRefreshNavigator from './listing-refresh-navigator.js';
+import { fiberFor } from '../../utils/react-click.js';
 
 const CONTAINER_SEL = '[class*="MarketplacePanel_marketNavButtonContainer"]';
 const BTN_CLASS = 'Button_button__1Fe9z Button_small__3fqC7';
 const NEXT_BTN_ID = 'mwi-listing-next-btn';
+
+/**
+ * Whether the game drew this button as its order-book Refresh. The label is translated, but Refresh is the only
+ * button in the nav row the game gives a cooldown, so its component's props say which one it is in any language.
+ *
+ * @param {HTMLButtonElement} button - A button in the nav row
+ * @returns {boolean}
+ */
+function hasRefreshCooldown(button) {
+    let fiber = fiberFor(button);
+    // The component sits a step or two above the button; the next DOM element up is the row itself
+    for (let hops = 0; fiber && hops < 4; hops++, fiber = fiber.return) {
+        if (typeof fiber.memoizedProps?.cooldownMs === 'number') return fiber.memoizedProps.cooldownMs > 0;
+    }
+    return false;
+}
 
 class ListingNextNavigator {
     constructor() {
@@ -31,6 +48,26 @@ class ListingNextNavigator {
         this.watcher = null;
         this.nextBtn = null;
         this.nativeRefreshBtn = null;
+        /** Buttons already found not to be Refresh, so the React tree is not searched again on every change */
+        this.otherButtons = new WeakSet();
+    }
+
+    /**
+     * @param {Element} container - The marketplace nav row
+     * @returns {HTMLButtonElement|null} The game's Refresh button
+     */
+    _findRefresh(container) {
+        const buttons = Array.from(container.querySelectorAll('button')).filter((b) => b.id !== NEXT_BTN_ID);
+        const english = buttons.find((b) => b.textContent.trim() === 'Refresh');
+        if (english) return english;
+        return (
+            buttons.find((button) => {
+                if (this.otherButtons.has(button)) return false;
+                if (hasRefreshCooldown(button)) return true;
+                this.otherButtons.add(button);
+                return false;
+            }) || null
+        );
     }
 
     initialize() {
@@ -115,9 +152,7 @@ class ListingNextNavigator {
         }
 
         if (!this.nativeRefreshBtn) {
-            const found = Array.from(container.querySelectorAll('button')).find(
-                (b) => b.id !== NEXT_BTN_ID && b.textContent.trim() === 'Refresh'
-            );
+            const found = this._findRefresh(container);
             if (found) {
                 found.style.display = 'none';
                 this.nativeRefreshBtn = found;

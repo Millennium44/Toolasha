@@ -237,3 +237,43 @@ describe('_update() page search', () => {
         expect(nextButton()).not.toBeNull();
     });
 });
+
+describe('a client in another language', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    /** A React tree as the game builds it: each nav button under a component holding its props */
+    function mountFibers(buttons) {
+        const fibers = buttons.map(([element, props]) => {
+            const component = { memoizedProps: props, return: null };
+            const host = { stateNode: element, memoizedProps: {}, return: component };
+            component.child = host;
+            return component;
+        });
+        fibers.forEach((fiber, i) => (fiber.sibling = fibers[i + 1] || null));
+        const root = document.createElement('div');
+        root.id = 'root';
+        root._reactRootContainer = { current: { child: fibers[0] } };
+        document.body.appendChild(root);
+    }
+
+    test('hides the Refresh button by its cooldown, and only that one', () => {
+        drawOrderBook('plank');
+        const refresh = nativeRefresh();
+        refresh.textContent = '\u5237\u65b0';
+        const viewAll = document.createElement('button');
+        viewAll.textContent = '\u67e5\u770b\u5168\u90e8';
+        const otherScript = document.createElement('button');
+        refresh.parentElement.prepend(viewAll);
+        refresh.parentElement.append(otherScript);
+        mountFibers([
+            [viewAll, { onClick: () => {} }],
+            [refresh, { onClick: () => {}, cooldownMs: 4900 }],
+        ]);
+
+        nextNavigator._update();
+
+        expect(refresh.style.display).toBe('none');
+        expect(viewAll.style.display).toBe('');
+        expect(otherScript.style.display).toBe('');
+    });
+});
