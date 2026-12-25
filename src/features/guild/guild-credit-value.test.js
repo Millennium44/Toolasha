@@ -3965,6 +3965,34 @@ describe('Missing Mats Marketplace click — character switch mid-poll', () => {
         expect(marketplaceTabs.createdTabs).toHaveLength(0);
     });
 
+    test('two credits bought through the same item share the held stack, in one tab', async () => {
+        const RED = '/items/red_guild_credit';
+        game.clientData.itemDetailMap[RED] = { name: 'Red Guild Credit' };
+        game.clientData.itemDetailMap[BAR].guildCreditConversions.push({
+            creditItemHrid: RED,
+            itemCount: 1,
+            creditCount: 5,
+        });
+        game.inventory = [{ itemHrid: BAR, itemLocationHrid: '/item_locations/inventory', count: 60 }];
+        const modal = buildShrineModal(1000); // blue: 100 bars
+        const requirements = modal.querySelector('.GuildPanel_itemRequirements__x');
+        requirements.insertAdjacentHTML(
+            'beforeend',
+            `<div class="Item_itemContainer__x"><svg><use href="/sprite.svg#red_guild_credit"></use></svg></div>
+             <div class="GuildPanel_inputCount__x">250</div>` // red: 50 bars
+        );
+        game.observers['GuildPanel_guildModalContent'](modal);
+        missingButton(modal).click();
+        await Promise.resolve();
+        marketplaceTabs.tabsContainer = marketplaceTabsContainer();
+        await vi.advanceTimersByTimeAsync(2000);
+
+        // 150 bars for both, 60 held. Apart, blue asked for 40 and red (50, all "held") for none
+        expect(marketplaceTabs.createdTabs).toEqual([
+            expect.objectContaining({ itemHrid: BAR, required: 150, missing: 90 }),
+        ]);
+    });
+
     test('without a character switch, the same poll does build the tabs', async () => {
         const modal = buildShrineModal(156_000);
         game.observers['GuildPanel_guildModalContent'](modal);

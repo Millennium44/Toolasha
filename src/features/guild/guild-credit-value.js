@@ -4011,12 +4011,20 @@ class GuildCreditValue {
         }
 
         // Build missing mats list from top-1 conversion per credit row
-        const missingMats = [];
+        // Added up by item first: two credits can share their cheapest item (gold and red both take charms), and
+        // each taking the whole held stack off its own share would leave one of them short
+        const neededByItem = new Map();
         for (const row of rows) {
             if (!row.isCredit || !row.creditHrid) continue;
             const top = (topConversions[row.creditHrid] || [])[0];
             if (!top?.hrid) continue;
             const qtyNeeded = Math.ceil(row.effectiveRequired / top.creditCount) * top.itemCount;
+            const entry = neededByItem.get(top.hrid) || { top, qtyNeeded: 0 };
+            entry.qtyNeeded += qtyNeeded;
+            neededByItem.set(top.hrid, entry);
+        }
+        const missingMats = [];
+        for (const { top, qtyNeeded } of neededByItem.values()) {
             const have = inventory
                 .filter((i) => i.itemHrid === top.hrid && i.itemLocationHrid === '/item_locations/inventory')
                 .reduce((sum, i) => sum + (i.count || 0), 0);
