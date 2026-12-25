@@ -114,6 +114,7 @@ const {
     revealSetting,
     openGuildTrials,
     openHealthReport,
+    PALETTE_ID,
 } = await import('./command-palette.js');
 
 /**
@@ -625,6 +626,19 @@ describe('the palette in the page', () => {
         await Promise.resolve();
 
         expect(palette.commands.filter((command) => command.label === 'Layout: Dungeon')).toHaveLength(1);
+    });
+
+    test('the Enter that ends an input-method composition runs nothing', () => {
+        palette.initialize();
+        palette.open();
+        type('overlay');
+
+        document
+            .querySelector(`#${PALETTE_ID} input`)
+            .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }));
+
+        expect(overlay.toggle).not.toHaveBeenCalled();
+        expect(palette.isOpen).toBe(true);
     });
 
     test('arrows move the selection and Enter runs it', async () => {

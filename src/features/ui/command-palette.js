@@ -959,7 +959,8 @@ class CommandPalette {
             Home: () => this._select(0),
             End: () => this._select(this.results.length - 1),
         };
-        const handler = keys[event.key];
+        // Keys belong to the input method while it is composing: its Enter commits text, not a command
+        const handler = event.isComposing || event.keyCode === 229 ? null : keys[event.key];
         if (!handler) {
             // Ordinary typing still must not reach the game, which listens for
             // single keys of its own
