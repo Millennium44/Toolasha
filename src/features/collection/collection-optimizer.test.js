@@ -427,7 +427,10 @@ vi.mock('../../utils/ironcow-valuation.js', () => ({
     isIronCowCharacter: () => game.ironCow,
     getIronCowValue: () => game.ironValue,
 }));
-vi.mock('../settings/custom-price-overrides.js', () => ({ getCustomPrice: () => null }));
+vi.mock('../settings/custom-price-overrides.js', () => ({
+    getCustomPrice: () => null,
+    getCustomPriceVersion: () => 0,
+}));
 // The 4% market tax, off for an Iron Cow
 vi.mock('../../utils/profit-helpers.js', () => ({
     calculatePriceAfterTax: (price) => (game.ironCow ? price : price * 0.96),
