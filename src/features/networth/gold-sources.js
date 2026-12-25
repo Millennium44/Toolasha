@@ -213,7 +213,7 @@ export const SOURCE_META = {
         measured: true,
         source: 'Alchemy session stores',
         note:
-            'Recorded transmute, decompose and coinify results, less the items and catalysts consumed. ' +
+            'Recorded transmute, decompose and coinify results, less the items, catalysts and coin fees spent. ' +
             'Time spent offline is left to the offline row.',
     },
     enhancement: {
@@ -541,7 +541,7 @@ export function combatSessionLootValue(session, price) {
 /**
  * What one alchemy session added to the account.
  *
- * Outputs less the inputs consumed and the catalysts spent. Transmute and
+ * Outputs less the inputs consumed, the catalysts spent and the coins the game charged. Transmute and
  * decompose record their outputs item by item; coinify records the coins it
  * produced. Every session records attempts, and an attempt consumes one input
  * whether or not it succeeded — which is exactly why alchemy can lose money and
@@ -563,10 +563,11 @@ export function combatSessionLootValue(session, price) {
  * @param {Function} price - `(itemHrid, enhancementLevel) => number|null`
  * @param {Function} [basisPrice] - Deeper cost-basis lookup for the input
  * @param {Function} [bulkOf] - `(itemHrid) => number|null`, the item's bulk multiplier when the session has none
+ * @param {Function} [feeOf] - `(itemHrid, kind, bulk) => number`, the coins the game charges for one attempt
  * @returns {number|null} Coins, which may be negative, or null when the input
  *   consumed or a spent catalyst could not be priced
  */
-export function alchemySessionNet(session, price, basisPrice = price, bulkOf = () => null) {
+export function alchemySessionNet(session, price, basisPrice = price, bulkOf = () => null, feeOf = () => 0) {
     if (!session) return 0;
 
     let outputs = num(session.totalCoinsEarned);
@@ -608,7 +609,10 @@ export function alchemySessionNet(session, price, basisPrice = price, bulkOf = (
         catalysts += used * unit;
     }
 
-    return outputs - inputs - catalysts;
+    // Charged on every attempt, won or lost, and recorded nowhere: worked out as the history viewers do
+    const fees = attempts * num(feeOf(session.inputItemHrid, session.kind, bulk));
+
+    return outputs - inputs - catalysts - fees;
 }
 
 /**
@@ -1721,6 +1725,7 @@ export function combatConsumablesByDay({ liveDays = [], sessions = [], offline =
  * @param {Function} [input.holdingPrice] - What net worth carries an item at, for
  *   gains (drops, rewards, chest contents) the market cannot price
  * @param {Function} [input.bulkOf] - `(itemHrid) => number|null`, an alchemy item's bulk multiplier
+ * @param {Function} [input.alchemyFeeOf] - `(itemHrid, kind, bulk) => number`, one alchemy attempt's coin fee
  * @param {number} [input.marketTax] - Sell tax rate
  * @returns {{
  *   from: number, to: number,
@@ -1777,6 +1782,8 @@ export function attributeGoldSources(input) {
         chestKeyOf = () => null,
         // An alchemy item's bulk multiplier, for sessions that did not record one: `(itemHrid) => number|null`
         bulkOf = () => null,
+        // The coins one alchemy attempt costs: `(itemHrid, kind, bulk) => number`
+        alchemyFeeOf = () => 0,
         marketTax = MARKET_TAX,
     } = input || {};
 
@@ -1961,7 +1968,7 @@ export function attributeGoldSources(input) {
         const t = num(session?.startTime);
         if (!t) continue;
         const end = sessionSpanEnd(session, t);
-        const net = alchemySessionNet(session, price, basisPrice, bulkOf);
+        const net = alchemySessionNet(session, price, basisPrice, bulkOf, alchemyFeeOf);
         if (net === null) {
             if (spanInWindow(t, end)) unpricedAlchemySessions += 1;
             continue;

@@ -156,6 +156,37 @@ describe('alchemy sessions', () => {
     });
 });
 
+describe('the alchemy row', () => {
+    const value = async (sessions) => {
+        const { attributeGoldSources } = await import('./gold-sources.js');
+        const startTime = new Date(2026, 7, 28, 9).getTime();
+        game.alchemy = Object.fromEntries(
+            Object.entries(sessions).map(([key, session]) => [key, [{ startTime, ...session }]])
+        );
+        const inputs = await collectGoldSourceInputs({ price: (hrid) => (hrid === '/items/coin' ? null : 100) });
+        return attributeGoldSources({ ...inputs, from: startTime, to: startTime }).totals.sources.alchemy;
+    };
+
+    test('pays the coin fee on every attempt, at the bulk the session ran', async () => {
+        game.details['/items/holy_cheese'] = {
+            itemLevel: 80,
+            sellPrice: 1600,
+            alchemyDetail: { bulkMultiplier: 1 },
+        };
+        const run = {
+            inputItemHrid: '/items/holy_cheese',
+            totalAttempts: 10,
+            bulkMultiplier: 3,
+            results: { '/items/out': { count: 50 } },
+        };
+        // Items: 50 × 100 made less 30 × 100 used. Fees are per item: 1600 / 5 to transmute, (10 + 80) × 5 to
+        // decompose, nothing to coinify
+        expect(await value({ transmuteSessions: run })).toBe(2000 - 30 * 320);
+        expect(await value({ decomposeSessions: run })).toBe(2000 - 30 * 450);
+        expect(await value({ coinifySessions: run })).toBe(2000);
+    });
+});
+
 describe('the live combat record', () => {
     test('reaches the attribution alongside the archive', async () => {
         game.liveDays = [{ d: '2026-08-28', runs: {} }];

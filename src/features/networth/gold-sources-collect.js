@@ -49,6 +49,7 @@ import { getItemPrice } from '../../utils/market-data.js';
 import { calculateCraftingCostDetailed, networthUnitValue } from './networth-calculator.js';
 import expectedValueCalculator from '../market/expected-value-calculator.js';
 import { getUntradableCapeValue } from '../enhancement/untradable-cape-value.js';
+import { getAlchemyCoinCost } from '../../utils/alchemy-fees.js';
 import { MARKET_TAX } from '../../utils/profit-constants.js';
 import { isUntradableCape } from '../../utils/untradable-cape.js';
 import { characterKey } from '../../utils/character-key.js';
@@ -373,6 +374,7 @@ export async function collectGoldSourceInputs({ price = createPricer() } = {}) {
         chestKeyOf: (chestHrid) =>
             dataManager.getItemDetails?.(chestHrid)?.openKeyItemHrid || DUNGEON_CHEST_CHEST_KEYS[chestHrid] || null,
         bulkOf: (itemHrid) => dataManager.getItemDetails?.(itemHrid)?.alchemyDetail?.bulkMultiplier ?? null,
+        alchemyFeeOf: (itemHrid, kind, bulk) => getAlchemyCoinCost(dataManager.getItemDetails?.(itemHrid), kind, bulk),
         marketTax: MARKET_TAX,
     };
 }
