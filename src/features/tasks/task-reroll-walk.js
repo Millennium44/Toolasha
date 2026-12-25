@@ -384,7 +384,7 @@ const PENDING_RETRY_LIMIT = 12;
 const PAID_WAIT_LIMIT = 25;
 
 /**
- * How long after a click that only changed the label a Pay click is ignored: a quick second click would pay
+ * How long after the label starts offering another press a Pay click is ignored: a quick second click would pay
  * the new price before it has been read.
  */
 const RELABEL_GUARD_MS = 700;
@@ -462,8 +462,10 @@ class TaskRerollWalk {
          * wait for it: the reply can arrive after the walk has given up, or after the card has left the board.
          */
         this.openBills = [];
-        /** When a click last changed the label without acting on the game, 0 for never */
+        /** When the label last changed to offer another press, 0 for never */
         this.relabeledAt = 0;
+        /** The press the label last offered, from {@link _offerKey}; a wait in between does not forget it */
+        this.offered = '';
         /** The tallies `summary` and `priorSummary` were written from, so a late payment can rewrite them */
         this.summaryTally = null;
         this.priorTally = null;
@@ -1720,6 +1722,7 @@ class TaskRerollWalk {
         // otherwise plan anyway, setting `ready` and drawing the widget over a
         // walk that had just been cancelled.
         const generation = ++this.startGeneration;
+        this.offered = '';
         this.index = 0;
         this.pendingRetries = 0;
         this.pending = false;
@@ -1949,6 +1952,7 @@ class TaskRerollWalk {
         // re-arm the walk this call just cancelled
         this.startGeneration += 1;
         this.loadingStart = false;
+        this.offered = '';
         this.state = 'idle';
         this.step = null;
         this.hidden = true;
@@ -2003,6 +2007,13 @@ class TaskRerollWalk {
         }
         if (this.step) {
             this.state = 'ready';
+            // However the plan came about (a click, the game's reply, a redraw, a timer): a click already on its
+            // way was aimed at the old label. The same offer planned again is not a change
+            const offer = this._offerKey(this.step);
+            if (offer !== this.offered) {
+                this.offered = offer;
+                this.relabeledAt = Date.now();
+            }
         } else if (this.pending) {
             // The board is mid-answer; look again shortly rather than ending
             this.state = 'waiting';
@@ -2030,6 +2041,18 @@ class TaskRerollWalk {
             this.priorSummary = '';
         }
         this._render();
+    }
+
+    /**
+     * What a press on this step would do: its words, and the task it would do it to, since a reroll can bring
+     * another task under the same words.
+     * @param {Object} step - The planned step
+     * @returns {string}
+     * @private
+     */
+    _offerKey(step) {
+        const questId = step.card ? (questForTaskCard(step.card)?.id ?? '') : '';
+        return [step.kind, step.label, step.signature, questId].join('|');
     }
 
     /**
@@ -2143,9 +2166,6 @@ class TaskRerollWalk {
         if (this.state !== 'ready' || !this.step) return false;
 
         const planned = this.step;
-
-        // The label has only just changed under the pointer: this click was aimed at the old one
-        if (planned.kind === 'pay' && Date.now() - this.relabeledAt < RELABEL_GUARD_MS) return false;
 
         // The closing sort is Toolasha's own sort, not a game button: one press, one forced pass (as the ↕ Sort
         // control runs), then the walk is done
@@ -2310,13 +2330,12 @@ class TaskRerollWalk {
     }
 
     /**
-     * Answer a click that found the board changed: plan again, press nothing, and note when the label changed.
+     * Answer a click that found the board changed: plan again and press nothing.
      * @returns {boolean} Always false
      * @private
      */
     _relabel() {
         this._replan();
-        this.relabeledAt = Date.now();
         return false;
     }
 
@@ -2899,6 +2918,8 @@ class TaskRerollWalk {
     /** @private */
     _onMainClick() {
         if (this.state === 'ready') {
+            // The label has only just changed under the pointer: this click was aimed at the old one
+            if (this.step?.kind === 'pay' && Date.now() - this.relabeledAt < RELABEL_GUARD_MS) return;
             this.advance();
             return;
         }
@@ -2906,17 +2927,7 @@ class TaskRerollWalk {
         // A click handler cannot await; the walk's own state is what the press
         // after this one reads, and a failed read leaves the thresholds as they
         // were rather than stopping the walk
-        this._startFromClick().catch((error) => console.error('[TaskRerollWalk] Starting the walk failed:', error));
-    }
-
-    /**
-     * Start a walk from a click. That click only changes the label too, once the first step is planned.
-     * @returns {Promise<void>}
-     * @private
-     */
-    async _startFromClick() {
-        await this.start();
-        this.relabeledAt = Date.now();
+        this.start().catch((error) => console.error('[TaskRerollWalk] Starting the walk failed:', error));
     }
 
     /**
@@ -3238,6 +3249,7 @@ class TaskRerollWalk {
         this.rearmSignature = null;
         this.openBills = [];
         this.relabeledAt = 0;
+        this.offered = '';
         this.summaryTally = null;
         this.priorTally = null;
         this.pendingClaim = null;

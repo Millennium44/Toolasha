@@ -364,6 +364,7 @@ beforeEach(() => {
     walk.pendingBill = null;
     walk.openBills = [];
     walk.relabeledAt = 0;
+    walk.offered = '';
     walk.chooserQuotes.clear();
     document.body.replaceChildren();
 });
@@ -1824,6 +1825,7 @@ describe('a click that only changed the label', () => {
     test('does not let a quick second click pay the new price', async () => {
         const list = board([{ name: 'Milking - Cow', buttons: ['Back', '10,000'], quest: quest(MILKING) }]);
         await walk.start();
+        vi.advanceTimersByTime(1000);
 
         // The chooser's price moves under the label: the first click only rewrites it
         setButtons(list, 1, ['Back', '20,000']);
@@ -1853,6 +1855,92 @@ describe('a click that only changed the label', () => {
         vi.advanceTimersByTime(800);
         click();
         expect(clicks).toEqual(['Milking - Cow:10,000']);
+    });
+
+    /** Pay 10K on a one-card board by clicking the walk, then let the game answer with `next` at 20K */
+    async function payThenReply(next) {
+        await walk.initialize();
+        const q = quest(MILKING);
+        const list = board([{ name: 'Milking - Cow', buttons: ['Back', '10,000'], quest: q }]);
+        await walk.start();
+        vi.advanceTimersByTime(1000);
+        click();
+        expect(clicks).toEqual(['Milking - Cow:10,000']);
+        // 40 ms later the reply redraws the card as the next task, one paid reroll up
+        vi.advanceTimersByTime(40);
+        Object.assign(q, { actionHrid: next.hrid, coinRerollCount: 1 });
+        list.children[0].querySelector('[class*="RandomTask_name"]').textContent = next.name;
+        setButtons(list, 1, ['Back', '20,000']);
+        emit('quests_updated', { endCharacterQuests: [q] });
+        watcher.callback?.([{ type: 'childList', target: list, addedNodes: [], removedNodes: [] }]);
+        vi.advanceTimersByTime(20);
+        expect(chipText()).toContain('20.0K🪙');
+        return { list, q };
+    }
+
+    test.each([0, 90, 240, 440, 630])(
+        'a second click %i ms after the reply redrew the price pays nothing',
+        async (gap) => {
+            await payThenReply({ hrid: '/actions/milking/verdant_cow', name: 'Milking - Verdant Cow' });
+            vi.advanceTimersByTime(gap);
+            click();
+            expect(clicks).toEqual(['Milking - Cow:10,000']);
+            expect(walk.tally).toMatchObject({ goldSpent: 10000, rerolled: 1 });
+            walk.cleanup();
+        }
+    );
+
+    test('ignored clicks and a plan that offers the same again do not restart the wait', async () => {
+        await payThenReply({ hrid: '/actions/milking/verdant_cow', name: 'Milking - Verdant Cow' });
+        for (let i = 0; i < 3; i++) {
+            vi.advanceTimersByTime(220);
+            click();
+            walk._replan();
+        }
+        expect(clicks).toHaveLength(1);
+        // 700 ms after the price was drawn, not after the last click
+        vi.advanceTimersByTime(60);
+        click();
+        expect(clicks).toEqual(['Milking - Cow:10,000', 'Milking - Verdant Cow:20,000']);
+        walk.cleanup();
+    });
+
+    test('opening the menu does not let the same double click pay', async () => {
+        const list = board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);
+        await walk.start();
+        click();
+        expect(clicks).toEqual(['Milking - Cow:Reroll']);
+        setButtons(list, 1, ['Back', '10,000']);
+        vi.advanceTimersByTime(200);
+        expect(chipText()).toContain('10.0K🪙');
+        click();
+        expect(clicks).toEqual(['Milking - Cow:Reroll']);
+
+        vi.advanceTimersByTime(700);
+        click();
+        expect(clicks).toEqual(['Milking - Cow:Reroll', 'Milking - Cow:10,000']);
+    });
+
+    test('a free reroll that lands on another task under the same words waits too', async () => {
+        await walk.initialize();
+        const q = quest(MILKING);
+        const list = board([{ name: 'Milking - Cow', buttons: CHOOSER, quest: q }]);
+        await walk.start();
+        vi.advanceTimersByTime(1000);
+        const label = chipText();
+        click();
+        q.actionHrid = '/actions/milking/verdant_cow';
+        list.children[0].querySelector('[class*="RandomTask_name"]').textContent = 'Milking - Verdant Cow';
+        setButtons(list, 1, CHOOSER);
+        emit('quests_updated', { endCharacterQuests: [q] });
+        vi.advanceTimersByTime(130);
+        expect(chipText()).toBe(label);
+        click();
+        expect(clicks).toHaveLength(1);
+        vi.advanceTimersByTime(700);
+        click();
+        expect(clicks).toHaveLength(2);
+        walk.cleanup();
     });
 });
 
