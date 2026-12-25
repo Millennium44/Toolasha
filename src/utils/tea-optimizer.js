@@ -590,6 +590,73 @@ function calculateGatheringGoldPerHour(actionDetails, buffs, playerLevel, otherE
 }
 
 /**
+ * A value one search works out once and reads again for every combination. The search's `context` holds it, so it
+ * lives no longer than the search and its prices, gear and drinks cannot move under it.
+ * @param {Object} context - The search's context
+ * @param {string} name - Which memo
+ * @param {*} key
+ * @param {function(): *} make - Works the value out the first time
+ * @returns {*}
+ */
+function remembered(context, name, key, make) {
+    const memos = (context.memos ??= {});
+    const memo = (memos[name] ??= new Map());
+    let value = memo.get(key);
+    if (value === undefined) {
+        value = make();
+        memo.set(key, value);
+    }
+    return value;
+}
+
+/**
+ * {@link inputBuyPrice}, looked up once per search and Artisan reduction (a material only its craft cost prices
+ * follows that reduction).
+ * @param {Object} context - The search's context
+ * @param {string} itemHrid
+ * @param {{type: string, bonus: number}|null} artisan - From {@link scoredArtisan}
+ * @returns {{price: number|null, estimated: boolean}}
+ */
+function searchBuyPrice(context, itemHrid, artisan) {
+    const byItem = remembered(context, 'buyPrices', artisan?.bonus ?? null, () => new Map());
+    let info = byItem.get(itemHrid);
+    if (!info) {
+        info = inputBuyPrice(itemHrid, artisan);
+        byItem.set(itemHrid, info);
+    }
+    return info;
+}
+
+/**
+ * What an item sells for, looked up once per search: no drink changes it.
+ * @param {Object} context - The search's context
+ * @param {string} itemHrid
+ * @returns {{price: number|null, estimated: boolean}}
+ */
+function searchSellPrice(context, itemHrid) {
+    return remembered(context, 'sellPrices', itemHrid, () =>
+        getItemPriceInfo(itemHrid, { context: 'profit', side: 'sell' })
+    );
+}
+
+/**
+ * {@link upgradeChain}, worked out once per search and Artisan reduction.
+ * @param {Object} context - The search's context
+ * @param {Object} actionDetails
+ * @param {{type: string, bonus: number}|null} artisan - From {@link scoredArtisan}
+ * @returns {Array<Object>}
+ */
+function searchUpgradeChain(context, actionDetails, artisan) {
+    const byAction = remembered(context, 'chains', artisan?.bonus ?? null, () => new Map());
+    let chain = byAction.get(actionDetails);
+    if (!chain) {
+        chain = upgradeChain(actionDetails, artisan);
+        byAction.set(actionDetails, chain);
+    }
+    return chain;
+}
+
+/**
  * The Buy-side price of something an action consumes, as the action tile prices it (`resolveItemPrice`): a custom
  * price first, else the shop's coin price when the shop sells it for no more than the market, else the market, else
  * what crafting it costs.
@@ -702,7 +769,7 @@ function upgradeCraftFigures(actionDetails, buffs, playerLevel, otherEfficiency,
     let chain = byArtisan.get(artisan.bonus);
     if (!chain) {
         context.chainCrafts ??= new Map();
-        chain = upgradeChain(actionDetails, artisan).map((craft) => {
+        chain = searchUpgradeChain(context, actionDetails, artisan).map((craft) => {
             const { action, count } = craft;
             const known = context.chainCrafts.get(action);
             if (known) return { ...craft, ...known };
@@ -808,15 +875,19 @@ function prosperityCoins(actionDetails, equipment, outputs, itemDetailMap) {
  * @returns {{actionTime: number, efficiencyMultiplier: number, gourmet: number}} Seconds an action (before the game's
  *   minimum), its efficiency multiplier, and the chance of a Gourmet copy
  */
-function productionSetup(actionDetails, buffs, playerLevel, otherEfficiency, { equipment, itemDetailMap }) {
+function productionSetup(actionDetails, buffs, playerLevel, otherEfficiency, context) {
     const { type } = actionDetails;
+    const gear = remembered(context, 'gear', type, () => ({
+        efficiency: parseEquipmentEfficiencyBonuses(context.equipment, type, context.itemDetailMap) || 0,
+        speed: parseEquipmentSpeedBonuses(context.equipment, type, context.itemDetailMap) || 0,
+    }));
     const { totalEfficiency } = calculateEfficiencyBreakdown({
         requiredLevel: actionDetails.levelRequirement?.level || 1,
         skillLevel: playerLevel,
         teaSkillLevelBonus: buffs.skillLevels[type.split('/').pop()] || 0,
         actionLevelBonus: buffs.actionLevel,
         houseEfficiency: otherEfficiency.house || 0,
-        equipmentEfficiency: parseEquipmentEfficiencyBonuses(equipment, type, itemDetailMap) || 0,
+        equipmentEfficiency: gear.efficiency,
         teaEfficiency: buffs.efficiency,
         communityEfficiency: otherEfficiency.community || 0,
         achievementEfficiency: otherEfficiency.achievement || 0,
@@ -825,7 +896,7 @@ function productionSetup(actionDetails, buffs, playerLevel, otherEfficiency, { e
     });
     const speed =
         1 +
-        (parseEquipmentSpeedBonuses(equipment, type, itemDetailMap) || 0) +
+        gear.speed +
         (otherEfficiency.houseSpeed || 0) +
         (otherEfficiency.personalSpeed || 0) +
         (otherEfficiency.guildSpeed || 0);
@@ -908,16 +979,16 @@ function productionOutcome(actionDetails, buffs, playerLevel, otherEfficiency, c
     if (upgradeCraft) {
         inputCost += upgradeCraft.cost;
     } else if (actionDetails.upgradeItemHrid) {
-        inputCost += inputBuyPrice(actionDetails.upgradeItemHrid, artisan).price || 0;
+        inputCost += searchBuyPrice(context, actionDetails.upgradeItemHrid, artisan).price || 0;
     }
     for (const input of actionDetails.inputItems || []) {
-        inputCost += (inputBuyPrice(input.itemHrid, artisan).price || 0) * input.count * (1 - buffs.artisan);
+        inputCost += (searchBuyPrice(context, input.itemHrid, artisan).price || 0) * input.count * (1 - buffs.artisan);
     }
 
     // Output revenue after market tax (with Gourmet copies), on the 'sell' side to match the tile
     let revenue = 0;
     for (const output of actionDetails.outputItems || []) {
-        const price = getItemPrice(output.itemHrid, { context: 'profit', side: 'sell' }) || 0;
+        const price = searchSellPrice(context, output.itemHrid).price || 0;
         revenue += (price - calculateSaleTax(price)) * output.count * (1 + gourmet);
     }
 
@@ -1277,7 +1348,8 @@ export function skillGoldHasUnpricedMaterials(
     // The equipment ranking this speaks for is scored with no drinks (scoreEquipmentSetup)
     const artisan = { type: SKILL_TO_ACTION_TYPE[normalizedSkill], bonus: 0 };
     if (inputsOnly) return !isGathering && actions.some((action) => actionHasUnpricedInputs(action, artisan));
-    return actions.some((action) => actionHasUnpricedMaterials(action, isGathering, gameData, { artisan }));
+    const context = {};
+    return actions.some((action) => actionHasUnpricedMaterials(action, isGathering, gameData, { artisan, context }));
 }
 
 /**
@@ -1322,12 +1394,11 @@ export function actionHasUnpricedMaterials(
     actionDetails,
     isGathering,
     gameData,
-    { skipProcessing = false, artisan = null } = {}
+    { skipProcessing = false, artisan = null, context = {} } = {}
 ) {
     const isPriced = (itemHrid, side) => {
         if (itemHrid === '/items/coin') return true;
-        const info =
-            side === 'buy' ? inputBuyPrice(itemHrid, artisan) : getItemPriceInfo(itemHrid, { context: 'profit', side });
+        const info = side === 'buy' ? searchBuyPrice(context, itemHrid, artisan) : searchSellPrice(context, itemHrid);
         return info.price !== null && !info.estimated;
     };
 
@@ -1335,17 +1406,9 @@ export function actionHasUnpricedMaterials(
     // unpriced bonus drop makes the figure a guess exactly like an unpriced material. Whether a
     // price exists does not depend on rate or gear, so score one action per hour on empty gear;
     // a drop with no chance (per-action count of 0) can never contribute and is not flagged.
-    const bonusDropUnpriced = () => {
-        // What crafting the upgrade item drops is in the figure too
-        const rolled = [
-            actionDetails,
-            ...(isGathering ? [] : upgradeChain(actionDetails, artisan).map(({ action }) => action)),
-        ];
-        const drops = rolled
-            .filter((action) => action.essenceDropTable?.length || action.rareDropTable?.length)
-            .flatMap(
-                (action) => calculateBonusRevenue(action, 1, new Map(), gameData?.itemDetailMap || {})?.bonusDrops || []
-            );
+    const dropsUnpriced = (action) => {
+        if (!action.essenceDropTable?.length && !action.rareDropTable?.length) return false;
+        const drops = calculateBonusRevenue(action, 1, new Map(), gameData?.itemDetailMap || {})?.bonusDrops || [];
         // A container (taxExempt) valued from only some of its contents keeps a positive EV and no
         // missingPrice; the expected-value calculator records how many contents it left out
         const containerPartlyUnpriced = (hrid) =>
@@ -1357,6 +1420,12 @@ export function actionHasUnpricedMaterials(
                     (drop.taxExempt ? containerPartlyUnpriced(drop.itemHrid) : !isPriced(drop.itemHrid, 'sell')))
         );
     };
+    // What crafting the upgrade item drops is in the figure too
+    const bonusDropUnpriced = () =>
+        [
+            actionDetails,
+            ...(isGathering ? [] : searchUpgradeChain(context, actionDetails, artisan).map(({ action }) => action)),
+        ].some((action) => remembered(context, 'dropsUnpriced', action, () => dropsUnpriced(action)));
 
     if (isGathering) {
         for (const drop of actionDetails.dropTable || []) {
@@ -1782,7 +1851,7 @@ export function findOptimalTeas(
     const unpricedByArtisan = new Map();
     const unpricedActions = (artisan) => {
         if (!unpricedByArtisan.has(artisan.bonus)) {
-            const options = { skipProcessing: true, artisan };
+            const options = { skipProcessing: true, artisan, context: calcContext };
             unpricedByArtisan.set(
                 artisan.bonus,
                 new Map(
@@ -2615,7 +2684,8 @@ export function calculateSkillPerformance(
         // Flagged whatever the sign, as findOptimalTeas does: an output nobody prices is what makes the action
         // read as a loss, and the 0 shown for it is then no answer
         const artisan = scoredArtisan(actionType, buffs);
-        if (actionHasUnpricedMaterials(action, isGathering, gameData, { artisan })) hasMissingPrices = true;
+        if (actionHasUnpricedMaterials(action, isGathering, gameData, { artisan, context: calcContext }))
+            hasMissingPrices = true;
     }
 
     return {
