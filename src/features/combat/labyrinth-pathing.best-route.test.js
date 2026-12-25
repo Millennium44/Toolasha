@@ -4,6 +4,7 @@
  * floor, tried one by one.
  */
 
+import { createHash } from 'node:crypto';
 import { describe, test, expect } from 'vitest';
 
 import { computeLabyrinthPath, computeLabyrinthPathWithin } from './labyrinth-pathing.js';
@@ -79,14 +80,35 @@ function bestByTryingAll(tiles, cols) {
     return { shrouds: minShrouds, ...(any.chests > short.chests ? any : short) };
 }
 
-function randomFloors(count) {
-    let seed = 20261224;
-    const random = () => {
+function randomFrom(seed) {
+    return () => {
         seed = (seed + 0x6d2b79f5) | 0;
         let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
         t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
+}
+
+/** A full 8x8 floor: `chests` treasure rooms, some rooms cleared, shrouded, hidden or timed */
+function fullFloor(random, chests) {
+    const tiles = Array.from({ length: 64 }, (_, i) => ({
+        cleared: i === 0 || (i < 4 && random() < 0.5),
+        isEntrance: i === 0,
+        needsShroud: i > 3 && i < 63 && random() < 0.2,
+        isTreasure: false,
+        isExit: i === 63,
+        isUnknown: i > 3 && i < 63 && random() < 0.4,
+        seconds: random() < 0.7 ? Math.floor(20 + random() * 200) : undefined,
+    }));
+    while (tiles.filter((t) => t.isTreasure).length < chests) {
+        const tile = tiles[4 + Math.floor(random() * 59)];
+        Object.assign(tile, { isTreasure: true, needsShroud: false, isUnknown: false });
+    }
+    return tiles;
+}
+
+function randomFloors(count) {
+    const random = randomFrom(20261224);
     return Array.from({ length: count }, (_, q) => {
         const rooms = Array.from({ length: 10 }, () => {
             const r = random();
@@ -139,6 +161,38 @@ describe('the labyrinth route is the best one', () => {
         const path = computeLabyrinthPathWithin(tiles, cols, { torch: 6, shroud: 0, known: true });
         expect(path.budget).toBeUndefined();
         expect(path.chests.size).toBe(1);
+    });
+
+    test('full floors with up to nine chests keep the exact routes recorded before the search was made faster', () => {
+        const random = randomFrom(64);
+        const routes = [];
+        for (let q = 0; q < 20; q++) {
+            const tiles = fullFloor(random, q % 10);
+            const held = q % 3 ? { known: true, torch: 10 + (q % 7), shroud: q % 4 } : null;
+            routes.push(computeLabyrinthPathWithin(tiles, 8, held));
+        }
+        expect(routes.some((path) => path.chests.size >= 6)).toBe(true);
+        expect(routes.some((path) => path.budget?.limited)).toBe(true);
+        const text = JSON.stringify(routes, (_, value) => (value instanceof Set ? [...value] : value));
+        expect(createHash('sha1').update(text).digest('hex')).toBe('d6f798ffdca3eea77be2bccfced98b2f26dc5b83');
+    });
+
+    test('the way to every room is searched once, not again for each room that could reveal something', () => {
+        // Hidden rooms everywhere, so nearly every room is tried as a detour. Counted in rooms looked at: about
+        // 66,600 when the search from the cleared ground is repeated for each one, about 41,600 when it is not
+        let reads = 0;
+        const tiles = fullFloor(randomFrom(7), 0).map((tile, i) => {
+            const { needsShroud } = tile;
+            return Object.defineProperty({ ...tile, isUnknown: i > 3 && i < 63 }, 'needsShroud', {
+                get: () => {
+                    reads++;
+                    return needsShroud;
+                },
+            });
+        });
+        computeLabyrinthPath(tiles, 8);
+        expect(reads).toBeGreaterThan(0);
+        expect(reads).toBeLessThan(50_000);
     });
 
     test('more treasure rooms than the exact search takes are still all opened', () => {
