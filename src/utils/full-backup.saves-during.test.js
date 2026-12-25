@@ -198,6 +198,51 @@ describe('two saves of a key a restore is holding', () => {
         storage._dbNulledReason = null;
     });
 
+    const later = () => storage.set('k', { b: 2 }, 'settings', false, map);
+    test.each([
+        ['several keys, then a merging save', [() => storage.setMany({ k: { a: 1 } }), later], { a: 1, b: 2 }],
+        ['a delete, then a merging save', [() => saves.delete(), later], { b: 2 }],
+        ['several keys, then a delete', [() => storage.setMany({ k: { a: 1 } }), () => saves.delete()], undefined],
+        ['a delete, then several keys', [() => saves.delete(), () => storage.setMany({ k: { a: 1 } })], { a: 1 }],
+        [
+            'several keys, a delete, then a merging save',
+            [() => storage.setMany({ k: { a: 1 } }), () => saves.delete(), later],
+            { b: 2 },
+        ],
+        [
+            'a delete, several keys, then two merging saves',
+            [
+                () => saves.delete(),
+                () => storage.setMany({ k: { a: 1 } }),
+                () => storage.set('k', { c: 3 }, 'settings', true, map),
+                later,
+            ],
+            { a: 1, b: 2, c: 3 },
+        ],
+        [
+            'several keys, then a plain save',
+            [() => storage.setMany({ k: { a: 1 } }), () => storage.set('k', 'newer')],
+            'newer',
+        ],
+    ])('a page closed while holding them, and back, saves them in the order made: %s', async (_n, made, want) => {
+        fake.data.set('k', { old: 0 });
+        storage.restoreTabs._hold('r', ['settings']);
+        const told = made.map((save) => save());
+        await settle();
+        void storage.closeForTeardown();
+        await settle();
+        expect(fake.data.get('k')).toEqual({ old: 0 });
+        vi.spyOn(storage, 'openDatabase').mockImplementation(async () => {
+            storage._adoptConnection({ ...fake.db, close() {} });
+        });
+        await storage.reopenAfterRestore();
+        await settle();
+        expect(fake.data.get('k')).toEqual(want);
+        // The saves that were queued already are told by the closing flush that they are not written yet
+        expect((await Promise.all(told)).every((answer) => typeof answer === 'boolean')).toBe(true);
+        expect(storage.pendingWrites.size).toBe(0);
+    });
+
     test('a merging save made while the page closes is not replaced by a later one', async () => {
         fake.data.set('k', { old: 0 });
         void storage.closeForTeardown();

@@ -2092,6 +2092,35 @@ class Storage {
     }
 
     /**
+     * Queue a replacement (a save of several keys, a delete) whose page closed while a restore was holding it, for a
+     * page that comes back. It keeps its place: over what was asked for before it, under what was asked for since.
+     * @param {string} key - Storage key
+     * @param {*} value - Value to store
+     * @param {string} storeName - Object store name
+     * @param {Function|null} fold - The fold that deletes, or null for a plain value
+     * @param {number} asked - When it was asked for (see `_askedCount`)
+     * @returns {Promise<boolean>} Whether it was written, itself or under the newer save
+     * @private
+     */
+    _queueWaited(key, value, storeName, fold, asked) {
+        const timerKey = `${storeName}:${key}`;
+        const newer = this.pendingWrites.get(timerKey);
+        if (!newer || newer.commit.asked < asked) {
+            const written = this._debouncedSave(key, value, storeName, fold, null, false, asked);
+            // For a later fold to go over it instead of replacing it (see `_foldBeneath`)
+            if (fold) this.pendingWrites.get(timerKey).over ??= [];
+            return written;
+        }
+        // Of several under one save only the last counts, each replacing the one before
+        if (newer.fold && !(newer.under?.asked > asked)) {
+            const own = newer.under?.own ?? { fold: newer.fold, over: newer.over };
+            const entry = { value, fold, over: own.over, commit: { landed: false, asked } };
+            Object.assign(newer, foldOverQueued(own.fold, key, newer.value, entry), { under: { own, asked } });
+        }
+        return new Promise((resolve) => newer.resolvers.push(resolve));
+    }
+
+    /**
      * An immediate write, superseding whatever the debounce queue holds for the key.
      *
      * Without the supersede, `set(key, v, store, true)` went straight to IndexedDB
@@ -3542,11 +3571,11 @@ class Storage {
         if (keys.some((key) => this._refuseDuringRestore(key, storeName, 'save'))) return false;
         this._emitWrite(storeName, keys.length > WRITE_CHANNEL_KEYS_MAX ? null : keys, 'local');
 
-        const queue = async (names) => {
-            const results = await Promise.all(names.map((key) => this._debouncedSave(key, entries[key], storeName)));
-            return results.every((result) => result !== false);
-        };
-        if (this._closingForTeardown) return queue(keys);
+        const asked = ++this._askedCount;
+        const allOf = async (saves) => (await Promise.all(saves)).every((result) => result !== false);
+        if (this._closingForTeardown) {
+            return allOf(keys.map((key) => this._debouncedSave(key, entries[key], storeName, null, null, true, asked)));
+        }
 
         if (!this.db && !(await this._awaitConnection())) {
             console.warn(`[Storage] Database not available, cannot save keys: ${keys.join(', ')}`);
@@ -3559,12 +3588,12 @@ class Storage {
         for (const key of keys) this._replaceKey(`${storeName}:${key}`);
         if (this._heldWrite(storeName, keys)) {
             await this._waitOutHolds(storeName, keys);
-            if (this._closingForTeardown) {
-                for (const entry of superseded) for (const resolve of entry?.resolvers || []) resolve(false);
-                return queue(keys.filter((key) => !this.pendingWrites.has(`${storeName}:${key}`)));
-            }
         }
         const refused = keys.some((key) => this._refuseDuringRestore(key, storeName, 'save'));
+        if (!refused && this._closingForTeardown) {
+            for (const entry of superseded) for (const resolve of entry?.resolvers || []) resolve(false);
+            return allOf(keys.map((key) => this._queueWaited(key, entries[key], storeName, null, asked)));
+        }
         const written = refused ? [] : await this._putAllWritten(storeName, entries);
         const success = written.length === keys.length;
         for (const entry of superseded) for (const resolve of entry?.resolvers || []) resolve(success);
@@ -3605,6 +3634,9 @@ class Storage {
         if (!options.bypassRestoreLatch && this._heldWrite(storeName, [key])) {
             await this._waitOutHolds(storeName, [key]);
             if (refused()) return false;
+            if (this._closingForTeardown) {
+                return this._queueWaited(key, undefined, storeName, () => FOLD_DELETE, asked);
+            }
         }
         this._emitWrite(storeName, [key], 'local');
         return this._guardedWrite('delete', key, storeName, false, () => this._runDelete(key, storeName, asked));
@@ -4322,7 +4354,8 @@ class Storage {
                         // open until that retry would hang them for the rest of the
                         // session. They have just been told the write failed.
                         if (!success) {
-                            pending.resolvers = [];
+                            // One that joined while the flush ran has not been told (see `_queueWaited`)
+                            pending.resolvers = (pending.resolvers || []).filter((r) => !waiting.includes(r));
                             pending.holdsFailed = pending.keepFailed;
                         }
                     }
