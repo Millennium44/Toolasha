@@ -15,7 +15,7 @@ const game = vi.hoisted(() => ({
 }));
 
 vi.mock('../../core/config.js', () => ({
-    default: { getSetting: () => game.setting },
+    default: { getSetting: () => game.setting, getSettingValue: (_key, fallback) => fallback },
 }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
@@ -306,6 +306,27 @@ describe('mention tracker — tabs and badges', () => {
 
         expect(mentionTracker.mentionLog.get('/chat_channel_types/party')).toHaveLength(0);
         expect(btn.querySelector('.mwi-mention-badge')).toBeNull();
+    });
+
+    test('clicking a second badge over an open popup clears the first channel', async () => {
+        const { default: popup } = await vi.importActual('./mention-popup.js');
+        mentionPopup.open.mockImplementation((...args) => popup.open(...args));
+        const container = buildTabs(['Party', 'Guild']);
+        game.observers['Chat_tabsComponentContainer'](container);
+        const party = '/chat_channel_types/party';
+        const guild = '/chat_channel_types/guild';
+        game.wsHandlers.chat_message_received(chatMessage({ m: '@Millennium44', chan: party }));
+        game.wsHandlers.chat_message_received(chatMessage({ m: '@Millennium44', chan: guild }));
+        const badge = (chan) => container.querySelector(`[data-mention-channel="${chan}"] .mwi-mention-badge`);
+
+        badge(party).click();
+        badge(guild).click();
+
+        expect(mentionTracker.mentionLog.get(party)).toHaveLength(0);
+        expect(badge(party)).toBeNull();
+        expect(mentionTracker.mentionLog.get(guild)).toHaveLength(1);
+        popup.close();
+        mentionPopup.open.mockReset();
     });
 
     test('clearMentions on a channel with no log entry is a no-op', () => {
