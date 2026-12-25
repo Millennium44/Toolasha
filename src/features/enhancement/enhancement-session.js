@@ -1328,6 +1328,8 @@ export function canExtendSession(session, itemHrid, currentLevel, action = null)
             if (!(session.currentLevel >= session.targetLevel && action.enhancingMaxLevel > session.targetLevel)) {
                 return false;
             }
+            // Nor one protected from another level: the session's forecast is worked out on its own setting
+            if ((action.enhancingProtectionMinLevel || 0) !== (session.protectFrom || 0)) return false;
         }
     }
 

@@ -44,7 +44,29 @@ describe('completed session extension across queue actions', () => {
         session.currentLevel = 5;
         session.lastAttempt = { actionId: 'a1', level: 5, currentCount: 10 };
         finalizeSession(session);
-        expect(canExtendSession(session, '/items/test_sword', 5, { id: 'a2', enhancingMaxLevel: 8 })).toBe(true);
+        expect(
+            canExtendSession(session, '/items/test_sword', 5, {
+                id: 'a2',
+                enhancingMaxLevel: 8,
+                enhancingProtectionMinLevel: 2,
+            })
+        ).toBe(true);
+    });
+
+    test('a run protected from another level is its own attempt, not a continuation', () => {
+        // Its forecast would be read on the old run's protection
+        const session = createSession('/items/test_sword', 'Test Sword', 0, 8, 0);
+        session.currentLevel = 8;
+        session.lastAttempt = { actionId: 'a1', level: 8, currentCount: 10 };
+        finalizeSession(session);
+        const run = { id: 'a2', enhancingMaxLevel: 10 };
+        expect(canExtendSession(session, '/items/test_sword', 8, { ...run, enhancingProtectionMinLevel: 3 })).toBe(
+            false
+        );
+        expect(canExtendSession(session, '/items/test_sword', 8, { ...run, enhancingProtectionMinLevel: 0 })).toBe(
+            true
+        );
+        expect(canExtendSession(session, '/items/test_sword', 8, run)).toBe(true);
     });
 });
 
