@@ -1334,10 +1334,10 @@ describe('a record damaged on disk is left out of a backup and named', () => {
         await importEverything(payload);
         expect(db.get('settings').get(stones)).toEqual({ s2: 5 });
         damaged = {};
-        // Its own deletion of a restored session goes, or the session stays hidden; the rest stands
+        // Its own deletion of a restored session is marked undone, or the session stays hidden; the rest stands
         db.get('settings').set(stones, { s1: 7, s2: 5 });
         await importEverything(payload);
-        expect(db.get('settings').get(stones)).toEqual({ s2: 5 });
+        expect(db.get('settings').get(stones)).toEqual({ 'restored:s1': expect.any(Number), s2: 5 });
     });
 
     test('a chunked history whose deletions were left out gets marks over the ones made here since', async () => {
