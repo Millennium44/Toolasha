@@ -39,6 +39,11 @@
  * id, the later `clearedAt`), so no device's pull can take a deletion back. The chunked tombstones are still
  * written, for physically pruning the months; the record is what guarantees the hiding.
  *
+ * Devices' clocks disagree, so the stamps are on the server's clock where it is known, and are kept in the
+ * order things happened here where it is not: a deletion is stamped no earlier than the row it takes out, and
+ * a row archived over a deletion this device knows of is stamped after it. Otherwise a listing archived on a
+ * device running ahead could not be deleted on another, and one archived after a clear made on it was hidden.
+ *
  * Identity is the listing's server id. Two copies of one id (a row that was
  * retired on one device and imported on another, or archived at two statuses)
  * fold with {@link mergeListingCopies}, which is deterministic whichever side
@@ -46,6 +51,7 @@
  */
 
 import storage from '../../core/storage.js';
+import { serverNow } from '../../core/server-clock.js';
 import { createChunkedHistory, timeChunkId } from '../../utils/chunked-history.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
 
@@ -264,17 +270,23 @@ class ListingArchive {
      * A read-merge-write through {@link mergeArchiveGone}, so a deletion made on another tab or pulled from a
      * peer is kept. Recorded whether or not this device's archive holds the rows: a peer's archive may.
      * @param {string} charId - Whose archive
-     * @param {{ids?: Array<number>, clearAll?: boolean}} deletion - Ids deleted now, or everything
+     * @param {{ids?: Array<number>, clearAll?: boolean, held?: Array<Object>}} deletion - Ids deleted now, or
+     *   everything; `held` is this device's copies of the rows going, whose stamps can be ahead of this clock
      * @returns {Promise<boolean>} Whether the record now holds them
      * @private
      */
-    async _recordGone(charId, { ids = [], clearAll = false }) {
+    async _recordGone(charId, { ids = [], clearAll = false, held = [] }) {
         const current = await this._readGone(charId);
         if (current === null) return false;
-        const at = Date.now();
+        const at = serverNow();
         const fresh = { clearedAt: clearAll ? at : 0, removed: {} };
         for (const id of ids) {
             if (Number.isFinite(id)) fresh.removed[String(id)] = at;
+        }
+        // Named one by one for a clear too: a later watermark would hide what is archived until it is reached
+        for (const row of held) {
+            const stamp = archivedStamp(row);
+            if (stamp > at && Number.isFinite(row?.id)) fresh.removed[String(row.id)] = stamp;
         }
         const next = mergeArchiveGone(current, fresh);
         try {
@@ -340,7 +352,9 @@ class ListingArchive {
                 if (this.store.wasUnreadable(charId)) return { ok: false, added: 0 };
                 const byId = new Map(existing.map((row) => [row.id, row]));
                 const changedChunks = new Set();
-                const now = importedAt === undefined ? Date.now() : importedAt;
+                const now = Math.max(serverNow(), importedAt ?? 0);
+                // After any deletion of the row known here, whichever device's clock stamped that
+                const stampFor = (row) => Math.max(now, gone.clearedAt + 1, (gone.removed[String(row.id)] || 0) + 1);
                 let added = 0;
                 for (const incoming of rows || []) {
                     if (!incoming || !Number.isFinite(incoming.id)) continue;
@@ -354,8 +368,8 @@ class ListingArchive {
                         if (isGone(incoming, gone, stamp)) continue;
                     }
                     let row = incoming;
-                    if (importedAt !== undefined) row = { ...incoming, importedAt, archivedAt: now };
-                    else if (!previous) row = { ...incoming, archivedAt: now };
+                    if (importedAt !== undefined) row = { ...incoming, importedAt, archivedAt: stampFor(incoming) };
+                    else if (!previous) row = { ...incoming, archivedAt: stampFor(incoming) };
                     const next = previous ? mergeListingCopies(previous, row) : row;
                     if (previous && (next === previous || JSON.stringify(next) === JSON.stringify(previous))) continue;
                     if (!previous) added += 1;
@@ -387,18 +401,20 @@ class ListingArchive {
      */
     remove(charId, ids) {
         return this._enqueue(async () => {
+            const wanted = new Set(ids);
+            let existing;
+            let deleted;
             try {
                 this.store.forget();
-                if (!(await this._recordGone(charId, { ids }))) return false;
+                existing = await this.store.load(charId);
+                deleted = existing.filter((row) => wanted.has(row.id));
+                if (!(await this._recordGone(charId, { ids, held: deleted }))) return false;
             } catch (error) {
                 console.error('[ListingArchive] Failed to record the deletion:', error);
                 return false;
             }
             try {
-                const wanted = new Set(ids);
-                const existing = await this.store.load(charId);
                 if (this.store.wasUnreadable(charId)) return true;
-                const deleted = existing.filter((row) => wanted.has(row.id));
                 if (deleted.length === 0) return true;
                 const changedChunks = new Set(deleted.map((row) => this.store.groupOf(row)));
                 const rest = existing.filter((row) => !wanted.has(row.id));
@@ -422,7 +438,8 @@ class ListingArchive {
         return this._enqueue(async () => {
             try {
                 this.store.forget();
-                if (!(await this._recordGone(charId, { clearAll: true }))) return false;
+                const held = await this.store.load(charId);
+                if (!(await this._recordGone(charId, { clearAll: true, held }))) return false;
                 return await this.store.clear(charId);
             } catch (error) {
                 console.error('[ListingArchive] Failed to clear the archive:', error);

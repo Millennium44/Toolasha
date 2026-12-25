@@ -105,6 +105,7 @@ const {
 const { MAX_TOMBSTONES, TOMBSTONE_MAX_AGE_MS } = await import('../../utils/chunked-history.js');
 const { mergeForKey } = await import('../../utils/sync-merge-registry.js');
 const { mergeForUpload } = await import('../sync/sync-payload.js');
+const { learnServerClock, resetServerClock } = await import('../../core/server-clock.js');
 const { _resetAdoptionCache } = await import('../../utils/character-key.js');
 
 const CHAR = 'market123';
@@ -277,6 +278,64 @@ describe('Clear History on a large archive survives sync', () => {
         pull(gist);
 
         expect(await readIds()).toContain(rows[1].id);
+    });
+});
+
+describe('devices whose clocks disagree', () => {
+    const HOUR = 60 * 60 * 1000;
+    afterEach(() => resetServerClock());
+
+    /** A pull as the import makes it: the chunked tombstones of the rows it brings are cleared, so only the record hides */
+    const pullMonths = (gist) => {
+        for (const [key, months] of Object.entries(gist)) storageMock.storeFor(STORE).set(key, structuredClone(months));
+        storageMock.storeFor(STORE).delete(`marketListingArchiveRecTomb_${CHAR}`);
+        listingArchive.reset();
+    };
+
+    test('a row archived on a device running ahead can be deleted here', async () => {
+        const rows = rowsOf(3);
+        vi.setSystemTime(T0 + 3 * HOUR);
+        await listingArchive.add(CHAR, rows);
+        const gist = snapshotStore();
+
+        vi.setSystemTime(T0);
+        expect(await listingArchive.remove(CHAR, [rows[1].id])).toBe(true);
+        expect(await readIds()).toEqual(idsOf([rows[0], rows[2]]));
+        pullMonths(gist);
+        expect(await readIds()).toEqual(idsOf([rows[0], rows[2]]));
+    });
+
+    test('an archive holding such rows can be cleared, and what is archived next stays', async () => {
+        const rows = rowsOf(4);
+        vi.setSystemTime(T0 + 3 * HOUR);
+        await listingArchive.add(CHAR, rows.slice(0, 3));
+        const gist = snapshotStore();
+
+        vi.setSystemTime(T0);
+        expect(await listingArchive.clear(CHAR)).toBe(true);
+        pullMonths(gist);
+        expect(await readIds()).toEqual([]);
+
+        vi.setSystemTime(T0 + 60_000);
+        expect(await listingArchive.add(CHAR, [rows[3]], { importedAt: Date.now() })).toEqual({ ok: true, added: 1 });
+        expect(await readIds()).toEqual([rows[3].id]);
+    });
+
+    test('a row imported after a clear stamped ahead of this clock is kept', async () => {
+        const rows = rowsOf(2);
+        vi.setSystemTime(T0 + 3 * HOUR);
+        await listingArchive.clear(CHAR);
+
+        vi.setSystemTime(T0);
+        await listingArchive.add(CHAR, rows, { importedAt: Date.now() });
+        expect(await readIds()).toEqual(idsOf(rows));
+    });
+
+    test('a clear made on a device known to run ahead is stamped with the server’s time', async () => {
+        vi.setSystemTime(T0 + 3 * HOUR);
+        learnServerClock(T0);
+        await listingArchive.clear(CHAR);
+        expect(storageMock.storeFor(STORE).get(goneKey(CHAR)).clearedAt).toBe(T0);
     });
 });
 
