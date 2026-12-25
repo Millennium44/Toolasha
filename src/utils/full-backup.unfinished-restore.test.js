@@ -260,7 +260,7 @@ describe('the marker', () => {
             expect(failure).not.toHaveBeenCalled();
             await vi.advanceTimersByTimeAsync(200);
             await running;
-            expect(failure.mock.calls[0]?.[0].message).toContain('another restore is running in another tab');
+            expect(failure.mock.calls[0]?.[0].message).toContain('another tab is busy with your saved data');
             expect(fake.calls).toEqual([]);
         } finally {
             vi.useRealTimers();

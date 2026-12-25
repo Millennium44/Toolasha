@@ -981,7 +981,7 @@ export const UNFINISHED_RESTORE_KEY = 'toolasha_local_unfinishedRestore';
 /** Held by the tab running a restore, so another tab starting meanwhile does not take its marker for a leftover */
 const RESTORE_LOCK = 'toolasha-full-restore';
 
-/** How long a restore waits for the lock: a starting tab holds it for one read, so past this it is another restore */
+/** How long a restore waits for the lock: a starting tab holds it for one read, another restore for much longer */
 const RESTORE_LOCK_WAIT_MS = 5000;
 
 /** @returns {LockManager|null} The page's locks, or null where there are none */
@@ -992,12 +992,12 @@ function pageLocks() {
 
 /**
  * Run a restore holding {@link RESTORE_LOCK}. Waited for rather than asked for once: another tab holds it for a
- * moment while it starts. Still taken after {@link RESTORE_LOCK_WAIT_MS}, another tab is restoring (or has its
- * failure message open), and two at once would leave a mix of both backups: this one stops before it writes
- * anything. A browser that has no locks, or refuses one, restores without.
+ * moment while it starts. Still taken after {@link RESTORE_LOCK_WAIT_MS}, another tab is restoring, has its
+ * failure message open, or is starting on storage that does not answer. Two restores at once would leave a mix of
+ * both backups, so this one stops before it writes anything. A browser that has no locks, or refuses one, restores without.
  * @param {() => Promise<*>} run - The restore
  * @returns {Promise<*>} Its result
- * @throws {Error} When another tab is restoring
+ * @throws {Error} When another tab holds the lock
  */
 async function holdingRestoreLock(run) {
     let started = null;
@@ -1012,8 +1012,8 @@ async function holdingRestoreLock(run) {
     } catch (error) {
         if (!started && patience.signal.aborted) {
             throw new Error(
-                'another restore is running in another tab. Nothing was changed here. Let it finish, and close any ' +
-                    'message it shows, then try again.',
+                'another tab is busy with your saved data. Nothing was changed. Close the other game tabs, or let ' +
+                    'them finish, then try again.',
                 { cause: error }
             );
         }
