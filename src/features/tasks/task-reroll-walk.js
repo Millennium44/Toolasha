@@ -384,6 +384,12 @@ const PENDING_RETRY_LIMIT = 12;
 const PAID_WAIT_LIMIT = 25;
 
 /**
+ * How long after a click that only changed the label a Pay click is ignored: a quick second click would pay
+ * the new price before it has been read.
+ */
+const RELABEL_GUARD_MS = 700;
+
+/**
  * Whether a mutation batch could have put a task list into the page: an added
  * subtree holding one, or a class change that makes an element one. A class
  * change elsewhere cannot, since the list is matched on its own class.
@@ -456,6 +462,8 @@ class TaskRerollWalk {
          * wait for it: the reply can arrive after the walk has given up, or after the card has left the board.
          */
         this.openBills = [];
+        /** When a click last changed the label without acting on the game, 0 for never */
+        this.relabeledAt = 0;
         /** The tallies `summary` and `priorSummary` were written from, so a late payment can rewrite them */
         this.summaryTally = null;
         this.priorTally = null;
@@ -2136,6 +2144,9 @@ class TaskRerollWalk {
 
         const planned = this.step;
 
+        // The label has only just changed under the pointer: this click was aimed at the old one
+        if (planned.kind === 'pay' && Date.now() - this.relabeledAt < RELABEL_GUARD_MS) return false;
+
         // The closing sort is Toolasha's own sort, not a game button: one press, one forced pass (as the ↕ Sort
         // control runs), then the walk is done
         if (planned.kind === 'sort') {
@@ -2158,8 +2169,7 @@ class TaskRerollWalk {
             const readButton = this._readButton();
             if (!readButton) {
                 // Read elsewhere already — nothing to press, walk on
-                this._replan();
-                return false;
+                return this._relabel();
             }
             clickThroughReact(readButton, { reactFirst: true });
             this.readPresses += 1;
@@ -2220,8 +2230,7 @@ class TaskRerollWalk {
         // Revalidate at the press too: a stale limit must not authorize either
         // a payment or a discard that the new limits would keep.
         if (this._capSignature() !== this.planCap) {
-            this._replan();
-            return false;
+            return this._relabel();
         }
 
         // Purple's Gift is not a task card: no slot or task to prove, only its own enabled Claim button
@@ -2235,18 +2244,15 @@ class TaskRerollWalk {
         // the next press really is; stopping here is what left the chip saying
         // "Close the menu" about a menu that had already closed.
         if (cards[planned.slot - 1] !== planned.card || !document.contains(planned.card)) {
-            this._replan();
-            return false;
+            return this._relabel();
         }
         if (cardTaskKey(planned.card) !== planned.signature) {
-            this._replan();
-            return false;
+            return this._relabel();
         }
 
         const button = this._buttonFor(planned);
         if (!button || !planned.card.contains(button)) {
-            this._replan();
-            return false;
+            return this._relabel();
         }
 
         // Protection is re-checked at the press, not only at the plan: the
@@ -2259,8 +2265,7 @@ class TaskRerollWalk {
             const hrid = quest?.actionHrid || quest?.monsterHrid || '';
             // No readable task means protection cannot be consulted: refuse
             if (!hrid || this._liveProtectedHrids().has(hrid)) {
-                this._replan();
-                return false;
+                return this._relabel();
             }
         }
 
@@ -2271,8 +2276,7 @@ class TaskRerollWalk {
             (planned.kind === 'trash' || planned.kind === 'confirmDiscard') &&
             !config.getSetting('tasks_rerollWalkTrashAtLimit')
         ) {
-            this._replan();
-            return false;
+            return this._relabel();
         }
 
         // A manual step is the player's press, not the walk's: the game refuses
@@ -2306,6 +2310,17 @@ class TaskRerollWalk {
     }
 
     /**
+     * Answer a click that found the board changed: plan again, press nothing, and note when the label changed.
+     * @returns {boolean} Always false
+     * @private
+     */
+    _relabel() {
+        this._replan();
+        this.relabeledAt = Date.now();
+        return false;
+    }
+
+    /**
      * The one press the Purple's Gift step makes: its Claim button, through the game's React handler.
      * @param {Object} planned - The gift step
      * @returns {boolean} Whether the click was made
@@ -2314,8 +2329,7 @@ class TaskRerollWalk {
     _advanceGift(planned) {
         const button = this._giftButton();
         if (!button) {
-            this._replan();
-            return false;
+            return this._relabel();
         }
         if (planned.manual) {
             try {
@@ -2892,7 +2906,17 @@ class TaskRerollWalk {
         // A click handler cannot await; the walk's own state is what the press
         // after this one reads, and a failed read leaves the thresholds as they
         // were rather than stopping the walk
-        this.start().catch((error) => console.error('[TaskRerollWalk] Starting the walk failed:', error));
+        this._startFromClick().catch((error) => console.error('[TaskRerollWalk] Starting the walk failed:', error));
+    }
+
+    /**
+     * Start a walk from a click. That click only changes the label too, once the first step is planned.
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _startFromClick() {
+        await this.start();
+        this.relabeledAt = Date.now();
     }
 
     /**
@@ -3213,6 +3237,7 @@ class TaskRerollWalk {
         this.priorSummary = '';
         this.rearmSignature = null;
         this.openBills = [];
+        this.relabeledAt = 0;
         this.summaryTally = null;
         this.priorTally = null;
         this.pendingClaim = null;

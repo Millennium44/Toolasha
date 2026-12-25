@@ -363,6 +363,7 @@ beforeEach(() => {
     walk.paidFor = null;
     walk.pendingBill = null;
     walk.openBills = [];
+    walk.relabeledAt = 0;
     walk.chooserQuotes.clear();
     document.body.replaceChildren();
 });
@@ -1814,6 +1815,44 @@ describe('a payment is billed when its reply proves it', () => {
         reply(q, 1);
 
         expect(walk.tally.goldSpent).toBe(0);
+    });
+});
+
+describe('a click that only changed the label', () => {
+    const click = () => document.querySelector('.mwi-task-reroll-walk-advance').click();
+
+    test('does not let a quick second click pay the new price', async () => {
+        const list = board([{ name: 'Milking - Cow', buttons: ['Back', '10,000'], quest: quest(MILKING) }]);
+        await walk.start();
+
+        // The chooser's price moves under the label: the first click only rewrites it
+        setButtons(list, 1, ['Back', '20,000']);
+        click();
+        expect(clicks).toEqual([]);
+        expect(chipText()).toContain('20.0K🪙');
+
+        vi.advanceTimersByTime(300);
+        click();
+        expect(clicks).toEqual([]);
+
+        vi.advanceTimersByTime(500);
+        click();
+        expect(clicks).toEqual(['Milking - Cow:20,000']);
+    });
+
+    test('includes the click that started the walk', async () => {
+        board([{ name: 'Milking - Cow', buttons: ['Back', '10,000'], quest: quest(MILKING) }]);
+        walk._render();
+        click();
+        await flush();
+        expect(chipText()).toContain('10.0K🪙');
+
+        click();
+        expect(clicks).toEqual([]);
+
+        vi.advanceTimersByTime(800);
+        click();
+        expect(clicks).toEqual(['Milking - Cow:10,000']);
     });
 });
 
