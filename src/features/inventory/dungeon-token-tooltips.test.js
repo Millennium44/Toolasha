@@ -229,7 +229,10 @@ describe('craft suggestions under a dungeon token', () => {
                 targetLevel: 5,
                 ownedMode: 'market',
                 craft: [{ itemName: 'Griffin Tunic', profitPerUnit: 2_500_000, levelMet: true }],
-                enhance: [{ itemName: 'Griffin Bulwark <b>', profitPerUnit: 109_700_000, levelMet: false }],
+                enhance: [
+                    { itemName: 'Griffin Bulwark <b>', profitPerUnit: 109_700_000, levelMet: false },
+                    { itemName: 'Griffin Leather', profitPerUnit: 5_000_000, levelMet: true, estimated: true },
+                ],
                 recipes: 4,
             })
         );
@@ -239,6 +242,9 @@ describe('craft suggestions under a dungeon token', () => {
         expect(text).toContain('Craft, enhance to +5 and sell:');
         // A name is text, never markup
         expect(text).toContain('Griffin Bulwark <b>: +109.7M/item (level too low)');
+        // A figure resting on the game's value estimate is marked, as it is in the window
+        expect(text).toContain('Griffin Leather: +5.0M/item (price estimated)');
+        expect(text).not.toContain('Griffin Tunic: +2.5M/item (price estimated)');
         expect(text).toContain('held drops at sale value');
         expect(text).toContain('Ctrl+K');
     });

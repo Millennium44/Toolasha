@@ -55,9 +55,10 @@ export function craftSuggestionsHtml(suggestions) {
         let part = `<div style="margin-top: 2px;">${label}</div>`;
         for (const row of rows) {
             const level = row.levelMet === false ? ' <span style="color:#888;">(level too low)</span>' : '';
+            const estimated = row.estimated ? ' <span style="color:#888;">(price estimated)</span>' : '';
             part +=
                 `<div style="margin-left: 8px; font-size: 12px;">${escape(row.itemName)}: ` +
-                `<span style="color: ${config.COLOR_TOOLTIP_PROFIT};">+${formatKMB(row.profitPerUnit)}/item</span>${level}</div>`;
+                `<span style="color: ${config.COLOR_TOOLTIP_PROFIT};">+${formatKMB(row.profitPerUnit)}/item</span>${estimated}${level}</div>`;
         }
         return part;
     };

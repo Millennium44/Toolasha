@@ -1272,6 +1272,21 @@ describe('by dungeon', () => {
         expect(board.suggestionsFor('/items/pirate_token').enhance.map((r) => r.itemName)).toEqual(['robe', 'shield']);
     });
 
+    test('a suggestion resting on an estimated price says so', async () => {
+        state.rows = dungeonRows().map((r) =>
+            r.itemName === 'shield' ? { ...r, estimatedInputs: ['/items/chimerical_quill'] } : r
+        );
+        board.initialize();
+        board.suggestionsFor('/items/chimerical_token');
+        await flush();
+        const ready = board.suggestionsFor('/items/chimerical_token');
+        expect(ready.enhance.map((r) => [r.itemName, r.estimated])).toEqual([
+            ['shield', true],
+            ['sword', false],
+        ]);
+        expect(ready.craft.map((r) => [r.itemName, r.estimated])).toEqual([['shield', true]]);
+    });
+
     test('stale rows are not offered: the ranking runs again first', async () => {
         state.rows = dungeonRows();
         board.initialize();

@@ -535,6 +535,8 @@ class CraftEnhanceBoard {
                     itemName: row.itemName,
                     profitPerUnit: row[level].profitPerUnit,
                     levelMet: row.levelMet,
+                    // An input priced only from the game's value estimate: the window marks it, so must a reader
+                    estimated: (row.estimatedInputs?.length ?? 0) > 0,
                 }));
         return {
             status: 'ok',
