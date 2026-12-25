@@ -113,6 +113,20 @@ describe('mergeNoticeLogs', () => {
         expect(merged.clearedIds).toHaveLength(1);
     });
 
+    test('an older clear on the other device does not push a later one out, in either order', () => {
+        const older = Array.from({ length: MAX_ENTRIES }, (_, i) => entry(i + 1, 'old'));
+        const newer = Array.from({ length: MAX_ENTRIES }, (_, i) => entry(1000 + i, 'new'));
+        const idOf = (e) => JSON.stringify([e.at, e.key, e.subject, e.text]);
+        // This device cleared the newer notices; the other still holds them, and cleared the older ones before
+        const here = { entries: [], seenAt: 0, clearedIds: newer.map(idOf) };
+        const there = { entries: newer, seenAt: 0, clearedIds: older.map(idOf) };
+
+        const merged = mergeNoticeLogs(here, there);
+        expect(merged.entries).toEqual([]);
+        expect(mergeNoticeLogs(there, here)).toEqual(merged);
+        expect(mergeNoticeLogs(merged, there)).toEqual(merged);
+    });
+
     test('a clear made on a device whose clock runs a day ahead drops nothing it did not name', () => {
         const day = 24 * 60 * 60 * 1000;
         // The skewed device clears while its clock says tomorrow; a peer's real notices at ordinary times follow

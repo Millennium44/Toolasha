@@ -147,6 +147,32 @@ function noticeId(entry) {
 }
 
 /**
+ * When the notice a cleared identity names was recorded.
+ * @param {string} id - From {@link noticeId}
+ * @returns {number} Epoch ms, 0 for an identity that cannot be read
+ */
+function clearedTime(id) {
+    try {
+        return Number(JSON.parse(id)?.[0]) || 0;
+    } catch {
+        return 0;
+    }
+}
+
+/**
+ * The identities of cleared notices, each once, capped to those of the newest notices. By notice time and not by
+ * list order: a log another device still holds is its newest notices, so an older clear taking the places of a
+ * later one would bring back the notices that one cleared.
+ * @param {...*} lists - Identity lists; anything else is skipped
+ * @returns {string[]} Oldest notice first
+ */
+function newestCleared(...lists) {
+    const ids = [...new Set(lists.flatMap((list) => (Array.isArray(list) ? list : [])))];
+    const times = new Map(ids.map((id) => [id, clearedTime(id)]));
+    return ids.sort((a, b) => times.get(a) - times.get(b) || (String(a) < String(b) ? -1 : 1)).slice(-MAX_ENTRIES);
+}
+
+/**
  * Two copies of one character's log, as the one log they are.
  *
  * Entries are unioned (an entry is the same notice when its time, event key, subject and text all match: two
@@ -159,12 +185,7 @@ function noticeId(entry) {
  * @returns {Object} The merged log
  */
 export function mergeNoticeLogs(local, incoming) {
-    const clearedIds = [
-        ...new Set([
-            ...(Array.isArray(local?.clearedIds) ? local.clearedIds : []),
-            ...(Array.isArray(incoming?.clearedIds) ? incoming.clearedIds : []),
-        ]),
-    ].slice(-MAX_ENTRIES);
+    const clearedIds = newestCleared(local?.clearedIds, incoming?.clearedIds);
     const cleared = new Set(clearedIds);
     const seen = new Map();
     for (const entry of [
@@ -310,14 +331,12 @@ async function persist(shared, { clearing = false } = {}) {
                         clearing
                             ? {
                                   ...value,
-                                  clearedIds: [
-                                      ...new Set([
-                                          ...(value.clearedIds || []),
-                                          ...(Array.isArray(stored?.entries) ? stored.entries : [])
-                                              .filter(Boolean)
-                                              .map(noticeId),
-                                      ]),
-                                  ].slice(-MAX_ENTRIES),
+                                  clearedIds: newestCleared(
+                                      value.clearedIds,
+                                      (Array.isArray(stored?.entries) ? stored.entries : [])
+                                          .filter(Boolean)
+                                          .map(noticeId)
+                                  ),
                               }
                             : value
                     ),
@@ -441,7 +460,7 @@ export async function clearNotices() {
     shared.generation += 1;
     // What is cleared is named, not dated: the notices held here, and (in the write's fold) whatever is stored
     const ids = shared.entries.filter(Boolean).map(noticeId);
-    shared.clearedIds = [...new Set([...shared.clearedIds, ...ids])].slice(-MAX_ENTRIES);
+    shared.clearedIds = newestCleared(shared.clearedIds, ids);
     shared.entries = [];
     shared.seenAt = Date.now();
     await persist(shared, { clearing: true });
