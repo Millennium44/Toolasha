@@ -423,6 +423,9 @@ const LEADER_LOCK = 'toolasha-sync-leader';
 /** A sync busy longer than this is wedged, and a new one may take over. */
 const BUSY_STUCK_MS = 5 * 60 * 1000;
 
+/** How long Restore Backup waits for a running sync, here or in another tab, before it refuses */
+const RESTORE_WAIT_MS = 60 * 1000;
+
 class SyncManager {
     constructor() {
         this.timers = createTimerRegistry();
@@ -2814,7 +2817,7 @@ class SyncManager {
         // Marked before anything is written, so a sync waiting on a dialog in another tab notices this pull
         // even if it lands only part of the data. Unmarked, that tab could apply its older copy over it.
         // The mark is all this wrote: landing late, it only makes that other tab look again, so no reload is owed
-        if (!(await rememberLocal({ [KEY_APPLY_EPOCH]: `${Date.now()}-${Math.random().toString(36).slice(2)}` }))) {
+        if (!(await rememberLocal({ [KEY_APPLY_EPOCH]: applyMark() }))) {
             console.error('[Sync] Could not mark the pull before applying it; nothing was applied.');
             if (this._sayIncompleteOnce(silent, 'incomplete:nothing-applied')) {
                 this._trackFailure(
@@ -2829,6 +2832,9 @@ class SyncManager {
             return { ok: false, reason: 'incomplete-apply' };
         }
         if (!this._stillOwns(opToken)) return this._supersededResult(silent, 'pull', opToken);
+        // Counted, not owned by `busy`: an apply another sync has taken over goes on writing, and a backup restore
+        // waits for it (see `holdForRestore`)
+        this._applying = (this._applying || 0) + 1;
         const appliedResult = await applyPayload(payload, {
             mode: silent || keepLocal ? 'merge' : 'pull',
             baseline,
@@ -2839,7 +2845,7 @@ class SyncManager {
             // The apply reads and folds for a while before it writes; a takeover or character switch in that
             // window stands it down before the import, as the checks above do before it starts
             canContinue: () => this._stillOwns(opToken),
-        });
+        }).finally(() => (this._applying -= 1));
         // Nothing was imported, so there is nothing to reload for and the stamp stays for a retry
         if (appliedResult?.superseded) return this._supersededResult(silent, 'pull', opToken);
         const {
@@ -3297,6 +3303,99 @@ class SyncManager {
     }
 
     /**
+     * Keep every sync away while a full backup is restored: none runs, here or in another tab, from before the
+     * restore stamps its settings until it has been recorded for the next merge (see `noteFullRestore`).
+     *
+     * A pull already writing would put the gist's values over the restored ones, and a push would send a mix. One
+     * that is running is waited for, up to {@link RESTORE_WAIT_MS}; past that the restore is refused with nothing
+     * changed. Two do not hold it up: a sync waiting on a dialog here is stood down (one in another tab stands
+     * itself down when answered, finding the apply mark moved), and one stuck for {@link BUSY_STUCK_MS} is taken over,
+     * as the next sync would, unless it is writing.
+     * @param {{waitMs?: number, onWait?: () => void}} [options] - `onWait`: called once if it has to wait
+     * @returns {Promise<{ok: true, release: () => Promise<void>}|{ok: false, message: string}>} `release` lets syncs run
+     *   again; call it however the restore ended, and wait for it before anything that waits for the player
+     */
+    async holdForRestore({ waitMs = RESTORE_WAIT_MS, onWait = null } = {}) {
+        const until = Date.now() + waitMs;
+        const refusal = {
+            ok: false,
+            message:
+                'a sync, or another tab, is still busy with your saved data. Nothing was changed. Try again in a ' +
+                'minute; if it still fails, close the other game tabs and reload this page.',
+        };
+        let waited = false;
+        const wait = () => {
+            if (!waited) onWait?.();
+            waited = true;
+        };
+        const mayTakeOver = () => {
+            const lease = this._lockLeases?.get(this.busy);
+            // Waiting on a dialog, with the lock let go meanwhile (see `_ask`)
+            if (lease && !lease.pinned && !lease.isHeld()) return true;
+            return Date.now() - (this.busySince || 0) > BUSY_STUCK_MS;
+        };
+        while (this._restoring || this._applying > 0 || (this.busy && !mayTakeOver())) {
+            if (Date.now() >= until) return refusal;
+            wait();
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+
+        // Everything up to the lock request runs in this turn, so no sync of this tab starts in between
+        const before = { busy: this.busy, since: this.busySince };
+        const lease = before.busy ? this._lockLeases?.get(before.busy) : null;
+        // A stuck sync's own lock serves, as for a takeover (see `_runUntraced`)
+        const theirLock = Boolean(before.busy) && (lease?.isHeld?.() ?? true);
+        const pinned = theirLock && lease && !lease.pinned ? lease : null;
+        if (pinned) pinned.pinned = true;
+        const token = (this._busySeq = (this._busySeq || 0) + 1);
+        this.busy = token;
+        this.busySince = Date.now();
+        this._restoring = true;
+
+        let unlock = null;
+        const letGo = () => {
+            unlock?.();
+            unlock = null;
+            pinned?.unpin();
+            this._restoring = false;
+        };
+        const locks = typeof navigator !== 'undefined' ? navigator.locks : null;
+        if (!theirLock && typeof locks?.request === 'function') {
+            const patience = new AbortController();
+            const timer = setTimeout(() => patience.abort(), Math.max(0, until - Date.now()));
+            const hint = setTimeout(wait, 500);
+            unlock = await acquireSyncLock(locks, false, patience.signal);
+            clearTimeout(timer);
+            clearTimeout(hint);
+            // Refused outright (not timed out), the browser has no lock to give and nothing else holds one
+            if (!unlock && patience.signal.aborted) {
+                letGo();
+                this.busy = before.busy;
+                this.busySince = before.since;
+                return refusal;
+            }
+        }
+        // For a sync waiting on a dialog in another tab. Written again with the restore's record, should this fail
+        try {
+            if (!(await rememberLocal({ [KEY_APPLY_EPOCH]: applyMark() }))) throw new Error('not written');
+        } catch (error) {
+            console.warn('[Sync] Could not mark the restore before it starts:', error);
+        }
+        let held = true;
+        return {
+            ok: true,
+            release: async () => {
+                if (!held) return;
+                held = false;
+                letGo();
+                if (this.busy === token) this.busy = false;
+                // The browser frees the lock only once this turn is over, and an alert would keep it from ending
+                await new Promise((resolve) => setTimeout(resolve, 0));
+            },
+        };
+    }
+
+    /**
      * Ready a full backup for restoring: stamp the settings it lands as
      * changed now (see `restampRestoredSettings`). Call before importing it.
      * @param {Object} payload - The parsed backup, mutated in place
@@ -3347,6 +3446,7 @@ class SyncManager {
         }
         const written = await rememberLocal({
             [KEY_BASELINE]: { ...baseline, [RESTORED_BASELINE]: { at: Date.now(), keys } },
+            [KEY_APPLY_EPOCH]: applyMark(),
         });
         return written || !config.getSetting('sync_enabled', false);
     }
@@ -4745,6 +4845,11 @@ class SyncManager {
             if (!silent) showToast('Add a GitHub token in Settings → Cross-Device Sync first.', { kind: 'warn' });
             return { ok: false, reason: 'no-token' };
         }
+        // Never taken over: its writes go past every check a sync makes of whether it still owns the operation
+        if (this._restoring) {
+            if (!silent) showToast('A backup is being restored. Sync again when it is done.', { kind: 'warn' });
+            return { ok: false, reason: 'busy' };
+        }
         let takingOver = false;
         let stuckHoldsLock = false;
         let stuckToken = null;
@@ -5127,26 +5232,36 @@ function gistServerOf(remote) {
  * Take the browser-wide sync lock and hold it until the returned function is called.
  * @param {LockManager} locks - `navigator.locks`
  * @param {boolean} ifAvailable - True to give up at once when another tab holds it; false to wait for it
+ * @param {AbortSignal} [signal] - Ends the wait
  * @returns {Promise<Function|null>} The release function, or null when the lock was not taken
  */
-function acquireSyncLock(locks, ifAvailable) {
+function acquireSyncLock(locks, ifAvailable, signal) {
     return new Promise((resolveAcquired) => {
         let request;
         try {
-            request = locks.request('toolasha-sync', ifAvailable ? { ifAvailable: true } : {}, (lock) => {
-                if (!lock) {
-                    resolveAcquired(null);
-                    return undefined;
+            request = locks.request(
+                'toolasha-sync',
+                ifAvailable ? { ifAvailable: true } : signal ? { signal } : {},
+                (lock) => {
+                    if (!lock) {
+                        resolveAcquired(null);
+                        return undefined;
+                    }
+                    // The lock stays held until this promise settles, which the caller does by releasing
+                    return new Promise((resolveHeld) => resolveAcquired(() => resolveHeld()));
                 }
-                // The lock stays held until this promise settles, which the caller does by releasing
-                return new Promise((resolveHeld) => resolveAcquired(() => resolveHeld()));
-            });
+            );
         } catch {
             resolveAcquired(null);
             return;
         }
         Promise.resolve(request).catch(() => resolveAcquired(null));
     });
+}
+
+/** @returns {string} A new value for {@link KEY_APPLY_EPOCH} */
+function applyMark() {
+    return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 /**

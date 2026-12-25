@@ -61,6 +61,7 @@ vi.mock('../../utils/choice-dialog.js', () => ({ askChoice: async () => 'restore
 const { default: settingsUI } = await import('./settings-ui.js');
 const { exportEverythingJSON } = await import('../../utils/full-backup.js');
 const { createChunkedHistory } = await import('../../utils/chunked-history.js');
+const { default: syncManager } = await import('../sync/sync-manager.js');
 const { applyPayload, exchangeBaseline, mergeForUpload } = await import('../sync/sync-payload.js');
 
 const MAP = 'script_settingsMap_c1';
@@ -102,8 +103,68 @@ beforeEach(() => {
     vi.stubGlobal('alert', vi.fn());
 });
 afterEach(() => {
+    // A page closed part way took these with it
+    Object.assign(syncManager, { busy: false, _restoring: false });
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+});
+
+describe('a backup restored while syncs run', () => {
+    /** The sync lock: held by whom, and who waits */
+    const lockManager = () => {
+        const held = new Set();
+        return {
+            held,
+            async request(name, options, run) {
+                if (held.has(name)) return run(null);
+                held.add(name);
+                try {
+                    return await run({ name });
+                } finally {
+                    held.delete(name);
+                }
+            },
+        };
+    };
+
+    test.each([
+        ['one that worked', false],
+        ['one that did not', true],
+    ])(
+        'no sync can run from before the first write until it is recorded, nor is held by the message: %s',
+        async (_n, bad) => {
+            const locks = lockManager();
+            const json = await backupOf({ settings: { a: 1 }, xpHistory: { x: 1 } });
+            device({ settings: { a: 0 }, xpHistory: { x: 0 } });
+            if (bad) fake.refuse.add('xpHistory');
+            vi.stubGlobal('navigator', { locks });
+            const during = [];
+            fake.before = async (_what, _store, entries) => {
+                during.push([Object.keys(entries ?? {}).join(), locks.held.has('toolasha-sync')]);
+            };
+            let atAlert = null;
+            vi.stubGlobal('alert', () => (atAlert ??= locks.held.has('toolasha-sync')));
+            await pressRestore(json);
+            await vi.waitFor(() => expect(atAlert).toBe(false));
+            expect(during.some(([keys]) => keys.includes('toolasha_sync_baseline'))).toBe(true);
+            expect(during.filter(([, held]) => !held)).toEqual([]);
+            expect(locks.held.has('toolasha-sync')).toBe(false);
+        }
+    );
+
+    test('a restore that throws lets syncs run again before it says so', async () => {
+        const locks = lockManager();
+        const json = await backupOf({ settings: { a: 1 } });
+        device({ settings: { a: 0 } });
+        vi.stubGlobal('navigator', { locks });
+        fake.before = () => {
+            throw new Error('storage is gone');
+        };
+        let atAlert = null;
+        vi.stubGlobal('alert', () => (atAlert ??= locks.held.has('toolasha-sync')));
+        await pressRestore(json);
+        await vi.waitFor(() => expect(atAlert).toBe(false));
+    });
 });
 
 describe('a backup saved without a companion record', () => {

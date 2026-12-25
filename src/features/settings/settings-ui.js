@@ -77,6 +77,7 @@ import { watchDamagedRecords } from './damaged-records.js';
 import { exportEverythingJSON, importEverything, leftOutText } from '../../utils/full-backup.js';
 import { downloadFile } from '../../utils/csv-export.js';
 import { askChoice } from '../../utils/choice-dialog.js';
+import { showToast } from '../../utils/toast.js';
 import { recordReloadPrompt } from '../../core/reload-log.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
@@ -2273,6 +2274,8 @@ class SettingsUI {
         input.addEventListener('change', async () => {
             const file = input.files?.[0];
             if (!file) return;
+            /** Lets syncs run again; held only while the restore writes, never while a message is up */
+            let releaseSync = null;
             try {
                 const payload = JSON.parse(await file.text());
                 const stores = Object.keys(payload?.stores || {});
@@ -2298,6 +2301,11 @@ class SettingsUI {
                     ],
                 });
                 if (confirmed !== 'restore') return;
+                const hold = await syncManager.holdForRestore?.({
+                    onWait: () => showToast('Waiting for a running sync before restoring the backup.'),
+                });
+                if (hold && !hold.ok) throw new Error(hold.message);
+                releaseSync = hold?.release ?? null;
                 // A restore is a choice made now: its settings must not lose to
                 // the sync gist's newer stamps, nor its other keys to the gist's
                 // copies, at the next automatic merge
@@ -2319,6 +2327,7 @@ class SettingsUI {
                     // A restored settings map whose record of applied upgrades did not come with it must not keep this
                     // device's: the upgrades it names would never run on the restored map
                     await settingsStorage.reconcileKeyMigrationState(writtenKeys?.settings ?? []);
+                    await releaseSync?.();
                     const syncWarning =
                         landed.length > 0 && recorded === false
                             ? '\n\nWarning: this restore could not be recorded for cross-device sync, so the next sync ' +
@@ -2362,6 +2371,7 @@ class SettingsUI {
                         warnings;
                 };
                 const { complete } = await importEverything(payload, { markUnfinished: true, beforeDone });
+                await releaseSync?.();
                 if (!complete) return;
                 alert(restoredMessage);
                 // Recorded after the alert closes, so an automatic reload's countdown starts when the
@@ -2375,6 +2385,7 @@ class SettingsUI {
                 });
             } catch (error) {
                 console.error('[SettingsUI] Restoring backup failed:', error);
+                await releaseSync?.();
                 alert('Restoring the backup failed: ' + error.message);
             }
         });
