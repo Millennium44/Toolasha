@@ -5,7 +5,13 @@
 
 import config from '../core/config.js';
 import dataManager from '../core/data-manager.js';
-import { calculateEfficiencyBreakdown, calculateEfficiencyMultiplier, canStartAction } from './efficiency.js';
+import {
+    calculateEfficiencyBreakdown,
+    calculateEfficiencyMultiplier,
+    canStartAction,
+    getActionEfficiencyContext,
+} from './efficiency.js';
+import { resolveActionContext } from './action-context.js';
 import { calculateExperienceMultiplier } from './experience-parser.js';
 import { experienceMultiplier } from './action-experience.js';
 import { houseBuffTotalsForLevels } from './house-efficiency.js';
@@ -24,13 +30,15 @@ import {
     resolveItemPrice,
 } from './profit-helpers.js';
 import { getItemPrice, getItemPriceInfo, getPricingMode } from './market-data.js';
-import { getProductionChainTime, getProductionCostDetailed } from './enhancement-pricing.js';
+import { getProductionCostDetailed } from './enhancement-pricing.js';
+import { findProducingAction } from './production-index.js';
+import { MIN_ACTION_TIME_SECONDS } from './profit-constants.js';
 import { getShopCoinCost } from './game-lookups.js';
 import { calculateBonusRevenue } from './bonus-revenue-calculator.js';
 import { alchemyProfitCalculator, expectedValueCalculator } from './bundle-bridge.js';
 import { runningAction } from './combat-actions.js';
 import { expectedProcessedItems } from './gathering-processing.js';
-import { getCommunityGatheringQuantity } from './community-buffs.js';
+import { getCommunityGatheringQuantity, getCommunityProductionEfficiency } from './community-buffs.js';
 import {
     PROSPERITY_ACTION_TYPES,
     SKILLING_SPECIAL_STATS,
@@ -607,8 +615,8 @@ function inputBuyPrice(itemHrid) {
  * How a recipe's upgrade item is crafted, when "Use crafting cost for upgrade items if cheaper" makes the action
  * tile craft it: the same settings, the same two prices and the same comparison as `profit-calculator.js`.
  * @param {Object} actionDetails - Action details from game data
- * @returns {{cost: number, partial: boolean, chainSeconds: number}|null} The craft's cost per item, whether an
- *   ingredient of it has no price, and its chain time before speed; null when the item is bought
+ * @returns {{cost: number, partial: boolean}|null} The craft's cost per item and whether an ingredient of it has no
+ *   price; null when the item is bought
  */
 function craftedUpgrade(actionDetails) {
     const itemHrid = actionDetails.upgradeItemHrid;
@@ -620,132 +628,287 @@ function craftedUpgrade(actionDetails) {
     if (!(craft.cost > 0)) return null;
     const buy = resolveItemPrice(itemHrid, { context: 'profit', side: 'buy' });
     if (buy.price > 0 && !(craft.cost < buy.price)) return null;
-    return { cost: craft.cost, partial: Boolean(craft.partial), chainSeconds: getProductionChainTime(itemHrid) || 0 };
+    return craft;
 }
 
 /**
- * Calculate Gold/hour for a production action with a specific tea combination
- * @param {Object} actionDetails - Action details from game data
- * @param {Object} buffs - Parsed tea buffs
- * @param {number} playerLevel - Player's skill level
- * @param {Object} otherEfficiency - Other efficiency sources
- * @param {Object} gameData - Full game data
- * @param {Object} context - Additional context (equipment, itemDetailMap)
- * @returns {number} Gold per hour (profit after market tax)
+ * The crafts behind a crafted upgrade item, nearest first: each one's own upgrade item is crafted too while that is
+ * cheaper than buying it (the walk `getProductionCostDetailed` prices).
+ * @param {Object} actionDetails - The final action
+ * @returns {Array<{action: Object, count: number, cost: number, upgradeCost: number}>} Per craft: copies it makes,
+ *   its materials, and how much of them is its own upgrade item. Empty when the upgrade item is bought
  */
-function calculateProductionGoldPerHour(actionDetails, buffs, playerLevel, otherEfficiency, gameData, context) {
+function upgradeChain(actionDetails) {
+    const chain = [];
+    if (!craftedUpgrade(actionDetails)) return chain;
+    const actionDetailMap = dataManager.getInitClientData()?.actionDetailMap;
+    const mode = getPricingMode('profit', 'buy');
+    const seen = new Set();
+    let itemHrid = actionDetails.upgradeItemHrid;
+    while (itemHrid && !seen.has(itemHrid)) {
+        seen.add(itemHrid);
+        const producer = findProducingAction(itemHrid, { primaryOnly: true, actionDetailMap });
+        const { cost } = getProductionCostDetailed(itemHrid, mode, 'profit');
+        const price = chain.length ? getItemPrice(itemHrid, { mode, side: 'buy' }) || 0 : 0;
+        const crafted = producer && cost > 0 && (!(price > 0) || cost < price);
+        if (chain.length) chain[chain.length - 1].upgradeCost = crafted ? cost : price;
+        if (!crafted) break;
+        const count = producer.output.count || 1;
+        chain.push({ action: producer.action, count, cost: cost * count, upgradeCost: 0 });
+        itemHrid = producer.action.upgradeItemHrid;
+    }
+    return chain;
+}
+
+/**
+ * What one crafted upgrade item costs, how long it takes and what crafting it yields, as `profit-calculator.js` works
+ * it out: every craft of the chain is an ordinary action with its own minimum time and efficiency, it rolls its own
+ * essence and rare drops, Prosperity pays on it, and a Gourmet copy (Brewing) saves that share of a craft.
+ *
+ * @param {Object} actionDetails - The final action
+ * @param {Object} buffs - The scored drinks ({@link parseTeaBuffs}, both Invigoration outcomes). A chain craft in the
+ *   same skill is made in the scored setup; one in another skill in what the character uses there
+ * @param {number} playerLevel - Skill level
+ * @param {Object} otherEfficiency - Other efficiency sources
+ * @param {Object} context - Equipment, itemDetailMap; also holds the parts no drink changes, for the next call
+ * @returns {{cost: number, seconds: number, revenue: number}|null} Per upgrade item; `revenue` is after tax. Null when
+ *   the item is bought
+ */
+function upgradeCraftFigures(actionDetails, buffs, playerLevel, otherEfficiency, context) {
     const { equipment, itemDetailMap } = context;
-    const requiredLevel = actionDetails.levelRequirement?.level || 1;
-    const skillName = actionDetails.type.split('/').pop();
+    context.upgradeChains ??= new Map();
+    let chain = context.upgradeChains.get(actionDetails);
+    if (!chain) {
+        chain = upgradeChain(actionDetails).map((craft) => {
+            const { action, count } = craft;
+            const other = action.type === actionDetails.type ? null : resolveActionContext(action.type);
+            const gear = other?.equipment ?? equipment;
+            const drops = calculateBonusRevenue(action, 1, gear, itemDetailMap)?.bonusDrops || [];
+            const yielded = drops.reduce(
+                (sum, drop) =>
+                    sum +
+                    drop.dropsPerHour * (drop.priceEach - (drop.taxExempt ? 0 : calculateSaleTax(drop.priceEach))),
+                0
+            );
+            const output = action.outputItems?.[0]?.itemHrid;
+            return {
+                ...craft,
+                revenue: yielded + prosperityCoins(action, gear, [{ itemHrid: output, count }], itemDetailMap),
+                outcomes:
+                    other &&
+                    drinkOutcomes(gear, action.type).map(({ outcome, weight }) => {
+                        const setup = getActionEfficiencyContext(action, {
+                            isProduction: true,
+                            communityEfficiency: getCommunityProductionEfficiency(action.type),
+                            actionContext: { ...other, drinkOutcome: outcome },
+                        });
+                        return {
+                            weight,
+                            actionTime: setup.actionTime,
+                            efficiencyMultiplier: setup.efficiencyMultiplier,
+                            gourmet: setup.gourmetBonus,
+                            artisan: setup.artisanBonus,
+                        };
+                    }),
+            };
+        });
+        context.upgradeChains.set(actionDetails, chain);
+    }
+    if (!chain.length) return null;
 
-    // Calculate tea skill level bonus for this skill
-    const teaSkillLevelBonus = buffs.skillLevels[skillName] || 0;
+    // From the far end of the chain to the upgrade item itself
+    let made = null;
+    for (const { action, count, cost, upgradeCost, revenue, outcomes: elsewhere } of [...chain].reverse()) {
+        const outcomes =
+            elsewhere ||
+            (buffs.doubled
+                ? [
+                      { weight: 1 - buffs.invigoration, drinks: buffs },
+                      { weight: buffs.invigoration, drinks: buffs.doubled },
+                  ]
+                : [{ weight: 1, drinks: buffs }]
+            ).map(({ weight, drinks }) => ({
+                weight,
+                ...productionSetup(action, drinks, playerLevel, otherEfficiency, context),
+                artisan: drinks.artisan,
+            }));
+        const efficiency = outcomes.reduce((sum, o) => sum + o.weight * o.efficiencyMultiplier, 0);
+        const perCraft = (key) =>
+            outcomes.reduce((sum, o) => sum + o.weight * o.efficiencyMultiplier * o[key], 0) / efficiency;
+        const copies = count * (1 + perCraft('gourmet'));
+        let materials = cost + (made ? made.cost - upgradeCost : 0);
+        if (outcomes.length > 1) {
+            // The shared craft cost averages Artisan by chance; the doubled drinks make more of the crafts
+            const byChance = outcomes.reduce((sum, o) => sum + o.weight * o.artisan, 0);
+            materials += (cost - upgradeCost) * ((1 - perCraft('artisan')) / (1 - byChance) - 1);
+        }
+        made = {
+            cost: materials / copies,
+            seconds:
+                (Math.max(MIN_ACTION_TIME_SECONDS, outcomes[0].actionTime) / efficiency + (made?.seconds || 0)) /
+                copies,
+            revenue: (revenue + (made?.revenue || 0)) / copies,
+        };
+    }
+    return made;
+}
 
-    // Get equipment speed bonus
-    const equipmentSpeedBonus = parseEquipmentSpeedBonuses(equipment, actionDetails.type, itemDetailMap) || 0;
+/**
+ * Untaxed coins an action pays from Prosperity (talisman Special line, Cheesesmithing, Crafting and Tailoring): with
+ * its chance, the vendor value of what the action produced. Gourmet copies are left out, as `profit-calculator.js` does.
+ * @param {Object} actionDetails - The action
+ * @param {Map} equipment - Gear it is run in
+ * @param {Array<{itemHrid: string, count: number}>} outputs - What one action makes
+ * @param {Object} itemDetailMap - Item details
+ * @returns {number} Coins per action
+ */
+function prosperityCoins(actionDetails, equipment, outputs, itemDetailMap) {
+    if (!PROSPERITY_ACTION_TYPES.includes(actionDetails.type)) return 0;
+    const chance = talismanStat(equipment, SKILLING_SPECIAL_STATS.prosperity);
+    if (!(chance > 0)) return 0;
+    return outputs.reduce(
+        (sum, { itemHrid, count }) => sum + chance * (Number(itemDetailMap?.[itemHrid]?.sellPrice) || 0) * count,
+        0
+    );
+}
 
-    // Get equipment efficiency bonus
-    const equipmentEfficiencyBonus = parseEquipmentEfficiencyBonuses(equipment, actionDetails.type, itemDetailMap) || 0;
-
-    // Calculate efficiency
-    const efficiencyData = calculateEfficiencyBreakdown({
-        requiredLevel,
+/**
+ * How a production action runs in a scored setup.
+ * @param {Object} actionDetails - The action
+ * @param {Object} buffs - One outcome's tea buffs
+ * @param {number} playerLevel - Skill level
+ * @param {Object} otherEfficiency - Other efficiency sources
+ * @param {Object} context - Equipment, itemDetailMap
+ * @returns {{actionTime: number, efficiencyMultiplier: number, gourmet: number}} Seconds an action (before the game's
+ *   minimum), its efficiency multiplier, and the chance of a Gourmet copy
+ */
+function productionSetup(actionDetails, buffs, playerLevel, otherEfficiency, { equipment, itemDetailMap }) {
+    const { type } = actionDetails;
+    const { totalEfficiency } = calculateEfficiencyBreakdown({
+        requiredLevel: actionDetails.levelRequirement?.level || 1,
         skillLevel: playerLevel,
-        teaSkillLevelBonus,
+        teaSkillLevelBonus: buffs.skillLevels[type.split('/').pop()] || 0,
         actionLevelBonus: buffs.actionLevel,
         houseEfficiency: otherEfficiency.house || 0,
-        equipmentEfficiency: equipmentEfficiencyBonus,
+        equipmentEfficiency: parseEquipmentEfficiencyBonuses(equipment, type, itemDetailMap) || 0,
         teaEfficiency: buffs.efficiency,
         communityEfficiency: otherEfficiency.community || 0,
         achievementEfficiency: otherEfficiency.achievement || 0,
         personalEfficiency: otherEfficiency.personal || 0,
         guildEfficiency: otherEfficiency.guild || 0,
     });
+    const speed =
+        1 +
+        (parseEquipmentSpeedBonuses(equipment, type, itemDetailMap) || 0) +
+        (otherEfficiency.houseSpeed || 0) +
+        (otherEfficiency.personalSpeed || 0) +
+        (otherEfficiency.guildSpeed || 0);
+    const isCookingOrBrewing = type === '/action_types/cooking' || type === '/action_types/brewing';
+    return {
+        actionTime: (actionDetails.baseTimeCost || 3e9) / 1e9 / speed,
+        efficiencyMultiplier: calculateEfficiencyMultiplier(totalEfficiency),
+        // Tea and talisman share plus a Gourmet scroll or seal, which the tile adds to the same chance
+        gourmet: isCookingOrBrewing ? buffs.gourmet + (otherEfficiency.personalGourmet || 0) : 0,
+    };
+}
 
-    const totalEfficiency = efficiencyData.totalEfficiency;
-    const efficiencyMultiplier = calculateEfficiencyMultiplier(totalEfficiency);
+/**
+ * Gold an hour for a production action with a specific tea combination, across the Invigoration outcomes.
+ *
+ * Each outcome is weighted by its chance (see {@link mixScores}). When the hour also holds the upgrade item's
+ * crafting, an outcome that finishes more crafts needs more upgrade items, so it fills more of the hour.
+ *
+ * @param {Object} actionDetails - Action details from game data
+ * @param {Object} buffs - Parsed tea buffs
+ * @param {number} playerLevel - Player's skill level
+ * @param {Object} otherEfficiency - Other efficiency sources
+ * @param {Object} context - Additional context (equipment, itemDetailMap); one object per search
+ * @param {function(Object): boolean} [canStart] - Whether one outcome's buffs let the action start
+ * @returns {number} Gold per hour (profit after market tax)
+ */
+function calculateProductionGoldPerHour(
+    actionDetails,
+    buffs,
+    playerLevel,
+    otherEfficiency,
+    context,
+    canStart = () => true
+) {
+    // An upgrade item that is cheaper to craft than to buy is crafted, its time and yields included, as on the tile
+    const upgradeCraft = upgradeCraftFigures(actionDetails, buffs, playerLevel, otherEfficiency, context);
+    const score = (drinks) =>
+        canStart(drinks)
+            ? productionOutcome(actionDetails, drinks, playerLevel, otherEfficiency, context, upgradeCraft)
+            : { gold: 0, span: 1 };
+    const plain = score(buffs);
+    if (!buffs.doubled) return plain.gold;
+    const doubled = score(buffs.doubled);
+    const plainShare = (1 - buffs.invigoration) * plain.span;
+    const doubledShare = buffs.invigoration * doubled.span;
+    return (plainShare * plain.gold + doubledShare * doubled.gold) / (plainShare + doubledShare);
+}
 
-    // Calculate actions per hour (with speed bonus, WITHOUT efficiency - efficiency applied to outputs)
-    // An upgrade item that is cheaper to craft than to buy is crafted, its time included, as on the tile
-    const upgradeCraft = craftedUpgrade(actionDetails);
-    const baseTime = (actionDetails.baseTimeCost || 3e9) / 1e9 + (upgradeCraft?.chainSeconds || 0);
-    const actionTime =
-        baseTime /
-        (1 +
-            equipmentSpeedBonus +
-            (otherEfficiency.houseSpeed || 0) +
-            (otherEfficiency.personalSpeed || 0) +
-            (otherEfficiency.guildSpeed || 0));
-    const actionsPerHour = calculateActionsPerHour(actionTime);
+/**
+ * One Invigoration outcome of {@link calculateProductionGoldPerHour} (the only one when the line is not worn).
+ * @param {Object} actionDetails - Action details from game data
+ * @param {Object} buffs - One outcome's tea buffs
+ * @param {number} playerLevel - Player's skill level
+ * @param {Object} otherEfficiency - Other efficiency sources
+ * @param {Object} context - Additional context (equipment, itemDetailMap)
+ * @param {{cost: number, seconds: number, revenue: number}|null} upgradeCraft - From {@link upgradeCraftFigures}
+ * @returns {{gold: number, span: number}} Gold an hour, and how much longer a craft takes with its upgrade item's
+ *   crafting than without (1 when the item is bought)
+ */
+function productionOutcome(actionDetails, buffs, playerLevel, otherEfficiency, context, upgradeCraft) {
+    const { equipment, itemDetailMap } = context;
+    const { actionTime, efficiencyMultiplier, gourmet } = productionSetup(
+        actionDetails,
+        buffs,
+        playerLevel,
+        otherEfficiency,
+        context
+    );
 
-    // Calculate input costs (with artisan reduction for regular inputs)
-    // Use 'buy' side for inputs to match tile calculation
+    // Actions per hour (with speed bonus, WITHOUT efficiency - efficiency applied to outputs). Every efficiency repeat
+    // needs its own upgrade item, and the minimum action time applies to each action on its own.
+    const ownTime = Math.max(MIN_ACTION_TIME_SECONDS, actionTime);
+    const chainTime = (upgradeCraft?.seconds || 0) * efficiencyMultiplier;
+    const actionsPerHour = calculateActionsPerHour(ownTime + chainTime);
+
+    // Input costs, on the 'buy' side to match the tile. The upgrade item is NOT affected by Artisan Tea.
     let inputCost = 0;
-    const artisanReduction = 1 - buffs.artisan;
-
-    // Add upgrade item cost (NOT affected by Artisan Tea)
     if (upgradeCraft) {
         inputCost += upgradeCraft.cost;
     } else if (actionDetails.upgradeItemHrid) {
-        inputCost += inputBuyPrice(actionDetails.upgradeItemHrid).price || 0; // Always 1 upgrade item, no artisan reduction
+        inputCost += inputBuyPrice(actionDetails.upgradeItemHrid).price || 0;
     }
-
-    // Add regular input item costs (affected by Artisan Tea)
     for (const input of actionDetails.inputItems || []) {
-        const price = inputBuyPrice(input.itemHrid).price || 0;
-        const effectiveCount = input.count * artisanReduction;
-        inputCost += price * effectiveCount;
+        inputCost += (inputBuyPrice(input.itemHrid).price || 0) * input.count * (1 - buffs.artisan);
     }
 
-    // Calculate output revenue (with gourmet bonus - only for cooking/brewing)
-    // Use 'sell' side for outputs to match tile calculation
-    let outputRevenue = 0;
-    const isCookingOrBrewing =
-        actionDetails.type === '/action_types/cooking' || actionDetails.type === '/action_types/brewing';
-    // Tea and talisman share plus a Gourmet scroll or seal, which the tile adds to the same chance
-    const gourmetBonus = isCookingOrBrewing ? 1 + buffs.gourmet + (otherEfficiency.personalGourmet || 0) : 1;
+    // Output revenue after market tax (with Gourmet copies), on the 'sell' side to match the tile
+    let revenue = 0;
     for (const output of actionDetails.outputItems || []) {
         const price = getItemPrice(output.itemHrid, { context: 'profit', side: 'sell' }) || 0;
-        const effectiveCount = output.count * gourmetBonus;
-        outputRevenue += price * effectiveCount;
+        revenue += (price - calculateSaleTax(price)) * output.count * (1 + gourmet);
     }
 
-    // Profit per action (before market tax)
-    const profitPerAction = outputRevenue - inputCost;
-
-    // Profit per hour (with efficiency applied once)
-    const grossProfitPerHour = actionsPerHour * profitPerAction * efficiencyMultiplier;
-
-    // Add bonus revenue from essence and rare find drops (same as tile calculation)
+    // Essence and rare find drops. A container's value has already paid its contents' market tax.
     const bonusRevenue = calculateBonusRevenue(actionDetails, actionsPerHour, equipment, itemDetailMap);
-    const efficiencyBoostedBonusRevenue = (bonusRevenue?.totalBonusRevenue || 0) * efficiencyMultiplier;
-
-    // Container bonus EV has already paid its contents' market tax.
-    let marketTax = 0;
-    for (const output of actionDetails.outputItems || []) {
-        const price = getItemPrice(output.itemHrid, { context: 'profit', side: 'sell' }) || 0;
-        marketTax += actionsPerHour * efficiencyMultiplier * output.count * gourmetBonus * calculateSaleTax(price);
-    }
+    let bonusPerHour = bonusRevenue?.totalBonusRevenue || 0;
     for (const drop of bonusRevenue?.bonusDrops || []) {
-        if (!drop.taxExempt) marketTax += drop.dropsPerHour * efficiencyMultiplier * calculateSaleTax(drop.priceEach);
+        if (!drop.taxExempt) bonusPerHour -= drop.dropsPerHour * calculateSaleTax(drop.priceEach);
     }
-    // Prosperity (talisman Special line, Cheesesmithing, Crafting and Tailoring): with its chance the action also pays
-    // untaxed coins equal to the vendor value of what it produced, one per efficiency repeat, Gourmet copies left out
-    // (profit-calculator.js reads it the same way)
-    const prosperity = PROSPERITY_ACTION_TYPES.includes(actionDetails.type)
-        ? talismanStat(equipment, SKILLING_SPECIAL_STATS.prosperity)
-        : 0;
-    let prosperityCoinsPerAction = 0;
-    if (prosperity > 0) {
-        for (const output of actionDetails.outputItems || []) {
-            prosperityCoinsPerAction +=
-                prosperity * (Number(itemDetailMap?.[output.itemHrid]?.sellPrice) || 0) * output.count;
-        }
-    }
-    const prosperityCoinsPerHour = prosperityCoinsPerAction * actionsPerHour * efficiencyMultiplier;
-    const netProfitPerHour = grossProfitPerHour + efficiencyBoostedBonusRevenue + prosperityCoinsPerHour - marketTax;
 
-    return netProfitPerHour;
+    const perAction =
+        revenue +
+        prosperityCoins(actionDetails, equipment, actionDetails.outputItems || [], itemDetailMap) +
+        (upgradeCraft?.revenue || 0) -
+        inputCost;
+    return {
+        gold: (actionsPerHour * perAction + bonusPerHour) * efficiencyMultiplier,
+        span: (ownTime + chainTime) / ownTime,
+    };
 }
 
 /**
@@ -1136,13 +1299,18 @@ export function actionHasUnpricedMaterials(actionDetails, isGathering, gameData,
     // price exists does not depend on rate or gear, so score one action per hour on empty gear;
     // a drop with no chance (per-action count of 0) can never contribute and is not flagged.
     const bonusDropUnpriced = () => {
-        if (!actionDetails.essenceDropTable?.length && !actionDetails.rareDropTable?.length) return false;
-        const bonus = calculateBonusRevenue(actionDetails, 1, new Map(), gameData?.itemDetailMap || {});
+        // What crafting the upgrade item drops is in the figure too
+        const rolled = [actionDetails, ...(isGathering ? [] : upgradeChain(actionDetails).map(({ action }) => action))];
+        const drops = rolled
+            .filter((action) => action.essenceDropTable?.length || action.rareDropTable?.length)
+            .flatMap(
+                (action) => calculateBonusRevenue(action, 1, new Map(), gameData?.itemDetailMap || {})?.bonusDrops || []
+            );
         // A container (taxExempt) valued from only some of its contents keeps a positive EV and no
         // missingPrice; the expected-value calculator records how many contents it left out
         const containerPartlyUnpriced = (hrid) =>
             (expectedValueCalculator()?.containerMissingCounts?.get(hrid) || 0) > 0;
-        return (bonus?.bonusDrops || []).some(
+        return drops.some(
             (drop) =>
                 drop.dropsPerHour > 0 &&
                 (drop.missingPrice ||
@@ -1682,17 +1850,13 @@ export function findOptimalTeas(
                     // Flagged even when the unpriced item made the action a loss: the combo's result depends on it
                     if (dependsOnUnpriced(action.name)) hasMissingPrices = true;
                 } else if (canStart) {
-                    score = mixScores(buffs, (b) =>
-                        gate(b)
-                            ? calculateProductionGoldPerHour(
-                                  action,
-                                  b,
-                                  playerLevel,
-                                  otherEfficiency,
-                                  gameData,
-                                  calcContext
-                              )
-                            : 0
+                    score = calculateProductionGoldPerHour(
+                        action,
+                        buffs,
+                        playerLevel,
+                        otherEfficiency,
+                        calcContext,
+                        gate
                     );
                     // Deduct tea costs from gold score
                     score -= teaCostPerHour.total;
@@ -2152,14 +2316,7 @@ export function scoreEquipmentSetup(
                 count++;
             }
         } else {
-            score = calculateProductionGoldPerHour(
-                action,
-                actionBuffs,
-                playerLevel,
-                otherEfficiency,
-                gameData,
-                calcContext
-            );
+            score = calculateProductionGoldPerHour(action, actionBuffs, playerLevel, otherEfficiency, calcContext);
             if (score > 0) {
                 totalScore += score;
                 count++;
@@ -2386,13 +2543,21 @@ export function calculateSkillPerformance(
         }
 
         const gold =
-            mixScores(buffs, (b) =>
-                !gate(b)
-                    ? 0
-                    : isGathering
-                      ? calculateGatheringGoldPerHour(action, b, playerLevel, otherEfficiency, gameData, calcContext)
-                      : calculateProductionGoldPerHour(action, b, playerLevel, otherEfficiency, gameData, calcContext)
-            ) - teaCost.total;
+            (isGathering
+                ? mixScores(buffs, (b) =>
+                      gate(b)
+                          ? calculateGatheringGoldPerHour(
+                                action,
+                                b,
+                                playerLevel,
+                                otherEfficiency,
+                                gameData,
+                                calcContext
+                            )
+                          : 0
+                  )
+                : calculateProductionGoldPerHour(action, buffs, playerLevel, otherEfficiency, calcContext, gate)) -
+            teaCost.total;
         if (gold > 0) {
             totalGold += gold;
             goldCount++;

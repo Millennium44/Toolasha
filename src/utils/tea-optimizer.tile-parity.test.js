@@ -7,6 +7,8 @@ import config from '../core/config.js';
 import dataManager from '../core/data-manager.js';
 import marketAPI from '../api/marketplace.js';
 import { calculateProductionProfit } from '../features/actions/production-profit.js';
+import { calculateSaleTax } from './profit-helpers.js';
+import * as talismans from './talisman-bonuses.js';
 import { calculateSkillPerformance, scoreEquipmentSetup } from './tea-optimizer.js';
 
 const settings = {};
@@ -122,5 +124,76 @@ describe('an upgrade item that is cheaper to craft than to buy', () => {
         expect(optimizer('bow_3').hasMissingPrices).toBe(false);
         listAt({ [FINE]: 300, [BOW_1]: 400, [BOW_2]: 9_000, [BOW_3]: 20_000 });
         expect(optimizer('bow_3').hasMissingPrices).toBe(true);
+    });
+});
+
+describe('what crafting the upgrade item takes and yields', () => {
+    const ESSENCE = '/items/essence';
+    const net = (price) => price - calculateSaleTax(price);
+    const actions = () => dataManager.initClientData.actionDetailMap;
+    const rolls = { itemHrid: ESSENCE, dropRate: 0.5, minCount: 1, maxCount: 1 };
+
+    beforeEach(() => {
+        dataManager.initClientData.itemDetailMap[ESSENCE] = item(ESSENCE);
+        actions()['/actions/crafting/bow_1'].essenceDropTable = [rolls];
+        // Bow 2 needs level 40, so at level 50 it gets 10% efficiency where bow 1 gets 49%
+        actions()['/actions/crafting/bow_2'].levelRequirement.level = 40;
+    });
+
+    test('each craft has its own efficiency, and its drops are sold', () => {
+        listAt({ [LUMBER]: 100, [BOW_1]: 5_000, [BOW_2]: 9_000, [ESSENCE]: 300 });
+        const perCraft = net(9_000) - 800 + 0.5 * net(300);
+        const seconds = 10 / 1.1 + 10 / 1.49;
+        expect(optimizer('bow_2').goldPerHour).toBeCloseTo((3600 / seconds) * perCraft, 3);
+        const gear = scoreEquipmentSetup('crafting', 'gold', new Map(), 50, new Set(['/actions/crafting/bow_2']));
+        expect(gear).toBeCloseTo((3600 / seconds) * perCraft, 3);
+    });
+
+    test('a bought one adds neither', () => {
+        listAt({ [LUMBER]: 100, [BOW_1]: 300, [BOW_2]: 9_000, [ESSENCE]: 300 });
+        expect(optimizer('bow_2').goldPerHour).toBeCloseTo(360 * 1.1 * (net(9_000) - 700), 3);
+    });
+
+    test('the minimum time holds for each craft, not for the two together', () => {
+        for (const name of ['bow_1', 'bow_2']) actions()[`/actions/crafting/${name}`].baseTimeCost = 1e9;
+        listAt({ [LUMBER]: 100, [BOW_1]: 5_000, [BOW_2]: 9_000, [ESSENCE]: 300 });
+        const seconds = 3 / 1.1 + 3 / 1.49;
+        const perCraft = net(9_000) - 800 + 0.5 * net(300);
+        expect(optimizer('bow_2').goldPerHour).toBeCloseTo((3600 / seconds) * perCraft, 3);
+    });
+
+    test('a drop of it that nothing prices is flagged', () => {
+        listAt({ [LUMBER]: 100, [BOW_1]: 5_000, [BOW_2]: 9_000 });
+        expect(optimizer('bow_2').hasMissingPrices).toBe(true);
+        listAt({ [LUMBER]: 100, [BOW_1]: 300, [BOW_2]: 9_000 });
+        expect(optimizer('bow_2').hasMissingPrices).toBe(false);
+    });
+
+    test('Prosperity pays on it too', () => {
+        listAt({ [LUMBER]: 100, [BOW_1]: 5_000, [BOW_2]: 9_000, [ESSENCE]: 300 });
+        dataManager.initClientData.itemDetailMap[BOW_1].sellPrice = 1_000;
+        const stat = vi
+            .spyOn(talismans, 'talismanStat')
+            .mockImplementation((_gear, name) => (name === talismans.SKILLING_SPECIAL_STATS.prosperity ? 0.1 : 0));
+        const perCraft = net(9_000) - 800 + 0.5 * net(300) + 0.1 * 1_000 + 0.1 * 1;
+        expect(optimizer('bow_2').goldPerHour).toBeCloseTo((3600 / (10 / 1.1 + 10 / 1.49)) * perCraft, 3);
+        stat.mockRestore();
+    });
+
+    test('a Gourmet copy saves that share of its materials, time and drops', () => {
+        for (const name of ['bow_1', 'bow_2']) actions()[`/actions/crafting/${name}`].type = '/action_types/brewing';
+        for (const name of ['bow_1', 'bow_2']) {
+            actions()[`/actions/crafting/${name}`].levelRequirement.skillHrid = '/skills/brewing';
+        }
+        dataManager.characterSkills = [{ skillHrid: '/skills/brewing', level: 50 }];
+        listAt({ [LUMBER]: 100, [BOW_1]: 5_000, [BOW_2]: 9_000, [ESSENCE]: 300 });
+        vi.spyOn(dataManager, 'getPersonalBuffFlatBoost').mockImplementation((_type, buff) =>
+            buff === '/buff_types/gourmet' ? 0.25 : 0
+        );
+        const result = calculateSkillPerformance('brewing', new Map(), [], 50, new Set(['/actions/crafting/bow_2']));
+        const perCraft = 1.25 * net(9_000) - 400 + (0.5 * net(300) - 400) / 1.25;
+        const seconds = 10 / 1.1 + 10 / 1.49 / 1.25;
+        expect(result.goldPerHour).toBeCloseTo((3600 / seconds) * perCraft, 3);
+        dataManager.getPersonalBuffFlatBoost.mockRestore();
     });
 });
