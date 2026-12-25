@@ -223,11 +223,12 @@ export function normalizeXPSeries(arr) {
  * Calculate XP/hr between two data points.
  * @param {{t: number, xp: number}} prev
  * @param {{t: number, xp: number}} cur
+ * @param {number} [minSpanMs] - The least time the source can have taken to move
  * @returns {number} XP per hour
  */
-function calcXPH(prev, cur) {
-    const tDeltaMs = cur.t - prev.t;
-    if (tDeltaMs <= 0) return 0;
+function calcXPH(prev, cur, minSpanMs = 0) {
+    if (cur.t <= prev.t) return 0;
+    const tDeltaMs = Math.max(cur.t - prev.t, minSpanMs);
     return ((cur.xp - prev.xp) / tDeltaMs) * 3600000;
 }
 
@@ -236,23 +237,24 @@ function calcXPH(prev, cur) {
 /**
  * Compute XP/hr stats for a history array.
  * @param {Array} arr - [{t, xp}, ...]
+ * @param {number} [minSpanMs] - The least time the source can have taken to move, for a board that refreshes
  * @returns {{lastXPH: number, lastHourXPH: number, lastDayXPH: number, lastSpanMs: number,
  *   hourSpanMs: number, daySpanMs: number, chart: Array}} A span of 0 means that rate could not be measured, not that it is zero
  */
-export function calcStats(arr) {
+export function calcStats(arr, minSpanMs = 0) {
     const empty = { lastXPH: 0, lastHourXPH: 0, lastDayXPH: 0, lastSpanMs: 0, hourSpanMs: 0, daySpanMs: 0, chart: [] };
     if (!arr || arr.length < 2) return empty;
 
     // Last XP/h (between last two entries)
-    const lastXPH = calcXPH(arr[arr.length - 2], arr[arr.length - 1]);
+    const lastXPH = calcXPH(arr[arr.length - 2], arr[arr.length - 1], minSpanMs);
 
     // Last hour XP/h
     const last1h = inLastInterval(arr, WINDOW_1H);
-    const lastHourXPH = last1h.length >= 2 ? calcXPH(last1h[0], last1h[last1h.length - 1]) : 0;
+    const lastHourXPH = last1h.length >= 2 ? calcXPH(last1h[0], last1h[last1h.length - 1], minSpanMs) : 0;
 
     // Last day XP/h
     const last1d = inLastInterval(arr, WINDOW_1D);
-    const lastDayXPH = last1d.length >= 2 ? calcXPH(last1d[0], last1d[last1d.length - 1]) : 0;
+    const lastDayXPH = last1d.length >= 2 ? calcXPH(last1d[0], last1d[last1d.length - 1], minSpanMs) : 0;
 
     // Chart: weekly data at 10m resolution
     const last1w = inLastInterval(arr, WINDOW_1W);
@@ -264,7 +266,7 @@ export function calcStats(arr) {
         chart.push({
             t: cur.t,
             tD: cur.t - prev.t,
-            xpH: calcXPH(prev, cur),
+            xpH: calcXPH(prev, cur, minSpanMs),
         });
     }
 
@@ -1503,7 +1505,10 @@ class GuildXPTracker {
      * @returns {{lastXPH: number, lastHourXPH: number, lastDayXPH: number, chart: Array}}
      */
     getGuildStats(guildName) {
-        return calcStats(this._seriesOf(guildName));
+        // Another guild is read off the board alone, which moves every 20 minutes: two readings that differ are at
+        // least that far apart, however close together the board was opened
+        const boardOnly = !this.guildXPHistory[guildName]?.length;
+        return calcStats(this._seriesOf(guildName), boardOnly ? LEADERBOARD_REFRESH_MS : 0);
     }
 
     /**

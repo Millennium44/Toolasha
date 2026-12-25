@@ -162,9 +162,13 @@ function inLastInterval(arr, interval) {
     return result;
 }
 
+/**
+ * Two readings that differ are at least one board refresh apart, however close together the board was opened: opened
+ * either side of a refresh, twenty minutes of XP was divided by the minute between the two looks.
+ */
 function calcXPH(prev, cur) {
-    const tDeltaMs = cur.t - prev.t;
-    if (tDeltaMs <= 0) return 0;
+    if (cur.t <= prev.t) return 0;
+    const tDeltaMs = Math.max(cur.t - prev.t, BOARD_REFRESH_MS);
     return ((cur.xp - prev.xp) / tDeltaMs) * 3600000;
 }
 
