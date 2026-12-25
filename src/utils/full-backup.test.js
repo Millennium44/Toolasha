@@ -1324,9 +1324,38 @@ describe('a record damaged on disk is left out of a backup and named', () => {
         await importEverything(payload);
         expect(db.get('settings').get(stones)).toEqual({ s2: 5 });
         damaged = {};
+        // Its own deletion of a restored session goes, or the session stays hidden; the rest stands
         db.get('settings').set(stones, { s1: 7, s2: 5 });
         await importEverything(payload);
-        expect(db.get('settings').get(stones)).toEqual({ s1: 7, s2: 5 });
+        expect(db.get('settings').get(stones)).toEqual({ s2: 5 });
+    });
+
+    test('a chunked history whose deletions were left out gets marks over the ones made here since', async () => {
+        const { createChunkedHistory } = await import('./chunked-history.js');
+        const history = createChunkedHistory({
+            storeName: 'networthHistory',
+            prefix: 'leftOutRec',
+            legacyKey: (charId) => `leftOut_${charId}`,
+            groupOf: (row) => row.day,
+            compare: (one, two) => one.t - two.t,
+            identityOf: (row) => row.id,
+        });
+        const chunk = 'leftOutRec_c1_2026-08';
+        const tombs = history.tombKey('c1');
+        const rows = [{ id: 'a', day: '2026-08', t: 1 }];
+        const gone = history._stoneFor(rows[0], Date.now() - 1000, false);
+        damaged = {};
+        db = new Map([['networthHistory', new Map([[tombs, { a: gone, z: { ...gone, fp: 'y' } }]])]]);
+
+        await importEverything({
+            formatVersion: 1,
+            stores: { networthHistory: { [chunk]: rows } },
+            leftOut: [{ store: 'networthHistory', records: 1, keys: [tombs] }],
+        });
+
+        const after = db.get('networthHistory').get(tombs);
+        expect(after.a).toMatchObject({ restored: true });
+        expect(after.z).toEqual({ ...gone, fp: 'y' });
     });
 
     test.each([

@@ -1,0 +1,146 @@
+/**
+ * @vitest-environment happy-dom
+ *
+ * Restore Backup, pressed as the button, over the real importer, the real sync manager's notes and the real merge.
+ */
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+const fake = vi.hoisted(() => ({ db: new Map(), damaged: new Set(), refuse: new Set(), before: null }));
+
+vi.mock('../../core/storage.js', () => {
+    const rows = (store) => fake.db.get(store) ?? fake.db.set(store, new Map()).get(store);
+    const DAMAGE = 'NotReadableError: The requested file could not be read';
+    const healthy = (store) => [...rows(store)].filter(([key]) => !fake.damaged.has(key));
+    const get = async (key, store = 'settings', fallback = null) =>
+        rows(store).has(key) && !fake.damaged.has(key) ? structuredClone(rows(store).get(key)) : fallback;
+    return {
+        default: {
+            listStores: async () => [...fake.db.keys()],
+            getAllChecked: async (store) =>
+                healthy(store).length === rows(store).size
+                    ? { ok: true, rows: Object.fromEntries(rows(store)) }
+                    : { ok: false, error: DAMAGE },
+            readStoreKeyByKey: async (store) => ({
+                ok: true,
+                rows: Object.fromEntries(healthy(store)),
+                damaged: [...rows(store).keys()].filter((key) => fake.damaged.has(key)),
+            }),
+            tryGet: async (key, store) => {
+                if (fake.damaged.has(key)) return null;
+                return { found: rows(store).has(key), value: structuredClone(rows(store).get(key) ?? null) };
+            },
+            get,
+            getJSON: get,
+            set: async (key, value, store) => Boolean(rows(store).set(key, value)),
+            putAll: async (store, entries) => {
+                await fake.before?.('put', store, entries);
+                if (fake.refuse.has(store) && !Object.keys(entries).some((key) => key.startsWith('toolasha_')))
+                    return 0;
+                for (const [key, value] of Object.entries(entries)) {
+                    rows(store).set(key, structuredClone(value));
+                    fake.damaged.delete(key);
+                }
+                return Object.keys(entries).length;
+            },
+            delete: async (key, store) => {
+                rows(store).delete(key);
+                return true;
+            },
+            flushAll: async () => {},
+            beginRestore: async () => {},
+            finishRestore: () => {},
+            endRestore: async () => fake.before?.('end'),
+        },
+    };
+});
+vi.mock('../../utils/choice-dialog.js', () => ({ askChoice: async () => 'restore' }));
+
+const { default: settingsUI } = await import('./settings-ui.js');
+const { exportEverythingJSON } = await import('../../utils/full-backup.js');
+const { mergeForUpload } = await import('../sync/sync-payload.js');
+
+const MAP = 'script_settingsMap_c1';
+const STAMPS = `settings_changedAt_${MAP}`;
+const settings = () => fake.db.get('settings');
+const device = (stores) => {
+    fake.db = new Map(Object.entries(stores).map(([store, rows]) => [store, new Map(Object.entries(rows))]));
+    if (!fake.db.has('settings')) fake.db.set('settings', new Map());
+    fake.damaged = new Set();
+};
+/** A backup made on a device holding `stores`, with these records damaged */
+async function backupOf(stores, damaged = []) {
+    device(stores);
+    fake.damaged = new Set(damaged);
+    return exportEverythingJSON();
+}
+
+/** Press Restore Backup and pick this file; returns once the handler can go no further */
+async function pressRestore(json) {
+    document.body.innerHTML = '';
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    settingsUI.addUtilityButtons(host);
+    let input;
+    const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function () {
+        input = this;
+    });
+    [...host.querySelectorAll('button')].find((el) => el.textContent.includes('Restore Backup')).click();
+    click.mockRestore();
+    Object.defineProperty(input, 'files', { value: [{ text: async () => json }] });
+    input.dispatchEvent(new Event('change'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+}
+
+beforeEach(() => {
+    Object.assign(fake, { db: new Map(), damaged: new Set(), refuse: new Set(), before: null });
+    for (const level of ['warn', 'error', 'info']) vi.spyOn(console, level).mockImplementation(() => {});
+    vi.stubGlobal('navigator', {});
+    vi.stubGlobal('alert', vi.fn());
+});
+afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+});
+
+describe('a backup saved without a companion record', () => {
+    const map = (isTrue) => ({ opt: { id: 'opt', isTrue } });
+    const stamps = { opt: { at: 5000, seq: null } };
+
+    test.each([
+        ['a new device', {}, []],
+        ['one whose own stamps read', { settings: { [MAP]: map(false), [STAMPS]: stamps } }, []],
+        ['the one whose stamps are damaged', { settings: { [MAP]: map(false), [STAMPS]: stamps } }, [STAMPS]],
+    ])('without the settings change stamps: the next sync keeps the restored settings, on %s', async (_n, now, bad) => {
+        const json = await backupOf({ settings: { [MAP]: map(true), [STAMPS]: { opt: { at: 1000 } } } }, [STAMPS]);
+        device(now);
+        fake.damaged = new Set(bad);
+        await pressRestore(json);
+        expect(settings().get(MAP)).toEqual(map(true));
+
+        const body = (rows) =>
+            JSON.stringify({ formatVersion: 1, exportedAt: 'x', syncScope: 'everything', stores: { settings: rows } });
+        const mine = Object.fromEntries([...settings()].filter(([key]) => !key.startsWith('toolasha_')));
+        const baseline = settings().get('toolasha_sync_baseline');
+        const gist = body({ [MAP]: map(false), [STAMPS]: stamps });
+        expect(JSON.parse(mergeForUpload(body(mine), gist, baseline).text).stores.settings[MAP]).toEqual(map(true));
+    });
+
+    test('without the session deletions: a session deleted here since is not left hidden', async () => {
+        const SESSIONS = 'enhancementTracker_sessions';
+        const GONE = 'enhancementTracker_sessionTombstones';
+        const both = { s1: { id: 's1' }, s2: { id: 's2' } };
+        const json = await backupOf({ settings: { [SESSIONS]: both, [GONE]: { old: 1 } } }, [GONE]);
+
+        device({ settings: { [SESSIONS]: { s2: { id: 's2' } }, [GONE]: { s1: 7, s9: 8 } } });
+        await pressRestore(json);
+        expect(settings().get(SESSIONS)).toEqual(both);
+        expect(settings().get(GONE)).toEqual({ s9: 8 });
+
+        // The device they are still damaged on: left alone
+        device({ settings: { [SESSIONS]: {}, [GONE]: { s9: 8 } } });
+        fake.damaged = new Set([GONE]);
+        await pressRestore(json);
+        expect(settings().get(SESSIONS)).toEqual(both);
+        expect(fake.damaged.has(GONE)).toBe(true);
+    });
+});

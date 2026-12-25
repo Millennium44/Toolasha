@@ -235,8 +235,8 @@ export function tombstoneCompanionKey(storeName, key, { recordOnly = false } = {
  * restored sessions showing is the point, and a tombstone only ever hides.
  * @param {string} storeName
  * @param {Record<string, *>} entries - What the restore is about to write; not mutated
- * @param {{strict?: boolean}} [options] - `strict`: a tombstone read that fails throws instead of being skipped or
- *   written empty
+ * @param {{strict?: boolean, unread?: Set<string>}} [options] - `strict`: a tombstone read that fails throws instead
+ *   of being skipped or written empty; `unread`: filled with the keys written empty because their read failed
  * @returns {Promise<Record<string, *>>} `entries`, or a copy with tombstone keys set
  */
 async function reconcileRestoredTombstones(storeName, entries, options = {}) {
@@ -373,7 +373,11 @@ async function clearDeletionsOfRestored(storeName, entries) {
  * @param {{strict?: boolean}} [options] - See {@link reconcileRestoredTombstones}
  * @returns {Promise<Record<string, *>>} `entries`, or a copy with tombstone keys set
  */
-async function reconcileKeyedTombstones(storeName, entries, { strict = false, keepAfter = null, reads = null } = {}) {
+async function reconcileKeyedTombstones(
+    storeName,
+    entries,
+    { strict = false, keepAfter = null, reads = null, unread = null } = {}
+) {
     const rules = TOMBSTONE_COMPANIONS[storeName];
     if (!rules) return entries;
     let out = entries;
@@ -389,6 +393,7 @@ async function reconcileKeyedTombstones(storeName, entries, { strict = false, ke
                 if (probed === null && strict) throw new TombstonesUnreadableError(graveKey);
                 // Nothing stored, so nothing to hide the restored record behind
                 if (probed && !probed.found) continue;
+                if (probed === null) unread?.add(graveKey);
                 graves = probed?.value;
                 if (reads && probed) reads[graveKey] = probed.value;
             }
@@ -647,13 +652,16 @@ export function leftOutText(leftOut) {
         .join(', ');
 }
 
+/** Where a settings map's change stamps are kept, as in `sync-payload.js` */
+const SETTING_STAMPS_PREFIX = 'settings_changedAt_';
+
 /**
  * Records whose deletions live under other keys, beyond the pairs above: for a record a backup was saved without,
  * the carried keys that would act on the copy this device holds. `per` says the key continues with the record's
  * own suffix. Literal names, duplicated for the same reason as {@link TOMBSTONE_COMPANIONS}.
  */
 const ACTING_KEYS = {
-    settings: [{ record: 'script_settingsMap', acting: ['settings_changedAt_script_settingsMap'], per: true }],
+    settings: [{ record: 'script_settingsMap', acting: [`${SETTING_STAMPS_PREFIX}script_settingsMap`], per: true }],
     unifiedRuns: [{ record: 'allRuns', acting: ['allRunsDeleted', 'allRunsClearedAt', 'allRunsClearKeep'] }],
 };
 
@@ -662,11 +670,17 @@ const ACTING_KEYS = {
  *
  * Not writing a missing record is not enough. Its deletions (or a settings map's change stamps) may be in the file,
  * and writing those over a device whose copy is healthy would hide or undo rows of a record the backup never had.
+ *
+ * A left-out settings map's change stamps are the exception among the records: the file has none, so stamps beside
+ * a map the file does carry are the ones the restore made for it (`restampRestoredSettings`, sync). Without them the
+ * next merge takes every restored setting back to the gist's copy. They cover the whole map they replace, so writing
+ * them over a copy of the stamps that cannot be read loses nothing either.
  * @param {string} storeName - Object store
  * @param {*} leftOut - The payload's `leftOut`
+ * @param {Record<string, *>} entries - What the payload carries for the store
  * @returns {{records: Set<string>, acting: Set<string>}} The records left out, and the carried keys that act on them
  */
-function leftOutKeys(storeName, leftOut) {
+function leftOutKeys(storeName, leftOut, entries) {
     const records = new Set();
     const acting = new Set();
     for (const entry of Array.isArray(leftOut) ? leftOut : []) {
@@ -689,6 +703,12 @@ function leftOutKeys(storeName, leftOut) {
         for (const { record, acting: names, per } of ACTING_KEYS[storeName] || []) {
             if (per ? !key.startsWith(record) : key !== record) continue;
             for (const name of names) acting.add(per ? `${name}${key.slice(record.length)}` : name);
+        }
+    }
+    if (storeName === 'settings') {
+        for (const key of records) {
+            const map = key.startsWith(SETTING_STAMPS_PREFIX) ? key.slice(SETTING_STAMPS_PREFIX.length) : null;
+            if (map && !records.has(map) && Object.hasOwn(entries || {}, map)) records.delete(key);
         }
     }
     return { records, acting };
@@ -716,7 +736,7 @@ export function restoredPart(payload) {
     if (!Array.isArray(payload?.leftOut) || !payload.stores) return payload;
     const stores = {};
     for (const [storeName, entries] of Object.entries(payload.stores)) {
-        const { records, acting } = leftOutKeys(storeName, payload.leftOut);
+        const { records, acting } = leftOutKeys(storeName, payload.leftOut, entries);
         stores[storeName] = withoutKeys(entries, records, acting);
     }
     return { ...payload, stores };
@@ -1003,7 +1023,7 @@ async function importStores(payload, options) {
             // would plant it on this device exactly as if it had been recorded
             // locally.
             // Nor a record the backup was saved without, or a carried key that would act on this device's copy of it
-            const untouched = leftOutKeys(storeName, payload.leftOut);
+            const untouched = leftOutKeys(storeName, payload.leftOut, payloadStores[storeName]);
             const stripped = withoutKeys(
                 stripExcludedKeys(storeName, payloadStores[storeName]),
                 untouched.records,
@@ -1015,11 +1035,14 @@ async function importStores(payload, options) {
                 keyedTombstoneKeys(storeName, stripped),
                 options.tombstoneBase?.[storeName]
             );
-            const reconciled = await reconcileRestoredTombstones(storeName, stripped);
-            // The reconciling may have added a deletions key that is itself one of the records left out
+            /** Deletions keys the reconciling wrote empty, this device's own copy being unreadable */
+            const unread = new Set();
+            const reconciled = await reconcileRestoredTombstones(storeName, stripped, { unread });
+            // One of those that the backup was also saved without stays as it is on disk. One this device could read
+            // is written, less the restored rows: left standing it would go on hiding them
             const entries = withoutKeys(
                 options.liveSafeMerge ? reconciled : await clearDeletionsOfRestored(storeName, reconciled),
-                untouched.records
+                new Set([...unread].filter((key) => untouched.records.has(key)))
             );
             const want = Object.keys(entries).length;
             // The restore is the one writer the latch is not protecting against
