@@ -246,6 +246,39 @@ describe('a backup restore and the syncs', () => {
         hold.release();
     });
 
+    test('after one, this page syncs nothing until it reloads, and hands the schedule to a page that can', async () => {
+        fake.restoreTabs = { needsReload: () => true };
+        const mine = new SyncManager();
+        const release = vi.fn();
+        Object.assign(mine, { isLeader: true, leadership: { release } });
+        const operation = vi.fn(async () => ({ ok: true }));
+        for (const silent of [true, false]) {
+            expect(await mine._run('pull', silent, operation)).toMatchObject({ ok: false, reason: 'restore-pending' });
+        }
+        expect(operation).not.toHaveBeenCalled();
+        expect(fake.toasts).toEqual([expect.stringContaining('Reload this page')]);
+        expect(release).toHaveBeenCalledTimes(1);
+        expect(mine.isLeader).toBe(false);
+
+        // One that wrote nothing
+        fake.restoreTabs = { needsReload: () => false };
+        expect(await mine._run('pull', true, operation)).toEqual({ ok: true });
+    });
+
+    test('a sync under way when another tab says it restored stands down before it writes', async () => {
+        let restored = false;
+        fake.restoreTabs = { needsReload: () => restored };
+        const mine = new SyncManager();
+        const owned = [];
+        await mine._run('pull', true, async (token) => {
+            owned.push(mine._stillOwns(token));
+            restored = true;
+            owned.push(mine._stillOwns(token));
+            return { ok: true };
+        });
+        expect(owned).toEqual([true, false]);
+    });
+
     test('recording the restore moves the mark a paused sync looks at', async () => {
         await new SyncManager().noteFullRestore({ stores: { settings: { a: 1 } } }, ['settings'], { settings: ['a'] });
         expect(fake.map[EPOCH]).toBeTruthy();

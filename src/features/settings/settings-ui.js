@@ -2361,6 +2361,10 @@ class SettingsUI {
                             `The restore did not finish. These stores did not take their data: ${detail}. ` +
                                 `${total} entries were written elsewhere. The console has the detail; freeing disk ` +
                                 'space and restoring again is the usual fix.' +
+                                (landed.length > 0
+                                    ? ' Until you reload this page, changes to what was restored are not kept and ' +
+                                      'sync waits.'
+                                    : '') +
                                 warnings
                         );
                         return;

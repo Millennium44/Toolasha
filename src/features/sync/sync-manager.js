@@ -4749,7 +4749,9 @@ class SyncManager {
         return (
             this.busy === opToken &&
             opToken > (this.lastCancelledToken || 0) &&
-            !(this._overtakenTokens?.has(opToken) ?? false)
+            !(this._overtakenTokens?.has(opToken) ?? false) &&
+            // Restored under it in another tab: it started before this one had heard
+            !storage.restoreTabs?.needsReload()
         );
     }
 
@@ -4849,6 +4851,14 @@ class SyncManager {
         if (this._restoring) {
             if (!silent) showToast('A backup is being restored. Sync again when it is done.', { kind: 'warn' });
             return { ok: false, reason: 'busy' };
+        }
+        // A pull now would put the gist's copy of what was left out of the backup beside the restored records (the
+        // list of upgrades a settings map already had, for one), and this page still holds the data from before
+        if (storage.restoreTabs?.needsReload()) {
+            if (!silent) showToast('A backup was restored. Reload this page, then sync.', { kind: 'warn' });
+            // The schedule is for a page that can sync
+            this._releaseLeadership();
+            return { ok: false, reason: 'restore-pending' };
         }
         let takingOver = false;
         let stuckHoldsLock = false;
