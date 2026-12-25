@@ -31,6 +31,38 @@ Prices you set yourself now count for the inputs, drops, stone and catalysts in 
 
 The watchlist, treasure tracker, transmute walk and Combat Sim key costs show ≥ when an item in the total has no price. Net worth also no longer takes market tax off a chest valued on its contents, which were already taxed.
 
+### Refined capes and mirrors are priced right
+
+- Refined capes no longer overcount the plain capes a Philosopher's Mirror route uses, so their value and your net worth can drop.
+- The enhancing panel's Mirror Cost for refined items now counts plain copies instead of refined ones.
+- The enhancement tracker's luck line, factors and expected cost are right on short runs, and queued enhancing limits by protections more accurately.
+
+### Crafting profit times every step of a chain
+
+- Items made from another crafted item now time each craft at its own speed and efficiency. Their profit usually reads a little higher.
+- Cooking and Brewing totals in the queue, tasks and action panel match Profit/hr when you wear the Invigoration talisman.
+- The tea and gear optimizers buy an input from the shop when that is cheaper, as the action tile does.
+
+### Weapon Switch and skilling goals give better advice
+
+- Weapon Switch no longer puts a skilling charm on a combat kit, and only offers abilities your Intelligence level lets you learn.
+- The Lab Sim's skilling goal plan counts selling a piece shared by several skills once, and no longer calls a goal unreachable when a stronger upgrade for the same slot gets there.
+
+### Smaller fixes to crafting, volume and Iron Bell figures
+
+- The achievement finisher counts all five Expert charms a Master charm needs.
+- Volume stats no longer split bought and sold using prices from before a gap, or an empty side of the book.
+- Craft & Enhance says when a row's traded volume was not looked up, and dungeon token tooltips when a craft suggestion's price is estimated.
+- The Iron Bell helper no longer queues foraging the essence you hold already covers.
+
+### Smaller fixes on screen
+
+- Combat Sim equipment names are no longer cut to a few letters on a phone.
+- The dungeon tracker's wave average and time left are right after a missed wave.
+- Opening another channel's mentions clears the first channel's badge.
+- Dragging a player color saves once, when you finish.
+- The game's Refresh button is hidden during a listing walk in any language.
+
 <!-- shipped in 3.105.0 -->
 
 ### Right prices for items new to the market
