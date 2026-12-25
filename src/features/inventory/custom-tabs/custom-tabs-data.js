@@ -2181,7 +2181,8 @@ export function addLoadoutBinding(config, tabId, loadoutName, items, loadoutId) 
     if (!result) return c;
     if (!result.tab.loadoutBindings) result.tab.loadoutBindings = {};
     const isNew = !Object.hasOwn(result.tab.loadoutBindings, loadoutName);
-    const existing = result.tab.loadoutBindings[loadoutName] || [];
+    // `isNew` is an own-key test: a loadout may be named "constructor"
+    const existing = isNew ? [] : result.tab.loadoutBindings[loadoutName] || [];
     // Merge new items into the binding (avoid duplicates)
     const merged = new Set(existing);
     for (const h of items) merged.add(h);

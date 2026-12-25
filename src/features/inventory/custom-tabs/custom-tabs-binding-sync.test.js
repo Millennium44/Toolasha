@@ -602,4 +602,10 @@ describe('a binding that records its loadout id', () => {
         c = addLoadoutBinding(c, 't', 'Main', [HAT], '12');
         expect(c.tabs[0].loadoutBindingIds).toBeUndefined();
     });
+
+    test('a loadout named like a word every object inherits can be bound', () => {
+        const c = { version: 1, tabs: [{ id: 't', name: 'T', items: [], children: [] }] };
+        const next = addLoadoutBinding(c, 't', 'constructor', [BRUSH], '11');
+        expect(next.tabs[0].loadoutBindings.constructor).toEqual([BRUSH]);
+    });
 });
