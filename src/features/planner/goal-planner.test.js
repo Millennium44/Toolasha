@@ -1068,6 +1068,30 @@ describe('createResourceLedger', () => {
         expect(stack.sustainable.gold).toBe(90_000_000);
     });
 
+    test('a gear goal that trains first claims its earning once, not once per training step', () => {
+        const ledger = createResourceLedger(0);
+        const train = (skillHrid) => ({
+            kind: 'train',
+            done: false,
+            goldDelta: 0,
+            details: { skillHrid, targetLevel: 50 },
+        });
+        ledger.record({
+            title: 'Gear',
+            type: 'equipment',
+            goal: { type: 'equipment', itemHrid: '/items/cape', enhancementLevel: 0 },
+            totals: { goldSpend: 0 },
+            steps: [
+                train('/skills/attack'),
+                train('/skills/defense'),
+                { kind: 'earn', done: false, details: { legs: [{ rate: stack, gold: 30_000_000 }] } },
+            ],
+        });
+
+        const view = ledger.view(context({ goldRates: () => [stack] }));
+        expect(view.rateClaims()).toMatchObject([{ claimed: 30_000_000, remaining: 60_000_000 }]);
+    });
+
     test('a step already done consumed nothing, so it claims nothing', () => {
         const ledger = createResourceLedger(0);
         ledger.record({

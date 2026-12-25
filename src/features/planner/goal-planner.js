@@ -851,7 +851,11 @@ function planParts(plan) {
             training: true,
             level: num(step.details.targetLevel),
             steps: [step],
+            // Its own, not the collections spread from `own`: those fill below, and would count once per part
             lines: [],
+            legs: [],
+            spent: new Map(),
+            worn: new Map(),
             need: step.done ? 0 : Math.max(0, -num(step.goldDelta)),
             unknown: !step.done && step.costKnown === false,
         });
