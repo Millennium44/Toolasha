@@ -35,6 +35,7 @@ import {
     dashToUnknown,
     isWorstFirst,
     singleFightHeaderSort,
+    sortUpgradeRows,
     SINGLE_FIGHT_BEST_DIR,
     normalizeViewChoices,
     resolveCardView,
@@ -10959,15 +10960,6 @@ class LabSimUI {
             community: { key: 'xpDelta', dir: 'desc' },
         };
 
-        const sortRows = (rows, key, dir) => {
-            rows.sort((a, b) => {
-                const av = a[key],
-                    bv = b[key];
-                if (typeof av === 'string') return dir === 'asc' ? av.localeCompare(bv) : bv.localeCompare(av);
-                return dir === 'asc' ? av - bv : bv - av;
-            });
-        };
-
         const arrow = (dir) => (dir === 'asc' ? ' \u25B2' : ' \u25BC');
 
         /**
@@ -11379,9 +11371,9 @@ class LabSimUI {
                 row.requirementHtml = upgradeRequirementHtml(row.result);
                 row.detailHtml = this._renderUpgradeCostDetail(row.result, analysisResult?.baseline);
             }
-            sortRows(tokenRows, sortState.token.key, sortState.token.dir);
-            sortRows(goldRows, sortState.gold.key, sortState.gold.dir);
-            sortRows(communityRows, sortState.community.key, sortState.community.dir);
+            sortUpgradeRows(tokenRows, sortState.token.key, sortState.token.dir);
+            sortUpgradeRows(goldRows, sortState.gold.key, sortState.gold.dir);
+            sortUpgradeRows(communityRows, sortState.community.key, sortState.community.dir);
             const asCards = this._labView() === 'cards';
             let html = '';
             if (this._restoredUpgradeAt) {
@@ -12799,7 +12791,9 @@ class LabSimUI {
                 triesDelta: r.triesDelta ?? 0,
                 triesDeltaStr: Number.isFinite(r.triesDelta)
                     ? (r.triesDelta > 0 ? '+' : '') + r.triesDelta.toFixed(2)
-                    : '\u2014',
+                    : r.triesDelta === -Infinity
+                      ? '-\u221e'
+                      : '\u2014',
                 triesDeltaColor: r.triesDelta < -1e-9 ? '#4caf50' : r.triesDelta > 1e-9 ? '#f44336' : '#888',
                 keptNote: kept.length
                     ? r.candidate?.keptUnreached
@@ -12901,15 +12895,6 @@ class LabSimUI {
             gold: roomLevels ? { key: 'roomLevelDelta', dir: 'desc' } : { key: 'goldPerPct', dir: 'asc' },
             guild: roomLevels ? { key: 'roomLevelDelta', dir: 'desc' } : { key: 'goldPerPct', dir: 'asc' },
             community: { key: 'deltaVal', dir: 'desc' },
-        };
-
-        const sortRows = (rows, key, dir) => {
-            rows.sort((a, b) => {
-                const av = a[key],
-                    bv = b[key];
-                if (typeof av === 'string') return dir === 'asc' ? av.localeCompare(bv) : bv.localeCompare(av);
-                return dir === 'asc' ? av - bv : bv - av;
-            });
         };
 
         const arrow = (dir) => (dir === 'asc' ? ' \u25B2' : ' \u25BC');
@@ -13453,7 +13438,8 @@ class LabSimUI {
                         label: '\u0394Tries',
                         band: 'delta',
                         html: (row) => row.triesDeltaStr,
-                        tone: (row) => signTone(row.triesDelta, { lowerIsBetter: true }),
+                        tone: (row) =>
+                            row.triesDelta === -Infinity ? 'good' : signTone(row.triesDelta, { lowerIsBetter: true }),
                         title: 'Change in those tries; negative is better.',
                     },
                     ...levelColumns,
@@ -13467,10 +13453,10 @@ class LabSimUI {
                 row.requirementHtml = upgradeRequirementHtml(row.result);
                 row.detailHtml = this._renderClearRateCostDetail(row.result, baseline);
             }
-            sortRows(tokenRows, sortState.token.key, sortState.token.dir);
-            sortRows(goldRows, sortState.gold.key, sortState.gold.dir);
-            sortRows(guildRows, sortState.guild.key, sortState.guild.dir);
-            sortRows(communityRows, sortState.community.key, sortState.community.dir);
+            sortUpgradeRows(tokenRows, sortState.token.key, sortState.token.dir);
+            sortUpgradeRows(goldRows, sortState.gold.key, sortState.gold.dir);
+            sortUpgradeRows(guildRows, sortState.guild.key, sortState.guild.dir);
+            sortUpgradeRows(communityRows, sortState.community.key, sortState.community.dir);
             const asCards = this._labView() === 'cards';
             const baselineXp = baseline?.xpPerRoom || 0;
             let html = checked ? '' : this._labViewSwitchHtml();

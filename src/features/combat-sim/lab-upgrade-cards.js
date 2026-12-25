@@ -114,6 +114,25 @@ export function singleFightHeaderSort(key) {
 }
 
 /**
+ * Sort the rows of a single-fight or skilling table in place. A change in tries nobody can state (a room that is
+ * never cleared, before and after) is NaN and stays last whichever way the column runs. Minus Infinity is a real
+ * figure: an upgrade that opens a room no try cleared. An unknown cost is Infinity and sorts as the dearest.
+ * @param {Array<Object>} rows - Built table rows
+ * @param {string} key - The column
+ * @param {'asc'|'desc'} dir
+ */
+export function sortUpgradeRows(rows, key, dir) {
+    const sign = dir === 'asc' ? 1 : -1;
+    rows.sort((a, b) => {
+        const av = a[key];
+        const bv = b[key];
+        if (typeof av === 'string') return sign * av.localeCompare(bv);
+        if (Number.isNaN(av) || Number.isNaN(bv)) return Number(Number.isNaN(av)) - Number(Number.isNaN(bv));
+        return av === bv ? 0 : sign * (av - bv);
+    });
+}
+
+/**
  * Whether a table is ordered with the good news last.
  * @param {{key: string, dir: string}|null} state - The sort in force
  * @param {Object} bestDir - Column key → the direction that puts the best first
