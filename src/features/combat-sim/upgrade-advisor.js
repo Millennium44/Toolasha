@@ -4559,6 +4559,21 @@ function withSaleTaxOf(candidate, read) {
 }
 
 /**
+ * The sell-side price of a piece, null when it cannot be sold at all.
+ *
+ * With no quote the resolver answers a +0 with what it costs to craft. For gear the market does not take (a
+ * refined cape) that is no sale: nobody can pay it, so the piece is worth nothing as a trade-in, as it already
+ * is at every other level. A custom price still stands, as the player's own answer.
+ * @param {string} hrid - Item HRID
+ * @param {number} level - Enhancement level
+ * @returns {Object} As `resolveItemPrice`
+ */
+function resolveSale(hrid, level) {
+    const resolved = resolveItemPrice(hrid, { context: 'profit', side: 'sell', enhancementLevel: level });
+    return resolved?.production && isSelfEnhancedItem(hrid) ? { ...resolved, price: null, missing: true } : resolved;
+}
+
+/**
  * What a piece sells for after tax, for weighing a route that gives that sale up.
  *
  * On the profit pricing mode's sell side (the bid when conservative or patient buy, the ask in hybrid or
@@ -4569,7 +4584,7 @@ function withSaleTaxOf(candidate, read) {
  * @returns {number} After-tax sale value, 0 when unpriced
  */
 function sellValue(hrid, level) {
-    return saleProceeds(resolveItemPrice(hrid, { context: 'profit', side: 'sell', enhancementLevel: level }));
+    return saleProceeds(resolveSale(hrid, level));
 }
 
 /**
@@ -4578,10 +4593,11 @@ function sellValue(hrid, level) {
  * `noSalePrice`; the row is still charged the full buy, the conservative reading.
  * @param {string} hrid - Item HRID
  * @param {number} level - Enhancement level
- * @returns {boolean} True when a sell price exists (a quote, a custom price or a production cost)
+ * @returns {boolean} True when a sell price exists (a quote, a custom price or, for gear the
+ *   market takes, a production cost)
  */
 function hasSalePrice(hrid, level) {
-    const resolved = resolveItemPrice(hrid, { context: 'profit', side: 'sell', enhancementLevel: level });
+    const resolved = resolveSale(hrid, level);
     return resolved?.price > 0 && !resolved.partial;
 }
 
@@ -8952,11 +8968,7 @@ function explainLabCandidateCostAtTax(candidate, gameData, isSelf, route = true)
 
     const nameOf = (hrid) => gameData?.itemDetailMap?.[hrid]?.name || hrid.split('/').pop().replace(/_/g, ' ');
     detail.kept = candidate.keptItems.map((item) => {
-        const resolved = resolveItemPrice(item.hrid, {
-            context: 'profit',
-            side: 'sell',
-            enhancementLevel: item.enhancementLevel || 0,
-        });
+        const resolved = resolveSale(item.hrid, item.enhancementLevel || 0);
         const { price } = resolved;
         return {
             hrid: item.hrid,
