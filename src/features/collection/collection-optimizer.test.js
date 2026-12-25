@@ -721,6 +721,13 @@ describe("the maintainer's Amber row: Decompose 1472× Earrings Of Essence Find,
         expect(buyQuote(route.purchase, 3).feasible).toBe(false);
     });
 
+    test('the panel says held materials are still priced', async () => {
+        drawCollectionsTab();
+        optimizer.initialize();
+        await vi.waitFor(() => expect(document.querySelectorAll('.toolasha-collopt-row').length).toBeGreaterThan(0));
+        expect(document.body.textContent).toContain('priced on your Buy side whether or not you already hold them');
+    });
+
     test('moving the Buy/Sell dropdowns prices the routes again', async () => {
         drawCollectionsTab();
         optimizer.initialize();

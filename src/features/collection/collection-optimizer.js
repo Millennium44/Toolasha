@@ -1494,7 +1494,8 @@ class CollectionOptimizer {
             el(
                 'span',
                 '',
-                'Buying on the market does not collect an item. Net gold: + earns, \u2212 costs, counting the ' +
+                'Buying on the market does not collect an item. Crafting materials are priced on your Buy side ' +
+                    'whether or not you already hold them. Net gold: + earns, \u2212 costs, counting the ' +
                     'other outputs as sold on your Sell side (see the Buy/Sell dropdowns) after tax, as many as the market takes ' +
                     'in a week. A bought source is priced on your Buy side, up its order book where you have opened it ' +
                     'and are buying at the ask, and a step needing more of it than the market trades in a week is ' +
