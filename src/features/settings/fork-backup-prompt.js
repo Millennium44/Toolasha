@@ -22,7 +22,7 @@
 
 import storage from '../../core/storage.js';
 import { askChoice } from '../../utils/choice-dialog.js';
-import { exportEverythingJSON } from '../../utils/full-backup.js';
+import { exportEverythingJSON, leftOutText } from '../../utils/full-backup.js';
 import { downloadFile } from '../../utils/csv-export.js';
 import { showToast } from '../../utils/toast.js';
 
@@ -80,8 +80,9 @@ async function maybeShow() {
 
         if (choice === 'backup') {
             let json;
+            const leftOut = [];
             try {
-                json = await exportEverythingJSON();
+                json = await exportEverythingJSON({ leftOut });
             } catch (error) {
                 // Not marked as prompted, so the offer comes back; say so rather than leave a silent skip
                 console.error('[ForkBackupPrompt] The backup failed:', error);
@@ -94,7 +95,19 @@ async function maybeShow() {
                 return;
             }
             const stamp = new Date().toISOString().slice(0, 10);
-            downloadFile(`toolasha-backup-${stamp}.json`, json, 'application/json;charset=utf-8;');
+            const missing = leftOutText(leftOut);
+            downloadFile(
+                `toolasha-backup-${stamp}${missing ? '-incomplete' : ''}.json`,
+                json,
+                'application/json;charset=utf-8;'
+            );
+            if (missing) {
+                showToast(
+                    `This backup is not complete. Left out, because they are damaged on this device: ${missing}. ` +
+                        'Everything else was saved.',
+                    { kind: 'warn', duration: 0 }
+                );
+            }
         }
 
         await storage.set(PROMPTED_KEY, true, 'settings', true);

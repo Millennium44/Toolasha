@@ -8,7 +8,7 @@
  */
 
 import storage from '../core/storage.js';
-import { restoredTombstones } from './chunked-history.js';
+import { chunkDeletionsKey, restoredTombstones } from './chunked-history.js';
 import { flushPersistedRecords } from './persisted-record.js';
 import { isLiveSafeKey, isLivePullSafeKey } from './sync-merge-registry.js';
 
@@ -145,7 +145,13 @@ const LATCH_COMPANIONS = {
  * To bring such rows back on purpose, import them again: an import stamps them after the deletion.
  */
 const CHUNKED_TOMBSTONES = {
-    marketListings: [{ records: 'marketListingArchiveRec_', tombstones: 'marketListingArchiveRecTomb_' }],
+    marketListings: [
+        {
+            records: 'marketListingArchiveRec_',
+            tombstones: 'marketListingArchiveRecTomb_',
+            gone: 'marketListingArchiveGone_',
+        },
+    ],
 };
 
 /**
@@ -592,18 +598,128 @@ async function landPendingWrites() {
     }
 }
 
+/** A whole-store read's error that says a record is gone from disk. As in `sync-payload.js`, kept in step by hand */
+const DAMAGED_READ_ERROR = /NotReadableError|underlying storage containing the requested data could not be read/i;
+
 /**
  * Read one store for a backup, failing when the read was not complete.
+ *
+ * One record damaged on disk fails every whole read of its store. By sync's rule (`readWholeStore` in
+ * `sync-payload.js`) only a failure that says so is read around, key by key, and only damaged records may be
+ * missing from that read; an abort, a timeout or a lost connection still fails the backup. Each record left out
+ * is named to the caller, which must say so: a file missing data must never pass for a whole one.
  * @param {string} storeName - Object store name
+ * @param {Array<{store: string, records: number, keys: Array<string>}>} leftOut - Filled with what was left out
  * @returns {Promise<Object>} The store's rows, exclusions stripped
  * @throws {Error} Naming the store when the read failed, aborted or was cut short
  */
-async function readStoreForBackup(storeName) {
+async function readStoreForBackup(storeName, leftOut) {
     const read = await storage.getAllChecked(storeName);
-    if (!read?.ok) {
-        throw new Error(`could not read store "${storeName}" completely (${read?.error || 'unknown error'})`);
+    if (read?.ok) return stripExcludedKeys(storeName, read.rows);
+    const scan =
+        DAMAGED_READ_ERROR.test(String(read?.error || '')) && typeof storage.readStoreKeyByKey === 'function'
+            ? await storage.readStoreKeyByKey(storeName)
+            : null;
+    if (!scan?.ok || !isRecordMap(scan.rows) || !Array.isArray(scan.damaged)) {
+        const reason = (scan && !scan.ok && scan.error) || read?.error || 'unknown error';
+        throw new Error(`could not read store "${storeName}" completely (${reason})`);
     }
-    return stripExcludedKeys(storeName, read.rows);
+    // A record no backup carries is not missing from this one
+    const named = Object.fromEntries(scan.damaged.map((key) => [String(key), true]));
+    const keys = Object.keys(stripExcludedKeys(storeName, named));
+    if (keys.length > 0) {
+        console.warn(`[FullBackup] Left out of the backup, damaged on disk, in ${storeName}:`, keys.join(', '));
+        leftOut.push({ store: storeName, records: keys.length, keys });
+    }
+    return stripExcludedKeys(storeName, scan.rows);
+}
+
+/**
+ * What a backup says it was saved without, in words.
+ * @param {*} leftOut - A backup's `leftOut`, or the list `exportEverythingJSON` filled
+ * @returns {string} "xpHistory (2 records), settings (1 record)", or '' when nothing was left out
+ */
+export function leftOutText(leftOut) {
+    if (!Array.isArray(leftOut)) return '';
+    return leftOut
+        .filter((entry) => entry?.store && entry.records > 0)
+        .map((entry) => `${entry.store} (${entry.records} ${entry.records === 1 ? 'record' : 'records'})`)
+        .join(', ');
+}
+
+/**
+ * Records whose deletions live under other keys, beyond the pairs above: for a record a backup was saved without,
+ * the carried keys that would act on the copy this device holds. `per` says the key continues with the record's
+ * own suffix. Literal names, duplicated for the same reason as {@link TOMBSTONE_COMPANIONS}.
+ */
+const ACTING_KEYS = {
+    settings: [{ record: 'script_settingsMap', acting: ['settings_changedAt_script_settingsMap'], per: true }],
+    unifiedRuns: [{ record: 'allRuns', acting: ['allRunsDeleted', 'allRunsClearedAt', 'allRunsClearKeep'] }],
+};
+
+/**
+ * What a restore must leave alone because the backup was saved without some records.
+ *
+ * Not writing a missing record is not enough. Its deletions (or a settings map's change stamps) may be in the file,
+ * and writing those over a device whose copy is healthy would hide or undo rows of a record the backup never had.
+ * @param {string} storeName - Object store
+ * @param {*} leftOut - The payload's `leftOut`
+ * @returns {{records: Set<string>, acting: Set<string>}} The records left out, and the carried keys that act on them
+ */
+function leftOutKeys(storeName, leftOut) {
+    const records = new Set();
+    const acting = new Set();
+    for (const entry of Array.isArray(leftOut) ? leftOut : []) {
+        if (entry?.store !== storeName || !Array.isArray(entry.keys)) continue;
+        for (const key of entry.keys) records.add(String(key));
+    }
+    for (const key of records) {
+        for (const { record, tombstones } of [
+            ...(TOMBSTONE_COMPANIONS[storeName] || []),
+            ...(LATCH_COMPANIONS[storeName] || []),
+        ]) {
+            if (key === record || key.startsWith(`${record}_`)) acting.add(`${tombstones}${key.slice(record.length)}`);
+        }
+        for (const { records: prefix, tombstones, gone } of CHUNKED_TOMBSTONES[storeName] || []) {
+            const charId = chunkedRecordCharId(key, prefix);
+            if (charId) acting.add(`${tombstones}${charId}`).add(`${gone}${charId}`);
+        }
+        const deletions = chunkDeletionsKey(storeName, key);
+        if (deletions) acting.add(deletions);
+        for (const { record, acting: names, per } of ACTING_KEYS[storeName] || []) {
+            if (per ? !key.startsWith(record) : key !== record) continue;
+            for (const name of names) acting.add(per ? `${name}${key.slice(record.length)}` : name);
+        }
+    }
+    return { records, acting };
+}
+
+/**
+ * `entries` without some keys.
+ * @param {Record<string, *>} entries - Not mutated
+ * @param {...Set<string>} sets - Keys to leave out
+ * @returns {Record<string, *>} `entries` itself when it holds none of them
+ */
+function withoutKeys(entries, ...sets) {
+    const drops = (key) => sets.some((set) => set.has(key));
+    if (!Object.keys(entries || {}).some(drops)) return entries;
+    return Object.fromEntries(Object.entries(entries).filter(([key]) => !drops(key)));
+}
+
+/**
+ * A backup without the keys a restore of it leaves alone (see {@link leftOutKeys}), for whatever records which keys
+ * the restore wrote: sync's next merge takes those as this device's newer copy.
+ * @param {Object} payload - Backup payload, not mutated
+ * @returns {Object} `payload` itself when the backup was saved whole
+ */
+export function restoredPart(payload) {
+    if (!Array.isArray(payload?.leftOut) || !payload.stores) return payload;
+    const stores = {};
+    for (const [storeName, entries] of Object.entries(payload.stores)) {
+        const { records, acting } = leftOutKeys(storeName, payload.leftOut);
+        stores[storeName] = withoutKeys(entries, records, acting);
+    }
+    return { ...payload, stores };
 }
 
 /**
@@ -616,9 +732,14 @@ async function readStoreForBackup(storeName) {
  * read, serialized, and released before the next is read, so what is held is
  * the finished text plus one store.
  *
+ * A record damaged on disk is left out and named at the end of the file (`leftOut`, absent from a whole backup)
+ * and in `leftOut` here; the caller tells the player.
+ *
+ * @param {{leftOut?: Array<{store: string, records: number, keys: Array<string>}>}} [report] - `leftOut`: filled
+ *   with what the file was saved without
  * @returns {Promise<string>} The backup file's contents
  */
-export async function exportEverythingJSON() {
+export async function exportEverythingJSON({ leftOut = [] } = {}) {
     // A record holding its newest changes in memory for a delayed write lands them first
     await landPendingWrites();
     const storeNames = await listBackupStores();
@@ -632,12 +753,12 @@ export async function exportEverythingJSON() {
 
     let first = true;
     for (const storeName of storeNames) {
-        const entries = await readStoreForBackup(storeName);
+        const entries = await readStoreForBackup(storeName, leftOut);
         parts.push(`${first ? '' : ','}${JSON.stringify(storeName)}:${JSON.stringify(entries)}`);
         first = false;
     }
 
-    parts.push('}}');
+    parts.push(leftOut.length > 0 ? `},"leftOut":${JSON.stringify(leftOut)}}` : '}}');
     return parts.join('');
 }
 
@@ -647,23 +768,26 @@ export async function exportEverythingJSON() {
  * The object form, for callers that want to inspect the payload rather than
  * write it to a file. Anything writing it to a file should prefer
  * `exportEverythingJSON()`, which never materializes both forms at once.
- * @returns {Promise<{formatVersion: number, exportedAt: string, stores: Record<string, Record<string, *>>}>}
- *   Backup payload
+ * @returns {Promise<{formatVersion: number, exportedAt: string, stores: Record<string, Record<string, *>>,
+ *   leftOut?: Array<{store: string, records: number, keys: Array<string>}>}>}
+ *   Backup payload; `leftOut` only when damaged records could not be saved in it
  */
 export async function exportEverything() {
     await landPendingWrites();
     const storeNames = await listBackupStores();
     assertConnected(storeNames);
     const stores = {};
+    const leftOut = [];
 
     for (const storeName of storeNames) {
-        stores[storeName] = await readStoreForBackup(storeName);
+        stores[storeName] = await readStoreForBackup(storeName, leftOut);
     }
 
     return {
         formatVersion: FORMAT_VERSION,
         exportedAt: new Date().toISOString(),
         stores,
+        ...(leftOut.length > 0 ? { leftOut } : {}),
     };
 }
 
@@ -764,7 +888,13 @@ export async function importEverything(payload, options = {}) {
             // exclusion list, can still carry one of these, and writing it here
             // would plant it on this device exactly as if it had been recorded
             // locally.
-            const stripped = stripExcludedKeys(storeName, payloadStores[storeName]);
+            // Nor a record the backup was saved without, or a carried key that would act on this device's copy of it
+            const untouched = leftOutKeys(storeName, payload.leftOut);
+            const stripped = withoutKeys(
+                stripExcludedKeys(storeName, payloadStores[storeName]),
+                untouched.records,
+                untouched.acting
+            );
             // Before the reconcile reads them: the copy a tombstone landing since is told apart from
             const tombstoneBases = await readTombstoneBases(
                 storeName,
@@ -772,7 +902,11 @@ export async function importEverything(payload, options = {}) {
                 options.tombstoneBase?.[storeName]
             );
             const reconciled = await reconcileRestoredTombstones(storeName, stripped);
-            const entries = options.liveSafeMerge ? reconciled : await clearDeletionsOfRestored(storeName, reconciled);
+            // The reconciling may have added a deletions key that is itself one of the records left out
+            const entries = withoutKeys(
+                options.liveSafeMerge ? reconciled : await clearDeletionsOfRestored(storeName, reconciled),
+                untouched.records
+            );
             const want = Object.keys(entries).length;
             // The restore is the one writer the latch is not protecting against
             // — it is what the latch is protecting. A second pull in the same

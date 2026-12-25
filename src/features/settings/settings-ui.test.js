@@ -49,6 +49,9 @@ const mocks = vi.hoisted(() => ({
     choiceCalls: [],
     /** What the reset flow actually cleared, in order */
     resets: [],
+    /** Damaged records the backup had to leave out, and the names of the files saved */
+    leftOut: [],
+    downloads: [],
     /** What `importEverything` reports back to the restore flow */
     importResult: { restored: {}, expected: {}, failed: [], complete: true },
     /** The store lists handed to `syncManager.noteFullRestore`, in call order */
@@ -553,7 +556,8 @@ vi.mock('../sync/sync-manager.js', () => ({
             };
         },
         prepareFullRestore: () => {},
-        noteFullRestore: async (_payload, stores) => {
+        noteFullRestore: async (payload, stores) => {
+            mocks.notedPayload = payload;
             mocks.restoreNotes.push(stores);
             return mocks.noteRecorded;
         },
@@ -573,10 +577,15 @@ vi.mock('../../utils/enhancement-config.js', () => ({
     getDetectedGearSettings: () => ({}),
     getEnhancingParams: () => ({}),
 }));
-vi.mock('../../utils/full-backup.js', () => ({
+vi.mock('../../utils/full-backup.js', async (importOriginal) => ({
+    leftOutText: (await importOriginal()).leftOutText,
+    restoredPart: (await importOriginal()).restoredPart,
     reconcileRepairedTombstones: async (_store, entries) => ({ entries, read: {} }),
     tombstoneCompanionKey: () => null,
-    exportEverythingJSON: async () => '{}',
+    exportEverythingJSON: async ({ leftOut }) => {
+        leftOut.push(...mocks.leftOut);
+        return '{}';
+    },
     importEverything: async () => mocks.importResult,
 }));
 const reloadPrompts = vi.hoisted(() => []);
@@ -586,7 +595,7 @@ vi.mock('../../core/reload-log.js', () => ({
         return { settle: () => {} };
     },
 }));
-vi.mock('../../utils/csv-export.js', () => ({ downloadFile: () => {} }));
+vi.mock('../../utils/csv-export.js', () => ({ downloadFile: (name) => mocks.downloads.push(name) }));
 vi.mock('../../utils/choice-dialog.js', () => ({
     askChoice: async (options) => {
         mocks.choiceCalls.push(options);
@@ -2275,6 +2284,48 @@ describe('restoring a backup says whether it worked', () => {
         };
         await restore({ formatVersion: 1, stores: { settings: {}, newerStore: {} } });
         expect(globalThis.alert.mock.calls.at(-1)[0]).toContain('Not restored: newerStore (7)');
+    });
+
+    test('a backup saved without damaged records says so before and after the restore', async () => {
+        mocks.importResult = { restored: { settings: 12 }, expected: { settings: 12 }, failed: [], complete: true };
+        const leftOut = [{ store: 'xpHistory', records: 2, keys: ['a', 'b'] }];
+        await restore({ formatVersion: 1, stores: { settings: {} }, leftOut });
+
+        expect(mocks.choiceCalls.at(-1).message).toContain('not complete. Saved without: xpHistory (2 records)');
+        expect(globalThis.alert.mock.calls.at(-1)[0]).toContain('xpHistory (2 records)');
+
+        await restore({ formatVersion: 1, stores: { settings: {} } });
+        expect(mocks.choiceCalls.at(-1).message).not.toContain('not complete');
+        expect(globalThis.alert.mock.calls.at(-1)[0]).not.toContain('Not in this backup');
+    });
+
+    test('sync is not told a key was restored that the restore left alone', async () => {
+        mocks.importResult = { restored: { unifiedRuns: 1 }, expected: { unifiedRuns: 1 }, failed: [], complete: true };
+        await restore({
+            formatVersion: 1,
+            stores: { unifiedRuns: { allRunsDeleted: [{ id: 'old', at: 1 }], other: 1 } },
+            leftOut: [{ store: 'unifiedRuns', records: 1, keys: ['allRuns'] }],
+        });
+        expect(mocks.notedPayload.stores).toEqual({ unifiedRuns: { other: 1 } });
+    });
+
+    test('Back Up Everything names what it had to leave out, on screen and in the file name', async () => {
+        const button = document.createElement('button');
+        mocks.leftOut = [{ store: 'xpHistory', records: 1, keys: ['a'] }];
+        try {
+            await settingsUI.handleFullBackup(button);
+        } finally {
+            mocks.leftOut = [];
+        }
+        expect(button.textContent).toBe('Saved, incomplete');
+        expect(mocks.downloads.at(-1)).toMatch(/-incomplete\.json$/);
+        expect(globalThis.alert.mock.calls.at(-1)[0]).toContain('xpHistory (1 record)');
+
+        globalThis.alert.mockClear();
+        await settingsUI.handleFullBackup(button);
+        expect(button.textContent).toBe('Saved ✓');
+        expect(mocks.downloads.at(-1)).not.toContain('incomplete');
+        expect(globalThis.alert).not.toHaveBeenCalled();
     });
 
     test('a restore that latched stores is logged as a restore prompt naming them', async () => {

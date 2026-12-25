@@ -2,7 +2,7 @@
  * Tests for full-backup.js (whole-database export/import)
  */
 
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
 let db = new Map(); // storeName -> Map(key -> value)
 
@@ -50,6 +50,7 @@ const {
     stripExcludedKeys,
     tombstoneCompanionKey,
     latchKeysFor,
+    leftOutText,
 } = await import('./full-backup.js');
 const storageMock = (await import('../core/storage.js')).default;
 
@@ -1221,6 +1222,143 @@ describe('importEverything - what it could not place', () => {
             );
         } finally {
             delete storageMock.db;
+        }
+    });
+});
+
+describe('a record damaged on disk is left out of a backup and named', () => {
+    /** store -> damaged keys of the device the test is on */
+    let damaged;
+    const DAMAGE = 'NotReadableError: The requested file could not be read';
+
+    beforeEach(() => {
+        damaged = { xpHistory: ['2026-01-01'] };
+        storageMock.getAllChecked.mockImplementation((name) =>
+            Promise.resolve(
+                damaged[name]?.length
+                    ? { ok: false, error: DAMAGE }
+                    : { ok: true, rows: Object.fromEntries(db.get(name) || new Map()) }
+            )
+        );
+        storageMock.readStoreKeyByKey = vi.fn((name) =>
+            Promise.resolve({
+                ok: true,
+                rows: Object.fromEntries([...db.get(name)].filter(([key]) => !damaged[name].includes(key))),
+                damaged: damaged[name],
+            })
+        );
+        storageMock.tryGet = vi.fn((key, name) =>
+            Promise.resolve(
+                damaged[name]?.includes(key)
+                    ? null
+                    : { found: db.get(name)?.has(key) === true, value: db.get(name)?.get(key) }
+            )
+        );
+    });
+
+    afterEach(() => {
+        delete storageMock.readStoreKeyByKey;
+        delete storageMock.tryGet;
+    });
+
+    test('the file finishes with everything else, and says which store and how many', async () => {
+        const leftOut = [];
+        const parsed = JSON.parse(await exportEverythingJSON({ leftOut }));
+        const want = [{ store: 'xpHistory', records: 1, keys: ['2026-01-01'] }];
+
+        expect(parsed.stores).toEqual({
+            settings: { theme: 'dark' },
+            xpHistory: { '2026-01-02': { mining: 200 } },
+            dungeonRuns: { run1: { boss: 'X' } },
+        });
+        expect(parsed.leftOut).toEqual(want);
+        expect(leftOut).toEqual(want);
+        expect((await exportEverything()).leftOut).toEqual(want);
+        expect(leftOutText(leftOut)).toBe('xpHistory (1 record)');
+    });
+
+    test('a whole backup says nothing of the sort', async () => {
+        damaged = {};
+        expect(JSON.parse(await exportEverythingJSON())).not.toHaveProperty('leftOut');
+        expect(await exportEverything()).not.toHaveProperty('leftOut');
+        expect(leftOutText(undefined)).toBe('');
+    });
+
+    test('a damaged record no backup carries is not reported missing', async () => {
+        damaged = { settings: ['toolasha_local_chatHistory'] };
+        expect(JSON.parse(await exportEverythingJSON())).not.toHaveProperty('leftOut');
+    });
+
+    test('any failure but a damaged record still fails the backup', async () => {
+        storageMock.readStoreKeyByKey.mockImplementation(() => Promise.resolve({ ok: false, error: 'read timed out' }));
+        await expect(exportEverythingJSON()).rejects.toThrow(/xpHistory.*read timed out/);
+
+        storageMock.getAllChecked.mockImplementation(() => Promise.resolve({ ok: false, error: 'AbortError' }));
+        storageMock.readStoreKeyByKey.mockClear();
+        await expect(exportEverythingJSON()).rejects.toThrow(/AbortError/);
+        expect(storageMock.readStoreKeyByKey).not.toHaveBeenCalled();
+    });
+
+    test('restoring it leaves the record as this device holds it', async () => {
+        const payload = JSON.parse(await exportEverythingJSON());
+        damaged = {};
+        db.get('xpHistory').set('2026-01-01', { mining: 999 });
+        db.get('xpHistory').delete('2026-01-02');
+
+        const result = await importEverything(payload);
+
+        expect(result.complete).toBe(true);
+        expect(Object.fromEntries(db.get('xpHistory'))).toEqual({
+            '2026-01-01': { mining: 999 },
+            '2026-01-02': { mining: 200 },
+        });
+    });
+
+    test('a deletions record that was left out is not written anew beside the record it belongs to', async () => {
+        const stones = 'enhancementTracker_sessionTombstones';
+        db.set('settings', new Map([['enhancementTracker_sessions', { s1: { id: 's1' } }], [stones, { s2: 5 }]])); // prettier-ignore
+        damaged = { settings: [stones] };
+        const payload = JSON.parse(await exportEverythingJSON());
+
+        // The same device, the record still unreadable; then one where it reads
+        await importEverything(payload);
+        expect(db.get('settings').get(stones)).toEqual({ s2: 5 });
+        damaged = {};
+        db.get('settings').set(stones, { s1: 7, s2: 5 });
+        await importEverything(payload);
+        expect(db.get('settings').get(stones)).toEqual({ s1: 7, s2: 5 });
+    });
+
+    test.each([
+        ['settings', 'enhancementTracker_sessions', ['enhancementTracker_sessionTombstones']],
+        ['settings', 'script_settingsMap_c1', ['settings_changedAt_script_settingsMap_c1']],
+        ['marketListings', 'marketListingTimestamps_c1', ['marketListingGraves_c1']],
+        [
+            'marketListings',
+            'marketListingArchiveRec_c1_2026-08',
+            ['marketListingArchiveRecTomb_c1', 'marketListingArchiveGone_c1'],
+        ],
+        ['unifiedRuns', 'allRuns', ['allRunsDeleted', 'allRunsClearedAt', 'allRunsClearKeep']],
+    ])('%s: with %s left out, the carried keys that would act on it stay out too', async (store, record, acting) => {
+        const carried = Object.fromEntries(acting.map((key) => [key, { old: 1 }]));
+        const mine = Object.fromEntries(acting.map((key) => [key, { mine: 1 }]));
+        damaged = {};
+        db = new Map([[store, new Map([[record, { healthy: 1 }], ...Object.entries(mine)])]]);
+
+        await importEverything({
+            formatVersion: 1,
+            stores: { [store]: { ...carried, other: 1 } },
+            leftOut: [{ store, records: 1, keys: [record] }],
+        });
+
+        expect(Object.fromEntries(db.get(store))).toEqual({ [record]: { healthy: 1 }, ...mine, other: 1 });
+    });
+
+    test('a left-out list it cannot read is ignored, not thrown on', async () => {
+        for (const leftOut of ['x', [null], [{ store: 'settings' }], { store: 'settings' }]) {
+            const result = await importEverything({ formatVersion: 1, stores: { settings: { a: 1 } }, leftOut });
+            expect(result.complete).toBe(true);
+            expect(leftOutText(leftOut)).toBe('');
         }
     });
 });

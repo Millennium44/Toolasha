@@ -74,7 +74,7 @@ import {
 } from './character-modes.js';
 import { createDiagnosticsSection } from './diagnostics-section.js';
 import { watchDamagedRecords } from './damaged-records.js';
-import { exportEverythingJSON, importEverything } from '../../utils/full-backup.js';
+import { exportEverythingJSON, importEverything, leftOutText, restoredPart } from '../../utils/full-backup.js';
 import { downloadFile } from '../../utils/csv-export.js';
 import { askChoice } from '../../utils/choice-dialog.js';
 import { recordReloadPrompt } from '../../core/reload-log.js';
@@ -2234,14 +2234,23 @@ class SettingsUI {
             button.textContent = 'Exporting…';
             // Serialized store by store: the object form of a large database
             // plus its stringification is two copies of everything at once
-            const json = await exportEverythingJSON();
+            const leftOut = [];
+            const json = await exportEverythingJSON({ leftOut });
+            const missing = leftOutText(leftOut);
             const stamp = new Date().toISOString().slice(0, 10);
             downloadFile(
-                `toolasha-backup-${stamp}${backupCharacterSuffix()}.json`,
+                `toolasha-backup-${stamp}${backupCharacterSuffix()}${missing ? '-incomplete' : ''}.json`,
                 json,
                 'application/json;charset=utf-8;'
             );
-            button.textContent = 'Saved ✓';
+            button.textContent = missing ? 'Saved, incomplete' : 'Saved ✓';
+            if (missing) {
+                alert(
+                    `This backup is not complete. Left out, because they are damaged on this device: ${missing}. ` +
+                        'Everything else was saved. Keep any older backup that may still hold them; ' +
+                        'Settings → Diagnostics names each one.'
+                );
+            }
         } catch (error) {
             console.error('[SettingsUI] Full backup failed:', error);
             button.textContent = 'Failed';
@@ -2270,13 +2279,18 @@ class SettingsUI {
                     alert('That file does not look like a Toollennium backup.');
                     return;
                 }
+                const missing = leftOutText(payload.leftOut);
                 const when = payload.exportedAt ? new Date(payload.exportedAt).toLocaleString() : 'unknown date';
                 const confirmed = await askChoice({
                     title: 'Restore backup',
                     message:
                         `Backup from ${when}, covering ${stores.length} data stores ` +
                         `(${stores.slice(0, 5).join(', ')}${stores.length > 5 ? ', …' : ''}). ` +
-                        'Restoring overwrites the stored copies of everything it contains.',
+                        'Restoring overwrites the stored copies of everything it contains.' +
+                        (missing
+                            ? `\n\nThis backup is not complete. Saved without: ${missing}. Those records stay as ` +
+                              'they are on this device.'
+                            : ''),
                     choices: [
                         { value: 'restore', label: 'Restore', tone: 'danger' },
                         { value: null, label: 'Cancel' },
@@ -2296,7 +2310,7 @@ class SettingsUI {
                 );
                 // False when the marker could not be recorded: the next merge may then take the gist's copy of a
                 // restored key the gist also changed. Said in the same alert, since the restore itself landed
-                const recorded = await syncManager.noteFullRestore?.(payload, landed);
+                const recorded = await syncManager.noteFullRestore?.(restoredPart(payload), landed);
                 const syncWarning =
                     landed.length > 0 && recorded === false
                         ? '\n\nWarning: this restore could not be recorded for cross-device sync, so the next sync ' +
@@ -2309,6 +2323,12 @@ class SettingsUI {
                       skipped.map((entry) => `${entry.store} (${entry.entries})`).join(', ') +
                       '. This version of Toollennium has no place for that data. Keep the backup file, update ' +
                       'Toollennium, then restore it again.'
+                    : '';
+
+                // And one saved over damaged records never held them
+                const missingWarning = missing
+                    ? `\n\nNot in this backup, damaged when it was saved: ${missing}. Those records were left as ` +
+                      'they are on this device.'
                     : '';
 
                 // "Restored 0 entries" used to be reported as success. A store
@@ -2324,6 +2344,7 @@ class SettingsUI {
                             `${total} entries were written elsewhere. The console has the detail; freeing disk ` +
                             'space and restoring again is the usual fix.' +
                             skippedWarning +
+                            missingWarning +
                             syncWarning
                     );
                     return;
@@ -2333,6 +2354,7 @@ class SettingsUI {
                     `Restored ${total} entries across ${Object.keys(restored).length} stores. ` +
                     'Reload now — changes made before reloading will not be kept.' +
                     skippedWarning +
+                    missingWarning +
                     syncWarning;
                 alert(restoredMessage);
                 // Recorded after the alert closes, so an automatic reload's countdown starts when the

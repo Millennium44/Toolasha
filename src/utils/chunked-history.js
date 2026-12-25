@@ -573,6 +573,26 @@ export function restoredTombstones(storeName, entries) {
     return found;
 }
 
+/**
+ * The deletions key that acts on one chunk (or the pre-split record) of a chunked history.
+ * @param {string} storeName - Object store
+ * @param {string} key - Storage key
+ * @returns {string|null} The key, or null when `key` is no chunked history's record
+ */
+export function chunkDeletionsKey(storeName, key) {
+    for (const [scope, history] of registeredPrefixes) {
+        if (scope !== `${storeName}:${history.prefix}`) continue;
+        if (key.startsWith(`${history.prefix}_`)) {
+            return history.tombKey(key.slice(history.prefix.length + 1).split('_')[0]);
+        }
+        const legacyBase = history._legacyBase();
+        if (!legacyBase || !key.startsWith(`${legacyBase}_`)) continue;
+        const charId = key.slice(legacyBase.length + 1);
+        if (history.legacyKey(charId) === key) return history.tombKey(charId);
+    }
+    return null;
+}
+
 class ChunkedHistory {
     constructor({
         storeName,
