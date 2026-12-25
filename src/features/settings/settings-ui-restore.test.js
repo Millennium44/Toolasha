@@ -140,6 +140,8 @@ describe('a backup restored while syncs run', () => {
             vi.stubGlobal('navigator', { locks });
             const during = [];
             fake.before = async (_what, _store, entries) => {
+                // The unfinished-restore mark is this device's own, and goes last, once syncs may run again
+                if (Object.keys(entries ?? {}).join() === 'toolasha_local_unfinishedRestore') return;
                 during.push([Object.keys(entries ?? {}).join(), locks.held.has('toolasha-sync')]);
             };
             let atAlert = null;
