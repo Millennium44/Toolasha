@@ -64,6 +64,16 @@ function gapColor(gap, rated) {
 }
 
 /**
+ * Say under a deviation that too few runs back it to call a gap. In the open, not on hover: dim alone reads as style.
+ * @param {HTMLElement} card - The card the deviation is on
+ * @param {number} rated - Runs behind the median
+ */
+function noteTooFew(card, rated) {
+    if (rated >= DEFAULT_MIN_SAMPLES) return;
+    card.appendChild(panelNote(`Too few runs to call a gap (${rated} of ${DEFAULT_MIN_SAMPLES})`));
+}
+
+/**
  * Which skill groups are showing their per-action breakdown.
  *
  * Module scope rather than panel state because the body is rebuilt from scratch
@@ -642,12 +652,10 @@ function drawGroup(body, group, all) {
             `Deviation (median of ${group.rated})`,
             gap ? gap.text : '—',
             gap ? gapColor(gap, group.rated) : ROW_COLORS.dim,
-            'Negative means the run paid less than the calculator predicted.' +
-                (group.rated < DEFAULT_MIN_SAMPLES
-                    ? ` Fewer than ${DEFAULT_MIN_SAMPLES} runs is too few to call a gap.`
-                    : '')
+            'Negative means the run paid less than the calculator predicted.'
         )
     );
+    noteTooFew(card, group.rated);
 
     if (group.flagged) {
         card.appendChild(
@@ -970,6 +978,7 @@ export const calibrationPanel = createPanel({
                     overallGap ? gapColor(overallGap, summary.overall.rated) : ROW_COLORS.dim
                 )
             );
+            noteTooFew(overall, summary.overall.rated);
 
             for (const group of summary.groups) drawGroup(body, group, all);
         }
