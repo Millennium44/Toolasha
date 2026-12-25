@@ -709,6 +709,35 @@ describe('a chest or token priced from a guess is marked, never shown as a whole
         expect(cells[6]).toBe('36.0K');
     });
 
+    test('a chest whose own market price is only a guess is a flagged 0 too', async () => {
+        state.cachedOverride['/items/chimerical_chest'] = 0;
+        state.chestCounts['/items/chimerical_chest'] = { missingCount: 4, estimatedCount: 0 };
+        state.ownPrice['/items/chimerical_chest'] = { value: 7_000, needsTax: false, estimated: true };
+        const { cells } = await cellsOf([run('Chimerical Den', 0, 600_000)]);
+        expect(cells[6]).toBe('≥ 1.0K');
+    });
+
+    test('a guessed price on any other reward is left out of the net, which is then a minimum', async () => {
+        const table = dataManager.getInitClientData().actionDetailMap[DEN].combatZoneInfo.dungeonInfo.rewardDropTable;
+        const rune = { itemHrid: '/items/purity_rune', dropRate: 0.5, minCount: 1, maxCount: 1 };
+        table.push(rune);
+        try {
+            state.ownPrice[rune.itemHrid] = { value: 1000, needsTax: false };
+            const real = await cellsOf([run('Chimerical Den', 0, 600_000)]);
+            expect(real.cells[8]).not.toMatch(/^≥/);
+            expect(real.den0.children[6].title).toContain('other rewards');
+            document.body.innerHTML = '';
+
+            state.ownPrice[rune.itemHrid] = { value: 600_000_000, needsTax: false, estimated: true };
+            const guessed = await cellsOf([run('Chimerical Den', 0, 600_000)]);
+            expect(guessed.cells[8]).toMatch(/^≥ /);
+            expect(guessed.cells[8]).not.toContain('M');
+            expect(guessed.den0.children[6].title).not.toContain('other rewards');
+        } finally {
+            table.pop();
+        }
+    });
+
     test('a guessed dungeon token is marked and still counted', async () => {
         state.tokenEstimated = true;
         const { den0, cells } = await cellsOf([run('Chimerical Den', 0, 600_000)]);

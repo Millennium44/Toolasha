@@ -220,7 +220,7 @@ function livePricing(keyCosts) {
                 // Nothing in it is priced: with no price of its own either, it is a flagged 0 (a minimum),
                 // not an exact 0
                 const own = expectedValueCalculator.resolveSellSideValue(itemHrid);
-                if (!(own?.value > 0)) chest = { value: 0, minimum: true };
+                if (own?.estimated || !(own?.value > 0)) chest = { value: 0, minimum: true };
             }
         }
         chests.set(itemHrid, chest);
@@ -242,7 +242,9 @@ function livePricing(keyCosts) {
             const chest = chestValue(itemHrid);
             if (chest) return chest.value;
             const resolved = expectedValueCalculator.resolveSellSideValue(itemHrid);
-            if (!resolved || !(resolved.value > 0)) return null;
+            // A price only the game's value map supplies is none, as in the Combat Sim: the reward is left out and
+            // the figures built on it are marked a minimum
+            if (!resolved || resolved.estimated || !(resolved.value > 0)) return null;
             return resolved.needsTax ? taxedDropValue(itemHrid, resolved.value) : resolved.value;
         },
         keyCost: (keyHrid) => {
