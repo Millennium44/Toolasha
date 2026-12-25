@@ -477,7 +477,7 @@ describe("the action bar enhancing line with a Philosopher's Mirror", () => {
     test('a +0 item never runs with a mirror in the slot', () => {
         const line = barLine(0, 0);
 
-        expect(line).toContain('mirror needs a +1 item · never runs');
+        expect(line).toContain('a mirror does not run on a +0 item');
         expect(line).not.toContain('to target');
     });
 });

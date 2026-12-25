@@ -3815,7 +3815,7 @@ class ActionTimeDisplay {
         statsToAppend.push(`${actualSuccessRate.toFixed(1)}% success`);
         statsToAppend.push(
             mirrorNever
-                ? 'mirror needs a +1 item · never runs'
+                ? 'a mirror does not run on a +0 item'
                 : mirrorNotYet
                   ? `${formatWithSeparator(effectiveAttempts)} to target if none fail · ${
                         mirrorFrom >= targetLevel ? 'mirror never used' : `mirror from +${mirrorFrom}`

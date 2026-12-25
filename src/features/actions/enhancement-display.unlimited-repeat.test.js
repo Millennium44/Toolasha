@@ -420,6 +420,6 @@ describe("a Philosopher's Mirror in the slot", () => {
         await displayEnhancementStats(panel, '/items/cheese_sword');
 
         const line = repeatLine(panel.querySelector('#mwi-enhancement-stats'));
-        expect(line).toBe('To +11: 0 attempts — a mirror needs a +1 item');
+        expect(line).toBe('To +11: 0 attempts — a mirror does not run on a +0 item');
     });
 });
