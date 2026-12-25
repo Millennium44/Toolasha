@@ -80,3 +80,51 @@ export function cheapestWithMirror(ordinary, mirrorPrice, blessedChance = 0) {
 export function mirrorsToBuy(count) {
     return Math.max(1, Math.ceil((Number(count) || 0) - 1e-9));
 }
+
+/**
+ * The steps of a run with a Philosopher's Mirror in the protection slot, as the game takes them.
+ *
+ * At level L >= max(1, Protect From) a step always succeeds and spends one mirror and one copy at L-1 (the unrefined
+ * base item for a refined one), no materials and no coins. Below that it is an ordinary attempt at the item's costs
+ * with the mirror and the copy kept, but a copy at L-1 must still be held or the run ends with no attempt. So a +0
+ * item never runs with a mirror in the slot. Ordinary steps are listed as if none fail.
+ *
+ * @param {Object} run - {itemHrid, itemDetails, startLevel, targetLevel, protectFrom, maxActions}
+ * @returns {Array<{level: number, mirrored: boolean, spend: Array<{itemHrid: string, level: number, count: number}>,
+ *   hold: {itemHrid: string, level: number}|null}>} One entry per action, from the start level
+ */
+export function mirrorRunSteps({
+    itemHrid,
+    itemDetails,
+    startLevel,
+    targetLevel,
+    protectFrom = 0,
+    maxActions = Infinity,
+}) {
+    const steps = [];
+    if (!(startLevel >= 1)) return steps;
+    const mirrorFrom = Math.max(1, protectFrom || 0);
+    const copyHrid = itemDetails?.baseItemHrids?.[0] || itemHrid;
+    for (let level = startLevel; level < targetLevel && steps.length < Math.floor(maxActions); level++) {
+        const copy = { itemHrid: copyHrid, level: level - 1 };
+        if (level >= mirrorFrom) {
+            steps.push({
+                level,
+                mirrored: true,
+                spend: [
+                    { itemHrid: MIRROR_ITEM_HRID, level: 0, count: 1 },
+                    { ...copy, count: 1 },
+                ],
+                hold: null,
+            });
+        } else {
+            const spend = (itemDetails?.enhancementCosts || []).map((cost) => ({
+                itemHrid: cost.itemHrid,
+                level: 0,
+                count: cost.count,
+            }));
+            steps.push({ level, mirrored: false, spend, hold: copy });
+        }
+    }
+    return steps;
+}

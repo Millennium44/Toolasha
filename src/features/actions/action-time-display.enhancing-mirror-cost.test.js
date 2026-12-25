@@ -173,17 +173,41 @@ describe('a mirror row costs mirrors and copies, not materials', () => {
     });
 
     test('below Protect From the steps are ordinary attempts that keep the mirror', () => {
-        // +3 and +4 are paid in materials, +5 by mirror
+        // +3 and +4 are paid in materials (holding a +2 and a second +3), +5 by mirror (spending a +4)
         const action = row({ enhancingProtectionMinLevel: 5 });
-        const bag = [stack(MIRROR, 1), stack(BOOTS, 1, 3), stack(BOOTS, 1, 4), stack(COIN, 1e6)];
+        const bag = [stack(MIRROR, 1), stack(BOOTS, 1, 2), stack(BOOTS, 2, 3), stack(BOOTS, 1, 4), stack(COIN, 1e6)];
         const { timing, lookup } = run(action, [...bag, stack(ESSENCE, 10)]);
         expect(timing.count).toBe(3);
         expect(lookup.byHrid[ESSENCE]).toBe(6);
         expect(lookup.byHrid[MIRROR]).toBe(0);
+        // Held on the ordinary steps, not spent
+        expect(lookup.byEnhancedKey[`${BOOTS}::2`]).toBe(1);
+        expect(lookup.byEnhancedKey[`${BOOTS}::3`]).toBe(2);
+        expect(lookup.byEnhancedKey[`${BOOTS}::4`]).toBe(0);
         expect(run(action, [...bag, stack(ESSENCE, 3)]).timing).toMatchObject({
             count: 1,
             limitType: `material:${ESSENCE}`,
         });
+    });
+
+    test('below Protect From an ordinary step without a held copy does not run', () => {
+        const action = row({ enhancingProtectionMinLevel: 5 });
+        const { timing } = run(action, [stack(MIRROR, 5), stack(BOOTS, 1, 3), stack(ESSENCE, 100), stack(COIN, 1e6)]);
+        expect(timing.count).toBe(0);
+        expect(timing.limitType).toBe(`material:${BOOTS}`);
+    });
+
+    test.each([
+        ['endless', {}],
+        ['counted', { hasMaxCount: true, maxCount: 50 }],
+    ])('%s: a +0 item never runs, and nothing is named as short', (_name, extra) => {
+        const action = row({ primaryItemHash: hashFor(BOOTS, 0), ...extra });
+        const bag = [stack(MIRROR, 5), stack(BOOTS, 5), stack(ESSENCE, 1e4), stack(COIN, 1e6)];
+        const { timing, lookup } = run(action, bag);
+        expect(timing.count).toBe(0);
+        expect(timing.totalTime).toBe(0);
+        expect(timing.limitType).toBeNull();
+        expect(lookup.byHrid[ESSENCE]).toBe(1e4);
     });
 });
 

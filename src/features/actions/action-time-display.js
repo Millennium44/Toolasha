@@ -79,6 +79,7 @@ import {
 } from '../../utils/all-zones-snapshot.js';
 import { characterKey } from '../../utils/character-key.js';
 import { netInputPerAttempt } from '../../utils/transmute-self-return.js';
+import { mirrorRunSteps } from '../../utils/mirror-route.js';
 import {
     drinkEffectConcentration,
     resolveLoadoutTalismans,
@@ -3754,8 +3755,12 @@ class ActionTimeDisplay {
         // the target: the line gives the climb if none fail and names where the mirror starts
         const mirrorFrom = Math.max(1, protectFrom);
         const mirrorNotYet = usesMirror && currentLevel < mirrorFrom;
+        // A +0 item never runs with a mirror in the slot
+        const mirrorNever = usesMirror && currentLevel < 1;
 
-        const effectiveAttempts = usesMirror ? targetLevel - currentLevel : expectedAttempts;
+        const effectiveAttempts = usesMirror
+            ? mirrorRunSteps({ itemHrid, startLevel: currentLevel, targetLevel, protectFrom }).length
+            : expectedAttempts;
         const effectiveProtections = usesMirror ? 0 : expectedProtections;
 
         // Calculate current level success rate
@@ -3809,11 +3814,13 @@ class ActionTimeDisplay {
         }
         statsToAppend.push(`${actualSuccessRate.toFixed(1)}% success`);
         statsToAppend.push(
-            mirrorNotYet
-                ? `${formatWithSeparator(effectiveAttempts)} to target if none fail · ${
-                      mirrorFrom >= targetLevel ? 'mirror never used' : `mirror from +${mirrorFrom}`
-                  }`
-                : `~${formatWithSeparator(effectiveAttempts)} to target`
+            mirrorNever
+                ? 'mirror needs a +1 item · never runs'
+                : mirrorNotYet
+                  ? `${formatWithSeparator(effectiveAttempts)} to target if none fail · ${
+                        mirrorFrom >= targetLevel ? 'mirror never used' : `mirror from +${mirrorFrom}`
+                    }`
+                  : `~${formatWithSeparator(effectiveAttempts)} to target`
         );
 
         if (protectFrom > 0 && effectiveProtections > 0) {
@@ -3890,7 +3897,7 @@ class ActionTimeDisplay {
 
         const perActionTime = predictions.perActionTime;
 
-        // Philosopher's Mirror guarantees success — exactly (target - current) actions
+        // With a Philosopher's Mirror in the slot the climb is one action per level, and none at all at +0
         let usesMirror = false;
         if (actionObj.secondaryItemHash) {
             const { itemHrid: secItemHrid } = this.parseItemHash(actionObj.secondaryItemHash);
@@ -3988,7 +3995,13 @@ class ActionTimeDisplay {
 
         if (usesMirror) {
             // A mirror guarantees the attempt, so exactly one attempt per level remains
-            const actions = Math.min(targetLevel - currentLevel, queuedActions);
+            const actions = mirrorRunSteps({
+                itemHrid,
+                startLevel: currentLevel,
+                targetLevel,
+                protectFrom,
+                maxActions: queuedActions,
+            }).length;
             return settle(actions, estimatedFromLimit, bagLimit);
         }
 
@@ -4561,45 +4574,39 @@ class ActionTimeDisplay {
     }
 
     /**
-     * What each step of a Philosopher's Mirror row costs, for as many steps as the bag pays for.
-     *
-     * From max(1, Protect From) up a step spends one mirror and one copy of the item one level below it (the
-     * unrefined base item for a refined one) and none of the item's enhancement costs. Below that level the
-     * mirror is kept and the step is an ordinary attempt at those costs, counted as if none fail.
+     * The steps of a Philosopher's Mirror row the bag pays for, by the rule in {@link mirrorRunSteps}. An ordinary
+     * step also needs a copy one level lower in the bag, which it does not spend.
      *
      * @param {Object} actionObj - Character action object
      * @param {Object} byEnhancedKey - Stock by `hrid::level`; read, never mutated
      * @returns {{steps: Array<Array<{itemHrid: string, level: number, count: number}>>, shortOf: string|null}} One
-     *   bill per step from the current level, and the item that stops the row before its target (null for none)
+     *   bill per step from the current level, and the item that stops the row before its target (null for none,
+     *   and for a +0 item, which no purchase would get running)
      */
     getMirrorRowSteps(actionObj, byEnhancedKey) {
         const { itemHrid, level: currentLevel } = this.parseItemHash(actionObj.primaryItemHash);
-        const targetLevel = actionObj.enhancingMaxLevel || 0;
-        const mirrorFrom = Math.max(1, actionObj.enhancingProtectionMinLevel || 0);
-        const itemDetails = dataManager.getItemDetails(itemHrid);
-        const copyHrid = itemDetails?.baseItemHrids?.[0] || itemHrid;
         // The copy on the bench is not spare
         const left = { [`${itemHrid}::${currentLevel}`]: (byEnhancedKey[`${itemHrid}::${currentLevel}`] || 0) - 1 };
+        const stock = (part) => {
+            const key = `${part.itemHrid}::${part.level}`;
+            left[key] ??= byEnhancedKey[key] || 0;
+            return key;
+        };
         const steps = [];
-        for (let level = currentLevel; level < targetLevel; level++) {
-            const bill =
-                level >= mirrorFrom
-                    ? [
-                          { itemHrid: PHILOSOPHERS_MIRROR_HRID, level: 0, count: 1 },
-                          { itemHrid: copyHrid, level: level - 1, count: 1 },
-                      ]
-                    : (itemDetails?.enhancementCosts || []).map((cost) => ({
-                          itemHrid: cost.itemHrid,
-                          level: 0,
-                          count: cost.count,
-                      }));
-            for (const part of bill) {
-                const key = `${part.itemHrid}::${part.level}`;
-                left[key] ??= byEnhancedKey[key] || 0;
+        for (const step of mirrorRunSteps({
+            itemHrid,
+            itemDetails: dataManager.getItemDetails(itemHrid),
+            startLevel: currentLevel,
+            targetLevel: actionObj.enhancingMaxLevel || 0,
+            protectFrom: actionObj.enhancingProtectionMinLevel || 0,
+        })) {
+            if (step.hold && left[stock(step.hold)] < 1) return { steps, shortOf: step.hold.itemHrid };
+            for (const part of step.spend) {
+                const key = stock(part);
                 if (left[key] < part.count) return { steps, shortOf: part.itemHrid };
                 left[key] -= part.count;
             }
-            steps.push(bill);
+            steps.push(step.spend);
         }
         return { steps, shortOf: null };
     }

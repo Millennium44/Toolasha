@@ -10,6 +10,7 @@ import { calculateEnhancement, protectionKeepChance } from './enhancement-calcul
 import { resolveActionContext, resolveLoadoutContext } from './action-context.js';
 import { runningAction } from './combat-actions.js';
 import { parseItemHash } from './item-hash.js';
+import { mirrorRunSteps } from './mirror-route.js';
 import { effectiveInventory, INVENTORY_LOCATION, reservedElsewhere, shortfallNote } from './inventory-reservations.js';
 import {
     artisanInputTotal as calculateTotalRequired,
@@ -644,29 +645,6 @@ function runEnhancementCalc(itemDetails, startLevel, targetLevel, protectFromLev
 const PHILOSOPHERS_MIRROR_HRID = '/items/philosophers_mirror';
 
 /**
- * The levels a run with a Philosopher's Mirror in the protection slot acts on, one action per level.
- *
- * From max(1, Protect From) up an action spends the mirror and always succeeds; below it the mirror is kept
- * and the action is an ordinary attempt, counted here as if none fail. Every action needs a copy one level
- * lower in the bag, so nothing runs on a +0 item (measured 2026-12-12).
- * @param {number} startLevel - Current enhancement level
- * @param {number} targetLevel - Target enhancement level
- * @param {number} protectFromLevel - The panel's Protect From Level
- * @param {number} [repeatCount] - Explicit action limit
- * @returns {{mirrored: number[], ordinary: number[]}} Start level of each action, by kind
- */
-function mirrorRunLevels(startLevel, targetLevel, protectFromLevel, repeatCount) {
-    const toTarget = startLevel >= 1 ? Math.max(0, targetLevel - startLevel) : 0;
-    const actions = Math.max(0, Math.min(toTarget, Math.floor(repeatCount ?? toTarget)));
-    const levels = Array.from({ length: actions }, (_, i) => startLevel + i);
-    const mirrorFrom = Math.max(1, protectFromLevel || 0);
-    return {
-        mirrored: levels.filter((level) => level >= mirrorFrom),
-        ordinary: levels.filter((level) => level < mirrorFrom),
-    };
-}
-
-/**
  * The bill of a mirror run: a mirror and a copy one level lower (the unrefined base item for a refined one)
  * per mirrored action, the enhancement costs of any ordinary action, and one unspent copy for each of those.
  * @returns {Array<Object>} Lines like the other bills'; a copy above +0 carries its `enhancementLevel`
@@ -674,7 +652,16 @@ function mirrorRunLevels(startLevel, targetLevel, protectFromLevel, repeatCount)
 function mirrorRunRequirements(itemHrid, startLevel, targetLevel, protectFromLevel, repeatCount, ownerId, copies) {
     const itemDetailMap = dataManager.getInitClientData().itemDetailMap;
     const itemDetails = itemDetailMap[itemHrid];
-    const { mirrored, ordinary } = mirrorRunLevels(startLevel, targetLevel, protectFromLevel, repeatCount);
+    const steps = mirrorRunSteps({
+        itemHrid,
+        itemDetails,
+        startLevel,
+        targetLevel,
+        protectFrom: protectFromLevel,
+        maxActions: repeatCount ?? Infinity,
+    });
+    const mirrored = steps.filter((step) => step.mirrored).map((step) => step.level);
+    const ordinary = steps.filter((step) => !step.mirrored).map((step) => step.level);
     const copyHrid = itemDetails.baseItemHrids?.[0] || itemHrid;
     const inventory = dataManager.getInventory() || [];
     const materials = [];
@@ -737,8 +724,13 @@ export function calculateEnhancementWholeAttempts(
     const itemDetails = dataManager.getInitClientData()?.itemDetailMap?.[itemHrid];
     if (!itemDetails) return null;
     if (protectionItemHrid === PHILOSOPHERS_MIRROR_HRID) {
-        const { mirrored, ordinary } = mirrorRunLevels(startLevel, targetLevel, protectFromLevel);
-        return mirrored.length + ordinary.length;
+        return mirrorRunSteps({
+            itemHrid,
+            itemDetails,
+            startLevel,
+            targetLevel,
+            protectFrom: protectFromLevel,
+        }).length;
     }
     const calc = runEnhancementCalc(itemDetails, startLevel, targetLevel, protectFromLevel);
     return Math.ceil(calc.attempts - 1e-9);
