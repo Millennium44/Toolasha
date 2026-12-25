@@ -314,8 +314,9 @@ class ChatCommands {
         }
 
         this.itemData = {
-            itemNameToHrid: {},
-            itemHridToName: {},
+            // No prototype: the key is what a player types, and "constructor" is not an item
+            itemNameToHrid: Object.create(null),
+            itemHridToName: Object.create(null),
         };
 
         for (const [hrid, item] of Object.entries(initClientData.itemDetailMap)) {

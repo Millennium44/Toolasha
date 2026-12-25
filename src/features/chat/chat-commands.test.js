@@ -187,6 +187,13 @@ describe('normalizeItemName', () => {
         expect(cmd.normalizeItemName('mystery item')).toBe('Mystery_Item');
     });
 
+    test('a word every object inherits is not an item', () => {
+        for (const word of ['constructor', 'toString', '__proto__']) {
+            expect(() => cmd.normalizeItemName(word)).not.toThrow();
+        }
+        expect(cmd.normalizeItemName('constructor')).toBe('Constructor');
+    });
+
     test('without item data loaded, resolution always fails', async () => {
         game.itemDetailMap = {};
         const noData = await makeInstance();
