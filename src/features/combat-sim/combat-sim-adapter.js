@@ -2095,7 +2095,7 @@ export function calculateExpectedDrops(simResult, gameData, playerHrid = 'player
 
                 for (const drop of rewardDropTable) {
                     // Same tier scaling the client applies to `rewardDropTable`
-                    // itself (`getScaledDropRate`): a tenth-per-tier multiplier
+                    // itself (`getScaledDropRate`): a fifth-per-tier multiplier
                     // on top of the flat per-tier step, not just the step alone.
                     const adjustedRate = scaledDropRate(
                         drop.dropRate,
