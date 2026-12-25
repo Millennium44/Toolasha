@@ -1843,6 +1843,7 @@ describe('the labyrinth buy all', () => {
     });
 
     test('a supply is named by the tier picked for the next run, not the last run’s', () => {
+        game.clientData.itemDetailMap['/items/expert_torch'] = {};
         game.characterData.labyrinth = { isActive: false, torchItemHrid: '/items/basic_torch' };
         game.characterData.characterSetting = { labyrinthTorchHrid: '/items/expert_torch' };
         game.inventory = [

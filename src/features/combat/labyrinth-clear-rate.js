@@ -104,6 +104,7 @@ import {
     restockCandidates,
     remainingWord,
     isBeaconReveal,
+    entrySupplyCounts,
 } from './labyrinth-supplies.js';
 import { outcomeMethods } from './labyrinth-outcomes.js';
 import { leftOutTotal } from './labyrinth-rules.js';
@@ -6190,7 +6191,15 @@ class LabyrinthClearRate {
             // be checked against the bag regardless of which pile is in view
             const inventory = readSupplyCounts(dataManager.getInventory(), hrids);
 
-            return { ...chooseSupplyCounts({ runActive, run, dom, inventory }), hrids, inventory, runActive };
+            const chosen = chooseSupplyCounts({ runActive, run, dom, inventory });
+            if (runActive) return { ...chosen, hrids, inventory, runActive };
+            // Between runs only the picked tier, up to the cap, goes in with the next entry
+            const character = {
+                setting: dataManager.characterData?.characterSetting,
+                info: dataManager.characterData?.characterInfo,
+            };
+            const entry = entrySupplyCounts(inventory, character, hrids);
+            return { ...entry, label: chosen.label, stale: false, hrids, inventory: entry, runActive };
         } catch (error) {
             console.error('[LabyrinthClearRate] Reading labyrinth supplies failed:', error);
             const inventory = readSupplyCounts(null);
@@ -6216,10 +6225,23 @@ class LabyrinthClearRate {
      */
     preferredSupplyTier(supplies, kind) {
         return (
+            supplies.picked?.[kind] ||
             bestOwnedTier(supplies, kind, supplies.hrids) ||
             bestOwnedTier(supplies.inventory, kind, supplies.hrids) ||
             null
         );
+    }
+
+    /**
+     * Says so when a count between runs adds every tier together, because no pick is saved to narrow it.
+     * @param {Object} supplies - getSupplyCounts() result
+     * @param {string[]} kinds - The kinds the line in hand relies on
+     * @returns {string} '' or e.g. 'shroud count is all tiers (no pick saved)'
+     */
+    allTiersNote(supplies, kinds) {
+        const summed = kinds.filter((kind) => supplies.allTiers?.includes(kind) && supplies[kind] > 0);
+        if (!summed.length) return '';
+        return `${summed.join(' and ')} count is all tiers (no pick saved)`;
     }
 
     /**
@@ -6634,6 +6656,8 @@ class LabyrinthClearRate {
                 return;
             }
             const word = remainingWord(supplies.runActive);
+            const tiers = this.allTiersNote(supplies, ['torch', 'shroud']);
+            const tiersNote = tiers ? ` · ${tiers}` : '';
             // Worded from a count passed in, so the line can be redrawn as the torches held change
             const torchesHeld = (n) => `${n} torch${n === 1 ? '' : 'es'} ${word}`;
             // The way out the torches held cannot reach, said once for both outcomes below
@@ -6650,7 +6674,7 @@ class LabyrinthClearRate {
                     : '';
                 this.showPathStatus(
                     (n) => ({
-                        text: `No route to the exit with ${torchesHeld(n)} — ${outOfReach}${unsimmedText}`,
+                        text: `No route to the exit with ${torchesHeld(n)} — ${outOfReach}${unsimmedText}${tiersNote}`,
                         warn: true,
                     }),
                     supplies.torch
@@ -6823,7 +6847,7 @@ class LabyrinthClearRate {
                         text:
                             `Exit out of reach this run (${torchesHeld(n)}, ${outOfReach}) · ` +
                             `chests only: ${plural(path.chests.size, 'chest')}, ${plural(path.rooms, 'room')}` +
-                            `${walkedNote}${unsimmedNote}`,
+                            `${walkedNote}${unsimmedNote}${tiersNote}`,
                         warn: true,
                     }),
                     supplies.torch
@@ -6836,7 +6860,7 @@ class LabyrinthClearRate {
                     text:
                         `Path: ${plural(path.rooms, 'room')}${walkedNote} · ${shrouds.text}${shroudNote} · ` +
                         `${plural(path.chests.size, 'chest')}${unknownText}${splitNote}${torchNote(n)}` +
-                        `${budgetNote(n)}${unsimmedNote}` +
+                        `${budgetNote(n)}${unsimmedNote}${tiersNote}` +
                         (skipOverride ? ' · skipping beacons: unrevealed rooms counted as clearable' : ''),
                     warn: shrouds.over || torchesOver(n) || unsimmed > 0 || !!budget?.limited,
                 }),
@@ -7286,6 +7310,8 @@ class LabyrinthClearRate {
                 if (buyNote) parts.push(buyNote);
             }
         }
+        const tiers = this.allTiersNote(supplies, ['beacon']);
+        if (tiers) parts.push(tiers);
         this.setTileStatus(parts.join(' · '), needed.over || !!budget?.clamped);
     }
 
@@ -7429,6 +7455,8 @@ class LabyrinthClearRate {
                 if (buyNote) parts.push(buyNote);
             }
         }
+        const tiers = this.allTiersNote(supplies, ['beacon']);
+        if (tiers) parts.push(tiers);
         this.setTileStatus(parts.join(' · '), needed.over || !!budget?.clamped);
     }
 

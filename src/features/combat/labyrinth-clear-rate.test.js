@@ -1928,6 +1928,55 @@ describe('planning against the supplies actually held', () => {
         expect(labyrinthClearRate.getSupplyCounts()).toMatchObject({ torch: 43, shroud: 2, beacon: 3, known: true });
     });
 
+    describe('between runs', () => {
+        const over = () => ({
+            labyrinth: { isActive: false },
+            characterInfo: { labyrinthShroudCap: 4 },
+            characterSetting: { labyrinthShroudHrid: '/items/expert_shroud' },
+        });
+
+        beforeEach(() => {
+            bag.items = [supplyItem('/items/basic_shroud', 9), supplyItem('/items/expert_shroud', 2)];
+            dataManagerMock.characterData = over();
+        });
+
+        afterEach(() => {
+            dataManagerMock.characterData = null;
+        });
+
+        test('only the picked tier counts', () => {
+            const supplies = labyrinthClearRate.getSupplyCounts();
+
+            expect(supplies.shroud).toBe(2);
+            expect(labyrinthClearRate.preferredSupplyTier(supplies, 'shroud')).toBe('/items/expert_shroud');
+        });
+
+        test('and at most what an entry can carry', () => {
+            dataManagerMock.characterData.characterSetting.labyrinthShroudHrid = '/items/basic_shroud';
+
+            expect(labyrinthClearRate.getSupplyCounts().shroud).toBe(4);
+        });
+
+        test('with no pick saved the tiers are added, and said to be', () => {
+            delete dataManagerMock.characterData.characterSetting;
+
+            const supplies = labyrinthClearRate.getSupplyCounts();
+
+            expect(supplies.shroud).toBe(11);
+            expect(labyrinthClearRate.allTiersNote(supplies, ['shroud'])).toContain('all tiers');
+        });
+
+        test('the path line says so too', async () => {
+            delete dataManagerMock.characterData.characterSetting;
+            const status = buildGrid(4);
+            dataManagerMock.characterData.labyrinth.isActive = false;
+
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(status.textContent).toContain('shroud count is all tiers (no pick saved)');
+        });
+    });
+
     // Path calculation only ever runs against a grid on screen — which is a
     // run going, by the same test the supply reader uses (`roomData` present).
     // So every one of these already exercises the mid-run case the bug report

@@ -128,7 +128,13 @@ import {
 import { partyLintWarnings } from '../../utils/party-lint.js';
 import { combatLevel } from '../../utils/combat-level.js';
 import { registerCommand } from '../../utils/command-registry.js';
-import { resolveSupplyHrids, readSupplyCounts, bestOwnedTier, SUPPLY_KINDS } from '../combat/labyrinth-supplies.js';
+import {
+    resolveSupplyHrids,
+    readSupplyCounts,
+    bestOwnedTier,
+    pickedSupplyHrid,
+    SUPPLY_KINDS,
+} from '../combat/labyrinth-supplies.js';
 import {
     rushFloorTable,
     preserveChance,
@@ -393,13 +399,6 @@ const KEY_PRICING_LABELS = {
 /** The panel's tabs, in order */
 /** The running action type that puts the panel on its Labyrinth tab */
 const LABYRINTH_ACTION_TYPE = '/action_types/labyrinth';
-
-/** The characterSetting key holding the entry screen's pick for each supply */
-const LAB_PICK_SETTING = {
-    torch: 'labyrinthTorchHrid',
-    shroud: 'labyrinthShroudHrid',
-    beacon: 'labyrinthBeaconHrid',
-};
 
 const PANEL_TABS = [
     { id: 'combat', label: 'Combat' },
@@ -4164,7 +4163,7 @@ class ConsumablesPanel {
             if (!(capacity > 0)) continue;
             // The tier picked on the entry screen is the only one the next run takes. With no pick, the last
             // run's, then what is held, then the basic tier stand in
-            const picked = dataManager.characterData?.characterSetting?.[LAB_PICK_SETTING[kind]];
+            const picked = pickedSupplyHrid(dataManager.characterData?.characterSetting, kind, hrids);
             const hrid = picked || lab?.[`${kind}ItemHrid`] || bestOwnedTier(counts, kind, hrids) || hrids[kind][0];
             // What recent runs actually spent beats the capacity, which is
             // only what a run *can* spend: a rushed run, a preserving torch
