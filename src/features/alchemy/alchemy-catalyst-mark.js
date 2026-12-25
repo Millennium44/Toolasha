@@ -320,9 +320,11 @@ class AlchemyCatalystMark {
 
     /** Remove everything this module put on the page */
     clearMarks() {
-        document.querySelectorAll(`.${BANNER_CLASS}`).forEach((el) => el.remove());
-        document.querySelectorAll(`.${STAR_CLASS}`).forEach((el) => el.remove());
-        document.querySelectorAll(`.${TILE_CLASS}`).forEach((el) => el.classList.remove(TILE_CLASS));
+        // One look at the page rather than three: with no picker open this runs on every inventory change
+        document.querySelectorAll(`.${BANNER_CLASS}, .${STAR_CLASS}, .${TILE_CLASS}`).forEach((el) => {
+            if (el.classList.contains(TILE_CLASS)) el.classList.remove(TILE_CLASS);
+            else el.remove();
+        });
     }
 
     /** Coalesce bursts of menu changes into one pass */

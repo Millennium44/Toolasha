@@ -211,6 +211,28 @@ describe('catalyst picker mark', () => {
         expect(stars()).toHaveLength(0);
     });
 
+    test('closing the picker removes every mark in one look at the page', async () => {
+        setAnswers('coinify', CHEESE, {
+            none: profit(1_000_000),
+            typeSpecific: profit(1_500_000),
+            prime: profit(1_200_000),
+        });
+        state.inventory = [{ itemHrid: CAT, count: 4, itemLocationHrid: '/item_locations/inventory' }];
+        openCatalystMenu([CAT, PRIME]);
+        await drawn();
+        const tile = stars()[0].closest('[class*="Item_itemContainer"]');
+        expect(tile.className).toContain('mwi-alchemy-catalyst-mark-tile');
+
+        const looks = vi.spyOn(document, 'querySelectorAll');
+        mark.clearMarks();
+        expect(looks).toHaveBeenCalledTimes(1);
+        looks.mockRestore();
+        expect(banner()).toBeNull();
+        expect(stars()).toHaveLength(0);
+        expect(tile.isConnected).toBe(true);
+        expect(tile.className).not.toContain('mwi-alchemy');
+    });
+
     test('best not owned says so and names the best owned option', async () => {
         setAnswers('coinify', CHEESE, {
             none: profit(1_000_000),
