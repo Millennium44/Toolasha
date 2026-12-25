@@ -1191,6 +1191,42 @@ export function onlinePieces(from, to, offline) {
 }
 
 /**
+ * The combat recorder's days with only the offline windows the offline row holds income for.
+ *
+ * Every other row leaves an offline window to the offline row. A window whose Welcome Back session never
+ * reached that row (logins before the recorder read the one that opened the page, or a session nothing
+ * could price) would be in neither, so its recordings keep it. A session is matched to its window by the
+ * two login times in its id; a day whose offline income predates kept-apart sessions cannot say which
+ * windows it holds, so all of that day's stay with it.
+ *
+ * @param {Array<Object>} combatLootDays - `combat-loot-recorder.js` rows
+ * @param {Array<Object>} productionDays - `production-income-recorder.js` rows
+ * @returns {Array<Object>} The rows; one that loses a window is a copy
+ */
+export function withBookedOfflineWindows(combatLootDays, productionDays) {
+    const booked = new Set();
+    const wholeDays = new Set();
+    for (const row of productionDays || []) {
+        const sessions = Object.entries(row?.offlineSessions || {});
+        for (const [id] of sessions) {
+            booked.add(
+                id
+                    .split('|')
+                    .map((time) => Date.parse(time))
+                    .join('|')
+            );
+        }
+        const kept = sessions.reduce((sum, [, value]) => sum + num(value), 0);
+        if (row?.d && Math.abs(num(row.offlineProfit) - kept) > 0.5) wholeDays.add(row.d);
+    }
+    return (combatLootDays || []).map((row) => {
+        if (!Array.isArray(row?.offline)) return row;
+        const offline = row.offline.filter((window) => wholeDays.has(row.d) || booked.has(window?.join?.('|')));
+        return offline.length === row.offline.length ? row : { ...row, offline };
+    });
+}
+
+/**
  * Spread a value across the days of a span by time, handing the part that fell
  * in an offline window to the offline row instead.
  *

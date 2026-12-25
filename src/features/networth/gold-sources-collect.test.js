@@ -25,6 +25,8 @@ const game = vi.hoisted(() => ({
     /** Untradable capes: hrid -> level -> {value, partial} from the shared cape convention */
     capes: {},
     capeCalls: [],
+    /** Production income days */
+    production: [],
 }));
 
 vi.mock('../../core/data-manager.js', () => ({
@@ -62,7 +64,7 @@ vi.mock('../actions/loot-log-history.js', () => ({
 }));
 vi.mock('./networth-history.js', () => ({ default: { getHistory: () => [] } }));
 vi.mock('./production-income-recorder.js', () => ({
-    default: { load: async () => [] },
+    default: { load: async () => game.production },
     mergeProductionDays: (a) => a,
 }));
 vi.mock('./chest-opening-recorder.js', () => ({
@@ -122,6 +124,7 @@ beforeEach(() => {
     game.live = null;
     game.lastRun = undefined;
     game.liveDays = [];
+    game.production = [];
 });
 
 describe('alchemy sessions', () => {
@@ -155,9 +158,37 @@ describe('alchemy sessions', () => {
 
 describe('the live combat record', () => {
     test('reaches the attribution alongside the archive', async () => {
-        game.liveDays = [{ d: '2026-08-28', runs: {}, offline: [[1, 2]] }];
+        game.liveDays = [{ d: '2026-08-28', runs: {} }];
         const inputs = await collectGoldSourceInputs({ price: () => 0 });
         expect(inputs.combatLootDays).toEqual(game.liveDays);
+    });
+
+    test('an offline window is left to the offline row only when that row holds its income', async () => {
+        const at = (hour) => `2026-08-28T0${hour}:00:00.123456Z`;
+        const window = (from, to) => [Date.parse(at(from)), Date.parse(at(to))];
+        const day = (d, offline) => ({ d, runs: {}, offline });
+        game.liveDays = [
+            day('2026-08-28', [window(1, 2), window(3, 5), window(6, 7)]),
+            day('2026-08-20', [[1, 2]]),
+            day('2026-08-19', [[3, 4]]),
+        ];
+        game.production = [
+            // Two of the day's three logins reached the row, one at a loss
+            {
+                d: '2026-08-28',
+                offlineProfit: -200,
+                offlineBase: 0,
+                offlineSessions: { [`${at(1)}|${at(2)}`]: 300, [`${at(6)}|${at(7)}`]: -500 },
+            },
+            // From before sessions were kept apart: which windows it holds is not known
+            { d: '2026-08-20', offlineProfit: 900 },
+            // Production alone, no offline income
+            { d: '2026-08-19', outputValue: 50, offlineProfit: 0 },
+        ];
+        const { combatLootDays } = await collectGoldSourceInputs({ price: () => 0 });
+        expect(combatLootDays.map((row) => row.offline)).toEqual([[window(1, 2), window(6, 7)], [[1, 2]], []]);
+        // The recorder's own rows are not touched
+        expect(game.liveDays[0].offline).toHaveLength(3);
     });
 });
 
