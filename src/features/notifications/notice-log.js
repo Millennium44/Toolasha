@@ -187,12 +187,15 @@ function clearMark(held, cleared) {
 }
 
 /**
- * When a notice happened, on the server's clock where the entry carries it.
+ * Whether a clear's mark covers a notice. Only one stamped with the server's time is judged by it: a device's own
+ * clock may run slow, and a notice it has just recorded would read as older than the mark. The rest go by name.
  * @param {Object} entry - A log entry
- * @returns {number} Epoch ms
+ * @param {number} clearedUpTo - The mark
+ * @returns {boolean} True when the notice is cleared
  */
-function stampOf(entry) {
-    return Number(entry?.st ?? entry?.at) || 0;
+function underMark(entry, clearedUpTo) {
+    const st = Number(entry?.st) || 0;
+    return st > 0 && st <= clearedUpTo;
 }
 
 /**
@@ -201,7 +204,7 @@ function stampOf(entry) {
  * Entries are unioned (an entry is the same notice when its time, event key, subject and text all match: two
  * different notices can share a millisecond and an event key), the read mark is the later
  * of the two, and a clear is two things. `clearedIds` names the cleared notices, the newest `MAX_ENTRIES` of them.
- * `clearedUpTo` is the mark from {@link clearMark}: anything older is cleared too, so a device holding a copy from
+ * `clearedUpTo` is the mark from {@link clearMark}: any server-timed notice up to it is cleared too, so a copy from
  * before several clears cannot bring the first ones back after their names have fallen off the list. Builds up to
  * 3.105.0 read the names and drop the mark when they save; a newer build puts its own back when it next merges.
  * Trimmed to the newest `MAX_ENTRIES`.
@@ -220,8 +223,7 @@ export function mergeNoticeLogs(local, incoming) {
     ]) {
         if (!entry) continue;
         const id = noticeId(entry);
-        // Strictly older: a notice of the mark's own millisecond is named in `clearedIds` if it was cleared
-        if (cleared.has(id) || stampOf(entry) < clearedUpTo) continue;
+        if (cleared.has(id) || underMark(entry, clearedUpTo)) continue;
         seen.set(id, entry);
     }
     const entries = [...seen.values()].sort((a, b) => (a?.at || 0) - (b?.at || 0)).slice(-MAX_ENTRIES);

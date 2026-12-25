@@ -265,10 +265,14 @@ describe('clears that outlast the list of cleared notices', () => {
     test('a notice newer than the clear survives it, and the mark survives a merge with an older record', () => {
         const merged = mergeNoticeLogs(
             { entries: [], seenAt: 0, clearedUpTo: 100 },
-            { entries: [entry(50, 'old'), entry(150, 'new')], seenAt: 0 }
+            {
+                entries: [{ ...entry(50, 'old'), st: 100 }, { ...entry(150, 'new'), st: 150 }, entry(20, 'untimed')],
+                seenAt: 0,
+            }
         );
 
-        expect(merged.entries.map((e) => e.key)).toEqual(['new']);
+        // A notice without server time is judged by name only: its device's clock may run slow
+        expect(merged.entries.map((e) => e.key)).toEqual(['untimed', 'new']);
         expect(merged.clearedUpTo).toBe(100);
     });
 
