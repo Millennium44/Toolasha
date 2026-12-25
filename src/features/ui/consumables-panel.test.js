@@ -1315,6 +1315,18 @@ describe('the readiness card is not stale', () => {
         expect(boosted.keys.runsCovered).toBe(32);
     });
 
+    test('the card says when no drop quantity has been read', () => {
+        partyAtTheDoor(100);
+        const note = /no drop quantity bonus is counted/;
+        expect(consumablesPanel._readinessModel(players(9000)).footnotes.join(' ')).toMatch(note);
+
+        // A bonus read as zero is the same key count, but no longer a guess
+        game.latest = { players: [{ isCurrentPlayer: true, combatStats: { combatDropQuantity: 0 } }] };
+        const read = consumablesPanel._readinessModel(players(9000));
+        expect(read.footnotes.join(' ')).not.toMatch(note);
+        expect(read.footnotes.join(' ')).toMatch(/your drop quantity bonus for everyone/);
+    });
+
     test('a solo run spends five keys a clear', () => {
         partyAtTheDoor(10);
         delete game.characterData.partyInfo.partySlotMap[2];

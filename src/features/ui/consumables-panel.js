@@ -1220,10 +1220,11 @@ class ConsumablesPanel {
         const keyCost = this._keyCost(keyHrid);
         const chest = keyHrid ? this._chestKeyStatus(context, keyHrid) : null;
 
-        const keysPerRun = this._entryKeysPerRun(context.partySize);
+        const { keysPerRun, quantityRead } = this._entryKeysPerRun(context.partySize);
 
         const signature = [
             keysPerRun,
+            quantityRead ? 1 : 0,
             context.actionHrid,
             context.tier,
             context.stale ? 1 : 0,
@@ -1342,6 +1343,15 @@ class ConsumablesPanel {
             };
         }
 
+        if (!quantityRead) {
+            model.footnotes.unshift(
+                'No battle read yet, so no drop quantity bonus is counted in the keys a clear spends: ' +
+                    'your keys may cover fewer runs than shown.'
+            );
+        } else if (model.members.length > 1) {
+            model.footnotes.push('The keys a clear spends are worked out with your drop quantity bonus for everyone.');
+        }
+
         if (context.stale) {
             model.footnotes.unshift(
                 'The dungeon and tier come from the party block the game sent at login — no party update has arrived since, ' +
@@ -1355,11 +1365,11 @@ class ConsumablesPanel {
 
     /**
      * Entry keys one clear spends: one per regular chest, five shares split between the party, with your drop
-     * quantity on top (read from the last battle; none read counts no bonus). The same figure is applied to
-     * every member, as the measured key rate is.
+     * quantity on top (read from the last battle; none read counts no bonus, and the card says so). The same
+     * figure is applied to every member, as the measured key rate is.
      *
      * @param {number} partySize - How many split the chests
-     * @returns {number}
+     * @returns {{keysPerRun: number, quantityRead: boolean}}
      */
     _entryKeysPerRun(partySize) {
         const id = dataManager.getCurrentCharacterId?.();
@@ -1369,7 +1379,9 @@ class ConsumablesPanel {
             const own = combatStatsDataCollector.getLatestData?.()?.players?.find((player) => player?.isCurrentPlayer);
             quantity = Number(own?.combatStats?.combatDropQuantity);
         }
-        return chestsPerCompletion({ partySize, dropQuantity: Number.isFinite(quantity) ? quantity : 0 });
+        const quantityRead = Number.isFinite(quantity);
+        const keysPerRun = chestsPerCompletion({ partySize, dropQuantity: quantityRead ? quantity : 0 });
+        return { keysPerRun, quantityRead };
     }
 
     /**
@@ -1620,7 +1632,8 @@ class ConsumablesPanel {
      *
      * The chests per run are measured from this session's loot when a regular chest has dropped:
      * regular and refinement chests both take a chest key, so the ratio of all chests to regular ones
-     * is the chests a clear earns. Without a measurement it is one per clear, which is the floor.
+     * is the chests a clear earns for each regular one. Without a measurement it counts the regular chests
+     * alone, which is the floor.
      *
      * @param {Object} context - From `_dungeonContext`
      * @param {string} keyHrid - The dungeon's entry key
@@ -1663,7 +1676,7 @@ class ConsumablesPanel {
      */
     _keysPerClearText(perRun) {
         const shown = Math.round(perRun * 10) / 10;
-        return `A clear spends one entry key per chest it pays, about ${formatWithSeparator(shown)} each here.`;
+        return `A clear spends one entry key per chest it pays, about ${formatWithSeparator(shown)} a clear here.`;
     }
 
     /**
@@ -1684,7 +1697,7 @@ class ConsumablesPanel {
             chest.short > 0 ? ROW_COLORS.bad : ROW_COLORS.good,
             (chest.measured
                 ? "Chests per run measured from this session's drops (regular and refinement chests both take a chest key)."
-                : 'No chest has dropped yet this session, so this assumes one chest per run — refinement chests would add more.') +
+                : 'No chest has dropped yet this session, so this counts regular chests only — refinement chests would add more.') +
                 '\nRunning out of chest keys does not stop a run; it leaves chests unopened.'
         );
     }
