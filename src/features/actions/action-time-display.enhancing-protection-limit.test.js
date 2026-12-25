@@ -184,6 +184,41 @@ describe('the limit counts the protection draw', () => {
     });
 });
 
+describe('the draw is read from the unrounded forecast', () => {
+    const limitFor = (predictions) => {
+        game.predictions = { ...game.predictions, ...predictions };
+        const lookup = actionTimeDisplay.buildInventoryLookup(game.inventory);
+        return actionTimeDisplay.calculateMaterialLimit(
+            details(),
+            lookup,
+            0,
+            enhancingRow({ protectionItemHrid: PROTECTION })
+        );
+    };
+
+    test('1.4 expected protections do not count as 1', () => {
+        // 3 held at 1.4 in 100 attempts buy 214, not the 300 the rounded forecast gave
+        const limit = limitFor({
+            expectedAttempts: 100,
+            expectedProtections: 1,
+            expectedAttemptsExact: 100,
+            expectedProtectionsExact: 1.4,
+        });
+        expect(limit).toEqual({ maxActions: 214, limitType: `material:${PROTECTION}`, isEstimated: true });
+    });
+
+    test('a forecast of under half a protection still limits the row', () => {
+        // Rounded to 0 it read as unknown and capped nothing: 500 from the essence
+        const limit = limitFor({
+            expectedAttempts: 40,
+            expectedProtections: 0,
+            expectedAttemptsExact: 40,
+            expectedProtectionsExact: 0.4,
+        });
+        expect(limit).toEqual({ maxActions: 300, limitType: `material:${PROTECTION}`, isEstimated: true });
+    });
+});
+
 describe('a run with no protection configured is unchanged', () => {
     test('Protect From 1 with a protection item loaded never protects: the material limit, exact', () => {
         const lookup = actionTimeDisplay.buildInventoryLookup(game.inventory);

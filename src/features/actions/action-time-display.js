@@ -4508,8 +4508,9 @@ class ActionTimeDisplay {
             protectFrom,
             this.enhancementRowOptions(actionObj)
         );
-        const attempts = predictions?.expectedAttempts;
-        const protections = predictions?.expectedProtections;
+        // The unrounded expectations: 1.4 protections read as 1, or 0.4 as none, moved the draw by up to half
+        const attempts = predictions?.expectedAttemptsExact ?? predictions?.expectedAttempts;
+        const protections = predictions?.expectedProtectionsExact ?? predictions?.expectedProtections;
         if (!Number.isFinite(attempts) || attempts <= 0) return unquantified;
         if (!Number.isFinite(protections) || protections <= 0) return unquantified;
 
