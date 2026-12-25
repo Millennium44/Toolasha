@@ -170,6 +170,27 @@ describe('the panel', () => {
         expect(text()).toContain('⚠');
     });
 
+    test('the median percentile reads the mid-point, and the tail of a record without one', () => {
+        const run = (id, extra) => ({
+            id,
+            t: now - HOUR,
+            itemName: 'Cheese Sword',
+            targetLevel: 1,
+            expectedAttempts: 2,
+            observedAttempts: 1,
+            ...extra,
+        });
+        // A first-try success: every run takes that many or more, but it sits mid-way through half of them
+        store.enhancing = [run('a', { tailProbability: 1, midTailProbability: 0.7 })];
+        calibrationPanel.show({ remember: false });
+        expect(text()).toContain('30%');
+        calibrationPanel.hide?.();
+
+        store.enhancing = [run('b', { tailProbability: 0.08 })];
+        calibrationPanel.show({ remember: false });
+        expect(text()).toContain('92%');
+    });
+
     test('draws enhancement runs as percentiles, even with no rate pairs at all', () => {
         store.enhancing = [
             {

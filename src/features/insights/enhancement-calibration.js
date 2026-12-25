@@ -290,6 +290,13 @@ class EnhancementCalibration {
             observedAttempts: observed,
             /** P(attempts ≥ observed) under the predicted distribution */
             tailProbability: tail,
+            /**
+             * The mid-point, halfway between P(≥ observed) and P(≥ observed + 1): what the median percentile reads,
+             * since a calibrated chain centers it on 50%. Older records have none and are read by their
+             * `tailProbability`, taken at the count itself: about the same point, except for a run at the physical
+             * minimum, where it is 1 and reads as 0%
+             */
+            midTailProbability: (tail + attemptTailProbability(prediction, observed + 1)) / 2,
         };
 
         let written = false;

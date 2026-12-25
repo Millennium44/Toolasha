@@ -8,6 +8,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import { attemptTailProbability } from '../enhancement/attempt-percentile.js';
 
 const game = vi.hoisted(() => ({
     characterId: 'char-1',
@@ -122,6 +123,26 @@ describe('recording a completed session', () => {
         expect(record.tailProbability).toBeLessThan(1);
         // Persisted under this character's own key
         expect(storedEntries('lootLogHistory:calibrationEnhancing_char-1')).toHaveLength(1);
+    });
+
+    test('stores the mid-point beside the tail, between this count and the next', async () => {
+        const predictions = { expectedAttemptsExact: 2, expectedAttempts: 2, attemptsVariance: 2, minAttempts: 1 };
+        for (const [id, totalAttempts] of [
+            ['two', 2],
+            ['minimum', 1],
+        ]) {
+            await calibration.recordCompletion(completedSession({ id, totalAttempts, predictions }));
+        }
+
+        const records = await calibration.getRecords();
+        for (const record of records) {
+            const at = (count) => attemptTailProbability(predictions, count);
+            const observed = record.observedAttempts;
+            expect(record.tailProbability).toBeCloseTo(at(observed), 12);
+            expect(record.midTailProbability).toBeCloseTo((at(observed) + at(observed + 1)) / 2, 12);
+            expect(record.midTailProbability).toBeLessThan(record.tailProbability);
+        }
+        expect(records).toHaveLength(2);
     });
 
     test('declines a session still tracking, or stopped short of its target', async () => {

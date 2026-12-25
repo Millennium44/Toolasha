@@ -736,7 +736,8 @@ function drawEnhancing(body, observations) {
 
     const card = panelCard(body, `Enhancing (${observations.length} runs)`);
 
-    const percentiles = observations.map((entry) => (1 - entry.tailProbability) * 100);
+    // The mid-point of each run: "take that many or more" alone leans low on a short run's whole attempts
+    const percentiles = observations.map((entry) => (1 - (entry.midTailProbability ?? entry.tailProbability)) * 100);
     const midPercentile = median(percentiles);
     card.appendChild(
         panelLine(
