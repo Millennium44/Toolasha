@@ -387,7 +387,7 @@ describe('rates, once there is a window to measure over', () => {
         expect(busiest(combatSkillState()).perHour).toBeCloseTo(200000 * 60, -1);
     });
 
-    test('a dungeon that pays once a run is measured over the run', () => {
+    test('a slow fight that pays in lumps is measured over the fight', () => {
         combatLevelPanel.show();
         vi.advanceTimersByTime(5 * 60 * 1000);
         fire('new_battle');
