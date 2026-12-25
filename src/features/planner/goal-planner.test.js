@@ -26,6 +26,7 @@ import {
     sustainableGold,
     createResourceLedger,
     reservationLines,
+    reservationClaims,
     peakFunds,
     GOAL_TYPES,
 } from './goal-planner.js';
@@ -2053,6 +2054,23 @@ describe('a shortfall that is somebody else’s claim', () => {
             context({ acquire: () => ({ strategy: 'buy', totalCost: 1000 }), enhance, owned: () => 30 })
         );
         expect(reservationLines(plan)).toContainEqual({ itemHrid: '/items/log', count: 42 });
+    });
+
+    test('the furthest of two goals on one item claims it, whichever is listed first', () => {
+        const goalPlan = (id, enhancementLevel, count) => ({
+            goalId: id,
+            goal: { id, type: 'equipment', itemHrid: '/items/cape', enhancementLevel },
+            steps: [{ id: 'materials', done: false, details: { materials: [{ itemHrid: '/items/log', count }] } }],
+        });
+        const plus5 = goalPlan('a', 5, 500);
+        const plus10 = goalPlan('b', 10, 1000);
+        for (const plans of [
+            [plus5, plus10],
+            [plus10, plus5],
+        ]) {
+            const claims = reservationClaims(plans).flatMap((claim) => claim.lines);
+            expect(claims).toEqual([{ itemHrid: '/items/log', count: 1000 }]);
+        }
     });
 
     test('a plan with nothing left to do claims nothing', () => {

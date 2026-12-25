@@ -2242,7 +2242,9 @@ export function reservationClaims(plans) {
         // A plan that could not read its bill claims nothing, so it cannot stand in for one that did
         if (!track || !claim.lines.length) continue;
         const best = furthest.get(track);
-        if (!best || num(claim.plan.goal.targetLevel) > num(best.plan.goal.targetLevel)) furthest.set(track, claim);
+        // An equipment goal names its target `enhancementLevel`, as `planParts` reads it
+        const level = ({ goal }) => num(goal?.targetLevel, num(goal?.enhancementLevel));
+        if (!best || level(claim.plan) > level(best.plan)) furthest.set(track, claim);
     }
     return claims.map((claim) => {
         const best = furthest.get(goalTrack(claim.plan.goal));
