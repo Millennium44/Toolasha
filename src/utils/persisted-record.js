@@ -41,7 +41,7 @@
  * transaction (`storage.update`), which IndexedDB serializes across every tab,
  * so each fold sees whatever the other tab committed. The coalescing window
  * `storage.set`'s debounce gave is kept by delaying the save itself
- * ({@link ATOMIC_DEFER_MS}): the fold runs when the write does, not when it
+ * ({@link ATOMIC_DEFER_MS}, or the record's own `deferMs`): the fold runs when the write does, not when it
  * was asked for. Storage's flushes cannot see a delay that is not theirs, so a
  * hidden tab, a closing page, a sync flush and a character switch each land
  * the waiting save from here. A write that does not commit leaves the record
@@ -369,7 +369,10 @@ function mergeKeyedArrays(base, stored, held, options) {
  *   tombstones, say). Resolving `false` says that read could not be made, and stands the load
  *   or save down exactly as an unreadable probe does; a reset during it does the same.
  * @param {boolean} [options.atomic=false] - Fold and write in one `storage.update` transaction,
- *   delayed by {@link ATOMIC_DEFER_MS} unless `immediate` (see the module header)
+ *   delayed by `deferMs` unless `immediate` (see the module header)
+ * @param {number} [options.deferMs=3000] - Atomic records only: how long a save waits for others to join it,
+ *   counted from the first (later ones do not restart it). A browser that dies without closing the page loses up
+ *   to this much, so raise it only for a large record of small losses. Retries of a failed write do not use it
  * @param {(record: Object) => (void|Promise<void>)} [options.onPulled] - Called after a sync pull has
  *   written this record's key under a running page and the record has been loaded, so the owner can
  *   take the pulled data in. Not called for a pull of another character's key, nor before the first
@@ -401,6 +404,7 @@ export function createPersistedRecord({
     label = 'PersistedRecord',
     prepare = null,
     atomic = false,
+    deferMs = ATOMIC_DEFER_MS,
     mergeAfterReset = null,
     onPulled = null,
     onCommitted = null,
@@ -452,7 +456,7 @@ export function createPersistedRecord({
      * @returns {boolean}
      */
     const isAtomic = () => atomic && typeof storage.update === 'function';
-    const deferMs = atomic && !immediate ? ATOMIC_DEFER_MS : 0;
+    const saveDelay = atomic && !immediate ? deferMs : 0;
     /** The delayed save that every save asked for meanwhile joins: `{promise, resolve, timer}` */
     let deferred = null;
     /** An atomic save has been asked for and its transaction not yet opened */
@@ -803,7 +807,7 @@ export function createPersistedRecord({
          * returns the waiting one, since that will fold in the memory of the
          * moment it runs.
          *
-         * An `atomic` record's save waits {@link ATOMIC_DEFER_MS} first (not
+         * An `atomic` record's save waits `deferMs` first (not
          * when `immediate`), and every save asked for meanwhile joins it.
          * @param {Object} [options]
          * @param {boolean} [options.overwrite=false] - Write memory as-is; for
@@ -815,8 +819,8 @@ export function createPersistedRecord({
             if (overwrite || !isAtomic()) return record._queueSave({ overwrite, onLanded });
             if (!unwritten) unwrittenKey = key();
             unwritten = true;
-            if (deferMs === 0) return record._queueSave({ overwrite: false });
-            return deferred ? deferred.promise : armDeferred(deferMs);
+            if (saveDelay === 0) return record._queueSave({ overwrite: false });
+            return deferred ? deferred.promise : armDeferred(saveDelay);
         },
 
         /**
@@ -851,7 +855,8 @@ export function createPersistedRecord({
             const waiting = deferred;
             deferred = null;
             if (waiting) clearTimeout(waiting.timer);
-            directWrite = issueUpdate(key(), generation, mergeBeforeTeardown || merge);
+            // Under the key it was asked for: the character id can have moved with no `reset()` yet
+            directWrite = issueUpdate(unwrittenKey ?? key(), generation, mergeBeforeTeardown || merge);
             waiting?.resolve(directWrite);
         },
 
