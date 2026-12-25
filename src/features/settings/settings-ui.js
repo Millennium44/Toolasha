@@ -2317,6 +2317,9 @@ class SettingsUI {
                     // False when the marker could not be recorded: the next merge may then take the gist's copy of a
                     // restored key the gist also changed. Said in the same alert, since the restore itself landed
                     const recorded = await syncManager.noteFullRestore?.(payload, landed, writtenKeys);
+                    // A restored settings map whose record of applied upgrades did not come with it must not keep this
+                    // device's: the upgrades it names would never run on the restored map
+                    await settingsStorage.reconcileKeyMigrationState(writtenKeys?.settings ?? []);
                     const syncWarning =
                         landed.length > 0 && recorded === false
                             ? '\n\nWarning: this restore could not be recorded for cross-device sync, so the next sync ' +

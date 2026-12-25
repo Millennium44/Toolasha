@@ -492,6 +492,7 @@ vi.mock('../../core/settings-storage.js', () => ({
             sharedRecord.clears += 1;
             if (sharedRecord.fail) throw new Error('storage closed');
         },
+        reconcileKeyMigrationState: async () => {},
         exportSettings: async () => '{}',
         importSettings: async () => null,
         resetToDefaults: async () => {

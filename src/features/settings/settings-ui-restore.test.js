@@ -126,6 +126,22 @@ describe('a backup saved without a companion record', () => {
         expect(JSON.parse(mergeForUpload(body(mine), gist, baseline).text).stores.settings[MAP]).toEqual(map(true));
     });
 
+    const APPLIED = `settings_key_migrations_applied_${MAP}`;
+    test.each([
+        ['a backup saved without the record', { [APPLIED]: ['a'] }, [APPLIED], undefined],
+        ['a whole backup from before there was one', {}, [], undefined],
+        ['a backup that carries it', { [APPLIED]: ['a'] }, [], ['a']],
+    ])('the upgrades a restored settings map still needs are not taken as done: %s', async (_n, extra, bad, want) => {
+        const json = await backupOf({ settings: { [MAP]: map(true), ...extra } }, bad);
+        const other = 'settings_key_migrations_applied_script_settingsMap_c2';
+        device({ settings: { [MAP]: map(false), [APPLIED]: ['a', 'b'], [other]: ['a', 'b'] } });
+        await pressRestore(json);
+        expect(settings().get(MAP)).toEqual(map(true));
+        expect(settings().get(APPLIED)).toEqual(want);
+        // Another character's map, which the backup does not hold
+        expect(settings().get(other)).toEqual(['a', 'b']);
+    });
+
     test('without the session deletions: a session deleted here since is not left hidden', async () => {
         const SESSIONS = 'enhancementTracker_sessions';
         const GONE = 'enhancementTracker_sessionTombstones';
