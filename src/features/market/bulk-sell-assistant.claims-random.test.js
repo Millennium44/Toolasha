@@ -61,6 +61,11 @@ vi.mock('../../core/storage.js', () => ({
             world.stored.set(key, structuredClone(value));
             return true;
         },
+        update: async (key, mutate) => {
+            const next = mutate(structuredClone(world.stored.get(key)), world.stored.has(key));
+            if (next !== undefined) world.stored.set(key, structuredClone(next));
+            return { written: next !== undefined, value: structuredClone(world.stored.get(key)) };
+        },
     },
 }));
 vi.mock('../../core/websocket.js', () => ({

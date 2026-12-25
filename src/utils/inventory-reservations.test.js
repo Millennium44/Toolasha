@@ -1316,18 +1316,73 @@ describe('a claim stamped ahead of this clock', () => {
         }
     });
 
-    test.each([2, 3, 4])('its stamp does not climb between %i devices syncing', (devices) => {
-        const fast = ahead();
-        const ledgers = Array.from({ length: devices }, () => ({}));
-        ledgers[0] = { 'goal:a': { label: 'x', updatedAt: fast, lines: line(1) } };
-        let gist = {};
-        for (let round = 0; round < 5; round++) {
-            for (let i = 0; i < devices; i++) {
-                ledgers[i] = mergeReservations(ledgers[i], gist);
-                gist = mergeReservations(gist, ledgers[i]);
+    test.each([2, 3, 4])('writes on %i devices syncing do not push its stamp past the writes made', async (devices) => {
+        vi.useFakeTimers();
+        try {
+            const start = Date.now();
+            const skew = 120_000;
+            // Device 0 runs two minutes fast; each has its own stored ledger and syncs through one gist
+            const clock = (i) => (i === 0 ? skew : i * 7);
+            const copies = Array.from({ length: devices }, () => ({}));
+            let gist = {};
+            let writes = 0;
+            const onDevice = async (i, elapsed, write) => {
+                vi.setSystemTime(start + elapsed + clock(i));
+                mockStorage.storeFor('settings').set(KEY, mergeReservations(copies[i], gist));
+                _resetReservations();
+                await loadReservations();
+                await write();
+                await flushReservationWrites();
+                writes += 1;
+                copies[i] = structuredClone(stored() || {});
+                gist = mergeReservations(gist, copies[i]);
+            };
+            const stamps = () => [gist['goal:a']?.updatedAt, gist[RELEASED_KEY]?.['goal:a']].filter(Boolean);
+
+            for (let round = 0; round < 3; round++) {
+                for (let i = 0; i < devices; i++) {
+                    await onDevice(i, round, () => reserve('goal:a', line(i + 1)));
+                    await onDevice(i, round, async () => restate('goal:a', line(i + 2)));
+                    await onDevice((i + 1) % devices, round, () => release('goal:a'));
+                    for (const stamp of stamps()) expect(stamp).toBeLessThanOrEqual(start + round + skew + writes);
+                }
             }
+            // Once every clock has passed the fast one's past, a stamp is the writer's own clock again
+            const later = 10 * skew;
+            await onDevice(1, later, () => reserve('goal:a', line(4)));
+            expect(gist['goal:a'].updatedAt).toBe(start + later + clock(1));
+        } finally {
+            vi.useRealTimers();
         }
-        for (const ledger of [...ledgers, gist]) expect(ledger['goal:a'].updatedAt).toBe(fast);
+    });
+
+    test.each([
+        ['this tab', () => release('goal:a')],
+        [
+            'another tab',
+            async () => {
+                const next = structuredClone(stored());
+                delete next['goal:a'];
+                next[RELEASED_KEY] = { 'goal:a': Date.now() };
+                mockStorage.storeFor('settings').set(KEY, next);
+            },
+        ],
+    ])('evenReleased claims again after a release by %s, missingOnly alone does not', async (_who, letGo) => {
+        vi.useFakeTimers();
+        try {
+            const entries = [{ ownerId: 'goal:a', lines: line(9) }];
+            await reserve('goal:a', line(9));
+            await letGo();
+            await reserveMany(entries, { missingOnly: true });
+            expect(stored()['goal:a']).toBeUndefined();
+
+            await reserveMany(entries, { missingOnly: true, evenReleased: true });
+            await flushReservationWrites();
+            expect(stored()['goal:a'].lines[0].count).toBe(9);
+            expect(allReservations()['goal:a'].lines[0].count).toBe(9);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     test('a claim that passes its seven days while the page runs is cut from storage, not folded back', async () => {

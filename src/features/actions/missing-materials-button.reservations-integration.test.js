@@ -134,6 +134,11 @@ vi.mock('../../core/storage.js', () => ({
             saved.set(key, structuredClone(value));
             return true;
         },
+        update: async (key, mutate) => {
+            const next = mutate(structuredClone(saved.get(key)), saved.has(key));
+            if (next !== undefined) saved.set(key, structuredClone(next));
+            return { written: next !== undefined, value: structuredClone(saved.get(key)) };
+        },
     },
 }));
 

@@ -426,8 +426,8 @@ class GoalPlannerPanel {
         /** Why the last press of Add did nothing (the list is full), shown under the form it was pressed in */
         this.addNotice = null;
         this.loaded = null;
-        /** The character the planner was switched off for, until its claims are made again */
-        this.switchedOff = null;
+        /** Characters the planner was switched off for, until their claims are made again */
+        this.switchedOff = new Set();
         this._unwatch = null;
         /** The goals are being read, so an empty list says nothing yet; the Next Goal Step tile asks too */
         this.reading = false;
@@ -531,9 +531,9 @@ class GoalPlannerPanel {
         this._watchForReached();
 
         // With no pricing: a goal reached or removed since the planner last replanned lets its claim go here
-        const back = this.switchedOff !== null && this.switchedOff === dataManager.getCurrentCharacterId();
+        const back = this.switchedOff.has(dataManager.getCurrentCharacterId());
         if (!this.unread) {
-            this.switchedOff = null;
+            this.switchedOff.delete(dataManager.getCurrentCharacterId());
             await this._settleClaims(() => !current(), { evenReleased: back });
         }
     }
@@ -558,7 +558,7 @@ class GoalPlannerPanel {
         this._unwatch = null;
         if (config.getSetting('goalPlanner') === false) {
             // Turned back on, these claims are made again from the last plans
-            this.switchedOff = dataManager.getCurrentCharacterId();
+            this.switchedOff.add(dataManager.getCurrentCharacterId());
             releaseMissing(RESERVATION_OWNER_PREFIX, []).catch((error) =>
                 console.error('[GoalPlanner] Releasing reservations failed:', error)
             );
