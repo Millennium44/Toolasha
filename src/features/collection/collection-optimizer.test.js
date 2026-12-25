@@ -425,7 +425,7 @@ vi.mock('../../utils/game-lookups.js', () => ({
 }));
 vi.mock('../../utils/ironcow-valuation.js', () => ({
     isIronCowCharacter: () => game.ironCow,
-    getIronCowValue: () => null,
+    getIronCowValue: () => game.ironValue,
 }));
 vi.mock('../settings/custom-price-overrides.js', () => ({ getCustomPrice: () => null }));
 // The 4% market tax, off for an Iron Cow
@@ -500,6 +500,7 @@ beforeEach(() => {
     game.altProfit = null;
     game.mixedShop = false;
     game.ironCow = false;
+    game.ironValue = null;
     game.inventory = [];
     VOLUME.perDay = {};
     VOLUME.gate = null;
@@ -1463,6 +1464,32 @@ describe('how a source can be got', () => {
         const need = (count) => new Map([['/items/cheese', count]]);
         expect(evaluateOption('/items/cheese', need(0), burning)).not.toBeNull();
         expect(evaluateOption('/items/cheese', need(100), burning)).toBeNull();
+    });
+
+    test('held catalysts and teas with a vendor value still run out when no recipe makes more', async () => {
+        game.ironCow = true;
+        game.ironValue = { price: 5, source: 'vendor' };
+        game.craftable = new Set(['/items/cheese', '/items/cheese_sword']);
+        game.decomposeSetups = [
+            {},
+            {
+                successRate: 0.5,
+                catalystCostPerHour: 9000,
+                winningCatalystHrid: '/items/prime_catalyst',
+                consumableCosts: [{ itemHrid: '/items/catalytic_tea', drinksPerHour: 12 }],
+            },
+        ];
+        game.inventory = [
+            { itemHrid: '/items/prime_catalyst', count: 3 },
+            { itemHrid: '/items/catalytic_tea', count: 2 },
+        ];
+        const routes = (await buildCollectionRoutes()).sources.filter(
+            (s) => s.route === 'craftDecompose' && s.sourceHrid === '/items/cheese_sword'
+        );
+        const burning = routes.find((r) => r.setup.catalystHrid === '/items/prime_catalyst');
+        expect(burning.uses.get('/items/prime_catalyst')).toEqual({ perSource: 0.5, held: 3 });
+        // 12 drinks an hour over 100 actions an hour
+        expect(burning.uses.get('/items/catalytic_tea')).toEqual({ perSource: 0.12, held: 2 });
     });
 
     test('a shop offer that also asks for another currency is no shop route', async () => {

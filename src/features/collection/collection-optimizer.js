@@ -173,6 +173,10 @@ export function ironCowInputPrice(hrid) {
     return getIronCowValue(hrid)?.price ?? null;
 }
 
+/** Whether an Iron Cow has an item only from what it holds: no price typed in, and no recipe to make more */
+const onlyFromStock = (hrid) =>
+    (getCustomPrice(hrid, 0, 'buy') ?? null) === null && !profitCalculator.findProductionAction?.(hrid);
+
 /** The catalyst and every tea an alchemy setup uses */
 const setupInputs = (result) =>
     [result?.winningCatalystHrid, ...(result?.consumableCosts ?? []).map((cost) => cost?.itemHrid)].filter(Boolean);
@@ -205,7 +209,7 @@ function ironCowCanRun(result) {
  */
 function addStockUses(uses, result, actions) {
     const add = (hrid, perAction) => {
-        if (!hrid || !(perAction > 0) || ironCowInputPrice(hrid) !== null) return;
+        if (!hrid || !(perAction > 0) || !onlyFromStock(hrid)) return;
         const entry = uses.get(hrid) || { perSource: 0, held: heldCount(hrid) };
         entry.perSource += actions * perAction;
         uses.set(hrid, entry);
