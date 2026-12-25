@@ -2151,7 +2151,8 @@ export function reservationLines(plan) {
             (other) => !other?.done && Array.isArray(other?.prerequisites) && other.prerequisites.includes(step?.id)
         );
         if (step?.done && !stillNeeded) continue;
-        const materials = step?.details?.allMaterials || step?.details?.materials;
+        // An enhancement names what it consumes in its shopping list
+        const materials = step?.details?.allMaterials || step?.details?.materials || step?.details?.shoppingList;
         for (const material of Array.isArray(materials) ? materials : []) {
             const count = Math.floor(num(material?.count));
             if (!material?.itemHrid || !(count > 0)) continue;

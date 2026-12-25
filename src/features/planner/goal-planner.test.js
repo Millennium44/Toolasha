@@ -2024,6 +2024,37 @@ describe('a shortfall that is somebody else’s claim', () => {
         expect(reservationLines(plan)).toEqual([{ itemHrid: '/items/log', count: 200 }]);
     });
 
+    test('an enhancement still to run claims what it expects to consume, and a done one nothing', () => {
+        const shoppingList = [
+            { itemHrid: '/items/log', name: 'log', count: 40 },
+            { itemHrid: '/items/glue', name: 'glue', count: 3 },
+        ];
+        const run = { id: 'enhance', kind: 'enhance', done: false, details: { shoppingList } };
+        expect(reservationLines({ steps: [run] })).toEqual([
+            { itemHrid: '/items/log', count: 40 },
+            { itemHrid: '/items/glue', count: 3 },
+        ]);
+        expect(reservationLines({ steps: [{ ...run, done: true }] })).toEqual([]);
+    });
+
+    test('a planned enhancement goal claims its whole bill, held or not', () => {
+        const enhance = () => ({
+            attempts: 80,
+            totalCost: 5000,
+            baseCost: 1000,
+            totalTimeSeconds: 600,
+            materialBill: [
+                { itemHrid: '/items/cape', name: 'cape', kind: 'base', count: 1, unitPrice: 1000 },
+                { itemHrid: '/items/log', name: 'log', kind: 'material', count: 41.3, unitPrice: 5 },
+            ],
+        });
+        const plan = planGoal(
+            normalizeGoal({ type: 'equipment', itemHrid: '/items/cape', enhancementLevel: 5 }),
+            context({ acquire: () => ({ strategy: 'buy', totalCost: 1000 }), enhance, owned: () => 30 })
+        );
+        expect(reservationLines(plan)).toContainEqual({ itemHrid: '/items/log', count: 42 });
+    });
+
     test('a plan with nothing left to do claims nothing', () => {
         const plan = housePlan({ owned: () => 500, houseLevel: () => 8 });
         expect(plan.satisfied).toBe(true);
