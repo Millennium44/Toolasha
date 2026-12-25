@@ -26,7 +26,9 @@ import { calculateActionStats } from '../../utils/action-calculator.js';
 import { alchemyLevelRequirement as sharedAlchemyLevelRequirement } from '../../utils/alchemy-level.js';
 import { getAlchemyCoinCost, getAlchemyTypeFromActionHrid } from '../../utils/alchemy-fees.js';
 import { timeReadable, formatWithSeparator, formatDateTime, formatLargeNumber } from '../../utils/formatters.js';
-import { calculateEfficiencyMultiplier } from '../../utils/efficiency.js';
+import { calculateEfficiencyMultiplier, getActionEfficiencyContext } from '../../utils/efficiency.js';
+import { getEssenceFindBonus, getRareFindParts } from '../../utils/bonus-revenue-calculator.js';
+import { processingConversions } from '../../utils/gathering-processing.js';
 import { parseGatheringQuantityBonus, parseEquipmentTalismanBuff } from '../../utils/equipment-parser.js';
 import { calculateExpPerHour } from '../../utils/experience-calculator.js';
 import { getCommunityGatheringQuantity } from '../../utils/community-buffs.js';
@@ -5214,18 +5216,68 @@ class ActionTimeDisplay {
             return outputs;
         }
 
+        const bonuses = this.getQueueOutputBonuses(actionDetails, actionObj);
         for (const output of actionDetails.outputItems || []) {
             outputs.deterministic.push({ itemHrid: output.itemHrid, count: output.count || 0 });
+            // Gourmet's free copies are a chance each, so they are expected; an upgrade craft has none
+            if (bonuses.gourmet > 0 && !actionDetails.upgradeItemHrid) {
+                outputs.estimated.push({ itemHrid: output.itemHrid, count: (output.count || 0) * bonuses.gourmet });
+            }
         }
-        for (const table of [actionDetails.dropTable, actionDetails.essenceDropTable, actionDetails.rareDropTable]) {
-            for (const drop of table || []) {
+        const expected = (drop) => (drop.dropRate ?? 1) * this.getDropAverageCount(drop);
+        for (const drop of actionDetails.dropTable || []) {
+            const gathered = expected(drop) * bonuses.gathered;
+            // Processing turns the whole stack of a completion into its processed form, or none of it
+            const conversion = bonuses.processing > 0 ? bonuses.conversions.get(drop.itemHrid) : null;
+            const share = conversion ? bonuses.processing : 0;
+            outputs.estimated.push({ itemHrid: drop.itemHrid, count: gathered * (1 - share) });
+            if (conversion) {
                 outputs.estimated.push({
-                    itemHrid: drop.itemHrid,
-                    count: (drop.dropRate ?? 1) * this.getDropAverageCount(drop),
+                    itemHrid: conversion.outputItemHrid,
+                    count: (gathered * share) / conversion.conversionRatio,
                 });
             }
         }
+        for (const drop of actionDetails.essenceDropTable || []) {
+            outputs.estimated.push({ itemHrid: drop.itemHrid, count: expected(drop) * bonuses.essence });
+        }
+        for (const drop of actionDetails.rareDropTable || []) {
+            outputs.estimated.push({ itemHrid: drop.itemHrid, count: expected(drop) * bonuses.rare });
+        }
         return outputs;
+    }
+
+    /**
+     * What the gear and drinks of a queued gathering or production row add to its outputs, from the same readers
+     * the profit calculators use. The multipliers are 1 and the chances 0 when they cannot be worked out.
+     * @param {Object} actionDetails - Action detail object for the row
+     * @param {Object} actionObj - The queued action, for its loadout
+     * @returns {{gourmet: number, gathered: number, processing: number, conversions: Map, essence: number,
+     *   rare: number}} Free copies per item made, the gathered amount's multiplier (gathering quantity and
+     *   Abundance), the chance a completion's stack is processed and into what, and the two find multipliers
+     */
+    getQueueOutputBonuses(actionDetails, actionObj) {
+        const none = { gourmet: 0, gathered: 1, processing: 0, conversions: new Map(), essence: 1, rare: 1 };
+        try {
+            const gameData = dataManager.getInitClientData();
+            const actionContext =
+                this.queuedActionContext(actionDetails, actionObj) ?? resolveActionContext(actionDetails.type);
+            const bonuses = getActionEfficiencyContext(actionDetails, { gameData, actionContext });
+            const { equipment } = actionContext;
+            const itemDetailMap = gameData?.itemDetailMap || {};
+            const processing = Math.min(1, Math.max(0, bonuses.processingBonus || 0));
+            return {
+                gourmet: bonuses.gourmetBonus || 0,
+                gathered: (1 + (bonuses.totalGathering || 0)) * (1 + 2 * (bonuses.abundance || 0)),
+                processing,
+                conversions: processing > 0 ? processingConversions(gameData?.actionDetailMap) : none.conversions,
+                essence: 1 + getEssenceFindBonus(actionDetails.type, equipment, itemDetailMap) / 100,
+                rare: 1 + getRareFindParts(actionDetails.type, equipment, itemDetailMap).total / 100,
+            };
+        } catch (error) {
+            console.error('[ActionTimeDisplay] Working out a queued row’s output bonuses failed:', error);
+            return none;
+        }
     }
 
     /**

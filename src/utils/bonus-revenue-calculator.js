@@ -40,6 +40,24 @@ export function getRareFindParts(actionType, characterEquipment, itemDetailMap) 
 }
 
 /**
+ * Essence Find (%) one action type gets: equipment and guild buffs, the sources the game grants it from.
+ * @param {string} actionType - e.g. '/action_types/milking'
+ * @param {Map} characterEquipment - Equipment map
+ * @param {Object} itemDetailMap - Item details map
+ * @returns {number} An essence drop's real odds are its rate x (1 + this / 100)
+ */
+export function getEssenceFindBonus(actionType, characterEquipment, itemDetailMap) {
+    const guildBuffs = dataManager.characterData?.guildActionTypeBuffsMap?.[actionType] || [];
+    const guild =
+        guildBuffs.reduce(
+            (sum, b) =>
+                b.typeHrid === '/buff_types/essence_find' ? sum + (b.flatBoost || 0) + (b.ratioBoost || 0) : sum,
+            0
+        ) * 100;
+    return parseEssenceFindBonus(characterEquipment, itemDetailMap, actionType) + guild;
+}
+
+/**
  * Value an openable container drop and say whether the figure leaves some contents out.
  * @param {string} itemHrid - Container item HRID
  * @param {boolean} grossContainers - Value with untaxed contents (personal-use mode)
@@ -83,8 +101,7 @@ export function calculateBonusRevenue(
     itemDetailMap,
     { grossContainers = false } = {}
 ) {
-    // Get Essence Find bonus from equipment
-    const essenceFindBonus = parseEssenceFindBonus(characterEquipment, itemDetailMap, actionDetails.type);
+    const totalEssenceFindBonus = getEssenceFindBonus(actionDetails.type, characterEquipment, itemDetailMap);
 
     const rareParts = getRareFindParts(actionDetails.type, characterEquipment, itemDetailMap);
     const {
@@ -95,15 +112,6 @@ export function calculateBonusRevenue(
         guild: guildRareFindBonus,
     } = rareParts;
     const rareFindBonus = rareParts.total;
-    const guildBuffs = dataManager.characterData?.guildActionTypeBuffsMap?.[actionDetails.type] || [];
-    const guildEssenceFindBonus =
-        guildBuffs.reduce(
-            (sum, b) =>
-                b.typeHrid === '/buff_types/essence_find' ? sum + (b.flatBoost || 0) + (b.ratioBoost || 0) : sum,
-            0
-        ) * 100;
-
-    const totalEssenceFindBonus = essenceFindBonus + guildEssenceFindBonus;
     const equipmentRareFindItems = parseRareFindBreakdown(characterEquipment, actionDetails.type, itemDetailMap);
     const rareFindBreakdown = {
         equipment: equipmentRareFindBonus,
