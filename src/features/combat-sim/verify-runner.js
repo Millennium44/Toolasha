@@ -34,6 +34,7 @@ import {
     mean,
     objectiveScore,
     pairedDiff,
+    attemptsPerSeed,
     profitValuation,
     scopeMetrics,
     verdictBound,
@@ -48,7 +49,6 @@ import {
     computeDeltas,
     computeMetrics,
     deathCountsDiffer,
-    expectedFightAttempts,
     pairedTrialRule,
     withLevelGapsFor,
 } from './upgrade-advisor.js';
@@ -534,44 +534,17 @@ const recordOf = (result) => ({
 });
 
 /**
- * One setup's expected attempts over a set of seeds, from each fight's wins pooled over all of them.
- * @param {Array<Array<{base: Object, cand: Object}|null>>} seeds - Per seed, per fight; null where the row does
- *   not reach the fight
- * @param {string} side - `base` or `cand`
- * @returns {number}
- */
-function pooledAttempts(seeds, side) {
-    return (seeds[0] || []).reduce((sum, reached, i) => {
-        if (!reached) return sum;
-        let wins = 0;
-        let trials = 0;
-        for (const fights of seeds) {
-            wins += fights[i][side].wins;
-            trials += fights[i][side].trials;
-        }
-        // Never won reads as half a win: the rate it is known to be under, not one in a thousand
-        return sum + expectedFightAttempts(Math.max(wins, 0.5) / Math.max(trials, 1));
-    }, 0);
-}
-
-/** The change in pooled expected attempts, candidate minus baseline */
-const pooledAttemptsChange = (seeds) => pooledAttempts(seeds, 'cand') - pooledAttempts(seeds, 'base');
-
-/**
- * One figure per seed whose mean is the change in expected attempts and whose spread is that figure's error
- * (jackknife: what the pooled figure moves by when a seed is left out).
- *
- * One over a win rate is not linear: a seed that happened to win a hard fight twice instead of six times counts
- * for three times the attempts, so averaging each seed's own attempts read a fight won 1% of the time as two and
- * a half times the saving it had. Pooling the wins first does not.
- * @param {Array<Array<{base: Object, cand: Object}|null>>} seeds - As `pooledAttempts`, finished seeds only
+ * The change in expected attempts, one figure per seed: `attemptsPerSeed` of each setup over the fights reached,
+ * candidate minus baseline.
+ * @param {Array<Array<{base: Object, cand: Object}|null>>} seeds - Finished seeds, per fight; null where the row
+ *   does not reach the fight
  * @returns {Array<number>} One per seed
  */
-export function attemptsChangePerSeed(seeds) {
-    const n = seeds.length;
-    const all = pooledAttemptsChange(seeds);
-    if (n < 2) return seeds.map(() => all);
-    return seeds.map((_, k) => n * all - (n - 1) * pooledAttemptsChange(seeds.filter((__, j) => j !== k)));
+function attemptsChangePerSeed(seeds) {
+    const side = (key) =>
+        attemptsPerSeed(seeds.map((fights) => ({ fights: fights.filter(Boolean).map((pair) => pair[key]) })));
+    const base = side('base');
+    return side('cand').map((attempts, k) => attempts - base[k]);
 }
 
 /**
@@ -582,8 +555,8 @@ export function attemptsChangePerSeed(seeds) {
  * its attempt count becomes the trial count every candidate on that fight and seed must match
  * (`pairedTrialRule`), so the pairing is taken from this new baseline and never from the analysis' old
  * `pairing.rules`. A row's figure is the sum, over the fights it applies to, of the change in expected attempts,
- * from the wins of every seed pooled (`attemptsChangePerSeed`). Rows may be several-fights-per-loadout rows or Ability order rows; a fight a row does not apply to
- * contributes nothing and is not simulated. Token buff rows and combat-level rows (with their `alongside`
+ * from the wins of every seed pooled (`attemptsChangePerSeed`). Rows may be several-fights-per-loadout rows or
+ * Ability order rows; a fight a row does not apply to contributes nothing and is not simulated. Token buff rows and combat-level rows (with their `alongside`
  * boosts) are rebuilt as the analysis built them.
  * @param {Object} params
  * @param {Object} params.context - `context` from `runLabyrinthAllFightsAnalysis`
@@ -1081,8 +1054,8 @@ async function measureLabTriggers({ ctx, setting, seeds, hoursPerSeed, fresh, li
         extra: {
             objective: LAB_OBJECTIVE,
             trials,
-            baselineAttempts: plain(done.length ? pooledAttempts(records, 'base') : null),
-            tunedAttempts: plain(done.length ? pooledAttempts(records, 'cand') : null),
+            baselineAttempts: plain(done.length ? mean(attemptsPerSeed(done.map((p) => p.orig))) : null),
+            tunedAttempts: plain(done.length ? mean(attemptsPerSeed(done.map((p) => p.tuned))) : null),
         },
     };
 }

@@ -369,6 +369,29 @@ describe('the staged search', () => {
         }
     });
 
+    test('the saving reported on a hard fight is the pooled one, and the choice still rests on each seed', async () => {
+        // Current rows win 2 or 10 of 200 by seed (24 of 800: 33.3 attempts), Frenzy wins 40 (5 attempts)
+        const measure = async (edits, { count, offset = 0 }) =>
+            Array.from({ length: count }, (_, k) => {
+                const good = has2(edits[slot.key] || current, frenzyOn);
+                const wins = good ? 40 : (offset + k) % 2 ? 10 : 2;
+                return { attempts: 200 / wins, fights: [{ wins, trials: 200 }], pools: {}, perPlayer: {} };
+            });
+        const result = await runConditionSearch({
+            slots: [slot],
+            candidatesFor: () => [frenzyOn],
+            measure,
+            precision: { ...PRECISIONS.standard, seeds: 8 },
+            minGain: 0.02,
+        });
+        expect(result.changes).toHaveLength(1);
+        expect(result.combined.seeds).toBe(8);
+        expect(result.combined.attemptsBefore).toBeCloseTo(100 / 3, 6);
+        expect(result.combined.attemptsAfter).toBeCloseTo(5, 6);
+        expect(result.combined.deltaScore).toBeCloseTo(100 / 3 - 5, 6);
+        expect(result.changes[0].deltaScore).toBeLessThan(40);
+    });
+
     test('finds current AND X when X alone, replacing the current rows, is worse', async () => {
         // The Toughness-on-a-Mimic shape: "Frenzy active" alone is worse than the default, the default
         // plus it is clearly better

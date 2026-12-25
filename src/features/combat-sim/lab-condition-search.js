@@ -29,6 +29,7 @@ import {
     confirmLooks,
     mean,
     pairedDiff,
+    attemptsPerSeed,
     sequentialVerdict,
 } from './trigger-tuning.js';
 
@@ -396,6 +397,9 @@ export function estimateConditionSimsPerFight(candidateCounts, precision) {
 /** Score of one sample: fewer expected attempts is better */
 const scoreOf = (sample) => -(Number(sample?.attempts) || 0);
 
+/** Scores the Lab's reported gains are read from, wins pooled over the seeds (the choices test `scoreOf`) */
+const pooledScores = (samples) => attemptsPerSeed(samples).map((attempts) => -attempts);
+
 /**
  * Run the staged condition search against an injected measure.
  * @param {Object} params
@@ -432,8 +436,12 @@ export async function runConditionSearch({
     aborted,
     overBudget,
     onProgress,
-    scoreSets = (sets) => sets.map((set) => set.map(scoreOf)),
+    scoreSets: givenScoreSets = null,
 }) {
+    const scoreSets = givenScoreSets ?? ((sets) => sets.map((set) => set.map(scoreOf)));
+    // What a comparison reports: its own scores, or for the Lab the pooled ones, which do not overstate a hard fight
+    const shownDiff = (candidate, reference, diff) =>
+        givenScoreSets ? diff : pairedDiff(pooledScores(candidate), pooledScores(reference));
     const seeds = precision?.seeds || 4;
     const confirmSeeds = Math.max(CONFIRM_SEEDS_MIN, seeds);
     const accepted = {};
@@ -529,10 +537,15 @@ export async function runConditionSearch({
         // Ranked by screen mean whatever the sign: two halves that only help together can each look
         // slightly worse alone, so a positive mean is not required to earn a place in the pairing stage
         const ranked = replacements
-            .map((entry, i) => ({ ...entry, diff: pairedDiff(...scoreSets([measured[i], refScreen])) }))
+            .map((entry, i) => ({
+                ...entry,
+                samples: measured[i],
+                diff: pairedDiff(...scoreSets([measured[i], refScreen])),
+            }))
             .sort((a, b) => b.diff.mean - a.diff.mean);
         if (ranked.length === 0) continue;
-        noteBest(slot, ranked[0].rows, ranked[0].kind, ranked[0].diff, 'screen');
+        const top = ranked[0];
+        noteBest(slot, top.rows, top.kind, shownDiff(top.samples, refScreen, top.diff), 'screen');
         // "Always" competes for a place in the pairing stage but never displaces one of the top real singles,
         // the only rows the AND-pairs are built from
         const replaceRanked = ranked.filter((c) => c.kind !== 'and-current');
@@ -568,10 +581,10 @@ export async function runConditionSearch({
         let best = null;
         entries.forEach((entry, i) => {
             const diff = pairedDiff(...scoreSets([entryPair[i], refPair]));
-            if (!best || diff.mean > best.diff.mean) best = { ...entry, diff };
+            if (!best || diff.mean > best.diff.mean) best = { ...entry, diff, samples: entryPair[i] };
         });
         // The pick is inflated by having been chosen; half the bar skips hopeless confirmations
-        if (best) noteBest(slot, best.rows, best.kind, best.diff, 'pair');
+        if (best) noteBest(slot, best.rows, best.kind, shownDiff(best.samples, refPair, best.diff), 'pair');
         if (!best || best.diff.mean < minGain / 2) continue;
 
         // 3. Confirm on fresh seeds, sequentially, as the threshold search does
@@ -597,14 +610,15 @@ export async function runConditionSearch({
             verdict = sequentialVerdict(diff, look, looks.length, minGain);
         }
         if (stopped() || capped) break;
+        const shown = diff && shownDiff(winSamples, refSamples, diff);
         if (verdict !== 'accept') {
-            if (diff) noteBest(slot, best.rows, best.kind, diff, 'confirm');
+            if (shown) noteBest(slot, best.rows, best.kind, shown, 'confirm');
             continue;
         }
 
         // Recorded now so a slot the all-together check later rejects reports this fresh-seed figure, not the
         // pairing stage's selection-biased one
-        noteBest(slot, best.rows, best.kind, diff, 'confirm');
+        noteBest(slot, best.rows, best.kind, shown, 'confirm');
         accepted[slot.key] = best.rows;
         changes.push({
             key: slot.key,
@@ -615,9 +629,9 @@ export async function runConditionSearch({
             fromRows: reference,
             toRows: best.rows,
             kind: best.kind,
-            deltaScore: diff.mean,
-            se: diff.se,
-            seeds: diff.n,
+            deltaScore: shown.mean,
+            se: shown.se,
+            seeds: shown.n,
         });
     }
 
@@ -634,12 +648,13 @@ export async function runConditionSearch({
     if (!before || !after || stopped()) return done();
     const diff = pairedDiff(...scoreSets([after, before]));
     const reliable = accepts(diff, minGain);
+    const shown = shownDiff(after, before, diff);
     const combined = {
-        deltaScore: diff.mean,
-        se: diff.se,
+        deltaScore: shown.mean,
+        se: shown.se,
         seeds: diff.n,
-        attemptsBefore: mean(before.map((s) => Number(s?.attempts) || 0)),
-        attemptsAfter: mean(after.map((s) => Number(s?.attempts) || 0)),
+        attemptsBefore: mean(attemptsPerSeed(before)),
+        attemptsAfter: mean(attemptsPerSeed(after)),
     };
     return done({
         changes: reliable ? changes : [],

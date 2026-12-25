@@ -318,6 +318,10 @@ describe('runLabTriggerOptimization', () => {
         // The all-together check ran (whether or not it then believed the change)
         expect(group.result.combined).not.toBeNull();
         expect(group.baselineAttempts - group.tunedAttempts).toBeCloseTo(group.result.combined.deltaScore, 6);
+        // The totals are the ones the win rates beside them give (wins pooled over the seeds), as Verify's are
+        const from = (key) => group.fights.reduce((sum, f) => sum + 1 / f[key], 0);
+        expect(group.baselineAttempts).toBeCloseTo(from('winRate'), 6);
+        expect(group.tunedAttempts).toBeCloseTo(from('tunedWinRate'), 6);
     });
 
     test('a "gain" inside the noise is rejected', async () => {
