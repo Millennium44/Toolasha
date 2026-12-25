@@ -220,6 +220,27 @@ function isSameRun(session, active) {
 }
 
 /**
+ * The level the enhanced item went offline at, from the login's own item changes.
+ *
+ * The last level this page saw is not it when the run went on from another device in between: the items then
+ * hold only the later part. No row for the item means its level did not move. More than one copy taken out,
+ * or none beside a change (copies of the item used as protections, or crafted in the same absence), does not
+ * say which one was being enhanced.
+ * @param {Array<Object>} offlineItems - The login's item changes
+ * @param {string} itemHrid - The enhanced item
+ * @param {number} endLevel - The level the login came back with
+ * @returns {number|null} The level, or null when the changes do not say
+ */
+function offlineStartLevel(offlineItems, itemHrid, endLevel) {
+    const levelOf = (row) => row.enhancementLevel || 0;
+    const rows = offlineItems.filter((row) => row?.itemHrid === itemHrid && row.offlineCount);
+    if (rows.length === 0) return endLevel;
+    const taken = rows.filter((row) => row.offlineCount < 0);
+    const cameBack = rows.some((row) => row.offlineCount > 0 && levelOf(row) === endLevel);
+    return taken.length === 1 && taken[0].offlineCount === -1 && cameBack ? levelOf(taken[0]) : null;
+}
+
+/**
  * Record the part of a reload gap that the login's Welcome Back items hold, so gold sources can leave it
  * to the Offline row.
  *
@@ -242,7 +263,14 @@ function recordOfflineGap(session, active, seenTo) {
     if (!row || !(row.currentCount > seenTo)) return null;
     const { itemHrid, level } = parseItemHash(row.primaryItemHash);
     if (itemHrid !== session.itemHrid) return null;
-    return addOfflineGap(session, { from, to, startCount: seenTo, count: row.currentCount, endLevel: level });
+    return addOfflineGap(session, {
+        from,
+        to,
+        startCount: seenTo,
+        count: row.currentCount,
+        startLevel: offlineStartLevel(login.offlineItems, itemHrid, level),
+        endLevel: level,
+    });
 }
 
 /**

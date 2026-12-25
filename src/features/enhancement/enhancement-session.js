@@ -272,6 +272,7 @@ export function addGapAttempts(session, count) {
  * - `startCount`, `count`: the queue action's attempt count before and after it
  * - `end`, `start`: when this device last saw the run before it, and first saw it after
  * - `startLevel`, `endLevel`: the item's level before and after
+ * - `levelKnown`: the login's items said the level before; without it, it is the last one this device saw
  * - `spent`: the stretch's spend before it. Kept from the stretch's start, so a merge, which moves
  *   `segmentStartCost`, leaves it right
  * - `charged`: what the session itself was charged for it (the one-attempt gap that is scored)
@@ -321,10 +322,11 @@ export function standingLevel(session) {
  * @param {number} gap.startCount - The last attempt count seen before it
  * @param {number} gap.count - The attempt count the login came back with
  * @param {number} gap.endLevel - The level the login came back with
+ * @param {number|null} [gap.startLevel] - The level the item left at, when the login's items say
  * @param {number} [now] - Epoch ms
  * @returns {Object|null} The recorded gap, or null when this login's is there already
  */
-export function addOfflineGap(session, { from, to, startCount, count, endLevel }, now = Date.now()) {
+export function addOfflineGap(session, { from, to, startCount, count, endLevel, startLevel = null }, now = Date.now()) {
     const gaps = getOfflineGaps(session);
     if (gaps.some((entry) => entry?.from === from && entry.to === to)) return null;
     const leg = openLegStart(session);
@@ -340,8 +342,9 @@ export function addOfflineGap(session, { from, to, startCount, count, endLevel }
         count,
         end: lastSeen || now,
         start: now,
-        startLevel: standingLevel(session),
+        startLevel: startLevel ?? standingLevel(session),
         endLevel,
+        ...(startLevel === null ? {} : { levelKnown: true }),
         spent: openLegSpend(session),
         charged: 0,
     };

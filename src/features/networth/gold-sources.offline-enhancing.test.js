@@ -411,6 +411,50 @@ describe('enhancing attempts made while the page was closed', () => {
         expect(rows().both).toBe(200 + value(4) - value(0) - 6 * ATTEMPT);
     });
 
+    test('a run carried on from another device before the absence is cut at the level it left at', async () => {
+        await startRun(0);
+        await live(2, 1);
+        // Attempts 2 to 6 were made on a phone (+2 to +4), and only 7 to 9 offline (+4 to +1)
+        await reload({
+            offline: '2026-12-25T05:10:00Z',
+            online: '2026-12-25T05:40:00Z',
+            items: offlineRows(3, 4, 1),
+            action: row(1, 9),
+        });
+        // The phone's five attempts are an unexplained cost; no level is lost or counted twice
+        expect(rows()).toMatchObject({
+            enhancing: value(4) - value(0) - ATTEMPT,
+            offline: value(1) - value(4) - 3 * ATTEMPT,
+        });
+
+        // Then +1 to +3 on the phone, and an absence that ends where it began
+        await reload({
+            offline: '2026-12-25T06:10:00Z',
+            online: '2026-12-25T06:40:00Z',
+            items: offlineRows(2, 3, 3),
+            action: row(3, 14),
+        });
+        await live(4, 15);
+        expect(rows().both).toBe(value(4) - value(0) - 7 * ATTEMPT);
+    });
+
+    test.each([
+        ['copies used as protections', { itemHrid: BRUSH, enhancementLevel: 0, count: 3, offlineCount: -2 }],
+        ['a second copy taken out', { itemHrid: BRUSH, enhancementLevel: 4, count: 0, offlineCount: -1 }],
+    ])('the last level seen stands in when the items do not say: %s', async (_, extra) => {
+        await startRun(0);
+        await live(3, 1);
+        await reload({
+            offline: '2026-12-25T05:10:00Z',
+            online: '2026-12-25T05:40:00Z',
+            items: offlineRows(4, 3, 2, [extra]),
+            action: row(2, 5),
+        });
+        expect(getOfflineGaps(session())[0]).toMatchObject({ startLevel: 3, endLevel: 2 });
+        expect(getOfflineGaps(session())[0]).not.toHaveProperty('levelKnown');
+        expect(rows().enhancing).toBe(value(3) - value(0) - ATTEMPT);
+    });
+
     test('two gaps with no attempt between them, and a third after one', async () => {
         await startRun(0);
         await live(2, 1);
