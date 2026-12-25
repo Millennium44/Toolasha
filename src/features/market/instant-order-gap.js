@@ -160,12 +160,14 @@ export function walkAsks(asks, limit, quantity) {
 /**
  * The price that gets the most of an order filled: the lowest ask level whose running total of units (cheapest
  * first) covers the quantity, or, when no visible level does or it lies above the dialog's tradable-range Max, the
- * Max with whatever fills there.
+ * Max with whatever fills there. With no Max named there is nothing to fall back to: a book that cannot cover the
+ * order gets no price, even where a dearer visible level would fill part of it.
  * @param {Array<{price: number, quantity: number}>|undefined} asks - Every ask, the player's own included
  * @param {number} quantity - Units wanted
  * @param {number} limit - The price the form is set to
  * @param {number|null} max - The dialog's tradable-range Max, null when it names none
- * @returns {{price: number, filled: number, capped: boolean, visible?: boolean}|null} null when no price above `limit` fills more
+ * @returns {{price: number, filled: number, capped: boolean, visible?: boolean}|null} null when no price above `limit`
+ *     fills more, and when `max` is null and no visible level covers the quantity
  */
 export function fillAllTarget(asks, quantity, limit, max) {
     const levels = new Map();
