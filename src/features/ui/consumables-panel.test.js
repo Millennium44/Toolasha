@@ -1304,6 +1304,25 @@ describe('the readiness card is not stale', () => {
         },
     ];
 
+    test('a party of two needs two and a half keys a clear, more with drop quantity', () => {
+        partyAtTheDoor(100);
+        const model = consumablesPanel._readinessModel(players(9000));
+        expect(model.keys.runsCovered).toBe(40);
+
+        game.latest = { players: [{ isCurrentPlayer: true, combatStats: { combatDropQuantity: 0.25 } }] };
+        const boosted = consumablesPanel._readinessModel(players(9000));
+        expect(boosted).not.toBe(model);
+        expect(boosted.keys.runsCovered).toBe(32);
+    });
+
+    test('a solo run spends five keys a clear', () => {
+        partyAtTheDoor(10);
+        delete game.characterData.partyInfo.partySlotMap[2];
+        const model = consumablesPanel._readinessModel(players(9000));
+        expect(model.keys.runsCovered).toBe(2);
+        expect(model.keys.shortfall).toBe(model.runsPlanned * 5 - 10);
+    });
+
     test('buying keys invalidates the memo', () => {
         partyAtTheDoor(2);
         const before = consumablesPanel._readinessModel(players(9000));
