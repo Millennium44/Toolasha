@@ -505,6 +505,14 @@ export function onReservationsChanged(listener) {
 }
 
 /**
+ * For a change in whose claim an asker leaves out, with the claims themselves unchanged: what a panel counts is
+ * different all the same.
+ */
+export function announceReservations() {
+    notifyChanged();
+}
+
+/**
  * Tell the subscribers the claims in memory changed. One listener's throw never reaches the others.
  * @returns {void}
  */

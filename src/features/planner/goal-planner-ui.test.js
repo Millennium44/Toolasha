@@ -24,6 +24,9 @@ const character = vi.hoisted(() => ({ id: 'char1' }));
 const ledger = vi.hoisted(() => ({ enabled: false, reserved: [], swept: [], onSweep: null, writes: 0 }));
 vi.mock('../../utils/inventory-reservations.js', () => ({
     onReservationsChanged: () => () => {},
+    announceReservations: () => {
+        ledger.announced = (ledger.announced || 0) + 1;
+    },
     reservationsEnabled: () => ledger.enabled,
     effectiveInventory: (_hrid, _level, { held = 0 } = {}) => held,
     shortfallNote: () => '',
@@ -2127,5 +2130,38 @@ describe('whose reservations a house room’s are', () => {
         expect(goalPlannerPanel.houseClaimOwners('/house_rooms/library')).toEqual(['goal:a', 'goal:d']);
         goalPlannerPanel.goals = [];
         expect(goalPlannerPanel.houseClaimOwners('/house_rooms/library')).toEqual([]);
+    });
+});
+
+describe('whose enhancing claim an enhancing panel leaves out', () => {
+    const run = (itemHrid, startLevel, done = false) => ({
+        kind: 'enhance',
+        done,
+        details: { itemHrid, startLevel, targetLevel: 10 },
+    });
+
+    test('a goal still enhancing this item, from the level it starts at or above', () => {
+        goalPlannerPanel.plans = [
+            { goalId: 'a', steps: [run('/items/cape', 3)] },
+            { goalId: 'b', steps: [run('/items/boots', 0)] },
+            { goalId: 'c', steps: [run('/items/cape', 0, true)] },
+        ];
+        expect(goalPlannerPanel.enhanceClaimOwners('/items/cape', 3)).toEqual(['goal:a']);
+        expect(goalPlannerPanel.enhanceClaimOwners('/items/cape', 7)).toEqual(['goal:a']);
+        expect(goalPlannerPanel.enhanceClaimOwners('/items/cape', 2)).toEqual([]);
+        expect(goalPlannerPanel.enhanceClaimOwners('/items/hat', 3)).toEqual([]);
+        goalPlannerPanel.plans = [];
+    });
+
+    test('before the goals are loaded none is left out, and loading them says so to the panels', async () => {
+        expect(goalPlannerPanel.enhanceClaimOwners('/items/cape', 0)).toEqual([]);
+        store.data.goalPlannerSnapshot_char1 = {
+            plans: [{ goalId: 'a', title: 'x', steps: [run('/items/cape', 0)] }],
+            computedAt: 1,
+        };
+        ledger.announced = 0;
+        await goalPlannerPanel.load();
+        expect(ledger.announced).toBe(1);
+        expect(goalPlannerPanel.enhanceClaimOwners('/items/cape', 0)).toEqual(['goal:a']);
     });
 });

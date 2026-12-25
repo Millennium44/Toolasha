@@ -486,6 +486,9 @@ function redrawOpenPanels() {
             const input = processedPanels.has(panel) && findActionInput(panel);
             if (input) updateButtonForPanel(panel, input.value);
         });
+        document.querySelectorAll('[class*="SkillActionDetail_enhancingComponent"]').forEach((panel) => {
+            if (processedEnhancingPanels.has(panel)) updateEnhancementButton(panel);
+        });
     });
 }
 
