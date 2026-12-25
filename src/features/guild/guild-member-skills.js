@@ -755,7 +755,7 @@ class GuildMemberSkills {
 
         const seen = new Map();
         for (const entry of capture.seen?.() || []) {
-            seen.set(String(entry?.name || '').toLowerCase(), Number(entry?.at) || 0);
+            seen.set(nameKey(entry?.name), Number(entry?.at) || 0);
         }
 
         const localName = dataManager.getCurrentCharacterName?.() || dataManager.characterData?.characterInfo?.name;
