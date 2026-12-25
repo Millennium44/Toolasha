@@ -153,6 +153,7 @@ vi.mock('../enhancement/enhancement-xp.js', () => ({
 }));
 vi.mock('../../utils/enhancement-input-pricing.js', () => ({
     priceMaterial: (hrid) => enh.materials[hrid] ?? { price: null, unpriced: true, estimated: false, partial: false },
+    priceMirror: () => ({ price: null, unpriced: true, estimated: false, partial: false }),
 }));
 vi.mock('../enhancement/enhancement-params-source.js', () => ({
     getTooltipEnhancementParams: () => ({ enhancingLevel: 1, houseLevel: 0 }),

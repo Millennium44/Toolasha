@@ -63,12 +63,12 @@ import {
 import { calculateSuccessXP, calculateFailureXP } from '../enhancement/enhancement-xp.js';
 import { enhancementParamsFor, describeEnhancementSource } from '../enhancement/enhancement-params-source.js';
 import * as houseCostCalculator from '../../utils/house-cost-calculator.js';
-import { calculateEnhancement } from '../../utils/enhancement-calculator.js';
+import { blessedMirrorChance, calculateEnhancement, mirrorLandingOdds } from '../../utils/enhancement-calculator.js';
 import { calculateExpPerHour } from '../../utils/experience-calculator.js';
 import { GATHERING_TYPES, PRODUCTION_TYPES } from '../../utils/profit-constants.js';
 import { calculatePriceAfterTax, calculateDrinksPerHour } from '../../utils/profit-helpers.js';
 import { getPriceAgeString } from '../../utils/market-data.js';
-import { priceMaterial } from '../../utils/enhancement-input-pricing.js';
+import { priceMaterial, priceMirror } from '../../utils/enhancement-input-pricing.js';
 import { effectiveInventory, reservationsEnabled, shortfallNote } from '../../utils/inventory-reservations.js';
 import { planGoals, RESERVATION_OWNER_PREFIX } from './goal-planner.js';
 import { pricingInputs } from './pricing-inputs.js';
@@ -79,6 +79,7 @@ import { resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 
 const COIN_HRID = '/items/coin';
+const MIRROR_HRID = '/items/philosophers_mirror';
 const INVENTORY_LOCATION = '/item_locations/inventory';
 const ENHANCING_SKILL = '/skills/enhancing';
 
@@ -1379,7 +1380,10 @@ function enhancementRun({ itemHrid, targetLevel, startLevel = 0 }) {
         xpPerHour: path.xpPerHour,
     };
 
-    if (!(startLevel > 0) || strategy.usedMirror) {
+    if (startLevel > 0 && strategy.usedMirror)
+        return heldMirrorRun({ itemHrid, targetLevel, startLevel, params, common });
+
+    if (!(startLevel > 0)) {
         return {
             ...common,
             attempts: strategy.expectedAttempts,
@@ -1466,6 +1470,150 @@ function enhancementRun({ itemHrid, targetLevel, startLevel = 0 }) {
 }
 
 /**
+ * A run from a partly enhanced copy when the from-scratch plan uses Philosopher's Mirrors.
+ *
+ * The held copy is the primary item of the mirror chain, so only what is left to do is paid for: the ordinary
+ * climb from the level it stands on to the level the mirrors take over, then one mirror and one built copy
+ * (two levels below) per mirrored level. Every switch level is priced, the plain climb to the target among
+ * them, and the cheapest is kept.
+ *
+ * The total and the bill still hold the held copy at its +0 price, stated as `primaryBaseCost`, the way a
+ * from-scratch mirror run does: the engine takes that copy out of both.
+ *
+ * @param {Object} request - `{itemHrid, targetLevel, startLevel, params, common}`
+ * @returns {Object|null} The run, or null when a level on the way cannot be costed
+ */
+function heldMirrorRun({ itemHrid, targetLevel, startLevel, params, common }) {
+    const pathTo = (hrid, level) => calculateEnhancementPath(hrid, level, params)?.optimalStrategy || null;
+
+    // A +1 is never mirrored or protected: its bill is the per-attempt recipe, its time the time of one action
+    const single = pathTo(itemHrid, 1);
+    if (!(single?.expectedAttempts > 0)) return null;
+    const secondsPerAction = single.totalTime / single.expectedAttempts;
+    const recipe = (single.materialBill || []).filter((line) => line.kind === 'material');
+
+    const unrefined = itemHrid.replace(/_refined$/, '');
+    const copyHrid = dataManager.getItemDetails(unrefined) ? unrefined : itemHrid;
+    const nameOf = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop();
+    const protection = getCheapestProtectionPrice(itemHrid);
+    const mirror = priceMirror();
+    const blessedChance = blessedMirrorChance(params);
+
+    const planSwitchingAt = (switchLevel) => {
+        const plan = {
+            attempts: 0,
+            totalTimeSeconds: 0,
+            protectFrom: common.protectFrom,
+            protectionCount: 0,
+            lines: [],
+        };
+        const climbTo = switchLevel - 1;
+        if (climbTo > startLevel) {
+            const protectFrom = pathTo(itemHrid, climbTo)?.protectFrom ?? 0;
+            const climb = calculateEnhancement({
+                enhancingLevel: params.enhancingLevel,
+                houseLevel: params.houseLevel,
+                toolBonus: params.toolBonus || 0,
+                speedBonus: params.speedBonus || 0,
+                itemLevel: dataManager.getItemDetails(itemHrid)?.itemLevel || 0,
+                targetLevel: climbTo,
+                startLevel,
+                protectFrom,
+                blessedTea: params.teas?.blessed,
+                guzzlingBonus: params.guzzlingBonus,
+                blessedTeaBonus: params.blessedTeaBonus,
+                conservation: params.conservation,
+            });
+            plan.attempts = climb.attempts;
+            plan.totalTimeSeconds = climb.totalTime;
+            plan.protectFrom = protectFrom;
+            plan.protectionCount = climb.protectionCount;
+            for (const line of recipe) {
+                plan.lines.push({ ...line, count: line.count * (climb.attempts / single.expectedAttempts) });
+            }
+            if (climb.protectionCount > 0) {
+                const priced = protection?.price > 0;
+                plan.lines.push({
+                    itemHrid: protection?.itemHrid || null,
+                    name: protection?.itemHrid ? nameOf(protection.itemHrid) : 'protection',
+                    count: climb.protectionCount,
+                    unitPrice: priced ? protection.price : 0,
+                    kind: 'protection',
+                    ...(!priced || protection.partial ? { partial: true } : {}),
+                });
+            }
+        }
+
+        // A step into a level runs only when the chain stands on the level below (Blessed Tea can skip one)
+        const mirrored = Array.from({ length: targetLevel + 1 }, (_, level) => level >= switchLevel);
+        const landing = mirrorLandingOdds(mirrored, blessedChance);
+        for (let level = switchLevel; level <= targetLevel; level++) {
+            const steps = landing[level - 1];
+            const copy = pathTo(copyHrid, level - 2);
+            if (!copy) return null;
+            plan.attempts += steps * (copy.expectedAttempts + 1);
+            plan.totalTimeSeconds += steps * (copy.totalTime + secondsPerAction);
+            plan.lines.push({
+                itemHrid: MIRROR_HRID,
+                name: nameOf(MIRROR_HRID),
+                count: steps,
+                unitPrice: mirror?.price || 0,
+                kind: 'mirror',
+                ...(mirror?.partial ? { partial: true } : {}),
+            });
+            for (const line of copy.materialBill || []) plan.lines.push({ ...line, count: line.count * steps });
+            // A mirrored copy's own bill lists its +0 copies; an ordinary climb states the one it starts from here
+            if (!copy.usedMirror) {
+                plan.lines.push({
+                    itemHrid: copyHrid,
+                    name: nameOf(copyHrid),
+                    count: steps,
+                    unitPrice: copy.baseCost || 0,
+                    kind: 'base',
+                });
+            }
+        }
+        plan.cost = plan.lines.reduce((sum, line) => sum + line.count * (line.unitPrice || 0), 0);
+        return plan;
+    };
+
+    let best = null;
+    for (let switchLevel = Math.max(3, startLevel + 1); switchLevel <= targetLevel + 1; switchLevel++) {
+        const plan = planSwitchingAt(switchLevel);
+        if (plan && (!best || plan.cost < best.cost)) best = { ...plan, usedMirror: switchLevel <= targetLevel };
+    }
+    if (!best) return null;
+
+    const heldUnit = single.baseCost || 0;
+    const held = { itemHrid, name: nameOf(itemHrid), count: 1, unitPrice: heldUnit, kind: 'base' };
+    const merged = new Map();
+    for (const line of [...best.lines, held]) {
+        const key = `${line.kind}|${line.itemHrid}`;
+        const into = merged.get(key) || { ...line, count: 0, totalCost: 0 };
+        into.count += line.count;
+        into.totalCost += line.count * (line.unitPrice || 0);
+        if (line.partial) into.partial = true;
+        merged.set(key, into);
+    }
+
+    return {
+        ...common,
+        protectFrom: best.protectFrom,
+        usedMirror: best.usedMirror,
+        attempts: best.attempts,
+        totalTimeSeconds: best.totalTimeSeconds,
+        materialCost: 0,
+        protectionCost: 0,
+        protectionCount: best.protectionCount,
+        baseCost: heldUnit,
+        primaryBaseCost: heldUnit,
+        totalCost: best.cost + heldUnit,
+        materialBill: [...merged.values()],
+        fromLevel: startLevel,
+    };
+}
+
+/**
  * The optimiser's bill, restated for a run that starts part of the way up.
  *
  * Same reasoning as the cost above it: the shorter chain is a different Markov
@@ -1474,8 +1622,8 @@ function enhancementRun({ itemHrid, targetLevel, startLevel = 0 }) {
  * disagree about what an attempt consumes.
  *
  * Base and mirror lines are dropped. A character already holding a partly
- * enhanced copy is not buying it again, and a start above +0 never takes the
- * mirror branch.
+ * enhanced copy is not buying it again, and a held copy whose best route uses
+ * mirrors is costed by {@link heldMirrorRun} instead.
  *
  * @param {Array<Object>} bill - `materialBill` from the optimiser's strategy
  * @param {Object} ratios - `{attempts, fromAttempts, protectionCount, fromProtectionCount}`
