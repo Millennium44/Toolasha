@@ -190,7 +190,7 @@ describe('two saves of a key a restore is holding', () => {
         expect([...fake.data.keys()]).toEqual(['k', 'other']);
         expect(fake.data.get('k')).toEqual({ old: 0 });
         vi.spyOn(storage, 'openDatabase').mockImplementation(async () => {
-            storage.db = fake.db;
+            storage._adoptConnection({ ...fake.db, close() {} });
         });
         await storage.reopenAfterRestore();
         await settle();
@@ -204,7 +204,7 @@ describe('two saves of a key a restore is holding', () => {
         void storage.set('k', { b: 2 }, 'settings', true, map);
         void storage.set('k', { c: 3 }, 'settings', false, map);
         vi.spyOn(storage, 'openDatabase').mockImplementation(async () => {
-            storage.db = fake.db;
+            storage._adoptConnection({ ...fake.db, close() {} });
         });
         await storage.reopenAfterRestore();
         await settle();

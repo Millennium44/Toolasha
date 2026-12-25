@@ -232,19 +232,79 @@ describe('a backup restored in one tab, with another open', () => {
         expect(Object.fromEntries(fake.data)).toEqual({ k: 'backup', other: 'queued' });
     });
 
+    /** A connection arrives, as an answered open request brings it */
+    const connect = (storage) => storage._adoptConnection({ ...fake.db, close() {} });
+
     test('a page back from the back-forward cache lands nothing until it knows what was restored', async () => {
-        const frozen = await openTab();
-        await frozen.storage.closeForTeardown();
-        let open;
-        vi.spyOn(frozen.storage, 'openDatabase').mockImplementation(async () => {
-            await new Promise((resolve) => (open = resolve));
-            frozen.storage.db = fake.db;
+        const { storage } = await openTab();
+        await storage.closeForTeardown();
+        const held = [];
+        vi.spyOn(storage, 'openDatabase').mockImplementation(async () => {
+            connect(storage);
+            held.push(storage.isRestoreInProgress());
         });
-        const back = frozen.storage.reopenAfterRestore();
-        expect(frozen.storage.isRestoreInProgress()).toBe(true);
-        open();
+        await storage.reopenAfterRestore();
+        expect([...held, storage.isRestoreInProgress()]).toEqual([true, false]);
+    });
+
+    test('a connection that comes after the page gave up on it is not used before the page knows either', async () => {
+        const requests = [];
+        vi.stubGlobal('indexedDB', { open: () => requests[requests.push({}) - 1] });
+        vi.resetModules();
+        const { default: storage } = await import('./storage.js');
+        storage.restoreTabs.hearMs = 30;
+        tabs.push({ storage });
+        const started = storage.initialize();
+        requests[0].onblocked();
+        requests[1].onblocked();
+        expect(await started).toBe(false);
+        const mine = await openTab();
+        await mine.restore();
+        // The tab that blocked them closes
+        requests[0].result = { ...fake.db, close() {} };
+        requests[0].onsuccess();
+        expect(await storage.set('k', 'memory', 'settings', true)).toBe(false);
+        expect(fake.data.get('k')).toBe('backup');
+        expect(await storage.set('other', 'memory', 'settings', true)).toBe(true);
+    });
+
+    test('an open that is never answered holds no save up once another works', async () => {
+        const { storage } = await openTab();
+        await storage.closeForTeardown();
+        vi.spyOn(storage, 'openDatabase')
+            .mockImplementationOnce(() => new Promise(() => {}))
+            .mockImplementation(async () => connect(storage));
+        void storage.reopenAfterRestore();
+        void storage.set('other', 'queued', 'settings');
+        await storage._reconnect();
+        await wait(50);
+        expect(await storage.set('k', 'edit', 'settings', true)).toBe(true);
+        await storage.flushAll();
+        expect(fake.data.get('other')).toBe('queued');
+        expect(storage.isRestoreInProgress()).toBe(false);
+    });
+
+    test('two connections at once do not take a restore from before the page for a new one', async () => {
+        await (await openTab()).restore();
+        await wait(5);
+        const { storage } = await openTab();
+        await storage.closeForTeardown();
+        let open;
+        vi.spyOn(storage, 'openDatabase').mockImplementation(async () => {
+            await new Promise((resolve) => (open = resolve));
+            connect(storage);
+        });
+        const back = storage.reopenAfterRestore();
+        const answerFirst = open;
+        const reconnecting = storage._reconnect();
+        await vi.waitFor(() => expect(open).not.toBe(answerFirst));
+        answerFirst();
         await back;
-        expect(frozen.storage.isRestoreInProgress()).toBe(false);
+        open();
+        await reconnecting;
+        await wait(50);
+        expect(storage.restoreTabs.needsReload()).toBe(false);
+        expect(await storage.set('k', 'edit', 'settings', true)).toBe(true);
     });
 
     describe.each(['running, by its lock', 'running, with no locks to ask', 'over'])(
@@ -274,7 +334,7 @@ describe('a backup restored in one tab, with another open', () => {
                     session.landed('settings', ['k']);
                     if (how === 'over') await session.end();
                     vi.spyOn(frozen.storage, 'openDatabase').mockImplementation(async () => {
-                        frozen.storage.db = fake.db;
+                        frozen.storage._adoptConnection({ ...fake.db, close() {} });
                     });
                     const back = frozen.storage.reopenAfterRestore();
                     if (!before) void frozen.storage.set('k', 'memory', 'settings', true);
@@ -306,7 +366,7 @@ describe('a backup restored in one tab, with another open', () => {
             const mine = await openTab();
             if (when === 'before it connects') await mine.restore();
             opening.mockImplementation(async () => {
-                storage.db = fake.db;
+                storage._adoptConnection({ ...fake.db, close() {} });
             });
             await storage._reconnect();
             if (when === 'after it') await mine.restore();
@@ -337,7 +397,7 @@ describe('a backup restored in one tab, with another open', () => {
         const mine = await openTab();
         await mine.restore();
         vi.spyOn(frozen.storage, 'openDatabase').mockImplementation(async () => {
-            frozen.storage.db = fake.db;
+            frozen.storage._adoptConnection({ ...fake.db, close() {} });
         });
         await frozen.storage.reopenAfterRestore();
         expect(await frozen.storage.set('k', 'memory', 'settings', true)).toBe(false);
@@ -357,7 +417,7 @@ describe('a backup restored in one tab, with another open', () => {
         void frozen.storage.closeForTeardown();
         await wait(10);
         vi.spyOn(frozen.storage, 'openDatabase').mockImplementation(async () => {
-            frozen.storage.db = fake.db;
+            frozen.storage._adoptConnection({ ...fake.db, close() {} });
         });
         await frozen.storage.reopenAfterRestore();
         expect(await frozen.storage.set('k', 'memory', 'settings', true)).toBe(false);
@@ -381,7 +441,7 @@ describe('a backup restored in one tab, with another open', () => {
         const next = await openTab();
         await next.storage.closeForTeardown();
         vi.spyOn(next.storage, 'openDatabase').mockImplementation(async () => {
-            next.storage.db = fake.db;
+            next.storage._adoptConnection({ ...fake.db, close() {} });
         });
         await next.storage.reopenAfterRestore();
         expect(await next.storage.set('k', 'edit', 'settings', true)).toBe(true);
