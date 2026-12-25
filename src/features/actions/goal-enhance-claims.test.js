@@ -56,6 +56,7 @@ vi.mock('../enhancement/tooltip-enhancement.js', () => ({
 }));
 
 const ledger = await import('../../utils/inventory-reservations.js');
+const { calculateEnhancementMaterialRequirements } = await import('../../utils/material-calculator.js');
 const { planRequirementLines, summarizeBestProtectionPlan } = await import('./best-protection-plan.js');
 
 beforeAll(() => {
@@ -114,6 +115,20 @@ describe('the enhancing panel’s bill beside a goal for the same item', () => {
         expect(lines.find((line) => line.itemHrid === LOG)).toMatchObject({ required: 120, missing: 20 });
         const summary = summarizeBestProtectionPlan({ ...MIRROR_PLAN, mirrorCount: 0, protectFrom: 0 });
         expect(summary.buys.find((line) => line.itemHrid === LOG).count).toBe(20);
+    });
+
+    test('so does the bill of a run with a mirror in the protection slot', () => {
+        // From +2 with protection from +4: +2 to +4 are ordinary attempts at 2 logs each, the rest are mirrored
+        const lines = calculateEnhancementMaterialRequirements(
+            CAPE,
+            2,
+            6,
+            '/items/philosophers_mirror',
+            4,
+            undefined,
+            'missingMats'
+        );
+        expect(lines.find((line) => line.itemHrid === LOG)).toMatchObject({ available: 100, missing: 0 });
     });
 
     test('a goal enhancing another item, or with no item recorded, still counts', async () => {

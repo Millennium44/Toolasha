@@ -704,6 +704,8 @@ function mirrorRunRequirements(itemHrid, startLevel, targetLevel, protectFromLev
     const ordinary = steps.filter((step) => !step.mirrored).map((step) => step.level);
     const copyHrid = itemDetails.baseItemHrids?.[0] || itemHrid;
     const inventory = dataManager.getInventory() || [];
+    // A goal enhancing this item reserved these very materials: its claim is not someone else's here
+    const asker = { excludeOwner: ownerId, enhancing: itemHrid };
     const materials = [];
 
     const add = (hrid, level, required) => {
@@ -712,11 +714,10 @@ function mirrorRunRequirements(itemHrid, startLevel, targetLevel, protectFromLev
         const held = (level > 0 ? 0 : unclaimedBoughtCount(hrid)) + heldInBag(inventory, hrid, level);
         // The items on the bench are not spare copies of themselves
         const have = hrid === itemHrid && level === startLevel ? Math.max(0, held - copies) : held;
-        const available = ownerId ? effectiveInventory(hrid, level, { excludeOwner: ownerId, held: have }) : have;
+        const available = ownerId ? effectiveInventory(hrid, level, { ...asker, held: have }) : have;
         const missing = Math.max(0, required - available);
-        const reserved = ownerId ? reservedElsewhere(hrid, level, { excludeOwner: ownerId }) : 0;
-        const reservedNote =
-            missing > 0 && have >= required ? shortfallNote(missing, hrid, level, { excludeOwner: ownerId }) : '';
+        const reserved = ownerId ? reservedElsewhere(hrid, level, asker) : 0;
+        const reservedNote = missing > 0 && have >= required ? shortfallNote(missing, hrid, level, asker) : '';
         materials.push({
             itemHrid: hrid,
             itemName: level > 0 ? `${details.name} +${level}` : details.name,
@@ -898,9 +899,7 @@ export function calculateEnhancementMaterialRequirements(
         if (protDetails) {
             const held = unclaimedBoughtCount(protectionItemHrid) + heldInBag(inventory, protectionItemHrid);
             const have = Math.max(0, held - benchCopies(protectionItemHrid));
-            const free = ownerId
-                ? effectiveInventory(protectionItemHrid, 0, { ...asker, held: have })
-                : have;
+            const free = ownerId ? effectiveInventory(protectionItemHrid, 0, { ...asker, held: have }) : have;
             // The same item as a material above took its share of the one stock first
             const spoken = materials
                 .filter((line) => line.itemHrid === protectionItemHrid)
