@@ -133,6 +133,29 @@ describe('late-rendered enhancement protection slot', () => {
         for (const detach of detached) expect(detach).toHaveBeenCalledOnce();
     });
 
+    test('going back to the Enhance tab redraws a calculator left up from the Current Action tab', async () => {
+        vi.useFakeTimers();
+        const modal = document.createElement('div');
+        modal.innerHTML =
+            '<button role="tab" aria-selected="true">Enhance</button>' +
+            '<button role="tab" aria-selected="false" tabindex="-1">Current Action</button>';
+        const panel = buildEnhancingPanel();
+        modal.appendChild(panel);
+        document.body.appendChild(modal);
+        getItemHridFromName.mockReturnValue('/items/gator_vest');
+        enhancingCallback()(panel);
+        await vi.advanceTimersByTimeAsync(0);
+        const stale = document.createElement('div');
+        stale.id = 'mwi-enhancement-stats';
+        panel.appendChild(stale);
+        displayEnhancementStats.mockClear();
+
+        modal.querySelector('button').click();
+        await vi.advanceTimersByTimeAsync(100);
+
+        expect(displayEnhancementStats).toHaveBeenCalledWith(panel, '/items/gator_vest');
+    });
+
     test('a translated item name resolves through the output icon, not the name', async () => {
         // The Chinese client names the item "鳄鱼皮背心"; only the icon sprite is language-independent
         getItemHridFromName.mockImplementation((name) => (name === 'Gator Vest' ? '/items/gator_vest' : null));
