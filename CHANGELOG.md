@@ -126,8 +126,9 @@ A prediction that arrived or was lost during a fight could count its win on the 
 
 - When an item is upgraded from another crafted item, profit now counts what that extra craft yields: essences, rare finds, Prosperity coins and Gourmet's free copies.
 - When nobody sells the upgrade item, profit an hour includes the time it takes to craft it.
-- The item tooltip's materials table says Craft or Buy to match the profit below it.
-- The tea and gear optimizers count all of this too.
+- The item tooltip's materials table says Craft or Buy to match the profit below it, and no longer shows a mixed or negative price.
+- The tea and gear optimizers count all of this too, with the teas being compared instead of the ones you have on.
+- The tea search takes about half the time.
 
 ### Goals and the skilling optimizer cost only what is left
 
@@ -142,7 +143,8 @@ Task cards and statistics show ⚠ when the sale price behind a profit is a gues
 
 ### Queue times and XP rates read steadier
 
-- An alt whose enhancing runs longer than average now reads "Past estimate" instead of "Done", with no early idle alert, and unlimited enhancing is timed to its target level.
+- An alt whose enhancing runs longer than average now reads "Past estimate" instead of "Done". Past three times the average it reads "Probably done", and the idle alert comes then.
+- Unlimited enhancing is timed to its target level.
 - A queue row fed by an earlier row counts that row's gathering, Gourmet and Processing bonuses.
 - Enhancing rows count only +0 items as material, and Philosopher's Mirror rows count mirrors and copies.
 - Sidebar XP/h and time to level no longer drop to 0 or jump every ten minutes, and combat rates start with the fight.
@@ -151,7 +153,7 @@ Task cards and statistics show ⚠ when the sale price behind a profit is a gues
 ### Sims only name a best when it beats luck
 
 - Ability order results only name a better order when it beats what luck would give the best of all the orders tried.
-- The food recommendation is checked in a longer, separate run, so a food that only looked safe by luck is no longer offered as deathless.
+- The food recommendation is checked in a longer, separate run, so a food that only looked safe by luck is no longer offered as deathless, and a hair of extra out-of-mana time no longer rejects a good one.
 - Lab Verify no longer overstates the attempts saved on fights you rarely win.
 - Upgrade searches leave out abilities whose book your Intelligence level cannot learn yet, and say which.
 
@@ -170,7 +172,7 @@ Task cards and statistics show ⚠ when the sale price behind a profit is a gues
 
 ### Switching features off cleans up right away
 
-- Turning Guild Trials off removes the Damage button and stops its recording at once.
+- Turning Guild Trials off removes the Damage button and stops its recording at once, and the guild roster keeps picking up loadouts.
 - Turning the Task sorter off removes its dungeon filter bar.
 - Hovering the action bar no longer shows the last skilling action's figures once you are idle or in combat.
 
