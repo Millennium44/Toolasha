@@ -23,11 +23,15 @@
  * wins, with a confirming sim guarding the swap. And keeping your current food
  * always competes — if it's viable and no more expensive, that's the answer.
  *
- * Shares the analysis seed with the rest of the upgrade run, so a tier that
- * looks survivable did not merely get a lucky sample.
+ * Every rung is judged on one run, and the search keeps going down for as long as
+ * a run comes back clean, so the tier it stops on is partly the one that got
+ * lucky. The pick is therefore run again, longer, on random draws the search
+ * never saw, before it is reported. A pick that does not hold there is given up
+ * for the step before it, and the figures shown are the check's, not the search's.
  */
 
 import { runSimulation } from './combat-sim-runner.js';
+import { deriveSeed } from './engine/rng.js';
 import { resolveItemPrice } from '../../utils/profit-helpers.js';
 
 /** Food slot count for combat */
@@ -38,6 +42,13 @@ const OOM_TOLERANCE = 0.005;
 
 /** Deaths per hour under this count as not dying */
 const DEATH_TOLERANCE = 0.005;
+
+/** How many times longer than a search run the check of the pick simulates, and the least it does */
+const CHECK_HOURS_MULTIPLIER = 2;
+const CHECK_MIN_HOURS = 100;
+
+/** Seed index of the first check run. A run's own chunks use indices from 0, so the check never replays them */
+const CHECK_SEED_INDEX = 1000;
 
 /**
  * Classify what a consumable restores and how it delivers it.
@@ -375,6 +386,18 @@ export function readViability(simResult, playerHrid) {
 }
 
 /**
+ * Whether two death rates differ by more than their Poisson error, at 95%: the rule the Upgrade rows use
+ * (`deathCountsDiffer`), for runs that need not be equally long.
+ * @param {{deathsPerHour: number, hours: number}} a
+ * @param {{deathsPerHour: number, hours: number}} b
+ * @returns {boolean}
+ */
+export function deathRatesDiffer(a, b) {
+    const variance = a.deathsPerHour / a.hours + b.deathsPerHour / b.hours;
+    return Math.abs(a.deathsPerHour - b.deathsPerHour) > 1.96 * Math.sqrt(variance);
+}
+
+/**
  * Consumable spend per hour implied by a sim result.
  * @param {Object} simResult - SimResult
  * @param {string} playerHrid - Player HRID
@@ -413,7 +436,8 @@ function toSlot(entry, ownTriggers = null) {
 /**
  * How many sims the food search will need, for progress accounting: the descent
  * from each equipped tier (worst case: every rung below it, plus the empty
- * rung), with slack for the repair climb and the price-swap confirmation.
+ * rung), with slack for the repair climb, the price-swap confirmation and the
+ * check of the pick.
  * @param {Object} gameData - Game data payload
  * @param {Array<Object|null>} [playerFood] - The player's configured food slots
  * @returns {number} Estimated sim count
@@ -428,7 +452,7 @@ export function estimateFoodSimCount(gameData, playerFood = []) {
         const below = slot.pool.filter((entry) => entry.totalRestore < equippedRestore).length;
         return sum + below + 1;
     }, 0);
-    return 2 + descentSteps;
+    return 3 + descentSteps;
 }
 
 /**
@@ -475,9 +499,10 @@ export async function runFoodOptimization(params, onProgress, options = {}) {
      * types with no alternatives) always stay exactly as equipped.
      * @param {Map<number, Object|null>} choices - slot index → pool entry or null (slot emptied)
      * @param {string} label - Progress label
+     * @param {Object} [run] - A run of its own length and seed; the search's when omitted
      * @returns {Promise<Object|null>} Trial record
      */
-    const trial = async (choices, label) => {
+    const trial = async (choices, label, run = { hours, seed }) => {
         if (abortSignal?.()) return null;
         onProgress?.({ description: `Food: ${label}` });
 
@@ -490,7 +515,7 @@ export async function runFoodOptimization(params, onProgress, options = {}) {
         dtos[playerIndex].food = food;
 
         const simResult = await runSimulation(
-            { gameData, playerDTOs: dtos, zoneHrid, difficultyTier, hours, communityBuffs, seed },
+            { gameData, playerDTOs: dtos, zoneHrid, difficultyTier, communityBuffs, ...run },
             null
         );
         simCount++;
@@ -498,6 +523,7 @@ export async function runFoodOptimization(params, onProgress, options = {}) {
         const { deathsPerHour, oomFraction } = readViability(simResult, playerHrid);
         return {
             label,
+            hours: run.hours,
             deathsPerHour,
             oomFraction,
             costPerHour: consumableCostPerHour(simResult, playerHrid, priceCache),
@@ -545,6 +571,7 @@ export async function runFoodOptimization(params, onProgress, options = {}) {
         const viability = readViability(baselineResult, playerHrid);
         record = {
             label: 'current food',
+            hours: (baselineResult.simulatedTime || 0) / (3600 * 1e9) || hours,
             deathsPerHour: viability.deathsPerHour,
             oomFraction: viability.oomFraction,
             costPerHour: consumableCostPerHour(baselineResult, playerHrid, priceCache),
@@ -588,6 +615,8 @@ export async function runFoodOptimization(params, onProgress, options = {}) {
         trials.push(record);
     }
     let finalRecord = record;
+    // Every combination that held, in order: what the check steps back through
+    const held = [{ choices: new Map(choices), record }];
 
     // Descent: slot by slot, step down one tier at a time (ending at empty) until
     // survival breaks, then settle on the last tier that held. Slots are walked in
@@ -611,6 +640,7 @@ export async function runFoodOptimization(params, onProgress, options = {}) {
             if (!viable(stepRecord)) break;
             choices.set(slot.index, entry);
             finalRecord = stepRecord;
+            held.push({ choices: new Map(choices), record: stepRecord });
         }
     }
     if (abortSignal?.()) return null;
@@ -639,6 +669,7 @@ export async function runFoodOptimization(params, onProgress, options = {}) {
             trials.push(confirm);
             if (viable(confirm)) {
                 final = confirm;
+                held.push({ choices: new Map(choices), record: confirm });
             } else {
                 // The cheaper same-or-better swap didn't hold up — keep the tiers
                 // the descent actually proved
@@ -647,7 +678,37 @@ export async function runFoodOptimization(params, onProgress, options = {}) {
         }
     }
     if (!final) return null;
-    const finalChoices = choices;
+    let finalChoices = choices;
+
+    // The check: the pick again, longer, on draws the search never saw. The step it stopped on is partly the one
+    // whose run came back clean by luck, so one that does not hold is given up for the step before it. When the
+    // bar had to be relaxed, it is one run's own death count: there a pick fails only on clearly more deaths.
+    const isCurrent = (set) => searchSlots.every((slot) => set.get(slot.index)?.hrid === slot.currentHrid);
+    const relaxed = deathTarget > DEATH_TOLERANCE;
+    const holds = (check) =>
+        check.oomFraction <= oomTarget &&
+        (check.deathsPerHour <= deathTarget || (relaxed && !deathRatesDiffer(check, held[0].record)));
+    let check = null;
+    let checkFailed = false;
+    let steppedBack = 0;
+    for (let step = held.length - 1; step >= 0; step--) {
+        finalChoices = held[step].choices;
+        final = held[step].record;
+        check = null;
+        // The player's own food was not picked by a lucky run: nothing to check
+        if (isCurrent(finalChoices)) break;
+        check = await trial(finalChoices, 'checking the pick on fresh draws', {
+            hours: Math.max(CHECK_MIN_HOURS, hours * CHECK_HOURS_MULTIPLIER),
+            seed: deriveSeed(seed, CHECK_SEED_INDEX + steppedBack),
+        });
+        // Stopped before the pick was checked: no unchecked figure is handed out
+        if (!check || abortSignal?.()) return null;
+        trials.push(check);
+        checkFailed = !holds(check);
+        if (!checkFailed) break;
+        if (step > 0) steppedBack++;
+    }
+    if (check) final = check;
 
     const slotName = (hrid) => itemDetailMap[hrid]?.name || hrid.split('/').pop().replace(/_/g, ' ');
     const currentItems = originalFood.filter(Boolean).map((slot) => slotName(slot.hrid));
@@ -682,6 +743,17 @@ export async function runFoodOptimization(params, onProgress, options = {}) {
         ceilingDies,
         ceilingOoms,
         keepCurrent,
+        // How the pick was checked: null when it is the player's own food
+        check: check
+            ? {
+                  hours: check.hours,
+                  steppedBack,
+                  failed: checkFailed,
+                  // A pick that costs more is worth it only for the deaths it saves
+                  fewerDeaths:
+                      check.deathsPerHour < currentRecord.deathsPerHour && deathRatesDiffer(check, currentRecord),
+              }
+            : null,
         recommendation: {
             slots,
             costPerHour: final.costPerHour,

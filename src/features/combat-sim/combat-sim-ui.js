@@ -18110,12 +18110,31 @@ class CombatSimUI {
             ? `<div style="color:#ff9800; font-size:10px; margin-top:4px;">Even the best tiers of your food types fall short on ${shortfalls.join(' and ')} at this zone.</div>`
             : '';
 
+        // What the pick did in its own longer run on fresh draws (see the check in runFoodOptimization)
+        const check = food.keepCurrent ? null : food.check;
+        const deathsText =
+            check && !(rec.deathsPerHour > 0)
+                ? `no deaths in a ${formatKMB(check.hours)} h check`
+                : `${rec.deathsPerHour.toFixed(2)} deaths/hr`;
+        const checkNotes = [];
+        if (check?.failed) {
+            checkNotes.push('This pick held in the search but not in the longer check, so do not count on it.');
+        } else if (check?.steppedBack > 0) {
+            checkNotes.push('Cheaper food got through the search but not the longer check, so it is not offered.');
+        }
+        if (check && savings < -1 && !check.fewerDeaths && !(current.oomFraction > rec.oomFraction)) {
+            checkNotes.push('No clear difference in deaths from your current food, which costs less.');
+        }
+        const checkLine = checkNotes.length
+            ? `<div style="color:#ff9800; font-size:10px; margin-top:4px;">${checkNotes.join(' ')}</div>`
+            : '';
+
         const statsLine = food.keepCurrent
             ? ''
             : `<div style="color:#aaa; font-size:11px; margin-top:4px;">
                 ${Number.isFinite(rec.costPerHour) ? `${formatKMB(rec.costPerHour)}/hr in consumables` : 'Cost unknown in consumables'} ${savingsText ? '— ' + savingsText : ''}
                 <span style="color:${GAME_COLORS.textDim};">
-                    · ${rec.deathsPerHour.toFixed(2)} deaths/hr · ${pct(rec.oomFraction)} out of mana
+                    · ${deathsText} · ${pct(rec.oomFraction)} out of mana
                 </span>
             </div>`;
 
@@ -18132,11 +18151,12 @@ class CombatSimUI {
             ${foodHead}
             <div style="color:#e0e0e0; font-size:12px; line-height:1.5;">${picksText}</div>
             ${statsLine}
+            ${checkLine}
             <div style="color:${GAME_COLORS.textDim}; font-size:10px; margin-top:4px;">${currentLine}</div>
             <div style="color:${GAME_COLORS.textDim}; font-size:10px; margin-top:2px;">
                 ${food.simCount} sims searched. Starting from your equipped foods, each slot steps down a tier at a
-                time within its own food type until survival breaks (or climbs until it holds). Buff foods stay
-                equipped.
+                time within its own food type until survival breaks (or climbs until it holds). The pick is then run
+                again, longer, on fresh draws. Buff foods stay equipped.
             </div>
             ${caveat}
         </div>`;

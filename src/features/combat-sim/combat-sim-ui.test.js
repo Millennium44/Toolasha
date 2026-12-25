@@ -2378,6 +2378,37 @@ describe('the panel', () => {
         expect(food).not.toContain('0/hr in consumables');
     });
 
+    test('the food card says what the check of its pick found', () => {
+        const card = (check, over = {}) => {
+            ui._renderUpgradeResults({
+                baseline: null,
+                results: [],
+                food: {
+                    keepCurrent: false,
+                    simCount: 9,
+                    check,
+                    current: { items: ['Donut'], costPerHour: 200, deathsPerHour: 0.01, oomFraction: 0 },
+                    recommendation: {
+                        slots: [{ index: 0, fromHrid: '/items/donut', fromName: 'Donut', hrid: null }],
+                        costPerHour: 100,
+                        deathsPerHour: 0,
+                        oomFraction: 0,
+                        ...over,
+                    },
+                },
+            });
+            return ui.panel.querySelector('#mwi-csim-upgrade-results').textContent;
+        };
+        const passed = { hours: 200, steppedBack: 0, failed: false, fewerDeaths: false };
+
+        expect(card(passed)).toContain('no deaths in a 200 h check');
+        expect(card(passed)).not.toContain('No clear difference');
+        expect(card({ ...passed, steppedBack: 1 })).toContain('not the longer check, so it is not offered');
+        expect(card({ ...passed, failed: true }, { deathsPerHour: 0.04 })).toContain('do not count on it');
+        expect(card(passed, { costPerHour: 300 })).toContain('No clear difference in deaths from your current food');
+        expect(card({ ...passed, fewerDeaths: true }, { costPerHour: 300 })).not.toContain('No clear difference');
+    });
+
     test('food with an unknown current cost qualifies the recommendation and shows unknown spend', () => {
         ui._renderUpgradeResults({
             baseline: null,

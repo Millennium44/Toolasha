@@ -539,6 +539,115 @@ describe('runFoodOptimization', () => {
         expect(result.keepCurrent).toBe(true);
     });
 
+    /** The tiers of one food, 40 HP apart: every one is alike in the search, and `deathsIn` decides each run */
+    function ladderParams(deathsIn, over = {}) {
+        const gameData = {
+            itemDetailMap: Object.fromEntries(
+                [1, 2, 3, 4].map((n) => [
+                    `/items/donut_${n}`,
+                    {
+                        name: `Donut ${n}`,
+                        categoryHrid: '/item_categories/food',
+                        consumableDetail: { hitpointRestore: 40 * n, manapointRestore: 0 },
+                    },
+                ])
+            ),
+        };
+        resolveItemPrice.mockImplementation((hrid) => ({ price: 100 * Number(hrid.split('_')[1]) }));
+        const runs = [];
+        runSimulation.mockImplementation(async ({ playerDTOs, hours, seed }) => {
+            const slot = playerDTOs[0].food[0];
+            const run = { tier: slot ? Number(slot.hrid.split('_')[1]) : 0, hours, seed };
+            runs.push(run);
+            return {
+                simulatedTime: hours * HOUR_NS,
+                deaths: { player1: deathsIn(run) },
+                consumablesUsed: { player1: slot ? { [slot.hrid]: 10 * hours } : {} },
+            };
+        });
+        const p = {
+            ...params(),
+            gameData,
+            hours: 100,
+            playerDTOs: [{ hrid: 'player1', food: [{ hrid: '/items/donut_4' }, null, null] }],
+            ...over,
+        };
+        return { p, runs };
+    }
+
+    test('a pick whose clean run was luck is given up for the tier that holds in a longer, fresh run', async () => {
+        // Tiers 1 and 2 come out clean in the search and die in any longer run; bare slots always die
+        const { p, runs } = ladderParams(({ tier, hours }) => (tier === 0 ? 50 : tier <= 2 && hours > 100 ? 6 : 0));
+
+        const result = await runFoodOptimization(p, null, {});
+
+        expect(result.recommendation.slots[0].hrid).toBe('/items/donut_3');
+        expect(result.recommendation.deathsPerHour).toBe(0);
+        expect(result.check).toEqual({ hours: 200, steppedBack: 2, failed: false, fewerDeaths: false });
+        const searchSeeds = new Set(runs.filter((run) => run.hours === 100).map((run) => run.seed));
+        const checks = runs.filter((run) => run.hours === 200);
+        expect(checks.map((run) => run.tier)).toEqual([1, 2, 3]);
+        for (const run of checks) expect(searchSeeds.has(run.seed)).toBe(false);
+        expect(new Set(checks.map((run) => run.seed)).size).toBe(3);
+    });
+
+    test('the deaths shown are the check run, and a short search is checked over at least 100 hours', async () => {
+        const { p, runs } = ladderParams(({ tier }) => (tier === 0 ? 50 : 0), { hours: 10 });
+
+        const result = await runFoodOptimization(p, null, {});
+
+        expect(runs.at(-1)).toMatchObject({ tier: 1, hours: 100 });
+        expect(result.check.hours).toBe(100);
+    });
+
+    test('nothing cheaper holding in the check leaves the current food, with nothing to check', async () => {
+        const { p } = ladderParams(({ tier, hours }) => (tier === 0 ? 50 : tier < 4 && hours > 100 ? 6 : 0));
+
+        const result = await runFoodOptimization(p, null, {});
+
+        expect(result.keepCurrent).toBe(true);
+        expect(result.recommendation.slots[0].changed).toBe(false);
+        expect(result.check).toBeNull();
+    });
+
+    test('a climb that was one unlucky run of the current food is not said to save deaths', async () => {
+        // One death in the current food's run, none in the raised one's: a count that proves nothing
+        const { p } = ladderParams(({ tier }) => (tier === 0 ? 50 : tier <= 2 ? 1 : 0), {
+            playerDTOs: [{ hrid: 'player1', food: [{ hrid: '/items/donut_2' }, null, null] }],
+        });
+
+        const result = await runFoodOptimization(p, null, {});
+
+        expect(result.recommendation.slots[0].hrid).toBe('/items/donut_3');
+        expect(result.check).toMatchObject({ failed: false, fewerDeaths: false });
+
+        const worse = ladderParams(({ tier }) => (tier === 0 ? 90 : tier <= 2 ? 30 : 0), {
+            playerDTOs: [{ hrid: 'player1', food: [{ hrid: '/items/donut_2' }, null, null] }],
+        });
+        expect((await runFoodOptimization(worse.p, null, {})).check.fewerDeaths).toBe(true);
+    });
+
+    test('a climbed-to pick that dies in the check is reported as failed, with the check deaths', async () => {
+        const { p } = ladderParams(({ tier, hours }) => (tier === 0 ? 50 : tier <= 2 ? 30 : hours > 100 ? 8 : 0), {
+            playerDTOs: [{ hrid: 'player1', food: [{ hrid: '/items/donut_2' }, null, null] }],
+        });
+
+        const result = await runFoodOptimization(p, null, {});
+
+        expect(result.check.failed).toBe(true);
+        expect(result.recommendation.deathsPerHour).toBeCloseTo(0.04);
+    });
+
+    test('Stop during the check hands out no unchecked pick', async () => {
+        const state = { stop: false };
+        const { p } = ladderParams(({ tier, hours }) => {
+            if (hours > 100) state.stop = true;
+            return tier === 0 ? 50 : 0;
+        });
+
+        expect(await runFoodOptimization(p, null, { abortSignal: () => state.stop })).toBeNull();
+    });
+
     test('does not treat a missing quote on the equipped baseline as zero spend', async () => {
         const gameData = {
             itemDetailMap: {
@@ -584,7 +693,7 @@ describe('runFoodOptimization', () => {
                 player1: { isOutOfMana: false, startTimeForOutOfMana: 0, totalTimeForOutOfMana: 0 },
             },
             consumablesUsed: {
-                player1: Object.fromEntries(playerDTOs[0].food.filter(Boolean).map((slot) => [slot.hrid, 10])),
+                player1: Object.fromEntries(playerDTOs[0].food.filter(Boolean).map((slot) => [slot.hrid, 10 * hours])),
             },
         }));
 
@@ -921,11 +1030,11 @@ describe('estimateFoodSimCount', () => {
             { hrid: '/items/marsberry_cake' },
             { hrid: '/items/donut' },
         ]);
-        expect(count).toBe(2 + 2 + 1);
+        expect(count).toBe(3 + 2 + 1);
     });
 
     test('counts only the fixed probes with no searchable slots', () => {
-        expect(estimateFoodSimCount(foodGameData(), [])).toBe(2);
+        expect(estimateFoodSimCount(foodGameData(), [])).toBe(3);
     });
 });
 
