@@ -15,7 +15,8 @@
  * A protection is spent only on a failed attempt, so its per-attempt cost is an expectation
  * (`expectedProtections / expectedAttempts` from the enhancement prediction), and every
  * figure resting on it carries the `~` estimate marker. The Philosopher's Mirror is the one
- * exception: it is spent on every attempt, so it is exact.
+ * exception: it is spent on every attempt, so it is exact (its full bill has its own suite,
+ * action-time-display.enhancing-mirror-cost.test.js).
  *
  * @vitest-environment happy-dom
  */
@@ -263,9 +264,12 @@ describe('a run with no protection configured is unchanged', () => {
     });
 });
 
+/** The +1 on the bench and a copy at every level a mirror step from it could use */
+const COPIES = Array.from({ length: 15 }, (_, level) => stack(SWORD, level === 1 ? 2 : 1, level));
+
 describe('the mirror path behaves like the plain path', () => {
     test('a Philosopher’s Mirror row is capped by the mirrors held, exactly', () => {
-        game.inventory = [stack(ESSENCE, 500), stack(PHILOSOPHERS_MIRROR, 7)];
+        game.inventory = [stack(ESSENCE, 500), stack(PHILOSOPHERS_MIRROR, 7), ...COPIES];
         const lookup = actionTimeDisplay.buildInventoryLookup(game.inventory);
         const action = enhancingRow({ protectionItemHrid: PHILOSOPHERS_MIRROR, protectFrom: 0 });
 
@@ -277,7 +281,7 @@ describe('the mirror path behaves like the plain path', () => {
     });
 
     test('an infinite mirror row displays the mirrors it has and spends them', () => {
-        game.inventory = [stack(ESSENCE, 500), stack(PHILOSOPHERS_MIRROR, 7)];
+        game.inventory = [stack(ESSENCE, 500), stack(PHILOSOPHERS_MIRROR, 7), ...COPIES];
         const lookup = actionTimeDisplay.buildInventoryLookup(game.inventory);
         const action = enhancingRow({ protectionItemHrid: PHILOSOPHERS_MIRROR, protectFrom: 0 });
 
@@ -290,7 +294,9 @@ describe('the mirror path behaves like the plain path', () => {
         const performed = actionTimeDisplay.deductQueueActionMaterials(lookup, details(), action, result);
         expect(performed).toBe(7);
         expect(lookup.byHrid[PHILOSOPHERS_MIRROR]).toBe(0);
-        expect(lookup.byHrid[ESSENCE]).toBe(493);
+        // A mirror step costs a mirror and a copy one level lower, not the enhancement costs
+        expect(lookup.byHrid[ESSENCE]).toBe(500);
+        expect(lookup.byHrid[SWORD]).toBe(COPIES.length + 1 - 7);
     });
 });
 
@@ -331,7 +337,7 @@ describe('an uncounted row names the channel that bound it', () => {
     });
 
     test('an uncounted mirror row names the mirrors, exactly', () => {
-        game.inventory = [stack(ESSENCE, 500), stack(PHILOSOPHERS_MIRROR, 7)];
+        game.inventory = [stack(ESSENCE, 500), stack(PHILOSOPHERS_MIRROR, 7), ...COPIES];
         const lookup = actionTimeDisplay.buildInventoryLookup(game.inventory);
         const action = enhancingRow({ protectionItemHrid: PHILOSOPHERS_MIRROR, protectFrom: 0 });
 

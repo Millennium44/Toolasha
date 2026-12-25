@@ -4445,9 +4445,9 @@ class ActionTimeDisplay {
      * That mutual dependence is the whole reason protections were left out until now: a limit
      * that counted them against a ledger that did not would contradict itself.
      *
-     * The Philosopher's Mirror is the exception. It guarantees the attempt, so it is consumed
-     * once per attempt whatever happens — a flat cost, and the only protection channel that
-     * is exact rather than estimated.
+     * The Philosopher's Mirror is the exception. It replaces the item's enhancement costs rather
+     * than adding to them, so both readers take its bill step by step from
+     * {@link getMirrorRowSteps} instead of from `perAction`.
      *
      * @param {Object} actionDetails - Action detail object for the row
      * @param {Object} actionObj - Character action object (carries the item hashes and the
@@ -4481,7 +4481,7 @@ class ActionTimeDisplay {
         if (!protectionItemHrid) return null;
 
         if (protectionItemHrid === PHILOSOPHERS_MIRROR_HRID) {
-            return { itemHrid: protectionItemHrid, perAction: 1, isEstimated: false };
+            return { itemHrid: protectionItemHrid, perAction: 1, isEstimated: false, isPhilosophersMirror: true };
         }
 
         // A protection item the client data does not know is not evidence of unlimited
@@ -4539,6 +4539,50 @@ class ActionTimeDisplay {
     }
 
     /**
+     * What each step of a Philosopher's Mirror row costs, for as many steps as the bag pays for.
+     *
+     * From max(1, Protect From) up a step spends one mirror and one copy of the item one level below it (the
+     * unrefined base item for a refined one) and none of the item's enhancement costs. Below that level the
+     * mirror is kept and the step is an ordinary attempt at those costs, counted as if none fail.
+     *
+     * @param {Object} actionObj - Character action object
+     * @param {Object} byEnhancedKey - Stock by `hrid::level`; read, never mutated
+     * @returns {{steps: Array<Array<{itemHrid: string, level: number, count: number}>>, shortOf: string|null}} One
+     *   bill per step from the current level, and the item that stops the row before its target (null for none)
+     */
+    getMirrorRowSteps(actionObj, byEnhancedKey) {
+        const { itemHrid, level: currentLevel } = this.parseItemHash(actionObj.primaryItemHash);
+        const targetLevel = actionObj.enhancingMaxLevel || 0;
+        const mirrorFrom = Math.max(1, actionObj.enhancingProtectionMinLevel || 0);
+        const itemDetails = dataManager.getItemDetails(itemHrid);
+        const copyHrid = itemDetails?.baseItemHrids?.[0] || itemHrid;
+        // The copy on the bench is not spare
+        const left = { [`${itemHrid}::${currentLevel}`]: (byEnhancedKey[`${itemHrid}::${currentLevel}`] || 0) - 1 };
+        const steps = [];
+        for (let level = currentLevel; level < targetLevel; level++) {
+            const bill =
+                level >= mirrorFrom
+                    ? [
+                          { itemHrid: PHILOSOPHERS_MIRROR_HRID, level: 0, count: 1 },
+                          { itemHrid: copyHrid, level: level - 1, count: 1 },
+                      ]
+                    : (itemDetails?.enhancementCosts || []).map((cost) => ({
+                          itemHrid: cost.itemHrid,
+                          level: 0,
+                          count: cost.count,
+                      }));
+            for (const part of bill) {
+                const key = `${part.itemHrid}::${part.level}`;
+                left[key] ??= byEnhancedKey[key] || 0;
+                if (left[key] < part.count) return { steps, shortOf: part.itemHrid };
+                left[key] -= part.count;
+            }
+            steps.push(bill);
+        }
+        return { steps, shortOf: null };
+    }
+
+    /**
      * Calculate maximum actions possible based on inventory materials
      * @param {Object} actionDetails - Action detail object
      * @param {Object|Array} inventoryLookup - Inventory lookup maps or raw inventory array
@@ -4588,6 +4632,13 @@ class ActionTimeDisplay {
                 // The protection channel. `deductQueueActionMaterials` spends the same draw
                 // from the same helper, so what binds here is also what is charged.
                 const protection = this.getEnhancingProtectionDraw(actionDetails, actionObj);
+                if (protection?.isPhilosophersMirror) {
+                    const { steps, shortOf } = this.getMirrorRowSteps(actionObj, byEnhancedKey);
+                    noteProvenance(protection.itemHrid);
+                    // Null when the bag covers the whole climb: the target ends the row, not a material
+                    const limitType = shortOf === '/items/coin' ? 'gold' : shortOf ? `material:${shortOf}` : null;
+                    return { maxActions: steps.length, limitType, isEstimated: usedEstimate };
+                }
                 const protectionLevel = protection?.selfStack?.level ?? protection?.stackLevel ?? 0;
 
                 if (Array.isArray(costs) && costs.length > 0) {
@@ -5446,6 +5497,13 @@ class ActionTimeDisplay {
             // the attempts it was displayed for. A fractional balance is fine — the ledger
             // already carries expected quantities, and the limit floors at the point of use.
             const protection = this.getEnhancingProtectionDraw(actionDetails, actionObj);
+            if (protection?.isPhilosophersMirror) {
+                const { steps } = this.getMirrorRowSteps(actionObj, byEnhancedKey);
+                for (const bill of steps.slice(0, performed)) {
+                    for (const part of bill) spend(part.itemHrid, part.count, part.level);
+                }
+                return performed;
+            }
             const drawsProtection = protection ? protection.perAction > 0 : false;
             if (hasCosts || drawsProtection) {
                 if (hasCosts) {
