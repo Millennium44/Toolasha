@@ -18,7 +18,6 @@ import {
 import { getItemPrice } from '../../utils/market-data.js';
 import { findBestTaskShopValue } from '../../utils/task-shop-value.js';
 import { actionStartEligibility } from '../../utils/craft-start-eligibility.js';
-import { mixOutcomes } from '../../utils/talisman-bonuses.js';
 import {
     COWBELL_BAG_HRID,
     COWBELL_BAG_TAX,
@@ -450,24 +449,6 @@ async function calculateGatheringTaskProfit(actionHrid, quantity, remainingQuant
 }
 
 /**
- * The per-action figures of a production profit, averaged over actions.
- *
- * Invigoration mixes its two drink outcomes by time, and an hour with doubled drinks finishes more actions. A task
- * is a count of actions, so its Gourmet, materials and drops weigh each outcome by the actions it does.
- * @param {Object} profitData - {@link calculateProductionProfit} result
- * @returns {Object} Where to read the per-action fields from (the profit itself without Invigoration)
- */
-function perActionFigures(profitData) {
-    const parts = (profitData.outcomeRuns || []).map(({ weight, value }) => ({
-        weight: weight * value.actionsPerHour * (value.efficiencyMultiplier || 1),
-        value,
-    }));
-    const actions = parts.reduce((sum, part) => sum + part.weight, 0);
-    if (!(actions > 0)) return profitData;
-    return mixOutcomes(parts.map(({ weight, value }) => ({ weight: weight / actions, value })));
-}
-
-/**
  * Calculate production task profit
  * @param {string} actionHrid - Action HRID
  * @param {number} quantity - Total actions the task asks for
@@ -502,17 +483,18 @@ async function calculateProductionTaskProfit(actionHrid, quantity, remainingQuan
 
     const hasMissingPrices = profitData.hasMissingPrices;
 
-    const perAction = perActionFigures(profitData);
-    const bonusDrops = perAction.bonusRevenue?.bonusDrops || [];
+    // With Invigoration the profit's per-action fields are already weighted by the actions each outcome does
+    // (profit-calculator's mixProfitOutcomes), so they are multiplied by the task's count as they are
+    const bonusDrops = profitData.bonusRevenue?.bonusDrops || [];
     // Tea is charged per hour, so its duration carries the task speed bonus too
     const baseParams = {
         actionsPerHour: withTaskSpeed(profitData.actionsPerHour),
         outputAmount: profitData.outputAmount || 1,
         outputPrice: profitData.outputPrice,
         priceAfterTax: profitData.priceAfterTax,
-        gourmetBonus: perAction.gourmetBonus || 0,
+        gourmetBonus: profitData.gourmetBonus || 0,
         bonusDrops,
-        materialCosts: perAction.materialCosts,
+        materialCosts: profitData.materialCosts,
         totalTeaCostPerHour: profitData.totalTeaCostPerHour,
         efficiencyMultiplier: profitData.efficiencyMultiplier || 1,
         prosperityCoinsPerAction: profitData.prosperityCoinsPerAction || 0,
@@ -545,17 +527,17 @@ async function calculateProductionTaskProfit(actionHrid, quantity, remainingQuan
         // Include detailed data for expandable display
         details: {
             profitPerHour: profitData.profitPerHour,
-            materialCosts: perAction.materialCosts,
+            materialCosts: profitData.materialCosts,
             teaCosts: profitData.teaCosts,
             outputAmount: profitData.outputAmount,
             itemName: profitData.itemName,
             itemHrid: profitData.itemHrid,
-            gourmetBonus: perAction.gourmetBonus,
+            gourmetBonus: profitData.gourmetBonus,
             priceEach: profitData.outputPrice,
             outputPriceMissing: profitData.outputPriceMissing,
             actionsPerHour: profitData.actionsPerHour,
             efficiencyMultiplier: profitData.efficiencyMultiplier || 1,
-            bonusRevenue: perAction.bonusRevenue, // Pass through bonus revenue data
+            bonusRevenue: profitData.bonusRevenue, // Pass through bonus revenue data
         },
     };
 }

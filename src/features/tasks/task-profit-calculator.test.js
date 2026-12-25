@@ -505,26 +505,31 @@ describe('marginal value against the best alternative', () => {
 });
 
 describe('Invigoration drinks', () => {
-    test('a task is the mix of whole outcomes, weighed by the actions each one does', async () => {
+    test('a task reads the per-action figures the calculator mixed by actions, without weighing them again', async () => {
         market.expectedValues['/items/purples_gift'] = 0;
         game.initClientData.actionDetailMap['/actions/cooking/donut'] = { name: 'Donut' };
-        const run = (efficiencyMultiplier, gourmetBonus, sugar) => ({
+        // 780 actions an hour: 540 with the drinks as they are, 240 with them doubled. The calculator hands the
+        // per-action fields out already averaged over those 780
+        const gourmet = (540 * 0.12 + 240 * 0.24) / 780;
+        const sugar = (540 * 0.9 + 240 * 0.8) / 780;
+        actions.production = {
             actionsPerHour: 600,
             outputAmount: 1,
             outputPrice: 1000,
             priceAfterTax: 960,
-            gourmetBonus,
+            gourmetBonus: gourmet,
             materialCosts: [{ itemHrid: '/items/sugar', itemName: 'Sugar', amount: sugar, totalCost: sugar * 500 }],
             bonusRevenue: { bonusDrops: [] },
             totalTeaCostPerHour: 6000,
-            efficiencyMultiplier,
+            efficiencyMultiplier: 780 / 600,
             hasMissingPrices: false,
-        });
+        };
+        // The outcomes behind the mix weigh by items made (profit-calculator's calculateProfit)
+        const items = (540 * 1.12 + 240 * 1.24) / 1;
         const runs = [
-            { weight: 0.75, value: run(1.2, 0.12, 0.9) },
-            { weight: 0.25, value: run(1.6, 0.24, 0.8) },
+            { weight: (540 * 1.12) / items, value: { actionsPerHour: 600, efficiencyMultiplier: 1.2 } },
+            { weight: (240 * 1.24) / items, value: { actionsPerHour: 600, efficiencyMultiplier: 1.6 } },
         ];
-        actions.production = { ...run(1.3, 0.15, 0.875) };
         Object.defineProperty(actions.production, 'outcomeRuns', { value: runs, enumerable: false });
 
         const task = { description: 'Cooking - Donut', coinReward: 0, taskTokenReward: 0, quantity: 7800 };
