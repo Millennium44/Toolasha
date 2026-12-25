@@ -1809,6 +1809,20 @@ describe('the labyrinth buy all', () => {
         expect(shopping.calls[0].items.every((i) => typeof i.name === 'string' && i.name)).toBe(true);
     });
 
+    test('a supply recent runs never spent does not read as lasting 0 runs', async () => {
+        consumablesPanel.show();
+        await settled();
+        settings.values.consumables_labPerRunBasis = 'measured';
+        consumablesPanel._ledgerRuns = [{ id: 1, startTrusted: true, spent: { torch: 40, shroud: 0, beacon: 1 } }];
+        const need = consumablesPanel._labNeedsPerRun().find((n) => n.kind === 'shroud');
+        expect(need.perRun).toBe(0);
+
+        const row = consumablesPanel._labRow(need.itemHrid, need.perRun, consumablesPanel.labRuns, [], need);
+
+        expect(row.children[5].textContent).toBe('✓');
+        expect(row.children[6].textContent).toBe('—');
+    });
+
     test('the lab total marks supplies it could not price instead of reading as free', async () => {
         consumablesPanel.show();
         await settled();

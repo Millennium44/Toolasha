@@ -4732,9 +4732,11 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
                 `${orders.unclaimed.toLocaleString()} to collect before they can be used.`;
         }
 
-        const runsHeld = perRun > 0 ? Math.floor(held / perRun) : 0;
-        const lasts = this._cell(`${formatLargeNumber(runsHeld)} run${runsHeld === 1 ? '' : 's'}`);
+        // A supply recent runs never spent has no run-out to state: "0 runs" would read as a shortfall
+        const runsHeld = perRun > 0 ? Math.floor(held / perRun) : Infinity;
+        const lasts = this._cell(perRun > 0 ? `${formatLargeNumber(runsHeld)} run${runsHeld === 1 ? '' : 's'}` : '—');
         lasts.style.color = runsHeld >= runs ? ROW_COLORS.good : ROW_COLORS.bad;
+        if (!(perRun > 0)) lasts.title = 'Your recorded runs spent none of these.';
 
         // The same two-line form as an item row, so the name and Lasts stay on a narrow panel
         if (this._narrow) return this._stackedRow({ held: heldCell, icon, name, perDay: perRunCell, cost, buy, lasts });
