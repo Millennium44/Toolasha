@@ -268,7 +268,7 @@ Guild token gold follows your custom buy prices, also in the shrine planner. The
 
 ### Gold Sources match net worth when chests are opened and items upgraded
 
-- An opened chest is taken off at exactly what net worth held it at, partly priced ones included, and the row shows ~ when that was a minimum.
+- An opened chest is taken off at the same value net worth holds it at, partly priced ones included, and the row shows ~ when that was a minimum.
 - Refining or upgrading an enhanced item counts the levels the new item keeps, so it no longer reads as a loss. Days already recorded keep their old figure.
 - An alchemy run that continued while you were away is split by what it really made, so a rare drop no longer shows as a false gain or loss.
 
