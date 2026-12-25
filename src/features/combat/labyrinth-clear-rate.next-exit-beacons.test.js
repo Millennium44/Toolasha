@@ -539,6 +539,64 @@ describe('Next places the exit beacons before it queues rooms', () => {
         }
     });
 
+    describe('a button only carries out the step it shows', () => {
+        let holder;
+        beforeEach(() => {
+            document.body.appendChild(Object.assign(document.createElement('div'), { id: 'step-host' }));
+            holder = document.getElementById('step-host');
+            holder.innerHTML =
+                '<button class="mwi-labyrinth-tile-controls-path-button"></button>' +
+                '<button class="mwi-labyrinth-tile-controls-beacon-button"></button>' +
+                '<span class="mwi-labyrinth-tile-controls-status"></span>';
+            labyrinthClearRate.syncStepButtons();
+        });
+        afterEach(() => holder.remove());
+        const button = (kind) => document.querySelector(`.mwi-labyrinth-step-${kind}`);
+
+        test('a beacon armed by hand since the button was drawn: "queue" does not place a planned beacon', async () => {
+            drawPlan();
+            reveal(2, 3, 6, 7);
+            gamePanel.props.updateLabyrinthPathHandler = vi.fn();
+            labyrinthClearRate.refreshStepButtons();
+            expect(button('next').textContent).toBe('Next ▸ queue 3,1');
+            // The game's own Use button changes only the panel's client state: nothing redraws the button
+            gamePanel.state.supplyMode = 'beacon';
+            button('next').click();
+            await Promise.resolve();
+            expect(press).not.toHaveBeenCalled();
+            // The button now says what a press would do, and the next press does it
+            expect(button('next').textContent).toBe('Next ▸ pick 3,2');
+            button('next').click();
+            await Promise.resolve();
+            expect(press).toHaveBeenCalledTimes(1);
+            expect(press).toHaveBeenCalledWith('beacon');
+        });
+
+        test('the beacon the button names, armed by hand: the press picks its room', async () => {
+            drawPlan();
+            labyrinthClearRate.refreshStepButtons();
+            expect(button('next').textContent).toBe('Next ▸ beacon 3,2');
+            gamePanel.state.supplyMode = 'beacon';
+            button('next').click();
+            await Promise.resolve();
+            expect(press).toHaveBeenCalledWith('beacon');
+        });
+
+        test('the Beacon button: a beacon that went down since it was drawn is not followed by the next one', async () => {
+            drawPlan();
+            labyrinthClearRate.refreshStepButtons();
+            expect(button('beacon').textContent).toBe('Use beacon ▸ 3,2');
+            labyrinthClearRate.currentBeaconStepPlan().placed.add(6);
+            button('beacon').click();
+            await Promise.resolve();
+            expect(press).not.toHaveBeenCalled();
+            expect(button('beacon').textContent).toBe('Use beacon ▸ 2,2');
+            button('beacon').click();
+            await Promise.resolve();
+            expect(press).toHaveBeenCalledTimes(1);
+        });
+    });
+
     test('a supply already armed is never armed over', () => {
         drawPlan();
         gamePanel.state.supplyMode = 'shroud';

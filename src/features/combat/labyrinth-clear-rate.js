@@ -5258,6 +5258,7 @@ class LabyrinthClearRate {
                 'cursor:pointer;';
             // The stepper presses the game on its own next task, after this handler has returned
             btn.addEventListener('click', () => {
+                if (this.stepButtonOutOfDate(kind, btn)) return;
                 if (kind === 'beacon') {
                     void this.getStepper().press('beacon');
                     return;
@@ -5297,6 +5298,31 @@ class LabyrinthClearRate {
         this.refreshStepButtons();
     }
 
+    /** What a step acts on: the kind of step and its room. Arming a supply and picking its room are one target */
+    stepTargetKey(step) {
+        if (!step || step.action === 'none') return '';
+        const room = Number.isInteger(step.x) ? ` ${step.x},${step.y}` : '';
+        return `${step.kind || 'beacon'}${room}`;
+    }
+
+    /**
+     * Whether a step button names one step while its press would now carry out another. Most changes redraw the
+     * buttons, but some announce nothing (a supply armed with the game's own Use button), and the press reads
+     * the map afresh: a button saying "queue" would have placed a planned beacon. Such a press only redraws it.
+     * @param {'next'|'beacon'} button
+     * @param {HTMLElement} btn
+     * @returns {boolean}
+     */
+    stepButtonOutOfDate(button, btn) {
+        const shown = btn.dataset.stepTarget;
+        const step = button === 'next' ? this.describeNextStep() : this.getStepper().describe('beacon');
+        const now = this.stepTargetKey(step);
+        if (!shown || !now || shown === now) return false;
+        this.setTileStatus('The step changed since the button was drawn, press again', true);
+        this.refreshStepButtons();
+        return true;
+    }
+
     /** Redraw the step buttons once the game has re-rendered its panel with the message just handled */
     refreshStepButtonsSoon() {
         if (this._stepRefreshTimer) clearTimeout(this._stepRefreshTimer);
@@ -5318,6 +5344,7 @@ class LabyrinthClearRate {
             btn.style.opacity = step.action === 'none' || stepper.isBusy() ? '0.6' : '1';
             btn.style.background = color;
             btn.dataset.stepAction = step.action;
+            btn.dataset.stepTarget = this.stepTargetKey(step);
         };
         const nextBtn = document.querySelector('.mwi-labyrinth-step-next');
         if (nextBtn) {
