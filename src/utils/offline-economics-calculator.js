@@ -108,17 +108,23 @@ function unpricedLevelChanges(rows) {
  * What each level of an enhanced item was counted at, so a reader can later tell whether its level change is
  * in the profit and for how much, whatever the prices have become.
  * @param {Array<{itemHrid: string, enhancementLevel: number, resolved: Object|null}>} rows
- * @returns {Object<string, Object<number, number|null>>} By item, then level: coins per unit, null when the
- *   level had no price. Items with no row above +0 are left out
+ * @returns {Object<string, Object<number|'from'|'to', number|null>>} By item, then level: coins per unit, null
+ *   when the level had no price. `from` and `to` are the levels one copy left at and came back at, when the
+ *   rows say no more than that. Items with no row above +0 are left out
  */
 function countedLevels(rows) {
     const levels = {};
     for (const { itemHrid } of rows.filter((row) => row.enhancementLevel > 0)) {
+        const own = rows.filter((row) => row.itemHrid === itemHrid);
         levels[itemHrid] = Object.fromEntries(
-            rows
-                .filter((row) => row.itemHrid === itemHrid)
-                .map((row) => [row.enhancementLevel, row.resolved ? row.resolved.value : null])
+            own.map((row) => [row.enhancementLevel, row.resolved ? row.resolved.value : null])
         );
+        const taken = own.find((row) => row.offlineCount === -1);
+        const back = own.find((row) => row.offlineCount > 0);
+        if (own.length === 2 && taken && back) {
+            levels[itemHrid].from = taken.enhancementLevel;
+            levels[itemHrid].to = back.enhancementLevel;
+        }
     }
     return levels;
 }

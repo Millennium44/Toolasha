@@ -223,6 +223,31 @@ describe('a hand-corrected import against a sync pull', () => {
         expect(mergeSessionCopies(over, going)).toBe(going);
     });
 
+    test('the offline stretches of the copy covering more are kept, one list whole, whichever copy comes first', () => {
+        const gap = (to, attempts) => ({ from: 1, to, totalAttempts: attempts });
+        const both = (a, b) => {
+            const merged = mergeSessionCopies(a, b);
+            expect(mergeSessionCopies(b, a)).toEqual(merged);
+            return merged.offlineGaps;
+        };
+        // One device never saw the gap, even the one further along
+        expect(both(copy(9), copy(9, { offlineGaps: [gap(5, 4)] }))).toEqual([gap(5, 4)]);
+        expect(both(copy(12), copy(9, { offlineGaps: [gap(5, 4)] }))).toEqual([gap(5, 4)]);
+        // The same gap under other bounds is never listed twice
+        expect(both(copy(9, { offlineGaps: [gap(5, 4)] }), copy(9, { offlineGaps: [gap(6, 4)] }))).toHaveLength(1);
+        expect(both(copy(9, { offlineGaps: [gap(5, 4)] }), copy(9, { offlineGaps: [gap(6, 5)] }))).toEqual([gap(6, 5)]);
+        // A hand correction says nothing of gaps it does not list
+        expect(both(copy(3, { editedAt: 5 }), copy(9, { offlineGaps: [gap(5, 4)] }))).toBeUndefined();
+    });
+
+    test('of two copies alike but for a trade, the one whose resume point moved later wins', () => {
+        const point = (count, extra) => ({ resumePoint: { at: 5, stacks: [{ id: 1, count }], ...extra } });
+        const before = copy(9, point(10));
+        const after = copy(9, point(20, { movedAt: 7 }));
+        expect(mergeSessionCopies(before, after)).toBe(after);
+        expect(mergeSessionCopies(after, before)).toBe(after);
+    });
+
     test('equal stamps, or none, fall back to more attempts', () => {
         expect(mergeSessionCopies(copy(3, { editedAt: 5 }), copy(9, { editedAt: 5 })).totalAttempts).toBe(9);
         expect(mergeSessionCopies(copy(3), copy(9)).totalAttempts).toBe(9);
