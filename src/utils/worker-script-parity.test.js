@@ -328,6 +328,15 @@ describe('generated worker sources', () => {
             inputPrices: { copyPrice: { '/items/test_sword_refined': 100 } },
         });
         expect(withCopy).toBeCloseTo(442651.5747, 3);
+        // A plain cape the cape setting counts as nothing is a copy worth 0, not one with no price
+        const freeCopy = calculateEnhancementCost({
+            ...params,
+            inputPrices: {
+                copyPrice: { '/items/test_sword_refined': null },
+                copyAssumed: { '/items/test_sword_refined': true },
+            },
+        });
+        expect(freeCopy).toBeCloseTo(withCopy - 100, 3);
         // Without a plain copy on the books the traditional route stands
         expect(calculateEnhancementCost(params)).toBeGreaterThan(withCopy);
     });

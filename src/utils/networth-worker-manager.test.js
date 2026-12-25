@@ -549,6 +549,37 @@ describe('networth enhancement cost of an untradable cape whose base is an assum
         expect(result.partial).toBe(true);
     });
 
+    test('a refined cape eats plain capes at the assumed 0, not at its own refinement bill', async () => {
+        const REFINED = `${CAPE}_refined`;
+        const MIRROR = '/items/philosophers_mirror';
+        const details = {
+            ...gameData.itemDetailMap[CAPE],
+            enhancementCosts: [{ itemHrid: '/items/coin', count: 1e6 }],
+        };
+        const priceMap = {};
+        for (const [hrid, price] of [
+            [REFINED, 400_000],
+            [MIRROR, 2000],
+        ]) {
+            for (const key of [':0', ':0_ask', ':0_bid']) priceMap[hrid + key] = price;
+        }
+        ctx.assumedBases = new Set([CAPE]);
+        ctx.recipes = {};
+        ctx.priceMap = priceMap;
+        const [refined, plain] = await calculateItemValueBatch(
+            [
+                { itemHrid: REFINED, enhancementLevel: 8, count: 1 },
+                { itemHrid: CAPE, enhancementLevel: 8, count: 1 },
+            ],
+            priceMap,
+            { useHighEnhancementCost: true, minLevel: 1, enhancementParams: params },
+            { itemDetailMap: { [CAPE]: details, [REFINED]: details }, actionDetailMap: {} }
+        );
+        terminateItemValueWorkerPool();
+        // Same climb, same mirrors, same copies: only the refined +0 it starts from separates them
+        expect(refined - plain).toBeCloseTo(400_000, 3);
+    });
+
     test('an ordinary unpriced base is still not a value', async () => {
         ctx.assumedBases = new Set();
         const result = await cost();

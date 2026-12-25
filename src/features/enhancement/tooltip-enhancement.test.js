@@ -928,6 +928,28 @@ describe('mirroring a refined piece', () => {
         expect(copies.map((item) => [item.itemHrid, item.level, item.quantity])).toEqual([[ITEM, 1, 1]]);
     });
 
+    test('a refined cape on the "nothing" setting eats plain capes worth 0, and its parts add up', () => {
+        // The plain cape has no price but the setting's 0. Its copies were charged at the refined cape's own
+        // +0, so the total held several refinement bills nothing on the shopping list accounted for
+        const REFINED_CAPE = `${CAPE}_refined`;
+        gameData.itemDetailMap[REFINED_CAPE] = { ...gameData.itemDetailMap[CAPE], name: 'Test Cape (Refined)' };
+        prices[REFINED_CAPE] = { ask: 400000, bid: 390000 };
+        try {
+            const strategy = calculateEnhancementPath(REFINED_CAPE, 8, enhancingConfig).optimalStrategy;
+            expect(strategy.usedMirror).toBe(true);
+            const copies = strategy.consumedItems.filter((item) => !item.primary);
+            expect(copies.length).toBeGreaterThan(0);
+            const billed = strategy.materialBill.reduce((sum, line) => sum + line.totalCost, 0);
+            expect(billed).toBeCloseTo(strategy.totalCost, 4);
+            // Only the refined +0 separates it from the plain cape's own route
+            const plain = calculateEnhancementPath(CAPE, 8, enhancingConfig).optimalStrategy;
+            expect(strategy.totalCost - plain.totalCost).toBeCloseTo(400000, 4);
+        } finally {
+            delete gameData.itemDetailMap[REFINED_CAPE];
+            delete prices[REFINED_CAPE];
+        }
+    });
+
     test('says what the primary copy costs inside the total, even when the +0 quote differs', () => {
         // Setting off: level 0 and the base row both read the one guarded price (the bid, 100: the
         // ask is over 1.3x it) while every enhanced row carries the ask (200). Whatever the total

@@ -212,9 +212,11 @@ export function calculateEnhancementPath(
     // copy's price already in place; pricing both required items as refined rejected routes that are
     // feasible with the cheap copy
     const mirrorCopyHrid = unrefinedBaseOf(itemHrid);
-    const mirrorCopyPrice = mirrorCopyHrid ? priceBase(mirrorCopyHrid, pricingOf(priceContext)).price || 0 : 0;
+    // An untradable cape's copy on the cape setting's "nothing" is worth 0, not the refined cape's bill
+    const mirrorCopy = mirrorCopyHrid ? priceBase(mirrorCopyHrid, pricingOf(priceContext)) : null;
+    const mirrorCopyPrice = mirrorCopy?.price || 0;
     const copyCosts =
-        mirrorCopyPrice > 0
+        mirrorCopyPrice > 0 || mirrorCopy?.assumed
             ? traditionalCosts.map((cost, level) =>
                   level === 0 ? mirrorCopyPrice : Math.max(0, cost - traditionalCosts[0]) + mirrorCopyPrice
               )
@@ -1000,9 +1002,10 @@ function buildMirrorOptimizedResult(
     // the refined item, every consumed copy is the unrefined base at its
     // level — the same enhancement bill on a far cheaper +0
     const copyHrid = unrefinedBaseOf(itemHrid);
-    const copyBasePrice = copyHrid ? priceBase(copyHrid, pricingOf(priceContext)).price || 0 : null;
+    const copyBase = copyHrid ? priceBase(copyHrid, pricingOf(priceContext)) : null;
+    const copyBasePrice = copyBase ? copyBase.price || 0 : null;
     const costOf = (level, primary) => {
-        if (primary || !copyHrid || !(copyBasePrice > 0)) return traditionalCosts[level];
+        if (primary || !copyHrid || !(copyBasePrice > 0 || copyBase.assumed)) return traditionalCosts[level];
         return Math.max(0, traditionalCosts[level] - traditionalCosts[0]) + copyBasePrice;
     };
 

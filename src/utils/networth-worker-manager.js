@@ -290,9 +290,11 @@ function calculateEnhancementCost(params) {
     const traditionalCosts = [...targetCosts];
     // A refined piece is mirrored with plain copies of its unrefined base: the route is compared with
     // the copy's price in place (the main thread's rule), not repriced after a refined-priced route wins
-    const copyPrice = inputPrices && inputPrices.copyPrice ? inputPrices.copyPrice[itemHrid] : 0;
+    // An untradable cape's copy on the cape setting's "nothing" is worth 0, not the refined cape's bill
+    const copyPrice = (inputPrices && inputPrices.copyPrice ? inputPrices.copyPrice[itemHrid] : 0) || 0;
+    const copyAssumed = Boolean(inputPrices && inputPrices.copyAssumed && inputPrices.copyAssumed[itemHrid]);
     const copyCosts =
-        copyPrice > 0
+        copyPrice > 0 || copyAssumed
             ? traditionalCosts.map((cost, level) =>
                   level === 0 ? copyPrice : Math.max(0, cost - traditionalCosts[0]) + copyPrice
               )
@@ -840,8 +842,9 @@ export async function calculateItemValueBatch(items, priceMap, configOptions, ga
         // The bench untradable capes are costed on (null when the batch holds none)
         capeParams: configOptions.capeParams || null,
         // A refined piece's mirror route consumes copies of the unrefined base: its price and whether
-        // that base is a partial crafting bill, keyed by the refined item
+        // that base is a partial crafting bill, or a value the cape setting assumes, keyed by the refined item
         copyPrice: {},
+        copyAssumed: {},
         copyPartial: {},
         traineePrice: TRAINEE_SHOP_PRICE,
     };
@@ -889,6 +892,7 @@ export async function calculateItemValueBatch(items, priceMap, configOptions, ga
             const copy = priceBase(copyHrid, { context: 'networth' });
             inputPrices.copyPrice[item.itemHrid] = copy.price;
             inputPrices.copyPartial[item.itemHrid] = Boolean(copy.partial);
+            inputPrices.copyAssumed[item.itemHrid] = Boolean(copy.assumed);
         }
         resolveGuarded(item.itemHrid);
         for (const protHrid of itemDetails.protectionItemHrids || []) resolveGuarded(protHrid);
