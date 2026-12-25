@@ -12,6 +12,7 @@ import { runningCombatAction } from '../../utils/combat-actions.js';
 import { BATTLE_BRIDGE_KEY, battleBridgeKeyFor } from '../../utils/battle-bridge-keys.js';
 import { gmGetValue } from '../../utils/gm-traffic.js';
 import { slottedCombatTalismansForSim } from '../../utils/talisman-bonuses.js';
+import { COMBAT_SCROLL_BUFF_TYPES } from '../../utils/combat-scroll-buffs.js';
 import { sharedProfileStatus, sharedProfileWarning } from '../../utils/shared-profile-status.js';
 
 /**
@@ -622,6 +623,12 @@ export function constructSelfPlayer(characterObj, clientObj) {
 
     // Your own Moo Pass: its wisdom is in the sim's XP rate (a shared profile says nothing about a teammate's)
     if (characterObj.mooPassBuffs?.length > 0) playerObj.mooPass = true;
+
+    // Active labyrinth scrolls (their wisdom and rare find are in the sim's figures), as the editor's export carries
+    const personal = characterObj.personalActionTypeBuffsMap?.['/action_types/combat'];
+    const active = new Set((Array.isArray(personal) ? personal : []).map((buff) => buff?.typeHrid));
+    const scrollBuffs = COMBAT_SCROLL_BUFF_TYPES.filter((typeHrid) => active.has(typeHrid));
+    if (scrollBuffs.length > 0) playerObj.scrollBuffs = scrollBuffs;
 
     // Extract completed achievements
     playerObj.achievements = {};
