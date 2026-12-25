@@ -208,6 +208,8 @@ describe('a mirror row costs mirrors and copies, not materials', () => {
         expect(timing.totalTime).toBe(0);
         // Named, so the queue total and the activity page read the zero as an answer
         expect(timing.limitType).toBe('mirror');
+        // Read by the queue tooltip and menu as the row's material limit
+        expect(timing.materialLimit).toBe(0);
         expect(lookup.byHrid[ESSENCE]).toBe(1e4);
     });
 });
