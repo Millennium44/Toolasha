@@ -188,6 +188,11 @@ function combatStarted() {
 
         inCombat = true;
         resetSession(state.skills);
+        // The rates start with it too. Readings from before the fight are flat, and dividing over them showed a
+        // fight begun a minute ago at a tenth of its rate. Not `startAtFirstGain`: a dungeon pays once a run,
+        // and measured from just before a payment one run reads as if it took seconds
+        history.clear();
+        sample();
     } catch (error) {
         console.error('[CombatLevel] Starting the session with combat failed:', error);
     }

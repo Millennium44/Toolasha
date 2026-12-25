@@ -366,6 +366,38 @@ describe('rates, once there is a window to measure over', () => {
         expect(busiest(combatSkillState()).name).toBe('melee');
     });
 
+    test('a fight begun a minute ago is not divided over the idle minutes before it', () => {
+        combatLevelPanel.show();
+        // Nine minutes of milking with the panel open, a reading every five seconds
+        vi.advanceTimersByTime(9 * 60 * 1000);
+        fire('new_battle');
+        train(1, { melee: 200000 });
+
+        expect(busiest(combatSkillState()).perHour).toBeCloseTo(200000 * 60, -1);
+    });
+
+    test('later battles of the same fight leave the measurement running', () => {
+        combatLevelPanel.show();
+        fire('new_battle');
+        train(4, { melee: 100000 });
+        fire('new_battle');
+        train(1, { melee: 600000 });
+
+        // A million over the five minutes, not 600k over the last one
+        expect(busiest(combatSkillState()).perHour).toBeCloseTo(200000 * 60, -1);
+    });
+
+    test('a dungeon that pays once a run is measured over the run', () => {
+        combatLevelPanel.show();
+        vi.advanceTimersByTime(5 * 60 * 1000);
+        fire('new_battle');
+        vi.setSystemTime(Date.now() + 9 * 60 * 1000);
+        combatLevelPanel._render();
+        train(1, { melee: 3000000 });
+
+        expect(busiest(combatSkillState()).perHour).toBeCloseTo(300000 * 60, -1);
+    });
+
     test('switching character starts the measurement again rather than reporting the gap', () => {
         // A test-server character beside a live one is an ordinary thing to
         // have, and the difference between their totals is not a rate
