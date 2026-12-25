@@ -125,6 +125,16 @@ describe('splitBuySellVolume — golden test against the source formulas', () =>
         expect(result).toEqual({ buyVolume: 5, sellVolume: 5 });
     });
 
+    test('a gap in the history does not judge a trade by quotes from days before', () => {
+        const later = { a: 220, b: 180, p: 200, v: 40, time: (hour + 72) * 3600 };
+        // Three days earlier the item cost half as much: its asks would call every later trade bought
+        const old = { a: 110, b: 90, p: 100, v: 0, time: hour * 3600 };
+        expect(splitBuySellVolume([old, later])).toEqual({ buyVolume: 20, sellVolume: 20 });
+        // The hour right before still counts
+        const near = { ...old, time: (hour + 71) * 3600 };
+        expect(splitBuySellVolume([near, later])).toEqual({ buyVolume: 40, sellVolume: 0 });
+    });
+
     test('zero volume rows and rows with no time contribute nothing', () => {
         expect(splitBuySellVolume([{ a: 110, b: 90, p: 100, v: 0, time: hour * 3600 }])).toEqual({
             buyVolume: 0,

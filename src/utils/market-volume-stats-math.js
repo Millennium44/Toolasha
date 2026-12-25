@@ -154,8 +154,10 @@ export function splitBuySellVolume(rows) {
 
         let lastAsk = curAsk;
         let lastBid = curBid;
-        if (i > 0) {
-            const prevRows = byHour.get(hours[i - 1]);
+        // The hour before on the clock: across a gap in the history the last reading can be days old, and its
+        // quotes say nothing about which side these trades were on
+        const prevRows = byHour.get(hours[i] - 1);
+        if (prevRows) {
             const prevAsk = meanOfPositive(prevRows, 'a');
             const prevBid = meanOfPositive(prevRows, 'b');
             lastAsk = prevAsk > 0 ? prevAsk : curAsk;
