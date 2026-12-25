@@ -510,6 +510,8 @@ async function calculateProductionTaskProfit(actionHrid, quantity, remainingQuan
         hoursNeeded: totals.hoursNeeded,
         fullHoursNeeded: fullTotals.hoursNeeded,
         hasMissingPrices,
+        // Nobody quotes the output, so it is priced from its crafting cost: a guess the card has to mark
+        outputPriceEstimated: Boolean(profitData.outputPriceEstimated),
         breakdown: {
             actionHrid,
             // The breakdown describes what is left to do, so its parts add up

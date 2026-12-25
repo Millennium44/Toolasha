@@ -106,6 +106,56 @@ describe('market data arriving late', () => {
     });
 });
 
+describe('a sale price guessed from the crafting cost', () => {
+    const guessed = async (task) => {
+        const result = await production(task);
+        result.action.outputPriceEstimated = true;
+        return { ...result, fullTotalProfit: task.quantity * 10 };
+    };
+    const draw = async (progress = 0) => {
+        settings.add('taskProfitCalculator');
+        settings.add('taskEfficiencyRating');
+        vi.spyOn(config, 'getSettingValue').mockImplementation((key, fallback) =>
+            key === 'taskEfficiencyRatingMode' ? 'gold' : fallback
+        );
+        const card = mountCard();
+        setProgress(card, progress);
+        taskProfitDisplay.updateTaskProfits();
+        await flush();
+        return card;
+    };
+
+    test('marks the headline (open or closed), the net, the total and the gold rate', async () => {
+        calculateTaskProfit.mockImplementation(guessed);
+        const card = await draw();
+        const headline = card.querySelector('[data-toggle="profit"]');
+
+        expect(headline.textContent).toMatch(/💰 [\d.,K]+ ⚠ \|/);
+        headline.click();
+        expect(headline.textContent).toMatch(/💰 [\d.,K]+ ⚠ \|/);
+        const breakdown = card.querySelector('.mwi-task-profit-breakdown').textContent;
+        expect(breakdown).toMatch(/Net Production: [\d.,K]+ ⚠/);
+        expect(breakdown).toMatch(/Total Profit: [\d.,K]+ ⚠/);
+        expect(card.querySelector('.mwi-task-profit-rating').textContent).toMatch(/gold\/hr ⚠$/);
+    });
+
+    test('a quoted output carries no mark', async () => {
+        const card = await draw();
+
+        expect(card.querySelector('[data-toggle="profit"]').textContent).not.toContain('⚠');
+        expect(card.querySelector('.mwi-task-profit-breakdown').textContent).not.toContain('⚠');
+        expect(card.querySelector('.mwi-task-profit-rating').textContent).not.toContain('⚠');
+    });
+
+    test('with nothing left to make, only the whole-task rate still rests on the guess', async () => {
+        calculateTaskProfit.mockImplementation(guessed);
+        const card = await draw(100);
+
+        expect(card.querySelector('[data-toggle="profit"]').textContent).not.toContain('⚠');
+        expect(card.querySelector('.mwi-task-profit-rating').textContent).toContain('⚠');
+    });
+});
+
 describe('several passes waiting on one market load', () => {
     test('a combat card gets one estimate, not one per pass', async () => {
         settings.add('taskCombatEstimate');

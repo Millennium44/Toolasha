@@ -504,6 +504,31 @@ describe('marginal value against the best alternative', () => {
     });
 });
 
+describe('an output nobody quotes', () => {
+    const cooking = { description: 'Cooking - Donut', coinReward: 0, taskTokenReward: 0, quantity: 10 };
+
+    test.each([true, false])('says whether the sale price is a crafting-cost guess (%s)', async (guess) => {
+        game.initClientData.actionDetailMap['/actions/cooking/donut'] = { name: 'Donut' };
+        actions.production = {
+            actionsPerHour: 1200,
+            outputAmount: 1,
+            outputPrice: 100,
+            priceAfterTax: 96,
+            outputPriceMissing: guess,
+            outputPriceEstimated: guess,
+            materialCosts: [],
+            totalTeaCostPerHour: 0,
+            efficiencyMultiplier: 1,
+            hasMissingPrices: false,
+        };
+
+        const result = await calculateTaskProfit(cooking);
+
+        expect(result.totalProfit).toBeCloseTo(960, 6);
+        expect(result.action.outputPriceEstimated).toBe(guess);
+    });
+});
+
 describe('formatTokenFigure', () => {
     const kmb = (n) => `${Math.round(n)}c`;
 

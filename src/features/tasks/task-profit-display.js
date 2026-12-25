@@ -296,6 +296,17 @@ function calculateTaskTotalSeconds(profitData) {
 }
 
 /**
+ * The mark a figure carries when it rests on a crafted item nobody quotes (priced from its crafting cost),
+ * the same one the action tile and the pinned page put after theirs.
+ * @param {Object} profitData - Profit calculation result
+ * @param {number} [quantity] - Actions the figure covers; with none left the sale price is not in it
+ * @returns {string} ' ⚠' or ''
+ */
+function estimatedSaleMark(profitData, quantity = profitData.action?.breakdown?.quantity) {
+    return profitData.action?.outputPriceEstimated && !profitData.hasMissingPrices && quantity !== 0 ? ' ⚠' : '';
+}
+
+/**
  * Calculate task efficiency rating data
  * @param {Object} profitData - Profit calculation result
  * @param {string} ratingMode - Rating mode (tokens or gold)
@@ -3366,7 +3377,7 @@ class TaskProfitDisplay {
             `;
             const totalProfitLabel = profitData.hasMissingPrices
                 ? '-- ⚠'
-                : `${profitData.isPartial ? '≥ ' : ''}${formatKMB(Math.round(profitData.totalProfit))}`;
+                : `${profitData.isPartial ? '≥ ' : ''}${formatKMB(Math.round(profitData.totalProfit))}${estimatedSaleMark(profitData)}`;
             profitLine.innerHTML = `💰 ${totalProfitLabel} | <span style="display: inline-block; margin-right: 0.25em;">⏱</span> ${timeEstimate} ▸`;
 
             const breakdownSection = document.createElement('div');
@@ -3407,7 +3418,7 @@ class TaskProfitDisplay {
                 breakdownSection.style.display = isHidden ? 'block' : 'none';
                 const updatedProfitLabel = profitData.hasMissingPrices
                     ? '-- ⚠'
-                    : `${profitData.isPartial ? '≥ ' : ''}${formatKMB(Math.round(profitData.totalProfit))}`;
+                    : `${profitData.isPartial ? '≥ ' : ''}${formatKMB(Math.round(profitData.totalProfit))}${estimatedSaleMark(profitData)}`;
                 profitLine.innerHTML = `💰 ${updatedProfitLabel} | <span style="display: inline-block; margin-right: 0.25em;">⏱</span> ${timeEstimate} ${isHidden ? '▾' : '▸'}`;
             };
             profitLine.addEventListener('click', profitLineListener);
@@ -3486,7 +3497,9 @@ class TaskProfitDisplay {
                 ratingLine.dataset.ratingMode = ratingMode;
                 if (ratingData.hours > 0) ratingLine.dataset.ratingHours = `${ratingData.hours}`;
                 ratingLine.style.color = config.COLOR_ACCENT;
-                ratingLine.textContent = `⚡ ${ratingData.isPartial ? '≥ ' : ''}${ratingValue} ${ratingData.unitLabel}`;
+                const estimated =
+                    ratingMode === RATING_MODE_GOLD ? estimatedSaleMark(profitData, profitData.taskInfo?.quantity) : '';
+                ratingLine.textContent = `⚡ ${ratingData.isPartial ? '≥ ' : ''}${ratingValue} ${ratingData.unitLabel}${estimated}`;
             }
 
             profitContainer.appendChild(ratingLine);
@@ -3762,7 +3775,7 @@ class TaskProfitDisplay {
 
             // Net Production (expandable)
             lines.push(
-                `<div class="mwi-expandable-header" data-section="production" style="margin-left: 10px; cursor: pointer; user-select: none;">Net Production: ${formatTotalValue(netProductionValue)} ▸</div>`
+                `<div class="mwi-expandable-header" data-section="production" style="margin-left: 10px; cursor: pointer; user-select: none;">Net Production: ${formatTotalValue(netProductionValue)}${estimatedSaleMark(profitData)} ▸</div>`
             );
             lines.push(
                 `<div class="mwi-expandable-section" data-section="production" style="display: none; margin-left: 20px; font-size: 0.65rem; color: #888; margin-top: 2px;">`
@@ -3897,7 +3910,7 @@ class TaskProfitDisplay {
               : config.COLOR_LOSS;
         const totalProfitLabel = profitData.hasMissingPrices
             ? '-- ⚠'
-            : `${profitData.isPartial ? '≥ ' : ''}${formatKMB(profitData.totalProfit)}`;
+            : `${profitData.isPartial ? '≥ ' : ''}${formatKMB(profitData.totalProfit)}${estimatedSaleMark(profitData)}`;
         lines.push(
             `<div style="font-weight: bold; color: ${totalProfitColor};">Total Profit: ${totalProfitLabel}</div>`
         );

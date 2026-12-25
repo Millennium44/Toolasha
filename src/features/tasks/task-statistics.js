@@ -427,6 +427,7 @@ class TaskStatistics {
 
             // Calculate action profit for non-combat tasks
             let actionProfit = null;
+            let actionProfitEstimated = false;
             let completionSeconds = null;
 
             if (!isCombat && quest.status === '/quest_status/completed') {
@@ -467,6 +468,11 @@ class TaskStatistics {
                             actionProfit = action.hasMissingPrices
                                 ? null
                                 : (action.totalValue ?? action.totalProfit ?? null);
+                            // Priced from its crafting cost, and with something left to make
+                            actionProfitEstimated =
+                                actionProfit !== null &&
+                                Boolean(action.outputPriceEstimated) &&
+                                action.breakdown?.quantity !== 0;
                             completionSeconds = calculateTaskCompletionSeconds(profitData);
                         }
                     }
@@ -481,6 +487,7 @@ class TaskStatistics {
                 coinReward,
                 tokenReward,
                 actionProfit,
+                actionProfitEstimated,
                 completionSeconds,
                 goalCount: quest.goalCount,
                 currentCount: quest.currentCount || 0,
@@ -1201,7 +1208,7 @@ class TaskStatistics {
             const profitStr = detail.isCombat
                 ? 'N/A (combat)'
                 : detail.actionProfit !== null
-                  ? formatKMB(Math.round(detail.actionProfit))
+                  ? `${formatKMB(Math.round(detail.actionProfit))}${detail.actionProfitEstimated ? ' ⚠' : ''}`
                   : 'N/A';
 
             const profitColor = detail.isCombat
@@ -1224,9 +1231,11 @@ class TaskStatistics {
         // same "≥" the token valuation uses rather than passing for a firm figure
         const unpriced = rewards.unpricedActionTasks || 0;
         const actionSuffix = unpriced > 0 ? ` (${unpriced} unpriced)` : '';
+        // A task whose output nobody quotes is priced from its crafting cost; every sum holding one says so
+        const estimatedMark = rewards.taskDetails.some((detail) => detail.actionProfitEstimated) ? ' ⚠' : '';
         const totalStr =
             rewards.totalActionProfit !== null
-                ? `${unpriced > 0 ? '≥ ' : ''}${formatKMB(Math.round(rewards.totalActionProfit))}${actionSuffix}`
+                ? `${unpriced > 0 ? '≥ ' : ''}${formatKMB(Math.round(rewards.totalActionProfit))}${estimatedMark}${actionSuffix}`
                 : `N/A${actionSuffix}`;
         const totalColor =
             rewards.totalActionProfit !== null && rewards.totalActionProfit >= 0
@@ -1252,7 +1261,7 @@ class TaskStatistics {
         const combinedStr =
             rewards.combinedTotal === null
                 ? 'N/A (token value unavailable)'
-                : `${combinedIsPartial ? '≥ ' : ''}${formatKMB(Math.round(rewards.combinedTotal))}${combinedSuffix}`;
+                : `${combinedIsPartial ? '≥ ' : ''}${formatKMB(Math.round(rewards.combinedTotal))}${estimatedMark}${combinedSuffix}`;
         section.appendChild(this.createRow('Combined Total', combinedStr, config.COLOR_ACCENT));
 
         // Reroll spend already sunk into this board, and the total net of it
@@ -1287,7 +1296,7 @@ class TaskStatistics {
                     'Net of Rerolls',
                     rewards.netTotal === null
                         ? 'N/A (token value unavailable)'
-                        : `${combinedIsPartial ? '≥ ' : ''}${formatKMB(Math.round(rewards.netTotal))}${combinedSuffix}`,
+                        : `${combinedIsPartial ? '≥ ' : ''}${formatKMB(Math.round(rewards.netTotal))}${estimatedMark}${combinedSuffix}`,
                     netColor
                 )
             );

@@ -276,6 +276,43 @@ describe("Purple's Gift across a week of claims", () => {
     });
 });
 
+describe('an action sold at a price guessed from its crafting cost', () => {
+    const board = async (quantity) => {
+        game.quests = [
+            task({ id: 1, coins: 100, tokens: 1, actionHrid: '/actions/foraging/egg' }),
+            task({ id: 2, coins: 100, tokens: 1, actionHrid: '/actions/cooking/stew' }),
+        ];
+        game.actionProfits['Foraging - Egg'] = { totalValue: 700, hasMissingPrices: false };
+        game.actionProfits['Cooking - Stew'] = {
+            totalProfit: 300,
+            hasMissingPrices: false,
+            outputPriceEstimated: true,
+            breakdown: { quantity },
+        };
+        const rewards = await taskStatistics.calculateRewardsSummary();
+        rewards.rerollSpend = { gold: 1000, cowbells: 0, cowbellValue: 0, totalValue: 1000 };
+        const rows = [...taskStatistics.createActionProfitSection(rewards).children].map((row) => row.textContent);
+        return (label) => rows.find((text) => text.startsWith(label));
+    };
+
+    test('its row and every sum holding it carry the mark, the firm row does not', async () => {
+        const row = await board(5);
+
+        expect(row('Total Action Profit')).toContain('⚠');
+        expect(row('Combined Total')).toContain('⚠');
+        expect(row('Net of Rerolls')).toContain('⚠');
+        expect(row('Stew')).toContain('⚠');
+        expect(row('Egg')).not.toContain('⚠');
+    });
+
+    test('nothing left to make leaves nothing guessed', async () => {
+        const row = await board(0);
+
+        expect(row('Total Action Profit')).not.toContain('⚠');
+        expect(row('Stew')).not.toContain('⚠');
+    });
+});
+
 describe('an action nobody can price', () => {
     test('a token valuation failure cannot turn a board total into its coins alone', async () => {
         game.valuation = { tokenValue: null, giftPerTaskPoint: null, error: 'Market data not loaded' };
