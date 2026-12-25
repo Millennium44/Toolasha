@@ -344,8 +344,10 @@ function unlimitedRowInputs() {
  * Units of one item at one level that queued actions will consume or the player has reserved, and so must
  * not be offered for sale. Read from the same two sources the shopping list uses: the action queue's inputs
  * (`calculateQueuedMaterialsForAction`, an enhanced upgrade input keyed `hrid@level`) and the reservation
- * ledger (every owner but the Sell Queue's, and nothing at all while the ledger setting is off). Units a plan
- * claimed that its own queued step will use are kept once.
+ * ledger (every owner but the Sell Queue's, and nothing at all while the ledger setting is off).
+ *
+ * The two are added. A queued craft does not say what it is for: it may be a plan's own step, or the same craft
+ * queued for something else, and then both lots are needed. Keeping a lot twice only leaves it unsold.
  *
  * A source that cannot be read claims nothing: the stack is offered as it was before this check existed,
  * the way an unreadable hold provider is treated, rather than the sell queue stopping.
@@ -359,17 +361,15 @@ export function unitsKeptForPlans(itemHrid, enhancementLevel = 0, queued = null)
     const level = Math.max(0, Math.floor(Number(enhancementLevel) || 0));
     const key = level > 0 ? `${itemHrid}@${level}` : itemHrid;
     let claim = 0;
-    let queuedBy = null;
     if (unlimitedRowInputs().has(key)) return Number.MAX_SAFE_INTEGER;
     try {
         const map = queued || calculateQueuedMaterialsForAction(null);
         claim += map.get(key) || 0;
-        queuedBy = map.byAction?.(key) || null;
     } catch (error) {
         console.error('[BulkSellAssistant] Reading the action queue failed; nothing held back for it:', error);
     }
     try {
-        claim += reservedElsewhere(itemHrid, level, { excludeOwner: SELL_QUEUE_OWNER, queuedBy });
+        claim += reservedElsewhere(itemHrid, level, { excludeOwner: SELL_QUEUE_OWNER });
     } catch (error) {
         console.error('[BulkSellAssistant] Reading reservations failed; nothing held back for them:', error);
     }

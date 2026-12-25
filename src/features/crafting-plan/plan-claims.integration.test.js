@@ -178,6 +178,7 @@ const ledger = await import('../../utils/inventory-reservations.js');
 const missingMats = await import('../actions/missing-materials-button.js');
 const { calculateMaterialRequirements } = await import('../../utils/material-calculator.js');
 const { unitsKeptForPlans } = await import('../market/bulk-sell-assistant.js');
+const { calculateQueuedMaterialsForAction } = await import('../../utils/material-calculator.js');
 const { default: craftingPlanDisplay } = await import('./crafting-plan-display.js');
 const { default: craftingPlanWalk } = await import('./crafting-plan-walk.js');
 const { default: taskCraftingTrain } = await import('./task-crafting-train.js');
@@ -423,7 +424,7 @@ describe('a plan claims all it needs, so no other plan is promised the same item
     });
 });
 
-describe('a queued step of a plan is not taken off the bag on top of that plan’s claim', () => {
+describe('a shopping list does not take a plan’s queued step off the bag on top of that plan’s claim', () => {
     const QUIVER = 'craftingPlan:/items/quiver';
     const LOG = '/items/log';
     const LUMBER = '/actions/crafting/lumber';
@@ -466,7 +467,15 @@ describe('a queued step of a plan is not taken off the bag on top of that plan�
         closePanel();
         await openPanelKeepingTrip(LUMBER, 500, billed);
         expect(1000 - (missingToBuy().log || 0)).toBe(free);
-        expect(1000 - unitsKeptForPlans(LOG)).toBe(free);
+        // Selling is another matter: the queued quivers may be for something else than the claim
+        expect(unitsKeptForPlans(LOG)).toBe(500 + queued);
+    });
+
+    test('one craft queued for one thing and planned for another: nothing of either is offered for sale', async () => {
+        world.bag[LOG] = 1000;
+        await claim('craftingPlan:/items/quiver', 500, [QUIVERS]);
+        queue([QUIVERS, 500]);
+        expect(unitsKeptForPlans(LOG)).toBe(1000);
     });
 
     test('an action no plan has, and a claim no plan of the queued action made, both count', async () => {
@@ -653,7 +662,19 @@ describe('random plans, bags, queues, walks and reloads', () => {
                     compared++;
                 }
                 for (const item of ITEMS.slice(0, 4)) {
-                    expect([item, unitsKeptForPlans(item)]).toEqual([item, heldBack(item, [])]);
+                    // Selling keeps every queued unit and every claimed one
+                    const queued = world.queue.reduce(
+                        (sum, entry) => sum + (RECIPES[entry.actionHrid][1][item] || 0) * entry.maxCount,
+                        0
+                    );
+                    const claimed = Object.values(ledger.allReservations())
+                        .flatMap((claim) => claim.lines)
+                        .reduce((sum, line) => sum + (line.itemHrid === item ? line.count : 0), 0);
+                    expect([item, unitsKeptForPlans(item)]).toEqual([item, queued + claimed]);
+                    // The ledger's matching, over every claim at once
+                    const queuedBy = calculateQueuedMaterialsForAction(null).byAction(item);
+                    const beyond = ledger.reservedElsewhere(item, 0, { queuedBy });
+                    expect([item, queued + beyond]).toEqual([item, heldBack(item, [])]);
                     compared++;
                 }
             };
