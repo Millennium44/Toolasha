@@ -858,21 +858,24 @@ function compareShares(a, b) {
  *
  * Where no old trial of one is a trial of the other, the two shares cover different fights and add up. Where
  * one copy's old trials are all among the other's, the larger share already holds them. Otherwise, or where an
- * old trial says neither its encounter nor who was in it, the mixtures cannot be taken apart, and the local
- * copy's share is kept whole: a merge never drops a trial this device holds.
+ * old trial says neither its encounter nor who was in it, the mixtures cannot be taken apart and one is kept:
+ * the local copy's for a pull, which must not drop a trial this device holds, and the larger otherwise. An
+ * upload has to choose alike on every device, or each puts its own share in the gist and none ever settles.
  *
  * @param {{trials: Array<Object>, members: Object}} local - From {@link oldShare}
  * @param {{trials: Array<Object>, members: Object}} incoming - The other copy's
  * @param {boolean} perCycle - Whether a week can hold an encounter more than once
+ * @param {boolean} keepLocal - Whether shares that cannot be added give the local one, not the larger
  * @returns {{trials: Array<Object>, members: Object}} The share to add newer trials to
  */
-function joinShares(local, incoming, perCycle) {
+function joinShares(local, incoming, perCycle, keepLocal) {
     const [larger, smaller] = compareShares(local, incoming) >= 0 ? [local, incoming] : [incoming, local];
     if (!smaller.trials.length) return larger;
     const comparable = [local, incoming].every((share) =>
         share.trials.every((trial) => trial.encounter || trial.memberKeys?.length)
     );
-    if (!comparable) return local;
+    const kept = keepLocal ? local : larger;
+    if (!comparable) return kept;
     // One for one: two trials matching the same held trial are not both held
     const unmatched = [...larger.trials];
     let shared = 0;
@@ -883,7 +886,7 @@ function joinShares(local, incoming, perCycle) {
         shared += 1;
     }
     if (shared === smaller.trials.length) return larger;
-    if (shared) return local;
+    if (shared) return kept;
 
     const members = {};
     for (const share of [larger, smaller]) {
@@ -916,7 +919,7 @@ function compareReadings(a, b) {
 
 /**
  * Two copies of one cycle record as one, for a sync. The answer is the same whichever copy is which, except
- * where their old trials cross ({@link joinShares}).
+ * where their old trials cross on a pull ({@link joinShares}).
  *
  * Each device only records the fights it watched, so one copy written over the other loses trials. Every
  * trial that kept its per-member figures is gathered from both, one reading of each fight stands
@@ -924,18 +927,19 @@ function compareReadings(a, b) {
  *
  * A trial saved before that kept no figures: what it added is only in its copy's tallies, mixed with every
  * other such trial's. Those shares are added where they cover different fights ({@link joinShares}); where
- * the two copies' old trials cross, the local share is kept and the other copy's own old trial is left out.
+ * the two copies' old trials cross, one share is kept and the other copy's own old trial is left out.
  *
  * @param {Object|null} local - This device's record
  * @param {Object|null} incoming - The other copy
+ * @param {boolean} [keepLocal] - For a pull: keep this device's share where old trials cross
  * @returns {Object|null} The merged record
  */
-export function mergeLedgerCycles(local, incoming) {
+export function mergeLedgerCycles(local, incoming, keepLocal = false) {
     if (!incoming || typeof incoming !== 'object') return local;
     if (!local || typeof local !== 'object') return incoming;
 
     const perCycle = isTestServer();
-    const share = joinShares(oldShare(local), oldShare(incoming), perCycle);
+    const share = joinShares(oldShare(local), oldShare(incoming), perCycle, keepLocal);
 
     const readings = [local, incoming]
         .flatMap((cycle) => cycle.trials || [])
@@ -977,10 +981,11 @@ export function mergeLedgerCycles(local, incoming) {
 registerSyncMerge({
     store: 'guildHistory',
     prefix: 'guildTrialLedger_',
-    merge: mergeLedgerCycles,
+    // Two arguments only: an upload is never the pull
+    merge: (local, incoming) => mergeLedgerCycles(local, incoming),
     // This device first on every pull, also when the sync counts it the newer side and would swap the two:
-    // where old trials cross, the first copy's are the ones kept
-    pull: (local, incoming) => mergeLedgerCycles(local, incoming),
+    // where old trials cross, a pull keeps this device's
+    pull: (local, incoming) => mergeLedgerCycles(local, incoming, true),
     label: 'Guild trial ledger',
     // Every write re-reads the stored cycle and folds onto it, and every reader reads it from storage
     liveSafe: true,

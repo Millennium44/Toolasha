@@ -15,6 +15,7 @@ vi.mock('../../utils/game-server.js', async (importOriginal) => ({
 
 import { accrueTrial, emptyLedgerCycle, foldLedgerCycles, sessionContribution } from './guild-trial-ledger.js';
 import { mergeForKey } from '../../utils/sync-merge-registry.js';
+import { addsToRemote, exchangeBaseline, mergeForUpload } from '../sync/sync-payload.js';
 import { trialWeekStart } from './guild-trials-math.js';
 
 const WEEK = trialWeekStart(Date.UTC(2026, 9, 14));
@@ -35,6 +36,7 @@ const player = (name, damage) => ({ name, damage, healingDone: 10, damageTaken: 
 const cycleOf = (...contributions) =>
     contributions.reduce((cycle, c) => accrueTrial(cycle, c), emptyLedgerCycle(WEEK, 'Guild'));
 const merge = (a, b) => mergeForKey('guildHistory', `guildTrialLedger_Guild__${WEEK}`).merge(a, b);
+const pull = (a, b) => mergeForKey('guildHistory', `guildTrialLedger_Guild__${WEEK}`).foldPull(a, b);
 const totals = (cycle) => {
     const { rows, trialsRun } = foldLedgerCycles([cycle], { perCycle: false });
     return { trialsRun, rows: rows.map((row) => [row.name, row.trials, row.damage]).sort() };
@@ -208,11 +210,12 @@ describe('trials from before per-trial figures', () => {
         for (const copy of [mixed, other, third]) expect(merge(orders[0], copy)).toEqual(orders[0]);
     });
 
-    test('where the old trials cross, the local share is kept and no total is raised', () => {
+    test('where the old trials cross, a pull keeps the local share and no total is raised', () => {
         const a = old(chaos(), badger());
         const b = old(chaos(), fight(WEEK + 20 * HOUR, 'X', [player('Zed', 1)]));
-        expect(totals(merge(a, b))).toEqual(totals(a));
-        expect(totals(merge(b, a))).toEqual(totals(b));
+        expect(totals(pull(a, b))).toEqual(totals(a));
+        expect(totals(pull(b, a))).toEqual(totals(b));
+        expect(merge(a, b)).toEqual(merge(b, a));
     });
 });
 
@@ -347,12 +350,11 @@ describe('old trials of one week that cross between two copies', () => {
     const b = () => week([2], [3]);
     const c = () => week([0, 1], [2, 3]);
 
-    test('a merge or a pull never drops a trial this device has', () => {
+    test('a pull never drops a trial this device has', () => {
         const ab = merge(a(), b());
         expect(held(ab)).toEqual(['e0', 'e2', 'e3']);
-        expect(held(merge(c(), ab))).toEqual(['e0', 'e1', 'e2', 'e3']);
         expect(held(registration().foldPull(c(), ab))).toEqual(['e0', 'e1', 'e2', 'e3']);
-        expect(held(merge(ab, c()))).toEqual(held(ab));
+        expect(held(pull(ab, c()))).toEqual(held(ab));
     });
 
     test('a pull that takes this device as newer still keeps its own trials', () => {
@@ -378,5 +380,59 @@ describe('two fights at once, one with no encounter', () => {
     test('a lone watcher still joins the fight that names them', () => {
         const unnamed = fight(WEEK + HOUR + 1000, null, party('A'));
         expect(cycleOf(fight(WEEK + HOUR, 'Badger', party('A', 'E')), unnamed).trials).toHaveLength(1);
+    });
+});
+
+describe('old trials that cross between several devices, through the real upload', () => {
+    const KEY = `guildTrialLedger_Guild__${WEEK}`;
+    // 'everything', or the upload leaves the gist's history stores out and never merges
+    const text = (cycle) =>
+        JSON.stringify({ formatVersion: 1, syncScope: 'everything', stores: { guildHistory: { [KEY]: cycle } } });
+    const read = (payload) => JSON.parse(payload).stores.guildHistory[KEY];
+    // Each device's clock reads a fight a little differently, and a player is in one fight only, so a share
+    // that is swapped out takes that player and their times with it
+    const nth = (n, damage, late) => fight(WEEK + HOUR + n * 5 * HOUR + late, `e${n}`, [player(`P${n}`, damage)]);
+
+    test('uploads stop, and no pull drops a trial the device has', () => {
+        let seed = 7;
+        const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+        const loops = [];
+        const lost = [];
+        for (let run = 0; run < 120; run++) {
+            const count = 2 + (run % 3);
+            const allOld = run % 2 === 0;
+            const devices = Array.from({ length: count }, () => {
+                const fights = [0, 1, 2, 3].filter(() => rnd() < 0.5);
+                const late = Math.floor(rnd() * 30) * 1000;
+                const cycle = cycleOf(...fights.map((n) => nth(n, 100 + Math.floor(rnd() * 3), late)));
+                for (const trial of cycle.trials) if (allOld || rnd() < 0.6) delete trial.memberFigures;
+                return { cycle, own: cycle.trials.map((t) => t.encounter), baseline: null };
+            });
+            let gist = cycleOf();
+            let pushes = 0;
+            for (let round = 0; round < 8; round++) {
+                pushes = 0;
+                // Whoever syncs next is chance, as between machines on their own timers
+                for (const device of [...devices].sort(() => rnd() - 0.5)) {
+                    const { foldPull } = mergeForKey('guildHistory', KEY);
+                    // A pull is a startup or a press; an automatic upload goes without one
+                    if (rnd() < 0.25) device.cycle = foldPull(device.cycle, structuredClone(gist));
+                    const local = text(device.cycle);
+                    if (addsToRemote(local, text(gist))) {
+                        const out = mergeForUpload(local, text(gist), device.baseline);
+                        gist = read(typeof out === 'string' ? out : out.text);
+                        pushes += 1;
+                    }
+                    device.baseline = exchangeBaseline(text(gist), local);
+                }
+            }
+            if (pushes) loops.push(run);
+            for (const device of devices) {
+                const held = device.cycle.trials.map((t) => t.encounter);
+                if (!device.own.every((encounter) => held.includes(encounter))) lost.push(run);
+            }
+        }
+        expect(loops).toEqual([]);
+        expect(lost).toEqual([]);
     });
 });
