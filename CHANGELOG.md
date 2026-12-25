@@ -122,6 +122,57 @@ A prediction that arrived or was lost during a fight could count its win on the 
 - Trials keep the newest tier when two tabs or devices are combined, and kits read before a reload in the combat hour stay.
 - Trial Abilities no longer mixes the previous trial's kits into the running one when another device's copy syncs in.
 
+### Craft profit counts crafting the upgrade item
+
+- When an item is upgraded from another crafted item, profit now counts what that extra craft yields: essences, rare finds, Prosperity coins and Gourmet's free copies.
+- When nobody sells the upgrade item, profit an hour includes the time it takes to craft it.
+- The item tooltip's materials table says Craft or Buy to match the profit below it.
+- The tea and gear optimizers count all of this too.
+
+### Goals and the skilling optimizer cost only what is left
+
+- A goal on an item you already enhanced costs only the remaining levels, with mirrors too.
+- Craft hours in the Goal Planner count every craft at your own speed.
+- Optimal Teas uses the best drink slots you own, and the Skilling Simulator can pick charms, wisdom necklaces and the Guzzling Pouch.
+- A gold figure of 0 that comes from a missing price is marked.
+
+### Task cards say when a profit is a guess
+
+Task cards and statistics show ⚠ when the sale price behind a profit is a guess, and an opened card marks materials nobody is selling. Cooking and Brewing task profit is exact when you wear the Invigoration talisman.
+
+### Sims only name a best when it beats luck
+
+- Ability order results only name a better order when it beats what luck would give the best of all the orders tried.
+- The food recommendation is checked in a longer, separate run, so a food that only looked safe by luck is no longer offered as deathless.
+- Lab Verify no longer overstates the attempts saved on fights you rarely win.
+- Upgrade searches leave out abilities whose book your Intelligence level cannot learn yet, and say which.
+
+### Crafting walks and planners stop asking for extra
+
+- The merged crafting walk no longer crafts or buys an item again when one task already makes what another needs.
+- The Bestiary planner no longer asks a party for up to four extra clears, or stops one fight short of a boss threshold.
+- The transmute calculator's likely range always surrounds the expected count.
+
+### Panels stay where you can reach them
+
+- Panels are no longer lost off screen or moved by a saved layout, and reopen inside the window.
+- Resetting the Dungeon Tracker's size works again, and clicking a sim's resize grip no longer overwrites its saved place.
+- Equipment Watch no longer calls a list with missing prices affordable, and the overlay's Total Profit marks unpriced figures.
+- The Consumables tile counts drinks you bought but have not collected.
+
+### Switching features off cleans up right away
+
+- Turning Guild Trials off removes the Damage button and stops its recording at once.
+- Turning the Task sorter off removes its dungeon filter bar.
+- Hovering the action bar no longer shows the last skilling action's figures once you are idle or in combat.
+
+### Smaller fixes and less work
+
+- Chat commands find items typed with a curly apostrophe or an extra space.
+- A saved build that names a removed item, ability or room says which one.
+- Searching for cheaper food no longer cancels Lab sims running at the same time.
+- Drop luck takes half the time and far less memory, and the page does less work on an unsorted bag and on order book updates.
+
 <!-- shipped in 3.105.0 -->
 
 ### Right prices for items new to the market
