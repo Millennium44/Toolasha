@@ -42,6 +42,7 @@ const TAB_OWNER = 'guild-credit';
 import { openShoppingList } from '../../utils/shopping-list.js';
 import { createCuratedRecord, mergeMaps } from '../../utils/persisted-record.js';
 import { heldInInventory } from '../../utils/dungeon-key-forecast.js';
+import { buildGoldPerCredit } from '../../utils/guild-credit-pricing.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 import { parseItemCount } from '../../utils/number-parser.js';
 import { walkForQuantity, walkForBudget, estimateFillSeconds } from '../../utils/order-book.js';
@@ -535,6 +536,8 @@ export function goldPerTokenFor(itemDetailMap, pricingMode = 'ask') {
         const valuation = explainGuildTokenValue(pricingMode, {
             clientData: { itemDetailMap },
             defaultRates: true,
+            // The buy side, as the materials the token stands in for are priced; a custom sell price is not a cost
+            goldPerCredit: buildGoldPerCredit(pricingMode, { side: 'buy' }),
         });
         return Number(valuation?.gold) > 0 ? valuation.gold : null;
     } catch {

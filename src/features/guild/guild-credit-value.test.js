@@ -2285,6 +2285,21 @@ describe('shrine upgrade planner — saved plan and next-buy suggestions', () =>
             expect(forceRow(modal).querySelector('.mwi-shrine-next-buy-tok').textContent).toBe('315 tok');
         });
 
+        test('a custom sell price does not change what a token is worth against buying', () => {
+            seeRate(1, 10);
+            game.inventory = [
+                { itemHrid: '/items/guild_token', itemLocationHrid: '/item_locations/inventory', count: 405 },
+            ];
+            // What the player would get for an iron bar says nothing about what buying one costs
+            game.custom = { '/items/iron_bar': { sell: 10_000 } };
+            try {
+                const row = forceRow(openModal());
+                expect(row.querySelector('.mwi-shrine-next-buy-convert').textContent).toBe('convert 5 tok → 50 Trade');
+            } finally {
+                game.custom = {};
+            }
+        });
+
         test('ordering follows the effective cost, not the sticker price', () => {
             game.clientData.guildBuffDetailMap[TEMPO].levelCosts['1'] = { guildTokenCost: 302, creditCosts: [] };
 
