@@ -290,15 +290,16 @@ export function buyCost(units, { ask, listings = null, weekly = Infinity, alread
  * @param {(hrid: string) => number} [opts.sellable] - Units of an item the market takes; unbounded when absent
  * @param {(purchase: {hrid: string, ask: number}, units: number) => {gold: number, feasible: boolean}} [opts.buyQuote]
  *   What buying a route's source costs ({@link buyCost}); every unit at the ask when absent
- * @returns {Object|null} `{itemHrid, route, sourceHrid, actionHrid, setup, from, to, needed, gain, collateral, points,
+ * @returns {Object|null} `{itemHrid, route, via, sourceHrid, actionHrid, setup, from, to, needed, gain, collateral, points,
  *   gold, seconds, goldPerPoint, secondsPerPoint, units, credits: Map, sold: Map, bought: Map}` — `credits` is
- *   every count the option adds, `sold` the units of each output it sells, `bought` of each source it buys.
+ *   every count the option adds, `sold` the units of each output it sells, `bought` of each source it buys,
+ *   `via` the route object priced.
  *   Null when the step needs more of a bought source than the market offers
  */
 export function evaluateOption(itemHrid, counts, route, { sellable, buyQuote } = {}) {
     const step = pointsStep(counts.get(itemHrid) || 0);
     if (!step || !route) return null;
-    const base = { itemHrid, route: route.route, from: step.count, to: step.threshold, gain: step.gain };
+    const base = { itemHrid, route: route.route, via: route, from: step.count, to: step.threshold, gain: step.gain };
 
     if (route.route === 'craft') {
         // Whole actions only, and every unit an action makes is collected. A bonus drop that is the target
@@ -428,9 +429,15 @@ export function evaluateOption(itemHrid, counts, route, { sellable, buyQuote } =
  * @param {(hrid: string) => number} [opts.sellable] - Units of an item the market takes
  * @param {Function} [opts.buyQuote] - What buying a source costs; see {@link evaluateOption}
  * @param {string} [opts.sort='profit'] - A {@link SORT_MODES} key: which route is best per item, and the order
+ * @param {(option: Object) => void} [opts.onOption] - Told of every option weighed within the
+ *   time, not only each item's best
  * @returns {Array<Object>} One option per item a route can collect within the time
  */
-export function bestOptions(counts, index, { maxSeconds = Infinity, sellable, buyQuote, sort = DEFAULT_SORT } = {}) {
+export function bestOptions(
+    counts,
+    index,
+    { maxSeconds = Infinity, sellable, buyQuote, sort = DEFAULT_SORT, onOption } = {}
+) {
     const limit = Number(maxSeconds) > 0 ? Number(maxSeconds) : Infinity;
     const compare = compareOptions(sort);
     const options = [];
@@ -440,11 +447,124 @@ export function bestOptions(counts, index, { maxSeconds = Infinity, sellable, bu
             const option = evaluateOption(itemHrid, counts, route, { sellable, buyQuote });
             if (!option || !Number.isFinite(option.goldPerPoint)) continue;
             if (!(option.seconds <= limit)) continue;
+            onOption?.(option);
             if (!best || compare(option, best) < 0) best = option;
         }
         if (best) options.push(best);
     }
     return options.sort(compare);
+}
+
+/** Room for float noise when two plans' gold or time are compared */
+const PLAN_TOLERANCE = 1e-6;
+
+/** How many of the dearest steps the clean-up tries to drop even when the overshoot does not cover them */
+const ALWAYS_TRIED = 3;
+
+/**
+ * A plan being built: the counts as they stand, and what its steps sold and bought, which is what a later
+ * step is priced against.
+ * @param {Map<string, number>} counts - Current counts (not modified)
+ * @param {(hrid: string) => number} [sellable] - Units of an item the market takes over the whole plan
+ * @param {(purchase: Object, units: number, already: number) => Object} [buyQuote]
+ * @returns {{working: Map, room: Function|undefined, quote: Function|undefined, apply: (option: Object) => void}}
+ */
+function planState(counts, sellable, buyQuote) {
+    const working = new Map(counts);
+    // What earlier steps sold leaves less room for later ones
+    const soldSoFar = new Map();
+    const room = sellable ? (hrid) => Number(sellable(hrid)) - (soldSoFar.get(hrid) || 0) : undefined;
+    // And what they bought: a later step buys further up the book, against what is left of the week
+    const boughtSoFar = new Map();
+    const quote = buyQuote
+        ? (purchase, units) => buyQuote(purchase, units, boughtSoFar.get(purchase.hrid) || 0)
+        : undefined;
+    const apply = (option) => {
+        for (const [hrid, added] of option.credits) working.set(hrid, (working.get(hrid) || 0) + added);
+        for (const [hrid, units] of option.sold) soldSoFar.set(hrid, (soldSoFar.get(hrid) || 0) + units);
+        for (const [hrid, units] of option.bought) boughtSoFar.set(hrid, (boughtSoFar.get(hrid) || 0) + units);
+    };
+    return { working, room, quote, apply };
+}
+
+/**
+ * Price a list of steps again from the start: each takes its item's next rung as it then stands, against the
+ * stock and book depth the steps before it left.
+ * @param {Map<string, number>} counts
+ * @param {Array<{itemHrid: string, route: Object}>} picks
+ * @param {Object} opts - `maxSeconds`, `sellable`, `buyQuote` as {@link planTarget} takes them
+ * @returns {Object|null} `{picks, steps, points, gold, seconds}`, or null when a step is no longer on offer
+ */
+function replayPlan(counts, picks, { maxSeconds, sellable, buyQuote }) {
+    const state = planState(counts, sellable, buyQuote);
+    const limit = Number(maxSeconds) > 0 ? Number(maxSeconds) : Infinity;
+    const steps = [];
+    let gold = 0;
+    let seconds = 0;
+    let points = 0;
+    for (const { itemHrid, route } of picks) {
+        const option = evaluateOption(itemHrid, state.working, route, { sellable: state.room, buyQuote: state.quote });
+        if (!option || !Number.isFinite(option.goldPerPoint) || !(option.seconds <= limit)) return null;
+        state.apply(option);
+        gold += option.gold;
+        seconds += option.seconds;
+        points += option.points;
+        steps.push(option);
+    }
+    return { picks, steps, points, gold, seconds };
+}
+
+/**
+ * Whether plan `a` improves on plan `b`: cheaper, or as cheap and faster. In the fastest order it must be no
+ * worse on either.
+ * @param {{gold: number, seconds: number}} a
+ * @param {{gold: number, seconds: number}} b
+ * @param {string} sort
+ * @returns {boolean}
+ */
+function improvesPlan(a, b, sort) {
+    const cheaper = a.gold < b.gold - PLAN_TOLERANCE;
+    const faster = a.seconds < b.seconds - PLAN_TOLERANCE;
+    const noDearer = a.gold <= b.gold + PLAN_TOLERANCE;
+    if (validSort(sort) === 'fastest') {
+        return noDearer && a.seconds <= b.seconds + PLAN_TOLERANCE && (cheaper || faster);
+    }
+    return cheaper || (noDearer && faster);
+}
+
+/**
+ * Drop every step the target can do without, dearest first, wherever that leaves a better plan.
+ * @param {Map<string, number>} counts
+ * @param {Object} plan - From {@link replayPlan}
+ * @param {number} want - Points the plan must still gain
+ * @param {Object} opts - As {@link replayPlan}, and `sort`
+ * @returns {Object} The plan, or a better one
+ */
+function dropSpareSteps(counts, plan, want, opts) {
+    const weight = validSort(opts.sort) === 'fastest' ? 'seconds' : 'gold';
+    const order = plan.picks
+        .map((pick, i) => ({ pick, weight: plan.steps[i][weight] }))
+        .sort((a, b) => b.weight - a.weight);
+    let best = plan;
+    let tried = 0;
+    for (const { pick } of order) {
+        // A replay is only worth making for a step the overshoot covers: losing it loses its own points, or,
+        // with a later step on the same item moving down a rung, that one's. The dearest few are tried
+        // whatever that says, since other yields can make up the difference
+        const at = best.picks.indexOf(pick);
+        if (at < 0) continue;
+        let lost = best.steps[at].points;
+        for (let i = best.picks.length - 1; i > at; i--) {
+            if (best.picks[i].itemHrid !== pick.itemHrid) continue;
+            lost = Math.min(lost, best.steps[i].points);
+            break;
+        }
+        if (tried++ >= ALWAYS_TRIED && best.points - lost < want) continue;
+        const picks = best.picks.filter((other) => other !== pick);
+        const trial = replayPlan(counts, picks, opts);
+        if (trial && trial.points >= want && improvesPlan(trial, best, opts.sort)) best = trial;
+    }
+    return best;
 }
 
 /**
@@ -456,6 +576,10 @@ export function bestOptions(counts, index, { maxSeconds = Infinity, sellable, bu
  * what the market takes, and looks again: the item's next rung is then on
  * offer at its new price. Stops at the target, when no option is left, or after `maxSteps`
  * (`capped` tells the last two apart: the step limit stopped it with options still on offer).
+ *
+ * A plan that reached the target is then cleaned up: steps it does not need are dropped, and its last steps
+ * are swapped for a single one where that is better. Every change is priced again from the start, and kept
+ * only if the plan still gains the target and costs no more.
  * @param {Map<string, number>} counts - Current counts (not modified)
  * @param {Map<string, Array<Object>>} index - From {@link indexRoutes}
  * @param {number} targetPoints - Points wanted
@@ -475,31 +599,41 @@ export function planTarget(
     targetPoints,
     { maxSteps = 300, maxSeconds = Infinity, sellable, buyQuote, sort = DEFAULT_SORT } = {}
 ) {
-    const working = new Map(counts);
+    const state = planState(counts, sellable, buyQuote);
+    const { working, room, quote } = state;
     const start = totalCollectionPoints(working);
     const want = Math.max(0, Math.floor(Number(targetPoints) || 0));
-    // What earlier steps sold leaves less room for later ones
-    const soldSoFar = new Map();
-    const room = sellable ? (hrid) => Number(sellable(hrid)) - (soldSoFar.get(hrid) || 0) : undefined;
-    // And what they bought: a later step buys further up the book, against what is left of the week
-    const boughtSoFar = new Map();
-    const quote = buyQuote
-        ? (purchase, units) => buyQuote(purchase, units, boughtSoFar.get(purchase.hrid) || 0)
-        : undefined;
-    const steps = [];
+    const weight = validSort(sort) === 'fastest' ? ['seconds', 'gold'] : ['gold', 'seconds'];
+    let steps = [];
+    const picks = [];
     let gold = 0;
     let seconds = 0;
     let gained = 0;
+    // The greedy pick is the best rate, not the cheapest way over the line: note, from the options the
+    // search weighs anyway, the best single step that would finish the plan from any point along it
+    let finisher = null;
+    const onOption = (option) => {
+        if (option.points < want - gained) return;
+        const total = { gold: gold + option.gold, seconds: seconds + option.seconds };
+        const gap = finisher ? total[weight[0]] - finisher[weight[0]] : -1;
+        if (gap > 0 || (gap === 0 && total[weight[1]] >= finisher[weight[1]])) return;
+        finisher = { ...total, length: picks.length, pick: { itemHrid: option.itemHrid, route: option.via } };
+    };
     while (gained < want && steps.length < maxSteps) {
-        const [pick] = bestOptions(working, index, { maxSeconds, sellable: room, buyQuote: quote, sort });
+        const [pick] = bestOptions(working, index, {
+            maxSeconds,
+            sellable: room,
+            buyQuote: quote,
+            sort,
+            onOption,
+        });
         if (!pick) break;
-        for (const [hrid, added] of pick.credits) working.set(hrid, (working.get(hrid) || 0) + added);
-        for (const [hrid, units] of pick.sold) soldSoFar.set(hrid, (soldSoFar.get(hrid) || 0) + units);
-        for (const [hrid, units] of pick.bought) boughtSoFar.set(hrid, (boughtSoFar.get(hrid) || 0) + units);
+        state.apply(pick);
         gained = totalCollectionPoints(working) - start;
         gold += pick.gold;
         seconds += pick.seconds;
         steps.push(pick);
+        picks.push({ itemHrid: pick.itemHrid, route: pick.via });
     }
     const reached = gained >= want;
     // Out of steps with a rung still on offer: the plan is short because of the limit, not the options
@@ -507,6 +641,21 @@ export function planTarget(
         !reached &&
         steps.length >= maxSteps &&
         bestOptions(working, index, { maxSeconds, sellable: room, buyQuote: quote, sort }).length > 0;
+
+    if (reached && steps.length > 0) {
+        const opts = { maxSeconds, sellable, buyQuote, sort };
+        const greedy = { picks, steps, points: gained, gold, seconds };
+        let best = dropSpareSteps(counts, greedy, want, opts);
+        // The last steps swapped for one: taken only when the whole plan then comes out better
+        if (finisher) {
+            const swapped = replayPlan(counts, [...picks.slice(0, finisher.length), finisher.pick], opts);
+            if (swapped && swapped.points >= want) {
+                const trimmed = dropSpareSteps(counts, swapped, want, opts);
+                if (improvesPlan(trimmed, best, sort)) best = trimmed;
+            }
+        }
+        ({ steps, gold, seconds, points: gained } = best);
+    }
     return { steps, points: gained, gold, seconds, reached, capped, maxSteps };
 }
 

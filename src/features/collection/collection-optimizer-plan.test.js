@@ -714,3 +714,46 @@ describe('buying a source', () => {
         expect(plan.steps[1].gold).toBeCloseTo(2 * 6536 + 6_300_000 + 6_350_000, 6);
     });
 });
+
+describe('planTarget clean-up after the greedy pass', () => {
+    const craft = (itemHrid, unitCost) => ({ route: 'craft', itemHrid, unitCost, unitSeconds: 1 });
+    const items = (plan) => plan.steps.map((step) => step.itemHrid);
+
+    test('a step the target does not need is dropped', () => {
+        // Best rate first takes /items/a (+1 for 1), then /items/b (+2 for 8), which covers the +2 alone
+        const index = indexRoutes({ craft: [craft('/items/a', 1), craft('/items/b', 8)] });
+        const plan = planTarget(new Map([['/items/b', 9]]), index, 2);
+        expect(items(plan)).toEqual(['/items/b']);
+        expect(plan).toMatchObject({ gold: 8, points: 2, reached: true });
+    });
+
+    test('the last step is swapped for a cheaper single one', () => {
+        // After /items/a (+1), the best rate is /items/b (+3 for 12); /items/c (+1 for 5) is all that is left to gain
+        const index = indexRoutes({
+            craft: [craft('/items/a', 1), craft('/items/b', 12), craft('/items/c', 5)],
+        });
+        const plan = planTarget(new Map([['/items/b', 99]]), index, 2);
+        expect(items(plan)).toEqual(['/items/a', '/items/c']);
+        expect(plan).toMatchObject({ gold: 6, seconds: 2, points: 2, reached: true });
+    });
+
+    test('random plans keep their target, add up, and hold no step that could simply be left out', () => {
+        let seed = 99;
+        const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+        const int = (a, b) => a + Math.floor(random() * (b - a + 1));
+        for (let trial = 0; trial < 400; trial++) {
+            const names = Array.from({ length: int(2, 4) }, (_, i) => `/items/i${i}`);
+            const counts = new Map(names.map((name) => [name, int(0, 120)]));
+            const routes = names.map((name) => craft(name, int(1, 100)));
+            const want = int(1, 5);
+            const plan = planTarget(counts, indexRoutes({ craft: routes }), want);
+            expect(plan.reached).toBe(true);
+            expect(plan.points).toBeGreaterThanOrEqual(want);
+            expect(plan.gold).toBe(plan.steps.reduce((sum, step) => sum + step.gold, 0));
+            for (const step of plan.steps) {
+                const last = plan.steps.filter((other) => other.itemHrid === step.itemHrid).pop();
+                if (step === last) expect(plan.points - step.points).toBeLessThan(want);
+            }
+        }
+    });
+});
