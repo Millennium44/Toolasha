@@ -5306,6 +5306,9 @@ registerRow({
                 .filter((target) => target.cost !== null && !target.affordable)
                 .sort((a, b) => a.needed - b.needed)[0];
         const shown = next || plan;
+        // With nothing left to name but unpriced entries, the sum of the rest is not the list: neither
+        // "All affordable" nor a full bar can be said of a list holding something nobody has priced
+        const unpriced = !next && plan.unpriced > 0;
 
         // Two lines: the piece and the figures, then a bar under them. The bar is
         // what a savings tile is for — a figure says where you are and a bar says
@@ -5334,8 +5337,10 @@ registerRow({
                 // naming only the first is naming the wrong one
                 text: next
                     ? `${next.name}${next.enhancementLevel ? ` +${next.enhancementLevel}` : ''}`
-                    : 'All affordable',
-                color: next ? ROW_COLORS.gold : ROW_COLORS.good,
+                    : unpriced
+                      ? `${plan.unpriced} unpriced`
+                      : 'All affordable',
+                color: next ? ROW_COLORS.gold : unpriced ? ROW_COLORS.dim : ROW_COLORS.good,
                 bold: true,
                 ellipsis: true,
             },
@@ -5346,14 +5351,16 @@ registerRow({
                 ? { text: 'Affordable', color: ROW_COLORS.good, push: true }
                 : next
                   ? { text: formatKMB(next.needed), color: ROW_COLORS.neutral, push: true }
-                  : { text: formatKMB(plan.cost), color: ROW_COLORS.good, push: true },
+                  : unpriced
+                    ? null
+                    : { text: formatKMB(plan.cost), color: ROW_COLORS.good, push: true },
             next && !next.affordable && next.seconds !== null
                 ? { text: shortDuration(next.seconds), color: ROW_COLORS.gold }
                 : null,
         ]);
         container.appendChild(top);
 
-        const fraction = next ? next.fraction : plan.fraction;
+        const fraction = next ? next.fraction : unpriced ? null : plan.fraction;
         if (fraction !== null && fraction !== undefined) {
             const line = document.createElement('div');
             Object.assign(line.style, { display: 'flex', alignItems: 'center', gap: '6px' });
@@ -5378,7 +5385,9 @@ registerRow({
                       ? `affordable now at ${formatWithSeparator(Math.round(next.cost))}.`
                       : `${formatWithSeparator(Math.round(next.needed))} to go of ` +
                         `${formatWithSeparator(Math.round(next.cost))}.`)
-                : 'Everything on the list is affordable now.') +
+                : unpriced
+                  ? 'Nothing priced on the list is still to be saved for; the rest has no price to compare.'
+                  : 'Everything on the list is affordable now.') +
             `\n${plan.targets.length} pieces` +
             (plan.abilities.length ? `, ${plan.abilities.length} ability levels` : '') +
             (plan.houses.length ? `, ${plan.houses.length} house levels` : '') +
