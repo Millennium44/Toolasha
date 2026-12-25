@@ -262,9 +262,10 @@ export function captureResumePoint(inventory, itemHrids, actionId, currentCount,
  *
  * @param {Object|null} point - A resume point, changed in place
  * @param {Array<Object>} rows - `items_updated` rows
+ * @param {number} [now] - Clock
  * @returns {boolean} Whether anything it records moved
  */
-export function moveResumePoint(point, rows) {
+export function moveResumePoint(point, rows, now = Date.now()) {
     if (!point) return false;
     let moved = false;
     for (const row of rows || []) {
@@ -276,6 +277,8 @@ export function moveResumePoint(point, rows) {
         else point.stacks.push({ id: row.id, itemHrid: row.itemHrid, count });
         moved = true;
     }
+    // Read when two copies of the session meet (`mergeSessionCopies`): nothing else in it says which is newer
+    if (moved) point.movedAt = now;
     return moved;
 }
 
