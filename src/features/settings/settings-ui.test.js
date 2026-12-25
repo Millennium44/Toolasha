@@ -588,6 +588,7 @@ vi.mock('../../utils/full-backup.js', async (importOriginal) => ({
     },
     importEverything: async (_payload, options) => {
         mocks.importOptions = options;
+        await options.beforeDone(mocks.importResult);
         return mocks.importResult;
     },
 }));
@@ -2293,7 +2294,7 @@ describe('restoring a backup says whether it worked', () => {
         mocks.importResult = { restored: { settings: 12 }, expected: { settings: 12 }, failed: [], complete: true };
         mocks.importOptions = null;
         await restore({ formatVersion: 1, stores: { settings: {} } });
-        expect(mocks.importOptions).toEqual({ markUnfinished: true });
+        expect(mocks.importOptions).toMatchObject({ markUnfinished: true });
     });
 
     test('a backup saved without damaged records says so before and after the restore', async () => {

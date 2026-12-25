@@ -144,3 +144,48 @@ describe('a backup saved without a companion record', () => {
         expect(fake.damaged.has(GONE)).toBe(true);
     });
 });
+
+describe('a restore still counts as unfinished until sync knows of it and the player was told', () => {
+    const MARKER = 'toolasha_local_unfinishedRestore';
+    const marker = () => settings().has(MARKER);
+
+    test('a page closed while the held saves go out, before the sync note', async () => {
+        const json = await backupOf({ settings: {}, xpHistory: { x: 'backup' } });
+        device({ xpHistory: { x: 'mine' } });
+        fake.before = (step) => (step === 'end' ? new Promise(() => {}) : undefined);
+        await pressRestore(json);
+        expect(fake.db.get('xpHistory').get('x')).toBe('backup');
+        expect(settings().has('toolasha_sync_baseline')).toBe(false);
+        expect(marker()).toBe(true);
+    });
+
+    test('a page closed while the sync note is written', async () => {
+        const json = await backupOf({ settings: {}, xpHistory: { x: 'backup' } });
+        device({ xpHistory: { x: 'mine' } });
+        fake.before = (_step, _store, entries) => (entries?.toolasha_sync_baseline ? new Promise(() => {}) : undefined);
+        await pressRestore(json);
+        expect(marker()).toBe(true);
+    });
+
+    test('a full disk: marked while the failure is on screen, not after it was read', async () => {
+        const json = await backupOf({ settings: {}, xpHistory: { x: 'backup' } });
+        device({ xpHistory: { x: 'mine' } });
+        fake.refuse.add('xpHistory');
+        let during = null;
+        alert.mockImplementation(() => (during = marker()));
+        await pressRestore(json);
+        expect(alert.mock.calls.at(-1)[0]).toContain('did not finish');
+        expect(during).toBe(true);
+        expect(marker()).toBe(false);
+    });
+
+    test('a finished restore is not marked by the time its message is up', async () => {
+        const json = await backupOf({ settings: {}, xpHistory: { x: 'backup' } });
+        device({ xpHistory: { x: 'mine' } });
+        let during = null;
+        alert.mockImplementation(() => (during = marker()));
+        await pressRestore(json);
+        expect(alert.mock.calls.at(-1)[0]).toContain('Reload now');
+        expect(during).toBe(false);
+    });
+});

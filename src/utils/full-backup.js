@@ -824,8 +824,9 @@ export async function exportEverything() {
 }
 
 /**
- * Set before a backup restore writes its first store and cleared after its last, so a page that closed in between
- * is known at the next start. `toolasha_local_` keeps it on this device: out of every backup, export and sync.
+ * Set before a backup restore writes its first store and cleared once its caller has recorded it for sync and said
+ * what failed, so a page that closed in between is known at the next start. `toolasha_local_` keeps it on this device:
+ * out of every backup, export and sync.
  */
 export const UNFINISHED_RESTORE_KEY = 'toolasha_local_unfinishedRestore';
 
@@ -942,7 +943,9 @@ async function markRestoreStarted(payload) {
  *   the caller read them when it decided the write (a sync pull's read before weighing): what the write-time fold
  *   keeps changes made since from. A key not named is read when the restore starts
  * @param {boolean} [options.markUnfinished] - A player's restore: leave {@link UNFINISHED_RESTORE_KEY} in place until
- *   the last store is written. A sync pull leaves this off
+ *   the last store is written and `beforeDone` has returned. A sync pull leaves this off
+ * @param {function(Object): Promise<void>} [options.beforeDone] - With `markUnfinished`: given the result, does what
+ *   the restore is not finished without (recording it for sync, saying what failed). If it throws, the marker stays
  * @returns {Promise<{restored: Record<string, number>, expected: Record<string, number>,
  *   failed: Array<{store: string, expected: number, written: number}>, complete: boolean,
  *   skipped: Array<{store: string, entries: number}>}>}
@@ -951,18 +954,24 @@ async function markRestoreStarted(payload) {
  *   tells the player what a restore did says them too
  */
 export async function importEverything(payload, options = {}) {
-    return options.markUnfinished
-        ? holdingRestoreLock(() => importStores(payload, options))
-        : importStores(payload, options);
+    if (!options.markUnfinished) return importStores(payload, options);
+    return holdingRestoreLock(async () => {
+        const mark = { id: null };
+        const result = await importStores(payload, options, mark);
+        await options.beforeDone?.(result);
+        if (mark.id) await clearUnfinishedRestore(mark.id);
+        return result;
+    });
 }
 
 /**
  * {@link importEverything}'s body.
  * @param {Object} payload - Backup payload
  * @param {Object} options - Restore options
+ * @param {{id: string|null}} [mark] - Given the marker's id; a restore that throws before changing anything clears it
  * @returns {Promise<Object>} As {@link importEverything}
  */
-async function importStores(payload, options) {
+async function importStores(payload, options, mark = { id: null }) {
     if (!payload || payload.formatVersion !== FORMAT_VERSION) {
         throw new Error(`[FullBackup] Unsupported or missing formatVersion (expected ${FORMAT_VERSION})`);
     }
@@ -1015,7 +1024,10 @@ async function importStores(payload, options) {
     // multi-store restore.
     try {
         await storage.beginRestore?.();
-        if (options.markUnfinished) marker = await markRestoreStarted(payload);
+        if (options.markUnfinished) {
+            marker = await markRestoreStarted(payload);
+            mark.id = marker?.id ?? null;
+        }
 
         for (const storeName of targetStoreNames) {
             if (!Object.prototype.hasOwnProperty.call(payloadStores, storeName)) {
@@ -1123,9 +1135,8 @@ async function importStores(payload, options) {
             // endRestore flushes queued pre-restore values straight over them.
             // A store that wrote nothing has nothing restored to protect.
             if (written.size > 0) storage.finishRestore?.(written);
-            // Every store was tried and the caller says which failed, or none was changed: nothing was cut short,
-            // unless an earlier restore was. Before the held writes are flushed, which can take a while
-            if (marker && (reachedEnd || (!touched && !marker.followsUnfinished))) {
+            // Failed with nothing changed: nothing was cut short, unless an earlier restore was
+            if (marker && !reachedEnd && !touched && !marker.followsUnfinished) {
                 await clearUnfinishedRestore(marker.id);
             }
         } finally {

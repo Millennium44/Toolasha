@@ -2303,68 +2303,64 @@ class SettingsUI {
                 // the sync gist's newer stamps, nor its other keys to the gist's
                 // copies, at the next automatic merge
                 syncManager.prepareFullRestore?.(payload);
-                const {
-                    restored,
-                    failed,
-                    complete,
-                    skipped = [],
-                } = await importEverything(payload, {
-                    markUnfinished: true,
-                });
-                const total = Object.values(restored).reduce((sum, n) => sum + n, 0);
-                // The stores that landed are latched and restored whether or not
-                // the rest did; the sync merge must treat those as this device's
-                const landed = Object.keys(restored).filter(
-                    (store) => restored[store] > 0 && !failed.some((entry) => entry.store === store)
-                );
-                // False when the marker could not be recorded: the next merge may then take the gist's copy of a
-                // restored key the gist also changed. Said in the same alert, since the restore itself landed
-                const recorded = await syncManager.noteFullRestore?.(restoredPart(payload), landed);
-                const syncWarning =
-                    landed.length > 0 && recorded === false
-                        ? '\n\nWarning: this restore could not be recorded for cross-device sync, so the next sync ' +
-                          'may undo parts of it. Check Settings after it runs.'
+                let landed = [];
+                let restoredMessage = '';
+                // Run while the restore still counts as unfinished: a page closed before the sync note is written, or
+                // before the player has seen what failed, says so at the next start
+                const beforeDone = async ({ restored, failed, complete, skipped = [] }) => {
+                    const total = Object.values(restored).reduce((sum, n) => sum + n, 0);
+                    // The stores that landed are latched and restored whether or not
+                    // the rest did; the sync merge must treat those as this device's
+                    landed = Object.keys(restored).filter(
+                        (store) => restored[store] > 0 && !failed.some((entry) => entry.store === store)
+                    );
+                    // False when the marker could not be recorded: the next merge may then take the gist's copy of a
+                    // restored key the gist also changed. Said in the same alert, since the restore itself landed
+                    const recorded = await syncManager.noteFullRestore?.(restoredPart(payload), landed);
+                    const syncWarning =
+                        landed.length > 0 && recorded === false
+                            ? '\n\nWarning: this restore could not be recorded for cross-device sync, so the next sync ' +
+                              'may undo parts of it. Check Settings after it runs.'
+                            : '';
+
+                    // A backup from a newer version can hold stores this one's database lacks
+                    const skippedWarning = skipped.length
+                        ? '\n\nNot restored: ' +
+                          skipped.map((entry) => `${entry.store} (${entry.entries})`).join(', ') +
+                          '. This version of Toollennium has no place for that data. Keep the backup file, update ' +
+                          'Toollennium, then restore it again.'
                         : '';
 
-                // A backup from a newer version can hold stores this one's database lacks
-                const skippedWarning = skipped.length
-                    ? '\n\nNot restored: ' +
-                      skipped.map((entry) => `${entry.store} (${entry.entries})`).join(', ') +
-                      '. This version of Toollennium has no place for that data. Keep the backup file, update ' +
-                      'Toollennium, then restore it again.'
-                    : '';
+                    // And one saved over damaged records never held them
+                    const missingWarning = missing
+                        ? `\n\nNot in this backup, damaged when it was saved: ${missing}. Those records were left as ` +
+                          'they are on this device.'
+                        : '';
+                    const warnings = skippedWarning + missingWarning + syncWarning;
 
-                // And one saved over damaged records never held them
-                const missingWarning = missing
-                    ? `\n\nNot in this backup, damaged when it was saved: ${missing}. Those records were left as ` +
-                      'they are on this device.'
-                    : '';
-
-                // "Restored 0 entries" used to be reported as success. A store
-                // whose transaction aborts writes nothing, and one bad key aborts
-                // the whole store — so the number that mattered was never the one
-                // shown. Say which stores did not land, and do not call it done.
-                if (!complete) {
-                    const detail = failed
-                        .map((entry) => `${entry.store} (${entry.written}/${entry.expected})`)
-                        .join(', ');
-                    alert(
-                        `The restore did not finish. These stores did not take their data: ${detail}. ` +
-                            `${total} entries were written elsewhere. The console has the detail; freeing disk ` +
-                            'space and restoring again is the usual fix.' +
-                            skippedWarning +
-                            missingWarning +
-                            syncWarning
-                    );
-                    return;
-                }
-
-                const restoredMessage =
-                    `Restored ${total} entries across ${Object.keys(restored).length} stores. ` +
-                    'Reload now — changes made before reloading will not be kept.' +
-                    skippedWarning +
-                    missingWarning +
-                    syncWarning;
+                    // "Restored 0 entries" used to be reported as success. A store
+                    // whose transaction aborts writes nothing, and one bad key aborts
+                    // the whole store — so the number that mattered was never the one
+                    // shown. Say which stores did not land, and do not call it done.
+                    if (!complete) {
+                        const detail = failed
+                            .map((entry) => `${entry.store} (${entry.written}/${entry.expected})`)
+                            .join(', ');
+                        alert(
+                            `The restore did not finish. These stores did not take their data: ${detail}. ` +
+                                `${total} entries were written elsewhere. The console has the detail; freeing disk ` +
+                                'space and restoring again is the usual fix.' +
+                                warnings
+                        );
+                        return;
+                    }
+                    restoredMessage =
+                        `Restored ${total} entries across ${Object.keys(restored).length} stores. ` +
+                        'Reload now — changes made before reloading will not be kept.' +
+                        warnings;
+                };
+                const { complete } = await importEverything(payload, { markUnfinished: true, beforeDone });
+                if (!complete) return;
                 alert(restoredMessage);
                 // Recorded after the alert closes, so an automatic reload's countdown starts when the
                 // player can see it. Closing the alert is not an answer, so the entry ends as

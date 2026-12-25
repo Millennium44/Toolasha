@@ -91,9 +91,10 @@ describe.each([
 ])('a restore, %s', (_name, withLocks) => {
     beforeEach(() => vi.stubGlobal('navigator', withLocks ? { locks: fakeLocks() } : {}));
 
-    test('is marked before its first store and cleared after its last, before held writes go out', async () => {
+    test('is marked before its first store and cleared last, once the caller is done with it', async () => {
         expect(KEY).toBe(UNFINISHED_RESTORE_KEY);
-        expect((await restore()).complete).toBe(true);
+        const beforeDone = async (result) => fake.calls.push(result.complete ? 'told' : 'told it failed');
+        expect((await restore({ markUnfinished: true, beforeDone })).complete).toBe(true);
         expect(fake.calls).toEqual([
             'begin',
             'mark',
@@ -101,8 +102,9 @@ describe.each([
             'put xpHistory',
             'put dungeonRuns',
             'finish',
-            `delete ${KEY}`,
             'end',
+            'told',
+            `delete ${KEY}`,
         ]);
         expect((await unfinishedRestore()).marker).toBeNull();
     });
@@ -151,6 +153,14 @@ describe.each([
             putAll.putAll = real;
         }
         expect(marker()).toBeUndefined();
+    });
+
+    test('whose caller could not record it stays marked', async () => {
+        const beforeDone = async () => {
+            throw new Error('no sync note');
+        };
+        await expect(restore({ markUnfinished: true, beforeDone })).rejects.toThrow('no sync note');
+        expect(marker()).toBeTruthy();
     });
 
     test('goes ahead when the marker cannot be written', async () => {
