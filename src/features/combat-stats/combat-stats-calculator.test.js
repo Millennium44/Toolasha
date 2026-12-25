@@ -16,7 +16,7 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const keys = vi.hoisted(() => ({ mode: 'ask', basis: 'market', costs: {}, calls: [] }));
-const ev = vi.hoisted(() => ({ value: 0 }));
+const ev = vi.hoisted(() => ({ value: 0, missing: 0, estimated: 0, firm: 0 }));
 const luck = vi.hoisted(() => ({ enabled: false, measured: null }));
 
 vi.mock('../../utils/key-cost.js', () => ({
@@ -83,7 +83,18 @@ vi.mock('../market/expected-value-calculator.js', () => ({
         getCachedValue: () => ev.value,
         calculateSingleContainer: () => ev.value,
         calculateExpectedValue: (hrid) =>
-            ev.value > 0 ? { itemHrid: hrid, itemName: hrid, expectedValue: ev.value, drops: [] } : null,
+            ev.value > 0
+                ? {
+                      itemHrid: hrid,
+                      itemName: hrid,
+                      expectedValue: ev.value,
+                      isPartial: ev.missing > 0,
+                      estimatedCount: ev.estimated,
+                      drops: [],
+                  }
+                : null,
+        getContainerCounts: () => ({ missingCount: ev.missing, estimatedCount: ev.estimated }),
+        calculateFirmContainerValue: () => ev.firm,
     },
 }));
 
@@ -789,6 +800,55 @@ describe('drops the income leaves out', () => {
         const stats = calculatePlayerStats({ name: 'You', loot, deathCount: 0, consumables: [] }, 3600);
 
         expect(stats.unpricedDrops).toEqual({ ask: 1, bid: 2 });
+    });
+});
+
+describe("a price only the game's value map supplies", () => {
+    afterEach(() => {
+        Object.assign(ev, { value: 0, missing: 0, estimated: 0, firm: 0 });
+        configured.price = () => null;
+        configured.estimated.clear();
+        market.prices = {};
+    });
+
+    const run = (itemHrid, count = 3) =>
+        calculatePlayerStats({ name: 'You', loot: { 1: { itemHrid, count } }, deathCount: 0, consumables: [] }, 3600);
+
+    test('is not booked as income on the configured side, and the drop is marked', () => {
+        // One lone bid on a thin book put the map at 672M
+        configured.price = () => 672_000_000;
+        configured.estimated.add('/items/blueberry');
+        const stats = run('/items/blueberry');
+        expect(stats.income.value).toBe(0);
+        expect(stats.dailyProfit.value).toBe(0);
+        expect(stats.incomeItems[0].unpriced.value).toBe(true);
+        expect(stats.lootList[0].totalValue).toBe(0);
+    });
+
+    test('inside a chest leaves that content out on every side, and marks each', () => {
+        Object.assign(ev, { value: 672_001_000, estimated: 1, firm: 1000 });
+        const stats = run('/items/test_chest');
+        expect(stats.income).toEqual({ ask: 3000, bid: 3000, value: 3000 });
+        expect(stats.incomeItems[0].unpriced).toEqual({ ask: true, bid: true, value: true });
+        expect(stats.unpricedDrops).toEqual({ ask: 1, bid: 1 });
+        // The chest's own row is the same figure, flagged a minimum
+        expect(stats.incomeBreakdown[0]).toMatchObject({ evPerChest: 1000, totalValue: 3000, minimum: true });
+    });
+
+    test('a chest holding nothing but guesses is worth 0, marked', () => {
+        Object.assign(ev, { value: 500, estimated: 2, firm: 0 });
+        const stats = run('/items/test_chest');
+        expect(stats.income.value).toBe(0);
+        expect(stats.incomeItems[0].unpriced.value).toBe(true);
+        expect(stats.incomeBreakdown[0]).toMatchObject({ evPerChest: 0, minimum: true });
+    });
+
+    test('a chest priced in full is unchanged and unmarked', () => {
+        ev.value = 500;
+        const stats = run('/items/test_chest');
+        expect(stats.income.value).toBe(1500);
+        expect(stats.incomeItems[0].unpriced.value).toBe(false);
+        expect(stats.incomeBreakdown[0].minimum).toBe(false);
     });
 });
 

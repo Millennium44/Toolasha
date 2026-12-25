@@ -1332,6 +1332,71 @@ describe('the popup with an unpriced consumable', () => {
     });
 });
 
+describe('a chest row in the income breakdown', () => {
+    const drop = (over) => ({
+        itemName: 'Coin',
+        dropRate: 1,
+        avgCount: 1,
+        priceEach: 1000,
+        expectedValue: 1000,
+        hasPriceData: true,
+        estimated: false,
+        estimatedCount: 0,
+        ...over,
+    });
+    const run = (chest) => ({
+        name: 'LiveGuy',
+        isCurrentPlayer: true,
+        income: { ask: 3000, bid: 3000 },
+        dailyIncome: { ask: 72000, bid: 72000 },
+        consumableCosts: { ask: 0, bid: 0 },
+        dailyConsumableCosts: 0,
+        consumableBreakdown: [],
+        dailyProfit: { ask: 72000, bid: 72000 },
+        keyBreakdown: [],
+        totalExp: 0,
+        expPerHour: 0,
+        deathCount: 0,
+        deathsPerHour: 0,
+        isDungeonRun: true,
+        incomeBreakdown: [{ itemName: 'Den Chest', count: 3, evPerChest: 1000, totalValue: 3000, ...chest }],
+    });
+    const click = (label) => {
+        const el = [...popup().querySelectorAll('div')].find((div) => div.firstChild?.textContent === label);
+        el.click();
+        return el;
+    };
+    afterEach(() => combatStatsUI.closePopup());
+
+    test('says it is a minimum and marks the guessed content it leaves out', async () => {
+        mocks.statsOverride = [
+            run({
+                minimum: true,
+                drops: [drop(), drop({ itemName: 'Blueberry', priceEach: 672_500_000, estimated: true })],
+            }),
+        ];
+        await combatStatsUI.showPopup();
+        click('▶ Income:');
+        const row = click('▶ Den Chest');
+        expect(row.textContent).toContain('≥ 1,000');
+        expect(row.textContent).toContain('≥ 3,000');
+        expect(row.title).toContain('A minimum');
+        const detail = row.nextSibling.textContent;
+        expect(detail).toMatch(/~672/);
+        expect(detail).toContain('Total (without ~ prices)');
+    });
+
+    test('carries no mark when every content has a real price', async () => {
+        mocks.statsOverride = [run({ minimum: false, drops: [drop()] })];
+        await combatStatsUI.showPopup();
+        click('▶ Income:');
+        const row = click('▶ Den Chest');
+        expect(row.textContent).not.toContain('≥');
+        expect(row.title).toBe('');
+        expect(row.nextSibling.textContent).not.toContain('~');
+    });
+});
+
 describe('a drop with no market price', () => {
     afterEach(() => combatStatsUI.closePopup());
 

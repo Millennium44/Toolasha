@@ -12,7 +12,8 @@ import { describeKeyCost, resolveKeyPricing } from '../../utils/key-cost.js';
 import { treasureTracker } from '../../utils/bundle-bridge.js';
 import { MARKET_TAX, COWBELL_BAG_HRID, COWBELL_BAG_TAX, floorPriceAfterTax } from '../../utils/profit-constants.js';
 import { ironCowBook, isIronCowCharacter } from '../../utils/ironcow-valuation.js';
-import { getItemPrice, getItemPriceInfo } from '../../utils/market-data.js';
+import { getItemPriceInfo } from '../../utils/market-data.js';
+import { describeChestValue } from '../../utils/chest-value-minimum.js';
 import { salesTaxNetted } from './sales-tax-view.js';
 
 /**
@@ -70,6 +71,23 @@ export function describeLuckAdjustment(adjustment) {
 }
 
 /**
+ * What one container in the loot is worth before any luck adjustment, as the Combat Sim, the loot log and the Dungeon
+ * ROI board value it: a content priced only from the game's value map is left out, and the figure is a minimum.
+ * @param {string} itemHrid - Container
+ * @returns {{value: number, minimum: boolean}|null} Null when nothing in it is priced
+ */
+function containerValue(itemHrid) {
+    const ev =
+        expectedValueCalculator.getCachedValue(itemHrid) || expectedValueCalculator.calculateSingleContainer(itemHrid);
+    if (!(ev > 0)) return null;
+    const counts = expectedValueCalculator.getContainerCounts?.(itemHrid);
+    return describeChestValue(
+        { expectedValue: ev, estimatedCount: counts?.estimatedCount, isPartial: counts?.missingCount > 0 },
+        () => expectedValueCalculator.calculateFirmContainerValue(itemHrid)
+    );
+}
+
+/**
  * What one loot entry is worth, both sides of the book — plus `value`, what it
  * is worth at the Buy/Sell pricing the player has actually configured.
  *
@@ -82,10 +100,11 @@ export function describeLuckAdjustment(adjustment) {
  * scenario picker and the Combat Statistics popup's own Ask/Bid toggle read
  * these directly, and must keep seeing the true book, not a reading of the
  * global Buy/Sell setting). `value` is the new, third figure: the same
- * pricing everywhere else profit is priced — `getItemPrice`'s `'sell'` side,
+ * pricing everywhere else profit is priced — `getItemPriceInfo`'s `'sell'` side,
  * which follows `profitCalc_pricingMode` and the per-side patient tick — so
  * Party Loot's banked figure moves when that setting does, the way the combat
- * sim's drop values already do.
+ * sim's drop values already do. A price only the game's value map supplies is
+ * no price here, as in the sim: one lone order on a thin book sets that map.
  *
  * @param {Object} loot - One entry from a lootMap (`{itemHrid, count}`)
  * @returns {{ask: number, bid: number, value: number}}
@@ -102,10 +121,8 @@ export function valueOfLoot(loot) {
     if (itemDetails?.isOpenable) {
         // Openable containers (chests, crates, etc.): use expected value —
         // side-independent, so `value` reads the same as `ask`/`bid`
-        const ev =
-            expectedValueCalculator.getCachedValue(loot.itemHrid) ||
-            expectedValueCalculator.calculateSingleContainer(loot.itemHrid);
-        if (ev === null || ev <= 0) return { ask: 0, bid: 0, value: 0 };
+        const ev = containerValue(loot.itemHrid)?.value ?? 0;
+        if (!(ev > 0)) return { ask: 0, bid: 0, value: 0 };
 
         // A dungeon chest may be worth what *this player* measures it at
         // rather than what the table promises — see `chestLuckAdjustment`;
@@ -135,14 +152,15 @@ export function valueOfLoot(loot) {
     // One unit's price is taxed as the game pays it, qty * floor(price * 0.96), not the rate on the stack
     const stackValue = (price) => (taxRate > 0 ? itemCount * floorPriceAfterTax(price, taxRate) : price * itemCount);
 
-    // The configured sell side — `getItemPrice` already folds in custom price
+    // The configured sell side — `getItemPriceInfo` already folds in custom price
     // overrides, the Iron Cow valuation and the patient tick, so this is
     // exactly what every other profit figure in the script reads
-    const configuredPrice = getItemPrice(loot.itemHrid, { context: 'profit', side: 'sell' });
+    const configured = getItemPriceInfo(loot.itemHrid, { context: 'profit', side: 'sell' });
+    const configuredPrice = configured?.estimated ? null : configured?.price;
     const value = typeof configuredPrice === 'number' && configuredPrice >= 0 ? stackValue(configuredPrice) : 0;
 
-    // Resolved apart from the raw book: an override or the official value map
-    // can price a drop the marketplace snapshot has no entry for
+    // Resolved apart from the raw book: an override can price a drop the
+    // marketplace snapshot has no entry for
     if (!prices) return { ask: 0, bid: 0, value };
     return { ask: stackValue(prices.ask), bid: stackValue(prices.bid), value };
 }
@@ -195,11 +213,8 @@ export function calculateIncomeItems(lootMap) {
         const totalValue = valueOfLoot(loot);
         const count = loot.count || 0;
         const isDrop = count > 0 && loot.itemHrid !== '/items/coin';
-        // A chest can have a positive value and still leave unpriced contents out of it
-        const partial =
-            isDrop &&
-            itemDetails?.isOpenable &&
-            expectedValueCalculator.getContainerCounts?.(loot.itemHrid)?.missingCount > 0;
+        // A chest can have a positive value and still leave unpriced or guessed contents out of it
+        const partial = isDrop && itemDetails?.isOpenable && containerValue(loot.itemHrid)?.minimum === true;
 
         items.push({
             itemHrid: loot.itemHrid,
@@ -252,7 +267,11 @@ export function calculateIncomeBreakdown(lootMap) {
         const evData = expectedValueCalculator.isInitialized
             ? expectedValueCalculator.calculateExpectedValue(loot.itemHrid)
             : null;
-        const baseEv = evData?.expectedValue ?? 0;
+        // The rule `valueOfLoot` applies, so this row and the income above it are one figure
+        const described = describeChestValue(evData, () =>
+            expectedValueCalculator.calculateFirmContainerValue(loot.itemHrid)
+        );
+        const baseEv = described?.value ?? 0;
         // Carried on the row rather than applied silently, so the display can
         // mark the figure and say what moved it
         const luckAdjustment = baseEv > 0 ? chestLuckAdjustment(loot.itemHrid) : null;
@@ -266,6 +285,8 @@ export function calculateIncomeBreakdown(lootMap) {
             evPerChest,
             totalValue,
             luckAdjustment,
+            // Some content has no price, or only a guess from the game's value map: left out of the figures
+            minimum: Boolean(described?.minimum),
             drops: evData?.drops ?? [],
         });
     }

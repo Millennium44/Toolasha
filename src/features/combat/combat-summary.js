@@ -148,9 +148,11 @@ class CombatSummary {
                     totalPriceAsk += ask;
                     totalPriceBid += bid;
                     // A chest with a positive value can still leave some contents out of it
-                    const partial =
-                        dataManager.getItemDetails(loot.itemHrid)?.isOpenable &&
-                        expectedValueCalculator.getContainerCounts(loot.itemHrid).missingCount > 0;
+                    // (nothing prices them, or only the game's value map does)
+                    const counts = dataManager.getItemDetails(loot.itemHrid)?.isOpenable
+                        ? expectedValueCalculator.getContainerCounts(loot.itemHrid)
+                        : null;
+                    const partial = counts?.missingCount > 0 || counts?.estimatedCount > 0;
                     if (itemCount > 0 && (partial || !(ask > 0 && bid > 0))) unpricedDrops += 1;
                 }
             }

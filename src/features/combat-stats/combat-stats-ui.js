@@ -32,6 +32,7 @@ import { PATIENT_TICK_SETTING_KEYS } from '../../utils/patient-tick.js';
 import { IRONCOW_VALUATION_SETTING } from '../../utils/ironcow-valuation.js';
 import { getPricingMode } from '../../utils/market-data.js';
 import { shortDuration } from '../../utils/overlay-format.js';
+import { valueMark } from '../../utils/chest-value-minimum.js';
 import { compareBurnToSim, formatBurnLine } from '../../utils/consumable-burn.js';
 import { readScoped, writeScoped } from '../../utils/character-key.js';
 import { fromCurrentBuild } from '../../utils/script-version.js';
@@ -1584,6 +1585,8 @@ class CombatStatsUI {
                                     cursor: pointer;
                                     user-select: none;
                                 `;
+                                // A content with no price, or only a guessed one, is left out of the figures
+                                const chestMark = valueMark({ minimum: chest.minimum });
                                 let chestExpanded = false;
                                 let chestBreakdownDiv = null;
 
@@ -1594,19 +1597,21 @@ class CombatStatsUI {
                                 countCell.textContent = formatNum(chest.count);
                                 const evCell = document.createElement('span');
                                 evCell.style.textAlign = 'right';
-                                evCell.textContent = formatNum(chest.evPerChest);
+                                evCell.textContent = `${chestMark.prefix}${formatNum(chest.evPerChest)}`;
                                 const totalCell = document.createElement('span');
                                 totalCell.style.textAlign = 'right';
-                                totalCell.textContent = formatNum(chest.totalValue);
+                                totalCell.textContent = `${chestMark.prefix}${formatNum(chest.totalValue)}`;
+                                if (chestMark.title) chestRow.title = chestMark.title;
 
                                 // Marked, never silent: this EV is the drop
                                 // table's scaled by the player's measured luck
                                 if (chest.luckAdjustment) {
                                     evCell.textContent += '*';
-                                    chestRow.title = describeLuckAdjustment({
+                                    const luckNote = describeLuckAdjustment({
                                         itemName: chest.itemName,
                                         ...chest.luckAdjustment,
                                     });
+                                    chestRow.title = [luckNote, chestMark.title].filter(Boolean).join('\n');
                                 }
 
                                 chestRow.appendChild(nameCell);
@@ -1649,6 +1654,8 @@ class CombatStatsUI {
                                         `;
                                         chestBreakdownDiv.appendChild(subHeader);
                                         for (const drop of chest.drops) {
+                                            // Priced from the game's value map: shown, but not in the total below
+                                            const guess = drop.estimated || drop.estimatedCount > 0 ? '~' : '';
                                             const dropRow = document.createElement('div');
                                             dropRow.style.cssText = `
                                                 display: grid;
@@ -1660,8 +1667,8 @@ class CombatStatsUI {
                                                 <span>${drop.itemName}</span>
                                                 <span style="text-align: right;">${formatPercentage(drop.dropRate, 1)}</span>
                                                 <span style="text-align: right;">${drop.avgCount.toFixed(2)}</span>
-                                                <span style="text-align: right;">${drop.hasPriceData ? formatNum(drop.priceEach) : '—'}</span>
-                                                <span style="text-align: right;">${drop.hasPriceData ? formatNum(drop.expectedValue) : '—'}</span>
+                                                <span style="text-align: right;">${drop.hasPriceData ? guess + formatNum(drop.priceEach) : '—'}</span>
+                                                <span style="text-align: right;">${drop.hasPriceData ? guess + formatNum(drop.expectedValue) : '—'}</span>
                                             `;
                                             chestBreakdownDiv.appendChild(dropRow);
                                         }
@@ -1678,11 +1685,11 @@ class CombatStatsUI {
                                         // The drop rows above sum to the drop-table EV; the total is
                                         // that sum scaled by the measured ratio, and says so
                                         evTotalRow.innerHTML = `
-                                            <span>Total${chest.luckAdjustment ? ' (luck-adjusted)' : ''}</span>
+                                            <span>Total${chest.luckAdjustment ? ' (luck-adjusted)' : ''}${chest.drops.some((drop) => drop.estimated || drop.estimatedCount > 0) ? ' (without ~ prices)' : ''}</span>
                                             <span></span>
                                             <span></span>
                                             <span></span>
-                                            <span style="text-align: right;">${formatNum(chest.evPerChest)}${chest.luckAdjustment ? '*' : ''}</span>
+                                            <span style="text-align: right;">${chestMark.prefix}${formatNum(chest.evPerChest)}${chest.luckAdjustment ? '*' : ''}</span>
                                         `;
                                         chestBreakdownDiv.appendChild(evTotalRow);
                                         chestRow.after(chestBreakdownDiv);
