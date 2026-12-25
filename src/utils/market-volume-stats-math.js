@@ -127,7 +127,7 @@ function meanOfPositive(rows, field) {
  * - entirely to "sold" when its price is at or above neither ask but at or
  *   below either hour's mean bid
  * - split linearly across the two hours' combined ask/bid spread otherwise,
- *   or 50/50 when that spread is not positive
+ *   or 50/50 when that spread is not positive or a side has no quote in either hour
  *
  * @param {Array<Object>} rows - Rows with `a`, `b`, `p`, `v`, `time`
  * @returns {{buyVolume: number, sellVolume: number}} Rounded to whole units
@@ -190,7 +190,9 @@ export function splitBuySellVolume(rows) {
                 continue;
             }
 
-            const avgRange = (curAsk - curBid + (lastAsk - lastBid)) / 2;
+            // A side nobody quoted in either hour is unknown, not 0: there is no spread to place the price in
+            const bothSides = curAsk > 0 && curBid > 0 && lastAsk > 0 && lastBid > 0;
+            const avgRange = bothSides ? (curAsk - curBid + (lastAsk - lastBid)) / 2 : 0;
             if (avgRange > 0) {
                 const minBid = Math.min(curBid, lastBid);
                 const maxAsk = Math.max(curAsk, lastAsk);

@@ -90,6 +90,31 @@ describe('splitBuySellVolume - rows with no price', () => {
     });
 });
 
+describe('computeMarketStats - a side nobody quoted', () => {
+    const hour = 100000;
+
+    test.each([
+        ['no bid and no hour before', [{ a: 110, b: -1, p: 100, v: 10, time: hour * 3600 }]],
+        ['no ask and no hour before', [{ a: -1, b: 90, p: 100, v: 10, time: hour * 3600 }]],
+        [
+            'no bid this hour or the hour before',
+            [
+                { a: 110, b: 0, p: 0, v: 0, time: (hour - 1) * 3600 },
+                { a: 110, b: 0, p: 100, v: 10, time: hour * 3600 },
+            ],
+        ],
+    ])('%s splits evenly', (_name, rows) => {
+        const { buyVolume, sellVolume } = computeMarketStats(rows);
+        expect({ buyVolume, sellVolume }).toEqual({ buyVolume: 5, sellVolume: 5 });
+    });
+
+    test('a price at the quoted ask is still bought with no bid', () => {
+        const stats = computeMarketStats([{ a: 110, b: -1, p: 110, v: 10, time: hour * 3600 }]);
+        expect(stats.buyVolume).toBe(10);
+        expect(stats.sellVolume).toBe(0);
+    });
+});
+
 describe('splitBuySellVolume — golden test against the source formulas', () => {
     // Reproduces processMarketData's L2288-2370 hourly heuristic by hand, for
     // one hour with two rows and no previous hour (so last* falls back to cur*):
