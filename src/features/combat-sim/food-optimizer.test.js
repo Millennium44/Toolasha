@@ -1164,3 +1164,89 @@ describe('food search under test-server rules', () => {
         expect(buildConsumablePools(overlay(null)).size).toBe(0);
     });
 });
+
+describe('the check of a pick when even the top tier runs out of mana', () => {
+    /**
+     * A mana slot whose every run is drawn at random: out-of-mana spells in fifty equal chunks, around a mean share
+     * that depends on the tier drunk and the run's length.
+     */
+    function manaParams(shareOf, draw) {
+        const gameData = foodGameData();
+        const itemDetailMap = gameData.itemDetailMap;
+        const tiers = [1, 2, 3].map((tier) => `/items/donut_${tier}`);
+        tiers.forEach((hrid, i) => {
+            itemDetailMap[hrid] = {
+                name: `Donut ${i + 1}`,
+                categoryHrid: '/item_categories/food',
+                consumableDetail: { hitpointRestore: 0, manapointRestore: 100 * (i + 1) },
+            };
+        });
+        resolveItemPrice.mockImplementation((hrid) => ({ price: tiers.indexOf(hrid) + 1 }));
+        runSimulation.mockImplementation(async ({ playerDTOs, hours }) => {
+            const tier = tiers.indexOf(playerDTOs[0].food[0]?.hrid) + 1;
+            const chunk = (hours * HOUR_NS) / 50;
+            const mean = shareOf({ tier, hours });
+            const timeChunks = Array.from({ length: 50 }, () => {
+                // Poisson spell count (mean 4) of exponential lengths: a chunk's out-of-mana time
+                let out = 0;
+                for (let at = -Math.log(draw()) / 4; at < 1; at += -Math.log(draw()) / 4) {
+                    out += -Math.log(draw()) * ((mean * chunk) / 4);
+                }
+                return { t: chunk, ...(out > 0 ? { oom: { player1: out } } : {}) };
+            });
+            const total = timeChunks.reduce((sum, c) => sum + (c.oom?.player1 || 0), 0);
+            return {
+                simulatedTime: hours * HOUR_NS,
+                playerRanOutOfManaTime: { player1: { totalTimeForOutOfMana: total } },
+                timeChunks,
+            };
+        });
+        return {
+            gameData,
+            // Too weak to start with: the search climbs to the top tier, which still runs dry
+            playerDTOs: [{ hrid: 'player1', food: [{ hrid: tiers[0] }, null, null] }],
+            playerIndex: 0,
+            zoneHrid: '/actions/combat/fly',
+            difficultyTier: 0,
+            hours: 100,
+            communityBuffs: {},
+            seed: 7,
+        };
+    }
+
+    function generator(seed) {
+        let state = seed;
+        return () => {
+            state = (state * 48271) % 2147483647;
+            return state / 2147483647;
+        };
+    }
+
+    async function failures(shareOf, runs = 300) {
+        const draw = generator(20261224);
+        let failed = 0;
+        for (let i = 0; i < runs; i++) {
+            const result = await runFoodOptimization(manaParams(shareOf, draw), null, {});
+            if (result.check?.failed || result.check?.steppedBack > 0) failed++;
+        }
+        return failed / runs;
+    }
+
+    test('a pick as good as the run that set the bar passes about 95% of the time', async () => {
+        // Every tier runs dry: the top one is the bar, and the lower ones are far worse
+        const rate = await failures(({ tier }) => (tier === 3 ? 0.03 : 0.3));
+
+        expect(rate).toBeLessThan(0.07);
+    });
+
+    test('a pick that is truly worse on fresh draws is still given up', async () => {
+        // The middle tier looks as good in the search run and runs dry twice as much in the longer check
+        const rate = await failures(({ tier, hours }) => {
+            if (tier === 3) return 0.03;
+            if (tier === 1) return 0.3;
+            return hours <= 100 ? 0.02 : 0.06;
+        }, 100);
+
+        expect(rate).toBeGreaterThan(0.95);
+    });
+});

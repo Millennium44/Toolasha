@@ -9,7 +9,7 @@
  *
  * A chunk holds exactly what the run's metrics are built from, so the sum of the chunks is the run:
  * - `encounters`, and `deaths` by unit (players and monsters: monster kills price the drops);
- * - per player: experience (summed over skills), damage dealt, consumables used by item;
+ * - per player: experience (summed over skills), damage dealt, consumables used by item, time out of mana;
  * - `lootStates` and `dungeonQtyStates`, the histograms the drop value is read from;
  * - `dungeons`, dungeon completions.
  * Only what a chunk changed is kept (no zero leaves), so a chunk is a few dozen numbers.
@@ -81,18 +81,25 @@ function diffTally(current, previous) {
  * @param {Object} simResult - The run's SimResult so far
  * @param {Array<Object>} players - The party (their hrids key the per-player tallies)
  * @param {number} dungeonsCompleted - The zone's completion count so far
+ * @param {number} time - Sim time of the snapshot, which an out-of-mana spell still open is counted up to
  * @returns {Object}
  */
-function snapshotTallies(simResult, players, dungeonsCompleted) {
+function snapshotTallies(simResult, players, dungeonsCompleted, time) {
     const xp = {};
     const damage = {};
     const consumables = {};
+    const oom = {};
     for (const player of players || []) {
         const hrid = player?.hrid;
         if (!hrid) continue;
         xp[hrid] = Object.values(simResult.experienceGained?.[hrid] || {}).reduce((s, v) => s + (Number(v) || 0), 0);
         damage[hrid] = Number(simResult.totalDamageDealt?.[hrid]) || 0;
         consumables[hrid] = copyTally(simResult.consumablesUsed?.[hrid]);
+        const spell = simResult.playerRanOutOfManaTime?.[hrid];
+        if (spell) {
+            const open = spell.isOutOfMana ? time - spell.startTimeForOutOfMana : 0;
+            oom[hrid] = (Number(spell.totalTimeForOutOfMana) || 0) + open;
+        }
     }
     return {
         encounters: Number(simResult.encounters) || 0,
@@ -101,6 +108,7 @@ function snapshotTallies(simResult, players, dungeonsCompleted) {
         xp,
         damage,
         consumables,
+        oom,
         lootStates: copyTally(simResult.lootStates),
         dungeonQtyStates: copyTally(simResult.dungeonQtyStates),
     };
@@ -113,7 +121,7 @@ function snapshotTallies(simResult, players, dungeonsCompleted) {
 export class TimeChunkRecorder {
     /**
      * @param {number} limitNs - The run's time limit
-     * @param {Function} read - `() => snapshot` of the cumulative tallies (see {@link snapshotTallies})
+     * @param {Function} read - `(time) => snapshot` of the cumulative tallies (see {@link snapshotTallies})
      */
     constructor(limitNs, read) {
         this.limit = Number(limitNs) || 0;
@@ -121,7 +129,7 @@ export class TimeChunkRecorder {
         this.read = read;
         this.chunks = [];
         this.start = 0;
-        this.previous = read();
+        this.previous = read(0);
     }
 
     /** Time the next chunk ends at; the last chunk ends with the run */
@@ -130,7 +138,7 @@ export class TimeChunkRecorder {
     }
 
     _close(end) {
-        const current = this.read();
+        const current = this.read(end);
         const moved = diffTally(current, this.previous) || {};
         this.chunks.push({ t: end - this.start, ...moved });
         this.previous = current;
@@ -166,11 +174,12 @@ export class TimeChunkRecorder {
  */
 export function recorderFor(simulator, limitNs) {
     const startDungeons = Number(simulator.zone?.dungeonsCompleted) || 0;
-    return new TimeChunkRecorder(limitNs, () =>
+    return new TimeChunkRecorder(limitNs, (time) =>
         snapshotTallies(
             simulator.simResult,
             simulator.players,
-            (Number(simulator.zone?.dungeonsCompleted) || 0) - startDungeons
+            (Number(simulator.zone?.dungeonsCompleted) || 0) - startDungeons,
+            time
         )
     );
 }

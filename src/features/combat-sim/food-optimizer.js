@@ -398,6 +398,36 @@ export function deathRatesDiffer(a, b) {
 }
 
 /**
+ * The error of a run's out-of-mana share, from how it varied over the run: batch means over the run's equal time
+ * chunks. Out-of-mana spells are short against a chunk, so the chunks are near enough independent.
+ * @param {Object} simResult - SimResult with `timeChunks`
+ * @param {string} playerHrid - Player HRID
+ * @returns {number|null} Variance of the share, or null when the run has no chunks to measure it from
+ */
+export function oomShareVariance(simResult, playerHrid) {
+    const chunks = simResult?.timeChunks;
+    if (!Array.isArray(chunks) || chunks.length < 2) return null;
+    const total = chunks.reduce((sum, chunk) => sum + (Number(chunk?.t) || 0), 0);
+    if (!(total > 0)) return null;
+    const out = (chunk) => Number(chunk?.oom?.[playerHrid]) || 0;
+    const share = chunks.reduce((sum, chunk) => sum + out(chunk), 0) / total;
+    const squares = chunks.reduce((sum, chunk) => sum + (out(chunk) - share * (Number(chunk?.t) || 0)) ** 2, 0);
+    return ((chunks.length / (chunks.length - 1)) * squares) / total ** 2;
+}
+
+/**
+ * Whether two out-of-mana shares differ by more than their run-to-run spread, at 95%. A run whose spread could not
+ * be measured has nothing to allow for, so any difference counts.
+ * @param {{oomFraction: number, oomVariance: number|null}} a
+ * @param {{oomFraction: number, oomVariance: number|null}} b
+ * @returns {boolean}
+ */
+export function oomSharesDiffer(a, b) {
+    if (!Number.isFinite(a.oomVariance) || !Number.isFinite(b.oomVariance)) return a.oomFraction !== b.oomFraction;
+    return Math.abs(a.oomFraction - b.oomFraction) > 1.96 * Math.sqrt(a.oomVariance + b.oomVariance);
+}
+
+/**
  * Consumable spend per hour implied by a sim result.
  * @param {Object} simResult - SimResult
  * @param {string} playerHrid - Player HRID
@@ -529,6 +559,7 @@ export async function runFoodOptimization(params, onProgress, options = {}) {
             hours: run.hours,
             deathsPerHour,
             oomFraction,
+            oomVariance: oomShareVariance(simResult, playerHrid),
             costPerHour: consumableCostPerHour(simResult, playerHrid, priceCache),
         };
     };
@@ -577,6 +608,7 @@ export async function runFoodOptimization(params, onProgress, options = {}) {
             hours: (baselineResult.simulatedTime || 0) / (3600 * 1e9) || hours,
             deathsPerHour: viability.deathsPerHour,
             oomFraction: viability.oomFraction,
+            oomVariance: oomShareVariance(baselineResult, playerHrid),
             costPerHour: consumableCostPerHour(baselineResult, playerHrid, priceCache),
         };
     } else {
@@ -685,11 +717,13 @@ export async function runFoodOptimization(params, onProgress, options = {}) {
 
     // The check: the pick again, longer, on draws the search never saw. The step it stopped on is partly the one
     // whose run came back clean by luck, so one that does not hold is given up for the step before it. When the
-    // bar had to be relaxed, it is one run's own death count: there a pick fails only on clearly more deaths.
+    // bar had to be relaxed, it is one run's own figure: there a pick fails only on clearly more deaths, or clearly
+    // more time out of mana, whichever was relaxed.
     const isCurrent = (set) => searchSlots.every((slot) => set.get(slot.index)?.hrid === slot.currentHrid);
     const relaxed = deathTarget > DEATH_TOLERANCE;
+    const oomRelaxed = oomTarget > OOM_TOLERANCE;
     const holds = (check) =>
-        check.oomFraction <= oomTarget &&
+        (check.oomFraction <= oomTarget || (oomRelaxed && !oomSharesDiffer(check, held[0].record))) &&
         (check.deathsPerHour <= deathTarget || (relaxed && !deathRatesDiffer(check, held[0].record)));
     let check = null;
     let checkFailed = false;

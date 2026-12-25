@@ -8,7 +8,13 @@ import CombatSimulator from './combat-simulator.js';
 import { getGameData, setGameData } from './game-data.js';
 import Player from './player.js';
 import { clearSimRng, seedSimRng } from './rng.js';
-import { MIN_TIME_CHUNK_NS, TIME_CHUNKS_PER_RUN, TimeChunkRecorder, timeChunkCount } from './time-chunks.js';
+import {
+    MIN_TIME_CHUNK_NS,
+    TIME_CHUNKS_PER_RUN,
+    TimeChunkRecorder,
+    recorderFor,
+    timeChunkCount,
+} from './time-chunks.js';
 import Zone from './zone.js';
 
 const ONE_HOUR = 3600 * 1e9;
@@ -288,5 +294,21 @@ describe('the recorder on its own', () => {
         const chunks = recorder.finish(ONE_HOUR);
         expect(sum(chunks, (c) => c.t)).toBeCloseTo(ONE_HOUR, 0);
         expect(chunks.length).toBeLessThan(recorder.count);
+    });
+});
+
+describe('time out of mana per chunk', () => {
+    test('a spell open across a boundary is split between the chunks, and they add up', () => {
+        const spell = { isOutOfMana: false, startTimeForOutOfMana: 0, totalTimeForOutOfMana: 0 };
+        const simulator = { simResult: { playerRanOutOfManaTime: { player1: spell } }, players: [{ hrid: 'player1' }] };
+        const recorder = recorderFor(simulator, 4 * MIN_TIME_CHUNK_NS);
+        const width = MIN_TIME_CHUNK_NS;
+
+        Object.assign(spell, { isOutOfMana: true, startTimeForOutOfMana: width * 0.75 });
+        recorder.advanceTo(width * 1.25);
+        Object.assign(spell, { isOutOfMana: false, totalTimeForOutOfMana: width * 0.5 });
+        const chunks = recorder.finish(4 * width);
+
+        expect(chunks.map((chunk) => chunk.oom?.player1 ?? 0)).toEqual([width * 0.25, width * 0.25, 0, 0]);
     });
 });
