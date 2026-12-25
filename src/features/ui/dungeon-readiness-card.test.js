@@ -303,16 +303,30 @@ describe('the key line, which is the one exact figure', () => {
         await render();
 
         expect(text()).toContain('Chimerical Entry Key');
-        // The count to go and buy, not the count to end up holding
-        expect(text()).toContain('4 held · covers 4 · 6 to buy');
+        // The count to go and buy, not the count to end up holding. Three share five chests, so a clear
+        // spends 5/3 keys: 4 held cover floor(4 / 1.67) = 2 runs, 10 runs need ceil(16.7) = 17, 13 short
+        expect(text()).toContain('4 held · covers about 2 · 13 to buy');
     });
 
     test('enough keys say so, and nothing is offered to buy', async () => {
         inParty();
+        keysInBag(20);
         store.data.consumablesDungeonRuns = 3;
         await render();
 
-        expect(text()).toContain('4 held · covers 3');
+        // 3 runs need ceil(3 * 5/3) = 5 of the 20, so the plan is covered outright
+        expect(text()).toContain('20 held · covers 3');
+        expect(text()).not.toContain('to buy');
+    });
+
+    test('a pile with no run to spare still reads as about', async () => {
+        inParty();
+        keysInBag(5);
+        store.data.consumablesDungeonRuns = 3;
+        await render();
+
+        // 5 keys are exactly the average need of 3 runs, which chance can exceed
+        expect(text()).toContain('5 held · covers about 3');
         expect(text()).not.toContain('to buy');
     });
 
@@ -323,6 +337,7 @@ describe('the key line, which is the one exact figure', () => {
         await render();
 
         expect(text()).toContain('9,053 held · covers 50');
+        expect(text()).not.toContain('covers about');
     });
 
     test("another member's shortfall is shown as coverage, never as a shopping list", async () => {
@@ -332,8 +347,9 @@ describe('the key line, which is the one exact figure', () => {
         await render();
 
         const body = text();
-        // One merged row: held, runs covered, and how far short of the plan
-        expect(body).toContain('3 keys · 3 runs · food unknown · short 7');
+        // One merged row: held, runs covered, and how far short of the plan. 3 keys cover
+        // floor(3 / 1.67) = 1 run; 10 runs need 17, so 14 short
+        expect(body).toContain('3 keys · about 1 run · food unknown · short 14');
         // One "to buy" on the card, and it is yours
         expect(body.match(/to buy/g)).toHaveLength(1);
     });
@@ -350,7 +366,8 @@ describe('what the lobby cannot see', () => {
         expect(body).toContain('Stranger');
         // Your own keys are in your inventory, so your line is never blank —
         // but your food is still unmeasured and the line says so
-        expect(body).toContain('4 keys · 4 runs · food unknown');
+        // floor(4 / (5/3)) = 2 runs
+        expect(body).toContain('4 keys · about 2 runs · food unknown');
         expect(body.match(/unknown — not in party data/g)).toHaveLength(2);
     });
 
@@ -443,8 +460,8 @@ describe('what the lobby cannot see', () => {
         await render();
 
         const body = text();
-        // Four keys against twelve runs of coffee: the keys bind
-        expect(body).toContain('4 keys · 4 runs');
+        // Four keys (about 2 runs at 5/3 a clear) against twelve runs of coffee: the keys bind
+        expect(body).toContain('4 keys · about 2 runs');
         expect(body).toContain('Stops first');
     });
 
@@ -468,7 +485,8 @@ describe('the party key counts the game itself broadcasts', () => {
         await render();
 
         const body = text();
-        expect(body).toContain('3 keys · 3 runs · food unknown');
+        // floor(3 / (5/3)) = 1 run
+        expect(body).toContain('3 keys · about 1 run · food unknown');
         // Counting a member's keys does not count them as read
         expect(body).toContain('keys only for');
         expect(body).toContain('key-count message in party chat');
@@ -779,11 +797,11 @@ describe('buying the missing keys against crafting them', () => {
         await render();
 
         const body = text();
-        // Six missing: the route on the key line, and both totals under it
-        expect(body).toContain('6 to buy');
-        expect(body).toContain('craft 4K vs buy 6K');
+        // 17 needed less 4 held: 13 missing, at 600 (7.8K, shown 8K) against 1000 (13K), 5.2K apart
+        expect(body).toContain('13 to buy');
+        expect(body).toContain('craft 8K vs buy 13K');
         expect(body).toContain('priced to buy at your key setting');
-        expect(body).toContain('crafting would save 2K');
+        expect(body).toContain('crafting would save 5K');
         // Buying is the route taken, so there is no crafting time to report
         expect(body).not.toContain('at the bench');
         expect(body).toContain('both at ask');
@@ -797,7 +815,7 @@ describe('buying the missing keys against crafting them', () => {
         await render();
 
         const body = text();
-        expect(body).toContain('6 to craft');
+        expect(body).toContain('13 to craft');
         expect(body).toContain('costed as crafted, your key pricing mode');
         expect(body).not.toContain('cheaper to craft');
         expect(body).not.toContain('priced to buy');
@@ -810,7 +828,7 @@ describe('buying the missing keys against crafting them', () => {
         await render();
 
         const body = text();
-        expect(body).toContain('6 to buy');
+        expect(body).toContain('13 to buy');
         expect(body).toContain('cheaper to buy');
     });
 
@@ -849,17 +867,19 @@ describe('buying the missing keys against crafting them', () => {
         const body = text();
         expect(body).toContain('Neither route can be priced');
         expect(body).not.toContain('cheaper to');
-        // The shortfall itself is still exact, and still says what to go and get
-        expect(body).toContain('6 to buy');
+        // The shortfall itself is still stated, and still says what to go and get
+        expect(body).toContain('13 to buy');
     });
 
     test('enough keys held prices nothing', async () => {
         inParty();
+        keysInBag(20);
         store.data.consumablesDungeonRuns = 3;
         keyCosts();
         await render();
 
         expect(text()).not.toContain('cheaper to');
+        expect(text()).not.toContain('short:');
     });
 
     test('the costing is not re-run on the refresh clock', async () => {
@@ -977,15 +997,15 @@ describe('changing the key pricing mode from the card', () => {
 describe('which member is short of keys, and by how much', () => {
     test('one line per short member, worst first, with the members at the count left out', async () => {
         inParty();
-        // Ally is three keys short of ten; Stranger is nine short; you hold four
+        // Ten runs take ceil(16.7) = 17 keys: Ally holds 7 (10 short), Stranger 1 (16 short), you 4 (13 short)
         tracking({ dungeonHrid: DEN, keyCountsMap: { Me: 4, Ally: 7, Stranger: 1 } });
         store.data.consumablesDungeonRuns = 10;
         await render();
 
         const body = text();
         // One row each, merged: held, runs covered and the shortfall in red
-        expect(body).toContain('Stranger1 keys · 1 run · food unknown · short 9');
-        expect(body).toContain('Ally7 keys · 7 runs · food unknown · short 3');
+        expect(body).toContain('Stranger1 keys · about 0 runs · food unknown · short 16');
+        expect(body).toContain('Ally7 keys · about 4 runs · food unknown · short 10');
         expect(body).not.toContain('Short of keys');
         expect(body).not.toContain('needs 9 more keys');
     });
@@ -1039,9 +1059,9 @@ describe('which member is short of keys, and by how much', () => {
 
         expect(written).toHaveLength(1);
         expect(written[0].split('\n')).toEqual([
-            'Stranger needs 9 more keys (has 1 of 10)',
-            'Me needs 6 more keys (has 4 of 10)',
-            'Ally needs 3 more keys (has 7 of 10)',
+            'Stranger needs about 16 more keys (has 1 of about 17)',
+            'Me needs about 13 more keys (has 4 of about 17)',
+            'Ally needs about 10 more keys (has 7 of about 17)',
         ]);
     });
 });

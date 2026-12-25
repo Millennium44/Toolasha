@@ -1512,7 +1512,8 @@ class ConsumablesPanel {
                     model.keys.itemName,
                     short > 0
                         ? `${formatWithSeparator(model.keys.held)} held · covers ${about}${formatWithSeparator(model.keys.runsCovered)} · ${formatWithSeparator(short)} ${route}`
-                        : `${formatWithSeparator(model.keys.held)} held · covers ${about}${formatWithSeparator(model.keys.runsPlanned)}`,
+                        : // With keys to spare the plan is covered outright; "about" stays for a pile with no run over
+                          `${formatWithSeparator(model.keys.held)} held · covers ${model.keys.runsCovered > model.keys.runsPlanned ? '' : about}${formatWithSeparator(model.keys.runsPlanned)}`,
                     short > 0 ? ROW_COLORS.bad : ROW_COLORS.good,
                     short > 0
                         ? `${perClear} Counted from your inventory: ${formatWithSeparator(short)} more ` +
