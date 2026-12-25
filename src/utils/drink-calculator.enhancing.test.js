@@ -196,6 +196,29 @@ describe('calculateQueueTimeSeconds with the inventory loaded', () => {
         expect(calculateQueueTimeSeconds('/action_types/woodcutting')).toBeCloseTo(70, 6);
     });
 
+    test('an enhancing row is timed to its target, and stops at the materials it has', () => {
+        const held = (itemHrid, count) => ({
+            itemHrid,
+            count,
+            enhancementLevel: 0,
+            itemLocationHrid: '/item_locations/inventory',
+        });
+        const sword = row(100, { target: 5 });
+        game.items['/items/sword_100'].enhancementCosts = [{ itemHrid: '/items/ore', count: 10 }];
+        game.currentActions = [sword];
+        game.inventory = [held('/items/sword_100', 1), held('/items/ore', 1000), held('/items/philosophers_mirror', 9)];
+        const unbounded = calculateQueueTimeSeconds(ENHANCING);
+        expect(unbounded).toBeGreaterThan(0);
+        expect(unbounded).toBeLessThanOrEqual(1000 * 12);
+
+        game.currentActions = [{ ...sword, secondaryItemHash: '' }];
+        game.inventory[1].count = 20;
+        // Ore for two attempts
+        const bounded = calculateQueueTimeSeconds(ENHANCING);
+        expect(bounded).toBeGreaterThan(12);
+        expect(bounded).toBeLessThanOrEqual(24);
+    });
+
     test('nothing behind an endless row counts', () => {
         game.currentActions = [
             plank(1, 10),
