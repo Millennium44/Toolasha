@@ -853,3 +853,45 @@ test('a shopping bill’s claim left by a closed page is let go when the feature
     await settle();
     expect(ledger.allReservations()).toEqual({});
 });
+
+describe('a walk at its two ends', () => {
+    const bagMoved = () => world.handlers.get('items_updated')?.forEach((handler) => handler());
+    let ids = 100;
+    function queueStep() {
+        const { actionHrid, actions } = craftingPlanWalk.currentStep();
+        const row = { id: ++ids, actionHrid, hasMaxCount: true, maxCount: actions, currentCount: 0 };
+        world.queue = [...world.queue, row];
+        craftingPlanWalk._onActionsUpdated({ endCharacterActions: [row] });
+    }
+
+    test('once the last step is queued the queue itself holds what is still to be spent', async () => {
+        world.bag = { '/items/log': 25, '/items/glue': 5 };
+        await openPanel('/actions/crafting/bow', 5);
+        await press('Start guided walk');
+        queueStep();
+        craftingPlanWalk.next();
+        await settle();
+        queueStep();
+        await settle();
+        expect(craftingPlanWalk.active).toBe(false);
+        expect(ledger.allReservations()).toEqual({});
+        expect(unitsKeptForPlans('/items/log')).toBe(25);
+        world.bag = { '/items/lumber': 10, '/items/glue': 5 };
+        world.queue = world.queue.slice(1);
+        bagMoved();
+        expect(unitsKeptForPlans('/items/lumber')).toBe(10);
+        expect(unitsKeptForPlans('/items/glue')).toBe(5);
+    });
+
+    test('a walk that opens on a buy step holds what was bought as it lands', async () => {
+        world.bag = {};
+        await openPanel('/actions/crafting/bow', 5);
+        await press('Start guided walk');
+        expect(craftingPlanWalk.currentStep().kind).toBe('buy');
+        world.bag = { '/items/log': 25, '/items/glue': 5 };
+        bagMoved();
+        expect(unitsKeptForPlans('/items/log')).toBe(25);
+        craftingPlanWalk.stop('');
+        await settle();
+    });
+});
