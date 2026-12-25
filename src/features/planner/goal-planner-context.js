@@ -55,11 +55,7 @@ import {
 } from './market-liquidity.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { computeBestCraftingPlan } from '../crafting-plan/crafting-plan-calculator.js';
-import {
-    calculateEnhancementPath,
-    getProductionChainTime,
-    getCheapestProtectionPrice,
-} from '../enhancement/tooltip-enhancement.js';
+import { calculateEnhancementPath, getCheapestProtectionPrice } from '../enhancement/tooltip-enhancement.js';
 import { calculateSuccessXP, calculateFailureXP } from '../enhancement/enhancement-xp.js';
 import { enhancementParamsFor, describeEnhancementSource } from '../enhancement/enhancement-params-source.js';
 import * as houseCostCalculator from '../../utils/house-cost-calculator.js';
@@ -72,7 +68,8 @@ import { priceMaterial, priceMirror } from '../../utils/enhancement-input-pricin
 import { effectiveInventory, reservationsEnabled, shortfallNote } from '../../utils/inventory-reservations.js';
 import { planGoals, RESERVATION_OWNER_PREFIX } from './goal-planner.js';
 import { pricingInputs } from './pricing-inputs.js';
-import { canStartAction } from '../../utils/efficiency.js';
+import { calculateEfficiencyMultiplier, canStartAction } from '../../utils/efficiency.js';
+import { calculateActionStats } from '../../utils/action-calculator.js';
 import { resolveActionContext } from '../../utils/action-context.js';
 import { getDrinkConcentration, parseActionLevelBonus, parseTeaSkillLevelBonus } from '../../utils/tea-parser.js';
 import { resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
@@ -1308,6 +1305,29 @@ function measureEnhancingRates() {
 }
 
 /**
+ * How long a crafting plan's crafts take at the character's own speed and efficiency: every step the plan's cost
+ * says to craft, materials and upgrade item alike, each at least one whole action (a repeat cannot shorten a single
+ * craft).
+ * @param {Object} plan - A node of `computeBestCraftingPlan`
+ * @returns {number} Seconds, 0 for a plan that buys the item
+ */
+function craftSecondsOf(plan) {
+    let seconds = (plan.children || []).reduce((sum, child) => sum + craftSecondsOf(child), 0);
+    const action =
+        plan.strategy === 'craft' ? dataManager.getInitClientData()?.actionDetailMap?.[plan.actionHrid] : null;
+    if (!action || !(plan.actionsNeeded > 0)) return seconds;
+    const stats = calculateActionStats(action, {
+        skills: dataManager.getSkills(),
+        equipment: resolveActionContext(action.type).equipment,
+        itemDetailMap: dataManager.getInitClientData().itemDetailMap,
+        includeCommunityBuff: true,
+    });
+    const rounds = Math.max(1, plan.actionsNeeded / calculateEfficiencyMultiplier(stats?.totalEfficiency || 0));
+    if (stats?.actionTime > 0) seconds += stats.actionTime * rounds;
+    return seconds;
+}
+
+/**
  * Buy it or make it, whichever the book says is cheaper right now (priced on the player's Buy side).
  * @param {string} itemHrid - The item
  * @returns {Object|null} `{strategy, totalCost, buyPrice, craftCost, actionHrid, timeHours, requires}`
@@ -1344,7 +1364,7 @@ function acquisitionFor(itemHrid) {
         craftCost: plan.craftCost ?? null,
         actionHrid: plan.actionHrid || null,
         actionsNeeded: plan.actionsNeeded || 0,
-        timeHours: plan.strategy === 'craft' ? (getProductionChainTime(itemHrid) || 0) / 3600 : 0,
+        timeHours: craftSecondsOf(plan) / 3600,
         requires,
         children: plan.children || [],
     };
