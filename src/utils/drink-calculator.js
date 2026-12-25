@@ -137,6 +137,7 @@ export function artisanTeaShortfall(actionHrid, numActions) {
         skills,
         equipment,
         itemDetailMap,
+        actionHrid, // An active task runs faster under a task badge
         includeCommunityBuff: true,
         includeBreakdown: false,
     });

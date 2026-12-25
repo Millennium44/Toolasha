@@ -437,6 +437,20 @@ describe('artisanTeaShortfall', () => {
         ]);
     });
 
+    test('a task action sped up by a task badge gets more crafts out of the same tea', () => {
+        // As in the real calculator, the badge counts only when the action is named: 16s a craft instead of 20s
+        parsers.stats = (_details, { actionHrid }) => ({
+            actionTime: actionHrid === CHOP ? 16 : 20,
+            totalEfficiency: 0,
+        });
+        game.drinkSlots = [{ itemHrid: ARTISAN_TEA, isActive: false, duration: 0 }];
+        game.inventory = [{ itemHrid: ARTISAN_TEA, count: 4 }];
+
+        // 1200s of tea at 16s a craft
+        expect(artisanTeaShortfall(CHOP, 100)).toMatchObject([{ craftsSustained: 75, shortfall: 25 }]);
+        expect(artisanTeaShortfall(CHOP, 75)).toEqual([]);
+    });
+
     test('a tea already fully spent and unbuffed is left to the out-of-stock warning, not this one', () => {
         // Nothing in the bag and nothing currently pouring: totalSeconds is 0
         game.drinkSlots = [{ itemHrid: ARTISAN_TEA, isActive: false, duration: 0 }];
