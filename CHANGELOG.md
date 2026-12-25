@@ -85,13 +85,15 @@ A prediction that arrived or was lost during a fight could count its win on the 
 ### Collection plans and rerolls
 
 - Collection plans no longer include steps the target does not need, and finish with a cheaper step when there is one.
-- The reroll walk's spent total counts late payments and leaves out unconfirmed ones, and a quick double click can no longer pay a price that has just changed.
+- The reroll walk's spent total counts late payments, leaves out unconfirmed ones and only includes what this walk paid.
+- The reroll walk ignores a Pay click for 0.7 seconds after its label changes, so a double click cannot pay a price you have not read.
 
 ### Guild credit and trial fixes
 
 - Exchange advice follows the amount you type and only names items somebody is selling. Shrine Missing Mats counts an item two credits share once.
 - The trial ledger no longer calls a new member a no-show for weeks before they joined.
 - Trials keep the newest tier when two tabs or devices are combined, and kits read before a reload in the combat hour stay.
+- Trial Abilities no longer mixes the previous trial's kits into the running one when another device's copy syncs in.
 
 <!-- shipped in 3.105.0 -->
 
