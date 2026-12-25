@@ -2104,9 +2104,10 @@ class TooltipPrices {
      * Each row represents one level of the chain with its direct inputs cost only.
      * @param {string} itemHrid - Upgrade item to expand
      * @param {number} depth - Current nesting depth
-     * @returns {Array} Flat array of sub-row objects
+     * @param {number} craftedLevels - Levels of the chain the calculator crafts, the upgrade item itself included
+     * @returns {Array} Flat array of sub-row objects, per copy
      */
-    _getUpgradeChainRows(itemHrid, depth) {
+    _getUpgradeChainRows(itemHrid, depth, craftedLevels) {
         const action = findProducingAction(itemHrid, { primaryOnly: true })?.action;
         if (!action || !action.upgradeItemHrid) return [];
 
@@ -2126,10 +2127,9 @@ class TooltipPrices {
         const craftedBid = getProductionCostDetailed(upgradeHrid, 'bid');
         const craftAsk = craftedAsk.cost;
         const craftBid = craftedBid.cost;
-        const isCrafted = craftAsk > 0 && (askPrice === 0 || craftAsk < askPrice);
 
-        if (isCrafted) {
-            const deeperRows = this._getUpgradeChainRows(upgradeHrid, depth + 1);
+        if (depth < craftedLevels) {
+            const deeperRows = this._getUpgradeChainRows(upgradeHrid, depth + 1, craftedLevels);
             const deeperAsk = deeperRows.reduce((s, r) => s + r.askPrice * r.amount, 0);
             const deeperBid = deeperRows.reduce((s, r) => s + r.bidPrice * r.amount, 0);
             askPrice = craftAsk - deeperAsk;
@@ -2142,6 +2142,13 @@ class TooltipPrices {
 
         const row = { itemName: `Buy ${upgradeDetails.name}`, amount: 1, askPrice, bidPrice, depth };
         row.askEstimated = Boolean(askResolved.estimated);
+        // Bought on the side the calculator prices on; a side where crafting is cheaper shows that, as the cost of
+        // the craft above counted it
+        if (craftAsk > 0 && (askPrice === 0 || craftAsk < askPrice)) {
+            row.askPrice = craftAsk;
+            row.askPartial = craftedAsk.partial;
+            row.askEstimated = false;
+        }
         row.bidEstimated = Boolean(bidResolved.estimated);
         if (craftBid > 0 && (bidPrice === 0 || craftBid < bidPrice)) {
             row.bidPrice = craftBid;
@@ -2151,6 +2158,49 @@ class TooltipPrices {
         row.askUnpriced = !(row.askPrice > 0);
         row.bidUnpriced = !(row.bidPrice > 0);
         return [row];
+    }
+
+    /**
+     * The rows of an upgrade item the profit calculator crafts, adding up to the figure it charged for the item on the
+     * side it prices on: a Gourmet copy saves its share of a craft, so a level needs less than one of the next.
+     * @param {Object} material - The calculator's upgrade line (`askPrice` is its figure per copy, whatever the side)
+     * @param {Array<{crafts: number}>} actions - The calculator's `upgradeChainActions`
+     * @param {'ask'|'bid'} side - The side the calculator buys on
+     * @returns {Object} The item's row, with `subRows` for the levels below it
+     */
+    _craftedUpgradeRow(material, actions, side) {
+        const craftedAsk = getProductionCostDetailed(material.itemHrid, 'ask');
+        const craftedBid = getProductionCostDetailed(material.itemHrid, 'bid');
+        // Split: show only direct inputs cost on this row, sub-rows handle deeper chain
+        const subRows = this._getUpgradeChainRows(material.itemHrid, 1, actions.length);
+        const row = {
+            ...material,
+            itemName: `Craft ${material.itemName}`,
+            askPrice: craftedAsk.cost - subRows.reduce((sum, sub) => sum + sub.askPrice, 0),
+            bidPrice: (craftedBid.cost || craftedAsk.cost) - subRows.reduce((sum, sub) => sum + sub.bidPrice, 0),
+            subRows,
+            askPartial: craftedAsk.partial,
+            bidPartial: craftedBid.cost > 0 ? craftedBid.partial : craftedAsk.partial,
+        };
+
+        const rows = [row, ...subRows];
+        const crafted = rows.slice(0, actions.length);
+        const scaleCrafted = (share) => {
+            for (const [level, entry] of crafted.entries()) {
+                entry.askPrice *= share(level);
+                entry.bidPrice *= share(level);
+            }
+        };
+        const copies = (level) => (level === 0 ? 1 : actions[level - 1].crafts);
+        for (const [index, sub] of subRows.entries()) sub.amount = copies(index + 1);
+        scaleCrafted((level) => actions[level].crafts / copies(level));
+
+        // What is left is Artisan under Invigoration, which the calculator weighs by the crafts each outcome makes
+        const key = side === 'bid' ? 'bidPrice' : 'askPrice';
+        const sum = (list) => list.reduce((total, entry) => total + entry[key] * entry.amount, 0);
+        const share = (material.askPrice - sum(rows.slice(actions.length))) / sum(crafted);
+        if (share > 0 && Number.isFinite(share)) scaleCrafted(() => share);
+        return row;
     }
 
     /**
@@ -2244,6 +2294,14 @@ class TooltipPrices {
                 if (material.itemHrid === '/items/coin') {
                     return { ...material, askPrice: 1, bidPrice: 1 };
                 }
+                // Crafted or bought is the calculator's choice, so the rows and the profit under them agree
+                if (material.isCrafted) {
+                    return this._craftedUpgradeRow(
+                        material,
+                        profitData.upgradeChainActions?.length ? profitData.upgradeChainActions : [{ crafts: 1 }],
+                        ownUseBuyBasis(profitData.pricingMode)
+                    );
+                }
 
                 // A material with no quote on a side adds nothing to that side's Total: the row says "-"
                 // and the Total becomes a floor, instead of a 0 that reads like a free input
@@ -2252,39 +2310,17 @@ class TooltipPrices {
                 // A partial craft cost is not a quote: unpriced, like a side with no listing
                 const askQuote = askResolved.partial ? null : askResolved.price;
                 const bidQuote = bidResolved.partial ? null : bidResolved.price;
-                let askPrice = askQuote ?? 0;
+                const askPrice = askQuote ?? 0;
                 let bidPrice = bidQuote ?? 0;
 
                 if (material.isUpgradeItem) {
                     const craftEnabled = config.getSetting('profitCalc_craftUpgradeItems');
                     // Flat mode: price each ingredient at market and stop, instead
                     // of recursing into how a craftable ingredient is itself made.
-                    // Zeroing the craft cost makes isCrafted false, so the row is a
-                    // plain "Buy X" at market with no sub-rows.
                     const expandChain = craftEnabled && !config.getSetting('itemTooltip_detailedProfitFlat');
                     const unexpanded = { cost: 0, partial: false };
-                    const craftedAsk = expandChain ? getProductionCostDetailed(material.itemHrid, 'ask') : unexpanded;
                     const craftedBid = expandChain ? getProductionCostDetailed(material.itemHrid, 'bid') : unexpanded;
-                    const craftAsk = craftedAsk.cost;
                     const craftBid = craftedBid.cost;
-                    const isCrafted = craftAsk > 0 && (askPrice === 0 || craftAsk < askPrice);
-                    if (isCrafted) {
-                        // Split: show only direct inputs cost on this row, sub-rows handle deeper chain
-                        const subRows = this._getUpgradeChainRows(material.itemHrid, 1);
-                        const subAskTotal = subRows.reduce((s, r) => s + r.askPrice * r.amount, 0);
-                        const subBidTotal = subRows.reduce((s, r) => s + r.bidPrice * r.amount, 0);
-                        askPrice = craftAsk - subAskTotal;
-                        bidPrice = (craftBid || craftAsk) - subBidTotal;
-                        return {
-                            ...material,
-                            itemName: `Craft ${material.itemName}`,
-                            askPrice,
-                            bidPrice,
-                            subRows,
-                            askPartial: craftedAsk.partial,
-                            bidPartial: craftBid > 0 ? craftedBid.partial : craftedAsk.partial,
-                        };
-                    }
                     let bidPartial = false;
                     let bidEstimated = Boolean(bidResolved.estimated);
                     if (craftBid > 0 && (bidPrice === 0 || craftBid < bidPrice)) {

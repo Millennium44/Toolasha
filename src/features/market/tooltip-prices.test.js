@@ -3515,8 +3515,17 @@ describe('buildDetailedProfitDisplay upgrade item with no quote', () => {
     test('a craft cost with an unpriced input is a floor on the row and the Total', () => {
         planState.prices = { '/items/alloy': { ask: 100, bid: 90 } };
         planState.craft = { '/items/old_gadget': { ask: 500, bid: 400, partial: true } };
-
-        const html = render();
+        // As the calculator returns a crafted upgrade item
+        const [upgrade, alloy] = profitData.materialCosts;
+        const html = tooltipPrices.buildDetailedProfitDisplay(
+            {
+                ...profitData,
+                pricingMode: 'hybrid',
+                materialCosts: [{ ...upgrade, isCrafted: true, askPrice: 500, missingPrice: true }, alloy],
+                upgradeChainActions: [{ actionHrid: '/actions/crafting/old_gadget', crafts: 1 }],
+            },
+            false
+        );
 
         expect(html).toMatch(/Craft Old Gadget<\/td>.*?>≥ 500<\/td>.*?>≥ 400<\/td>/s);
         expect(totalRow(html)).toContain('≥ 800');
