@@ -3313,8 +3313,9 @@ class SyncManager {
      * that landed whole — a partial restore latched those, and they are as
      * much the player's choice as a complete one.
      *
-     * Only the keys the backup held are recorded. Anything else in those
-     * stores — a key created after the backup was taken — was left as it
+     * Only the keys the restore wrote are recorded: what the importer says it wrote (a deletions key cleared of
+     * the restored rows among them, and not a key it left alone), or the backup's own keys without its word.
+     * Anything else in those stores — a key created after the backup was taken — was left as it
      * was, and is merged against its last exchange as before.
      *
      * A baseline that cannot be read is left alone, never replaced by one holding only the marker: that would
@@ -3323,13 +3324,15 @@ class SyncManager {
      *
      * @param {Object} payload - The backup that was restored
      * @param {Array<string>} storeNames - Stores the restore wrote in full
+     * @param {Record<string, Array<string>>|null} [writtenKeys] - Per store, the keys `importEverything` wrote
      * @returns {Promise<boolean>} Whether the marker was recorded
      */
-    async noteFullRestore(payload, storeNames = []) {
+    async noteFullRestore(payload, storeNames = [], writtenKeys = null) {
         const keys = {};
         for (const storeName of storeNames) {
             const entries = payload?.stores?.[storeName];
-            if (entries && typeof entries === 'object') keys[storeName] = Object.keys(entries);
+            if (Array.isArray(writtenKeys?.[storeName])) keys[storeName] = writtenKeys[storeName];
+            else if (entries && typeof entries === 'object') keys[storeName] = Object.keys(entries);
         }
         if (Object.keys(keys).length === 0) return false;
         // Added to the baseline rather than replacing it: a key the restore

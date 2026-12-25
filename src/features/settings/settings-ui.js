@@ -74,7 +74,7 @@ import {
 } from './character-modes.js';
 import { createDiagnosticsSection } from './diagnostics-section.js';
 import { watchDamagedRecords } from './damaged-records.js';
-import { exportEverythingJSON, importEverything, leftOutText, restoredPart } from '../../utils/full-backup.js';
+import { exportEverythingJSON, importEverything, leftOutText } from '../../utils/full-backup.js';
 import { downloadFile } from '../../utils/csv-export.js';
 import { askChoice } from '../../utils/choice-dialog.js';
 import { recordReloadPrompt } from '../../core/reload-log.js';
@@ -2307,7 +2307,7 @@ class SettingsUI {
                 let restoredMessage = '';
                 // Run while the restore still counts as unfinished: a page closed before the sync note is written, or
                 // before the player has seen what failed, says so at the next start
-                const beforeDone = async ({ restored, failed, complete, skipped = [] }) => {
+                const beforeDone = async ({ restored, failed, complete, skipped = [], writtenKeys }) => {
                     const total = Object.values(restored).reduce((sum, n) => sum + n, 0);
                     // The stores that landed are latched and restored whether or not
                     // the rest did; the sync merge must treat those as this device's
@@ -2316,7 +2316,7 @@ class SettingsUI {
                     );
                     // False when the marker could not be recorded: the next merge may then take the gist's copy of a
                     // restored key the gist also changed. Said in the same alert, since the restore itself landed
-                    const recorded = await syncManager.noteFullRestore?.(restoredPart(payload), landed);
+                    const recorded = await syncManager.noteFullRestore?.(payload, landed, writtenKeys);
                     const syncWarning =
                         landed.length > 0 && recorded === false
                             ? '\n\nWarning: this restore could not be recorded for cross-device sync, so the next sync ' +

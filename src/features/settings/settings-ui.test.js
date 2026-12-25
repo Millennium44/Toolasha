@@ -556,8 +556,7 @@ vi.mock('../sync/sync-manager.js', () => ({
             };
         },
         prepareFullRestore: () => {},
-        noteFullRestore: async (payload, stores) => {
-            mocks.notedPayload = payload;
+        noteFullRestore: async (_payload, stores) => {
             mocks.restoreNotes.push(stores);
             return mocks.noteRecorded;
         },
@@ -579,7 +578,6 @@ vi.mock('../../utils/enhancement-config.js', () => ({
 }));
 vi.mock('../../utils/full-backup.js', async (importOriginal) => ({
     leftOutText: (await importOriginal()).leftOutText,
-    restoredPart: (await importOriginal()).restoredPart,
     reconcileRepairedTombstones: async (_store, entries) => ({ entries, read: {} }),
     tombstoneCompanionKey: () => null,
     exportEverythingJSON: async ({ leftOut }) => {
@@ -2308,16 +2306,6 @@ describe('restoring a backup says whether it worked', () => {
         await restore({ formatVersion: 1, stores: { settings: {} } });
         expect(mocks.choiceCalls.at(-1).message).not.toContain('not complete');
         expect(globalThis.alert.mock.calls.at(-1)[0]).not.toContain('Not in this backup');
-    });
-
-    test('sync is not told a key was restored that the restore left alone', async () => {
-        mocks.importResult = { restored: { unifiedRuns: 1 }, expected: { unifiedRuns: 1 }, failed: [], complete: true };
-        await restore({
-            formatVersion: 1,
-            stores: { unifiedRuns: { allRunsDeleted: [{ id: 'old', at: 1 }], other: 1 } },
-            leftOut: [{ store: 'unifiedRuns', records: 1, keys: ['allRuns'] }],
-        });
-        expect(mocks.notedPayload.stores).toEqual({ unifiedRuns: { other: 1 } });
     });
 
     test('Back Up Everything names what it had to leave out, on screen and in the file name', async () => {

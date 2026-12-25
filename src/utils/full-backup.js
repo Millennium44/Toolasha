@@ -739,22 +739,6 @@ function withoutKeys(entries, ...sets) {
 }
 
 /**
- * A backup without the keys a restore of it leaves alone (see {@link leftOutKeys}), for whatever records which keys
- * the restore wrote: sync's next merge takes those as this device's newer copy.
- * @param {Object} payload - Backup payload, not mutated
- * @returns {Object} `payload` itself when the backup was saved whole
- */
-export function restoredPart(payload) {
-    if (!Array.isArray(payload?.leftOut) || !payload.stores) return payload;
-    const stores = {};
-    for (const [storeName, entries] of Object.entries(payload.stores)) {
-        const { records, acting } = leftOutKeys(storeName, payload.leftOut, entries);
-        stores[storeName] = withoutKeys(entries, records, acting);
-    }
-    return { ...payload, stores };
-}
-
-/**
  * Export the whole database as JSON text, one store at a time.
  *
  * The object form held every store's values live at once and then handed the

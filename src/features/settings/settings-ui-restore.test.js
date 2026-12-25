@@ -57,7 +57,7 @@ vi.mock('../../utils/choice-dialog.js', () => ({ askChoice: async () => 'restore
 
 const { default: settingsUI } = await import('./settings-ui.js');
 const { exportEverythingJSON } = await import('../../utils/full-backup.js');
-const { mergeForUpload } = await import('../sync/sync-payload.js');
+const { applyPayload, exchangeBaseline, mergeForUpload } = await import('../sync/sync-payload.js');
 
 const MAP = 'script_settingsMap_c1';
 const STAMPS = `settings_changedAt_${MAP}`;
@@ -131,7 +131,7 @@ describe('a backup saved without a companion record', () => {
         const both = { s1: { id: 's1' }, s2: { id: 's2' } };
         const json = await backupOf({ settings: { [SESSIONS]: both, [GONE]: { old: 1 } } }, [GONE]);
 
-        device({ settings: { [SESSIONS]: { s2: { id: 's2' } }, [GONE]: { s1: 7, s9: 8 } } });
+        device({ settings: { [SESSIONS]: { s2: { id: 's2' } }, [GONE]: { s1: Date.now() + 1000, s9: 8 } } });
         await pressRestore(json);
         expect(settings().get(SESSIONS)).toEqual(both);
         expect(settings().get(GONE)).toEqual({ s9: 8 });
@@ -142,6 +142,50 @@ describe('a backup saved without a companion record', () => {
         await pressRestore(json);
         expect(settings().get(SESSIONS)).toEqual(both);
         expect(fake.damaged.has(GONE)).toBe(true);
+    });
+});
+
+describe('what sync is told a restore wrote', () => {
+    const SESSIONS = 'enhancementTracker_sessions';
+    const GONE = 'enhancementTracker_sessionTombstones';
+    const payload = (rows) =>
+        JSON.stringify({ formatVersion: 1, exportedAt: 'x', syncScope: 'everything', stores: { settings: rows } });
+
+    test.each([
+        ['a backup saved without the deletions', { [GONE]: { old: 1 } }, [GONE]],
+        ['a whole backup made before any deletion', {}, []],
+    ])('%s: the restored session survives a sync that brings its deletion back', async (_name, extra, damaged) => {
+        const json = await backupOf({ settings: { [SESSIONS]: { s1: { id: 's1' } }, ...extra } }, damaged);
+        const later = Date.now() + 1000;
+        const synced = { [SESSIONS]: {}, [GONE]: { s1: later } };
+        device({ settings: { ...synced, toolasha_sync_baseline: exchangeBaseline(payload(synced), payload(synced)) } });
+        await pressRestore(json);
+
+        // Another device has synced since, still carrying the deletion
+        const gist = payload({ [SESSIONS]: {}, [GONE]: { s1: later, s3: later } });
+        const baseline = settings().get('toolasha_sync_baseline');
+        const mine = Object.fromEntries([...settings()].filter(([key]) => !key.startsWith('toolasha_')));
+        const up = JSON.parse(mergeForUpload(payload(mine), gist, baseline).text).stores.settings;
+        expect(up[SESSIONS]).toEqual({ s1: { id: 's1' } });
+        expect(up[GONE]).not.toHaveProperty('s1');
+
+        await applyPayload(gist, { mode: 'merge', baseline });
+        expect(settings().get(SESSIONS)).toEqual({ s1: { id: 's1' } });
+        expect(settings().get(GONE)).not.toHaveProperty('s1');
+    });
+
+    test('a key the restore left alone is not named', async () => {
+        device({ unifiedRuns: { allRunsDeleted: [{ id: 'mine', at: 2 }] } });
+        await pressRestore(
+            JSON.stringify({
+                formatVersion: 1,
+                exportedAt: new Date().toISOString(),
+                stores: { unifiedRuns: { allRunsDeleted: [{ id: 'old', at: 1 }], other: 1 } },
+                leftOut: [{ store: 'unifiedRuns', records: 1, keys: ['allRuns'] }],
+            })
+        );
+        const noted = Object.values(settings().get('toolasha_sync_baseline'))[0];
+        expect(noted.keys).toEqual({ unifiedRuns: ['other'] });
     });
 });
 
