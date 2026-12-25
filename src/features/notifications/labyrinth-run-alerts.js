@@ -146,6 +146,16 @@ class LabyrinthRunAlerts {
             }
         };
 
+        // A run that stopped while the tab was disconnected sends no actions_updated: look again once the
+        // reconnect's data is installed. The floor is read on both sides of the look, which zeroes it for a new run
+        const onInstalled = () => {
+            onLabyrinth(dataManager.characterData);
+            onActions();
+            onLabyrinth(dataManager.characterData);
+        };
+        dataManager.on('character_initialized', onInstalled);
+        this.unregisterHandlers.push(() => dataManager.off('character_initialized', onInstalled));
+
         webSocketHook.on('actions_updated', onActions);
         webSocketHook.on('labyrinth_updated', onLabyrinth);
         this.unregisterHandlers.push(() => webSocketHook.off('actions_updated', onActions));
