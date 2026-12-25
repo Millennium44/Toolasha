@@ -140,6 +140,14 @@ A prediction that arrived or was lost during a fight could count its win on the 
 
 Task cards and statistics show ⚠ when the sale price behind a profit is a guess, and an opened card marks materials nobody is selling. Cooking and Brewing task profit is exact when you wear the Invigoration talisman.
 
+### Queue times and XP rates read steadier
+
+- An alt whose enhancing runs longer than average now reads "Past estimate" instead of "Done", with no early idle alert, and unlimited enhancing is timed to its target level.
+- A queue row fed by an earlier row counts that row's gathering, Gourmet and Processing bonuses.
+- Enhancing rows count only +0 items as material, and Philosopher's Mirror rows count mirrors and copies.
+- Sidebar XP/h and time to level no longer drop to 0 or jump every ten minutes, and combat rates start with the fight.
+- XP/h on an active task and the artisan tea warning count your task badge.
+
 ### Sims only name a best when it beats luck
 
 - Ability order results only name a better order when it beats what luck would give the best of all the orders tried.
