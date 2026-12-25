@@ -1,5 +1,6 @@
 import { describe, test, expect } from 'vitest';
 import { dropCF, multiplyCFs, powCF, constantCF, invertToCDF, waveCF, sessionLuck } from './drop-luck.js';
+import { unitPowers } from './complex-fft.js';
 
 /** A zone that always spawns exactly one of one monster */
 const soloZone = {
@@ -32,22 +33,22 @@ function countDistribution(drop, waves = 1) {
     return pmf;
 }
 
+/** A vector's zero-frequency element as a pair */
+const first = (vector) => [vector.re[0], vector.im[0]];
+
 describe('characteristic function algebra', () => {
     test('a constant is constant at every frequency', () => {
         const values = constantCF(3)(8, 1);
-        expect(values).toHaveLength(8);
-        for (const [re, im] of values) {
-            expect(re).toBe(3);
-            expect(im).toBe(0);
-        }
+        expect([...values.re]).toEqual(new Array(8).fill(3));
+        expect([...values.im]).toEqual(new Array(8).fill(0));
     });
 
     test('multiplying nothing gives one, which is the sum of nothing', () => {
-        expect(multiplyCFs([])(4, 1)[0]).toEqual([1, 0]);
+        expect(first(multiplyCFs([])(4, 1))).toEqual([1, 0]);
     });
 
     test('a product of two constants is their product', () => {
-        expect(multiplyCFs([constantCF(2), constantCF(5)])(4, 1)[0]).toEqual([10, 0]);
+        expect(first(multiplyCFs([constantCF(2), constantCF(5)])(4, 1))).toEqual([10, 0]);
     });
 
     test('a power is repeated multiplication', () => {
@@ -56,15 +57,23 @@ describe('characteristic function algebra', () => {
         const byHand = multiplyCFs([cf, cf, cf])(16, 1e-4);
 
         for (let i = 0; i < 16; i++) {
-            expect(cubed[i][0]).toBeCloseTo(byHand[i][0], 10);
-            expect(cubed[i][1]).toBeCloseTo(byHand[i][1], 10);
+            expect(cubed.re[i]).toBeCloseTo(byHand.re[i], 10);
+            expect(cubed.im[i]).toBeCloseTo(byHand.im[i], 10);
         }
+    });
+
+    test('a power of a unit number turns it, and a fractional one lands part way', () => {
+        // The number of waves is not always whole
+        const minusOne = () => ({ re: Float64Array.of(-1), im: Float64Array.of(0) });
+        const [re, im] = first(powCF(minusOne, 0.5)(1, 1));
+        expect(re).toBeCloseTo(0, 12);
+        expect(im).toBeCloseTo(1, 12);
     });
 
     test('every characteristic function is one at zero frequency', () => {
         // Total probability. If this drifts, everything downstream is scaled wrong
         const cf = dropCF({ minCount: 2, maxCount: 7, dropRate: 0.3, price: 55 });
-        const [re, im] = cf(8, 1e-5)[0];
+        const [re, im] = first(cf(8, 1e-5));
         expect(re).toBeCloseTo(1, 10);
         expect(im).toBeCloseTo(0, 10);
     });
@@ -189,8 +198,10 @@ describe('waveCF', () => {
     });
 
     test('an empty or weightless table pays nothing', () => {
-        expect(waveCF({ spawns: [] }, {})(4, 1)[0]).toEqual([1, 0]);
-        expect(waveCF({ spawns: [{ combatMonsterHrid: '/m', rate: 0, strength: 1 }] }, {})(4, 1)[0]).toEqual([1, 0]);
+        expect(first(waveCF({ spawns: [] }, {})(4, 1))).toEqual([1, 0]);
+        expect(first(waveCF({ spawns: [{ combatMonsterHrid: '/m', rate: 0, strength: 1 }] }, {})(4, 1))).toEqual([
+            1, 0,
+        ]);
     });
 
     test('rates are weights and get normalised', () => {
@@ -336,5 +347,120 @@ describe('a rare worth far more than the takings', () => {
             normalCount: 10,
         };
         expect(sessionLuck(session, 0).percentile).toBeCloseTo(Math.pow(0.99, 10) / 2, 6);
+    });
+});
+
+describe('typed vectors against the pair arithmetic they replaced', () => {
+    // The transform used to hold one [re, im] array per element. This is that arithmetic, term for term, so the
+    // comparison below is exact equality: a percentile must not move by even a rounding error.
+    const mul = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
+    const div = (a, b) => {
+        const magnitude = b[0] * b[0] + b[1] * b[1];
+        return [(a[0] * b[0] + a[1] * b[1]) / magnitude, (a[1] * b[0] - a[0] * b[1]) / magnitude];
+    };
+    const pow = (c, x) => {
+        const argument = Math.atan2(c[1], c[0]) * x;
+        const magnitude = Math.pow(c[0] * c[0] + c[1] * c[1], x / 2);
+        return [magnitude * Math.cos(argument), magnitude * Math.sin(argument)];
+    };
+    const pairs = ({ re, im }) => Array.from(re, (value, i) => [value, im[i]]);
+
+    function pairDropCF({ minCount, maxCount, dropRate, price }, samples, scale) {
+        const low = Math.ceil(minCount);
+        const high = Math.floor(maxCount);
+        const miss = 1 - dropRate;
+        const base = 2 * Math.PI * scale * price;
+        const at = (count) => pairs(unitPowers(base * count, samples));
+        const range = maxCount - minCount;
+        if (low > high || range < 1e-8) {
+            const fraction = (minCount + maxCount) / 2 - high;
+            const [up, down] = [at(high + 1), at(high)];
+            return up.map((u, i) => [
+                u[0] * (fraction * dropRate) + down[i][0] * ((1 - fraction) * dropRate) + miss,
+                u[1] * (fraction * dropRate) + down[i][1] * ((1 - fraction) * dropRate),
+            ]);
+        }
+        const one = pairs(unitPowers(base, samples));
+        const atHigh = at(high);
+        if (low === high) {
+            const spillLow = (dropRate * (low - minCount) * (low - minCount)) / (range * 2);
+            const spillHigh = (dropRate * (maxCount - high) * (maxCount - high)) / (range * 2);
+            return one.map(([cos, sin], i) => {
+                const shape = [dropRate + (spillLow + spillHigh) * (cos - 1), (spillHigh - spillLow) * sin];
+                const value = mul(atHigh[i], shape);
+                return [value[0] + miss, value[1]];
+            });
+        }
+        const lowPart = low - minCount;
+        const highPart = maxCount - high;
+        const [low2, high2] = [lowPart * lowPart, highPart * highPart];
+        const density = dropRate / range;
+        const atLow = at(low);
+        return one.map(([cos, sin], i) => {
+            const c = (cos - 1) / 2;
+            const s = sin / 2;
+            const endLow = mul([lowPart + low2 * c, -low2 * s], atLow[i]);
+            const endHigh = mul([highPart + high2 * c, high2 * s], atHigh[i]);
+            const interior =
+                c > -1e-8 && Math.abs(s) < 1e-8
+                    ? [(high - low) * atLow[i][0], (high - low) * (atLow[i][1] + s * (high - low - 1))]
+                    : div([atHigh[i][0] - atLow[i][0], atHigh[i][1] - atLow[i][1]], [c * 2, s * 2]);
+            const middle = mul(interior, [1 + c, s]);
+            return [
+                miss + density * (endLow[0] + endHigh[0] + middle[0]),
+                density * (endLow[1] + endHigh[1] + middle[1]),
+            ];
+        });
+    }
+
+    const DROPS = [
+        { minCount: 1, maxCount: 1, dropRate: 0.5, price: 100 },
+        { minCount: 0.2, maxCount: 0.7, dropRate: 0.0003, price: 9e8 },
+        { minCount: 0.6, maxCount: 1.4, dropRate: 1, price: 41000 },
+        { minCount: 1.5, maxCount: 7.25, dropRate: 0.3, price: 55.5 },
+        { minCount: 120, maxCount: 480, dropRate: 0.9, price: 1 },
+        { minCount: 2, maxCount: 7, dropRate: 0.3, price: 0 },
+    ];
+
+    test.each([...DROPS])('a drop is the same to the last bit: %o', (drop) => {
+        for (const scale of [0, 1e-9, 3.7e-6]) {
+            const typed = dropCF(drop)(64, scale);
+            expect(pairs(typed)).toEqual(pairDropCF(drop, 64, scale));
+        }
+    });
+
+    test('products and powers of drops are the same to the last bit', () => {
+        const product = DROPS.map((drop) => pairDropCF(drop, 64, 2e-7)).reduce((a, b) => a.map((v, i) => mul(v, b[i])));
+        const typed = powCF(multiplyCFs(DROPS.map(dropCF)), 1234.5)(64, 2e-7);
+        expect(pairs(typed)).toEqual(product.map((value) => pow(value, 1234.5)));
+    });
+
+    test('an analysis is not changed by the vectors an earlier one used', () => {
+        const session = (seed) => ({
+            spawnInfo: {
+                spawns: [
+                    { combatMonsterHrid: '/monsters/a', rate: 3, strength: 1 },
+                    { combatMonsterHrid: '/monsters/b', rate: 1, strength: 2 },
+                ],
+                maxSpawnCount: 3,
+                maxTotalStrength: 4,
+            },
+            monsterDrops: { '/monsters/a': DROPS.slice(seed), '/monsters/b': DROPS.slice(0, seed) },
+            normalCount: 250,
+            bossDrops: { '/monsters/c': DROPS.slice(1, 3) },
+            bossCount: 25,
+        });
+        const alone = [1, 2, 3].map((seed) => sessionLuck(session(seed), 4e6).percentile);
+        expect([3, 1, 2, 1, 3].map((seed) => sessionLuck(session(seed), 4e6).percentile)).toEqual(
+            [3, 1, 2, 1, 3].map((seed) => alone[seed - 1])
+        );
+    });
+
+    test('a function that throws part way leaves the next analysis untouched', () => {
+        const cf = dropCF(DROPS[0]);
+        const before = invertToCDF(cf, 1e3).cdf(50);
+        const broken = (samples) => ({ re: new Float64Array(samples).fill(NaN), im: new Float64Array(samples) });
+        expect(() => invertToCDF(multiplyCFs([cf, broken]), 1e3)).toThrow('non-finite');
+        expect(invertToCDF(cf, 1e3).cdf(50)).toBe(before);
     });
 });

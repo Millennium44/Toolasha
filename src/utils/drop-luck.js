@@ -39,13 +39,13 @@
  */
 
 import {
-    cMul,
-    cDiv,
-    cPow,
+    vecBlank,
     vecConstant,
     vecMulEq,
     vecScaleEq,
     vecAddMulEq,
+    vecRelease,
+    withVectorPool,
     unitPowers,
     fftInPlace,
     binarySearch,
@@ -54,8 +54,9 @@ import {
 /**
  * A characteristic function, as this file represents one: given a sample count
  * and a frequency scale, it returns the function evaluated at that many evenly
- * spaced frequencies.
- * @typedef {(samples: number, scale: number) => Array<[number, number]>} CharacteristicFunction
+ * spaced frequencies. The vector is the caller's to change and to hand back, so a
+ * function must make a new one each time rather than keep and return its own.
+ * @typedef {(samples: number, scale: number) => import('./complex-fft.js').ComplexVector} CharacteristicFunction
  */
 
 /** Knobs for the transform. Defaults chosen to be accurate rather than quick. */
@@ -96,7 +97,9 @@ export function multiplyCFs(functions) {
     return (samples, scale) => {
         const product = functions[0](samples, scale);
         for (let i = 1; i < functions.length; i++) {
-            vecMulEq(product, functions[i](samples, scale));
+            const factor = functions[i](samples, scale);
+            vecMulEq(product, factor);
+            vecRelease(factor);
         }
         return product;
     };
@@ -116,7 +119,13 @@ export function multiplyCFs(functions) {
 export function powCF(cf, n) {
     return (samples, scale) => {
         const values = cf(samples, scale);
-        for (let i = 0; i < samples; i++) values[i] = cPow(values[i], n);
+        const { re, im } = values;
+        for (let i = 0; i < samples; i++) {
+            const argument = Math.atan2(im[i], re[i]) * n;
+            const magnitude = Math.pow(re[i] * re[i] + im[i] * im[i], n / 2);
+            re[i] = magnitude * Math.cos(argument);
+            im[i] = magnitude * Math.sin(argument);
+        }
         return values;
     };
 }
@@ -162,13 +171,19 @@ export function dropCF(drop) {
 
         return (samples, scale) => {
             const base = 2 * Math.PI * scale * price;
-            const [cosHigh1, sinHigh1] = unitPowers(base * (high + 1), samples);
-            const [cosHigh, sinHigh] = unitPowers(base * high, samples);
+            const atHigh1 = unitPowers(base * (high + 1), samples);
+            const atHigh = unitPowers(base * high, samples);
+            const { re: cosHigh1, im: sinHigh1 } = atHigh1;
+            const { re: cosHigh, im: sinHigh } = atHigh;
 
-            const values = new Array(samples);
+            const values = vecBlank(samples);
+            const { re, im } = values;
             for (let i = 0; i < samples; i++) {
-                values[i] = [cosHigh1[i] * upper + cosHigh[i] * lower + miss, sinHigh1[i] * upper + sinHigh[i] * lower];
+                re[i] = cosHigh1[i] * upper + cosHigh[i] * lower + miss;
+                im[i] = sinHigh1[i] * upper + sinHigh[i] * lower;
             }
+            vecRelease(atHigh1);
+            vecRelease(atHigh);
             return values;
         };
     }
@@ -180,15 +195,21 @@ export function dropCF(drop) {
 
         return (samples, scale) => {
             const base = 2 * Math.PI * scale * price;
-            const [cos, sin] = unitPowers(base, samples);
-            const [cosHigh, sinHigh] = unitPowers(base * high, samples);
+            const atOne = unitPowers(base, samples);
+            const atHigh = unitPowers(base * high, samples);
+            const { re: cos, im: sin } = atOne;
+            const { re: cosHigh, im: sinHigh } = atHigh;
 
-            const values = new Array(samples);
+            const values = vecBlank(samples);
+            const { re, im } = values;
             for (let i = 0; i < samples; i++) {
-                const shape = [dropRate + (spillLow + spillHigh) * (cos[i] - 1), (spillHigh - spillLow) * sin[i]];
-                values[i] = cMul([cosHigh[i], sinHigh[i]], shape);
-                values[i][0] += miss;
+                const shapeRe = dropRate + (spillLow + spillHigh) * (cos[i] - 1);
+                const shapeIm = (spillHigh - spillLow) * sin[i];
+                re[i] = cosHigh[i] * shapeRe - sinHigh[i] * shapeIm + miss;
+                im[i] = cosHigh[i] * shapeIm + sinHigh[i] * shapeRe;
             }
+            vecRelease(atOne);
+            vecRelease(atHigh);
             return values;
         };
     }
@@ -202,33 +223,59 @@ export function dropCF(drop) {
 
     return (samples, scale) => {
         const base = 2 * Math.PI * scale * price;
-        const [cos, sin] = unitPowers(base, samples);
-        const [cosHigh, sinHigh] = unitPowers(base * high, samples);
-        const [cosLow, sinLow] = unitPowers(base * low, samples);
+        const atOne = unitPowers(base, samples);
+        const atHigh = unitPowers(base * high, samples);
+        const atLow = unitPowers(base * low, samples);
+        const { re: cos, im: sin } = atOne;
+        const { re: cosHigh, im: sinHigh } = atHigh;
+        const { re: cosLow, im: sinLow } = atLow;
 
-        const values = new Array(samples);
+        const values = vecBlank(samples);
+        const { re, im } = values;
+        // Complex products and one quotient, written out so that no element allocates a pair
         for (let i = 0; i < samples; i++) {
             const halfCosStep = (cos[i] - 1) / 2;
             const halfSinStep = sin[i] / 2;
-            const atLow = [cosLow[i], sinLow[i]];
-            const atHigh = [cosHigh[i], sinHigh[i]];
+            const lowRe = cosLow[i];
+            const lowIm = sinLow[i];
+            const highRe = cosHigh[i];
+            const highIm = sinHigh[i];
 
-            const endLow = cMul([lowPart + lowPart2 * halfCosStep, -lowPart2 * halfSinStep], atLow);
-            const endHigh = cMul([highPart + highPart2 * halfCosStep, highPart2 * halfSinStep], atHigh);
+            const endLowA = lowPart + lowPart2 * halfCosStep;
+            const endLowB = -lowPart2 * halfSinStep;
+            const endLowRe = endLowA * lowRe - endLowB * lowIm;
+            const endLowIm = endLowA * lowIm + endLowB * lowRe;
+
+            const endHighA = highPart + highPart2 * halfCosStep;
+            const endHighB = highPart2 * halfSinStep;
+            const endHighRe = endHighA * highRe - endHighB * highIm;
+            const endHighIm = endHighA * highIm + endHighB * highRe;
 
             // The interior sums as a geometric series, except at zero frequency
             // where the ratio is one and the closed form divides by nothing
-            const atZeroFrequency = halfCosStep > -epsilon && Math.abs(halfSinStep) < epsilon;
-            const interior = atZeroFrequency
-                ? [(high - low) * atLow[0], (high - low) * (atLow[1] + halfSinStep * (high - low - 1))]
-                : cDiv([atHigh[0] - atLow[0], atHigh[1] - atLow[1]], [halfCosStep * 2, halfSinStep * 2]);
-            const middle = cMul(interior, [1 + halfCosStep, halfSinStep]);
+            let interiorRe;
+            let interiorIm;
+            if (halfCosStep > -epsilon && Math.abs(halfSinStep) < epsilon) {
+                interiorRe = (high - low) * lowRe;
+                interiorIm = (high - low) * (lowIm + halfSinStep * (high - low - 1));
+            } else {
+                const stepRe = halfCosStep * 2;
+                const stepIm = halfSinStep * 2;
+                const spanRe = highRe - lowRe;
+                const spanIm = highIm - lowIm;
+                const magnitude = stepRe * stepRe + stepIm * stepIm;
+                interiorRe = (spanRe * stepRe + spanIm * stepIm) / magnitude;
+                interiorIm = (spanIm * stepRe - spanRe * stepIm) / magnitude;
+            }
+            const middleRe = interiorRe * (1 + halfCosStep) - interiorIm * halfSinStep;
+            const middleIm = interiorRe * halfSinStep + interiorIm * (1 + halfCosStep);
 
-            values[i] = [
-                miss + density * (endLow[0] + endHigh[0] + middle[0]),
-                density * (endLow[1] + endHigh[1] + middle[1]),
-            ];
+            re[i] = miss + density * (endLowRe + endHighRe + middleRe);
+            im[i] = density * (endLowIm + endHighIm + middleIm);
         }
+        vecRelease(atOne);
+        vecRelease(atHigh);
+        vecRelease(atLow);
         return values;
     };
 }
@@ -259,30 +306,32 @@ function invertOverWindow(cf, samples, scale, options = {}) {
     const n = samples * padding;
 
     const values = cf(samples, scale * (1 - guardBand));
-    const re = new Array(n).fill(0);
-    const im = new Array(n).fill(0);
+    const re = new Float64Array(n);
+    const im = new Float64Array(n);
     for (let i = 0; i < samples; i++) {
-        if (!Number.isFinite(values[i][0]) || !Number.isFinite(values[i][1])) {
+        if (!Number.isFinite(values.re[i]) || !Number.isFinite(values.im[i])) {
             throw new Error('Characteristic function produced a non-finite value');
         }
-        re[i] = values[i][0];
-        im[i] = values[i][1];
     }
+    re.set(values.re);
+    im.set(values.im);
+    vecRelease(values);
 
     fftInPlace(re, im);
 
     // The zero frequency carries the whole mass and would swamp everything else;
     // removing a half from every bin is the discrete form of dropping it
     for (let i = 0; i < n; i++) re[i] -= 0.5;
-    const total = re.reduce((sum, x) => sum + x, 0);
+    let total = 0;
+    for (let i = 0; i < n; i++) total += re[i];
     if (Math.abs(total) < 1e-10) throw new Error('Transform came back empty');
     for (let i = 0; i < n; i++) re[i] /= total;
 
-    const cdf = new Array(n);
+    const cdf = new Float64Array(n);
     cdf[0] = (re[0] + re[n - 1]) / 2;
     for (let i = 1; i < n; i++) cdf[i] = cdf[i - 1] + (re[i] + re[i - 1]) / 2;
 
-    const smoothed = circularMovingMedian(cdf, padding);
+    const smoothed = circularMovingMedian(cdf);
     const offset = smoothed[Math.floor(n * (1 - guardBand))] - 1;
     for (let i = 0; i < n; i++) smoothed[i] -= offset;
     for (let i = 1; i < n; i++) if (smoothed[i] < smoothed[i - 1]) smoothed[i] = smoothed[i - 1];
@@ -291,25 +340,29 @@ function invertOverWindow(cf, samples, scale, options = {}) {
 }
 
 /**
- * A moving median that wraps, treating the sequence as one period of something
- * that climbs by one each time round — which is what a CDF read off a periodic
- * transform is.
- * @param {number[]} values - The sequence
- * @param {number} radius - Half-width of the window
- * @returns {number[]} Smoothed copy
+ * A moving median over four samples (two before the midpoint, two after) that
+ * wraps, treating the sequence as one period of something that climbs by one each
+ * time round — which is what a CDF read off a periodic transform is.
+ * @param {Float64Array} values - The sequence, at least four long
+ * @returns {Float64Array} Smoothed copy
  */
-function circularMovingMedian(values, radius) {
+function circularMovingMedian(values) {
     const n = values.length;
-    const out = new Array(n);
+    const out = new Float64Array(n);
+    const at = (j) => (j < 0 ? values[j + n] - 1 : j >= n ? values[j - n] + 1 : values[j]);
 
+    let a = at(-1);
+    let b = at(0);
+    let c = at(1);
     for (let i = 0; i < n; i++) {
-        const window = [];
-        for (let j = i - radius + 1; j <= i + radius; j++) {
-            const wrapped = values[((j % n) + n) % n];
-            window.push(j < 0 ? wrapped - 1 : j >= n ? wrapped + 1 : wrapped);
-        }
-        window.sort((a, b) => a - b);
-        out[i] = (window[radius - 1] + window[radius]) / 2;
+        const d = at(i + 2);
+        // Four values less the smallest and the largest: the median is the mean of the two left
+        const lowPair = Math.max(Math.min(a, b), Math.min(c, d));
+        const highPair = Math.min(Math.max(a, b), Math.max(c, d));
+        out[i] = (lowPair + highPair) / 2;
+        a = b;
+        b = c;
+        c = d;
     }
     return out;
 }
@@ -320,7 +373,7 @@ function circularMovingMedian(values, radius) {
  * Cubic rather than linear because the answer is a percentile, and linear
  * interpolation of a curve this smooth leaves visible steps in one.
  *
- * @param {number[]} cdf - Sampled CDF
+ * @param {Float64Array} cdf - Sampled CDF
  * @param {number} x - Position in [0, 1] across the usable part of the window
  * @param {number} guardBand - Fraction reserved against wrap-around
  * @returns {number} Probability in [0, 1]
@@ -366,6 +419,17 @@ function interpolateCDF(cdf, x, guardBand) {
  *   settled on, and the CDF over income
  */
 export function invertToCDF(cf, startingLimit, options = {}) {
+    return withVectorPool(() => searchAndInvert(cf, startingLimit, options));
+}
+
+/**
+ * The work of {@link invertToCDF}, which lends it a pool of vectors.
+ * @param {CharacteristicFunction} cf - As `invertToCDF`
+ * @param {number} startingLimit - As `invertToCDF`
+ * @param {Object} options - As `invertToCDF`
+ * @returns {{limit: number, cdf: (income: number) => number}} As `invertToCDF`
+ */
+function searchAndInvert(cf, startingLimit, options) {
     const settings = { ...LUCK_DEFAULTS, ...options };
     let limit = startingLimit;
 
@@ -484,6 +548,8 @@ export function waveCF(spawnInfo, monsterDrops) {
                 vecAddMulEq(values[id], values[edge.to], weighted[edge.hrid]);
             }
         }
+        for (const vector of Object.values(weighted)) vecRelease(vector);
+        for (let id = 1; id < values.length; id++) vecRelease(values[id]);
         return values[0];
     };
 }
@@ -589,7 +655,7 @@ function percentileWithoutDearer(session, income, options) {
     if (!held) return null;
 
     const cf = sessionCF(cheap);
-    const chance = cf(LUCK_DEFAULTS.searchSamples, 0)[0][0];
+    const chance = cf(LUCK_DEFAULTS.searchSamples, 0).re[0];
     if (!(chance > 1e-9)) return 0;
     // Nothing left that could pay: every such session paid zero, a tie
     if (!left) return income > 0 ? chance : chance / 2;

@@ -1,13 +1,13 @@
 import { describe, test, expect } from 'vitest';
 import {
-    cMul,
-    cDiv,
-    cPow,
     vecConstant,
     vecMulEq,
     vecScaleEq,
     vecAddMulEq,
     unitPowers,
+    vecRelease,
+    vecZero,
+    withVectorPool,
     fftInPlace,
     binarySearch,
 } from './complex-fft.js';
@@ -29,77 +29,57 @@ function naiveDFT(re, im) {
     return [outRe, outIm];
 }
 
-describe('complex arithmetic', () => {
-    test('multiplies', () => {
-        expect(cMul([1, 2], [3, 4])).toEqual([-5, 10]);
-        expect(cMul([0, 1], [0, 1])).toEqual([-1, 0]);
-    });
-
-    test('divides back to what was multiplied', () => {
-        const [re, im] = cDiv(cMul([3, -7], [2, 5]), [2, 5]);
-        expect(re).toBeCloseTo(3, 12);
-        expect(im).toBeCloseTo(-7, 12);
-    });
-
-    test('raises to a power', () => {
-        const [re, im] = cPow([0, 1], 2);
-        expect(re).toBeCloseTo(-1, 12);
-        expect(im).toBeCloseTo(0, 12);
-    });
-
-    test('a fractional power lands halfway round', () => {
-        // The CF layer raises a wave's characteristic function to the number of
-        // waves, which is not always whole
-        const [re, im] = cPow([-1, 0], 0.5);
-        expect(re).toBeCloseTo(0, 12);
-        expect(im).toBeCloseTo(1, 12);
-    });
+/** A vector from its [re, im] elements */
+const vector = (...elements) => ({
+    re: Float64Array.from(elements, ([re]) => re),
+    im: Float64Array.from(elements, ([, im]) => im),
 });
 
 describe('vector operations', () => {
     test('builds a constant vector of any length', () => {
         // Not just multiples of four — the version this was ported from unrolled
         // by four and wrote past the end of anything else
-        expect(vecConstant(3, 2)).toEqual([
-            [2, 0],
-            [2, 0],
-            [2, 0],
-        ]);
-        expect(vecConstant(5, 1)).toHaveLength(5);
+        expect(vecConstant(3, 2)).toEqual(vector([2, 0], [2, 0], [2, 0]));
+        expect(vecConstant(5, 1).re).toHaveLength(5);
     });
 
     test('multiplies elementwise in place', () => {
-        const target = [
-            [1, 2],
-            [3, 4],
-        ];
-        expect(
-            vecMulEq(target, [
-                [5, 6],
-                [7, 8],
-            ])
-        ).toBe(target);
-        expect(target).toEqual([
-            [-7, 16],
-            [-11, 52],
-        ]);
+        const target = vector([1, 2], [3, 4]);
+        expect(vecMulEq(target, vector([5, 6], [7, 8]))).toBe(target);
+        expect(target).toEqual(vector([-7, 16], [-11, 52]));
     });
 
     test('scales in place', () => {
-        expect(vecScaleEq([[1, 2]], 3)).toEqual([[3, 6]]);
+        expect(vecScaleEq(vector([1, 2]), 3)).toEqual(vector([3, 6]));
     });
 
     test('accumulates a product in place', () => {
-        const target = [[1, 1]];
-        vecAddMulEq(target, [[2, 0]], [[0, 3]]);
-        expect(target).toEqual([[1, 7]]);
+        const target = vector([1, 1]);
+        vecAddMulEq(target, vector([2, 0]), vector([0, 3]));
+        expect(target).toEqual(vector([1, 7]));
+    });
+
+    test('a dropped vector is handed out again inside a pool, cleared, and never outside one', () => {
+        const loose = vecConstant(4, 9);
+        vecRelease(loose);
+        expect(vecZero(4)).not.toBe(loose);
+
+        const [spare, longer, reused] = withVectorPool(() => {
+            const a = vecConstant(4, 9);
+            vecRelease(a);
+            return [a, vecZero(8), vecZero(4)];
+        });
+        expect(reused).toBe(spare);
+        expect([...reused.re, ...reused.im]).toEqual(new Array(8).fill(0));
+        expect(longer.re).toHaveLength(8);
+        expect(withVectorPool(() => vecZero(4))).not.toBe(spare);
     });
 });
 
 describe('unitPowers', () => {
     test('matches direct trigonometry across a long table', () => {
         // The recurrence trades accuracy for speed; this pins how much
-        const [cos, sin] = unitPowers(1.0, 4096);
+        const { re: cos, im: sin } = unitPowers(1.0, 4096);
         let worst = 0;
         for (let k = 0; k < 4096; k++) {
             worst = Math.max(worst, Math.abs(cos[k] - Math.cos(k)), Math.abs(sin[k] - Math.sin(k)));
@@ -108,7 +88,7 @@ describe('unitPowers', () => {
     });
 
     test('starts at one', () => {
-        const [cos, sin] = unitPowers(0.7, 8);
+        const { re: cos, im: sin } = unitPowers(0.7, 8);
         expect(cos[0]).toBe(1);
         expect(sin[0]).toBe(0);
     });

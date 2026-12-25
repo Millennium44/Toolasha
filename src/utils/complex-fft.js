@@ -6,86 +6,110 @@
  * ugly in the value domain and a plain product in the frequency one. Getting a
  * distribution back out at the end is one inverse transform.
  *
- * Complex numbers are `[re, im]` pairs rather than objects or parallel typed
- * arrays. Pairs allocate more than typed arrays would, and if the luck analysis
- * ever needs to get faster this is the first place to look — but the transform
- * itself, which is where the array is longest, runs on plain number arrays.
+ * A vector of complex numbers is two parallel typed arrays. One `[re, im]` pair per
+ * element meant some 4096 small arrays for every drop of every monster, every 30
+ * seconds, for every party member.
  *
  * Ported from MWI Combat Suite by Frotty (MIT) — see
  * `third-party/mwi-combat-suite/` and `docs/THIRD-PARTY-LICENSES.md`.
  */
 
-/** @typedef {[number, number]} Complex - A complex number as [real, imaginary] */
+/** @typedef {{re: Float64Array, im: Float64Array}} ComplexVector - Complex numbers as parallel arrays */
+
+/** Vectors to hand out again by length, while {@link withVectorPool} runs; null outside it */
+let pool = null;
 
 /**
- * @param {Complex} a - Left
- * @param {Complex} b - Right
- * @returns {Complex} a × b
+ * Run something that makes and drops many vectors of one length, handing dropped ones out again.
+ * A new 4096-entry vector is 64 KB of fresh memory, and touching it for the first time costs more than the
+ * arithmetic done on it. The pool lasts for the call only, so nothing is held between analyses.
+ * @template T
+ * @param {() => T} work - Synchronous work
+ * @returns {T} What `work` returned
  */
-export function cMul(a, b) {
-    return [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
+export function withVectorPool(work) {
+    if (pool) return work();
+    pool = new Map();
+    try {
+        return work();
+    } finally {
+        pool = null;
+    }
 }
 
 /**
- * @param {Complex} a - Numerator
- * @param {Complex} b - Denominator
- * @returns {Complex} a ÷ b
+ * Hand back a vector nothing will read again. Does nothing outside {@link withVectorPool}.
+ * @param {ComplexVector} vector
  */
-export function cDiv(a, b) {
-    const magnitude = b[0] * b[0] + b[1] * b[1];
-    return [(a[0] * b[0] + a[1] * b[1]) / magnitude, (a[1] * b[0] - a[0] * b[1]) / magnitude];
+export function vecRelease(vector) {
+    if (!pool) return;
+    const spares = pool.get(vector.re.length);
+    if (spares) spares.push(vector);
+    else pool.set(vector.re.length, [vector]);
 }
 
 /**
- * A complex number to a real power, via polar form.
- * @param {Complex} c - Base
- * @param {number} x - Exponent
- * @returns {Complex} c^x
+ * A vector with anything in it, for a caller that writes every element.
+ * @param {number} n - Length
+ * @returns {ComplexVector} The vector
  */
-export function cPow(c, x) {
-    const argument = Math.atan2(c[1], c[0]) * x;
-    const magnitude = Math.pow(c[0] * c[0] + c[1] * c[1], x / 2);
-    return [magnitude * Math.cos(argument), magnitude * Math.sin(argument)];
+export function vecBlank(n) {
+    return pool?.get(n)?.pop() ?? { re: new Float64Array(n), im: new Float64Array(n) };
+}
+
+/**
+ * A vector of complex numbers, all zero.
+ * @param {number} n - Length
+ * @returns {ComplexVector} The vector
+ */
+export function vecZero(n) {
+    const vector = vecBlank(n);
+    vector.re.fill(0);
+    vector.im.fill(0);
+    return vector;
 }
 
 /**
  * A vector of `n` copies of a real number.
  * @param {number} n - Length
  * @param {number} value - The real part; imaginary is zero
- * @returns {Complex[]} The vector
+ * @returns {ComplexVector} The vector
  */
 export function vecConstant(n, value) {
-    const vector = new Array(n);
-    for (let i = 0; i < n; i++) vector[i] = [value, 0];
+    const vector = vecBlank(n);
+    vector.re.fill(value);
+    vector.im.fill(0);
     return vector;
 }
 
 /**
  * Multiply a vector by another, in place.
- * @param {Complex[]} target - Mutated and returned
- * @param {Complex[]} other - Multiplier
- * @returns {Complex[]} target
+ * @param {ComplexVector} target - Mutated and returned
+ * @param {ComplexVector} other - Multiplier
+ * @returns {ComplexVector} target
  */
 export function vecMulEq(target, other) {
-    for (let i = 0; i < target.length; i++) {
-        const re = target[i][0] * other[i][0] - target[i][1] * other[i][1];
-        const im = target[i][0] * other[i][1] + target[i][1] * other[i][0];
-        target[i][0] = re;
-        target[i][1] = im;
+    const { re, im } = target;
+    const { re: otherRe, im: otherIm } = other;
+    for (let i = 0; i < re.length; i++) {
+        const nextRe = re[i] * otherRe[i] - im[i] * otherIm[i];
+        im[i] = re[i] * otherIm[i] + im[i] * otherRe[i];
+        re[i] = nextRe;
     }
     return target;
 }
 
 /**
  * Scale a vector by a real number, in place.
- * @param {Complex[]} target - Mutated and returned
+ * @param {ComplexVector} target - Mutated and returned
  * @param {number} scale - Multiplier
- * @returns {Complex[]} target
+ * @returns {ComplexVector} target
  */
 export function vecScaleEq(target, scale) {
-    for (let i = 0; i < target.length; i++) {
-        target[i][0] *= scale;
-        target[i][1] *= scale;
+    const { re, im } = target;
+    for (let i = 0; i < re.length; i++) {
+        re[i] *= scale;
+        im[i] *= scale;
     }
     return target;
 }
@@ -94,15 +118,18 @@ export function vecScaleEq(target, scale) {
  * Add the elementwise product of two vectors into a third, in place.
  * The inner step of the wave transition graph, where each state accumulates its
  * successors weighted by the monster that leads to them.
- * @param {Complex[]} target - Mutated and returned
- * @param {Complex[]} a - One factor
- * @param {Complex[]} b - The other
- * @returns {Complex[]} target
+ * @param {ComplexVector} target - Mutated and returned
+ * @param {ComplexVector} a - One factor
+ * @param {ComplexVector} b - The other
+ * @returns {ComplexVector} target
  */
 export function vecAddMulEq(target, a, b) {
-    for (let i = 0; i < target.length; i++) {
-        target[i][0] += a[i][0] * b[i][0] - a[i][1] * b[i][1];
-        target[i][1] += a[i][0] * b[i][1] + a[i][1] * b[i][0];
+    const { re, im } = target;
+    const { re: aRe, im: aIm } = a;
+    const { re: bRe, im: bIm } = b;
+    for (let i = 0; i < re.length; i++) {
+        re[i] += aRe[i] * bRe[i] - aIm[i] * bIm[i];
+        im[i] += aRe[i] * bIm[i] + aIm[i] * bRe[i];
     }
     return target;
 }
@@ -120,15 +147,15 @@ export function vecAddMulEq(target, a, b) {
  *
  * @param {number} angle - The base angle in radians
  * @param {number} n - How many powers; must be a positive multiple of 4
- * @returns {[number[], number[]]} [cosines, sines]
+ * @returns {ComplexVector} Cosines in `re`, sines in `im`
  */
 export function unitPowers(angle, n) {
     if (!Number.isInteger(n) || n < 4 || n % 4 !== 0) {
         throw new Error(`unitPowers needs a positive multiple of 4, got ${n}`);
     }
 
-    const cos = new Array(n);
-    const sin = new Array(n);
+    const powers = vecBlank(n);
+    const { re: cos, im: sin } = powers;
     cos[0] = 1;
     sin[0] = 0;
     cos[1] = Math.cos(angle);
@@ -154,7 +181,7 @@ export function unitPowers(angle, n) {
         sin[i + 3] = sin[j + 1] * cos[k + 2] + cos[j + 1] * sin[k + 2];
     }
 
-    return [cos, sin];
+    return powers;
 }
 
 /**
@@ -163,8 +190,8 @@ export function unitPowers(angle, n) {
  * Decimation in time: the bit-reversal permutation first, then log₂(n) passes of
  * butterflies over doubling block sizes.
  *
- * @param {number[]} re - Real parts, mutated in place
- * @param {number[]} im - Imaginary parts, mutated in place; same length as `re`
+ * @param {Float64Array|number[]} re - Real parts, mutated in place
+ * @param {Float64Array|number[]} im - Imaginary parts, mutated in place; same length as `re`
  */
 export function fftInPlace(re, im) {
     const n = re.length;
@@ -174,8 +201,12 @@ export function fftInPlace(re, im) {
 
     for (let i = 0, j = 0; i < n; i++) {
         if (i < j) {
-            [re[i], re[j]] = [re[j], re[i]];
-            [im[i], im[j]] = [im[j], im[i]];
+            const swapRe = re[i];
+            re[i] = re[j];
+            re[j] = swapRe;
+            const swapIm = im[i];
+            im[i] = im[j];
+            im[j] = swapIm;
         }
         let k = n >> 1;
         while (k > 0 && k <= j) {
@@ -185,17 +216,28 @@ export function fftInPlace(re, im) {
         j += k;
     }
 
+    const twiddleRe = new Float64Array(n >> 1);
+    const twiddleIm = new Float64Array(n >> 1);
     for (let len = 2; len <= n; len <<= 1) {
         const half = len >> 1;
         const step = (-2 * Math.PI) / len;
         const stepRe = Math.cos(step);
         const stepIm = Math.sin(step);
 
-        for (let start = 0; start < n; start += len) {
-            let wRe = 1;
-            let wIm = 0;
+        // The twiddle factors are the same for every block of this length, so they are worked out once
+        twiddleRe[0] = 1;
+        twiddleIm[0] = 0;
+        for (let offset = 1; offset < half; offset++) {
+            const wRe = twiddleRe[offset - 1];
+            const wIm = twiddleIm[offset - 1];
+            twiddleRe[offset] = wRe * stepRe - wIm * stepIm;
+            twiddleIm[offset] = wRe * stepIm + wIm * stepRe;
+        }
 
+        for (let start = 0; start < n; start += len) {
             for (let offset = 0; offset < half; offset++) {
+                const wRe = twiddleRe[offset];
+                const wIm = twiddleIm[offset];
                 const lo = start + offset;
                 const hi = lo + half;
                 const tRe = wRe * re[hi] - wIm * im[hi];
@@ -205,10 +247,6 @@ export function fftInPlace(re, im) {
                 im[hi] = im[lo] - tIm;
                 re[lo] += tRe;
                 im[lo] += tIm;
-
-                const nextWRe = wRe * stepRe - wIm * stepIm;
-                wIm = wRe * stepIm + wIm * stepRe;
-                wRe = nextWRe;
             }
         }
     }

@@ -60,7 +60,7 @@
  */
 
 import { multiplyCFs, powCF, dropCF, invertToCDF } from './drop-luck.js';
-import { unitPowers } from './complex-fft.js';
+import { unitPowers, vecRelease, vecZero } from './complex-fft.js';
 
 /** Above this is a good run, below the mirror of it a bad one */
 const LUCKY_PERCENTILE = 0.75;
@@ -187,13 +187,16 @@ function gatheringDropCF(drop) {
 
     return (samples, scale) => {
         const base = 2 * Math.PI * scale * drop.price;
-        const values = Array.from({ length: samples }, () => [0, 0]);
+        const values = vecZero(samples);
+        const { re, im } = values;
         for (const [count, probability] of outcomes) {
-            const [cos, sin] = unitPowers(base * count, samples);
+            const powers = unitPowers(base * count, samples);
+            const { re: cos, im: sin } = powers;
             for (let i = 0; i < samples; i++) {
-                values[i][0] += probability * cos[i];
-                values[i][1] += probability * sin[i];
+                re[i] += probability * cos[i];
+                im[i] += probability * sin[i];
             }
+            vecRelease(powers);
         }
         return values;
     };
