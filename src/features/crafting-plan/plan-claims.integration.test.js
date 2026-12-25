@@ -142,6 +142,7 @@ vi.mock('../../utils/craft-start-eligibility.js', () => ({
     actionStartEligibility: () => ({ status: 'ready' }),
 }));
 vi.mock('../combat/loadout-snapshot.js', () => ({ default: {} }));
+vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => null, on: () => {}, off: () => {} } }));
 vi.mock('./crafting-plan-calculator.js', async (importOriginal) => ({
     ...(await importOriginal()),
     getGourmetBonus: () => 0,
@@ -176,6 +177,7 @@ function planFor(itemHrid, quantity) {
 const ledger = await import('../../utils/inventory-reservations.js');
 const missingMats = await import('../actions/missing-materials-button.js');
 const { calculateMaterialRequirements } = await import('../../utils/material-calculator.js');
+const { unitsKeptForPlans } = await import('../market/bulk-sell-assistant.js');
 const { default: craftingPlanDisplay } = await import('./crafting-plan-display.js');
 const { default: craftingPlanWalk } = await import('./crafting-plan-walk.js');
 const { default: taskCraftingTrain } = await import('./task-crafting-train.js');
@@ -187,9 +189,9 @@ const settle = async () => {
 
 let panel = null;
 /** Close the panel on screen and open one for another craft, as the game does */
-async function openPanel(actionHrid, count, { land = true } = {}) {
+async function openPanel(actionHrid, count, { land = true, trip = null } = {}) {
     closePanel();
-    world.bill = null;
+    world.bill = trip;
     panel = document.createElement('div');
     panel.className = 'SkillActionDetail_skillActionDetail__1jHU4';
     panel.dataset.action = actionHrid;
@@ -198,6 +200,10 @@ async function openPanel(actionHrid, count, { land = true } = {}) {
     for (const subscriber of [...world.panelSubscribers]) subscriber({ panel, actionHrid });
     if (land) await settle();
     return panel;
+}
+/** The same, with the marketplace trip a plan sent the player on still open */
+async function openPanelKeepingTrip(actionHrid, count, trip) {
+    await openPanel(actionHrid, count, { trip });
 }
 function closePanel() {
     panel?.remove();
@@ -417,6 +423,131 @@ describe('a plan claims all it needs, so no other plan is promised the same item
     });
 });
 
+describe('a queued step of a plan is not taken off the bag on top of that plan’s claim', () => {
+    const QUIVER = 'craftingPlan:/items/quiver';
+    const LOG = '/items/log';
+    const LUMBER = '/actions/crafting/lumber';
+    const QUIVERS = '/actions/crafting/quiver';
+    const BOW = '/actions/crafting/bow';
+    const queue = (...entries) => {
+        world.queue = entries.map(([actionHrid, maxCount]) => ({
+            actionHrid,
+            hasMaxCount: true,
+            maxCount,
+            currentCount: 0,
+        }));
+    };
+    const claim = (owner, count, actions) => ledger.reserve(owner, [{ itemHrid: LOG, count }], { actions });
+    /** Logs an unrelated craft's Missing Mats button is told to buy, wanting every log in the bag */
+    const freeToCrossbow = async () => {
+        // The lumber panel is drawn for 500 (1,000 logs): what it lacks is what is not free to it
+        await openPanel(LUMBER, 500);
+        return 1000 - (missingToBuy().log || 0);
+    };
+
+    beforeEach(() => {
+        world.bag = { [LOG]: 1000, '/items/string': 5000, '/items/glue': 5000 };
+        world.bill = null;
+    });
+
+    test.each([
+        ['less than the claim', 200, 500],
+        ['equal to the claim', 500, 500],
+        ['more than the claim', 700, 300],
+        ['nothing', 0, 500],
+    ])('queued %s: %i quivers queued on a 500 log claim leave %i free', async (_name, queued, free) => {
+        world.bag['/items/string'] = 0;
+        await openPanel(QUIVERS, 500);
+        await press('Buy Missing Materials');
+        expect(claimsOf(QUIVER)[LOG]).toBe(500);
+        const billed = world.bill;
+        if (queued) queue([QUIVERS, queued]);
+        // The trip for the quivers is still open, so its claim stands
+        closePanel();
+        await openPanelKeepingTrip(LUMBER, 500, billed);
+        expect(1000 - (missingToBuy().log || 0)).toBe(free);
+        expect(1000 - unitsKeptForPlans(LOG)).toBe(free);
+    });
+
+    test('an action no plan has, and a claim no plan of the queued action made, both count', async () => {
+        await claim('goal:1', 300, []);
+        await claim('elsewhere', 200, [QUIVERS]);
+        queue([BOW, 100]);
+        expect(await freeToCrossbow()).toBe(400);
+        expect(unitsKeptForPlans(LOG)).toBe(600);
+    });
+
+    test('two plans sharing a queued step still each keep their own logs', async () => {
+        await claim('a', 300, [QUIVERS, BOW]);
+        await claim('b', 300, [QUIVERS]);
+        for (const [queued, kept] of [
+            [200, 600],
+            [600, 600],
+            [700, 700],
+        ]) {
+            queue([QUIVERS, queued]);
+            expect(await freeToCrossbow()).toBe(1000 - kept);
+        }
+        // The shared step covers b, which has no other, and a’s own step covers a, whichever is queued first
+        for (const order of [
+            [
+                [QUIVERS, 300],
+                [BOW, 300],
+            ],
+            [
+                [BOW, 300],
+                [QUIVERS, 300],
+            ],
+        ]) {
+            queue(...order);
+            expect(await freeToCrossbow()).toBe(400);
+        }
+    });
+
+    test('the asker’s own plan: its claim is not counted, so its queued step is, once', async () => {
+        await claim('mine', 500, [LUMBER, QUIVERS]);
+        queue([QUIVERS, 300]);
+        expect(await freeToCrossbow()).toBe(700);
+    });
+
+    test('a reader that leaves the queue out still takes the whole claim off', async () => {
+        await claim('a', 500, [QUIVERS]);
+        queue([QUIVERS, 500]);
+        const [log] = calculateMaterialRequirements(LUMBER, 500, false, { ownerId: 'missingMats' });
+        expect(log).toMatchObject({ queued: 0, reserved: 500, available: 500 });
+        world.settings.actions_missingMaterialsButton_ignoreQueue = true;
+        expect(await freeToCrossbow()).toBe(500);
+        expect(shoppingList()).toEqual({ log: 500 });
+    });
+
+    test('the shortfall note names only what the claim takes beyond the queue', async () => {
+        await claim('a', 500, [QUIVERS]);
+        queue([QUIVERS, 200]);
+        const [log] = calculateMaterialRequirements(LUMBER, 400, true, { ownerId: 'missingMats' });
+        expect(log).toMatchObject({ queued: 200, reserved: 300, available: 500, missing: 300 });
+        expect(log.reservedNote).toContain('300 reserved');
+        queue([QUIVERS, 500]);
+        const [covered] = calculateMaterialRequirements(LUMBER, 400, true, { ownerId: 'missingMats' });
+        expect(covered).toMatchObject({ queued: 500, available: 500, missing: 300 });
+        expect(covered.reserved).toBeUndefined();
+    });
+
+    test('a craft bill and an alchemy bill deduct them once too', async () => {
+        const toBuy = () => document.querySelector(`[data-item-hrid="${LOG}"]`)?.getAttribute('data-missing-quantity');
+        await claim('a', 500, [QUIVERS]);
+        queue([QUIVERS, 500]);
+        mountMarketplace();
+        await missingMats.openCraftBill([{ actionHrid: LUMBER, numActions: 400 }]);
+        await vi.waitFor(() => expect(toBuy()).toBe('300'));
+        missingMats.cleanup();
+        document.body.innerHTML = '';
+        missingMats.initialize();
+        mountMarketplace();
+        await missingMats.openAlchemyMissingMaterials(LOG, 'coinify', 800);
+        await vi.waitFor(() => expect(toBuy()).toBe('300'));
+    });
+});
+
 describe('random plans, bags, queues, walks and reloads', () => {
     /** Seeded, so a failure is the same run every time */
     const randomFrom = (seed) => () => {
@@ -456,6 +587,8 @@ describe('random plans, bags, queues, walks and reloads', () => {
             const jobs = new Map();
             let shown = null;
             let compared = 0;
+            let shared = 0;
+            let sharedByTwo = 0;
             const freeTo = (actions) => (item) => {
                 let left = bagOf(item);
                 for (const [owner, claim] of Object.entries(ledger.allReservations())) {
@@ -463,6 +596,39 @@ describe('random plans, bags, queues, walks and reloads', () => {
                     left -= claim.lines.find((line) => line.itemHrid === item)?.count || 0;
                 }
                 return Math.max(0, left);
+            };
+            /**
+             * Units the queue and the plans hold back from a craft of these actions: all the queue will use, all the
+             * other plans claim, less the most that can be the same units. That most is a cut: whichever queued
+             * steps are left whole, the rest can cover no more than the plans that have one of them claim.
+             */
+            const heldBack = (item, actions) => {
+                const queued = new Map();
+                for (const { actionHrid, maxCount } of world.queue) {
+                    const units = (RECIPES[actionHrid][1][item] || 0) * maxCount;
+                    if (units) queued.set(actionHrid, (queued.get(actionHrid) || 0) + units);
+                }
+                const claims = Object.entries(ledger.allReservations())
+                    .filter(([owner]) => !jobs.get(owner).some((action) => actions.includes(action)))
+                    .map(([owner, { lines }]) => [
+                        jobs.get(owner),
+                        lines.find((line) => line.itemHrid === item)?.count || 0,
+                    ]);
+                const sum = (list) => list.reduce((total, units) => total + units, 0);
+                const steps = [...queued.keys()];
+                let same = Infinity;
+                for (let cut = 0; cut < 2 ** steps.length; cut++) {
+                    const whole = steps.filter((_, i) => cut & (1 << i));
+                    const rest = steps.filter((step) => !whole.includes(step));
+                    const covered = claims.filter(([job]) => rest.some((step) => job.includes(step)));
+                    same = Math.min(
+                        same,
+                        sum(whole.map((step) => queued.get(step))) + sum(covered.map(([, units]) => units))
+                    );
+                }
+                if (same > 0) shared++;
+                if (same > 0 && claims.filter(([, units]) => units).length > 1) sharedByTwo++;
+                return sum([...queued.values()]) + sum(claims.map(([, units]) => units)) - same;
             };
             const checkClaim = (owner, crafts) =>
                 expect(claimsOf(owner)).toEqual(needOf(crafts, freeTo(crafts.map(([action]) => action))));
@@ -479,16 +645,15 @@ describe('random plans, bags, queues, walks and reloads', () => {
                     compared++;
                 }
                 const button = missingToBuy();
-                const queued = {};
-                for (const entry of world.queue) {
-                    for (const [item, per] of Object.entries(RECIPES[entry.actionHrid][1])) {
-                        queued[item] = (queued[item] || 0) + per * entry.maxCount;
-                    }
-                }
                 for (const [item, per] of Object.entries(RECIPES[action][1])) {
                     if (item === '/items/glue') continue;
-                    const toBuy = Math.max(0, per * count - Math.max(0, free(item) - (queued[item] || 0)));
+                    const taken = heldBack(item, [action]);
+                    const toBuy = Math.max(0, per * count - Math.max(0, bagOf(item) - taken));
                     expect([item, button[short(item)] || 0]).toEqual([item, toBuy]);
+                    compared++;
+                }
+                for (const item of ITEMS.slice(0, 4)) {
+                    expect([item, unitsKeptForPlans(item)]).toEqual([item, heldBack(item, [])]);
                     compared++;
                 }
             };
@@ -536,7 +701,7 @@ describe('random plans, bags, queues, walks and reloads', () => {
                     await settle();
                     if (done.kind === 'craft' && craftingPlanWalk.active) checkClaim(walking.owner, walking.crafts);
                 } else if (op === 7) {
-                    world.queue = Array.from({ length: roll(3) }, () => ({
+                    world.queue = Array.from({ length: roll(5) }, () => ({
                         actionHrid: ACTIONS[roll(ACTIONS.length)],
                         hasMaxCount: true,
                         maxCount: 1 + roll(8),
@@ -567,6 +732,9 @@ describe('random plans, bags, queues, walks and reloads', () => {
                 checkPanel();
             }
             expect(compared).toBeGreaterThan(200);
+            // Queued steps of a plan must have come up, not only queued steps of nothing
+            expect(shared).toBeGreaterThan(20);
+            expect(sharedByTwo).toBeGreaterThan(5);
         }
     );
 });

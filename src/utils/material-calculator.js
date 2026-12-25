@@ -66,14 +66,44 @@ export function affordableActions(available, perAction) {
     return Math.floor(ratio + ratio * 1e-12 + 1e-12);
 }
 
+/** Per {@link QueuedMaterials}: stock key to the units each queued action uses */
+const usesByAction = new WeakMap();
+
+/**
+ * What the action queue will use, as a map of stock key to units, that also remembers which action uses them: the
+ * reservation ledger needs that to tell a plan's own queued step from anyone else's.
+ */
+class QueuedMaterials extends Map {
+    /**
+     * @param {string} key - `itemHrid`, or `itemHrid@level` above +0
+     * @param {number} count - Units the action will use
+     * @param {string} actionHrid - The queued action
+     */
+    add(key, count, actionHrid) {
+        this.set(key, (this.get(key) || 0) + count);
+        if (!usesByAction.has(this)) usesByAction.set(this, {});
+        const uses = (usesByAction.get(this)[key] ??= {});
+        uses[actionHrid] = (uses[actionHrid] || 0) + count;
+    }
+
+    /**
+     * @param {string} key - Stock key
+     * @returns {Object<string, number>} Queued craft to the units of this stock it will use; alchemy and enhancing
+     *   are left out, since their action does not say which item it is for
+     */
+    byAction(key) {
+        return usesByAction.get(this)?.[key] || {};
+    }
+}
+
 /**
  * Calculate materials reserved by queued actions
  * @param {string} actionHrid - Action HRID to check queue for (optional - if null, calculates for ALL queued actions)
- * @returns {Map<string, number>} Map of itemHrid -> queued quantity (an upgrade item queued at an
- *   enhancement level above 0 is keyed `itemHrid@level`)
+ * @returns {QueuedMaterials} Map of itemHrid -> queued quantity (an upgrade item queued at an
+ *   enhancement level above 0 is keyed `itemHrid@level`); `byAction(key)` splits one by queued action
  */
 export function calculateQueuedMaterialsForAction(actionHrid = null) {
-    const queuedMaterials = new Map();
+    const queuedMaterials = new QueuedMaterials();
     const gameData = dataManager.getInitClientData();
 
     if (!gameData) {
@@ -144,8 +174,7 @@ export function calculateQueuedMaterialsForAction(actionHrid = null) {
                 const totalForAction = calculateTotalRequired(basePerAction, artisanBonus, actionCount, artisanMode);
 
                 // Add to queued total
-                const currentQueued = queuedMaterials.get(input.itemHrid) || 0;
-                queuedMaterials.set(input.itemHrid, currentQueued + totalForAction);
+                queuedMaterials.add(input.itemHrid, totalForAction, queuedAction.actionHrid);
             }
         }
 
@@ -159,8 +188,7 @@ export function calculateQueuedMaterialsForAction(actionHrid = null) {
             const level = stackHrid === actionDetails.upgradeItemHrid && stackLevel > 0 ? stackLevel : 0;
             const key = level > 0 ? `${actionDetails.upgradeItemHrid}@${level}` : actionDetails.upgradeItemHrid;
 
-            const currentQueued = queuedMaterials.get(key) || 0;
-            queuedMaterials.set(key, currentQueued + totalForAction);
+            queuedMaterials.add(key, totalForAction, queuedAction.actionHrid);
         }
 
         addQueuedHashConsumption(queuedMaterials, queuedAction, actionDetails, actionCount);
@@ -180,13 +208,15 @@ export function calculateQueuedMaterialsForAction(actionHrid = null) {
  * reaches its target early spends fewer.
  *
  * Keys follow the rest of the map: the +0 item by its hrid, an enhanced copy as `itemHrid@level`.
- * @param {Map<string, number>} queuedMaterials - The map being built
+ * @param {QueuedMaterials} queuedMaterials - The map being built
  * @param {Object} queuedAction - A queued action (carries the item hashes)
  * @param {Object|null} actionDetails - Its game action details, when known
  * @param {number} actionCount - Remaining actions, above 0
  */
 function addQueuedHashConsumption(queuedMaterials, queuedAction, actionDetails, actionCount) {
     const add = (key, count) => {
+        // Not tied to the action: every enhance is one action hrid (and each alchemy tab another) whatever the item,
+        // so a claim made for one item must not be read as covered by another item's
         if (key && count > 0) queuedMaterials.set(key, (queuedMaterials.get(key) || 0) + count);
     };
     const keyOf = (hash) => {
@@ -266,8 +296,8 @@ export function unclaimedBoughtCount(itemHrid) {
  * @param {number} required - Units the action needs in total
  * @param {number} have - Units held (including bought-but-unclaimed)
  * @param {number} queued - Units the action queue has spoken for
- * @param {number} reserved - Units other owners have claimed
- * @param {{excludeOwner: string|null, forAction: string|null}} asker - Who is asking, as the ledger's readers take it
+ * @param {number} reserved - Units other owners have claimed, beyond what `queued` already takes for them
+ * @param {{excludeOwner: string|null, forAction: string|null, queuedBy?: Object<string, number>}} asker - Who is asking, as the ledger's readers take it
  * @param {number} [claimed=0] - Units an earlier line of this call already took from the same stock
  * @param {number} [level=0] - Enhancement level of the stock the line draws (a levelled upgrade slot)
  * @returns {{reserved?: number, reservedNote?: string}} Fields to spread onto the line
@@ -357,7 +387,9 @@ function buildMaterialLine(
           ? ownedCount
           : (level > 0 ? 0 : unclaimedBoughtCount(itemHrid)) + heldInBag(inventory, itemHrid, level);
     const queued = slotEmpty ? 0 : queuedMaterialsMap.get(claimKey) || 0;
-    const asker = { excludeOwner: ownerId, forAction: actionHrid };
+    // Units a queued step of a plan will use are in that plan's claim too: `queued` has taken them already
+    const queuedBy = queued > 0 ? queuedMaterialsMap.byAction(claimKey) : null;
+    const asker = { excludeOwner: ownerId, forAction: actionHrid, ...(queuedBy ? { queuedBy } : {}) };
     const reserved = ownerId ? reservedElsewhere(itemHrid, level, asker) : 0;
     const claimed = claimedByItem.get(claimKey) || 0;
     const available = Math.max(0, have - queued - reserved - claimed);
@@ -487,7 +519,8 @@ export function calculateMaterialRequirements(
             existing.enhancementRequired = (existing.enhancementRequired || 0) + required;
             existing.required += required;
             existing.missing = Math.max(0, existing.required - existing.available);
-            const asker = { excludeOwner: ownerId, forAction: actionHrid };
+            const queuedBy = existing.queued > 0 ? queuedMaterialsMap.byAction(input.itemHrid) : null;
+            const asker = { excludeOwner: ownerId, forAction: actionHrid, ...(queuedBy ? { queuedBy } : {}) };
             const reserved = ownerId ? reservedElsewhere(input.itemHrid, 0, asker) : 0;
             Object.assign(
                 existing,

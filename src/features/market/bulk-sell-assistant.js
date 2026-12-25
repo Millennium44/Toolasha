@@ -344,7 +344,8 @@ function unlimitedRowInputs() {
  * Units of one item at one level that queued actions will consume or the player has reserved, and so must
  * not be offered for sale. Read from the same two sources the shopping list uses: the action queue's inputs
  * (`calculateQueuedMaterialsForAction`, an enhanced upgrade input keyed `hrid@level`) and the reservation
- * ledger (every owner but the Sell Queue's, and nothing at all while the ledger setting is off).
+ * ledger (every owner but the Sell Queue's, and nothing at all while the ledger setting is off). Units a plan
+ * claimed that its own queued step will use are kept once.
  *
  * A source that cannot be read claims nothing: the stack is offered as it was before this check existed,
  * the way an unreadable hold provider is treated, rather than the sell queue stopping.
@@ -356,16 +357,19 @@ function unlimitedRowInputs() {
  */
 export function unitsKeptForPlans(itemHrid, enhancementLevel = 0, queued = null) {
     const level = Math.max(0, Math.floor(Number(enhancementLevel) || 0));
+    const key = level > 0 ? `${itemHrid}@${level}` : itemHrid;
     let claim = 0;
-    if (unlimitedRowInputs().has(level > 0 ? `${itemHrid}@${level}` : itemHrid)) return Number.MAX_SAFE_INTEGER;
+    let queuedBy = null;
+    if (unlimitedRowInputs().has(key)) return Number.MAX_SAFE_INTEGER;
     try {
         const map = queued || calculateQueuedMaterialsForAction(null);
-        claim += map.get(level > 0 ? `${itemHrid}@${level}` : itemHrid) || 0;
+        claim += map.get(key) || 0;
+        queuedBy = map.byAction?.(key) || null;
     } catch (error) {
         console.error('[BulkSellAssistant] Reading the action queue failed; nothing held back for it:', error);
     }
     try {
-        claim += reservedElsewhere(itemHrid, level, { excludeOwner: SELL_QUEUE_OWNER });
+        claim += reservedElsewhere(itemHrid, level, { excludeOwner: SELL_QUEUE_OWNER, queuedBy });
     } catch (error) {
         console.error('[BulkSellAssistant] Reading reservations failed; nothing held back for them:', error);
     }

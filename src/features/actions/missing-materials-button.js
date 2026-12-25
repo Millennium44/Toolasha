@@ -1186,10 +1186,22 @@ function alchemyItemsPerAction(itemHrid) {
  * its per-attempt materials and its protection item), all tallied by `calculateQueuedMaterialsForAction`
  * so every bill subtracts the same queue. Infinite actions are skipped.
  * @param {string} itemHrid - Item HRID
- * @returns {number} Queued units
+ * @returns {{queued: number, queuedBy?: Object<string, number>}} Queued units, and which queued actions use them
  */
 function queuedAlchemyInput(itemHrid) {
-    return calculateQueuedMaterialsForAction(null).get(itemHrid) || 0;
+    return queuedFields(calculateQueuedMaterialsForAction(null), itemHrid);
+}
+
+/**
+ * The queue's hold on one stack, as the fields a `materialsFromList` line carries.
+ * @param {Map<string, number>} queue - From `calculateQueuedMaterialsForAction`
+ * @param {string} key - `itemHrid`, or `itemHrid@level` above +0
+ * @returns {{queued: number, queuedBy?: Object<string, number>}} The units, and which queued actions use them
+ */
+function queuedFields(queue, key) {
+    const queued = queue.get(key) || 0;
+    const queuedBy = queued > 0 ? queue.byAction?.(key) : null;
+    return { queued, ...(queuedBy ? { queuedBy } : {}) };
 }
 
 /**
@@ -1232,7 +1244,7 @@ function alchemyMaterials(ctx) {
         {
             itemHrid: ctx.itemHrid,
             count: numActions * alchemyItemsPerAction(ctx.itemHrid),
-            queued: ignoreQueue ? 0 : queuedAlchemyInput(ctx.itemHrid),
+            ...(ignoreQueue ? { queued: 0 } : queuedAlchemyInput(ctx.itemHrid)),
         },
     ];
     if (ctx.catalyst?.catalystHrid && ctx.catalyst.successRate > 0) {
@@ -1240,13 +1252,13 @@ function alchemyMaterials(ctx) {
             numActions * ctx.catalyst.successRate * (1 - (ctx.catalyst.keptShare || 0)) - 1e-9
         );
         // The queue tally already holds every queued use of the catalyst, as an item and as a catalyst
-        const catalystQueued = ignoreQueue ? 0 : queuedAlchemyInput(ctx.catalyst.catalystHrid);
+        const catalystQueued = ignoreQueue ? { queued: 0 } : queuedAlchemyInput(ctx.catalyst.catalystHrid);
         if (ctx.catalyst.catalystHrid === ctx.itemHrid) {
             // The item being alchemized is also the catalyst (a catalyst coinified or decomposed):
             // one stack feeds both roles, so it is one line, not two that each see the whole bag
             lines[0].count += catalystCount;
         } else {
-            lines.push({ itemHrid: ctx.catalyst.catalystHrid, count: catalystCount, queued: catalystQueued });
+            lines.push({ itemHrid: ctx.catalyst.catalystHrid, count: catalystCount, ...catalystQueued });
         }
     }
     return materialsFromList(lines, RESERVATION_OWNER);
@@ -2570,7 +2582,9 @@ function handleMarketplaceCleanup() {
  *
  * A line may also carry `queued`: units the finite action queue will already
  * consume, which are not this bill's to spend either (the Alchemy panel's bill
- * passes it; every other caller leaves it out and gets 0, as before).
+ * passes it; every other caller leaves it out and gets 0, as before), and
+ * `queuedBy`, those units by queued action: the ones a plan's own queued step
+ * will use are in that plan's claim too and are deducted once.
  *
  * @param {Array<{itemHrid: string, count: number, enhancementLevel?: number, queued?: number}>} lines - What
  *   is needed, in total
@@ -2586,7 +2600,6 @@ function handleMarketplaceCleanup() {
 export function materialsFromList(lines, ownerId = null, ownedInBag = new Map(), forAction = null) {
     const inventory = dataManager.getInventory?.() || [];
     const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap || {};
-    const asker = { excludeOwner: ownerId, forAction };
     const out = [];
     for (const line of lines || []) {
         const baseRequired = Math.max(0, Math.floor(Number(line?.count) || 0));
@@ -2624,6 +2637,11 @@ export function materialsFromList(lines, ownerId = null, ownedInBag = new Map(),
                 openFilled
         );
         const queued = Math.max(0, Math.floor(Number(line.queued) || 0));
+        const asker = {
+            excludeOwner: ownerId,
+            forAction,
+            ...(queued > 0 && line.queuedBy ? { queuedBy: line.queuedBy } : {}),
+        };
         const key = level > 0 ? `${line.itemHrid}@${level}` : line.itemHrid;
         const owned = ownedInBag.get(key) || 0;
         // The separate owned inputs get their physical bag copies first. A
@@ -2674,7 +2692,14 @@ function withQueueSpent(lines) {
     return lines.map((line) => {
         if (!(Number(line.queued) > 0)) return line;
         const key = line.enhancementLevel > 0 ? `${line.itemHrid}@${line.enhancementLevel}` : line.itemHrid;
-        return { ...line, queued: Math.min(line.queued, live.get(key) || 0) };
+        const spent = { ...line, queued: Math.min(line.queued, live.get(key) || 0) };
+        if (line.queuedBy) {
+            const left = live.byAction?.(key) || {};
+            spent.queuedBy = Object.fromEntries(
+                Object.entries(line.queuedBy).map(([hrid, units]) => [hrid, Math.min(units, left[hrid] || 0)])
+            );
+        }
+        return spent;
     });
 }
 
@@ -2715,14 +2740,16 @@ function listMaterials(context) {
         // Reservations and queued crafts do not identify a source location.
         // Deduct them conservatively, once per stack, just as owned craft bases do.
         const used = claimed.get(key) || 0;
+        const hold = queuedFields(queued, key);
         const available = Math.max(
             0,
             effectiveInventory(input.itemHrid, level, {
                 excludeOwner: ownerId,
                 forAction: context.forAction,
                 held: have,
+                ...(hold.queuedBy ? { queuedBy: hold.queuedBy } : {}),
             }) -
-                (queued.get(key) || 0) -
+                hold.queued -
                 used
         );
         claimed.set(key, used + required);
@@ -2788,7 +2815,8 @@ function craftActionsNow(craft) {
 
 /**
  * The lines of a craft bill: each craft's material requirement summed per stack, plus the `direct` items.
- * @param {{crafts: Array<Object>, direct: Array<Object>, queued: Object}} bill - The craft bill's descriptors
+ * @param {{crafts: Array<Object>, direct: Array<Object>, queued: Object, queuedBy?: Object}} bill - The craft
+ *   bill's descriptors
  * @returns {Array<Object>} Lines for `materialsFromList`
  */
 function craftBillLines(bill) {
@@ -2826,6 +2854,7 @@ function craftBillLines(bill) {
             count: line.count,
             ...(line.enhancementLevel > 0 ? { enhancementLevel: line.enhancementLevel } : {}),
             ...(queued > 0 ? { queued } : {}),
+            ...(queued > 0 && bill.queuedBy?.[queueKey] ? { queuedBy: bill.queuedBy[queueKey] } : {}),
             ...(line.onOrder > 0 ? { onOrder: line.onOrder } : {}),
         };
     });
@@ -3074,6 +3103,8 @@ export async function openCraftBill(crafts, direct = []) {
             ...(item?.onOrder ? { onOrder: item.onOrder } : {}),
         })),
         queued: queuedMap ? Object.fromEntries(queuedMap) : {},
+        // The same units by queued action, so a plan's claim and its queued step are deducted once
+        queuedBy: Object.fromEntries([...(queuedMap || [])].map(([key]) => [key, queuedMap.byAction?.(key)])),
     };
     return openMaterialsList(craftBillLines(bill), { craftBill: specs.some((spec) => spec.keyHrid) ? bill : null });
 }

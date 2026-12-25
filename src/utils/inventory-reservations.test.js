@@ -292,6 +292,30 @@ describe('what a plan may plan against', () => {
         expect(effectiveInventory(LOGS, 0, { excludeOwner: 'goal:b' })).toBe(200);
     });
 
+    test('units a queued action of the plan will use are left out of its claim, for a reader that asks', async () => {
+        await reserve('craftingPlan:a', [{ itemHrid: LOGS, count: 100 }], { actions: ['step', 'other'] });
+        await reserve('craftingPlan:b', [{ itemHrid: LOGS, count: 100 }], { actions: ['step', 'third'] });
+        await reserve('craftingPlan:c', [{ itemHrid: LOGS, count: 100 }], { actions: ['third'] });
+        await reserve('goal:g', [{ itemHrid: LOGS, count: 100 }]);
+        const left = (queuedBy, options = {}) => reservedElsewhere(LOGS, 0, { queuedBy, ...options });
+        expect(left(null)).toBe(400);
+        expect(left({})).toBe(400);
+        expect(left({ unrelated: 100 })).toBe(400);
+        expect(left({ step: 60 })).toBe(340);
+        expect(left({ step: 150 })).toBe(250);
+        expect(left({ step: 900 })).toBe(200);
+        // Every unit finds the one claim it can cover, whichever step comes first
+        expect(left({ step: 100, third: 100, other: 100 })).toBe(100);
+        expect(left({ third: 200, step: 100 })).toBe(100);
+        expect(left({ step: 100, other: 100 })).toBe(200);
+        expect(left({ other: 100, step: 100 })).toBe(200);
+        // A claim already left out for the asker takes none of them
+        expect(left({ step: 100 }, { forAction: 'other' })).toBe(200);
+        expect(left({ step: 100 }, { excludeOwner: 'craftingPlan:b' })).toBe(200);
+        // Another level is another stock
+        expect(reservedElsewhere(LOGS, 3, { queuedBy: { step: 100 } })).toBe(0);
+    });
+
     test('claims beyond what is held floor at zero rather than going negative', async () => {
         await reserve('goal:a', [{ itemHrid: LOGS, count: 400 }]);
         await reserve('goal:b', [{ itemHrid: LOGS, count: 400 }]);

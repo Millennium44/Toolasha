@@ -1019,6 +1019,66 @@ export function heldInInventory(itemHrid, enhancementLevel = 0) {
 }
 
 /**
+ * How much of each claim the action queue is already holding: units a queued step of a plan will use are the same
+ * units the plan claimed, so a reader that takes both off its stock must take them once. A unit is credited to one
+ * claim only (two plans sharing a queued step each still need their own), and as many are credited as can be: a
+ * step two plans share goes to whichever plan has no other queued step to cover its claim.
+ * @param {Array<{ownerId: string, count: number}>} claims - The claims a reader deducts, for one item and level
+ * @param {Object<string, number>|null} queuedBy - Units of that item each queued action will use
+ * @returns {Map<string, number>} Owner to the units of its claim the queue already holds
+ */
+function creditQueued(claims, queuedBy) {
+    const credit = new Map();
+    const steps = Object.entries(queuedBy || {}).filter(([, units]) => units > 0);
+    if (!steps.length) return credit;
+
+    const owners = claims.map(({ ownerId, count }) => ({
+        ownerId,
+        spare: count,
+        steps: new Set(steps.map(([hrid]) => hrid).filter((hrid) => worksOn(ownerId, [hrid]))),
+        from: new Map(),
+    }));
+    const give = (owner, hrid, units) => owner.from.set(hrid, (owner.from.get(hrid) || 0) + units);
+    /** Place up to `units` of one step, moving another step's units to a different claim when that makes room */
+    const place = (hrid, units, tried) => {
+        for (const owner of owners) {
+            if (tried.has(owner) || !owner.steps.has(hrid)) continue;
+            tried.add(owner);
+            if (owner.spare > 0) {
+                const placed = Math.min(units, owner.spare);
+                owner.spare -= placed;
+                give(owner, hrid, placed);
+                return placed;
+            }
+            for (const [other, held] of owner.from) {
+                if (other === hrid || !(held > 0)) continue;
+                const moved = place(other, Math.min(units, held), tried);
+                if (!(moved > 0)) continue;
+                give(owner, other, -moved);
+                give(owner, hrid, moved);
+                return moved;
+            }
+        }
+        return 0;
+    };
+    for (const [hrid, units] of steps) {
+        let left = units;
+        while (left > 0) {
+            const placed = place(hrid, left, new Set());
+            if (!(placed > 0)) break;
+            left -= placed;
+        }
+    }
+    for (const owner of owners) {
+        credit.set(
+            owner.ownerId,
+            [...owner.from.values()].reduce((sum, units) => sum + units, 0)
+        );
+    }
+    return credit;
+}
+
+/**
  * Who else has claimed an item, and how much each of them claims.
  *
  * This is what a visibility line is built from: a shortfall that exists only
@@ -1032,16 +1092,22 @@ export function heldInInventory(itemHrid, enhancementLevel = 0) {
  * @param {string|Array<string>|null} [options.forAction] - The action (or actions) the asker is drawing for. A
  *   claim held for the same job is left out too: a plan that claimed what the bag holds for it would otherwise
  *   have the panel of its own craft ask the player to buy it again
+ * @param {Object<string, number>|null} [options.queuedBy] - For a reader that also takes the action queue's inputs
+ *   off its stock, and only then: units of this item each queued action will use. A claim's units that a queued step
+ *   of its own plan will use are left out, or they would be deducted twice
  * @returns {{total: number, byOwner: Array<{ownerId: string, label: string, count: number}>}}
  *   Claims by everyone else, largest first
  */
-export function reservationDetail(itemHrid, enhancementLevel = 0, { excludeOwner = null, forAction = null } = {}) {
+export function reservationDetail(
+    itemHrid,
+    enhancementLevel = 0,
+    { excludeOwner = null, forAction = null, queuedBy = null } = {}
+) {
     if (!reservationsEnabled() || typeof itemHrid !== 'string') return { total: 0, byOwner: [] };
 
     const level = Math.max(0, Math.floor(Number(enhancementLevel) || 0));
     const drawnFor = [forAction].flat().filter(Boolean);
-    const byOwner = [];
-    let total = 0;
+    const claims = [];
 
     for (const [ownerId, reservation] of Object.entries(allReservations())) {
         if (ownerId === excludeOwner) continue;
@@ -1051,10 +1117,14 @@ export function reservationDetail(itemHrid, enhancementLevel = 0, { excludeOwner
             count += Math.max(0, Number(line.count) || 0);
         }
         if (!(count > 0) || (drawnFor.length && worksOn(ownerId, drawnFor))) continue;
-        total += count;
-        byOwner.push({ ownerId, label: reservation.label || ownerId, count });
+        claims.push({ ownerId, label: reservation.label || ownerId, count });
     }
 
+    const credit = creditQueued(claims, queuedBy);
+    const byOwner = claims
+        .map((claim) => ({ ...claim, count: claim.count - (credit.get(claim.ownerId) || 0) }))
+        .filter((claim) => claim.count > 0);
+    const total = byOwner.reduce((sum, claim) => sum + claim.count, 0);
     byOwner.sort((a, b) => b.count - a.count);
     return { total, byOwner };
 }
@@ -1066,10 +1136,15 @@ export function reservationDetail(itemHrid, enhancementLevel = 0, { excludeOwner
  * @param {Object} [options]
  * @param {string|null} [options.excludeOwner] - The asking owner
  * @param {string|Array<string>|null} [options.forAction] - See {@link reservationDetail}
+ * @param {Object<string, number>|null} [options.queuedBy] - See {@link reservationDetail}
  * @returns {number} Units claimed elsewhere; zero while the feature is off
  */
-export function reservedElsewhere(itemHrid, enhancementLevel = 0, { excludeOwner = null, forAction = null } = {}) {
-    return reservationDetail(itemHrid, enhancementLevel, { excludeOwner, forAction }).total;
+export function reservedElsewhere(
+    itemHrid,
+    enhancementLevel = 0,
+    { excludeOwner = null, forAction = null, queuedBy = null } = {}
+) {
+    return reservationDetail(itemHrid, enhancementLevel, { excludeOwner, forAction, queuedBy }).total;
 }
 
 /**
@@ -1086,17 +1161,18 @@ export function reservedElsewhere(itemHrid, enhancementLevel = 0, { excludeOwner
  * @param {Object} [options]
  * @param {string|null} [options.excludeOwner] - The asking owner, whose own claim is not deducted
  * @param {string|Array<string>|null} [options.forAction] - See {@link reservationDetail}
+ * @param {Object<string, number>|null} [options.queuedBy] - See {@link reservationDetail}
  * @param {number} [options.held] - Units held, if the caller counts them itself
  * @returns {number} Units this owner may plan against
  */
 export function effectiveInventory(
     itemHrid,
     enhancementLevel = 0,
-    { excludeOwner = null, forAction = null, held } = {}
+    { excludeOwner = null, forAction = null, queuedBy = null, held } = {}
 ) {
     const owned = held === undefined ? heldInInventory(itemHrid, enhancementLevel) : Math.max(0, Number(held) || 0);
     if (!reservationsEnabled()) return owned;
-    return Math.max(0, owned - reservedElsewhere(itemHrid, enhancementLevel, { excludeOwner, forAction }));
+    return Math.max(0, owned - reservedElsewhere(itemHrid, enhancementLevel, { excludeOwner, forAction, queuedBy }));
 }
 
 /**
@@ -1163,10 +1239,15 @@ export function effectiveInventoryRows(rows, { excludeOwner = null, forAction = 
  * @param {Object} [options]
  * @param {string|null} [options.excludeOwner] - The asking owner
  * @param {string|Array<string>|null} [options.forAction] - See {@link reservationDetail}
+ * @param {Object<string, number>|null} [options.queuedBy] - See {@link reservationDetail}
  * @returns {string} e.g. `300 reserved by "Goal: Cheese sword"`
  */
-export function reservationNote(itemHrid, enhancementLevel = 0, { excludeOwner = null, forAction = null } = {}) {
-    const { total, byOwner } = reservationDetail(itemHrid, enhancementLevel, { excludeOwner, forAction });
+export function reservationNote(
+    itemHrid,
+    enhancementLevel = 0,
+    { excludeOwner = null, forAction = null, queuedBy = null } = {}
+) {
+    const { total, byOwner } = reservationDetail(itemHrid, enhancementLevel, { excludeOwner, forAction, queuedBy });
     if (!(total > 0) || !byOwner.length) return '';
 
     const [largest, ...rest] = byOwner;
@@ -1191,10 +1272,16 @@ export function reservationNote(itemHrid, enhancementLevel = 0, { excludeOwner =
  * @param {Object} [options]
  * @param {string|null} [options.excludeOwner] - The asking owner
  * @param {string|Array<string>|null} [options.forAction] - See {@link reservationDetail}
+ * @param {Object<string, number>|null} [options.queuedBy] - See {@link reservationDetail}
  * @returns {string} e.g. `120 short — 300 reserved by "Goal: Cheese sword"`
  */
-export function shortfallNote(short, itemHrid, enhancementLevel = 0, { excludeOwner = null, forAction = null } = {}) {
-    const note = reservationNote(itemHrid, enhancementLevel, { excludeOwner, forAction });
+export function shortfallNote(
+    short,
+    itemHrid,
+    enhancementLevel = 0,
+    { excludeOwner = null, forAction = null, queuedBy = null } = {}
+) {
+    const note = reservationNote(itemHrid, enhancementLevel, { excludeOwner, forAction, queuedBy });
     if (!note) return '';
     return `${Math.max(0, Math.floor(Number(short) || 0)).toLocaleString()} short — ${note}`;
 }

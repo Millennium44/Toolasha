@@ -364,6 +364,29 @@ describe('overlapping owned and purchasable requirements', () => {
     });
 
     test.each([
+        ['less than', 10, 40, 80],
+        ['equal to', 40, 40, 80],
+        ['more than', 50, 40, 90],
+    ])('units queued by a plan, %s its claim, come off once', async (_name, units, claimed, missing) => {
+        // 90 held, 30 of them an owned input and 100 to buy: short 40 before the queue and the plan
+        state.queuedInputs.set(LOGS, units);
+        state.queuedInputs.byAction = () => ({ '/actions/crafting/bow': units });
+        await reserve('other-plan', [{ itemHrid: LOGS, count: claimed }], { actions: ['/actions/crafting/bow'] });
+        await settle(
+            missingMaterials.openMaterialsList(
+                [{ itemHrid: LOGS, count: 100, queued: units, queuedBy: { '/actions/crafting/bow': units } }],
+                { ownedInputs: [input()] }
+            )
+        );
+        expect(tab().getAttribute('data-missing-quantity')).toBe(String(missing));
+
+        // The queue ran: what it has used is out of the bag, and the claim stands whole again
+        state.queuedInputs = new Map();
+        state.wsOn.mock.calls.at(-1)[1](buildItemsUpdated({ endCharacterItems: state.inventory }));
+        expect(tab().getAttribute('data-missing-quantity')).toBe('80');
+    });
+
+    test.each([
         [7, BAG],
         [0, WORN],
     ])('does not subtract an owned +%s input in %s from the +0 bag', async (level, location) => {
