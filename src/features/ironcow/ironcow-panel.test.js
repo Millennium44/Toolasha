@@ -2173,6 +2173,30 @@ describe('the queue helper', () => {
             expect(walk.started[0].decomposeActions).toBe(4000);
         });
 
+        test('Max behind a queued forage counts the decompose row: ∞ would spend the foraged fruit too', async () => {
+            plan.state = character({ starfruitHeld: 1000, holdingsCredited: true });
+            loop.result = withHrids();
+            queue.actions = [
+                {
+                    actionHrid: '/actions/foraging/star_fruit',
+                    hasMaxCount: true,
+                    maxCount: 200,
+                    currentCount: 0,
+                    isDone: false,
+                    ordinal: 1,
+                },
+            ];
+            ironCowFarmPanel.show();
+            await ironCowFarmPanel.refresh();
+            buttonNamed('Max').click();
+
+            // 1,000 held are what Max counts; the 200 foraged ahead would cost 200 more fees under ∞
+            expect(text()).toContain('the queue ahead brings more fruit');
+            buttonNamed('Walk it').click();
+            expect(walk.started[0].max.unlimited).toEqual({ decompose: false, coinify: true });
+            expect(walk.started[0].decomposeActions).toBe(1000);
+        });
+
         test('Max with essence kept for another plan counts the coinify row', async () => {
             plan.state = character({
                 starfruitHeld: 1000,

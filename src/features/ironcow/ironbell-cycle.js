@@ -348,6 +348,13 @@ export function reduceBatchByQueue(batch, queued, loop = null) {
     const coinifyWanted = Math.max(0, (batch.coinifyActions || 0) - coinifyHave);
     reduced.coinifyActions = Math.min(coinifyWanted, Math.floor(essenceForNew / coinifyBulk));
 
+    // A Repeat ∞ decompose spends every fruit there is, and a fee on each. When the queue ahead brings fruit the
+    // batch does not count, the row is counted instead, so the gold shown is the gold it can take
+    const moreFruit = Math.floor(fruitForNew / decomposeBulk) > reduced.decomposeActions || Boolean(queued?.endless);
+    if (batch.max?.unlimited?.decompose && reduced.decomposeActions > 0 && moreFruit) {
+        reduced.max = { ...batch.max, unlimited: { ...batch.max.unlimited, decompose: false }, queuedFruit: true };
+    }
+
     for (const [leg, have, key] of [
         ['forage', forageHave, 'forageActions'],
         ['decompose', decomposeHave, 'decomposeActions'],
