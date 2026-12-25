@@ -887,9 +887,9 @@ export function restate(ownerId, lines, { label = '', actions = [] } = {}) {
     record.get()[ownerId] = { label: String(label || current.label), updatedAt: Date.now(), lines: clean };
     claimActions.set(ownerId, new Set(actions));
     notifyChanged();
-    record
-        .save({ overwrite: true })
-        .catch((error) => console.error('[InventoryReservations] Restating failed:', error));
+    // Folded, not overwritten: another tab of this character may have claimed since this one read the ledger,
+    // and only this owner's claim is being restated (newest per owner wins, releases stay released)
+    record.save().catch((error) => console.error('[InventoryReservations] Restating failed:', error));
     return true;
 }
 

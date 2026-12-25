@@ -91,6 +91,7 @@ const {
     ensureReservationsLoaded,
     _resetReservations,
     onReservationsChanged,
+    restate,
 } = await import('./inventory-reservations.js');
 
 const LOGS = '/items/log';
@@ -1064,5 +1065,27 @@ describe('a release outlives a peer that has not seen it', () => {
         expect(reservationDetail(LOGS)).toEqual({ total: 0, byOwner: [] });
         expect(await reserve(RELEASED_KEY, [{ itemHrid: LOGS, count: 10 }])).toBe(false);
         vi.useRealTimers();
+    });
+});
+
+describe('restating a claim beside another tab', () => {
+    test('keeps what the other tab claimed, and what it released stays released', async () => {
+        await reserve('craftingPlan:/items/bow', [{ itemHrid: LOGS, count: 10 }]);
+        await reserve('goal:gone', [{ itemHrid: LOGS, count: 5 }]);
+        // Another tab, on the same storage: one claim made, one released
+        const stored = structuredClone(mockStorage.storeFor('settings').get(KEY));
+        delete stored['goal:gone'];
+        stored[RELEASED_KEY] = { 'goal:gone': Date.now() + 1 };
+        stored['goal:theirs'] = { label: 'Theirs', updatedAt: Date.now(), lines: [{ itemHrid: LOGS, count: 70 }] };
+        mockStorage.storeFor('settings').set(KEY, stored);
+
+        expect(restate('craftingPlan:/items/bow', [{ itemHrid: LOGS, count: 4 }])).toBe(true);
+        await flushReservationWrites();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        const after = mockStorage.storeFor('settings').get(KEY);
+        expect(after['goal:theirs']?.lines).toEqual([{ itemHrid: LOGS, count: 70 }]);
+        expect(after['craftingPlan:/items/bow'].lines[0].count).toBe(4);
+        expect(after['goal:gone']).toBeUndefined();
     });
 });
