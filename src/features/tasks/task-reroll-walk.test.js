@@ -408,6 +408,11 @@ describe('which reroll gets bought', () => {
         expect(choice.why).toBe('≈16.0K, cheaper than 20.0K🪙');
     });
 
+    test('a cowbell nobody could price is not taken for a free one', () => {
+        const choice = chooseReroll({ ...base, coin: 20000, cowbell: 16, cowbellValue: 0 });
+        expect(choice).toMatchObject({ currency: 'coin', cost: 20000, why: 'cowbell price unknown' });
+    });
+
     test('coins win when the cowbells are dearer', () => {
         const choice = chooseReroll({ ...base, coin: 10000, cowbell: 2 });
         expect(choice.currency).toBe('coin');

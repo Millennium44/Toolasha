@@ -323,7 +323,9 @@ export function chooseReroll({
     if (preference === 'coin') return takeCoin('preferred');
 
     // Both are live and neither is blocked, so it comes down to what they cost
-    const cowbellCoins = cowbell * (Number(cowbellValue) || 0);
+    // A cowbell nobody could price is not a free one
+    if (!(Number(cowbellValue) > 0)) return takeCoin('cowbell price unknown');
+    const cowbellCoins = cowbell * Number(cowbellValue);
     if (cowbellCoins <= coin) {
         return takeCowbell(`≈${formatKMB(cowbellCoins)}, cheaper than ${coinLabel(coin)}`);
     }
@@ -1190,7 +1192,7 @@ class TaskRerollWalk {
     /**
      * What one cowbell is worth in coins, priced the way the task profit display
      * prices it. Wrapped so a market with nothing in it cannot throw the plan.
-     * @returns {number}
+     * @returns {number} 0 when it could not be priced
      * @private
      */
     _cowbellValue() {
