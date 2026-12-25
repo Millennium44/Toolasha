@@ -31,7 +31,6 @@ import {
     talismanLineName,
 } from '../../utils/talisman-bonuses.js';
 import { calculateExperienceMultiplier } from '../../utils/experience-parser.js';
-import { getProductionChainActions } from '../../utils/enhancement-pricing.js';
 import { gatheringProfit, productionProfit } from '../../utils/bundle-bridge.js';
 import { fiberFor } from '../../utils/react-click.js';
 import { orbWeights } from '../../utils/talisman-orb-weights.js';
@@ -269,11 +268,12 @@ async function evaluateSkillingOutcome(actionHrid, actionContext) {
     // are in the same hour, so what they teach counts too (as Craft & Enhance counts it). Only the ranked skill's XP:
     // a chain action that teaches another skill adds nothing to this skill's EXP/hr.
     let xpPerAction = (gain?.value || 0) * multiplier;
-    if (data.upgradeChainCrafted && action.upgradeItemHrid && gain?.skillHrid) {
-        for (const chainHrid of getProductionChainActions(action.upgradeItemHrid)) {
+    if (gain?.skillHrid) {
+        for (const { actionHrid: chainHrid, crafts } of data.upgradeChainActions || []) {
             const chain = gameData.actionDetailMap[chainHrid];
             if (chain?.experienceGain?.skillHrid !== gain.skillHrid) continue;
             xpPerAction +=
+                crafts *
                 (chain.experienceGain.value || 0) *
                 calculateExperienceMultiplier(gain.skillHrid, chain.type, actionContext).totalMultiplier;
         }

@@ -7,7 +7,6 @@ import { describe, test, expect, vi, beforeEach } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
     profit: {},
-    chain: [],
 }));
 
 const SKILL = '/skills/cheesesmithing';
@@ -41,16 +40,17 @@ vi.mock('../../utils/experience-parser.js', () => ({
     // 2x for this skill: a figure that would be 1x if the multiplier were skipped
     calculateExperienceMultiplier: () => ({ totalMultiplier: 2 }),
 }));
-vi.mock('../../utils/enhancement-pricing.js', () => ({
-    getProductionChainActions: () => mocks.chain,
-}));
 
 const { evaluateSkillingAction } = await import('./talisman-ranking-view.js');
 
 const base = { profitPerHour: 10, actionsPerHour: 100, efficiencyMultiplier: 1.5 };
 
+const chain = [
+    { actionHrid: '/actions/cheesesmithing/mid', crafts: 1 },
+    { actionHrid: '/actions/crafting/low', crafts: 1 },
+];
+
 beforeEach(() => {
-    mocks.chain = ['/actions/cheesesmithing/mid', '/actions/crafting/low'];
     mocks.profit = { ...base };
 });
 
@@ -61,14 +61,23 @@ describe('EXP/hr with the upgrade chain', () => {
     });
 
     test('chain charged: the same-skill chain actions add their XP, another skill adds none', async () => {
-        mocks.profit = { ...base, upgradeChainCrafted: true };
+        mocks.profit = { ...base, upgradeChainCrafted: true, upgradeChainActions: chain };
         const r = await evaluateSkillingAction('/actions/cheesesmithing/top', {});
         expect(r.xpPerHour).toBe(100 * 1.5 * (100 * 2 + 50 * 2));
     });
 
+    test('a Gourmet copy of the upgrade item saves part of a craft, and its XP', async () => {
+        mocks.profit = {
+            ...base,
+            upgradeChainCrafted: true,
+            upgradeChainActions: [{ actionHrid: '/actions/cheesesmithing/mid', crafts: 0.8 }],
+        };
+        const r = await evaluateSkillingAction('/actions/cheesesmithing/top', {});
+        expect(r.xpPerHour).toBeCloseTo(100 * 1.5 * (100 * 2 + 0.8 * 50 * 2), 6);
+    });
+
     test('chain charged but empty: unchanged', async () => {
-        mocks.profit = { ...base, upgradeChainCrafted: true };
-        mocks.chain = [];
+        mocks.profit = { ...base, upgradeChainCrafted: true, upgradeChainActions: [] };
         const r = await evaluateSkillingAction('/actions/cheesesmithing/top', {});
         expect(r.xpPerHour).toBe(100 * 1.5 * 200);
     });

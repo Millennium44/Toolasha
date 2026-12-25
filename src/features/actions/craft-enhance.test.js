@@ -31,7 +31,6 @@ const game = vi.hoisted(() => ({
     fpExtra: '',
     /** What the enhancement input rule's pricingStamp() answers */
     pricingStamp: 'rule0',
-    chain: [],
     xp: {},
     detected: { enhancingLevel: 100, experienceBonus: 10, toolBonus: 5, speedBonus: 0, guzzlingBonus: 1, teas: {} },
     settings: {},
@@ -90,9 +89,6 @@ vi.mock('../combat-sim/direct-enhancement-cost.js', () => ({
         if (`${itemHrid}:${from}:${to}` in game.enhanceQuotes) return game.enhanceQuotes[`${itemHrid}:${from}:${to}`];
         return game.enhanceQuotes[`${itemHrid}:${from}`] ?? game.enhanceQuotes[itemHrid] ?? null;
     },
-}));
-vi.mock('../../utils/enhancement-pricing.js', () => ({
-    getProductionChainActions: () => game.chain,
 }));
 vi.mock('../../utils/enhancement-config.js', () => ({ getAutoDetectedParams: () => game.detected }));
 vi.mock('../../utils/enhancement-input-pricing.js', () => ({ pricingStamp: () => game.pricingStamp }));
@@ -248,7 +244,6 @@ beforeEach(() => {
     game.fpExtra = '';
     // Holds far more than an hour of crafts needs, so the ordinary tests price the drop as owned in market mode
     game.inventory = [stack('/items/griffin_leather', 1_000_000)];
-    game.chain = [];
     game.xp = {};
     game.refinements = {};
 });
@@ -704,28 +699,29 @@ describe('crafting XP when the upgrade chain is crafted', () => {
     const SWORD_ACTION = '/actions/cheesesmithing/sword';
 
     test('the chain actions teach inside the same hour, so their XP is counted per unit', async () => {
-        game.profits[SWORD_ACTION].upgradeChainCrafted = true;
-        game.chain = ['/actions/cheesesmithing/blade', '/actions/cheesesmithing/ingot'];
+        // Half an ingot craft a sword: a Gourmet copy of the blade or the ingot spares the rest
+        game.profits[SWORD_ACTION].upgradeChainActions = [
+            { actionHrid: '/actions/cheesesmithing/blade', crafts: 1 },
+            { actionHrid: '/actions/cheesesmithing/ingot', crafts: 0.5 },
+        ];
         game.xp = {
             '/actions/cheesesmithing/blade': { modifiedXP: 40 },
             '/actions/cheesesmithing/ingot': { modifiedXP: 10 },
         };
         const [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });
-        // 100 for the recipe, 40 and 10 down the chain, 3600 / 96 units an hour
-        expect(row.target.craftXpPerHour).toBeCloseTo(150 * (3600 / 96), 6);
-        expect(row.base.craftXpPerHour).toBeCloseTo(150 * 100, 6);
+        // 100 for the recipe, 40 and half of 10 down the chain, 3600 / 96 units an hour
+        expect(row.target.craftXpPerHour).toBeCloseTo(145 * (3600 / 96), 6);
+        expect(row.base.craftXpPerHour).toBeCloseTo(145 * 100, 6);
     });
 
     test('no chain charged, no chain XP', async () => {
-        game.chain = ['/actions/cheesesmithing/blade'];
         game.xp = { '/actions/cheesesmithing/blade': { modifiedXP: 40 } };
         const [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });
         expect(row.base.craftXpPerHour).toBeCloseTo(100 * 100, 6);
     });
 
     test('one chain action with unreadable XP leaves the figure unknown, with a note, never partial', async () => {
-        game.profits[SWORD_ACTION].upgradeChainCrafted = true;
-        game.chain = ['/actions/cheesesmithing/blade'];
+        game.profits[SWORD_ACTION].upgradeChainActions = [{ actionHrid: '/actions/cheesesmithing/blade', crafts: 1 }];
         game.xp = { '/actions/cheesesmithing/blade': null };
         const [row] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });
         expect(row.base.craftXpPerHour).toBeNull();

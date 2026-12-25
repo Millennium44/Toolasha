@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
     itemPrices: {},
     marketPrices: {},
     productionCosts: {},
-    chainActions: {},
+    lastChainAction: null,
     skills: null,
     efficiencyContext: {},
     contextByType: {},
@@ -46,13 +46,30 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../api/marketplace.js', () => ({ default: { getPrice: () => null } }));
 vi.mock('../../utils/efficiency.js', () => ({
     gourmetBonusFor: () => 0,
-    calculateEfficiencyMultiplier: (percent) => 1 + percent / 100,
-    getActionEfficiencyContext: (action) => mocks.contextByType[action.type] ?? mocks.efficiencyContext,
+    // As the real one reads an action: its own base time under the skill's speed, and level efficiency over its own
+    // requirement. The final action's fixture states its time and efficiency itself.
+    // `doubled` holds what Invigoration's doubled drinks change
+    getActionEfficiencyContext: (action, options) => {
+        const { doubled, ...plain } = mocks.contextByType[action.type] ?? mocks.efficiencyContext;
+        const context = options.actionContext?.drinkOutcome === 'doubled' ? { ...plain, ...doubled } : plain;
+        if (!action.isChain) return context;
+        const { totalEfficiency, levelEfficiency, effectiveLevel } = context.efficiencyBreakdown;
+        const speed = 1 + context.speedBonus + context.personalSpeedBonus + (context.guildSpeedBonus || 0);
+        const level = Math.max(0, effectiveLevel - action.levelRequirement.level);
+        return {
+            ...context,
+            actionTime: action.baseTimeCost / 1e9 / speed,
+            efficiencyMultiplier: 1 + (totalEfficiency - levelEfficiency + level) / 100,
+        };
+    },
+}));
+vi.mock('../../utils/action-context.js', () => ({
+    resolveActionContext: () => ({ equipment: mocks.efficiencyContext.equipment ?? [], drinks: [] }),
 }));
 vi.mock('../../utils/bonus-revenue-calculator.js', () => ({
-    calculateBonusRevenue: (_a, _b, _c, _d, options) => {
+    calculateBonusRevenue: (action, perHour, _c, _d, options) => {
         mocks.bonusOptions.push(options);
-        return mocks.bonusRevenue;
+        return action.rolls ? rolledDrops(action.rolls, perHour) : mocks.bonusRevenue;
     },
 }));
 vi.mock('../enhancement/tooltip-enhancement.js', () => ({
@@ -63,7 +80,6 @@ vi.mock('../enhancement/tooltip-enhancement.js', () => ({
 }));
 vi.mock('../../utils/enhancement-pricing.js', async (importOriginal) => ({
     ...(await importOriginal()),
-    getProductionChainActions: (hrid) => mocks.chainActions[hrid] ?? [],
     getProductionCostDetailed: (hrid, mode) => {
         const cost = mocks.productionCosts[hrid];
         return { cost: (typeof cost === 'object' ? cost[mode] : cost) ?? 0, partial: mocks.partialCrafts.has(hrid) };
@@ -111,6 +127,7 @@ vi.mock('../../utils/profit-helpers.js', () => ({
 }));
 
 const { default: profitCalculator } = await import('./profit-calculator.js');
+const { attachTalismanBonuses } = await import('../../utils/talisman-bonuses.js');
 
 beforeEach(() => {
     mocks.settings = {};
@@ -123,7 +140,7 @@ beforeEach(() => {
     mocks.itemPrices = {};
     mocks.marketPrices = {};
     mocks.productionCosts = {};
-    mocks.chainActions = {};
+    mocks.lastChainAction = null;
     mocks.skills = [];
     mocks.efficiencyContext = {};
     mocks.contextByType = {};
@@ -134,16 +151,74 @@ beforeEach(() => {
 });
 
 /**
- * Add a craft to the chain that makes the upgrade item.
- * @param {string} hrid - The craft's action
+ * Bonus revenue as calculateBonusRevenue shapes it, for an action that rolls these drops.
+ * @param {Array<{itemHrid: string, rate: number, price: number, type?: string, crate?: boolean, partial?: boolean}>}
+ *   rolls - `price` 0 is an unpriced drop
+ * @param {number} perHour - Base actions an hour
+ * @returns {Object}
+ */
+function rolledDrops(rolls, perHour) {
+    const bonusDrops = rolls.map(({ itemHrid, rate, price, type = 'essence', crate = false, partial = false }) => ({
+        itemHrid,
+        itemName: itemHrid,
+        dropRate: rate,
+        dropsPerHour: rate * perHour,
+        dropsPerAction: rate,
+        priceEach: price,
+        revenuePerHour: rate * perHour * price,
+        revenuePerAction: rate * price,
+        type,
+        missingPrice: price === 0,
+        partialPrice: partial,
+        taxExempt: crate,
+    }));
+    const sum = (drops) => drops.reduce((total, drop) => total + drop.revenuePerHour, 0);
+    return {
+        bonusDrops,
+        totalBonusRevenue: sum(bonusDrops),
+        taxExemptBonusRevenue: sum(bonusDrops.filter((drop) => drop.taxExempt)),
+        hasMissingPrices: bonusDrops.some((drop) => drop.missingPrice || drop.partialPrice),
+    };
+}
+
+/**
+ * Add a craft to the end of the chain that makes the upgrade item: the first makes the item, each later one the
+ * upgrade item of the one before.
+ * @param {string} hrid - The craft's action, named after the item it makes
  * @param {number} seconds - Its base time
  * @param {number} [level=1] - Its level requirement
+ * @param {Object} [extra] - More action fields (`rolls`: its bonus drops)
  * @returns {void}
  */
-function addChainAction(hrid, seconds, level = 1) {
-    const type = `/action_types/${hrid.split('/')[2]}`;
-    mocks.initData.actionDetailMap[hrid] = { type, baseTimeCost: seconds * 1e9, levelRequirement: { level } };
-    (mocks.chainActions['/items/rune'] ??= []).push(hrid);
+function addChainAction(hrid, seconds, level = 1, extra = {}) {
+    const [, , skill, name] = hrid.split('/');
+    const itemHrid = `/items/${name}`;
+    mocks.initData.actionDetailMap[hrid] = {
+        type: `/action_types/${skill}`,
+        baseTimeCost: seconds * 1e9,
+        levelRequirement: { level },
+        outputItems: [{ itemHrid, count: 1 }],
+        isChain: true,
+        ...extra,
+    };
+    if (mocks.lastChainAction) mocks.initData.actionDetailMap[mocks.lastChainAction].upgradeItemHrid = itemHrid;
+    mocks.lastChainAction = hrid;
+    mocks.productionCosts[itemHrid] ??= 400;
+}
+
+/**
+ * The material lines of a recipe that only takes an upgrade item, crafted by a plain recipe of its own.
+ * @param {string} upgradeItemHrid
+ * @returns {Array<Object>}
+ */
+function craftedCosts(upgradeItemHrid) {
+    mocks.efficiencyContext = { gourmetBonus: 0, actionTime: 10, speedBonus: 0, personalSpeedBonus: 0 };
+    mocks.efficiencyContext.efficiencyBreakdown = { totalEfficiency: 0, levelEfficiency: 0, effectiveLevel: 1 };
+    addChainAction(`/actions/cheesesmithing/${upgradeItemHrid.split('/').pop()}`, 10);
+    const recipe = { type: '/action_types/cheesesmithing', upgradeItemHrid };
+    return profitCalculator.calculateMaterialCosts(recipe, 0, {
+        upgradeCraft: profitCalculator.upgradeCraftPlan(recipe),
+    });
 }
 
 describe('calculateMaterialCosts', () => {
@@ -186,7 +261,7 @@ describe('calculateMaterialCosts', () => {
         mocks.resolvedPrices['/items/rune'] = 1000; // market price
         mocks.productionCosts['/items/rune'] = 400; // cheaper to craft
 
-        const costs = profitCalculator.calculateMaterialCosts({ upgradeItemHrid: '/items/rune' }, 0);
+        const costs = craftedCosts('/items/rune');
 
         expect(costs[0].isCrafted).toBe(true);
         expect(costs[0].askPrice).toBe(400);
@@ -220,7 +295,7 @@ describe('calculateMaterialCosts', () => {
         mocks.itemDetails['/items/belt_base'] = { name: 'Belt Base' };
         mocks.productionCosts['/items/belt_base'] = 400;
         mocks.partialCrafts.add('/items/belt_base');
-        const costs = profitCalculator.calculateMaterialCosts({ upgradeItemHrid: '/items/belt_base' }, 0);
+        const costs = craftedCosts('/items/belt_base');
         expect(costs[0].isCrafted).toBe(true);
         expect(costs[0].missingPrice).toBe(true);
     });
@@ -569,7 +644,7 @@ describe('calculateProfit — upgrade-item crafting chain time', () => {
 
     test('the 3s minimum applies to each action, not to the action and its chain together', async () => {
         upgradeRecipe();
-        mocks.chainActions = {};
+        mocks.lastChainAction = null;
         addChainAction('/actions/cheesesmithing/rune', 6); // 2.4s at +150% speed, so it takes 3s
         addChainAction('/actions/cheesesmithing/rune_base', 10); // 4s
         mocks.efficiencyContext.speedBonus = 1.5;
@@ -582,7 +657,7 @@ describe('calculateProfit — upgrade-item crafting chain time', () => {
 
     test('a chain action runs at its own efficiency, which a lower level requirement raises', async () => {
         upgradeRecipe();
-        mocks.chainActions = {};
+        mocks.lastChainAction = null;
         addChainAction('/actions/cheesesmithing/rune', 30, 50);
         Object.assign(mocks.efficiencyContext, {
             efficiencyMultiplier: 1.2, // 10% from levels over a requirement of 90, 10% from gear
@@ -604,7 +679,7 @@ describe('calculateProfit — upgrade-item crafting chain time', () => {
 
     test('a chain action below its requirement gets no level efficiency, never a negative one', async () => {
         upgradeRecipe();
-        mocks.chainActions = {};
+        mocks.lastChainAction = null;
         addChainAction('/actions/cheesesmithing/rune', 30, 120);
         mocks.efficiencyContext.efficiencyBreakdown = { totalEfficiency: 0, levelEfficiency: 0, effectiveLevel: 100 };
 
@@ -615,13 +690,14 @@ describe('calculateProfit — upgrade-item crafting chain time', () => {
 
     test('a chain action of another skill runs at the speed and efficiency of that skill', async () => {
         upgradeRecipe();
-        mocks.chainActions = {};
+        mocks.lastChainAction = null;
+        delete mocks.initData.actionDetailMap['/actions/cheesesmithing/rune'];
         addChainAction('/actions/tailoring/rune', 30);
         mocks.efficiencyContext.speedBonus = 1;
         mocks.contextByType['/action_types/tailoring'] = {
             ...baseEfficiencyContext(),
             speedBonus: 0.5,
-            efficiencyMultiplier: 2,
+            efficiencyBreakdown: { totalEfficiency: 100, levelEfficiency: 0, effectiveLevel: 1 },
         };
 
         const result = await profitCalculator.calculateProfit('/items/upgraded');
@@ -641,6 +717,216 @@ describe('calculateProfit — upgrade-item crafting chain time', () => {
         expect(result.actionTime).toBeCloseTo(50, 6);
         expect(result.materialCosts[0].isCrafted).toBe(true);
         expect(result.materialCosts[0].askPrice).toBe(850);
+    });
+
+    describe('what crafting the upgrade item yields', () => {
+        const ESSENCE = { itemHrid: '/items/essence', rate: 0.5, price: 100 }; // 98 after this file's 2% tax
+        const CRATE = { itemHrid: '/items/crate', rate: 0.01, price: 1000, type: 'rare_find', crate: true };
+
+        /**
+         * 20s upgrade craft that rolls an essence too, 30s chain craft that rolls `rolls`, sold at 1000.
+         * @param {Array<Object>} rolls
+         * @returns {void}
+         */
+        function yieldingRecipe(rolls) {
+            upgradeRecipe();
+            mocks.marketPrices['/items/upgraded'] = 1000;
+            mocks.initData.actionDetailMap['/actions/cheesesmithing/upgrade'].rolls = [{ ...ESSENCE, rate: 0.2 }];
+            mocks.initData.actionDetailMap['/actions/cheesesmithing/rune'].rolls = rolls;
+        }
+
+        test('its essence and crates join the action’s own, one line an item, and count as profit', async () => {
+            yieldingRecipe([ESSENCE, CRATE]);
+
+            const result = await profitCalculator.calculateProfit('/items/upgraded');
+
+            const { bonusDrops } = result.bonusRevenue;
+            expect(bonusDrops.map((drop) => drop.itemHrid)).toEqual(['/items/essence', '/items/crate']);
+            expect(bonusDrops[0].dropsPerAction).toBeCloseTo(0.7, 9);
+            expect(bonusDrops[0].dropsPerHour).toBeCloseTo(0.7 * 72, 9);
+            expect(bonusDrops[0].revenuePerAction).toBeCloseTo(70, 9);
+            expect(result.bonusRevenue.totalBonusRevenue).toBeCloseTo(72 * (70 + 10), 6);
+            expect(result.bonusRevenue.taxExemptBonusRevenue).toBeCloseTo(72 * 10, 6);
+            // 980 sale - 400 inputs + 0.7 x 98 essence + 10 crate (its value is already after tax)
+            expect(result.profitPerAction).toBeCloseTo(980 - 400 + 68.6 + 10, 6);
+            expect(result.profitPerHour).toBeCloseTo(72 * 658.6, 6);
+            // The craft cost is still what the crafting costs: no yield comes off a cost line
+            expect(result.materialCosts[0].totalCost).toBe(400);
+            expect(result.costPerItem).toBe(400);
+        });
+
+        test('the upgrade item is bought while crafting it costs as much even less its yields', async () => {
+            yieldingRecipe([ESSENCE]);
+            mocks.resolvedPrices['/items/rune'] = 351; // 400 to craft, 49 of it back as essence
+
+            const bought = await profitCalculator.calculateProfit('/items/upgraded');
+            expect(bought.upgradeChainCrafted).toBe(false);
+        });
+
+        test('crafting wins once its yields bring it under the market price', async () => {
+            yieldingRecipe([ESSENCE]);
+            mocks.resolvedPrices['/items/rune'] = 352;
+
+            const crafted = await profitCalculator.calculateProfit('/items/upgraded');
+            expect(crafted.upgradeChainCrafted).toBe(true);
+            expect(crafted.materialCosts[0].askPrice).toBe(400);
+        });
+
+        test('an unpriced drop earns nothing and marks the profit as short', async () => {
+            yieldingRecipe([{ ...ESSENCE, itemHrid: '/items/unpriced', price: 0 }]);
+            mocks.resolvedPrices['/items/rune'] = 400;
+            expect((await profitCalculator.calculateProfit('/items/upgraded')).hasMissingPrices).toBe(false); // bought
+
+            mocks.resolvedPrices['/items/rune'] = 401;
+            const crafted = await profitCalculator.calculateProfit('/items/upgraded');
+            expect(crafted.bonusRevenue.hasMissingPrices).toBe(true);
+            expect(crafted.hasMissingPrices).toBe(true);
+        });
+
+        test('an upgrade item that is bought or already held yields nothing', async () => {
+            yieldingRecipe([ESSENCE, CRATE]);
+            const held = await profitCalculator.calculateProfit('/items/upgraded', { upgradeItemOwned: true });
+            mocks.resolvedPrices['/items/rune'] = 100;
+            const bought = await profitCalculator.calculateProfit('/items/upgraded');
+            mocks.settings.itemTooltip_detailedProfitFlat = true;
+            mocks.resolvedPrices['/items/rune'] = 1000;
+            const flat = await profitCalculator.calculateProfit('/items/upgraded');
+
+            for (const result of [held, bought, flat]) {
+                expect(result.bonusRevenue.bonusDrops).toHaveLength(1);
+                expect(result.bonusRevenue.bonusDrops[0].dropsPerAction).toBe(0.2);
+                expect(result.upgradeChainActions).toEqual([]);
+            }
+        });
+
+        test('with the sell tax left out, the drops are untaxed in the profit and in the choice', async () => {
+            yieldingRecipe([ESSENCE]);
+            mocks.settings.profitCalc_excludeSellTax = true;
+            mocks.resolvedPrices['/items/rune'] = 351; // 350 net of 50 untaxed essence
+
+            const result = await profitCalculator.calculateProfit('/items/upgraded');
+
+            expect(result.upgradeChainCrafted).toBe(true);
+            expect(result.profitPerAction).toBeCloseTo(1000 - 400 + 70, 6);
+        });
+
+        test('every craft down the chain yields, and a deeper one can flip to crafted on its own yields', async () => {
+            yieldingRecipe([ESSENCE]);
+            addChainAction('/actions/cheesesmithing/rune_base', 10, 1, { rolls: [ESSENCE, ESSENCE] });
+            addChainAction('/actions/cheesesmithing/rune_ore', 6, 1, { rolls: [ESSENCE] });
+            // The shared craft cost buys the base at 150; it costs 200 to craft, 98 of it back as essence
+            mocks.productionCosts['/items/rune_base'] = 200;
+            mocks.marketPrices['/items/rune_base'] = 150;
+            // The ore is cheap to buy even against its yields
+            mocks.productionCosts['/items/rune_ore'] = 90;
+            mocks.marketPrices['/items/rune_ore'] = 20;
+
+            const result = await profitCalculator.calculateProfit('/items/upgraded');
+
+            expect(result.upgradeChainActions).toEqual([
+                { actionHrid: '/actions/cheesesmithing/rune', crafts: 1 },
+                { actionHrid: '/actions/cheesesmithing/rune_base', crafts: 1 },
+            ]);
+            expect(result.actionTime).toBeCloseTo(20 + 30 + 10, 6);
+            expect(result.materialCosts[0].totalCost).toBeCloseTo(400 - 150 + 200, 6);
+            expect(result.bonusRevenue.bonusDrops[0].dropsPerAction).toBeCloseTo(0.2 + 0.5 + 1, 9);
+        });
+
+        test('a Gourmet copy of the upgrade item saves its share of the craft: inputs, time, yields and XP', async () => {
+            yieldingRecipe([]);
+            mocks.lastChainAction = null;
+            mocks.itemDetails['/items/rune'] = { name: 'Rune' };
+            delete mocks.initData.actionDetailMap['/actions/cheesesmithing/rune'];
+            addChainAction('/actions/brewing/rune', 30, 1, { rolls: [ESSENCE] });
+            mocks.contextByType['/action_types/brewing'] = { ...baseEfficiencyContext(), gourmetBonus: 0.25 };
+
+            const result = await profitCalculator.calculateProfit('/items/upgraded');
+
+            expect(result.materialCosts[0].totalCost).toBeCloseTo(400 / 1.25, 6);
+            expect(result.actionTime).toBeCloseTo(20 + 30 / 1.25, 6);
+            expect(result.bonusRevenue.bonusDrops[0].dropsPerAction).toBeCloseTo(0.2 + 0.5 / 1.25, 9);
+            expect(result.upgradeChainActions).toEqual([{ actionHrid: '/actions/brewing/rune', crafts: 0.8 }]);
+        });
+
+        /** Equipment carrying a talisman share of the given noncombat stats */
+        const wearing = (noncombat) => attachTalismanBonuses(new Map(), { noncombat, buffs: {}, combat: {} });
+
+        test('Prosperity pays on the upgrade item too, in the skills it covers', async () => {
+            yieldingRecipe([]);
+            mocks.efficiencyContext.equipment = wearing({ prosperity: 0.05 });
+            mocks.itemDetails['/items/upgraded'].sellPrice = 600;
+            mocks.itemDetails['/items/rune'].sellPrice = 2000;
+            mocks.resolvedPrices['/items/rune'] = 301; // 400 to craft, 100 of it back in coins
+
+            const result = await profitCalculator.calculateProfit('/items/upgraded');
+
+            expect(result.upgradeChainCrafted).toBe(true);
+            expect(result.prosperityCoinsPerAction).toBeCloseTo(0.05 * (600 + 2000), 9);
+            expect(result.prosperityCoinsPerHour).toBeCloseTo(72 * 130, 6);
+
+            // Brewing pays none, though the talisman is worn
+            const { type: _, ...chain } = mocks.initData.actionDetailMap['/actions/cheesesmithing/rune'];
+            mocks.initData = {
+                ...mocks.initData,
+                actionDetailMap: {
+                    ...mocks.initData.actionDetailMap,
+                    '/actions/cheesesmithing/rune': { type: '/action_types/brewing', ...chain },
+                },
+            };
+            mocks.resolvedPrices['/items/rune'] = 1000;
+            const brewed = await profitCalculator.calculateProfit('/items/upgraded');
+            expect(brewed.upgradeChainCrafted).toBe(true);
+            expect(brewed.prosperityCoinsPerAction).toBeCloseTo(0.05 * 600, 9);
+        });
+
+        test('with Invigoration, an hour holds the final brew and the upgrade brew at each one’s average', async () => {
+            const { calculateProductionActionTotalsFromBase } = await vi.importActual('../../utils/profit-helpers.js');
+            yieldingRecipe([ESSENCE]);
+            for (const name of ['upgrade', 'rune']) {
+                mocks.initData.actionDetailMap[`/actions/cheesesmithing/${name}`].type = '/action_types/brewing';
+            }
+            mocks.skills = [{ skillHrid: '/skills/brewing', level: 50 }];
+            Object.assign(mocks.efficiencyContext, {
+                equipment: wearing({ invigoration: 0.5 }),
+                artisanBonus: 0.1,
+                doubled: {
+                    artisanBonus: 0.2,
+                    gourmetBonus: 0.5,
+                    efficiencyMultiplier: 2,
+                    efficiencyBreakdown: { totalEfficiency: 100, levelEfficiency: 0, effectiveLevel: 1 },
+                },
+            });
+
+            const result = await profitCalculator.calculateProfit('/items/upgraded');
+
+            // Either brew averages 1.5 crafts an action and 1/3 of a Gourmet copy a craft: 3/4 of an upgrade brew
+            // for each final one, so 20 / 1.5 + 0.75 x 30 / 1.5 seconds a final craft
+            const crafts = 3600 / (20 / 1.5 + 0.75 * 20);
+            expect(result.actionsPerHour * result.efficiencyMultiplier).toBeCloseTo(crafts, 6);
+            expect(result.efficiencyMultiplier).toBeCloseTo(1.5, 9);
+            expect(result.gourmetBonus).toBeCloseTo(1 / 3, 9);
+            // The shared 400 averages Artisan by chance (15%); by the crafts each outcome makes it is 1/6
+            const bill = (0.75 * 400 * (1 - 1 / 6)) / 0.85;
+            expect(result.totalMaterialCost).toBeCloseTo(bill, 6);
+            const perCraft = (980 * 4) / 3 - bill + (0.2 + 0.75 * 0.5) * 98;
+            expect(result.profitPerHour).toBeCloseTo(crafts * perCraft, 4);
+            expect(result.profitPerAction).toBeCloseTo(perCraft, 6);
+            // The outcomes behind it share out the items the hour makes
+            expect(result.outcomeRuns.reduce((sum, run) => sum + run.weight, 0)).toBeCloseTo(1, 9);
+            // The hourly bonus lines scale back up to the same drops
+            expect(result.bonusRevenue.bonusDrops[0].dropsPerHour * result.efficiencyMultiplier).toBeCloseTo(
+                crafts * 0.575,
+                6
+            );
+            // And the queue's own totals say the same for a number of crafts (taxed at the real rate, so none here)
+            const totals = calculateProductionActionTotalsFromBase({
+                ...result,
+                actionsCount: 10,
+                bonusDrops: result.bonusRevenue.bonusDrops,
+                excludeSellTax: true,
+            });
+            expect(totals.totalProfit).toBeCloseTo(10 * ((1000 * 4) / 3 - bill + 57.5), 4);
+        });
     });
 });
 
@@ -877,7 +1163,7 @@ describe('calculateMaterialCosts — provenance of a craft-substituted upgrade p
         mocks.resolvedPrices['/items/rune'] = 1000;
         mocks.productionCosts['/items/rune'] = 400;
 
-        const costs = profitCalculator.calculateMaterialCosts({ upgradeItemHrid: '/items/rune' }, 0);
+        const costs = craftedCosts('/items/rune');
 
         expect(costs[0].isCrafted).toBe(true);
         expect(costs[0].estimatedPrice).toBe(true);

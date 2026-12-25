@@ -843,6 +843,8 @@ describe('held materials: craft vs sell them', () => {
         // The shape calculateProfit returns for two outcomes (profit-calculator.invigoration.test.js checks it): the
         // mixed figure with the outcomes behind it. One input a craft at 100, sold for 90 when held, no tax.
         // Normal: no Gourmet, 20 profit and 100 cost an item. Doubled: Gourmet doubles the output, 70 and 50 an item.
+        // Even chances and the same crafts an hour, so the doubled outcome makes two items for every one of the
+        // other: the outcomes weigh 1/3 and 2/3, an item earns (20 + 2 x 70) / 3 and costs 100 / 1.5.
         const outcome = (gourmetBonus, profitPerItem, costPerItem) => ({
             outputAmount: 1,
             gourmetBonus,
@@ -852,23 +854,23 @@ describe('held materials: craft vs sell them', () => {
             costPerItem,
         });
         const mixed = (runs) => {
-            const figure = { ...outcome(0.5, 45, 75) };
+            const figure = { ...outcome(0.5, 160 / 3, 200 / 3) };
             Object.defineProperty(figure, 'outcomeRuns', { value: runs, enumerable: false });
             return figure;
         };
         const runs = [
-            { weight: 0.5, value: outcome(0, 20, 100) },
-            { weight: 0.5, value: outcome(1, 70, 50) },
+            { weight: 1 / 3, value: outcome(0, 20, 100) },
+            { weight: 2 / 3, value: outcome(1, 70, 50) },
         ];
         const priceOf = (hrid) => (hrid === '/items/milk' ? 90 : null);
 
-        test('weighs the per-outcome answers, not the answer on the averaged figure', () => {
+        test('weighs the per-outcome answers by the items each outcome makes', () => {
             taxState.rate = 0;
             const compared = heldCraftCompare(mixed(runs), null, { sellOf: priceOf });
             // Normal: 90 held, net 20 + 100 - 90 = 30. Doubled: 45 held, net 70 + 50 - 45 = 75.
-            expect(compared.heldValue).toBeCloseTo(67.5, 9);
-            expect(compared.net).toBeCloseTo(52.5, 9);
-            // The averaged figure divides 90 by 1.5 once: 60 held, net 45 + 75 - 60 = 60
+            expect(compared.heldValue).toBeCloseTo((90 + 2 * 45) / 3, 9);
+            expect(compared.net).toBeCloseTo((30 + 2 * 75) / 3, 9);
+            // The mixed figure is itself weighted by items, so read alone it gives the same answer: 90 / 1.5 held
             const averaged = heldCraftCompare({ ...mixed(runs) }, null, { sellOf: priceOf });
             expect(averaged.net).toBeCloseTo(60, 9);
         });

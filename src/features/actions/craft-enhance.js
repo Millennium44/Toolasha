@@ -27,7 +27,6 @@ import profitCalculator from '../market/profit-calculator.js';
 import { quoteDirectEnhancement } from '../combat-sim/direct-enhancement-cost.js';
 import { getAutoDetectedParams } from '../../utils/enhancement-config.js';
 import { pricingStamp } from '../../utils/enhancement-input-pricing.js';
-import { getProductionChainActions } from '../../utils/enhancement-pricing.js';
 import { calculateExpPerHour } from '../../utils/experience-calculator.js';
 import { resolveActionContext } from '../../utils/action-context.js';
 import { getItemPriceInfo } from '../../utils/market-data.js';
@@ -543,10 +542,10 @@ export function rankCraftEnhance({
          * @returns {number|null}
          */
         function craftXpPerUnitOf(action, actionHrid, answer) {
-            const chainActions = answer.upgradeChainCrafted
-                ? getProductionChainActions(action.upgradeItemHrid, worstCase ? ARTISAN_MATERIAL_MODE.WORST_CASE : null)
-                : [];
-            const xpPerAction = [actionHrid, ...chainActions].map((hrid) => calculateExpPerHour(hrid)?.modifiedXP);
+            // The upgrade chain's crafts, as many as the calculator counted for one craft of the item
+            const xpPerAction = [{ actionHrid, crafts: 1 }, ...(answer.upgradeChainActions || [])].map(
+                ({ actionHrid: hrid, crafts }) => calculateExpPerHour(hrid)?.modifiedXP * crafts
+            );
             if (!xpPerAction.every((value) => Number.isFinite(value))) return null;
             const perUnit = (Number(answer.outputAmount) || 1) * (1 + (Number(answer.gourmetBonus) || 0));
             return xpPerAction.reduce((sum, value) => sum + value, 0) / perUnit;
