@@ -523,6 +523,28 @@ function scheduleFailedFeatureRecovery(initFailures) {
 }
 
 /**
+ * The popups a start may owe the player, one at a time so they never overlap.
+ *
+ * Never awaited: each may wait on an answer that comes in an hour, and the health checks after it must not.
+ * @returns {Promise<void>}
+ */
+async function showStartupPopups() {
+    try {
+        // A backup restore the page closed on: said first, since the rest is about data it may have left half replaced
+        await UI.unfinishedRestoreNotice.maybeShow();
+
+        // Offer a full backup before the What's New popup can change any
+        // settings, so a first-time fork user keeps a restore point of
+        // their pre-fork state
+        await UI.forkBackupPrompt.maybeShow();
+
+        await UI.whatsNew.maybeShow();
+    } catch (error) {
+        console.error('[Toolasha] Showing the startup popups failed:', error);
+    }
+}
+
+/**
  * The selectors that should exist on a loaded game page, checked once, well
  * after startup, to catch the one failure a per-feature health check cannot:
  * the game renaming its classes out from under every selector at once. A
@@ -3778,16 +3800,7 @@ if (combatSimulatorSite === 'metz') {
                 if (startupModeRequest === 'debug') Core.startupMode?.recordInitFailures?.(initFailures);
                 performanceMonitor.mark('startup:complete');
 
-                // A backup restore the page closed on: said first, since everything below is about data it may have left
-                // half replaced
-                await UI.unfinishedRestoreNotice.maybeShow();
-
-                // Offer a full backup before the What's New popup can change any
-                // settings, so a first-time fork user keeps a restore point of
-                // their pre-fork state. Awaited so the two popups never overlap.
-                await UI.forkBackupPrompt.maybeShow();
-
-                UI.whatsNew.maybeShow();
+                void showStartupPopups();
 
                 // Health check after initialization. The failed-features half
                 // (health check, one retry, report) is shared with the

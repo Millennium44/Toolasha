@@ -163,3 +163,50 @@ describe('normal and debug start', () => {
         expect(perf.enabled).toBe(true);
     });
 });
+
+describe('the popups a start may show', () => {
+    test('an unanswered one holds up neither the health checks nor the canaries, and the rest wait their turn', async () => {
+        const handlers = {};
+        const ran = [];
+        const { Core, UI } = window.Toolasha;
+        Core.dataManager.on = (event, handler) => (handlers[event] ||= []).push(handler);
+        Core.dataManager.getCurrentCharacterId = () => 'c1';
+        Core.dataManager.getCurrentCharacterName = () => 'One';
+        Core.config.applyColorSettings = () => {};
+        Core.featureRegistry.checkFeatureHealth = () => {
+            ran.push('health');
+            return [];
+        };
+        let answer;
+        const real = {
+            settingsUI: { initialize: async () => {} },
+            unfinishedRestoreNotice: {
+                maybeShow: () => {
+                    ran.push('notice');
+                    return new Promise((resolve) => (answer = resolve));
+                },
+            },
+            forkBackupPrompt: { maybeShow: async () => ran.push('backup offer') },
+            whatsNew: { applyPolicy: async () => {}, maybeShow: async () => ran.push('whats new') },
+            schemaCanary: {
+                runSchemaCanary: () => {
+                    ran.push('canary');
+                    return [];
+                },
+            },
+        };
+        window.Toolasha.UI = new Proxy(UI, { get: (target, prop) => real[prop] ?? target[prop] });
+        window.Toolasha.Combat = new Proxy(window.Toolasha.Combat, {
+            get: (target, prop) => (prop === 'scrollSimulator' ? { initialize: async () => {} } : target[prop]),
+        });
+
+        await import('./entrypoint.js');
+        for (const handler of handlers.character_initialized) handler({});
+        await vi.waitFor(() => expect(ran).toContain('notice'), { timeout: 3000 });
+        await vi.waitFor(() => expect(ran).toEqual(expect.arrayContaining(['health', 'canary'])), { timeout: 3000 });
+        expect(ran).not.toContain('backup offer');
+
+        answer();
+        await vi.waitFor(() => expect(ran.slice(-2)).toEqual(['backup offer', 'whats new']));
+    });
+});
