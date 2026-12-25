@@ -757,3 +757,33 @@ describe('planTarget clean-up after the greedy pass', () => {
         }
     });
 });
+
+test('a cheap step the plan can do without is dropped, though its own points are not spare', () => {
+    const counts = new Map([
+        ['a', 1],
+        ['b', 9],
+    ]);
+    const index = indexRoutes({
+        craft: [{ route: 'craft', itemHrid: 'b', unitCost: 10, unitSeconds: 1 }],
+        sources: [
+            {
+                route: 'decompose',
+                sourceHrid: 's',
+                cost: 68,
+                seconds: 1,
+                yields: new Map([
+                    ['a', 1],
+                    ['b', 2],
+                ]),
+                kept: new Map(),
+            },
+        ],
+    });
+
+    // Crafting one b first leaves the plan paying for points the two decomposes give anyway
+    const plan = planTarget(counts, index, 9);
+
+    expect(plan.reached).toBe(true);
+    expect(plan.gold).toBe(6732);
+    expect(plan.steps.map((step) => step.route)).toEqual(['decompose', 'decompose']);
+});

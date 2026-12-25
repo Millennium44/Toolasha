@@ -458,9 +458,6 @@ export function bestOptions(
 /** Room for float noise when two plans' gold or time are compared */
 const PLAN_TOLERANCE = 1e-6;
 
-/** How many of the dearest steps the clean-up tries to drop even when the overshoot does not cover them */
-const ALWAYS_TRIED = 3;
-
 /**
  * A plan being built: the counts as they stand, and what its steps sold and bought, which is what a later
  * step is priced against.
@@ -546,20 +543,9 @@ function dropSpareSteps(counts, plan, want, opts) {
         .map((pick, i) => ({ pick, weight: plan.steps[i][weight] }))
         .sort((a, b) => b.weight - a.weight);
     let best = plan;
-    let tried = 0;
     for (const { pick } of order) {
-        // A replay is only worth making for a step the overshoot covers: losing it loses its own points, or,
-        // with a later step on the same item moving down a rung, that one's. The dearest few are tried
-        // whatever that says, since other yields can make up the difference
-        const at = best.picks.indexOf(pick);
-        if (at < 0) continue;
-        let lost = best.steps[at].points;
-        for (let i = best.picks.length - 1; i > at; i--) {
-            if (best.picks[i].itemHrid !== pick.itemHrid) continue;
-            lost = Math.min(lost, best.steps[i].points);
-            break;
-        }
-        if (tried++ >= ALWAYS_TRIED && best.points - lost < want) continue;
+        // Every step is tried, the cheap ones too: what a step's other yields cross, a later step can make up
+        if (!best.picks.includes(pick)) continue;
         const picks = best.picks.filter((other) => other !== pick);
         const trial = replayPlan(counts, picks, opts);
         if (trial && trial.points >= want && improvesPlan(trial, best, opts.sort)) best = trial;
