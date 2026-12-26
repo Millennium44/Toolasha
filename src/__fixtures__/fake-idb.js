@@ -13,7 +13,8 @@
  *   transaction, leaving the data as it was; `refuseReads` aborts every read-only one unanswered; `start`
  *   stops a transaction before it reads or writes anything, `answer` lets
  *   it reach the data and stops it reporting (a write that commits but whose report comes too late); `closed`
- *   throws away every write transaction not yet run that `commit()` was never called on
+ *   throws away every write transaction not yet run that `commit()` was never called on. A request issued after
+ *   `commit()` throws
  */
 export function createFakeDb(initial, shared = {}) {
     const data = shared.data || new Map(Object.entries(initial).map(([key, value]) => [key, structuredClone(value)]));
@@ -24,8 +25,16 @@ export function createFakeDb(initial, shared = {}) {
             const queue = [];
             const txn = { oncomplete: null, onerror: null, onabort: null };
             let committed = false;
+            // A committed transaction takes no more requests, as in IndexedDB
+            const open = () => {
+                if (!committed) return;
+                const error = new Error('The transaction has been committed');
+                error.name = 'TransactionInactiveError';
+                throw error;
+            };
             const store = {
                 get(key) {
+                    open();
                     const request = { onsuccess: null, onerror: null, result: undefined };
                     queue.push(() => {
                         request.result = data.has(key) ? structuredClone(data.get(key)) : undefined;
@@ -34,6 +43,7 @@ export function createFakeDb(initial, shared = {}) {
                     return request;
                 },
                 getAllKeys() {
+                    open();
                     const request = { onsuccess: null, onerror: null, result: undefined };
                     queue.push(() => {
                         request.result = [...data.keys()].sort();
@@ -42,6 +52,7 @@ export function createFakeDb(initial, shared = {}) {
                     return request;
                 },
                 openCursor() {
+                    open();
                     const request = { onsuccess: null, onerror: null, result: undefined };
                     let rows = null;
                     let at = 0;
@@ -50,7 +61,11 @@ export function createFakeDb(initial, shared = {}) {
                         const row = rows[at];
                         at += 1;
                         request.result = row
-                            ? { key: row[0], value: structuredClone(row[1]), continue: () => queue.push(step) }
+                            ? {
+                                  key: row[0],
+                                  value: structuredClone(row[1]),
+                                  continue: () => (open(), queue.push(step)),
+                              }
                             : null;
                         request.onsuccess?.({ target: request });
                     };
@@ -58,6 +73,7 @@ export function createFakeDb(initial, shared = {}) {
                     return request;
                 },
                 put(value, key) {
+                    open();
                     const request = { onsuccess: null, onerror: null };
                     queue.push(() => {
                         data.set(key, structuredClone(value));
@@ -66,6 +82,7 @@ export function createFakeDb(initial, shared = {}) {
                     return request;
                 },
                 delete(key) {
+                    open();
                     const request = { onsuccess: null, onerror: null };
                     queue.push(() => {
                         data.delete(key);
