@@ -105,6 +105,7 @@ import {
     remainingWord,
     isBeaconReveal,
     entrySupplyCounts,
+    labCapacity,
 } from './labyrinth-supplies.js';
 import { outcomeMethods } from './labyrinth-outcomes.js';
 import { leftOutTotal } from './labyrinth-rules.js';
@@ -6199,7 +6200,7 @@ class LabyrinthClearRate {
                 info: dataManager.characterData?.characterInfo,
             };
             const entry = entrySupplyCounts(inventory, character, hrids);
-            return { ...entry, label: chosen.label, stale: false, hrids, inventory: entry, runActive };
+            return { ...entry, label: chosen.label, stale: false, hrids, inventory: entry, bag: inventory, runActive };
         } catch (error) {
             console.error('[LabyrinthClearRate] Reading labyrinth supplies failed:', error);
             const inventory = readSupplyCounts(null);
@@ -6264,15 +6265,21 @@ class LabyrinthClearRate {
 
     /**
      * The out-of-run restock note: a shortfall against the pile in view,
-     * priced against whichever tier is actually in use.
+     * priced against whichever tier is actually in use. Never more than the next
+     * entry can carry, and nothing where the bag holds some that are only not picked.
      * @param {Object} supplies - getSupplyCounts() result
      * @param {string} kind - 'torch' | 'shroud' | 'beacon'
      * @param {number} short - How many are missing
      * @returns {string} '' or e.g. '4× expert shroud ≈ 196.0K at ask'
      */
     shortfallRestockNote(supplies, kind, short) {
+        if (supplies.notPicked?.includes(kind) && supplies.bag?.[kind] > 0) return '';
+        const room =
+            labCapacity(dataManager.characterData?.characterInfo, kind) -
+            (supplies.inventory?.[kind] ?? supplies[kind] ?? 0);
+        if (room <= 0) return '';
         const hrids = restockCandidates(supplies.hrids?.[kind], this.preferredSupplyTier(supplies, kind));
-        return this.restockNote(short, hrids);
+        return this.restockNote(Math.min(short, room), hrids);
     }
 
     /**

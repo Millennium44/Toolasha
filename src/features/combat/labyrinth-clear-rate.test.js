@@ -1957,6 +1957,36 @@ describe('planning against the supplies actually held', () => {
             expect(labyrinthClearRate.getSupplyCounts().shroud).toBe(4);
         });
 
+        test('prices no more shrouds than the next entry has room for', () => {
+            const priced = vi.spyOn(labyrinthClearRate, 'restockNote').mockReturnValue('priced');
+            try {
+                const note = (short) =>
+                    labyrinthClearRate.shortfallRestockNote(labyrinthClearRate.getSupplyCounts(), 'shroud', short);
+                expect(note(5)).toBe('priced');
+                expect(priced.mock.calls[0][0]).toBe(2);
+
+                dataManagerMock.characterData.characterSetting.labyrinthShroudHrid = '/items/basic_shroud';
+                expect(note(2)).toBe('');
+            } finally {
+                priced.mockRestore();
+            }
+        });
+
+        test('prices no purchase for a supply the bag holds but nobody picked', () => {
+            const priced = vi.spyOn(labyrinthClearRate, 'restockNote').mockReturnValue('priced');
+            try {
+                const note = () =>
+                    labyrinthClearRate.shortfallRestockNote(labyrinthClearRate.getSupplyCounts(), 'shroud', 2);
+                dataManagerMock.characterData.characterSetting.labyrinthShroudHrid = '';
+                expect(note()).toBe('');
+
+                bag.items = [];
+                expect(note()).toBe('priced');
+            } finally {
+                priced.mockRestore();
+            }
+        });
+
         test('with the setting unread the tiers are added, and said to be', () => {
             delete dataManagerMock.characterData.characterSetting;
 
