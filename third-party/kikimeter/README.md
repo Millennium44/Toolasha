@@ -64,6 +64,10 @@ re-implemented against its own attribution module, its own storage and its own p
   one-item-per-slot-type rule from the item data rather than item names and fixed durations, and
   its rates follow the simulator's food haste and drink concentration.
 
+- **Scroll badges.** Showing which scrolls each party member has running is KikiMeter's idea.
+  `src/features/combat/party-scroll-badges.js` is written from scratch against `new_battle`'s
+  `combatBuffMap` and the game's scroll tables.
+
 ## What was not adopted
 
 - **The DOM name scraping.** KikiMeter reads the trial roster out of `MiniUnit_name` elements

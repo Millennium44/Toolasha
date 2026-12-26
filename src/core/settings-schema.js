@@ -4007,6 +4007,13 @@ export const settingsGroups = {
                 help: 'Turn off to leave aura chips (Mystic Aura, Fierce Aura and the like) out of the buff bars. Auras last two minutes and sit on every unit they cover, so hiding them leaves the shorter buffs and debuffs easier to read.',
                 requires: 'combatUnitBuffBars',
             },
+            combatPartyScrollBadges: {
+                id: 'combatPartyScrollBadges',
+                label: 'Scroll badges: Show which scrolls each party member has running',
+                type: 'checkbox',
+                default: true,
+                help: 'In a party fight, scroll icons on each player tile show the scrolls running; "?" means the game has not said yet. It says only when a wave starts, so a scroll opened or ending mid-wave shows on the next one. Time left is known for your own only.',
+            },
             combatConsumableRunway: {
                 id: 'combatConsumableRunway',
                 label: 'Consumable runway: Show how long each food and drink lasts on the battle grid',

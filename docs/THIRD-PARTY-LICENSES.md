@@ -139,6 +139,9 @@ is Toolasha's own, reads the game's cooldowns, restore amounts and slot-type rul
 data where KikiMeter matches item names and hard-codes durations, and prices through the
 pricing mode setting.
 
+Showing which scrolls each party member has running (`src/features/combat/party-scroll-badges.js`)
+is KikiMeter's idea as well. No code was copied.
+
 <https://greasyfork.org/scripts/584984>
 
 Full terms in `third-party/kikimeter/LICENSE.md`; what was and was not adopted, in detail, in

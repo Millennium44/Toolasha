@@ -1981,6 +1981,14 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'combatPartyScrollBadges',
+            name: 'Party Scroll Badges',
+            category: 'Combat',
+            module: Combat.partyScrollBadges,
+            async: false,
+            liveStop: true,
+        },
+        {
             key: 'combatConsumableRunway',
             name: 'Combat Consumable Runway',
             category: 'Combat',

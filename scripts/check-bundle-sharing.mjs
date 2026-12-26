@@ -110,6 +110,11 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/utils/scroll-buff.js',
+        // The scroll planner (market) and the party scroll badges (combat) read the same time left
+        'stateless: two reads of dataManager, no module state',
+    ],
+    [
         'src/utils/held-stock.js',
         // The volume cap (utils) and the alchemy tables (actions) read the one rule
         'stateless: a constant and a pure function',

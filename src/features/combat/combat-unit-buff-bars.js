@@ -425,7 +425,7 @@ function isInjected(node) {
  * @param {HTMLElement} strip - The strip
  * @returns {boolean}
  */
-function needsSeating(tile, strip) {
+export function needsSeating(tile, strip) {
     if (strip.parentElement !== tile) return true;
     for (let node = strip.nextElementSibling; node; node = node.nextElementSibling) {
         if (!isInjected(node)) return true;

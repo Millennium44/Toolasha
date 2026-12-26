@@ -30,6 +30,7 @@ import portraitDps from '../features/combat/portrait-dps.js';
 import combatUnitBadges from '../features/combat/combat-unit-badges.js';
 // Its namespace is published too: the guild bundle's boss-debuff strip imports its helpers (rollup.config.js)
 import * as combatUnitBuffBarsModule from '../features/combat/combat-unit-buff-bars.js';
+import partyScrollBadges from '../features/combat/party-scroll-badges.js';
 // The saved meter history, a namespace for the guild bundle's trial scoreboard and trial history
 import * as meterHistory from '../features/combat/meter-history.js';
 import combatConsumableRunway from '../features/combat/combat-consumable-runway.js';
@@ -150,6 +151,7 @@ toolashaRoot.Combat = {
     combatUnitBadges,
     combatUnitBuffBars: combatUnitBuffBarsModule.default,
     combatUnitBuffBarsModule,
+    partyScrollBadges,
     meterHistory,
     combatConsumableRunway,
     combatDpsPanel,

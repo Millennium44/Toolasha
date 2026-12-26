@@ -247,6 +247,7 @@ const COMBAT_EXTRAS = [
     'replayCheck',
     'combatProfileButton',
     'combatDeathRecap',
+    'combatPartyScrollBadges',
     'combatPlayerColors',
     'combatDpsGraph',
     'combatMeterHistory',
