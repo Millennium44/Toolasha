@@ -64,7 +64,10 @@ export function createFakeDb(initial, shared = {}) {
                             ? {
                                   key: row[0],
                                   value: structuredClone(row[1]),
-                                  continue: () => (open(), queue.push(step)),
+                                  continue: () => {
+                                      open();
+                                      queue.push(step);
+                                  },
                               }
                             : null;
                         request.onsuccess?.({ target: request });
