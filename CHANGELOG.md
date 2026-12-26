@@ -6,6 +6,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Rare drop totals, enhanced-only alchemy protection and a movable stats window
+
+- Rare drops show expected totals on high-level actions too, with a combined figure when an item is both an output and a rare drop.
+- Alchemy protection can cover only the enhanced copies of a category, leaving +0 free.
+- The combat statistics window can be moved and resized, and updates while it is open.
+- Buy Missing Materials says when there is nothing to buy, and why.
+
 ### Reply to the last person who whispered you
 
 A new setting, off by default, fills an empty chat box with "/w Name " for the last player who whispered you when you open the Whisper tab. Nothing is sent, and text you typed is never replaced.
