@@ -111,6 +111,17 @@ describe('the buying limit, end to end', () => {
         expect(bestItems.heldSignature([row])).toContain(CATALYST);
     });
 
+    test('a self-use row on another catalyst is still valued as materials', async () => {
+        traded[`${GEM}:0`] = 1e9;
+        traded[`${CATALYST}:0`] = 24;
+        const [entry] = bestItems.valueAsMaterials([rank()], 'decompose');
+
+        const [row] = await bestItems.withLiquidityCaps([entry]);
+
+        expect(row.catalystInstead).toBe(CATALYST);
+        expect(row.selfUse).toBeTruthy();
+    });
+
     test('a catalyst that trades enough is kept', async () => {
         traded[`${GEM}:0`] = 1e9;
         traded[`${CATALYST}:0`] = 1e9;
@@ -131,6 +142,9 @@ describe('the buying limit, end to end', () => {
 
         const [row] = await bestItems.withLiquidityCaps([entry]);
 
+        // The catalyst gave way too, and then it is the input that binds
+        expect(row.catalystInstead).toBe(CATALYST);
+        expect(row.catalyst).toBeNull();
         expect(row.liquidityLimit.itemHrid).toBe(GEM);
         expect(row.profitData.enhancementLevel).toBe(3);
         expect(row.profitPerHour).toBeCloseTo((row.uncappedProfitPerHour * 3) / row.profitData.actionsPerHour, 6);
