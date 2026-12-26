@@ -73,7 +73,14 @@ import {
     ZONE_OBJECTIVES,
 } from './multi-zone-upgrades.js';
 import { zonesCombinedHtml } from './multi-zone-view.js';
-import { earlyStopShortHours, stoppedEarlySummaryText, formatShortHours } from './early-stop.js';
+import {
+    OUT_OF_PLACES,
+    STOPPED_BY_PLAYER,
+    STOPPED_OUT_OF_PLACES,
+    earlyStopShortHours,
+    formatShortHours,
+    stoppedEarlySummaryText,
+} from './early-stop.js';
 import { abilityBookKeys, guildZoneInputs } from './zone-run-key.js';
 import { pricingStamp } from '../../utils/enhancement-input-pricing.js';
 import { getAutoDetectedParams, getEnhancingParams, getProRatesParams } from '../../utils/enhancement-config.js';
@@ -1940,6 +1947,13 @@ export function resimSummaryText(resim) {
     return `${what} until they separated.`;
 }
 
+/** The Upgrade tab's Hours box: what runs for that long, and what may not */
+const UPGRADE_HOURS_TITLE =
+    'Simulated hours per comparison. More hours means less noise but a slower run. Your build and every option that ' +
+    'could still be among the best run for all of them. With "Stop clear losers early" on (48 h or more, a build that ' +
+    'does not die), clear losers and options settled outside the top ' +
+    `${OUT_OF_PLACES} stop sooner and are marked. Shared with the Hours box on the Configure tab.`;
+
 /** Shared styling for the small qualifier chips that sit beside a row's name */
 const ROW_NOTE_STYLE = 'font-size:9px; margin-left:4px; padding:0 3px; border-radius:2px; vertical-align:middle;';
 
@@ -1970,17 +1984,32 @@ export function cheaperSwapChipHtml(result) {
 }
 
 /**
- * The "ruled out early" chip of a row that ran only its quick run; empty for every other row.
+ * The chip of a row that did not run the full hours, saying why: "ruled out early" for a clear loser, "short run" for
+ * one settled out of the top places or cut short by Stop; empty for every other row.
  * @param {Object} result - A result row
  * @returns {string} HTML
  */
 export function stoppedEarlyChipHtml(result) {
     if (!result?.stoppedEarly) return '';
-    const title =
-        `Not simulated for the full hours. A ${formatShortHours(result.stoppedEarly.hours)}h quick run showed it ` +
+    const { hours, reason } = result.stoppedEarly;
+    const ran = `${formatShortHours(hours)}h`;
+    const turnOff = 'Turn off "Stop clear losers early" in Sim settings to run every option in full.';
+    let label = 'ruled out early';
+    let title =
+        `Not simulated for the full hours. A ${ran} quick run showed it ` +
         'clearly losing DPS, EXP and profit, with no more encounters, so it was ruled out early. These are ' +
-        'that run\'s figures. Turn off "Stop clear losers early" in Sim settings to run every option in full.';
-    return `<span data-stopped-early title="${escapeAttribute(title)}" style="${ROW_NOTE_STYLE} background:${GAME_COLORS.raisedMore}; color:#8ab4f8;">ruled out early</span>`;
+        `that run's figures. ${turnOff}`;
+    if (reason === STOPPED_OUT_OF_PLACES) {
+        label = 'short run';
+        title =
+            `Not simulated for the full hours. After ${ran} at least ${OUT_OF_PLACES} other options were clearly ahead ` +
+            'of it on every figure it gains, as a raw gain and for its cost. These are the figures of ' +
+            `that run, with its wider ±. ${turnOff}`;
+    } else if (reason === STOPPED_BY_PLAYER) {
+        label = 'short run';
+        title = `Not simulated for the full hours: Stop was pressed after ${ran} of it. Its figures are from those hours, with their wider ±.`;
+    }
+    return `<span data-stopped-early title="${escapeAttribute(title)}" style="${ROW_NOTE_STYLE} background:${GAME_COLORS.raisedMore}; color:#8ab4f8;">${label}</span>`;
 }
 
 /**
@@ -5346,8 +5375,8 @@ class CombatSimUI {
             <select class="toolasha-select" id="mwi-csim-upgrade-player" style="${upgradeSelectStyle}"></select>
             <label style="color:#888; font-size:12px;">Include</label>
             ${UPGRADE_MODES.map(modeChipHtml).join('')}
-            <label style="color:#888; font-size:12px;" title="Simulated hours per comparison. More hours means less noise but a slower run. Shared with the Hours box on the Configure tab.">Hours</label>
-            <input id="mwi-csim-upgrade-hours" type="number" min="1" max="10000" value="${config.getSettingValue('combatSim_defaultHours', 100)}" title="Simulated hours per comparison. More hours means less noise but a slower run. Shared with the Hours box on the Configure tab." style="width:60px; background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder}; border-radius:4px; padding:3px 6px; font-size:12px; text-align:center;">
+            <label style="color:#888; font-size:12px;" title="${escapeAttribute(UPGRADE_HOURS_TITLE)}">Hours</label>
+            <input id="mwi-csim-upgrade-hours" type="number" min="1" max="10000" value="${config.getSettingValue('combatSim_defaultHours', 100)}" title="${escapeAttribute(UPGRADE_HOURS_TITLE)}" style="width:60px; background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder}; border-radius:4px; padding:3px 6px; font-size:12px; text-align:center;">
             <label id="mwi-csim-upgrade-resim-label" title="After the first pass, rows within noise of the leader are simulated again at 2×, then 4× the hours (each against a baseline of the same length) until they separate. Capped at as long as a full first pass takes (at least 30 s, at most the re-sim time cap in Sim settings, 10 min by default; 0 there removes the cap); Stop ends it and keeps every finished figure. Rows that were not close are left as measured." style="display:flex; align-items:center; gap:4px; color:#888; font-size:12px; cursor:pointer;">
                 <input type="checkbox" id="mwi-csim-upgrade-resim" checked style="margin:0; cursor:pointer;">
                 Re-sim close calls
@@ -14934,8 +14963,10 @@ class CombatSimUI {
      */
     _stampStoppedRun(results, completed, upgradeModes) {
         const total = Number.isFinite(results.candidateCount) ? results.candidateCount : null;
-        if (total == null || completed < total) {
-            results.stopped = { completed, total };
+        // One Stop cut short is shown with the figures it had, but it was not measured as the run set out to
+        const cut = (results.results || []).filter((row) => row.stoppedEarly?.reason === STOPPED_BY_PLAYER).length;
+        if (total == null || completed - cut < total) {
+            results.stopped = { completed: completed - cut, total };
         } else if (upgradeModes.includes('food')) {
             results.foodStopped = true;
         }
@@ -23343,7 +23374,7 @@ class CombatSimUI {
                     { key: 'costEstimated', label: 'Running cost priced from the game market value (estimate)' },
                     { key: 'tradeNote', label: 'Cheaper swap' },
                     { key: 'folded', label: 'Folded on screen' },
-                    { key: 'stoppedEarlyHours', label: 'Ruled out early after a quick run of (hours)' },
+                    { key: 'stoppedEarlyHours', label: 'Stopped early after (hours)' },
                     { key: 'rules', label: 'Rules' },
                 ],
                 // Infinity is not a number a spreadsheet can hold; blank says the

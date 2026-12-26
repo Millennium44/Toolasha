@@ -12262,6 +12262,13 @@ describe('Re-sim close calls', () => {
         expect(chip).toContain('data-stopped-early');
         expect(chip).toContain('ruled out early');
         expect(chip).toContain('6h quick run');
+        const chipFor = (reason) =>
+            upgradeRowNotesHtml({
+                candidate: { description: 'Thing', type: 'tier' },
+                stoppedEarly: { hours: 24, reason },
+            });
+        expect(chipFor('places')).toMatch(/After 24h at least 5 other options.*>short run</);
+        expect(chipFor('stop')).toMatch(/Stop was pressed after 24h.*>short run</);
         expect(resimSummaryText({ ran: true, rounds: 0, rows: 0, reason: 'separated' })).toMatch(/No close calls/);
         expect(resimSummaryText({ ran: true, rounds: 0, rows: 0, reason: 'time-cap' })).toMatch(/time limit/);
         expect(resimSummaryText({ ran: true, rounds: 0, rows: 0, reason: 'stopped' })).toMatch(/Stop came first/);
