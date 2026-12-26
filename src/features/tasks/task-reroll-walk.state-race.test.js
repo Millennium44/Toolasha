@@ -10,6 +10,7 @@ vi.mock('../../core/data-manager.js', () => ({
 }));
 vi.mock('../../core/dom-observer.js', () => ({ default: { onClass: () => () => {} } }));
 vi.mock('../../utils/dom-observer-helpers.js', () => ({ createMutationWatcher: () => () => {} }));
+vi.mock('../../core/connection-state.js', () => ({ default: { getState: () => 'connected' } }));
 vi.mock('../../core/websocket.js', () => ({ default: { on: () => {}, off: () => {} } }));
 vi.mock('../../utils/adoption-consent.js', () => ({
     getAdoptionTargetId: async () => null,

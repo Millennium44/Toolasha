@@ -62,6 +62,12 @@
  * above and stays settled. The total exists because the alternative was
  * reconstructing it from your coin balance afterwards.
  *
+ * ## A card that cannot be pressed
+ *
+ * A card whose own button is missing, greyed out or opens nothing, or whose menu has nothing to press, is passed
+ * over once per walk and named with the reason when the walk ends. What refuses every card alike (the game is
+ * disconnected, or no reroll left on the board can be paid for) stops the walk at once instead.
+ *
  * Before every click the board is re-read and compared against what was
  * planned. If the card in that slot is not the card the label is about — the
  * game re-ordered the board, a task completed, a reroll landed differently than
@@ -71,6 +77,7 @@
  */
 
 import config from '../../core/config.js';
+import connectionState from '../../core/connection-state.js';
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import storage from '../../core/storage.js';
@@ -100,7 +107,7 @@ import taskRerollProtection from './task-reroll-protection.js';
 import { withOwedChanges } from './task-stored-list.js';
 import { getCowbellValue } from './task-profit-calculator.js';
 import { GAME_COLORS, stopButtonHover, styleGameButton } from '../../utils/game-look.js';
-import { findRerollOptions, hasMooPass } from './task-reroll-options.js';
+import { findRerollOptions, hasMooPass, isButtonUnavailable } from './task-reroll-options.js';
 import { coinRerollPrice } from './task-reroll-prices.js';
 
 const CHIP_ID = 'mwi-task-reroll-walk-chip';
@@ -409,6 +416,12 @@ export function verdictForCard({ completed, isProtected, choice, trashAtLimit, r
 /** How many short waits a chooser may stay unpressable before the walk gives up on it */
 const PENDING_RETRY_LIMIT = 12;
 
+/** How many short waits a card's own Reroll or trash button may be missing or greyed out before it is passed over */
+const BUTTON_RETRY_LIMIT = 3;
+
+/** How many presses on a card's Reroll button may open no menu before the card is passed over */
+const OPEN_PRESS_LIMIT = 3;
+
 /**
  * How many short waits a paid reroll may go unanswered before the walk stops.
  *
@@ -534,6 +547,10 @@ class TaskRerollWalk {
         this.manualFor = new Set();
         /** Tasks (with their reroll counts) whose open menu had nothing to press, so this walk leaves them */
         this.refused = new Set();
+        /** Cards this walk could not press and has passed over, by their key; named in `tally.skipped` */
+        this.unpressable = new Set();
+        /** Presses on each card's Reroll button that have opened no menu so far */
+        this.openPresses = new Map();
         /** Read presses made on the unread-tasks notice this walk */
         this.readPresses = 0;
         /** True between a Read press and the sort that follows it */
@@ -1239,6 +1256,12 @@ class TaskRerollWalk {
      * @private
      */
     _plan() {
+        // A press sent to a closed connection reaches nobody, whichever card it is on
+        if (connectionState.getState() === 'disconnected') {
+            this.message = 'The game is disconnected — walk stopped.';
+            return null;
+        }
+
         // Unread tasks first: the board can be carrying a "You have N unread
         // tasks" notice whose Read press reveals them, and rerolling around
         // hidden tasks walks an incomplete board. Offered only before any card
@@ -1277,6 +1300,8 @@ class TaskRerollWalk {
                 this.index = 0;
                 this.tally.kept = 0;
                 this.tally.nearlyDone = 0;
+                this.tally.skipped = [];
+                this.unpressable.clear();
                 this.pendingRetries = 0;
                 // The press revalidates the cap it was planned under; a claim
                 // spends nothing, but the check is made on every step
@@ -1325,6 +1350,18 @@ class TaskRerollWalk {
         // the walk sits armed can be noticed and the label redrawn against it
         this.planCap = this._capSignature();
         const cards = this._cards();
+        const terms = { coinThreshold, cowbellThreshold, cowbellValue, preference };
+        // Pass over a card that cannot be pressed, unless what refuses it refuses every card left
+        const passOver = (card, slot, key, reason) => {
+            if (this._nothingAffordable(cards.slice(this.index), terms, trashAtLimit)) {
+                this.message = 'Not enough coins or cowbells for any reroll left — walk stopped.';
+                return false;
+            }
+            this.unpressable.add(key);
+            (this.tally.skipped ||= []).push({ slot, name: this._cardName(card), reason });
+            this.pendingRetries = 0;
+            return true;
+        };
 
         while (this.index < cards.length) {
             const card = cards[this.index];
@@ -1385,6 +1422,17 @@ class TaskRerollWalk {
             });
 
             const discardOpen = this._discardButton(card);
+            const passKey = questKey || `${slot}|${signature}`;
+            if (chooser.length) this.openPresses.delete(passKey);
+
+            // Passed over earlier in this walk: its menu is closed if it is still up, and the walk goes on
+            if (this.unpressable.has(passKey) && verdict.action !== 'skip') {
+                const back = chooser.length || discardOpen ? this._backButton(card) : null;
+                if (back) return this._step('back', card, slot, `Close the menu on #${slot} (nothing to press)`);
+                this.index += 1;
+                this.pendingRetries = 0;
+                continue;
+            }
 
             if (verdict.action === 'skip') {
                 // A card being left behind with its menu still open is tidied
@@ -1407,9 +1455,13 @@ class TaskRerollWalk {
                 }
                 // Waited out and still refused (out of that currency): remembered, since the shut card would be
                 // priced as affordable again and the walk would open and close its menu for good
-                if (back && verdict.retryable && questKey) this.refused.add(questKey);
+                if (back && verdict.retryable && questKey) {
+                    this.refused.add(questKey);
+                    if (!this.unpressable.has(passKey) && !passOver(card, slot, passKey, 'no reroll on offer'))
+                        return null;
+                }
                 if (back) return this._step('back', card, slot, `Close the menu on #${slot} (${verdict.reason})`);
-                this.tally.kept += 1;
+                if (!this.unpressable.has(passKey)) this.tally.kept += 1;
                 if (verdict.reason === 'nearly done') this.tally.nearlyDone = (this.tally.nearlyDone || 0) + 1;
                 this.index += 1;
                 // The wait budget belongs to the card that spent it. Before the
@@ -1452,10 +1504,14 @@ class TaskRerollWalk {
                     const back = this._backButton(card);
                     if (back) return this._step('back', card, slot, `Close the menu on #${slot} (${verdict.reason})`);
                 }
-                if (!this._trashButton(card)) {
-                    this.message = `Slot ${slot} has no discard button — walk stopped.`;
-                    return null;
+                const trash = this._trashButton(card);
+                if (isButtonUnavailable(trash)) {
+                    if (this._waitForButton()) return null;
+                    const reason = trash ? 'discard button is greyed out' : 'no discard button';
+                    if (!passOver(card, slot, passKey, reason)) return null;
+                    continue;
                 }
+                this.pendingRetries = 0;
                 return this._step('trash', card, slot, `Trash #${slot} (${verdict.reason})`);
             }
 
@@ -1465,15 +1521,15 @@ class TaskRerollWalk {
                 if (!option) {
                     // Options drawn but none pressable is what the chooser looks
                     // like while the game is still answering the last payment —
-                    // the buttons come back a moment later. A wait, then; a stop
-                    // only once it has stayed that way too long to be that
+                    // the buttons come back a moment later. A wait, then; the card is
+                    // passed over only once it has stayed that way too long to be that
                     if (this.pendingRetries < PENDING_RETRY_LIMIT) {
                         this.pendingRetries += 1;
                         this.pending = true;
                         return null;
                     }
-                    this.message = `No reroll on offer for #${slot} — walk stopped.`;
-                    return null;
+                    if (!passOver(card, slot, passKey, 'no reroll can be pressed')) return null;
+                    continue;
                 }
                 this.pendingRetries = 0;
 
@@ -1534,16 +1590,83 @@ class TaskRerollWalk {
                     }
                 );
             }
-            if (!this._rerollButton(card)) {
-                this.message = `Slot ${slot} has no reroll button — walk stopped.`;
-                return null;
+            const reroll = this._rerollButton(card);
+            const opensNothing = (this.openPresses.get(passKey) || 0) >= OPEN_PRESS_LIMIT;
+            if (isButtonUnavailable(reroll) || opensNothing) {
+                if (!opensNothing && this._waitForButton()) return null;
+                const reason = opensNothing
+                    ? 'its menu did not open'
+                    : reroll
+                      ? 'reroll button is greyed out'
+                      : 'no reroll button';
+                if (!passOver(card, slot, passKey, reason)) return null;
+                continue;
             }
+            this.pendingRetries = 0;
             return this._step('open', card, slot, `Reroll #${slot} — ${verdict.reason}, open the menu`, null, {
                 currency: choice.currency,
+                passKey,
             });
         }
 
         return null;
+    }
+
+    /**
+     * Give a missing or greyed-out button a moment: a card mid-redraw looks the same.
+     * @returns {boolean} Whether the walk is waiting; false once it has waited long enough
+     * @private
+     */
+    _waitForButton() {
+        if (this.pendingRetries >= BUTTON_RETRY_LIMIT) return false;
+        this.pendingRetries += 1;
+        this.pending = true;
+        return true;
+    }
+
+    /**
+     * Whether nothing the walk could still do on these cards can be paid for: no free reroll, no discard, and every
+     * reroll under the caps costs more than is held. An unknown purse or price is never "nothing".
+     * @param {Array<HTMLElement>} cards - The cards not walked yet
+     * @param {Object} terms - The caps, cowbell value and currency the plan is drawn under
+     * @param {boolean} trashAtLimit - Whether a task at its cap is discarded
+     * @returns {boolean}
+     * @private
+     */
+    _nothingAffordable(cards, terms, trashAtLimit) {
+        const inventory = dataManager.getInventory?.();
+        if (!Array.isArray(inventory)) return false;
+        const held = (itemHrid) =>
+            inventory.reduce(
+                (sum, item) =>
+                    item.itemHrid === itemHrid && item.itemLocationHrid === '/item_locations/inventory'
+                        ? sum + (Number(item.count) || 0)
+                        : sum,
+                0
+            );
+        const coins = held('/items/coin');
+        const cowbells = held('/items/cowbell');
+        let wanted = false;
+        for (const card of cards) {
+            const quest = questForTaskCard(card);
+            const hrid = quest?.actionHrid || quest?.monsterHrid || '';
+            const costs = nextRerollCosts(quest);
+            const verdict = verdictForCard({
+                completed: this._isCompleted(card),
+                isProtected: Boolean(hrid && this._liveProtectedHrids().has(hrid)),
+                choice: costs && hrid ? chooseReroll({ ...costs, ...terms, free: hasFreeRerollLeft(quest) }) : null,
+                trashAtLimit,
+                nearlyDone: isNearlyDone(quest),
+            });
+            if (verdict.action === 'trash') return false;
+            if (verdict.action === 'skip') continue;
+            if (hasFreeRerollLeft(quest)) return false;
+            const pays = (cost, cap, purse) => cost === null || (cost < cap && cost <= purse);
+            if (pays(costs.coin, terms.coinThreshold, coins)) return false;
+            if (pays(costs.cowbell, terms.cowbellThreshold, cowbells)) return false;
+            wanted = true;
+        }
+        return wanted;
     }
 
     /**
@@ -1815,6 +1938,8 @@ class TaskRerollWalk {
         else this.chooserQuotes.clear();
         this.manualFor.clear();
         this.refused.clear();
+        this.unpressable.clear();
+        this.openPresses.clear();
         this.readPresses = 0;
         this.awaitingReadSort = false;
         this.endSorted = false;
@@ -1932,6 +2057,8 @@ class TaskRerollWalk {
             'tally',
             'manualFor',
             'chooserQuotes',
+            'unpressable',
+            'openPresses',
         ];
         const saved = Object.fromEntries(keys.map((key) => [key, this[key]]));
         try {
@@ -1956,6 +2083,10 @@ class TaskRerollWalk {
                 // The prices choosers have already quoted still hold (keyed by the task and its reroll counts):
                 // forgetting them made a card the walk retired as over the cap look like work again
                 chooserQuotes: new Map(saved.chooserQuotes),
+                // The same for a card this walk could not press: offered again on sight, it would restart the walk
+                // on every change of the board
+                unpressable: new Set(saved.unpressable),
+                openPresses: new Map(),
             });
             return Boolean(this._plan());
         } catch (error) {
@@ -2020,7 +2151,8 @@ class TaskRerollWalk {
         // summary as "last:", and what this one had spent was shown nowhere.
         const inProgress = this.state === 'ready' || this.state === 'waiting';
         const t = this.tally || {};
-        const didSomething = ['claimed', 'gifts', 'kept', 'rerolled', 'trashed'].some((key) => t[key] > 0);
+        const didSomething =
+            ['claimed', 'gifts', 'kept', 'rerolled', 'trashed'].some((key) => t[key] > 0) || t.skipped?.length > 0;
         if (inProgress && !this.loadingStart && didSomething) {
             this.summary = this._summaryText();
             this.summaryTally = this.tally;
@@ -2114,6 +2246,11 @@ class TaskRerollWalk {
             };
             this.state = 'ready';
         } else {
+            const t = this.tally;
+            const nothingElse = !['claimed', 'gifts', 'kept', 'rerolled', 'trashed'].some((key) => t[key] > 0);
+            if (!this.message && t.skipped?.length && nothingElse) {
+                this.message = `No card on the board could be pressed — walk ended. ${this._skippedText()}`;
+            }
             this.state = this.message ? 'stopped' : 'done';
             // As in `stop()`: what is still open may be answered yet, and a press from here on is the player's own
             for (const bill of this.openBills) bill.givenUp = true;
@@ -2251,6 +2388,9 @@ class TaskRerollWalk {
 
         const planned = this.step;
 
+        // Planned again, which stops the walk and says so
+        if (connectionState.getState() === 'disconnected') return this._relabel();
+
         // The closing sort is Toolasha's own sort, not a game button: one press, one forced pass (as the ↕ Sort
         // control runs), then the walk is done
         if (planned.kind === 'sort') {
@@ -2358,6 +2498,10 @@ class TaskRerollWalk {
         if (!button || !planned.card.contains(button)) {
             return this._relabel();
         }
+        // Greyed out since the plan: planned again, which passes the card over if it stays that way
+        if ((planned.kind === 'open' || planned.kind === 'trash') && isButtonUnavailable(button)) {
+            return this._relabel();
+        }
 
         // Protection is re-checked at the press, not only at the plan: the
         // walk's click goes through the game's React handler and dispatches no
@@ -2407,6 +2551,8 @@ class TaskRerollWalk {
         const serverBound = planned.kind === 'pay' || planned.kind === 'confirmDiscard' || planned.kind === 'claim';
         this._armSettleWatch(planned, serverBound);
         clickThroughReact(button, { reactFirst: true });
+        if (planned.kind === 'open')
+            this.openPresses.set(planned.passKey, (this.openPresses.get(planned.passKey) || 0) + 1);
         if (planned.kind === 'claim') this._armClaim(planned);
         else this.walkBegun = true;
 
@@ -2609,8 +2755,20 @@ class TaskRerollWalk {
             (claimed ? `${claimed} claimed, ` : '') +
             (gifts ? `${gifts} gift${gifts === 1 ? '' : 's'} claimed, ` : '') +
             `${kept} kept${nearly}, ${rerolled} rerolled, ${trashed} trashed` +
-            (spent ? ` · spent ${spent}` : '')
+            (spent ? ` · spent ${spent}` : '') +
+            (tally.skipped?.length ? ` · ${this._skippedText(tally)}` : '')
         );
+    }
+
+    /**
+     * The cards the walk could not press, each with why.
+     * @param {Object} [tally] - A walk's counts; this walk's by default
+     * @returns {string} `skipped #2 Cooking - Stew (no reroll button), #5 …`
+     * @private
+     */
+    _skippedText(tally = this.tally) {
+        const cards = (tally.skipped || []).map(({ slot, name, reason }) => `#${slot} ${name} (${reason})`);
+        return `skipped ${cards.join(', ')}`;
     }
 
     /**
@@ -2639,7 +2797,7 @@ class TaskRerollWalk {
         if (this.state === 'waiting') return '⏳ Walking…';
         if (this.state === 'stopped') return '⚠ Walk stopped';
         if (this.state === 'idle') return '▶ Reroll walk';
-        return '↻ Walk again';
+        return this._doneLabel();
     }
 
     /**
@@ -2666,7 +2824,13 @@ class TaskRerollWalk {
         if (this.state === 'idle') return lastSummary ? `▶ Reroll walk — last: ${lastSummary}` : '▶ Reroll walk';
         // A finished walk collapses to a Walk again chip; its summary is the
         // chip's hover title
-        return '↻ Walk again';
+        return this._doneLabel();
+    }
+
+    /** @returns {string} A finished walk's label, with how many cards it could not press @private */
+    _doneLabel() {
+        const skipped = this.tally.skipped?.length || 0;
+        return skipped ? `↻ Walk again (${skipped} skipped)` : '↻ Walk again';
     }
 
     /**
