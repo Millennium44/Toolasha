@@ -17803,6 +17803,8 @@ class CombatSimUI {
         }
         if (this._viewRedrawOwed) this._redrawForViewChange();
         else if (notesCleared && this._upgradeResultsData) this._renderUpgradeResults(this._upgradeResultsData);
+        // A finished ranking changes what the Talismans note says Analyze will run
+        this._scheduleAllPlayersNote();
         void this._refreshCachedTriggerResult();
     }
 

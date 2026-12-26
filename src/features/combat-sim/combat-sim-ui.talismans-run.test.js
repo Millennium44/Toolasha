@@ -1335,6 +1335,41 @@ describe('Analyze with the Talismans chip', () => {
                 expect(seen[1].talismanInputs).toEqual(seen[0].talismanInputs);
             });
 
+            test('the rendered note follows the Re-sim and Compare zones boxes and a finished ranking', async () => {
+                mocks.rerollProblem = 'no_ranking';
+                const el = () => ui.panel.querySelector('#mwi-csim-upgrade-all-note').textContent;
+                const flip = (id, checked) => {
+                    const box = ui.panel.querySelector(id);
+                    box.checked = checked;
+                    box.dispatchEvent(new Event('change', { bubbles: true }));
+                };
+                flip('#mwi-csim-upgrade-resim', true);
+                expect(el()).toContain('plus close-call re-sims');
+                flip('#mwi-csim-upgrade-resim', false);
+                expect(el()).toContain('runs first: up to 50');
+                flip('#mwi-csim-upgrade-zones-on', true);
+                expect(el()).toContain('are tried at average rolls.');
+                flip('#mwi-csim-upgrade-zones-on', false);
+                expect(el()).toContain('best set to aim for');
+                mocks.rerollProblem = null;
+                ui._afterRun();
+                expect(el()).not.toContain('ranking runs first');
+            });
+
+            test('an Iron Cow’s Analyze hands over the parts and no coin total', async () => {
+                const { default: dataManager } = await import('../../core/data-manager.js');
+                const had = dataManager.getCurrentCharacterGameMode;
+                dataManager.getCurrentCharacterGameMode = () => 'ironcow';
+                try {
+                    await press();
+                } finally {
+                    dataManager.getCurrentCharacterGameMode = had;
+                }
+                const { average } = seen[0].talismanInputs.newTalismans;
+                expect(average).toMatchObject({ ironCow: true, cost: null });
+                expect(average.unpriced[0]).toBe('Dragon Belt +3');
+            });
+
             test('the note above the chips counts the ranking before the run', () => {
                 mocks.rerollProblem = 'no_ranking';
                 const note = ui._talismanNoteLines().join(' ');
