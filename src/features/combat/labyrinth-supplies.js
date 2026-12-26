@@ -65,6 +65,76 @@ export const SUPPLY_SOURCE = { run: 'run', inventory: 'inventory' };
 /** Only what is in the bag counts; equipped and listed items are not supplies */
 const INVENTORY_LOCATION = '/item_locations/inventory';
 
+/** The client's base carry caps, standing in only until characterInfo states the real ones. */
+export const BASE_CAPS = { torch: 100, shroud: 4, beacon: 5 };
+export const CAP_FIELD = { torch: 'labyrinthTorchCap', shroud: 'labyrinthShroudCap', beacon: 'labyrinthBeaconCap' };
+
+/**
+ * The carry capacity of one supply: characterInfo states the final figure (upgrades applied),
+ * the base cap stands in only before that payload arrives.
+ * @param {Object|undefined} info - characterData.characterInfo
+ * @param {string} kind - torch | shroud | beacon
+ * @returns {number}
+ */
+export function labCapacity(info, kind) {
+    const stated = Number(info?.[CAP_FIELD[kind]]);
+    return stated > 0 ? stated : BASE_CAPS[kind];
+}
+
+/** The characterSetting key holding the entry screen's pick for each supply */
+const PICK_SETTING = { torch: 'labyrinthTorchHrid', shroud: 'labyrinthShroudHrid', beacon: 'labyrinthBeaconHrid' };
+
+/**
+ * The item picked on the entry screen for a supply: the only one the next run takes.
+ * @param {Object|undefined} setting - characterData.characterSetting
+ * @param {string} kind - torch | shroud | beacon
+ * @param {Object} [hrids] - As returned by resolveSupplyHrids
+ * @returns {string|null} Null with no pick saved, or one that is not a supply of this kind
+ */
+export function pickedSupplyHrid(setting, kind, hrids = SUPPLY_HRIDS) {
+    const picked = setting?.[PICK_SETTING[kind]];
+    return picked && hrids?.[kind]?.includes(picked) ? picked : null;
+}
+
+/**
+ * Whether the setting was read and holds no pick for a supply, so the next entry takes none of it.
+ * @param {Object|undefined} setting - characterData.characterSetting
+ * @param {string} kind - torch | shroud | beacon
+ * @returns {boolean}
+ */
+export function isNonePicked(setting, kind) {
+    return Boolean(setting) && !setting[PICK_SETTING[kind]];
+}
+
+/**
+ * What the next entry can take out of a bag reading: the picked tier only, up to the carry cap, and none of a kind
+ * with an empty pick (listed in `notPicked`). A kind whose pick cannot be read keeps the sum of its tiers and is
+ * listed in `allTiers`.
+ * @param {Object} bag - readSupplyCounts result
+ * @param {Object} character - { setting: characterData.characterSetting, info: characterData.characterInfo }
+ * @param {Object} [hrids] - As returned by resolveSupplyHrids
+ * @returns {Object} The reading, plus `picked` (kind -> hrid), `notPicked` and `allTiers` (kinds)
+ */
+export function entrySupplyCounts(bag, { setting, info } = {}, hrids = SUPPLY_HRIDS) {
+    if (!bag?.known) return bag;
+    const out = { ...bag, picked: {}, notPicked: [], allTiers: [] };
+    for (const kind of SUPPLY_KINDS) {
+        if (isNonePicked(setting, kind)) {
+            out.notPicked.push(kind);
+            out[kind] = 0;
+            continue;
+        }
+        const picked = pickedSupplyHrid(setting, kind, hrids);
+        if (!picked) {
+            out.allTiers.push(kind);
+            continue;
+        }
+        out.picked[kind] = picked;
+        out[kind] = Math.min(bag.byTier?.[kind]?.[picked] || 0, labCapacity(info, kind));
+    }
+    return out;
+}
+
 /**
  * A zero reading, ready to be filled in.
  * @param {string} source - A value of `SUPPLY_SOURCE`

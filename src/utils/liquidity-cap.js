@@ -328,6 +328,15 @@ function boundedRate(raw, bound, market) {
 }
 
 /**
+ * @param {Object} answer - A cap answer
+ * @param {Array<Object>|undefined} unmeasured - The sells with no measured volume
+ * @returns {Object} The answer, carrying them only when there are any
+ */
+function withUnmeasured(answer, unmeasured) {
+    return unmeasured?.length ? { ...answer, unmeasured } : answer;
+}
+
+/**
  * Bound one displayed rate by how fast its outputs actually sell.
  *
  * The uncapped answer comes back for: a rate that earns nothing (there is
@@ -336,10 +345,12 @@ function boundedRate(raw, bound, market) {
  * being off.
  *
  * @param {Object} rate - `{goldPerHour, sells: [{itemHrid, unitsPerHour, revenuePerHour?}]}`
- * @returns {Promise<{goldPerHour: number, capped: boolean, limit: Object|null}>}
+ * @returns {Promise<{goldPerHour: number, capped: boolean, limit: Object|null, unmeasured?: Array<Object>}>}
  *   The pace the market will pay, whether it was cut, and — when it was — a
  *   marker payload in the planner's wording: `note` for the visible text,
  *   `detail` for the tooltip naming the limiting item and its traded volume.
+ *   `unmeasured` (only when there are any) is the sells entries whose volume
+ *   could not be measured, which bounded nothing.
  */
 export async function capProfitRate({ goldPerHour, sells } = {}) {
     const raw = Number(goldPerHour) || 0;
@@ -353,8 +364,8 @@ export async function capProfitRate({ goldPerHour, sells } = {}) {
     try {
         const market = liquidity();
         const bound = await market.sellThrottle(list, raw);
-        if (!(bound.throttle < 1) || !bound.binding) return uncapped;
-        return boundedRate(raw, bound, market);
+        const answer = !(bound.throttle < 1) || !bound.binding ? uncapped : boundedRate(raw, bound, market);
+        return withUnmeasured(answer, bound.unmeasured);
     } catch (error) {
         console.error('[LiquidityCap] Bounding a displayed rate failed:', error);
         return uncapped;
@@ -404,8 +415,9 @@ export function capProfitRateCached({ goldPerHour, sells } = {}) {
             return { sold, volume, share: Number.isFinite(allowed) ? Math.min(1, allowed / sold.unitsPerHour) : 1 };
         });
         const bound = market.boundPace(raw, shares);
-        if (!(bound.throttle < 1) || !bound.binding) return uncapped;
-        return boundedRate(raw, bound, market);
+        const answer = !(bound.throttle < 1) || !bound.binding ? uncapped : boundedRate(raw, bound, market);
+        const unmeasured = shares.filter(({ volume }) => !volume?.known).map(({ sold }) => sold);
+        return withUnmeasured(answer, unmeasured);
     } catch (error) {
         console.error('[LiquidityCap] Bounding a displayed rate from cache failed:', error);
         return uncapped;

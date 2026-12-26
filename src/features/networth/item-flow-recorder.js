@@ -28,10 +28,14 @@
  *
  * ## Dungeon keys
  *
- * A dungeon run takes one entry key from each member's inventory as it starts.
- * The count alone cannot tell that from listing a key on the market, which
- * lowers it the same way (`utils/key-ledger.js`), so a fall is only counted as
- * spent when all of these hold:
+ * A clear takes one entry key from each member for every regular chest it pays
+ * them, so a solo clear takes several. They leave the inventory in the clear's
+ * own `action_completed`, beside the chests: a fall of the dungeon's key inside
+ * that message is the run's whole spend, and is booked at once.
+ *
+ * A fall arriving any other way cannot be told from listing a key on the
+ * market, which lowers the count the same way (`utils/key-ledger.js`), so it is
+ * only counted as spent when all of these hold:
  *
  * - it is a fall of exactly one — one run, one key;
  * - a dungeon that takes that key is running, either when the fall arrives or
@@ -39,7 +43,7 @@
  *   that makes the dungeon the running action can come second);
  * - no listing of that key is seen within `CONFIRM_MS` either side of it.
  *
- * Each guard can only make a real run go uncounted, never make a listing count.
+ * Each guard can only make a real spend go uncounted, never make a listing count.
  *
  * ## Skilling drinks
  *
@@ -973,8 +977,17 @@ class ItemFlowRecorder {
             if (owner !== undefined && owner !== null && String(owner) !== String(charId)) return;
 
             const completed = action?.actionHrid ? dataManager.getActionDetails?.(action.actionHrid) : null;
+            // The key the completed action's dungeon takes: its fall inside that message is the run's spend
+            const clearKey = completed ? dungeonEntryKey(action.actionHrid, completed) : null;
             for (const { itemHrid, enhancementLevel, delta } of moved) {
-                if (delta !== -1 || enhancementLevel > 0) continue;
+                if (delta >= 0 || enhancementLevel > 0) continue;
+                if (clearKey === itemHrid) {
+                    this._record((row) => foldConsumed(row, 'keys', itemHrid, -delta)).catch((error) =>
+                        console.error('[ItemFlow] Recording spent keys failed:', error)
+                    );
+                    continue;
+                }
+                if (delta !== -1) continue;
                 if (this._runningDungeonKey() === itemHrid || isEntryKeyCandidate(itemHrid)) {
                     this._hold(itemHrid, () => (this._runningDungeonKey() === itemHrid ? 'keys' : null));
                     continue;

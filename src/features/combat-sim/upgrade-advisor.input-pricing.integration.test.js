@@ -384,6 +384,45 @@ describe('an enhancement row prices both levels as the pricing mode and custom p
         expect(cost).toBe(1_500_000 - 576_000);
     });
 
+    describe('a target nobody lists, with one low bid on it', () => {
+        beforeEach(() => {
+            state.books[`${SWORD}:5`] = { bid: 7 };
+            state.directCost = 3_000_000;
+        });
+
+        test('conservative: the enhancement row is the enhance, not a trade at the bid', () => {
+            const { cost, detail } = both(enhance());
+            expect(cost).toBe(3_000_000);
+            expect(detail).toMatchObject({ source: 'sim', enhancementPath: true });
+        });
+
+        test('conservative: the swap buys a base and enhances it, and is unknown when that cannot be quoted', () => {
+            const { cost, detail } = both(swapTo5());
+            expect(cost).toBe(400 + 3_000_000);
+            expect(detail.buys[0].source).toBe('sim');
+            state.directCost = null;
+            expect(both(swapTo5()).cost).toBeNull();
+        });
+
+        test('a mode that buys at the bid, a custom price and an ask with no bid still price it', () => {
+            state.sides = PATIENT_BUY;
+            expect(both(swapTo5()).cost).toBe(7);
+            state.sides = null;
+            state.custom[`${SWORD}:5:buy`] = 1_800_000;
+            expect(both(swapTo5()).cost).toBe(1_800_000);
+            state.custom = {};
+            state.sides = PATIENT_BUY;
+            state.books[`${SWORD}:5`] = { ask: 2_000_000 };
+            expect(both(swapTo5()).cost).toBe(2_000_000);
+        });
+
+        test('the shared route does not buy at the bid either', () => {
+            state.compareRoutes = true;
+            const { cost } = both(swapTo5());
+            expect(cost).toBe(400 + 3_000_000);
+        });
+    });
+
     test('a custom buy price on an unlisted target is the buy', () => {
         delete state.books[`${SWORD}:5`];
         state.custom[`${SWORD}:5:buy`] = 1_800_000;

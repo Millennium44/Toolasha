@@ -262,9 +262,9 @@ export const SOURCE_META = {
         source: 'Item flow recorder',
         note:
             'Entry keys used up by the dungeon runs you started while the game was open, priced at today’s ' +
-            'market. A key counts only when its count drops by one while a dungeon that takes it is running or ' +
-            'starting, and not when a listing of that key appears alongside — listing keys lowers the count the ' +
-            'same way. Keys a run took while you were offline are in the offline row. The record is forward-only ' +
+            'market. Keys a clear takes are counted with its chests; any other fall counts only when it is a ' +
+            'single key, its dungeon is running or starting, and no listing of that key appears alongside. Keys ' +
+            'a run took while you were offline are in the offline row. The record is forward-only ' +
             '— it starts the day it was installed.',
     },
     skillingDrinks: {

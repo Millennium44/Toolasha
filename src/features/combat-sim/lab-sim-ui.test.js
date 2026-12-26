@@ -4781,6 +4781,33 @@ describe('the cost breakdown', () => {
         expect(html).not.toContain('0 back');
     });
 
+    test('a swap that keeps one piece and sells another lists the sale its Total takes off', () => {
+        const html = ui._renderCostBreakdown({
+            buys: [{ name: 'Fire Top', enhancementLevel: 7, price: 10_000_000 }],
+            credits: [{ name: 'Nature Top', enhancementLevel: 5, price: 3_000_000 }],
+            kept: [{ name: 'Water Top', enhancementLevel: 6, price: 2_000_000, priced: true }],
+            keptValue: 2_000_000,
+            gross: 10_000_000,
+            net: 7_000_000,
+        });
+        expect(html).toContain('Keeping Water Top +6');
+        expect(html).toContain('Sell Nature Top +5 — 3,000,000 back');
+        expect(html).toContain('credit = 7,000,000');
+    });
+
+    test('a freed piece whose bid was cut to the cost says so', () => {
+        const html = ui._renderCostBreakdown({
+            buys: [],
+            credits: [{ name: 'Mace', enhancementLevel: 3, price: 300_000_000 }],
+            gross: 50_000_000,
+            net: 0,
+            freedCreditCapped: true,
+            freedRawCredit: 300_000_000,
+        });
+        expect(html).toContain('Resale credit capped at what the upgrade costs');
+        expect(html).toContain('300,000,000');
+    });
+
     test('a priced credit still reads as money back', () => {
         const html = ui._renderCostBreakdown({
             buys: [{ name: 'Fire Top', enhancementLevel: 7, price: 5_000_000 }],
@@ -7854,6 +7881,63 @@ describe('Lab skilling shrine rows priced on part of their bill', () => {
             expect(container.textContent).toContain('Cost (partial)');
             expect(container.textContent).not.toContain('could not be drawn');
         } finally {
+            container.remove();
+        }
+    });
+});
+
+describe('Lab skilling shrine rows nothing prices', () => {
+    const shrine = (description, cost) => ({
+        candidate: { type: 'guild_shrine', description, guildTokenCost: 3_000 },
+        costType: 'guild',
+        cost,
+        tokenCost: 3_000,
+        clearRate: 0.65,
+        clearRateDelta: 0.05,
+    });
+    const results = () => ({
+        baseline: { clearRate: 0.6, xpPerRoom: 100 },
+        results: [
+            shrine('Dear Shrine Lv9', 715_000_000),
+            shrine('Unpriced Shrine Lv9', null),
+            shrine('Cheap Shrine Lv9', 5_000_000),
+        ],
+    });
+
+    test('sorted by Cost, the row with no price comes after every priced one', () => {
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        try {
+            ui._renderSkillingUpgradeResults(results(), container);
+            const header = () =>
+                [...container.querySelectorAll('th')].find((th) => th.textContent.trim().startsWith('Cost'));
+            const names = () =>
+                [...container.querySelectorAll('tr')]
+                    .filter((tr) => tr.querySelector('td'))
+                    .map((tr) => tr.textContent.match(/(Dear|Unpriced|Cheap) Shrine/)?.[1])
+                    .filter(Boolean);
+            header().click();
+            if (!header().textContent.includes('▲')) header().click();
+            expect(header().textContent).toContain('▲');
+            expect(names()).toEqual(['Cheap', 'Dear', 'Unpriced']);
+        } finally {
+            container.remove();
+        }
+    });
+
+    test('its card says the price is missing', () => {
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        const before = ui._viewChoices;
+        ui._viewChoices = { wide: 'cards', narrow: null };
+        try {
+            ui._renderSkillingUpgradeResults(results(), container);
+            const card = (name) =>
+                [...container.querySelectorAll('.mwi-ucard')].find((c) => c.textContent.includes(name));
+            const state = (name) => card(name).querySelector('.mwi-ucard-state').textContent;
+            expect(state('Unpriced Shrine')).not.toBe(state('Cheap Shrine'));
+        } finally {
+            ui._viewChoices = before;
             container.remove();
         }
     });

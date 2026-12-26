@@ -11,7 +11,7 @@ import { describe, test, expect, beforeAll, beforeEach, afterEach, vi } from 'vi
 import * as mathjs from 'mathjs';
 import { MARKET_TAX } from '../../utils/profit-constants.js';
 import { calculateSuccessXP } from './enhancement-xp.js';
-import { formatKMB } from '../../utils/formatters.js';
+import { formatKMB, formatLargeNumber } from '../../utils/formatters.js';
 
 const ITEM = '/items/test_sword';
 const MASTER_ALCHEMY_CHARM = '/items/master_alchemy_charm';
@@ -604,6 +604,31 @@ describe('calculateMinimumSellPrice', () => {
     test('with no rate or no time it is just the cost', () => {
         expect(calculateMinimumSellPrice(5_000_000, 3600, 0, false)).toBe(5_000_000);
         expect(calculateMinimumSellPrice(5_000_000, 0, 10_000_000, false)).toBe(5_000_000);
+    });
+});
+
+describe('buildEnhancementTooltipHTML — a mirrored copy only somebody bids for', () => {
+    /** The Ask and Bid cells of the breakdown's row for the plan's dearest consumed copy */
+    const cells = (quote) => {
+        const data = calculateEnhancementPath(ITEM, 8, enhancingConfig);
+        const item = data.optimalStrategy.consumedItems.filter((i) => i.level > 0 && i.quantity > 0)[0];
+        enhancedPrices[`${ITEM}::${item.level}`] = quote;
+        const row = buildEnhancementTooltipHTML(data)
+            .split('<tr>')
+            .find((part) => part.includes(`Test Sword +${item.level}</td>`));
+        const [, , ask, bid] = [...row.matchAll(/<td[^>]*>([^<]*)<\/td>/g)].map((match) => match[1]);
+        return { ask, bid, made: formatLargeNumber(item.costEach) };
+    };
+
+    test('the Ask column shows what the copy costs to make, and the Bid column the bid', () => {
+        const { ask, bid, made } = cells({ ask: -1, bid: 7 });
+        expect(ask).toBe(made);
+        expect(bid).toBe('7');
+    });
+
+    test('a listed copy still shows its ask, and fills an empty Bid column', () => {
+        expect(cells({ ask: 55, bid: 7 })).toMatchObject({ ask: '55', bid: '7' });
+        expect(cells({ ask: 55, bid: -1 })).toMatchObject({ ask: '55', bid: '55' });
     });
 });
 

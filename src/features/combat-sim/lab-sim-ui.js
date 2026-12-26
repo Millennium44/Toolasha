@@ -11761,9 +11761,9 @@ class LabSimUI {
         }
 
         const keptText = detail.kept?.length ? keptResaleText(detail.kept, detail.keptValue, keptReason, money) : '';
-        if (keptText) {
-            parts.push(line(keptText, '#8ab4f8'));
-        } else if (!detail.kept?.length && detail.credits?.length > 0) {
+        if (keptText) parts.push(line(keptText, '#8ab4f8'));
+        // A swap can keep one piece and sell another: each sale the Total takes off is listed either way
+        if (detail.credits?.length > 0) {
             for (const credit of detail.credits) {
                 parts.push(
                     credit.noSalePrice
@@ -11782,6 +11782,15 @@ class LabSimUI {
                     line(
                         `Resale credit capped at the purchase: the current item's after-tax resale of ${money(detail.rawCredit)} ` +
                             'looks out of line with the market.',
+                        '#ff9800'
+                    )
+                );
+            }
+            if (detail.freedCreditCapped) {
+                parts.push(
+                    line(
+                        `Resale credit capped at what the upgrade costs: the after-tax resale of ${money(detail.freedRawCredit)} ` +
+                            'for what it frees looks out of line with the market.',
                         '#ff9800'
                     )
                 );
@@ -12823,7 +12832,6 @@ class LabSimUI {
             const clearRate = (r.clearRate || 0) * 100;
             const deltaVal = (r.clearRateDelta || 0) * 100;
             const deltaColor = deltaVal > 0 ? '#4caf50' : deltaVal < 0 ? '#f44336' : '#888';
-            const cost = r.cost || 0;
             const goldPerPct = goldPerPercent(r.cost, deltaVal);
             const xpDelta = r.xpPerRoomDelta || 0;
 
@@ -12831,14 +12839,15 @@ class LabSimUI {
                 ...extraFields(r),
                 desc: r.candidate?.description || '',
                 candidate: r.candidate,
-                cost,
-                costStr: r.cost == null ? '\u2014' : partialCostMarkHtml(r, shortFigure(cost)),
+                // Unpriced sorts last, as in the gear table: a missing price is not the cheapest shrine
+                cost: Number.isFinite(r.cost) ? r.cost : Infinity,
+                costStr: r.cost == null ? '\u2014' : partialCostMarkHtml(r, shortFigure(r.cost)),
                 tokenCost: r.tokenCost || 0,
                 tokenCostStr: shortFigure(r.tokenCost || 0),
                 exactHtml: exactFiguresHtml([
                     {
                         label: partialCostOf(r) ? 'Cost (partial)' : 'Cost',
-                        value: r.cost == null ? null : cost,
+                        value: r.cost ?? null,
                         unit: 'coins',
                     },
                     { label: 'Tokens', value: r.tokenCost || 0, unit: 'guild tokens' },
@@ -13305,6 +13314,7 @@ class LabSimUI {
                     { key: 'xpDelta', label: 'XP/Room' },
                 ],
                 extra: (row) => ({
+                    unpriced: !Number.isFinite(row.cost),
                     detailHtml:
                         (row.exactHtml || '') +
                         (row.shrineNote

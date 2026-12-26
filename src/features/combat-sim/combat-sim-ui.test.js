@@ -2088,6 +2088,18 @@ describe('the panel', () => {
         expect(sheet.rows[0].costUnpriced).toBe('');
     });
 
+    test('a shrine priced on part of its bill that loses profit reads its ROI as a floor, not a ceiling', () => {
+        const roi = ui._upgradeColumns().find((c) => c.key === 'roi');
+        const partial = { partialCost: 'guild tokens not priced', partialCostKind: 'floor' };
+        // 100/hr lost on 5M known: -17.5% a year. At the real, higher price the same loss is a smaller share
+        const roiAt = (cost) => (-100 * 24 * 365 * 100) / cost;
+        expect(roiAt(9_000_000)).toBeGreaterThan(roiAt(5_000_000));
+        const loss = roi.render(partial, roiAt(5_000_000));
+        expect(loss).toContain('≥ -18%');
+        expect(loss).toContain('is higher than this');
+        expect(roi.render(partial, 20)).toContain('≤ 20%');
+    });
+
     test('a shrine row priced without its tokens marks every figure built on that price, and a guess reads as one', async () => {
         const shrine = (name, partial) => ({
             // The row's own `type` is left out: the table reads the stamp, and a real shrine type would make the
