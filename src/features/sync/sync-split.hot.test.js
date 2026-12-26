@@ -123,6 +123,9 @@ function fixtures() {
     };
 }
 
+// Large payloads: under a second alone, has passed the 5 s default on a loaded machine
+const SLOW_CASE = { timeout: 30_000 };
+
 describe('hotRecordFlags', () => {
     test('static prefixes: every key of the family, and nothing else in the store', () => {
         expect(
@@ -411,7 +414,7 @@ describe('isHotWriteKey (the write counter’s view of the same records)', () =>
 });
 
 describe('hot-record cuts', () => {
-    test('every fixture round-trips byte for byte, plain, gzipped and sealed', async () => {
+    test('every fixture round-trips byte for byte, plain, gzipped and sealed', SLOW_CASE, async () => {
         for (const [name, text] of Object.entries(fixtures())) {
             for (const options of [{ compress: false }, { compress: true }, { compress: true, passphrase: 'p' }]) {
                 expect(await roundTrip(text, options), `${name} ${JSON.stringify(options)}`).toBe(text);

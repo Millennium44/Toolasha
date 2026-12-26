@@ -134,12 +134,24 @@ vi.mock('../../core/storage.js', () => ({
             saved.set(key, structuredClone(value));
             return true;
         },
+        update: async (key, mutate) => {
+            const next = mutate(structuredClone(saved.get(key)), saved.has(key));
+            if (next !== undefined) saved.set(key, structuredClone(next));
+            return { written: next !== undefined, value: structuredClone(saved.get(key)) };
+        },
     },
 }));
 
 const missingMaterials = await import('./missing-materials-button.js');
-const { RESERVATIONS_KEY, RELEASED_KEY, allReservations, reserve, flushReservationWrites, _resetReservations } =
-    await import('../../utils/inventory-reservations.js');
+const {
+    RESERVATIONS_KEY,
+    RELEASED_KEY,
+    allReservations,
+    reserve,
+    flushReservationWrites,
+    _resetReservations,
+    reserveMany,
+} = await import('../../utils/inventory-reservations.js');
 
 function buildMarketplaceDom() {
     document.body.innerHTML = '';
@@ -258,6 +270,30 @@ describe('Mirror shopping with the real reservation ledger', () => {
     );
 });
 
+describe('a bill for one craft', () => {
+    test('its tabs leave out the claim of a walk doing that craft, and only that one', async () => {
+        const LOGS = '/items/log';
+        const BOW = '/actions/crafting/bow';
+        state.items[LOGS] = { name: 'Log', isTradable: true };
+        state.inventory = [{ itemHrid: LOGS, count: 100, itemLocationHrid: BAG }];
+        const claim = [{ itemHrid: LOGS, count: 60 }];
+        await settle(reserve('taskWalk:/items/crossbow', claim, { actions: [BOW, '/actions/crafting/crossbow'] }));
+        const openFor = (forAction) =>
+            settle(
+                missingMaterials.openMaterialsList([{ itemHrid: LOGS, count: 100 }], {
+                    ownerId: 'craftingPlan:/items/bow',
+                    forAction,
+                })
+            );
+        const missing = () =>
+            document.querySelector(`[data-item-hrid="${LOGS}"]`).getAttribute('data-missing-quantity');
+        expect(await openFor(BOW)).toBe(true);
+        expect(missing()).toBe('0');
+        expect(await openFor('/actions/crafting/quiver')).toBe(true);
+        expect(missing()).toBe('60');
+    });
+});
+
 describe('overlapping owned and purchasable requirements', () => {
     const LOGS = '/items/log';
     const WORN = '/item_locations/main_hand';
@@ -340,6 +376,29 @@ describe('overlapping owned and purchasable requirements', () => {
     });
 
     test.each([
+        ['less than', 10, 40, 80],
+        ['equal to', 40, 40, 80],
+        ['more than', 50, 40, 90],
+    ])('units queued by a plan, %s its claim, come off once', async (_name, units, claimed, missing) => {
+        // 90 held, 30 of them an owned input and 100 to buy: short 40 before the queue and the plan
+        state.queuedInputs.set(LOGS, units);
+        state.queuedInputs.byAction = () => ({ '/actions/crafting/bow': units });
+        await reserve('other-plan', [{ itemHrid: LOGS, count: claimed }], { actions: ['/actions/crafting/bow'] });
+        await settle(
+            missingMaterials.openMaterialsList(
+                [{ itemHrid: LOGS, count: 100, queued: units, queuedBy: { '/actions/crafting/bow': units } }],
+                { ownedInputs: [input()] }
+            )
+        );
+        expect(tab().getAttribute('data-missing-quantity')).toBe(String(missing));
+
+        // The queue ran: what it has used is out of the bag, and the claim stands whole again
+        state.queuedInputs = new Map();
+        state.wsOn.mock.calls.at(-1)[1](buildItemsUpdated({ endCharacterItems: state.inventory }));
+        expect(tab().getAttribute('data-missing-quantity')).toBe('80');
+    });
+
+    test.each([
         [7, BAG],
         [0, WORN],
     ])('does not subtract an owned +%s input in %s from the +0 bag', async (level, location) => {
@@ -394,4 +453,53 @@ describe('all open shopping lists belong to their originating character', () => 
             expect(saved.get(`${RESERVATIONS_KEY}_char2`)).toBeUndefined();
         }
     );
+});
+
+describe('a bill opened for something a goal is saving towards', () => {
+    const LOGS = '/items/log';
+    const missing = () => document.querySelector(`[data-item-hrid="${LOGS}"]`).getAttribute('data-missing-quantity');
+
+    beforeEach(async () => {
+        state.items[LOGS] = { name: 'Log', isTradable: true };
+        state.inventory = [{ ...owned(), itemHrid: LOGS, enhancementLevel: 0, count: 90, hash: 'logs' }];
+        await reserveMany([{ ownerId: 'goal:a', enhances: SWORD, lines: [{ itemHrid: LOGS, count: 90 }] }]);
+    });
+    afterEach(() => {
+        delete window.Toolasha;
+    });
+
+    const openFor = (options) => settle(missingMaterials.openMaterialsList([{ itemHrid: LOGS, count: 100 }], options));
+
+    test('counts the goal’s claim as its own when it is for enhancing that item, and not otherwise', async () => {
+        await openFor({ enhancing: SWORD });
+        expect(missing()).toBe('10');
+        missingMaterials.cleanup();
+        await finishWrites();
+        buildMarketplaceDom();
+        await openFor({});
+        expect(missing()).toBe('100');
+    });
+
+    test('does the same for the goals of a house room the bill is for', async () => {
+        window.Toolasha = {
+            Actions: { goalPlanner: { houseClaimOwners: (room) => (room === '/house_rooms/dojo' ? ['goal:a'] : []) } },
+        };
+        await openFor({ rooms: ['/house_rooms/dojo'] });
+        expect(missing()).toBe('10');
+    });
+});
+
+describe('the open bill', () => {
+    test('says when it is closed, after it no longer has an owner', async () => {
+        const seen = [];
+        const stop = missingMaterials.onBillClosed(() => seen.push(missingMaterials.openBillOwner()));
+        state.items['/items/log'] = { name: 'Log', isTradable: true };
+        await settle(
+            missingMaterials.openMaterialsList([{ itemHrid: '/items/log', count: 5 }], { ownerId: 'craft:a' })
+        );
+        seen.length = 0;
+        document.querySelector('[data-mwi-clear-all-tab]').click();
+        stop();
+        expect(seen).toEqual([null]);
+    });
 });

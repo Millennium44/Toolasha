@@ -3675,6 +3675,7 @@ describe("the Philosopher's Mirror build as a route", () => {
                     { itemHrid: MIRROR, count: 1 },
                 ]);
                 expect(options).toEqual({
+                    enhancing: REFINED,
                     ownedInputs: [
                         {
                             itemHrid: REFINED,
@@ -3887,6 +3888,7 @@ describe("the Philosopher's Mirror build as a route", () => {
             { itemHrid: MIRROR, count: 1 },
         ]);
         expect(bills[0][1]).toEqual({
+            enhancing: REFINED,
             ownedInputs: [
                 {
                     itemHrid: REFINED,

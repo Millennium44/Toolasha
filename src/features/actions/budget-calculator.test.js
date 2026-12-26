@@ -536,8 +536,8 @@ describe('the budget calculator and the reservation ledger', () => {
         world.ownerIds = [];
         ledger.reserved = [];
         ledger.released = [];
-        reservationsMock.reserve = async (ownerId, lines) => {
-            ledger.reserved.push({ ownerId, lines });
+        reservationsMock.reserve = async (ownerId, lines, options) => {
+            ledger.reserved.push({ ownerId, lines, options });
             return true;
         };
         reservationsMock.release = async (ownerId) => {
@@ -576,6 +576,11 @@ describe('the budget calculator and the reservation ledger', () => {
         calculate(1000);
         expect(world.ownerIds.length).toBeGreaterThan(0);
         expect(new Set(world.ownerIds)).toEqual(new Set(['budgetCalculator']));
+    });
+
+    test('the claim names the action it is for, so that action\u2019s own panel does not deduct it', () => {
+        calculate(1000);
+        expect(ledger.reserved.at(-1).options.actions).toEqual([ACTION]);
     });
 
     test('a budget costed on a +3 upgrade stack claims the +3 copy, not the +0 one', () => {
@@ -631,7 +636,7 @@ describe('the budget calculator and the reservation ledger', () => {
 
     test('the open breakdown claims the required totals', () => {
         calculate(1000);
-        expect(ledger.reserved.at(-1)).toEqual({
+        expect(ledger.reserved.at(-1)).toMatchObject({
             ownerId: 'budgetCalculator',
             lines: [{ itemHrid: '/items/egg', count: 100 }],
         });

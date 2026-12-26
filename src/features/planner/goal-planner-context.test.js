@@ -597,6 +597,13 @@ describe('what one goal may plan against', () => {
         });
     });
 
+    test('goals doing the same work are passed as owners too', async () => {
+        const context = await contextOver500Logs();
+        context.owned('/items/log', 'mine', ['same']);
+        expect(reservations.calls.at(-1).excludeOwner).toEqual(['goal:mine', 'goal:same']);
+        expect(context.reservationNote(5, '/items/log', 'mine', [])).toBe('');
+    });
+
     test('an equipped or enhanced copy is not stock, as it never was', async () => {
         game.inventory = [
             { itemHrid: '/items/log', itemLocationHrid: '/item_locations/inventory', enhancementLevel: 0, count: 500 },

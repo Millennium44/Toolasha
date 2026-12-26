@@ -134,6 +134,8 @@ function normalizeRecord(value, now, { maxMembers, maxEntries, fallbackName }, a
         for (const member of party.members) {
             if (!member || typeof member !== 'object' || !member.dto || typeof member.dto !== 'object') continue;
             members.push({
+                // A newer build's fields go back as they came, or writing this record would drop them
+                ...member,
                 name: cleanTeammateName(member.name) || 'Teammate',
                 dto: member.dto,
                 choice: CHOICES.includes(member.choice) ? member.choice : 'always',
@@ -144,6 +146,7 @@ function normalizeRecord(value, now, { maxMembers, maxEntries, fallbackName }, a
             if (members.length >= maxMembers) break;
         }
         parties.push({
+            ...party,
             id: party.id,
             name: cleanTeammateName(party.name) || fallbackName,
             members,
@@ -153,6 +156,7 @@ function normalizeRecord(value, now, { maxMembers, maxEntries, fallbackName }, a
         if (parties.length >= maxEntries) break;
     }
     return {
+        ...value,
         savedAt: Number(value.savedAt) || 0,
         parties,
         removed,
@@ -260,7 +264,10 @@ function mergeRecord(local, incoming, kind, context) {
     for (const party of live)
         if (!kept.has(party.id) && !capped[party.id]) capped[party.id] = { name: party.name, at: now };
     for (const id of Object.keys(capped)) if (kept.has(id) || id in removed) delete capped[id];
+    const [older, newer] = a.savedAt > b.savedAt ? [b, a] : [a, b];
     return {
+        ...older,
+        ...newer,
         savedAt: Math.max(a.savedAt, b.savedAt),
         parties,
         removed,
