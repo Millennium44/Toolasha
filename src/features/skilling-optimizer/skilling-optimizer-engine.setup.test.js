@@ -116,8 +116,8 @@ beforeEach(() => {
         baseTimeCost: 10e9,
         levelRequirement: { skillHrid: '/skills/cooking', level },
         experienceGain: { skillHrid: '/skills/cooking', value: 10 },
-        inputItems: [],
-        outputItems: [],
+        inputItems: [{ itemHrid: '/items/dust', count: 1 }],
+        outputItems: [{ itemHrid: name === 'feast' ? '/items/mystery' : '/items/gem', count: 2 }],
     });
     const actions = [action('coinify'), action('decompose'), action('transmute'), stew('stew', 1), stew('feast', 42)];
     items.push(tea('cooking_tea', 'cooking_level', 0, 3), gear('spatula', 'cooking_tool', { cookingSpeed: 0.3 }));
@@ -344,11 +344,26 @@ test('an action only the setup’s own tea unlocks is scored, and not without it
 test('one figure alone, and prices shared between calls, answer the same as the whole call', () => {
     const args = ['Cooking', new Map(), [], 60, null];
     const whole = calculateSkillPerformance(...args);
+    expect(whole.goldPerHour).toBeGreaterThan(0);
+    expect(whole.hasMissingPrices).toBe(true);
     const sharedPrices = {};
     for (let i = 0; i < 2; i++) {
         expect(calculateSkillPerformance(...args, { only: 'xp', sharedPrices }).xpPerHour).toBe(whole.xpPerHour);
         const gold = calculateSkillPerformance(...args, { only: 'gold', sharedPrices });
         expect(gold.goldPerHour).toBe(whole.goldPerHour);
         expect(gold.hasMissingPrices).toBe(whole.hasMissingPrices);
+    }
+});
+
+test('a production row is worth what its setup earns with it, in gold too', () => {
+    const teas = ['/items/cooking_tea'];
+    const result = optimizeSkill('Cooking', 60, null, null, { setup: { equipment: new Map(), teas } });
+    const rows = result.slots[at('cooking_tool')].progression.filter((step) => step.itemHrid);
+    expect(rows.length).toBeGreaterThan(3);
+    for (const { itemHrid, enhancementLevel, goldScore, xpScore } of rows) {
+        const wearing = new Map([[at('cooking_tool'), { itemHrid, enhancementLevel }]]);
+        const after = calculateSkillPerformance('Cooking', wearing, teas, 60, null);
+        expect(after.goldPerHour).toBeGreaterThan(result.goldBaseline);
+        expect([goldScore, xpScore]).toEqual([after.goldPerHour, after.xpPerHour]);
     }
 });
