@@ -87,9 +87,9 @@ export function classifyLootEntries(entries) {
             skipped.push({ hrid: raw, name, reason: 'a scroll: opening it starts a buff' });
             continue;
         }
-        const { count, reason } = openableNow(raw);
+        const { count, reason, keyHrid, keys, held } = openableNow(raw);
         if (count > 0) items.push({ hrid: raw, name });
-        else skipped.push({ hrid: raw, name, reason });
+        else skipped.push({ hrid: raw, name, reason, keyMissing: Boolean(keyHrid) && keys <= 0 && held > 0 });
     }
     return { items, skipped };
 }

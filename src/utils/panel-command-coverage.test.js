@@ -88,7 +88,6 @@ const NOT_A_PALETTE_PANEL = {
     'combat/labyrinth-room-distribution.js': 'popup bound to the labyrinth room it describes',
     'crafting-plan/crafting-plan-walk.js': 'walk widget that follows a plan in progress, started from the plan itself',
     'alchemy/transmute-queue-walk.js': 'walk widget started from a custom inventory tab header, not a standing panel',
-    'inventory/open-loot-walk.js': 'walk widget started from a custom inventory tab header, not a standing panel',
     'guild/guild-trial-input-capture.js': 'checklist inside the Trial Simulator’s setup, reached through its command',
     'networth/networth-exclusion-popup.js': 'opened from the net worth settings and tile menu that it edits',
     'profile/combat-score.js': 'the combat-score breakdown, opened from the profile card it explains',

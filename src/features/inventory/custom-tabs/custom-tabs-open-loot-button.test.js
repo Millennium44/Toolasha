@@ -81,13 +81,13 @@ describe('the header button', () => {
         for (const id of ['a', 'b']) {
             const holder = document.createElement('div');
             holder.addEventListener('click', headerClick);
-            const el = button({ ...on, name: id });
+            const el = button({ ...on, id });
             holder.appendChild(el);
             el.click();
         }
         expect(state.walk.start.mock.calls.map(([arg]) => arg)).toEqual([
-            { tabName: 'a', entries: [CHEST] },
-            { tabName: 'b', entries: [CHEST] },
+            { tabId: 'a', anchor: expect.anything(), entries: [CHEST] },
+            { tabId: 'b', anchor: expect.anything(), entries: [CHEST] },
         ]);
         expect(headerClick).not.toHaveBeenCalled();
     });

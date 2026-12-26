@@ -3712,7 +3712,9 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
             shownTabEntries(this._config, tab, { topTabPriority: config.getSetting('inventoryTabs_topTabPriority') });
         try {
             if (tab.openLootButton !== true) return null;
-            if (!openLootWalk() || !hasOpenableEntry(entries())) return null;
+            const walk = openLootWalk();
+            // Kept while its own walk runs, though the stacks it has opened are gone
+            if (!walk || !(walk.isRunningFor?.(tab.id) || hasOpenableEntry(entries()))) return null;
         } catch (error) {
             console.error('[CustomTabs] Open loot check failed:', error);
             return null;
@@ -3721,13 +3723,14 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         button.type = 'button';
         button.className = 'toolasha-ct-loot-btn';
         button.textContent = 'Open loot';
+        button.dataset.tabId = tab.id;
         button.title = "Walk this tab's chests and crates, one Open press each";
         button.draggable = false;
         button.addEventListener('click', (event) => {
             // The header's own click opens and closes the tab; the game's popups close on a press outside them
             event.stopPropagation();
-            const result = openLootWalk()?.start({ tabName: tab.name, entries: entries() });
-            if (result && !result.started && !result.shown && result.message) {
+            const result = openLootWalk()?.start({ tabId: tab.id, anchor: button, entries: entries() });
+            if (result && !result.started && result.message) {
                 button.textContent = result.message;
                 setTimeout(() => {
                     if (button.isConnected) button.textContent = 'Open loot';

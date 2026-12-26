@@ -29,22 +29,43 @@ export function closeLootModal(root = document) {
     return false;
 }
 
+/** @returns {HTMLElement[]} Every item popup on the page */
+export function itemMenus(root = document) {
+    return [...root.querySelectorAll(MENU_SELECTOR)];
+}
+
+/**
+ * Close the game's item popups with a press outside them. A fallback for a popup the player's own press left up:
+ * whether the game obeys an untrusted one is not known, so the caller checks (`itemMenus`), and a popup may fade
+ * before it leaves the page.
+ */
+export function dismissItemMenus(root = document) {
+    if (!itemMenus(root).length) return false;
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+        const Kind = type.startsWith('pointer') ? window.PointerEvent || MouseEvent : MouseEvent;
+        root.body.dispatchEvent(new Kind(type, { bubbles: true, cancelable: true, button: 0 }));
+    }
+    return true;
+}
+
 /**
  * The open popup of an item's +0 stack, or null.
  *
  * The popup carries no icon, only the item's name in the player's language. A name in the game data decides; a
- * translated one matches nothing there, and then the tile the game marks as selected says whose popup it is.
+ * translated one matches nothing there, and then the tile the game marks as selected says whose popup it is, but
+ * only while one popup is up: a left over one would pass the same test. The newest matching popup wins.
  * @param {string} hrid
  * @returns {HTMLElement|null}
  */
 export function findItemMenu(hrid, root = document) {
     const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap;
-    for (const menu of root.querySelectorAll(MENU_SELECTOR)) {
+    const menus = itemMenus(root);
+    for (const menu of [...menus].reverse()) {
         if (Number(menu.querySelector('[class*="Item_enhancementLevel"]')?.textContent.replace('+', '')) > 0) continue;
         const name = menu.querySelector('[class*="Item_name"]')?.textContent.trim();
         if (!name) continue;
         if (name === itemDetailMap?.[hrid]?.name) return menu;
-        if (Object.values(itemDetailMap || {}).some((item) => item?.name === name)) continue;
+        if (menus.length > 1 || Object.values(itemDetailMap || {}).some((item) => item?.name === name)) continue;
         const selected = root.querySelector(SELECTED_SELECTOR);
         if (itemHridFromIcon(selected, itemDetailMap) === hrid) return menu;
     }
