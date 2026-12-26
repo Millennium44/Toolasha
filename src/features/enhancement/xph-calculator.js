@@ -466,7 +466,7 @@ class XPHCalculator {
                 <input id="mwi-xph-item-target" type="number" min="1" max="${ENHANCEMENT_SOLVER_MAX_LEVEL}" value="${defaultMax}" style="${inputStyle}">
                 <span id="mwi-xph-item-paid-wrap" style="display:none; align-items:center; gap:8px;">
                     <label style="color:#888; font-size:12px;">paid</label>
-                    <input id="mwi-xph-item-paid" type="text" inputmode="decimal" placeholder="market" style="${inputStyle} width:72px;">
+                    <input id="mwi-xph-item-paid" type="text" placeholder="market" style="${inputStyle} width:72px;">
                 </span>
                 <button id="mwi-xph-item-route" style="
                     background: ${BUTTON_LOOK.primary.rest}; color: ${GAME_COLORS.text}; border: none;
