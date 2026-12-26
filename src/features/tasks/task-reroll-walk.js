@@ -25,6 +25,8 @@
  *
  *  - the reroll-protection list (the shield popup) — a protected task is left
  *    exactly where it is, and the walk moves past it;
+ *  - a task 75% or more done (`isNearlyDone`) is left the same way, whatever else says: no reroll, free or
+ *    paid, and no discard;
  *  - that same popup's "Block rerolls at &lt;coins&gt; &lt;cowbells&gt;"
  *    thresholds — the walk stops rerolling a task the moment its *next* reroll
  *    would cost that much or more. There is no second reroll budget to keep in
@@ -119,8 +121,8 @@ const DOCKED_MAIN_WIDTH = '170px';
 const TOUCH_MIN_HEIGHT = '32px';
 const TOGGLE_HELP =
     'Reroll walk: show or hide the walk panel. The walk steps down the board one click at a time, ' +
-    'leaves protected tasks alone, and stops rerolling a task once the shield popup would block the ' +
-    'next reroll.';
+    'leaves protected tasks and tasks 75% or more done alone, and stops rerolling a task once the shield ' +
+    'popup would block the next reroll.';
 const SORT_HELP =
     'Sort the board now, the same way the Sort Tasks button does. One press, one sort — nothing is ' +
     'automated and the walk is not disturbed.';
@@ -247,6 +249,17 @@ export function costsFromChooser(options) {
 }
 
 /**
+ * Whether a task is too far along to give up: 75% or more of its goal. A task with no goal to measure against
+ * is not. Whole numbers throughout, so exactly three quarters counts.
+ * @param {Object|null} quest - The card's characterQuest
+ * @returns {boolean}
+ */
+export function isNearlyDone(quest) {
+    const goal = Number(quest?.goalCount);
+    return goal > 0 && Number(quest.currentCount) * 4 >= goal * 3;
+}
+
+/**
  * Which reroll to buy, and why — or that both are blocked.
  *
  * "Blocked" is exactly what the shield popup means by it: a cost at or above
@@ -367,12 +380,14 @@ export function preferredRerollOption(options, currency = null) {
  * @param {Object|null} params.choice - From `chooseReroll`, or null when unreadable
  * @param {boolean} params.trashAtLimit - Discard a task whose options are both blocked?
  * @param {boolean} [params.refused] - Did this walk already find nothing to press in this task's menu?
+ * @param {boolean} [params.nearlyDone] - Is it 75% or more done (`isNearlyDone`)? Never rerolled or discarded
  * @returns {{action: string, reason: string, retryable?: boolean}} 'reroll', 'trash' or
  *   'skip', why, and whether the skip is a moment's state rather than a fact about the task
  */
-export function verdictForCard({ completed, isProtected, choice, trashAtLimit, refused = false }) {
+export function verdictForCard({ completed, isProtected, choice, trashAtLimit, refused = false, nearlyDone = false }) {
     if (completed) return { action: 'skip', reason: 'ready to claim' };
     if (isProtected) return { action: 'skip', reason: 'protected' };
+    if (nearlyDone) return { action: 'skip', reason: 'nearly done' };
     // A card whose price cannot be read cannot be judged either, and guessing is
     // how a walk rerolls something the player was keeping
     if (!choice) return { action: 'skip', reason: 'unreadable' };
@@ -658,6 +673,11 @@ class TaskRerollWalk {
         // arrived rather than the one that was there before.
         const questHandler = (data) => {
             this._billFromQuests(data?.endCharacterQuests);
+            // Progress redraws only text, which the board watcher does not see: a manual step's highlight must
+            // not stay on a task this message carried to 75%
+            if (this.state === 'ready' && this.step?.card && data?.endCharacterQuests?.some(isNearlyDone)) {
+                this._replanSoon(UI_SETTLE_MS);
+            }
             if (this.state !== 'waiting' || this.loadingStart) return;
             // The timer stays as the fallback; the reply additionally lets the board's redraw cut it short
             this._replanSoon(UI_SETTLE_MS);
@@ -1256,6 +1276,7 @@ class TaskRerollWalk {
                 // judged so far is judged again from the top
                 this.index = 0;
                 this.tally.kept = 0;
+                this.tally.nearlyDone = 0;
                 this.pendingRetries = 0;
                 // The press revalidates the cap it was planned under; a claim
                 // spends nothing, but the check is made on every step
@@ -1360,6 +1381,7 @@ class TaskRerollWalk {
                 choice,
                 trashAtLimit,
                 refused: !chooser.length && this.refused.has(questKey),
+                nearlyDone: isNearlyDone(quest),
             });
 
             const discardOpen = this._discardButton(card);
@@ -1388,6 +1410,7 @@ class TaskRerollWalk {
                 if (back && verdict.retryable && questKey) this.refused.add(questKey);
                 if (back) return this._step('back', card, slot, `Close the menu on #${slot} (${verdict.reason})`);
                 this.tally.kept += 1;
+                if (verdict.reason === 'nearly done') this.tally.nearlyDone = (this.tally.nearlyDone || 0) + 1;
                 this.index += 1;
                 // The wait budget belongs to the card that spent it. Before the
                 // retry above existed, an exhausted budget always stopped the
@@ -2348,6 +2371,11 @@ class TaskRerollWalk {
             if (!hrid || this._liveProtectedHrids().has(hrid)) {
                 return this._relabel();
             }
+            // Progress ticks between the plan and the press. Judged again here, on every press toward giving
+            // the task up, a manual step included
+            if (isNearlyDone(quest)) {
+                return this._relabel();
+            }
         }
 
         // Discarding a task is only on offer while the setting says so; it is
@@ -2576,10 +2604,11 @@ class TaskRerollWalk {
         const claimed = tally.claimed || 0;
         const gifts = tally.gifts || 0;
         const spent = this.spendLabel(tally);
+        const nearly = tally.nearlyDone ? ` (${tally.nearlyDone} nearly done)` : '';
         return (
             (claimed ? `${claimed} claimed, ` : '') +
             (gifts ? `${gifts} gift${gifts === 1 ? '' : 's'} claimed, ` : '') +
-            `${kept} kept, ${rerolled} rerolled, ${trashed} trashed` +
+            `${kept} kept${nearly}, ${rerolled} rerolled, ${trashed} trashed` +
             (spent ? ` · spent ${spent}` : '')
         );
     }
@@ -2681,6 +2710,7 @@ class TaskRerollWalk {
             const stale =
                 !document.contains(this.step.card) ||
                 cardTaskKey(this.step.card) !== this.step.signature ||
+                this._stepOutgrown(this.step) ||
                 !this._buttonFor(this.step);
             if (stale) {
                 this._replan();
@@ -2688,6 +2718,18 @@ class TaskRerollWalk {
             }
         }
         this._render();
+    }
+
+    /**
+     * Whether an armed step would give up a task that has since reached 75%. Back closes a menu, and a claim
+     * and the gift give up nothing.
+     * @param {Object} step - The planned step
+     * @returns {boolean}
+     * @private
+     */
+    _stepOutgrown(step) {
+        if (!['open', 'pay', 'trash', 'confirmDiscard'].includes(step.kind)) return false;
+        return isNearlyDone(questForTaskCard(step.card));
     }
 
     /**
