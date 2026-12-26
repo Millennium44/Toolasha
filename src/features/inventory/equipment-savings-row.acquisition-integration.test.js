@@ -960,7 +960,7 @@ describe('the advisor ranks a supported row on the shared route', () => {
             'enhances your held base first',
         ],
         ['the craft may not start', () => (game.skills = []), 'not known to be startable'],
-        ['an input is crafted', () => (game.skills[1].level = 95), 'crafts an input'],
+        ['an input is crafted', () => (game.skills[1].level = 95), 'You would have to craft it by hand'],
         [
             'a held base at the level makes it ambiguous',
             () => {

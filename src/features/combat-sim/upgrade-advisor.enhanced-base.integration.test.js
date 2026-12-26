@@ -277,7 +277,8 @@ describe('Gemini Gloves +7', () => {
         });
         expect(sharedRouteText(detail)).toBe(
             "Priced by Craft, the cheapest usable route compared: 260.2M, 75.8M below the advisor's own quote. " +
-                'Craft from Chrono Gloves +10, always +7.'
+                'Craft from Chrono Gloves +10, always +7. ' +
+                'That is the Chrono Gloves +10 for 41.6M, 218.6M of other materials.'
         );
     });
 
@@ -289,7 +290,8 @@ describe('Gemini Gloves +7', () => {
         expect(detail.sharedRoute.craftBase).toMatchObject({ level: 0, finish: 20.5 * M });
         expect(sharedRouteText(detail)).toContain(
             'Craft from Chrono Gloves +0, then enhance from +0. ' +
-                '20.5M of it is expected enhancing, which the shopping list leaves out.'
+                'That is the Chrono Gloves +0 for 5.6M, 218.6M of other materials, about 20.5M of enhancing. ' +
+                'The shopping list leaves out the enhancing.'
         );
     });
 
@@ -453,7 +455,8 @@ describe('a held enhanced base', () => {
         expect(sharedRouteText(detail)).toBe(
             "Priced by Craft, the cheapest usable route compared: 299.6M, 36.4M below the advisor's own quote. " +
                 'Craft from Chrono Gloves +11, 30% +7, 70% +8. ' +
-                'Craft from Chrono Gloves +10, always +7: 260.2M, not used. ' +
+                'That is the Chrono Gloves +11 for 81.0M, 218.6M of other materials. ' +
+                'Craft from Chrono Gloves +10, always +7: 260.2M, cheaper but not used. ' +
                 'A held copy at that level makes its shopping ambiguous.'
         );
     });
@@ -478,7 +481,7 @@ describe('a lower copy bought or held, and enhanced', () => {
         expect(sharedRouteText(detail)).toBe(
             'Buy at +0 and enhance to +7: 235.7M, the cheapest usable route compared, ' +
                 "100.3M below the advisor's own quote. " +
-                '20.5M of it is expected enhancing, which the shopping list leaves out.'
+                'That is the +0 for 215.2M, about 20.5M of enhancing. The shopping list leaves out the enhancing.'
         );
         // It buys that one copy, and nothing of the craft
         expect(detail.sharedRoute.shop).toMatchObject({
@@ -542,7 +545,9 @@ describe('a lower copy bought or held, and enhanced', () => {
         expect(detail.sharedRoute).toMatchObject({ route: 'enhance', lowerCopy: { owned: true, level: 0 } });
         expect(detail.sharedRoute.shop).toMatchObject({ kind: 'enhance', owned: true, fromLevel: 0, bill: [] });
         expect(sharedRouteText(detail)).toContain('Enhance your +0 to +7: ');
-        expect(sharedRouteText(detail)).toMatch(/20\.5M of it is expected enhancing\.$/);
+        expect(sharedRouteText(detail)).toMatch(
+            /That is about 20\.5M of enhancing, [\d.]+M for not selling your \+0\.$/
+        );
     });
 
     test.each([
@@ -555,7 +560,7 @@ describe('a lower copy bought or held, and enhanced', () => {
         const { detail } = both(target(7));
         expect(detail.sharedRoute.route).toBe('craft');
         expect(sharedRouteText(detail)).toContain(
-            'Buy at +0 and enhance to +7: 235.7M, not used. A held copy at that level makes its shopping ambiguous.'
+            'Buy at +0 and enhance to +7: 235.7M, cheaper but not used. A held copy at that level makes its shopping ambiguous.'
         );
     });
 
@@ -574,6 +579,71 @@ describe('a lower copy bought or held, and enhanced', () => {
         const { detail } = both(target(7));
         expect(detail.sharedRoute.shop?.fromLevel).not.toBe(0);
         expect(sharedRouteText(detail)).toContain('The Enhance button would not open that copy of yours.');
+    });
+
+    /** The live row: a worn +7 to replace, a +5 to buy */
+    const replaceWorn = () => {
+        state.inventory = [bag(GEMINI, 7, 1, 'hands')];
+        state.finish = (hrid, from, to) => (hrid === GEMINI && from === 5 && to === 10 ? 153.7 * M : null);
+        state.books = {};
+        ask(GEMINI, 5, 56);
+        ask(GEMINI, 7, 85);
+        ask(GEMINI, 10, 400);
+        return both(target(10, { currentHrid: GEMINI, currentLevel: 7, removedItems: undefined }));
+    };
+
+    test('the pieces of the figure add up, the sale of the replaced pair included', () => {
+        const { cost, detail } = replaceWorn();
+        const { base, inputs, finish, forgone, credit } = detail.sharedRoute.pieces;
+        expect(base + inputs + finish + forgone - credit).toBeCloseTo(cost, 0);
+        const text = sharedRouteText(detail);
+        expect(text).toContain('Buy at +5 and enhance to +10: 128.1M');
+        expect(text).toContain(
+            'That is the +5 for 56.0M, about 153.7M of enhancing, less 81.6M from selling your +7. ' +
+                'The shopping list leaves out the enhancing.'
+        );
+        expect(text).not.toContain('of it');
+    });
+
+    test('a passed-over route is quoted after the same sale as the chosen one', () => {
+        // The bag +5 is a favorite, so no second one can be bought beside it; the +6 can
+        state.favorites.add(`${GEMINI}:5`);
+        state.inventory = [bag(GEMINI, 7, 1, 'hands'), bag(GEMINI, 5)];
+        state.finish = (_hrid, from, to) => (to === 10 ? ({ 5: 153.7 * M, 6: 150 * M }[from] ?? null) : null);
+        state.books = {};
+        ask(GEMINI, 5, 56);
+        ask(GEMINI, 6, 70);
+        ask(GEMINI, 7, 85);
+        ask(GEMINI, 10, 400);
+        const { cost, detail } = both(target(10, { currentHrid: GEMINI, currentLevel: 7, removedItems: undefined }));
+        const [over] = detail.sharedRoute.passed;
+        expect(over.pieces.credit).toBe(detail.sharedRoute.pieces.credit);
+        expect(cost - over.real).toBeCloseTo(70 * M + 150 * M - (56 + 153.7) * M, 0);
+        expect(sharedRouteText(detail)).toContain(
+            'Buy at +5 and enhance to +10: 128.1M after selling your +7, cheaper but not used. '
+        );
+    });
+
+    test.each([
+        [250, 'Craft from Chrono Gloves +10, always +7: 240.0M, cheaper but not used'],
+        [230, 'Craft from Chrono Gloves +10, always +7: 240.0M not used'],
+        [null, 'Craft from Chrono Gloves +10, always +7: 240.0M not used'],
+    ])('a kept quote of %sM calls the route cheaper only when it is', (own, route) => {
+        const sharedRoute = {
+            applied: false,
+            route: 'craft',
+            real: 240 * M,
+            advisorNet: own === null ? null : own * M,
+            craftBase: { name: 'Chrono Gloves', level: 10, owned: false, odds: 'always +7' },
+            reason: 'Why.',
+        };
+        expect(sharedRouteText({ sharedRoute }, { showKept: true })).toBe(`Advisor's own quote (${route}): Why.`);
+    });
+
+    test('a stamp saved without its pieces names the route and quotes no part', () => {
+        const { detail } = replaceWorn();
+        delete detail.sharedRoute.pieces;
+        expect(sharedRouteText(detail)).toMatch(/the advisor's own quote\.$/);
     });
 
     test('Iron Cow buys no lower copy, and may enhance a held one', () => {

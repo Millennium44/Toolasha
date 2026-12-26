@@ -23750,7 +23750,7 @@ describe('a row priced by a shared route shops for what that route buys', () => 
         }
     });
 
-    test('a lower copy to enhance: Market opens that copy at its level, never the target, and no Watch', () => {
+    test("a lower copy to enhance: Market opens that copy's own order book, not the item list, and no Watch", () => {
         const opened = [];
         mocks.bridgeMissingMats = { openMaterialsList: (lines) => opened.push(lines) };
         try {
@@ -23763,12 +23763,13 @@ describe('a row priced by a shared route shops for what that route buys', () => 
             const container = render(routeRow(shop));
             const market = container.querySelector('[data-buy-action="market"]');
             expect(market.getAttribute('data-buy-level')).toBe('5');
-            expect(market.getAttribute('title')).toContain('Opens the marketplace on the copy to buy and enhance: 1 ×');
+            expect(market.getAttribute('title')).toContain('Opens the order book of the copy to buy and enhance: 1 ×');
             expect(market.hasAttribute('data-craft-action')).toBe(false);
             expect(container.querySelector('[data-buy-action="watch"]')).toBeNull();
             wireUpgradeRowActions(container);
             market.click();
-            expect(opened).toEqual([[{ itemHrid: SPEAR, count: 1, enhancementLevel: 5 }]]);
+            expect(opened).toEqual([]);
+            expect(mocks.marketOpened).toEqual([{ itemHrid: SPEAR, enhancementLevel: 5 }]);
         } finally {
             mocks.bridgeMissingMats = null;
         }

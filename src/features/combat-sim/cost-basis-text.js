@@ -419,6 +419,30 @@ function routeLabel(stamp) {
 }
 
 /**
+ * What a crafted or enhanced route's Cost is made of, in pieces that add up to it.
+ * @param {Object} stamp - `sharedRoute`; `pieces` is absent on one saved before they were kept
+ * @returns {string} A sentence with a leading space, empty when nothing is known or one piece is the whole
+ */
+function piecesText(stamp) {
+    const pieces = stamp.pieces;
+    if (!pieces) return '';
+    const start = stamp.craftBase || stamp.lowerCopy;
+    const copy = stamp.craftBase ? `${start.name} +${start.level}` : `+${start.level}`;
+    const listed = [];
+    if (pieces.base > 0) listed.push(`the ${copy} for ${money(pieces.base)}`);
+    if (pieces.inputs > 0) listed.push(`${money(pieces.inputs)} of other materials`);
+    if (pieces.finish > 0) listed.push(`about ${money(pieces.finish)} of enhancing`);
+    if (pieces.forgone > 0) listed.push(`${money(pieces.forgone)} for not selling your ${copy}`);
+    if (!listed.length) return '';
+    if (pieces.credit > 0)
+        listed.push(`less ${money(pieces.credit)} from selling ${pieces.sold || 'what it replaces'}`);
+    const text = listed.join(', ');
+    // A held copy enhanced has no shopping list to leave it out of
+    const left = pieces.finish > 0 && !stamp.lowerCopy?.owned ? ' The shopping list leaves out the enhancing.' : '';
+    return ` That is ${text}.${left}`;
+}
+
+/**
  * One short sentence on which route set a row's Cost.
  *
  * A row the shared route priced always says so, whatever the setting is now: the figure on screen came
@@ -437,7 +461,11 @@ export function sharedRouteText(detail, { showKept = false } = {}) {
     const base = stamp.craftBase;
     // Cheaper routes the row could not shop for: what each costs, and why
     const passed = (stamp.passed || [])
-        .map((other) => ` ${routeLabel(other)}: ${money(other.real)}, not used. ${other.reason}`)
+        .map((other) => {
+            const { credit, sold } = other.pieces || {};
+            const after = credit > 0 ? ` after selling ${sold || 'what it replaces'}` : '';
+            return ` ${routeLabel(other)}: ${money(other.real)}${after}, cheaper but not used. ${other.reason}`;
+        })
         .join('');
     if (stamp.applied) {
         const why =
@@ -450,19 +478,19 @@ export function sharedRouteText(detail, { showKept = false } = {}) {
                 ? '; the advisor had no quote of its own'
                 : `, ${money(Math.abs(own))} ${own < 0 ? 'below' : 'above'} the advisor's own quote`;
         const from = base ? ` Craft ${craftBaseText(base)}.` : '';
-        const expected = (base || stamp.lowerCopy)?.finish;
-        // A held copy enhanced has no shopping list to leave it out of
-        const left = stamp.lowerCopy?.owned ? '' : ', which the shopping list leaves out';
-        const finish = expected > 0 ? ` ${money(expected)} of it is expected enhancing${left}.` : '';
-        if (stamp.lowerCopy) return `${routeLabel(stamp)}: ${money(stamp.real)}, ${why}${versus}.${finish}${passed}`;
-        return `Priced by ${name}, ${why}: ${money(stamp.real)}${versus}.${from}${finish}${passed}`;
+        const parts = piecesText(stamp);
+        if (stamp.lowerCopy) return `${routeLabel(stamp)}: ${money(stamp.real)}, ${why}${versus}.${parts}${passed}`;
+        return `Priced by ${name}, ${why}: ${money(stamp.real)}${versus}.${from}${parts}${passed}`;
     }
     if (!showKept) return '';
     if (stamp.agrees)
         return `${stamp.lowerCopy ? routeLabel(stamp) : `${name} route`}, the same as the advisor's own quote.${passed}`;
     const detailed = base || stamp.lowerCopy ? ':' : '';
+    const cheaper = Number.isFinite(stamp.advisorNet) && stamp.real < stamp.advisorNet ? ', cheaper but' : '';
     const route =
-        name && Number.isFinite(stamp.real) ? ` (${routeLabel(stamp)}${detailed} ${money(stamp.real)} not used)` : '';
+        name && Number.isFinite(stamp.real)
+            ? ` (${routeLabel(stamp)}${detailed} ${money(stamp.real)}${cheaper} not used)`
+            : '';
     return `Advisor's own quote${route}: ${stamp.reason}${passed}`;
 }
 
