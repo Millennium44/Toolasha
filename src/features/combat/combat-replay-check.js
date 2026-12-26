@@ -2828,10 +2828,9 @@ class ReplayCheck {
      */
     async _clearCovered(owner, held) {
         try {
-            const key = this._checkpointKey(owner);
-            const wanted = this._wanted.get(key);
+            const wanted = this._wanted.get(this._checkpointKey(owner));
             const next = wanted && !covers(held, wanted) && !covers(this._landed, wanted) ? wanted : null;
-            await storage.set(key, null, 'settings', false, {
+            await storage.set(this._checkpointKey(owner), null, 'settings', false, {
                 fold: (stored) =>
                     covers(held, stored) || (next && observationSignature(stored) === observationSignature(next))
                         ? next
