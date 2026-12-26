@@ -16,6 +16,7 @@ Tick "Show an Open loot button" in a tab's editor and its header gets a button t
 - Alchemy uses the item you pick, the one running or the best item now, with five suggestions to press, and says why when it has no gold figure.
 - Alchemy gear can be ranked by profit or XP.
 - Each upgrade's gain is measured inside your whole setup, and Optimize is much faster.
+- Gold figures here and in the tea popup are for your best ticked action, so better gear no longer ranks below worse.
 
 ### Upgrade costs consider enhanced bases and lower levels
 

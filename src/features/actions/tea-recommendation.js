@@ -66,7 +66,7 @@ export function headlineValueText(goal, optimal) {
 export function goldDefinition(alchemyContext, drilldownAction = null) {
     if (alchemyContext) return 'For this item, after any sell tax and tea cost.';
     if (drilldownAction) return 'For this action, after sell tax and tea cost.';
-    return 'After sell tax and tea cost, average over the profitable actions.';
+    return 'For the most profitable action here, after sell tax and tea cost.';
 }
 
 /**
@@ -630,7 +630,7 @@ class TeaRecommendation {
         stats.innerHTML = `
             <div${xpTitle} style="margin-bottom: 4px;">
                 <span${definition} style="color: ${goal === 'xp' ? config.COLOR_INFO : config.COLOR_PROFIT};">
-                    Avg ${goalLabel}/hr: ${avgValue}${unpricedWarningHtml}
+                    ${goal === 'gold' ? 'Best' : 'Avg'} ${goalLabel}/hr: ${avgValue}${unpricedWarningHtml}
                 </span>
             </div>
             <div style="font-size: 11px;">

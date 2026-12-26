@@ -48,6 +48,7 @@ import { formatWithSeparator } from '../../utils/formatters.js';
 import { GAME } from '../../utils/selectors.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
+import { openLootWalk, transmuteQueueWalk } from '../../utils/bundle-bridge.js';
 import { normalizePlannedSurplus } from './crafting-plan-surplus.js';
 
 const STRIP_ID = 'mwi-crafting-walk-strip';
@@ -473,6 +474,28 @@ class CraftingPlanWalk {
     }
 
     /**
+     * What stands in the way of starting: the Open loot walk or the alchemy walk of an inventory tab. Each of them
+     * refuses to start over this walk too. Reached through the bridge, since both import this module.
+     * @returns {string} The line to show, or ''
+     */
+    blockedBy() {
+        if (openLootWalk()?.active) return 'Stop the Open loot walk first.';
+        if (transmuteQueueWalk()?.active) return 'Stop the alchemy walk first.';
+        return '';
+    }
+
+    /**
+     * Whether a start must be turned down, saying why in the strip. Asked before anything is reserved for the walk.
+     * @returns {boolean}
+     */
+    refuseStart() {
+        const reason = this.blockedBy();
+        if (!reason) return false;
+        this.stop(reason);
+        return true;
+    }
+
+    /**
      * Begin walking a set of steps.
      * @param {Array<Object>} steps - From {@link buildWalkSteps}
      * @param {Object} [options]
@@ -483,6 +506,7 @@ class CraftingPlanWalk {
      */
     start(steps, starter = CRAFTING_PLAN_STARTER, { finalNote = '' } = {}) {
         if (!Array.isArray(steps) || steps.length === 0) return false;
+        if (this.refuseStart()) return false;
         // Someone wants this walk running: a deferred disable no longer applies
         this._disablePending = false;
         this._listen();
