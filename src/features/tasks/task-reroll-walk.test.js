@@ -3156,6 +3156,33 @@ describe('floating mode', () => {
         expect(chipEl()).toBeTruthy();
     });
 
+    test('dragged, it comes back where it was left after the board was closed', async () => {
+        walk.panelPosition = { left: 40, top: 50 };
+        oneCard();
+        await walk.start();
+        const element = chipEl();
+        element.getBoundingClientRect = () => ({
+            left: parseFloat(element.style.left),
+            top: parseFloat(element.style.top),
+        });
+        const press = (type, target, x, y) =>
+            target.dispatchEvent(new PointerEvent(type, { button: 0, clientX: x, clientY: y, bubbles: true }));
+        press('pointerdown', element, 45, 55);
+        press('pointermove', document, 205, 125);
+        press('pointerup', document, 205, 125);
+        expect([element.style.left, element.style.top]).toEqual(['200px', '120px']);
+
+        const panel = document.querySelector('.TasksPanel_tasksPanel__abc');
+        panel.className += ' TabPanel_hidden__fixture';
+        walk._syncWidget();
+        panel.className = 'TasksPanel_tasksPanel__abc';
+        walk._syncWidget();
+
+        expect(chipEl()).not.toBe(element);
+        expect([chipEl().style.left, chipEl().style.top]).toEqual(['200px', '120px']);
+        walk.panelPosition = null;
+    });
+
     test('still collapses to the Walk again chip when done', async () => {
         walk.protectedHrids = new Set([MILKING]);
         board([{ name: 'Milking - Cow', buttons: AT_REST, quest: quest(MILKING) }]);

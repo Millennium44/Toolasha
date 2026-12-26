@@ -1073,6 +1073,10 @@ class BulkSellAssistant {
             zIndex: 9000,
             positionKey: PANEL_POSITION_KEY,
             position: this.panelPosition,
+            // Leaving the market takes the strip down; the next one opens where this one was dragged
+            onMove: (position) => {
+                this.panelPosition = position;
+            },
             // The two halves of "the buttons never move": the status line stops
             // setting the strip's width, and the main button stops setting its
             // own. Everything else in the row that comes and goes is kept in
