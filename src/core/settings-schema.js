@@ -765,6 +765,17 @@ export const settingsGroups = {
                     'figures are missing or unpriced, a catalyst has an empty order book, options tie, or an Iron Cow ' +
                     'does not own the best catalyst. Never picks a catalyst or starts anything for you.',
             },
+            alchemyLossCheck: {
+                id: 'alchemyLossCheck',
+                label: 'Alchemy panel: Ask again before an action that loses coins',
+                type: 'checkbox',
+                default: false,
+                needsPrices: true,
+                help:
+                    'Off by default because it holds a button press. When the Profitability figure loses 10K coins ' +
+                    'an hour or more, the first Start or Queue press says so and does nothing; press again within 15 ' +
+                    'seconds to go ahead. Notes unpriced outputs and estimated prices. Quiet without a figure.',
+            },
             alchemyItemSort: {
                 id: 'alchemyItemSort',
                 requiresRefresh: true,

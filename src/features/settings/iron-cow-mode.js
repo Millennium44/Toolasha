@@ -173,6 +173,7 @@ export const IRON_COW_UNLOCKED_PRICED = new Set([
     'alchemy_coinifyHistory',
     'alchemy_decomposeHistory',
     'alchemy_actionProtection',
+    'alchemyLossCheck',
     'actions_budgetCalculator',
     'actions_costSummary',
     'actionPanel_bestCraftingPlan',
