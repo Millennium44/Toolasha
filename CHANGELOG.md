@@ -6,6 +6,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Restoring a backup is safe beside other tabs and a sync
+
+- Other open tabs no longer save their old data over a restored backup, even if they were closed, reloaded or asleep during it, and they say to reload once it is done.
+- A sync no longer undoes a restore, and a refused restore no longer leaves sync stuck on "already running".
+- Saves made during a restore are kept, in order.
+- A listing deleted before an incomplete backup was made stays deleted when that backup is restored.
+
 ### Trial records and cleared notices sync properly
 
 - A sync no longer drops guild trials this device recorded, and a trial two devices could not name alike is counted once.
