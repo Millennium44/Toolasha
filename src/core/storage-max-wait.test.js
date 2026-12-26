@@ -105,6 +105,7 @@ function reset() {
     storage._inFlightWrites.clear();
     storage._carriers.clear();
     storage._closingForTeardown = false;
+    storage._deafSince = null;
     storage._restoreInProgress = false;
     storage._restorePendingStores?.clear();
     storage._restorePendingKeys?.clear();
