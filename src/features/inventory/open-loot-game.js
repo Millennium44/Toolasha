@@ -2,7 +2,7 @@
  * The game's item popup and "Opened Loot" window, as the Open loot walk reads and sets them.
  *
  * Kept apart from the walk so its state machine can be tested against drawn markup. Everything here reads the live
- * DOM when called. Items are told by their icon, buttons by position, class and the number they print, never by
+ * DOM when called. Tiles are told by their icon, buttons by position, class and the number they print, never by
  * English text.
  */
 
@@ -12,6 +12,7 @@ import { clickThroughReact } from '../../utils/react-click.js';
 import { setReactInputValue } from '../../utils/react-input.js';
 
 const MENU_SELECTOR = '[class*="Item_actionMenu"]';
+const SELECTED_SELECTOR = '[class*="Inventory_items"] [class*="Item_selected"]';
 const TILE_SELECTOR = '[class*="Inventory_items"] [class*="Item_itemContainer"]';
 
 /**
@@ -29,14 +30,23 @@ export function closeLootModal(root = document) {
 }
 
 /**
- * The open item popup of an item, or null.
+ * The open popup of an item's +0 stack, or null.
+ *
+ * The popup carries no icon, only the item's name in the player's language. A name in the game data decides; a
+ * translated one matches nothing there, and then the tile the game marks as selected says whose popup it is.
  * @param {string} hrid
  * @returns {HTMLElement|null}
  */
 export function findItemMenu(hrid, root = document) {
     const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap;
     for (const menu of root.querySelectorAll(MENU_SELECTOR)) {
-        if (itemHridFromIcon(menu, itemDetailMap) === hrid) return menu;
+        if (Number(menu.querySelector('[class*="Item_enhancementLevel"]')?.textContent.replace('+', '')) > 0) continue;
+        const name = menu.querySelector('[class*="Item_name"]')?.textContent.trim();
+        if (!name) continue;
+        if (name === itemDetailMap?.[hrid]?.name) return menu;
+        if (Object.values(itemDetailMap || {}).some((item) => item?.name === name)) continue;
+        const selected = root.querySelector(SELECTED_SELECTOR);
+        if (itemHridFromIcon(selected, itemDetailMap) === hrid) return menu;
     }
     return null;
 }

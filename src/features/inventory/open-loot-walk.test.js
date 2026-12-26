@@ -119,20 +119,25 @@ let presses = [];
 let domClicks = 0;
 /** Label a menu's Open button by hrid, to draw a translated or keyed client */
 let openLabel;
+/** The name a popup prints, to draw a translated client */
+let menuName;
 /** A handler that throws after sending */
 let handlerThrows = false;
 
 const menus = () => [...document.querySelectorAll('[class*="Item_actionMenu"]')];
 const closeMenus = () => menus().forEach((menu) => menu.remove());
 
-/** The item popup as the game draws it: amount box (the whole stack), "1", "All", then Open */
+/** The item popup as the game draws it (measured 2026-12-26: a name and no icon): amount box, "1", "All", then Open */
 function buildMenu(hrid) {
     closeMenus();
     const held = state.inventory.find((item) => item.itemHrid === hrid)?.count || 0;
+    for (const tile of document.querySelectorAll('[class*="Item_item__x"]')) {
+        tile.classList.toggle('Item_selected__x', tile.innerHTML.includes(`#${hrid.split('/').pop()}"`));
+    }
     const menu = document.createElement('div');
     menu.className = 'Item_actionMenu__x';
     menu.innerHTML = `
-        <div>${icon(hrid)}<span class="Item_name__x">?</span></div>
+        <div class="Item_itemInfo__x"><span class="Item_count__x">${held}</span><span class="Item_name__x"> ${menuName(hrid)} </span><span class="Item_enhancementLevel__x"></span></div>
         <div class="Item_amountInputContainer__x"><input value="${held}">
             <div><button class="Button_button__x">1</button><button class="Button_button__x">All</button></div>
         </div>
@@ -229,6 +234,7 @@ beforeEach(() => {
     presses = [];
     domClicks = 0;
     handlerThrows = false;
+    menuName = (hrid) => DETAILS[hrid]?.name;
     openLabel = (hrid, count) => (hrid === CHIM ? `Open ${count} (Keys: 99992)` : `Open ${count}`);
     Object.assign(state, {
         charId: 'c1',
@@ -413,6 +419,16 @@ describe('two presses per stack', () => {
         expect(presses).toEqual([{ hrid: SMALL, count: 21 }]);
     });
 
+    test("a translated popup of another item is not taken for this step's", async () => {
+        menuName = (hrid) => (hrid === BIG ? '大宝箱' : '小宝箱');
+        await start();
+        expect(text()).toContain('Popup ready.');
+        buildMenu(BIG);
+        await press();
+        expect(presses).toEqual([]);
+        expect(text()).toContain('The item popup was not open.');
+    });
+
     test('a stack that grew is re-read at the press: the box is fixed first, the next press opens', async () => {
         await start();
         hold({ [SMALL]: 25, [BIG]: 3 });
@@ -425,6 +441,7 @@ describe('two presses per stack', () => {
 
     test('fewer keys than chests: opens as many as the keys, also on a translated client', async () => {
         openLabel = (hrid, count) => `打开 ${count} (钥匙: 99992)`;
+        menuName = () => '奇幻宝箱';
         await start([CHIM]);
         expect(text()).toContain('Uses 10 Chimerical Chest Key (10 held)');
         expect(text()).toContain('Only enough keys for 10 of 30');
