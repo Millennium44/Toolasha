@@ -64,6 +64,7 @@ const SETTINGS = [SETTING, LOSS_SETTING];
 /** The same options the Profitability panel passes, so both read the personal-use switch alike */
 const PANEL_TAX_OPTIONS = Object.freeze({ honorExcludeSellTax: true });
 const ALCHEMY_ESSENCE = '/items/alchemy_essence';
+const COIN = '/items/coin';
 const MESSAGE_CLASS = 'mwi-alchemy-catalyst-check';
 const BUTTONS_SELECTOR = '[class*="SkillActionDetail_buttonsContainer"]';
 const ALCHEMY_PANEL_SELECTOR = '[class*="SkillActionDetail_alchemyComponent"]';
@@ -240,7 +241,10 @@ function forcedProfit(action, { itemHrid, enhancementLevel: level }, choice) {
  */
 function pricedTerms(data) {
     const term = (itemHrid, side, enhancementLevel = 0) => ({ itemHrid, side, enhancementLevel });
-    const outputs = (data.dropRevenues || []).filter((drop) => !drop.isRare && drop.itemHrid !== ALCHEMY_ESSENCE);
+    // Coins are worth their face: they have no price to check
+    const outputs = (data.dropRevenues || []).filter(
+        (drop) => !drop.isRare && drop.itemHrid !== ALCHEMY_ESSENCE && drop.itemHrid !== COIN
+    );
     return [
         term(data.itemHrid, 'buy', data.enhancementLevel),
         ...(data.catalystCost?.itemHrid ? [term(data.catalystCost.itemHrid, 'buy')] : []),
@@ -745,7 +749,9 @@ class AlchemyCatalystCheck {
                 ? 'Turn both checks off'
                 : settings[0] === LOSS_SETTING
                   ? 'Turn the loss check off'
-                  : 'Turn this check off';
+                  : config.getSetting(LOSS_SETTING)
+                    ? 'Turn the catalyst check off'
+                    : 'Turn this check off';
         control(off, () => {
             this.clearPending();
             for (const key of settings) config.setSetting(key, false);

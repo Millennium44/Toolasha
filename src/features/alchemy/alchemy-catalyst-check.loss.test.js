@@ -531,7 +531,7 @@ describe('the two settings', () => {
 
         expectHeld();
         expect(lines()[0]).toBe('Best: prime catalyst, -10.0M/hr.');
-        expect(controls()).toEqual(['Skip until reload', 'Turn this check off']);
+        expect(controls()).toEqual(['Skip until reload', 'Turn the catalyst check off']);
     });
 
     test.each([

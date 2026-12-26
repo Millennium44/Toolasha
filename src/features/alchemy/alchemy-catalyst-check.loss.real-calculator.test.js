@@ -76,6 +76,12 @@ const SWORD = '/items/cheese_sword';
 beforeEach(() => {
     game.data = {
         actionDetailMap: {
+            '/actions/alchemy/coinify': {
+                hrid: '/actions/alchemy/coinify',
+                type: '/action_types/alchemy',
+                baseTimeCost: 20e9,
+                levelRequirement: { skillHrid: '/skills/alchemy', level: 1 },
+            },
             '/actions/alchemy/decompose': {
                 hrid: '/actions/alchemy/decompose',
                 type: '/action_types/alchemy',
@@ -84,6 +90,7 @@ beforeEach(() => {
             },
         },
         itemDetailMap: {
+            '/items/coin': { name: 'Coin' },
             '/items/alchemy_essence': { name: 'Alchemy Essence' },
             '/items/small_artisans_crate': { name: "Small Artisan's Crate", isOpenable: true },
             '/items/cheese': { name: 'Cheese', itemLevel: 1 },
@@ -91,7 +98,11 @@ beforeEach(() => {
                 name: 'Cheese Sword',
                 itemLevel: 10,
                 sellPrice: 50,
-                alchemyDetail: { bulkMultiplier: 1, decomposeItems: [{ itemHrid: '/items/cheese', count: 6 }] },
+                alchemyDetail: {
+                    bulkMultiplier: 1,
+                    isCoinifiable: true,
+                    decomposeItems: [{ itemHrid: '/items/cheese', count: 6 }],
+                },
             },
         },
         enhancementLevelTotalBonusMultiplierTable: [0],
@@ -143,5 +154,19 @@ describe('the loss figure', () => {
         expect(document.querySelector('.mwi-alchemy-catalyst-check').firstChild.textContent).toBe(
             `Decompose Cheese Sword loses ${coins(panel.profitPerHour)}/hr, ${coins(panel.profitPerAction)} per action.`
         );
+    });
+
+    test('a losing coinify with live prices says nothing about estimates: coins need no price', () => {
+        const [decompose, coinify] = [...document.querySelectorAll('[role="tab"]')].reverse();
+        decompose.setAttribute('aria-selected', 'false');
+        coinify.setAttribute('aria-selected', 'true');
+
+        document.getElementById('start').click();
+
+        const node = document.querySelector('.mwi-alchemy-catalyst-check');
+        const lines = [...node.children].filter((el) => !el.querySelector('button')).map((el) => el.textContent);
+        expect(lines).toHaveLength(2);
+        expect(lines[0]).toMatch(/^Coinify Cheese Sword loses /);
+        expect(lines[1]).toBe('Press again within 15 s to go ahead.');
     });
 });
