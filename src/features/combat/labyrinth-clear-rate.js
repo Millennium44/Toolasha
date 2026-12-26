@@ -32,7 +32,12 @@ import { wilsonInterval } from '../combat-sim/engine/wilson.js';
 import Monster from '../combat-sim/engine/monster.js';
 import { setGameData } from '../combat-sim/engine/game-data.js';
 import loadoutSnapshot from './loadout-snapshot.js';
-import { talismanBonusesOf } from '../../utils/talisman-bonuses.js';
+import {
+    BELT_LOCATION,
+    computeTalismanBonuses,
+    resolveLoadoutTalismans,
+    talismanBonusesOf,
+} from '../../utils/talisman-bonuses.js';
 import { multipliesActionExperience } from '../../utils/action-experience.js';
 import {
     SKILLING_CHALLENGE_BASE_RATE,
@@ -61,6 +66,10 @@ import {
     ROOM_DURATION,
     BASE_SKILLING_TIME,
     BASE_ENHANCING_TIME,
+    enhancingLevelSpeed,
+    fillEmptySlotsFromWorn,
+    roomActionMs,
+    roomAttempts,
     UPGRADE_STEP,
     UPGRADE_SUCCESS_STEP,
     UPGRADE_MAX_LEVEL,
@@ -546,6 +555,10 @@ class LabyrinthClearRate {
         // inputs actually changed, and a no-op change costs one fingerprint scan.
         this._buffInputsHandler = () => this._onBuffInputsChanged();
         for (const event of BUFF_INPUT_EVENTS) dataManager.on(event, this._buffInputsHandler);
+        // A loadout room borrows worn items, and the equipment-buffs message can land before the items one
+        this._wornSignature = this._wornGearSignature();
+        this._wornGearHandler = (data) => this._onWornItemsMaybeChanged(data);
+        dataManager.on('items_updated', this._wornGearHandler);
         // A level reached by skilling arrives only on `action_completed` (it
         // updates the skill list and emits no `skills_updated`), which fires every
         // few seconds, so it schedules a pass only when a level actually moved
@@ -821,6 +834,8 @@ class LabyrinthClearRate {
 
             if (this._buffInputsHandler) {
                 for (const event of BUFF_INPUT_EVENTS) dataManager.off(event, this._buffInputsHandler);
+                dataManager.off('items_updated', this._wornGearHandler);
+                this._wornGearHandler = null;
                 this._buffInputsHandler = null;
             }
 
@@ -1422,27 +1437,26 @@ class LabyrinthClearRate {
         if (!gameData?.itemDetailMap) return [];
 
         const enhTable = gameData.enhancementLevelTotalBonusMultiplierTable || {};
-        const toolSlot = `/item_locations/${skillId}_tool`;
-
-        const totals = {};
-        // Whether the loadout supplied a usable tool for this skill. A snapshot
-        // with no slot for it, or one whose item has no equipment detail, wears
-        // the tool the character has on instead (as the reference script does)
-        let loadoutHasTool = false;
+        // What the loadout itself wears. An item with no equipment detail fills no slot.
         // Resolved, not stored: a "highest owned" loadout wears the best copy
         // owned now, and the stored level is only what it was at last save
+        const toolSlot = `/item_locations/${skillId}_tool`;
+        const own = {};
         for (const equip of loadoutSnapshot.resolveEquipment(snapshot)) {
             if (!equip.itemHrid || !equip.itemLocationHrid) continue;
-
             // Filter tool slots: only include the tool slot matching this skill
-            if (equip.itemLocationHrid.endsWith('_tool') && equip.itemLocationHrid !== toolSlot) {
-                continue;
-            }
+            if (equip.itemLocationHrid.endsWith('_tool') && equip.itemLocationHrid !== toolSlot) continue;
+            if (!gameData.itemDetailMap[equip.itemHrid]?.equipmentDetail) continue;
+            own[equip.itemLocationHrid] = equip;
+        }
+        // Every slot the loadout leaves empty keeps the worn item
+        const worn = dataManager.getEquipment?.();
+        const kit = fillEmptySlotsFromWorn(own, Object.fromEntries(worn || []), skillId);
 
-            const itemDetail = gameData.itemDetailMap[equip.itemHrid];
-            const equipDetail = itemDetail?.equipmentDetail;
+        const totals = {};
+        for (const equip of Object.values(kit)) {
+            const equipDetail = gameData.itemDetailMap[equip?.itemHrid]?.equipmentDetail;
             if (!equipDetail) continue;
-            if (equip.itemLocationHrid === toolSlot) loadoutHasTool = true;
 
             const baseStats = equipDetail.noncombatStats || {};
             const enhStats = equipDetail.noncombatEnhancementBonuses || {};
@@ -1459,27 +1473,24 @@ class LabyrinthClearRate {
             }
         }
 
-        if (!loadoutHasTool) {
-            const worn = dataManager.getEquipment?.()?.get(toolSlot);
-            const wornDetail = worn?.itemHrid ? gameData.itemDetailMap[worn.itemHrid]?.equipmentDetail : null;
-            if (wornDetail) {
-                const enhLevel = worn.enhancementLevel || 0;
-                const enhMultiplier = enhTable[enhLevel] ?? enhLevel;
-                for (const [key, value] of Object.entries(wornDetail.noncombatStats || {})) {
-                    if (!Number.isFinite(value)) continue;
-                    totals[key] = (totals[key] || 0) + value;
-                }
-                for (const [key, value] of Object.entries(wornDetail.noncombatEnhancementBonuses || {})) {
-                    if (!Number.isFinite(value)) continue;
-                    totals[key] = (totals[key] || 0) + value * enhMultiplier;
-                }
-            }
+        // The loadout's own slotted talismans (its belt and its talisman map, not the character's current ones).
+        // Not measured: a loadout with no belt. It keeps the worn belt like any empty slot, so the loadout's
+        // talisman list is scaled by that belt, and the worn belt's own talismans count when it has no list.
+        let talismans = talismanBonusesOf(loadoutSnapshot.equipmentMapOf?.(snapshot)).noncombat;
+        const wornBelt = own[BELT_LOCATION] ? null : kit[BELT_LOCATION];
+        if (wornBelt) {
+            const listed = resolveLoadoutTalismans(snapshot.talismanIdMap, dataManager.getCharacterTalismans?.());
+            talismans = listed.length
+                ? computeTalismanBonuses({
+                      talismans: listed,
+                      belt: wornBelt,
+                      itemDetailMap: gameData.itemDetailMap,
+                      modifierDetailMap: gameData.talismanModifierDetailMap,
+                      enhancementTable: gameData.enhancementLevelTotalBonusMultiplierTable,
+                  }).noncombat
+                : talismanBonusesOf(worn).noncombat;
         }
-
-        // The loadout's own slotted talismans (its belt and its talisman map, not the character's current ones);
-        // empty for a loadout without either, and before the talisman table has loaded
-        const loadoutTalismans = talismanBonusesOf(loadoutSnapshot.equipmentMapOf?.(snapshot)).noncombat;
-        for (const [key, value] of Object.entries(loadoutTalismans)) {
+        for (const [key, value] of Object.entries(talismans)) {
             if (Number.isFinite(value)) totals[key] = (totals[key] || 0) + value;
         }
 
@@ -1703,8 +1714,9 @@ class LabyrinthClearRate {
         const progressPerSuccess = Math.max(0, Math.floor(workPower));
         const targetProgress = roomLevel * 10;
 
-        const actionSeconds = BASE_SKILLING_TIME / Math.max(0.05, 1 + metrics.actionSpeedBonus);
-        const attempts = Math.max(1, Math.floor(ROOM_DURATION / actionSeconds));
+        const actionTimeMs = roomActionMs(false, metrics.actionSpeedBonus);
+        const actionSeconds = actionTimeMs / 1000;
+        const attempts = roomAttempts(actionTimeMs);
 
         const clearStats = this.computeNonEnhancingClearStats(
             attempts,
@@ -1725,6 +1737,7 @@ class LabyrinthClearRate {
         result.successBase = SKILLING_CHALLENGE_BASE_RATE;
         result.doubleChance = doubleChance;
         result.attempts = attempts;
+        result.actionTimeMs = actionTimeMs;
         result.actionSeconds = actionSeconds;
         result.workPower = workPower;
         result.progressPerSuccess = progressPerSuccess;
@@ -1853,8 +1866,9 @@ class LabyrinthClearRate {
         );
         const doubleChance = Math.min(1, Math.max(0, metrics.doubleProgressBonus));
 
-        const actionSeconds = BASE_ENHANCING_TIME / Math.max(0.05, 1 + metrics.actionSpeedBonus);
-        const attempts = Math.max(1, Math.floor(ROOM_DURATION / actionSeconds));
+        const actionTimeMs = roomActionMs(true, metrics.actionSpeedBonus, levelDelta);
+        const actionSeconds = actionTimeMs / 1000;
+        const attempts = roomAttempts(actionTimeMs);
         const targetLevel = 5;
 
         const clearStats = this.computeEnhancingClearStats(attempts, successChance, doubleChance, targetLevel);
@@ -1869,6 +1883,7 @@ class LabyrinthClearRate {
         result.successBase = SKILLING_CHALLENGE_BASE_RATE;
         result.doubleChance = doubleChance;
         result.attempts = attempts;
+        result.actionTimeMs = actionTimeMs;
         result.actionSeconds = actionSeconds;
         result.targetLevel = targetLevel;
         result.roomLevel = roomLevel;
@@ -1896,8 +1911,9 @@ class LabyrinthClearRate {
 
         const nextLevelDelta = effectiveLevel + 1 - params.roomLevel;
         const nextLevelBonus = nextLevelDelta >= 0 ? nextLevelDelta * 0.005 : nextLevelDelta * 0.01;
+        // A level above the room also speeds the attempts up
         result.nextLevelClearChance = this.computeEnhancingClearStats(
-            attempts,
+            roomAttempts(roomActionMs(true, metrics.actionSpeedBonus, nextLevelDelta)),
             clampSuccessChance(SKILLING_CHALLENGE_BASE_RATE * (1 + nextLevelBonus + metrics.successBonus)),
             doubleChance,
             targetLevel
@@ -1905,7 +1921,10 @@ class LabyrinthClearRate {
 
         result.speedDelta = Math.max(
             0,
-            (BASE_ENHANCING_TIME * (attempts + 1)) / ROOM_DURATION - 1 - metrics.actionSpeedBonus
+            (BASE_ENHANCING_TIME * (attempts + 1)) / ROOM_DURATION -
+                1 -
+                metrics.actionSpeedBonus -
+                enhancingLevelSpeed(effectiveLevel - params.roomLevel)
         );
         result.speedTierClearChance = this.computeEnhancingClearStats(
             attempts + 1,
@@ -3417,6 +3436,32 @@ class LabyrinthClearRate {
         } catch (error) {
             console.error('[LabyrinthClearRate] Refreshing the skilling recommendations failed:', error);
         }
+    }
+
+    /**
+     * The worn gear as one comparable string.
+     * @private
+     * @returns {string}
+     */
+    _wornGearSignature() {
+        const worn = dataManager.getEquipment?.();
+        return Array.from(worn || [], ([slot, item]) => `${slot}:${item?.itemHrid}+${item?.enhancementLevel || 0}`)
+            .sort()
+            .join('|');
+    }
+
+    /**
+     * Redo what reads the worn gear when an items message changed it. Items arrive on every action, so only a
+     * message carrying a slot row is compared.
+     * @private
+     * @param {Object} data - items_updated payload
+     */
+    _onWornItemsMaybeChanged(data) {
+        if (!data?.endCharacterItems?.some((item) => item.itemLocationHrid !== '/item_locations/inventory')) return;
+        const signature = this._wornGearSignature();
+        if (signature === this._wornSignature) return;
+        this._wornSignature = signature;
+        this._onBuffInputsChanged();
     }
 
     /**
@@ -8995,8 +9040,9 @@ class LabyrinthClearRate {
         const progressPerSuccess = Math.max(0, Math.floor(workPower));
         const targetProgress = roomLevel * 10;
 
-        const actionSeconds = BASE_SKILLING_TIME / Math.max(0.05, 1 + metrics.actionSpeedBonus);
-        const attempts = Math.max(1, Math.floor(ROOM_DURATION / actionSeconds));
+        const actionTimeMs = roomActionMs(false, metrics.actionSpeedBonus);
+        const actionSeconds = actionTimeMs / 1000;
+        const attempts = roomAttempts(actionTimeMs);
 
         const clearStats = this.computeNonEnhancingClearStats(
             attempts,
@@ -9012,6 +9058,7 @@ class LabyrinthClearRate {
         result.successChance = successChance;
         result.doubleChance = doubleChance;
         result.attempts = attempts;
+        result.actionTimeMs = actionTimeMs;
         result.actionSeconds = actionSeconds;
         result.workPower = workPower;
         result.progressPerSuccess = progressPerSuccess;
@@ -9056,8 +9103,9 @@ class LabyrinthClearRate {
         );
         const doubleChance = Math.min(1, Math.max(0, metrics.doubleProgressBonus));
 
-        const actionSeconds = BASE_ENHANCING_TIME / Math.max(0.05, 1 + metrics.actionSpeedBonus);
-        const attempts = Math.max(1, Math.floor(ROOM_DURATION / actionSeconds));
+        const actionTimeMs = roomActionMs(true, metrics.actionSpeedBonus, levelDelta);
+        const actionSeconds = actionTimeMs / 1000;
+        const attempts = roomAttempts(actionTimeMs);
         const targetLevel = 5;
 
         const clearStats = this.computeEnhancingClearStats(attempts, successChance, doubleChance, targetLevel);
@@ -9068,6 +9116,7 @@ class LabyrinthClearRate {
         result.successChance = successChance;
         result.doubleChance = doubleChance;
         result.attempts = attempts;
+        result.actionTimeMs = actionTimeMs;
         result.actionSeconds = actionSeconds;
         result.targetLevel = targetLevel;
         result.roomLevel = roomLevel;
