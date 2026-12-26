@@ -49,6 +49,7 @@ import partyBadgeSplit from '../features/chat/party-badge-split.js';
 import chatProfileLink from '../features/chat/chat-profile-link.js';
 import mentionTracker from '../features/chat/mention-tracker.js';
 import popOutChat from '../features/chat/pop-out-chat.js';
+import whisperBack from '../features/chat/whisper-back.js';
 import chatBlockList from '../features/chat/chat-block-list.js';
 import chatHistoryExtender from '../features/chat/chat-history-extender.js';
 import chat24hrTimestamps from '../features/chat/chat-24hr-timestamps.js';
@@ -92,6 +93,7 @@ toolashaRoot.Guild = {
     chatCommands,
     chatProfileLink,
     partyBadgeSplit,
+    whisperBack,
     mentionTracker,
     popOutChat,
     chatBlockList,

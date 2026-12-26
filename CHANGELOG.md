@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Reply to the last person who whispered you
+
+A new setting, off by default, fills an empty chat box with "/w Name " for the last player who whispered you when you open the Whisper tab. Nothing is sent, and text you typed is never replaced.
+
 ### Damage taken is filed under the right attack after a parry
 
 - Sim Accuracy and the lab stat check no longer put a hit under another attack or monster once you have parried.
