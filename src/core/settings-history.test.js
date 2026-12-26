@@ -77,6 +77,8 @@ function flip(id) {
 
 beforeEach(async () => {
     vi.useFakeTimers();
+    // Node's real Web Locks are shared by every test worker, and are not granted on fake time
+    vi.spyOn(globalThis.navigator, 'locks', 'get').mockReturnValue(undefined);
     at('2026-12-01');
     session.id = 'alice';
     settingsStorage.setCharacterId('alice', 'alice');
