@@ -527,7 +527,9 @@ class TaskRerollTracker {
      * Register WebSocket message listeners
      */
     registerWebSocketListeners() {
-        const questsHandler = (data) => {
+        const questsHandler = (data, context) => {
+            // A late message from the departing character's socket must not save its tasks under the arriving one
+            if (dataManager.isFromInitializedCharacter?.(context) === false) return;
             if (!data.endCharacterQuests) {
                 return;
             }
