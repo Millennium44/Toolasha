@@ -99,3 +99,46 @@ describe('a deleted net worth point stays deleted when the gist still holds it',
         expect(networthHistory.history[0].marker.step).toBe(50);
     });
 });
+
+describe('a marked last point deleted as the page closes', () => {
+    const ID = 'networth_includeLabyrinthTokens';
+    /** The marker the next reading would put on its point, on the value the setting still has */
+    const nextMarker = () =>
+        networthHistory._markerFor(
+            { t: NOW, total: 1050 },
+            { valuation: { [ID]: true }, currentAssets: {}, breakdown: {} }
+        );
+
+    test('the point that survives the close keeps the next reading from marking the change again', async () => {
+        const fake = createFakeDb({});
+        storage.db = fake.db;
+        const all = points();
+        all[3].marker = marker;
+        await landed(seriesStore.save('char-1', all));
+        await open();
+        networthHistory.markerState = { t: all[3].t, settings: { [ID]: true } };
+
+        networthHistory.deleteSnapshot(all[3].t);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        fake.holds.closed = true;
+        storage.closeForTeardown();
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        fake.holds.closed = false;
+        storage.cleanupPendingWrites();
+        storage.db = fake.db;
+        storage.available = true;
+        storage._closingForTeardown = false;
+        await open();
+        networthHistory.markerState = await networthHistory._loadMarkerState('char-1');
+
+        // The close landed the rolled-back settings and dropped the deletion
+        expect(networthHistory.markerState.settings[ID]).toBe(false);
+        expect(networthHistory.history).toHaveLength(4);
+        expect(nextMarker()).toBe(null);
+
+        // The same reading with the marked point gone does mark it, so it is the point that holds it back
+        networthHistory.history = networthHistory.history.slice(0, 3);
+        networthHistory.markerState = await networthHistory._loadMarkerState('char-1');
+        expect(nextMarker()?.changes.map((change) => change.id)).toEqual([ID]);
+    });
+});
