@@ -69,6 +69,7 @@ vi.mock('../../core/storage.js', () => ({
     default: {
         ready: Promise.resolve(true),
         get: async (key, _name, fallback = null) => store.data[key] ?? fallback,
+        tryGet: async (key) => ({ found: store.data[key] != null, value: store.data[key] ?? null }),
         set: async (key, value, _name, immediate = false) => {
             store.data[key] = value;
             store.immediate = { ...(store.immediate || {}), [key]: immediate };
@@ -2217,6 +2218,45 @@ describe('the labyrinth burn trend', () => {
         };
         game.inventory = [];
         consumablesPanel._ledgerRuns = [];
+    });
+
+    test('a ledger that cannot be read on a reopen does not size the buys by capacity', async () => {
+        const { default: mockedStorage } = await import('../../core/storage.js');
+        const { get, tryGet } = mockedStorage;
+        const torches = () =>
+            consumablesPanel._buyQueues
+                .find((q) => q.label === 'Labyrinth')
+                .queue.find((line) => line.itemHrid === '/items/basic_torch').count;
+        const reopen = async () => {
+            consumablesPanel.hide({ remember: false });
+            consumablesPanel.show();
+            await settled();
+            consumablesPanel._tab = 'labyrinth';
+            consumablesPanel._render();
+        };
+        bus.characterId = 'char1';
+        store.data.labyrinthRunLedger_char1 = [ledgerRun({ key: 'a', torch: 60 }), ledgerRun({ key: 'b', torch: 80 })];
+        try {
+            await reopen();
+            expect(torches()).toBe(350);
+
+            // How storage answers for a record it cannot read: `get` with the default, `tryGet` with null
+            const lost = (key) => key.startsWith('labyrinthRunLedger');
+            mockedStorage.get = async (key, name, fallback) => (lost(key) ? fallback : get(key, name, fallback));
+            mockedStorage.tryGet = async (key, name) => (lost(key) ? null : tryGet(key, name));
+            await reopen();
+            expect(torches()).toBe(350);
+
+            // Another character's runs say nothing of this one's: the capacity stands until its own are read
+            bus.characterId = 'char2';
+            await reopen();
+            expect(torches()).toBe(500);
+        } finally {
+            Object.assign(mockedStorage, { get, tryGet });
+            bus.characterId = 'char1';
+            consumablesPanel._tab = null;
+            delete store.data.labyrinthRunLedger_char1;
+        }
     });
 
     test('the lab restock queue is per-run need times the run target, less what the bag holds', async () => {

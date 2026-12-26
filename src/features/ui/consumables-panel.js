@@ -161,7 +161,7 @@ import { calculatePlayerStats } from '../combat-stats/combat-stats-calculator.js
 import { missingMaterialsButton, queueLengthEstimator } from '../../utils/bundle-bridge.js';
 import { DUNGEON_CHEST_CHEST_KEYS, DUNGEON_CHEST_ENTRY_KEYS } from '../../utils/dungeon-keys.js';
 import { getDrinkConcentration } from '../../utils/tea-parser.js';
-import { readScoped, writeScoped, characterKey } from '../../utils/character-key.js';
+import { readScoped, readScopedChecked, writeScoped, characterKey } from '../../utils/character-key.js';
 import { onSyncPullApplied } from '../../utils/sync-merge-registry.js';
 import { currentBuildEntries, fromCurrentBuild } from '../../utils/script-version.js';
 import { entriesOf } from '../../utils/cleared-record.js';
@@ -478,6 +478,8 @@ class ConsumablesPanel {
          * re-reads it, so it has to say who it belongs to or it outlives them.
          */
         this._labFightAttemptsOwner = null;
+        /** The storage key `_ledgerRuns` was read under, which says whose runs they are */
+        this._ledgerKey = null;
         /** Same purpose as `_idlePinsGeneration`, for `_refreshStoredReadings()` */
         this._storedReadingsGeneration = 0;
         // The entry key's buy-versus-craft costing lives in utils/dungeon-party-keys.js
@@ -559,7 +561,7 @@ class ConsumablesPanel {
             const [storedRates, storedByZone, ledger, storedRuns, profiles] = await Promise.all([
                 readScoped('simConsumableRates', 'combatExport', null).catch(() => null),
                 readScoped('simConsumableRatesByZone', 'combatExport', {}).catch(() => ({})),
-                readScoped('labyrinthRunLedger', 'labyrinth', []).catch(() => []),
+                this._readLedger(),
                 storage.getJSON('allRuns', 'unifiedRuns', []).catch(() => []),
                 storage.getJSON('profile_list', 'combatExport', []).catch(() => []),
             ]);
@@ -579,12 +581,12 @@ class ConsumablesPanel {
             const changed =
                 JSON.stringify(rates) !== JSON.stringify(this._simRates) ||
                 JSON.stringify(byZone) !== JSON.stringify(this._simRatesByZone) ||
-                JSON.stringify(ledger) !== JSON.stringify(this._ledgerRuns) ||
+                JSON.stringify(ledger.runs) !== JSON.stringify(this._ledgerRuns) ||
                 JSON.stringify(runs) !== JSON.stringify(this._dungeonHistory) ||
                 JSON.stringify(profiles) !== JSON.stringify(this._profiles);
             this._simRates = rates;
             this._simRatesByZone = byZone || {};
-            this._ledgerRuns = ledger || [];
+            this._holdLedger(ledger);
             this._dungeonHistory = runs || [];
             this._profiles = profiles || [];
             // A refreshed profile list or run history changes what the card
@@ -594,6 +596,30 @@ class ConsumablesPanel {
         } catch {
             // Stale readings render exactly what the last open rendered
         }
+    }
+
+    /**
+     * This character's labyrinth run ledger. An unreadable store is not an empty ledger: taken for one, the
+     * Labyrinth block would size its buys by what a run can carry instead of what the runs used, so a failed
+     * read answers with the ledger already held, when it is this character's.
+     *
+     * @returns {Promise<{key: string, runs: Array<Object>}>}
+     * @private
+     */
+    async _readLedger() {
+        const key = characterKey('labyrinthRunLedger');
+        const read = await readScopedChecked('labyrinthRunLedger', 'labyrinth').catch(() => ({ ok: false }));
+        if (read.ok) return { key, runs: Array.isArray(read.value) ? read.value : [] };
+        return { key, runs: (this._ledgerKey === key && this._ledgerRuns) || [] };
+    }
+
+    /**
+     * @param {{key: string, runs: Array<Object>}} ledger - From `_readLedger`
+     * @private
+     */
+    _holdLedger({ key, runs }) {
+        this._ledgerKey = key;
+        this._ledgerRuns = runs;
     }
 
     /**
@@ -650,7 +676,7 @@ class ConsumablesPanel {
         this._simRatesByZone = currentBuildEntries(
             await readScoped('simConsumableRatesByZone', 'combatExport', {}).catch(() => ({}))
         );
-        this._ledgerRuns = (await readScoped('labyrinthRunLedger', 'labyrinth', []).catch(() => [])) || [];
+        this._holdLedger(await this._readLedger());
         // The dungeon readiness card: how many runs to plan for, the recorded
         // run history that turns "hours of food" into "runs of food", and the
         // captured profiles that are the only pre-run window onto anybody else
