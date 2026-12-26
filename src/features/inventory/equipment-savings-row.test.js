@@ -1730,6 +1730,31 @@ describe('targets nobody is selling at that level', () => {
         expect(watchedTargets()[0].cost).toBe(50_000_000 + 40 * 2 * 1_000_000 + 5 * 2_000_000);
     });
 
+    test('a +0 nobody lists is priced through the shop too, less the cape it replaces', () => {
+        game.inventory = game.inventory.filter((item) => item.itemHrid !== '/items/sinister_cape');
+        game.details['/items/old_cape'] = {
+            name: 'Old Cape',
+            isTradable: true,
+            equipmentDetail: { type: '/equipment_types/back' },
+        };
+        game.prices['/items/old_cape:2'] = { ask: 12_000_000, bid: 10_000_000 };
+        game.equipment.set('/item_locations/back', { itemHrid: '/items/old_cape', enhancementLevel: 2 });
+        game.prices['/items/sinister_cape:0'] = null;
+        game.profitMode = 'hybrid';
+        game.shops.shopItemDetailMap = {
+            cape: { itemHrid: '/items/sinister_cape', costs: [{ itemHrid: '/items/token', count: 10 }] },
+            sword: { itemHrid: '/items/holy_sword', costs: [{ itemHrid: '/items/token', count: 20 }] },
+        };
+        watchTarget('/items/sinister_cape', 0);
+
+        const [target] = watchedTargets();
+        // Hybrid sells the old one at its 12M ask, after the 4% tax
+        expect(target).toMatchObject({ cost: 50_000_000 - 11_520_000, route: 'buy', fromShop: true });
+        equipmentSavingsPanel.show();
+        expect(document.body.textContent).toContain('Shop Price:');
+        expect(document.body.textContent).not.toContain('no price');
+    });
+
     test('with none owned and nowhere selling one there is nothing to model', () => {
         game.inventory = game.inventory.filter((item) => item.itemHrid !== '/items/sinister_cape');
         game.equipment.delete('/item_locations/back');

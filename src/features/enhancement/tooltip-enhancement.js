@@ -1323,7 +1323,9 @@ export function buildEnhancementTooltipHTML(enhancementData) {
             const hrid = item.itemHrid || consumedHrid;
             const name = gameData?.itemDetailMap?.[hrid]?.name || hrid;
             // The same rule as every other row of this table, with the side its column names
-            const askPrice = priceAtLevel(hrid, item.level, { mode: 'ask' }).price || item.costEach;
+            // A lone bid is not an ask: a copy nobody lists costs what the plan makes it for
+            const asked = priceAtLevel(hrid, item.level, { mode: 'ask' });
+            const askPrice = (!asked.bidOnly && asked.price) || item.costEach;
             const bidPrice = priceAtLevel(hrid, item.level, { mode: 'bid' }).price || item.costEach;
             totalAsk += askPrice * item.quantity;
             totalBid += bidPrice * item.quantity;

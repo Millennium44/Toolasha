@@ -23,6 +23,16 @@ function heldMirrorInputsNote(heldLevels) {
 }
 
 /**
+ * The clause for a held copy a build spends out of another loadout: its resale is part of the total, and
+ * without this the parts named fall short of it.
+ * @param {number|undefined} forfeit - Resale given up, already inside the price
+ * @returns {string} Plain text, empty when no such copy is used
+ */
+function claimedCopyNote(forfeit) {
+    return forfeit > 0 ? ` + ${formatKMB(Math.round(forfeit))} resale of a copy another loadout wears` : '';
+}
+
+/**
  * Held levels a mirror uses that are not already named by the forgone-sale sentence (a worn piece the row
  * takes off is named there), so the "using the +10 you hold" note never repeats it.
  * @param {number[]|undefined} heldLevels - Levels of the held copies used
@@ -105,11 +115,13 @@ export function ladderSentence(ladder, total = null, detail = null) {
     // A spare another loadout wears is not a free one: using it takes it off that loadout, which gives up its resale
     const forfeitNote = ladder.claimed ? `; using it gives up its resale, ${formatKMB(ladder.claimedForfeit)}` : '';
     if (ladder.alreadyHeld) {
+        // Nothing is bought, but the piece taken off is still sold, and that sale is what the Cost shows
+        const sold = resaleClause(detail);
         if (ladder.claimed) {
-            return `You hold a spare at +${ladder.fromLevel}, which meets +${ladder.toLevel}, but another loadout wears it${forfeitNote}.`;
+            return `You hold a spare at +${ladder.fromLevel}, which meets +${ladder.toLevel}, but another loadout wears it${forfeitNote}${sold}.`;
         }
-        if (ladder.owned) return `You already own it at +${ladder.fromLevel}, which meets +${ladder.toLevel}.`;
-        return `You already hold a spare at +${ladder.fromLevel}, which meets +${ladder.toLevel}.`;
+        if (ladder.owned) return `You already own it at +${ladder.fromLevel}, which meets +${ladder.toLevel}${sold}.`;
+        return `You already hold a spare at +${ladder.fromLevel}, which meets +${ladder.toLevel}${sold}.`;
     }
     const span =
         `Enhance from +${ladder.fromLevel} to +${ladder.toLevel}` +
@@ -147,7 +159,6 @@ function mirrorsShort(mirror) {
  * @returns {string} Plain text starting with a comma, or empty
  */
 function creditClause(detail, market) {
-    if (detail.kept?.length) return '';
     const credits = detail.credits || [];
     const priced = credits.filter((credit) => Number.isFinite(credit.price) && credit.price > 0 && !credit.noSalePrice);
     const unsold = credits.filter((credit) => credit.noSalePrice);
@@ -158,7 +169,8 @@ function creditClause(detail, market) {
         out += market
             ? `, sell your ${levels || 'current piece'} for ${money(amount)} after tax = ${money(detail.net)}`
             : `, less ${money(amount)}${levels ? ` for your ${levels} sold` : ' resale'} = ${money(detail.net)}`;
-        if (detail.creditCapped) out += ' (resale capped at the purchase)';
+        // `freedCreditCapped`: the pieces an enhance frees, held to what the row costs in the same way
+        if (detail.creditCapped || detail.freedCreditCapped) out += ' (resale capped at the purchase)';
     }
     if (unsold.length) {
         const levels = unsold.map((credit) => `+${credit.enhancementLevel}`).join(' and ');
@@ -219,26 +231,26 @@ export function compactCostLines(
             if (ladder.claimed) {
                 main(
                     `You hold a +${ladder.fromLevel} spare that meets +${ladder.toLevel}, but another loadout wears it: ` +
-                        `using it gives up ${money(ladder.claimedForfeit)} of resale.`
+                        `using it gives up ${money(ladder.claimedForfeit)} of resale${creditClause(detail, false)}.`
                 );
             } else {
                 main(
                     ladder.owned
-                        ? `You already own it at +${ladder.fromLevel}, which meets +${ladder.toLevel}: nothing to buy.`
-                        : `You already hold a +${ladder.fromLevel} spare that meets +${ladder.toLevel}: nothing to buy.`
+                        ? `You already own it at +${ladder.fromLevel}, which meets +${ladder.toLevel}: nothing to buy${creditClause(detail, false)}.`
+                        : `You already hold a +${ladder.fromLevel} spare that meets +${ladder.toLevel}: nothing to buy${creditClause(detail, false)}.`
                 );
             }
         } else if (ladder.mirror) {
             const held = heldMirrorInputsNote(unnamedHeldLevels(ladder.mirror.heldLevels, detail.forgone));
             main(
                 `Mirror build, estimate: +${ladder.toLevel - 1} and +${ladder.toLevel - 2} copies + ` +
-                    `${mirrorsShort(ladder.mirror)}${held} = ${money(total)}${creditClause(detail, false)}.${ratesTail}` +
+                    `${mirrorsShort(ladder.mirror)}${held}${claimedCopyNote(ladder.mirror.claimedForfeit)} = ${money(total)}${creditClause(detail, false)}.${ratesTail}` +
                     forgoneSentence(detail.forgone, total)
             );
         } else if (ladder.refine?.mirror) {
             main(
                 `Mirror build and refine, estimate: base ${money(ladder.refine.mirror.baseCost)}, refining ` +
-                    `${money(ladder.refine.materialCost)} = ${money(total)}${creditClause(detail, false)}.${ratesTail}` +
+                    `${money(ladder.refine.materialCost)}${claimedCopyNote(ladder.refine.mirror.claimedForfeit)} = ${money(total)}${creditClause(detail, false)}.${ratesTail}` +
                     forgoneSentence(detail.forgone, total)
             );
         } else if (ladder.refine) {
@@ -246,7 +258,7 @@ export function compactCostLines(
             const enhance = ladder.refine.enhanceCost > 0 ? `, then ${levels} ${money(ladder.refine.enhanceCost)}` : '';
             main(
                 `Refined${ladder.refine.enhanceCost > 0 ? ', expected' : ''}: ${where} +${ladder.fromLevel}, ` +
-                    `materials ${money(ladder.refine.materialCost)}${enhance} = ${money(total)}${creditClause(detail, false)}.${ratesTail}`
+                    `materials ${money(ladder.refine.materialCost)}${enhance}${claimedCopyNote(ladder.claimedForfeit)} = ${money(total)}${creditClause(detail, false)}.${ratesTail}`
             );
         } else if (ladder.fresh) {
             const base = ladder.baseStonesOnly ? 'stones for a base' : 'fresh base';

@@ -969,6 +969,13 @@ class AlchemyProfitCalculator {
         const typeSpecificPrice = getItemPrice(typeSpecificHrid, { context: 'profit', side: 'buy' });
         const primeCatalystPrice = getItemPrice(primeCatalystHrid, { context: 'profit', side: 'buy' });
 
+        // Left out of the choices below for want of a price: a result says so, since "no catalyst won" is then
+        // not a verdict on the one never compared
+        const unpricedCatalysts = [
+            ...(typeSpecificPrice === null ? [typeSpecificHrid] : []),
+            ...(primeCatalystPrice === null ? [primeCatalystHrid] : []),
+        ];
+
         const catalystChoices = [
             { catalystBonus: 0, catalystHrid: null, catalystPrice: 0 },
             ...(typeSpecificPrice === null
@@ -1044,6 +1051,7 @@ class AlchemyProfitCalculator {
                     teaCostPerHour,
                     netProfitPerAttempt,
                     profitPerHour,
+                    unpricedCatalysts,
                 };
             }
         }
@@ -1554,6 +1562,8 @@ class AlchemyProfitCalculator {
 
                 // Winning catalyst/tea combo indicators (for tooltip icons)
                 winningCatalystHrid: combo.catalystHrid,
+                /** Catalysts the search could not price, so never compared (empty outside the best-combo search) */
+                unpricedCatalysts: combo.unpricedCatalysts || [],
                 winningTeaUsed: combo.usesTea !== false && teaCostData.costs.length > 0,
                 hasMissingPrices:
                     combo.usesTea !== false && teaCostData.costs.length > 0 && teaCostData.hasMissingPrices,
@@ -2003,6 +2013,8 @@ class AlchemyProfitCalculator {
 
                 // Winning catalyst/tea combo indicators (for tooltip icons)
                 winningCatalystHrid: combo.catalystHrid,
+                /** Catalysts the search could not price, so never compared (empty outside the best-combo search) */
+                unpricedCatalysts: combo.unpricedCatalysts || [],
                 winningTeaUsed: combo.usesTea !== false && teaCostData.costs.length > 0,
                 hasMissingPrices:
                     combo.usesTea !== false && teaCostData.costs.length > 0 && teaCostData.hasMissingPrices,
@@ -2458,6 +2470,8 @@ class AlchemyProfitCalculator {
 
                 // Winning catalyst/tea combo indicators (for tooltip icons)
                 winningCatalystHrid: combo.catalystHrid,
+                /** Catalysts the search could not price, so never compared (empty outside the best-combo search) */
+                unpricedCatalysts: combo.unpricedCatalysts || [],
                 winningTeaUsed: combo.usesTea !== false && teaCostData.costs.length > 0,
                 hasMissingPrices:
                     combo.usesTea !== false && teaCostData.costs.length > 0 && teaCostData.hasMissingPrices,
