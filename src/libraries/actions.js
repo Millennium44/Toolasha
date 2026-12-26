@@ -65,6 +65,7 @@ import decomposeHistoryViewer from '../features/alchemy/decompose-history-viewer
 import alchemyActionProtection from '../features/alchemy/alchemy-action-protection.js';
 // Started from a custom inventory tab's header (market bundle), which reaches it through the bundle bridge
 import transmuteQueueWalk from '../features/alchemy/transmute-queue-walk.js';
+import openLootWalk from '../features/inventory/open-loot-walk.js';
 
 // Skilling optimizer
 import skillingOptimizer from '../features/skilling-optimizer/skilling-optimizer-ui.js';
@@ -136,6 +137,7 @@ toolashaRoot.Actions = {
     decomposeHistoryViewer,
     alchemyActionProtection,
     transmuteQueueWalk,
+    openLootWalk,
     teaRecommendation,
     skillingBuySupplies,
     inventoryCountDisplay,
