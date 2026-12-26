@@ -140,6 +140,21 @@ describe('the buying limit, end to end', () => {
         expect(watchedStockMoved(answer.watch)).toBe(true);
     });
 
+    test('watches stock for every rate it is used at, not the first row alone', async () => {
+        traded[`${GEM}:0`] = 1e9;
+        traded[`${CATALYST}:0`] = 24;
+        dataManager.characterItems = [
+            { itemHrid: CATALYST, count: 3000, itemLocationHrid: '/item_locations/inventory' },
+        ];
+        const light = { itemHrid: CATALYST, unitsPerHour: 1, held: 3000 };
+        const heavy = { itemHrid: CATALYST, unitsPerHour: 1000, held: 3000 };
+        const read = vi.spyOn(bestItems, 'stockRead').mockReturnValueOnce([light, heavy]);
+        const answer = await bestItems.topSellingItems(3, { types: ['decompose'] });
+        read.mockRestore();
+        dataManager.characterItems[0].count = 30_000;
+        expect(watchedStockMoved(answer.watch)).toBe(true);
+    });
+
     test('a self-use row on another catalyst is still valued as materials', async () => {
         traded[`${GEM}:0`] = 1e9;
         traded[`${CATALYST}:0`] = 24;

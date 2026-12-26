@@ -145,6 +145,8 @@ describe('an item the shop sells', () => {
         };
         expect(at(50)).toBe(false);
         expect(at(40)).toBe(true);
+        // Above the shop's: priced from the market all the same (shop prices off, or the running action)
+        expect(at(60)).toBe(true);
     });
 });
 

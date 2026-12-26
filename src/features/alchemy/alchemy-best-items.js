@@ -361,6 +361,8 @@ class AlchemyBestItems {
         this.cachedRankings = {}; // { coinify: [...], decompose: [...], transmute: [...] }
         /** What the buying limit read of the held stock at the last ranking (see heldSignature) */
         this.heldAtRanking = {};
+        /** Rows worked out on another catalyst, kept across passes (see catalystPass) */
+        this.catalystRows = null;
         // Per type, the eligible items the last ranking left out for want of a price
         this.unpricedEligible = {};
         // The item hrids each type's last ranking read a price of: `{hrids: Set, wide: boolean}` or null
@@ -822,6 +824,7 @@ class AlchemyBestItems {
             this.minimizeCtl = null;
             this.modal = null;
             this.cachedRankings = {};
+            this.catalystRows = null;
             // An opening still waiting on storage must not draw into a modal that is gone
             this.openToken++;
             this.clearReturnControl();
@@ -1241,8 +1244,18 @@ class AlchemyBestItems {
         if (!this.volumeCapOn()) return [...list];
         const bounded = new Array(list.length);
 
+        // With every volume in the cache nothing below waits on anything, so the page is handed its turns here
+        let sliceStart = Date.now();
+        const breathe = () => {
+            if (Date.now() - sliceStart < WORK_SLICE_MS) return null;
+            return yieldToBrowser().then(() => {
+                sliceStart = Date.now();
+            });
+        };
         const items = [];
         for (const entry of list) {
+            const pause = breathe();
+            if (pause) await pause;
             // Kept outputs are not sold. A row that earns nothing is never bounded, so it asks nothing about buying
             const traded = entry.selfUse
                 ? []
@@ -1256,14 +1269,6 @@ class AlchemyBestItems {
         }
         await prefetchLiquidity(items, onProgress);
 
-        // With every volume in the cache nothing below waits on anything, so the page is handed its turns here
-        let sliceStart = Date.now();
-        const breathe = () => {
-            if (Date.now() - sliceStart < WORK_SLICE_MS) return null;
-            return yieldToBrowser().then(() => {
-                sliceStart = Date.now();
-            });
-        };
         const failed = (index, error) => {
             console.error('[AlchemyBestItems] Bounding a row by market volume failed:', error);
             bounded[index] = list[index];
@@ -1386,9 +1391,9 @@ class AlchemyBestItems {
             const bounded = await this.withLiquidityCaps(rows.slice(next, next + count));
             if (!isCurrent()) return null;
             // Counted before the losers go: a row nothing can be bought or sold for is measured too
+            // One entry per rate too: stock that already covers a light user may still bind a heavy one
             for (const bought of bounded.flatMap((row) => this.stockRead(row))) {
-                const key = `${bought.itemHrid}:${bought.enhancementLevel || 0}`;
-                if (!watched.has(key)) watched.set(key, bought);
+                watched.set(`${bought.itemHrid}:${bought.enhancementLevel || 0}:${bought.unitsPerHour}`, bought);
             }
             anyMeasured ||= bounded.some(({ volumeCheck: v }) => v && v.unknown.length < v.items.length);
             const checked = bounded.filter((row) => row.profitPerHour > 0);

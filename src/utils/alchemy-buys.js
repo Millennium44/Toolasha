@@ -124,7 +124,7 @@ export function buysFromProfitData(profitData, plan = null) {
         if (details?.isTradable === false) continue;
         // Bought at the shop, which never runs out. One priced from a cheaper market is bought there, and limited
         const shop = level ? null : getShopCoinOnlyCost(itemHrid);
-        if (shop?.coins > 0 && price >= shop.coins / (shop.units || 1)) continue;
+        if (shop?.coins > 0 && price === shop.coins / (shop.units || 1)) continue;
         buys.push({
             itemHrid,
             name: details?.name || null,
