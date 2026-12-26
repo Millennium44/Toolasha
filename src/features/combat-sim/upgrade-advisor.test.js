@@ -298,6 +298,7 @@ const { resolveItemPrice } = await import('../../utils/profit-helpers.js');
 const { getItemPrices } = await import('../../utils/market-data.js');
 const { calculateEnhancement } = await import('../../utils/enhancement-calculator.js');
 const { getCheapestProtectionPrice, perAttemptMaterialCost } = await import('../../utils/enhancement-input-pricing.js');
+const { compactCostLines, noBuyersSentence } = await import('./cost-basis-text.js');
 const { getEnhancingParams } = await import('../../utils/enhancement-config.js');
 const { explainAbilityLevelUpCost, heldBookCount } = await import('../../utils/ability-cost-calculator.js');
 const { runSimulation, plannedWorkerCount } = await import('./combat-sim-runner.js');
@@ -11159,36 +11160,104 @@ describe('a budget fits new coffees into distinct free drink slots (#542)', () =
     });
 });
 
-describe('a production-cost fallback is not a sale, so it is not taxed', () => {
-    test('a swap crediting an unlisted piece at its craft cost credits that cost whole', () => {
+describe('worn tradable +0 gear that nobody is bidding on brings nothing back', () => {
+    const sword = (name) => ({ name, isTradable: true, equipmentDetail: { type: MAIN_HAND } });
+    const gameData = {
+        itemDetailMap: {
+            '/items/cheese_sword': sword('Cheese Sword'),
+            '/items/verdant_sword': sword('Verdant Sword'),
+        },
+    };
+    const swap = {
+        type: 'tier',
+        slot: MAIN_HAND,
+        currentHrid: '/items/cheese_sword',
+        currentLevel: 0,
+        upgradeHrid: '/items/verdant_sword',
+        upgradeLevel: 0,
+    };
+    /** The sell side answers `sold` for the worn piece; the new sword costs `buy` */
+    const price = (sold, book, buy = 1_400_000) => {
         saleTax.ironCow = false;
         resolveItemPrice.mockImplementation((hrid, { side }) =>
-            side === 'sell'
-                ? { price: 1_000_000, estimated: true, production: true }
-                : { price: hrid === '/items/verdant_sword' ? 5_000_000 : null }
+            side === 'sell' ? sold : { price: hrid === '/items/verdant_sword' ? buy : null }
         );
-        getItemPrices.mockReturnValue(null);
-        const swap = {
-            type: 'tier',
-            slot: MAIN_HAND,
-            currentHrid: '/items/cheese_sword',
-            currentLevel: 0,
-            upgradeHrid: '/items/verdant_sword',
-            upgradeLevel: 0,
-        };
-        const gameData = {
-            itemDetailMap: {
-                '/items/cheese_sword': { name: 'Cheese Sword', isTradable: true, equipmentDetail: { type: MAIN_HAND } },
-                '/items/verdant_sword': {
-                    name: 'Verdant Sword',
-                    isTradable: true,
-                    equipmentDetail: { type: MAIN_HAND },
-                },
-            },
-        };
+        getItemPrices.mockReturnValue(book);
+    };
 
-        expect(calculateUpgradeCost(swap, gameData)).toBe(4_000_000);
-        expect(explainUpgradeCost(swap, gameData).credit).toBe(1_000_000);
+    test.each([
+        ['its craft cost', { price: 809_400_000, estimated: true, production: true }, null],
+        [
+            'the official value on an empty book',
+            { price: 809_400_000, estimated: true },
+            { ask: 809_400_000, bid: 809_400_000, askEstimated: true, bidEstimated: true },
+        ],
+        ['an unfilled listing', { price: 809_400_000 }, { ask: 809_400_000, bid: null }],
+    ])('with no bid, %s is not gold back', (_name, sold, book) => {
+        price(sold, book);
+
+        expect(calculateUpgradeCost(swap, gameData)).toBe(1_400_000);
+        const detail = explainUpgradeCost(swap, gameData);
+        expect(detail).toMatchObject({ credit: 0, net: 1_400_000 });
+        expect(detail.credits).toEqual([expect.objectContaining({ price: 0, noSalePrice: true, noBuyers: true })]);
+        expect(noBuyersSentence(detail)).toBe('No buyers for your +0 Cheese Sword, so nothing back.');
+        expect(compactCostLines(detail, {})[0].text).toContain('no buyers for your +0, so nothing back');
+    });
+
+    test('a real bid is credited after tax as before', () => {
+        price({ price: 1_000_000 }, { ask: 1_100_000, bid: 1_000_000 });
+
+        expect(calculateUpgradeCost(swap, gameData)).toBe(1_400_000 - 960_000);
+        expect(explainUpgradeCost(swap, gameData).credits[0].noBuyers).toBeUndefined();
+    });
+
+    test('a custom sell price still counts', () => {
+        price({ price: 1_000_000, custom: true }, { ask: null, bid: null });
+        expect(calculateUpgradeCost(swap, gameData)).toBe(1_400_000 - 960_000);
+    });
+
+    test('two copies taken off, a +0 with no buyers and a +5 with one, credit only the +5', () => {
+        price({ price: 1_000_000 }, { ask: 1_100_000, bid: null });
+        const detail = explainUpgradeCost(
+            {
+                ...swap,
+                removedItems: [
+                    { hrid: '/items/cheese_sword', enhancementLevel: 0 },
+                    { hrid: '/items/cheese_sword', enhancementLevel: 5 },
+                ],
+            },
+            gameData
+        );
+        expect(detail.credits.map((credit) => credit.price)).toEqual([0, 960_000]);
+    });
+
+    test('a purchase nothing prices stays unknown, never free', () => {
+        price({ price: 809_400_000, estimated: true, production: true }, null, null);
+
+        expect(calculateUpgradeCost(swap, gameData)).toBeNull();
+        expect(explainUpgradeCost(swap, gameData).net).toBeNull();
+    });
+
+    test('buying the next level of the worn piece credits nothing for the +0', () => {
+        price({ price: 1_000_000 }, { ask: 1_100_000, bid: null });
+        getItemPrices.mockImplementation((_hrid, level) =>
+            level === 0 ? { ask: 1_100_000, bid: null } : { ask: 3_000_000, bid: 2_000_000 }
+        );
+        resolveItemPrice.mockImplementation((_hrid, { side, enhancementLevel }) => ({
+            price: side === 'sell' ? 1_000_000 : enhancementLevel ? 3_000_000 : 1_100_000,
+        }));
+        const detail = explainUpgradeCost(
+            {
+                type: 'enhancement',
+                slot: MAIN_HAND,
+                currentHrid: '/items/cheese_sword',
+                currentLevel: 0,
+                upgradeLevel: 5,
+            },
+            gameData
+        );
+        expect(detail.credit).toBe(0);
+        expect(detail.credits).toEqual([expect.objectContaining({ price: 0, noBuyers: true })]);
     });
 });
 

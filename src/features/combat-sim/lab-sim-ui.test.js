@@ -2238,6 +2238,29 @@ describe('the upgrade table reads like the combat sim’s', () => {
         ui.destroy();
     });
 
+    test.each(['table', 'cards'])('the %s cost cell hover says a worn piece has no buyers', (view) => {
+        const previousView = ui._viewChoices;
+        try {
+            ui._viewChoices = { wide: view, narrow: view };
+            const result = analysis();
+            result.results[0].costDetail = {
+                buys: [{ name: 'Fire Top', enhancementLevel: 7, price: 8879530 }],
+                credits: [{ name: 'Nature Top', enhancementLevel: 0, price: 0, noSalePrice: true, noBuyers: true }],
+                gross: 8879530,
+                net: 8879530,
+            };
+            ui._renderUpgradeResults(result, container);
+            // The table keeps it in a hover; the cards lift every hover into the card's own explanations
+            const why = 'No buyers for your +0 Nature Top, so nothing back.';
+            const hover = container.querySelector(`[title="${why}"]`);
+            if (view === 'table') expect(hover).not.toBeNull();
+            else expect(container.textContent).toContain(why);
+            expect(ui._renderCostBreakdown(result.results[0].costDetail)).toContain('no buyers, so nothing back');
+        } finally {
+            ui._viewChoices = previousView;
+        }
+    });
+
     test.each(['table', 'cards'])('local item requirements stay visible in %s view', async (view) => {
         const dm = (await import('../../core/data-manager.js')).default;
         const details = vi.spyOn(dm, 'getItemDetails').mockReturnValue({

@@ -310,11 +310,11 @@ describe('self-enhanced upgrade pricing', () => {
             expect(detail.credits[0]).toMatchObject({ hrid: REFINED, price: 0, noSalePrice: true });
         });
 
-        test('keeps a custom sell price, and tradable gear keeps the craft-cost credit', () => {
+        test('keeps a custom sell price, and tradable gear nobody bids on is not credited its craft cost either', () => {
             worn({ price: 4_000_000, custom: true });
             expect(calculateUpgradeCost(swapFrom(REFINED), gameData)).toBe(6_000_000);
             worn({ price: 4_000_000, estimated: true, production: true });
-            expect(calculateUpgradeCost(swapFrom(SWORD), gameData)).toBe(6_000_000);
+            expect(calculateUpgradeCost(swapFrom(SWORD), gameData)).toBe(10_000_000);
         });
     });
 

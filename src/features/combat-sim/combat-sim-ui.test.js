@@ -7028,6 +7028,22 @@ describe('upgrade row handoff', () => {
         expect(upgradeCostCell(row).text).toBe('free');
     });
 
+    test('the cost hover says a worn piece has no buyers, on a plain market row too', () => {
+        const credits = [
+            { name: 'Cheese Sword', enhancementLevel: 0, price: 0, noSalePrice: true, noBuyers: true },
+            { name: 'Wooden Bow', enhancementLevel: 3, price: 100 },
+        ];
+        const cell = upgradeCostCell({ cost: 1_400_000, costDetail: { credits } });
+        expect(cell.title).toBe('No buyers for your +0 Cheese Sword, so nothing back.');
+        const html = ui._renderUpgradeCostBasis({
+            costSource: 'market',
+            costDetail: { gross: 1_400_000, credit: 0, credits },
+            candidate: {},
+        });
+        expect(html).toContain('No buyers for your +0 Cheese Sword, so nothing back.');
+        expect(html).not.toContain('No sale price');
+    });
+
     test('a spare another loadout wears says so and names the resale it gives up', () => {
         const held = { fromLevel: 7, toLevel: 7, fresh: false, alreadyHeld: true, isSelf: true, baseCost: 0 };
         // A free duplicate keeps the plain sentence
