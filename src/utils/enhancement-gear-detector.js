@@ -217,6 +217,26 @@ export function detectSkillGear(skillName, equipment, itemDetailMap) {
     return gear;
 }
 
+/** The drinks an enhancing bench is credited for, by item, and the flag each one sets */
+const ENHANCING_TEA_FLAGS = {
+    '/items/enhancing_tea': 'enhancing',
+    '/items/super_enhancing_tea': 'superEnhancing',
+    '/items/ultra_enhancing_tea': 'ultraEnhancing',
+    '/items/blessed_tea': 'blessed',
+};
+
+/**
+ * The drink slots behind a set of tea flags: the reverse of {@link detectEnhancingTeas}, for costing the teas
+ * a bench (detected or typed in) assumes
+ * @param {Object} [teas] - Active teas, as detectEnhancingTeas() returns them
+ * @returns {Array<{itemHrid: string}>}
+ */
+export function enhancingTeaSlots(teas) {
+    return Object.entries(ENHANCING_TEA_FLAGS)
+        .filter(([, flag]) => teas?.[flag])
+        .map(([itemHrid]) => ({ itemHrid }));
+}
+
 /**
  * Detect active enhancing teas from drink slots
  * @param {Array} drinkSlots - Active drink slots for enhancing action type
@@ -235,18 +255,10 @@ export function detectEnhancingTeas(drinkSlots, _itemDetailMap) {
         return teas;
     }
 
-    // Tea HRIDs to check for
-    const teaMap = {
-        '/items/enhancing_tea': 'enhancing',
-        '/items/super_enhancing_tea': 'superEnhancing',
-        '/items/ultra_enhancing_tea': 'ultraEnhancing',
-        '/items/blessed_tea': 'blessed',
-    };
-
     for (const drink of drinkSlots) {
         if (!drink || !drink.itemHrid) continue;
 
-        const teaKey = teaMap[drink.itemHrid];
+        const teaKey = ENHANCING_TEA_FLAGS[drink.itemHrid];
         if (teaKey) {
             teas[teaKey] = true;
         }

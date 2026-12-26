@@ -9,10 +9,13 @@
  * Every navigation in a session is driven by a user click: starting one opens the first listing,
  * and nothing advances on its own afterwards.
  *
- * Depends on listing-price-display.js stamping row.dataset.itemHrid / listingId.
+ * Reads the row.dataset.itemHrid / listingId that listing-price-display.js stamps, and falls back to the
+ * game's row keys for rows it did not (its own setting may be off).
  */
 
 import config from '../../core/config.js';
+import dataManager from '../../core/data-manager.js';
+import { listingIdsByRow } from '../../utils/listing-row-ids.js';
 import { navigateToMarketplace } from '../../utils/marketplace-tabs.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 
@@ -114,12 +117,23 @@ class ListingRefreshNavigator {
         const rows = Array.from(table.querySelectorAll('tbody tr'));
         if (rows.length === 0) return;
 
+        const listingOf = this._unstampedLookup(table, rows);
         const items = rows
-            .map((row) => ({
-                itemHrid: row.dataset.itemHrid,
-                enhancementLevel: parseInt(row.dataset.enhancementLevel || '0', 10),
-                listingId: row.dataset.listingId || null,
-            }))
+            .map((row) => {
+                if (row.dataset.itemHrid) {
+                    return {
+                        itemHrid: row.dataset.itemHrid,
+                        enhancementLevel: parseInt(row.dataset.enhancementLevel || '0', 10),
+                        listingId: row.dataset.listingId || null,
+                    };
+                }
+                const listing = listingOf(row);
+                return {
+                    itemHrid: listing?.itemHrid,
+                    enhancementLevel: listing?.enhancementLevel || 0,
+                    listingId: listing ? String(listing.id) : null,
+                };
+            })
             .filter((item) => Boolean(item.itemHrid));
 
         if (items.length === 0) return;
@@ -146,6 +160,20 @@ class ListingRefreshNavigator {
 
         this.session = { items, currentIndex: startIndex };
         this._navigateToCurrent();
+    }
+
+    /**
+     * How to find the listing of a row listing-price-display did not stamp. With its setting off
+     * (`market_showListingPrices`) no row is stamped, so the game's own row keys name the listing.
+     * @param {HTMLElement} table - The My Listings table
+     * @param {HTMLElement[]} rows - Its rows
+     * @returns {(row: HTMLElement) => Object|undefined}
+     */
+    _unstampedLookup(table, rows) {
+        if (rows.every((row) => row.dataset.itemHrid)) return () => undefined;
+        const idsByRow = listingIdsByRow(table.querySelector('tbody'));
+        const byId = new Map(dataManager.getMarketListings().map((listing) => [String(listing?.id), listing]));
+        return (row) => byId.get(String(idsByRow.get(row)));
     }
 
     _navigateToCurrent() {

@@ -67,10 +67,16 @@ class ConnectionState {
 
     /**
      * Notify connection state from character initialization
+     *
+     * data-manager calls this at the end of a login's handling, which suspends on the way (storage flush, the
+     * features' teardown, the stored action boundary). `setupListeners` has by then taken the connection from the
+     * message itself, so this only counts when no such message was ever seen. Anything that has happened since
+     * the message (the socket closed, another one opened) is newer than this call: calling a closed connection
+     * connected here left it so until the next login, and a takeover's automatic reload was called off.
      * @param {Object} data - Character initialization payload
      */
     handleCharacterInitialized(data) {
-        if (!data) {
+        if (!data || this.lastConnectedAt !== null) {
             return;
         }
 
@@ -101,7 +107,11 @@ class ConnectionState {
             this.setDisconnected('socket_error', event, socket);
         });
 
-        webSocketHook.on('init_character_data', () => {
+        webSocketHook.on('init_character_data', (_data, context) => {
+            // The socket that brought the login is the live one. Where another script replaced the page's WebSocket,
+            // sockets attach late and their 'open' is never seen, so without this the previous character's socket,
+            // closing after a switch, would count as this one going down
+            if (context?.socket) this.activeSocket = context.socket;
             this.setConnected('init_character_data');
         });
     }
