@@ -356,7 +356,7 @@ class AlchemyBestItems {
         this.tabWatcher = null;
         this.cachedRankings = {}; // { coinify: [...], decompose: [...], transmute: [...] }
         /** What the buying limit read of the held stock at the last ranking (see heldSignature) */
-        this.heldAtRanking = '';
+        this.heldAtRanking = {};
         // Per type, the eligible items the last ranking left out for want of a price
         this.unpricedEligible = {};
         // The item hrids each type's last ranking read a price of: `{hrids: Set, wide: boolean}` or null
@@ -704,9 +704,14 @@ class AlchemyBestItems {
         this.inventoryTimer = setTimeout(() => {
             this.inventoryTimer = null;
             if (!this.modal || this.modal.style.display === 'none' || this.panel) return;
-            const rows = this.cachedRankings[this.currentType];
-            // Held stock lifts the buying limit, so stock bought or used up moves the figures themselves
-            if (rows && this.volumeCapOn() && this.heldSignature(rows) !== this.heldAtRanking) {
+            // Held stock lifts the buying limit, so stock bought or used up moves the figures themselves, on every
+            // type already ranked
+            const moved =
+                this.volumeCapOn() &&
+                Object.entries(this.cachedRankings).some(
+                    ([type, rows]) => this.heldSignature(rows) !== this.heldAtRanking[type]
+                );
+            if (moved) {
                 this.invalidateCache();
                 this.loadRankings(this.currentType);
             } else if (this.isOwnStockMode()) this.renderTable();
@@ -1064,7 +1069,8 @@ class AlchemyBestItems {
     heldSignature(rows) {
         const parts = new Set();
         for (const row of rows || []) {
-            for (const bought of this.rowBuys(row)) {
+            // The plain hourly use, so the same row reads alike whether it has been given a retransmute plan yet
+            for (const bought of buysFromProfitData(row.profitData)) {
                 const tenths = Math.floor((bought.held / (bought.unitsPerHour * HELD_STOCK_HOURS)) * 10);
                 if (tenths > 0) parts.add(`${bought.itemHrid}:${bought.enhancementLevel || 0}:${Math.min(10, tenths)}`);
             }
@@ -1353,7 +1359,7 @@ class AlchemyBestItems {
             ? { hrids: new Set([...recorder.keys].map((key) => String(key).split(':')[0])), wide: recorder.wide }
             : null;
         // What the buying limit is about to read, to tell a later inventory change that matters from one that does not
-        this.heldAtRanking = this.volumeCapOn() ? this.heldSignature(raw) : '';
+        this.heldAtRanking[alchemyType] = this.volumeCapOn() ? this.heldSignature(raw) : '';
         const pending = raw.map((entry) => ({ ...entry, capPending: true }));
         this.cachedRankings[alchemyType] = pending;
         this.renderTable();
@@ -1970,7 +1976,8 @@ class AlchemyBestItems {
         if (item.selfUse) {
             return (
                 'Outputs are valued as materials you keep, at what they would cost you to buy (the buy side of ' +
-                'your pricing, no market tax). Not capped by market volume.\n' +
+                'your pricing, no market tax). Nothing is sold' +
+                (this.volumeCapOn() ? ', so only what it buys is capped by market volume.\n' : '.\n') +
                 `Selling every output instead: ${formatKMB(Math.round(item.marketProfitPerHour))}/hr` +
                 // Other rows' figures are volume capped; this one was never checked
                 (this.volumeCapOn() ? ' (not capped by market volume)' : '')

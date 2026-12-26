@@ -194,3 +194,25 @@ describe('both limits at once, with several outputs', () => {
         expect(buyTighter.goldPerHour).toBeCloseTo(100);
     });
 });
+
+describe('the hover where buying holds the figure', () => {
+    it('names only the outputs slower than the buying pace, and no slower pace of their own', async () => {
+        // Buying a tenth; b could take 80% of its copies, which a tenth of the pace never reaches
+        state.volumes[`${ORB}:0`] = 960;
+        state.volumes['/items/a:0'] = 1e6;
+        state.volumes['/items/b:0'] = 768;
+        const answer = await cap({
+            actionsPerHour: 100,
+            profitPerHour: 1000,
+            requirementCosts: [{ itemHrid: ORB, count: 1 }],
+            dropRevenues: [
+                { itemHrid: '/items/a', dropsPerHour: 50, revenuePerHour: 1000 },
+                { itemHrid: '/items/b', dropsPerHour: 10, revenuePerHour: 1000 },
+            ],
+        });
+        expect(answer.limit.kind).toBe('buying');
+        expect(answer.limit.detail).toContain('this uses about 100 an hour.');
+        expect(answer.limit.detail).not.toContain('B trades');
+        expect(answer.limit.detail).not.toContain('slower pace');
+    });
+});

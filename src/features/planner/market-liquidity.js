@@ -356,13 +356,22 @@ export function boundPace(goldPerHour, shares, maxPace = 1) {
     }
 
     const unsold = (entry) => entry.revenuePerHour * (1 - entry.share);
-    const short = entries.filter((entry) => unsold(entry) > 0).sort((a, b) => unsold(b) - unsold(a));
+    // An output the market takes at least as fast as it can be made here costs nothing
+    const short = entries
+        .filter((entry) => unsold(entry) > 0 && entry.share < maxPace)
+        .sort((a, b) => unsold(b) - unsold(a));
     if (!short.length) return { throttle: maxPace, binding: null, short: [], pace: maxPace };
     const earnedAt = (pace) =>
         gold * pace - short.reduce((sum, entry) => sum + entry.revenuePerHour * Math.max(0, pace - entry.share), 0);
     let pace = maxPace;
     for (const { share } of short) if (share < maxPace && earnedAt(share) > earnedAt(pace)) pace = share;
-    return { throttle: Math.max(0, Math.min(1, earnedAt(pace) / gold)), binding: short[0], short, pace };
+    return {
+        throttle: Math.max(0, Math.min(1, earnedAt(pace) / gold)),
+        binding: short[0],
+        short,
+        pace,
+        ...(maxPace < 1 ? { maxPace } : {}),
+    };
 }
 
 /**
@@ -384,7 +393,7 @@ const NAMED_OUTPUTS = 4;
  * @param {{binding: Object, short: Array<Object>, pace: number}} bound - From {@link boundPace}
  * @returns {string}
  */
-export function describeBound({ binding, short, pace }) {
+export function describeBound({ binding, short, pace, maxPace = 1 }) {
     if (!Number.isFinite(binding?.revenuePerHour)) {
         return `${soldName(binding)} trades ${describeVelocity(binding.volume)}, and you are not the only seller.`;
     }
@@ -395,7 +404,7 @@ export function describeBound({ binding, short, pace }) {
     });
     const more = short.length - listed.length;
     const names = `${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
-    return pace < 1
+    return pace < maxPace
         ? `${names}. The unsold copies would cost more than the rest earns, so this is the profit at a slower pace.`
         : `${names}. Only the copies that sell are counted; every other output keeps its full rate.`;
 }

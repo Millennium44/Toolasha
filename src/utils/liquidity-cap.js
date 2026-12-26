@@ -407,7 +407,8 @@ function boundAnswer(raw, sell, sellAlone, buy, market) {
     const throttle = sell ? sell.throttle : buy.pace;
     const unmeasured = [...(sell?.unmeasured || []), ...buy.unmeasured];
     if (!(throttle < 1)) return withUnmeasured({ goldPerHour: raw, capped: false, limit: null }, unmeasured);
-    if (buy.binding && buy.pace < sellAlone) {
+    // Where no output is slower than the buying pace, buying is what holds it, however selling alone would price
+    if (buy.binding && (buy.pace < sellAlone || !sell?.binding)) {
         const { binding } = buy;
         const velocity = market.describeVelocity(binding.volume);
         const name = market.soldName(binding);
