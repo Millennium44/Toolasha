@@ -292,14 +292,14 @@ describe('seeded results do not move', () => {
         const result = run({ party: [BULWARK, HEALER, PARRIER, SPEAR, PIERCER], zone: DUNGEON });
         expect(result.dungeonsCompleted).toBeGreaterThan(2);
         expect(result.hitpointsGained.player3.parry ?? result.hitpointsGained.player1.parry).toBeGreaterThan(0);
-        expect(pin(result)).toBe('ea1e74df');
+        expect(pin(result)).toBe('8830aed2');
     });
 
     test('dungeon with deaths and wipes', () => {
         const result = run({ party: [FRAIL, FLAIL], zone: DUNGEON, tier: 1 });
         expect(result.dungeonsFailed).toBeGreaterThan(2);
         expect(died(result)).toBe(true);
-        expect(pin(result)).toBe('2785a067');
+        expect(pin(result)).toBe('81404bc7');
     });
 
     test('zone with deaths and respawns, task damage on', () => {

@@ -214,20 +214,10 @@ describe('boss cadence', () => {
  * These pin the measured reading of `randomSpawnInfoMap`: a key is the earliest
  * wave its table may be drawn from, a wave is drawn whole from exactly one
  * eligible table, each eligible table BELOW the highest one reached is drawn
- * with probability 1/7, and a draw that would break `maxTotalStrength` ends the
- * wave. The 1/7 comes from a maximum-likelihood mixture fit over 3078 ordinary
- * waves of Chimerical Den (2609), Pirate Cove (268), Enchanted Fortress (106)
- * and Sinister Circus (95), against the spawn tables as read from the live game
- * client -- pooled estimate 0.1335, 95% profile interval [0.1226, 0.1448],
- * which still contains 1/7 = 0.1429 (cost 1.32 log-likelihood, p = 0.10) but
- * excludes 0.15 and 1/6. 1/7 is kept over the estimate because the two are
- * indistinguishable on predicted mean wave hitpoints (summed squared
- * standardized error 6.0 either way over the eight multi-table bands, against
- * 292.8 for the highest-only engine) and differ by 0.4% of a dungeon's
- * random-wave HP. The weight is flat across lower tables: a taper with distance
- * below the current key buys dLL = +1.19 for one parameter, p = 0.12, and the
- * raw counts that appear to favour a taper are a detectability artefact (see
- * the note in zone.js). The overflow rule is still an inference. Anything that
+ * with probability 1/8, and a draw that would break `maxTotalStrength` ends the
+ * wave. The 1/8 is a maximum-likelihood fit over recorded live waves, repeated
+ * from their counts in zone-table-rate.test.js; the note in zone.js has the
+ * evidence. The overflow rule is still an inference. Anything that
  * changes either has to be deliberate rather than incidental.
  */
 describe('dungeon waves', () => {
@@ -238,8 +228,8 @@ describe('dungeon waves', () => {
     const FIXED = '/monsters/fixed';
     const CHEAP = '/monsters/cheap';
     const HEAVY = '/monsters/heavy';
-    /** Eight interchangeable species, one per table, for the many-table cases. */
-    const TABLE_SPECIES = Array.from({ length: 8 }, (_, key) => `/monsters/table_${key}`);
+    /** Nine interchangeable species, one per table, for the many-table cases. */
+    const TABLE_SPECIES = Array.from({ length: 9 }, (_, key) => `/monsters/table_${key}`);
 
     /**
      * One entry per band, each band a single identifiable species so a wave's
@@ -336,18 +326,9 @@ describe('dungeon waves', () => {
         }
     });
 
-    test('each eligible lower table takes about a seventh of the waves', () => {
-        // Measured, not documented: 384 of 3078 ordinary waves recorded in
-        // Chimerical Den, Pirate Cove, Enchanted Fortress and Sinister Circus are
-        // clean draws from a strictly lower table, and the per-table share does
-        // not shrink as more tables become eligible — which is what rules out the
-        // eligible tables sharing one budget between them, by dLL = +24.23
-        // (3.3e10:1) on the same single parameter, in every dungeon separately
-        // and in every leave-one-dungeon-out subset. Nor does it taper with
-        // distance below the current key: dLL = +1.19 for that extra parameter,
-        // p = 0.12, with Chimerical band 30's own 1048 waves putting one step
-        // below at 0.140 [0.117, 0.164] and two steps at 0.122 [0.103, 0.142].
-        // See the note in zone.js.
+    test('each eligible lower table takes about an eighth of the waves', () => {
+        // The share per table does not shrink as more tables become eligible,
+        // nor taper with distance below the current key: see the note in zone.js.
         seedSimRng(20260903);
         const zone = installBandedDungeon();
         const runs = 400;
@@ -364,24 +345,24 @@ describe('dungeon waves', () => {
             );
         };
 
-        // One lower table eligible: it takes ~1/7, the current one the rest.
+        // One lower table eligible: it takes ~1/8, the current one the rest.
         const mid = wavesIn(10, 29);
         expect(share(mid, EARLY)).toBeGreaterThan(0.11);
-        expect(share(mid, EARLY)).toBeLessThan(0.17);
+        expect(share(mid, EARLY)).toBeLessThan(0.14);
         expect(share(mid, LATE)).toBe(0);
 
-        // Two lower tables eligible: each still takes ~1/7, so the current table
-        // keeps ~5/7 rather than the ~6/7 a shared budget would leave it.
+        // Two lower tables eligible: each still takes ~1/8, so the current table
+        // keeps ~3/4 rather than the ~7/8 a shared budget would leave it.
         const late = wavesIn(30, 49);
         expect(share(late, EARLY)).toBeGreaterThan(0.11);
-        expect(share(late, EARLY)).toBeLessThan(0.17);
+        expect(share(late, EARLY)).toBeLessThan(0.14);
         expect(share(late, MID)).toBeGreaterThan(0.11);
-        expect(share(late, MID)).toBeLessThan(0.17);
-        expect(share(late, LATE)).toBeGreaterThan(0.66);
-        expect(share(late, LATE)).toBeLessThan(0.77);
+        expect(share(late, MID)).toBeLessThan(0.14);
+        expect(share(late, LATE)).toBeGreaterThan(0.72);
+        expect(share(late, LATE)).toBeLessThan(0.78);
     });
 
-    test('three eligible lower tables each still take a seventh, with no boundary bias', () => {
+    test('three eligible lower tables each still take an eighth, with no boundary bias', () => {
         // The lower table is picked by `floor(roll / rate)`, which partitions
         // the roll into equal-width slices, so the three must come out equal to
         // within sampling error rather than one edge slice being fatter.
@@ -397,54 +378,54 @@ describe('dungeon waves', () => {
         const total = Object.values(counts).reduce((sum, one) => sum + one, 0);
 
         for (const lower of [EARLY, MID, LATE]) {
-            expect(counts[lower] / total).toBeGreaterThan(0.13);
-            expect(counts[lower] / total).toBeLessThan(0.155);
+            expect(counts[lower] / total).toBeGreaterThan(0.1175);
+            expect(counts[lower] / total).toBeLessThan(0.1325);
         }
-        expect(counts[CHEAP] / total).toBeGreaterThan(0.55);
-        expect(counts[CHEAP] / total).toBeLessThan(0.59);
+        expect(counts[CHEAP] / total).toBeGreaterThan(0.61);
+        expect(counts[CHEAP] / total).toBeLessThan(0.64);
     });
 
-    test('seven eligible lower tables do not squeeze the current one out', () => {
-        // 1/7 * 7 === 1 exactly in doubles, so an uncapped rate spends the whole
-        // roll on the lower tables: the wave's own band is never drawn and the
-        // last lower table absorbs its share. No dungeon has eight tables, but a
-        // rule that silently deletes the top band if one ever does is not a
-        // rule. Capped, the draw degrades to uniform over all eight.
+    /**
+     * Each table's share of the waves once every table of a many-table dungeon is eligible.
+     * @param {number} tableCount - Tables keyed 0, 1, 2, ...
+     * @returns {number[]} One share per table, lowest key first
+     */
+    function sharesWithTables(tableCount) {
         const tables = {};
-        for (let key = 0; key < 8; key++) {
-            tables[key] = band(`/monsters/table_${key}`);
-        }
+        for (let key = 0; key < tableCount; key++) tables[key] = band(TABLE_SPECIES[key]);
         seedSimRng(1);
         const zone = installDungeon({ maxWaves: 1000, fixedSpawnsMap: {}, randomSpawnInfoMap: tables });
 
-        const counts = {};
+        const counts = Array(tableCount).fill(0);
+        let total = 0;
         for (let i = 0; i < 24000; i++) {
             const hrid = zone.getNextWave()[0].hrid;
-            if (zone.encountersKilled - 1 >= 8) counts[hrid] = (counts[hrid] || 0) + 1;
+            if (zone.encountersKilled - 1 < tableCount) continue;
+            counts[TABLE_SPECIES.indexOf(hrid)]++;
+            total++;
         }
-        const total = Object.values(counts).reduce((sum, one) => sum + one, 0);
+        return counts.map((count) => count / total);
+    }
 
-        // Pre-cap this was 0 of ~20000 waves.
-        expect(counts['/monsters/table_7'] / total).toBeGreaterThan(0.1);
-        for (let key = 0; key < 8; key++) {
-            expect(counts[`/monsters/table_${key}`] / total).toBeGreaterThan(0.1);
-            expect(counts[`/monsters/table_${key}`] / total).toBeLessThan(0.15);
+    test('eight eligible lower tables do not squeeze the current one out', () => {
+        // 1/8 * 8 === 1 exactly, so an uncapped rate spends the whole roll on the
+        // lower tables and the wave's own band is never drawn. No dungeon has nine
+        // tables, but a rule that silently deletes the top band if one ever does is
+        // not a rule. Capped, the draw degrades to uniform over all nine.
+        for (const share of sharesWithTables(9)) {
+            expect(share).toBeGreaterThan(0.1);
+            expect(share).toBeLessThan(0.122);
         }
     });
 
-    test('the cap leaves six lower tables exactly where they were', () => {
-        // 1 / 7 eligible tables === LOWER_TABLE_RATE, so the cap is a no-op at
-        // six lower tables and below — every live dungeon, which has three
-        // tables at most. Pinned from the pre-cap engine, same seed, same rolls.
-        const tables = {};
-        for (let key = 0; key < 7; key++) {
-            tables[key] = band(`/monsters/table_${key}`);
+    test('the cap leaves six lower tables at the plain rate', () => {
+        const shares = sharesWithTables(7);
+        for (const share of shares.slice(0, 6)) {
+            expect(share).toBeGreaterThan(0.115);
+            expect(share).toBeLessThan(0.135);
         }
-        seedSimRng(31337);
-        const zone = installDungeon({ maxWaves: 1000, fixedSpawnsMap: {}, randomSpawnInfoMap: tables });
-        const drawn = Array.from({ length: 60 }, () => zone.getNextWave()[0].hrid.slice(-1)).join('');
-
-        expect(drawn).toBe('113330026100233341563344056442203361152062005421110204056353');
+        expect(shares[6]).toBeGreaterThan(0.235);
+        expect(shares[6]).toBeLessThan(0.265);
     });
 
     test('the table choice replays from the seed', () => {

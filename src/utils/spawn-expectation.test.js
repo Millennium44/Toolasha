@@ -108,17 +108,17 @@ describe('expectedSpawnsPerClear', () => {
         });
     });
 
-    test('a wave above a key draws that table, with 1/7 for each table below it', () => {
+    test('a wave above a key draws that table, with 1/8 for each table below it', () => {
         const info = {
             maxWaves: 3,
             fixedSpawnsMap: {},
             randomSpawnInfoMap: { 0: one('low'), 2: one('mid'), 3: one('top') },
         };
         const out = expectedSpawnsPerClear(info);
-        // Wave 1: low only. Wave 2: 1/7 low, 6/7 mid. Wave 3: 1/7 low, 1/7 mid, 5/7 top.
-        expect(out['/monsters/low'][0]).toBeCloseTo(1 + 2 / 7, 12);
+        // Wave 1: low only. Wave 2: 1/8 low, 7/8 mid. Wave 3: 1/8 low, 1/8 mid, 6/8 top.
+        expect(out['/monsters/low'][0]).toBeCloseTo(1 + 2 / 8, 12);
         expect(out['/monsters/mid'][0]).toBeCloseTo(1, 12);
-        expect(out['/monsters/top'][0]).toBeCloseTo(5 / 7, 12);
+        expect(out['/monsters/top'][0]).toBeCloseTo(6 / 8, 12);
     });
 
     test('a fixed wave replaces the draw, and an empty roster is an empty wave', () => {
