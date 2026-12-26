@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Choose how much of the market profit/hr counts on
+
+A new setting, "Profit/hr: share of an item's daily volume you can sell (%)", covers every volume-capped profit/hr and the Goal Planner. It starts at 25%, what they already used. Craft & Enhance now uses it too instead of the full day's volume, so its hourly profit drops on slow sellers.
+
 ### Upgrade analysis can suggest a talisman belt
 
 With no belt on, ticking Talismans in the Combat Sim's Upgrade tab now adds two rows for a belt with new talismans: average rolls, and the best set to aim for. Each shows its cost, payback and gain. The talisman lines ranking they need runs by itself first.
