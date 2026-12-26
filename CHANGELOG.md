@@ -137,6 +137,12 @@ An empty Basket B no longer shows up by itself. Press "+ Compare a second basket
 - A cowbell with no price is no longer treated as free, and a payment that went unanswered no longer sets the price of a later reroll.
 - It moves on when you cannot afford a task's reroll, instead of opening and closing its menu forever.
 
+### Effective DPS and time at low health in the Combat Sim
+
+- Party results show Effective DPS: damage your buffs and debuffs add to teammates' hits counts for you, and the party still adds up.
+- Results show how much of a fight each player spends under 50% and 25% health, and how long they were dead.
+- Dungeons draw the lower monster table one wave in eight, matching recorded runs; clear times move by under 1%.
+
 ### Combat Sim runs faster
 
 Simulations take less time with the same results, most of all for parties, dungeons and guild trials.
