@@ -527,7 +527,7 @@ describe('what puts a tried result out of date', () => {
         choose('try-belt-pick', ORION);
         await press('run');
         dto.equipment = { [BELT]: { hrid: DRAGON, enhancementLevel: 0 } };
-        expect(stale()).toContain('the build, tried belt changed');
+        expect(stale()).toContain('the build and tried belt changed');
         expect(q('tried-belt').textContent).toContain("Tried with Orion's Belt +0");
         expect(q('try-belt').innerHTML).toBe('');
         dto.equipment = {};
@@ -571,10 +571,35 @@ describe('the other tools with no belt worn', () => {
         dto.talismans = [{ slotIndex: 1, modifiers: [crit(6)] }];
         section.onShow();
         expect(q('belt-estimate').textContent).toContain('none is worn. Use Try a belt above');
+        // Said once: nothing below repeats it, and no line tells the player to put a belt on beside the picker
+        expect(q('belt-run').disabled).toBe(true);
         await press('belt-run');
-        expect(q('belt-results').textContent).toContain('wears no Talisman Belt');
-        expect(q('belt-results').textContent).toContain('Use Try a belt above');
+        expect(q('belt-results').textContent).toBe('');
+        expect(container.textContent).not.toContain('Put one on');
+        expect(container.textContent.match(/none is worn/g)).toHaveLength(1);
         expect(mocks.sims).toHaveLength(0);
+    });
+
+    test('with no editor, a press says it once, naming the picker and never "put one on"', async () => {
+        dto.talismans = [{ slotIndex: 1, modifiers: [crit(6)] }];
+        host._editor = null;
+        mount();
+        await press('belt-run');
+        expect(q('belt-results').textContent).toContain('none is worn. Use Try a belt above');
+        expect(q('belt-results').textContent).not.toContain('Put one on');
+    });
+
+    test('no out-of-date note stays up while a new ranking runs', async () => {
+        await press('run');
+        choose('try-belt-level', 1);
+        expect(q('stale').textContent).toContain('Rank again');
+        const during = [];
+        mocks.onSim = () => {
+            during.push(q('stale').textContent);
+        };
+        await press('run');
+        expect(during.length).toBeGreaterThan(0);
+        expect(during.every((text) => text === '')).toBe(true);
     });
 
     test('the core advisor values slotted talismans on the tried belt, and goes stale with it', async () => {

@@ -510,6 +510,16 @@ export function coresNote() {
 }
 
 /**
+ * Words joined as a sentence says them: "a", "a and b", "a, b, and c".
+ * @param {string[]} words
+ * @returns {string}
+ */
+export function listText(words) {
+    if (words.length < 3) return words.join(' and ');
+    return `${words.slice(0, -1).join(', ')}, and ${words[words.length - 1]}`;
+}
+
+/**
  * The base of both talisman sections.
  */
 export class TalismanRankingSectionBase {
@@ -1035,7 +1045,11 @@ export class TalismanRankingSectionBase {
         if (progress) progress.style.display = running ? 'block' : 'none';
         // However a run ends, its last progress text goes with it
         if (progress && !running) progress.textContent = '';
-        if (running) this._notice('');
+        if (running) {
+            this._notice('');
+            // A note about the figures being replaced ("Rank again") does not stay up through the run
+            this._refreshStale?.();
+        }
         if (!running) {
             this._updateEstimate();
             this._updateBeltEstimate();
@@ -1708,7 +1722,7 @@ export class TalismanRankingSectionBase {
         }
         note.style.display = changed.length ? 'block' : 'none';
         note.textContent = changed.length
-            ? `The belt figures are out of date: the ${changed.join(', ')} changed since the check ran. Check belts again.`
+            ? `The belt figures are out of date: the ${listText(changed)} changed since the check ran. Check belts again.`
             : '';
     }
 
@@ -1939,7 +1953,7 @@ export class TalismanRankingSectionBase {
         }
         note.style.display = changed.length ? 'block' : 'none';
         note.textContent = changed.length
-            ? `The core figures are out of date: the ${changed.join(', ')} changed since the check ran. Check cores again.`
+            ? `The core figures are out of date: the ${listText(changed)} changed since the check ran. Check cores again.`
             : '';
     }
 

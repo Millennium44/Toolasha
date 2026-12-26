@@ -17,6 +17,7 @@ import {
     CHIP_BUTTON_STYLE,
     SELECT_STYLE,
     TalismanRankingSectionBase,
+    listText,
     makeOrbSolver,
     signedPct,
     solverOrbReference,
@@ -580,13 +581,13 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         note.style.display = forced.length || changed.length ? 'block' : 'none';
         if (forced.length) {
             note.textContent =
-                `These figures are out of date: the ${forced.join(', ')} changed since the ranking ran. Rank again.` +
+                `These figures are out of date: the ${listText(forced)} changed since the ranking ran. Rank again.` +
                 (forced.includes('build')
                     ? ' (The build includes the worn talismans, so a set applied in Configure counts.)'
                     : '');
         } else if (changed.length) {
             note.append(
-                `The ${changed.join(', ')} changed since the ranking ran. ` +
+                `The ${listText(changed)} changed since the ranking ran. ` +
                     (rescore
                         ? 'The saved line measurements can be scored again and the set rebuilt, with no new line sims '
                         : 'The set can be rebuilt from the saved line measurements, with no new line sims ') +
@@ -613,7 +614,7 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         if (!previous || previous.status !== 'done' || !previous.rebuild) return;
         const forced = this._staleInputs(previous);
         if (forced.length) {
-            this._notice(`The ${forced.join(', ')} changed since the ranking ran: Rank again.`);
+            this._notice(`The ${listText(forced)} changed since the ranking ran: Rank again.`);
             return;
         }
         const typed = this._readControls();
@@ -786,7 +787,7 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         }
         const blockers = this._configureBlockers(result);
         if (blockers.length) {
-            say(`The ${blockers.join(', ')} changed since the ranking ran, so nothing was written. Rank again.`);
+            say(`The ${listText(blockers)} changed since the ranking ran, so nothing was written. Rank again.`);
             return;
         }
         const outcome = editor.applyTalismans(result.playerHrid, structuredClone(result.set.talismans));
@@ -906,6 +907,27 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         };
     }
 
+    /**
+     * With no belt on the build the line beside Check belts says why there is nothing to check, so the button is
+     * off and nothing below says it again.
+     * @private
+     */
+    _updateBeltEstimate() {
+        if (this._running) return;
+        this._noBeltKnown = false;
+        super._updateBeltEstimate();
+        const button = this._q('belt-run');
+        if (!button) return;
+        button.disabled = this._noBeltKnown;
+        button.style.opacity = this._noBeltKnown ? '0.5' : '';
+        button.style.cursor = this._noBeltKnown ? 'default' : 'pointer';
+        // A refusal left from a press made before the build was loaded would say it a second time
+        if (this._noBeltKnown && this._belt?.reason === 'no_belt') {
+            this._belt = null;
+            this._beltMessage('');
+        }
+    }
+
     _beltEstimateText() {
         const gameData = this._payload();
         const dtos = this.host._editor?.getEditedDTOs?.();
@@ -913,7 +935,11 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         if (!dto) return 'Uses the build in Configure.';
         const { zoneHrid } = this.host._readUpgradeInputs();
         const ready = combatRankingReadiness({ gameData, playerDTO: dto, zoneHrid });
-        if (ready.reason === 'no_belt') return NO_BELT_TO_COMPARE;
+        if (ready.reason === 'no_belt') {
+            this._noBeltKnown = true;
+            // The picker is only named where there is one
+            return this._tryBeltNow() ? NO_BELT_TO_COMPARE : ready.message;
+        }
         if (!ready.ok) return ready.message;
         if (wornTalismans(dto.talismans, ready.slots).length === 0) return 'No talisman is slotted on this build.';
         const count = beltCandidates(
@@ -1000,7 +1026,8 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
             { abortSignal: () => this._aborted || !current() }
         );
         if (!current()) return null;
-        if (result.reason === 'no_belt') result.message += ` ${NO_BELT_TO_COMPARE}`;
+        // One sentence: "put one on" would contradict a picker that offers one
+        if (result.reason === 'no_belt' && this._tryBeltNow()) result.message = NO_BELT_TO_COMPARE;
         if (result.status !== 'refused') {
             const zone = buildGameDataPayload()?.actionDetailMap?.[zoneHrid];
             const playerName =
