@@ -1430,6 +1430,27 @@ function actionHasUnpricedInputs(actionDetails, artisan) {
 }
 
 /**
+ * The gold an hour of a set of actions: that of the most profitable one, which is the one a player after gold runs.
+ *
+ * Never an average over the profitable ones. Which those are depends on the setup, so an item that tips one more action
+ * into a small profit would drag the average down and rank below a worse item. The best of the same actions can only
+ * rise when a setup gets better.
+ *
+ * An unpriced input counts as free, which reads high, so such an action is picked only when every action has one. An
+ * unpriced product only leaves value out: its action competes with what is known.
+ * @param {Array<{action: Object, gold: number, inputUnpriced: boolean}>} scored - Every action that can start
+ * @returns {{gold: number, action: Object|null}} `gold` is 0 when nothing earns; `action` is then null
+ */
+function bestActionGold(scored) {
+    const priced = scored.filter((row) => !row.inputUnpriced);
+    let best = null;
+    for (const row of priced.length ? priced : scored) {
+        if (row.gold > (best?.gold ?? 0)) best = row;
+    }
+    return { gold: best?.gold ?? 0, action: best?.action ?? null };
+}
+
+/**
  * Whether a gathering action's Processing outcome would be sold as an item with no price data. Only a
  * combination with a Processing chance above 0 ever sells it, so unlike the rest of
  * {@link actionHasUnpricedMaterials} this depends on the tea combination.
@@ -1922,6 +1943,15 @@ export function findOptimalTeas(
         return unpricedByArtisan.get(artisan.bonus);
     };
     const flagsUnpriced = goal === 'gold' && !alchemyContext;
+    const inputUnpricedByArtisan = new Map();
+    const inputUnpriced = (action, artisan) => {
+        if (isGathering) return false;
+        const key = `${action.hrid}|${artisan.bonus}`;
+        if (!inputUnpricedByArtisan.has(key)) {
+            inputUnpricedByArtisan.set(key, actionHasUnpricedInputs(action, artisan));
+        }
+        return inputUnpricedByArtisan.get(key);
+    };
     // The Processing outcome is sold only by a combination that has a Processing chance, so it is checked per combo
     const processedUnpricedByAction =
         flagsUnpriced && isGathering
@@ -1938,8 +1968,11 @@ export function findOptimalTeas(
         let profitableCount = 0;
         let hasMissingPrices = false;
         const actionScores = [];
+        // What bestActionGold picks from (gold goal, not Alchemy, which scores one item)
+        const goldRows = [];
         const processingChance = (buffs.processing || 0) + (otherEfficiency.personalProcessing || 0);
-        const unpricedByAction = flagsUnpriced ? unpricedActions(scoredArtisan(actionType, buffs)) : null;
+        const artisan = scoredArtisan(actionType, buffs);
+        const unpricedByAction = flagsUnpriced ? unpricedActions(artisan) : null;
         // Whether this combination's result for an action depends on an unpriced item (gold goal only)
         const dependsOnUnpriced = (actionName) =>
             Boolean(
@@ -2015,7 +2048,7 @@ export function findOptimalTeas(
                     );
                     // Deduct tea costs from gold score
                     score -= teaCostPerHour.total;
-                    // Only include profitable actions in gold calculations
+                    goldRows.push({ action, gold: score, inputUnpriced: inputUnpriced(action, artisan) });
                     if (score > 0) {
                         totalScore += score;
                         profitableCount++;
@@ -2033,7 +2066,7 @@ export function findOptimalTeas(
                     );
                     // Deduct tea costs from gold score
                     score -= teaCostPerHour.total;
-                    // Only include profitable actions in gold calculations
+                    goldRows.push({ action, gold: score, inputUnpriced: inputUnpriced(action, artisan) });
                     if (score > 0) {
                         totalScore += score;
                         profitableCount++;
@@ -2066,12 +2099,14 @@ export function findOptimalTeas(
                 teaSkillLevelBonus: buffs.skillLevels[normalizedSkill] || 0,
             })
         ).length;
-        const avgDivisor = goal === 'gold' ? profitableCount || 1 : alchemyContext ? 1 : skillUnlockedCount || 1;
+        const bestGold = flagsUnpriced ? bestActionGold(goldRows) : null;
 
         results.push({
             teas: combo,
             totalScore,
-            avgScore: totalScore / avgDivisor,
+            // Gold: the best action's own (see bestActionGold). XP: the average
+            avgScore: bestGold ? bestGold.gold : totalScore / (alchemyContext ? 1 : skillUnlockedCount || 1),
+            bestActionName: bestGold?.action?.name ?? null,
             actionScores,
             buffs,
             teaCostPerHour,
@@ -2080,17 +2115,10 @@ export function findOptimalTeas(
         });
     }
 
-    // Sort by average score (descending) — every caller headlines avgScore
-    // ("Gold/hr", "XP/hr": tea-recommendation.js, skilling-optimizer-ui.js),
-    // never totalScore, so that is what "optimal" has to mean. For XP this is
-    // the average over each combo's skill-unlocked set, with Artisan-blocked
-    // recipes still counted as zero. For gold the divisor is different too:
-    // avgDivisor is profitableCount, which varies combo to combo — sorting by
-    // the sum instead of the average could pick a combo that makes more
-    // actions marginally profitable over one with a smaller, more profitable
-    // set, and then headline that worse combo's own (lower) avgScore as the
-    // best available, while a combo with a genuinely higher average sat
-    // un-picked in the same results list.
+    // Sort by avgScore, the figure every caller headlines ("Gold/hr", "XP/hr": tea-recommendation.js,
+    // skilling-optimizer-ui.js), never totalScore: a sum could pick a combo that makes more actions marginally
+    // profitable over one whose best action earns more. For XP it is the average over each combo's skill-unlocked
+    // set, with Artisan-blocked recipes still counted as zero.
     // A combination whose result depends on an unpriced item ranks after every fully priced one; each group
     // keeps its own order (Array.prototype.sort is stable).
     results.sort((a, b) => Number(a.hasMissingPrices) - Number(b.hasMissingPrices) || b.avgScore - a.avgScore);
@@ -2141,6 +2169,8 @@ export function findOptimalTeas(
             })),
             totalScore: topResult.totalScore,
             avgScore: topResult.avgScore,
+            // The action the gold figure is for; null for XP, Alchemy, or when nothing earns
+            bestActionName: topResult.bestActionName,
             actionScores: topResult.actionScores,
             buffs: topResult.buffs, // Include for UI debugging
             profitableCount: topResult.profitableCount, // How many actions are profitable
@@ -2364,7 +2394,7 @@ function getRepresentativeAlchemyItemHrid(playerLevel, itemDetailMap) {
  * @param {string} goal - 'xp' or 'gold'
  * @param {Map} equipment - Map<itemLocationHrid, { itemHrid, enhancementLevel }>
  * @param {number} playerLevel
- * @returns {number} Average XP/hr or Gold/hr across available actions
+ * @returns {number} Average XP/hr across available actions, or the best one's Gold/hr (see bestActionGold)
  */
 export function scoreEquipmentSetup(
     skillName,
@@ -2468,38 +2498,31 @@ export function scoreEquipmentSetup(
         );
     }
 
-    let totalScore = 0;
-    let count = 0;
-
-    for (const action of actions) {
-        let score;
-        if (goal === 'xp') {
-            score = calculateXpPerHour(action, actionBuffs, playerLevel, otherEfficiency, calcContext);
-            totalScore += score;
-            count++;
-        } else if (isGathering) {
-            score = calculateGatheringGoldPerHour(
-                action,
-                actionBuffs,
-                playerLevel,
-                otherEfficiency,
-                gameData,
-                calcContext
-            );
-            if (score > 0) {
-                totalScore += score;
-                count++;
-            }
-        } else {
-            score = calculateProductionGoldPerHour(action, actionBuffs, playerLevel, otherEfficiency, calcContext);
-            if (score > 0) {
-                totalScore += score;
-                count++;
-            }
+    if (goal === 'xp') {
+        let totalXp = 0;
+        for (const action of actions) {
+            totalXp += calculateXpPerHour(action, actionBuffs, playerLevel, otherEfficiency, calcContext);
         }
+        return totalXp / actions.length;
     }
 
-    return count > 0 ? totalScore / count : 0;
+    const artisan = scoredArtisan(actionType, actionBuffs);
+    return bestActionGold(
+        actions.map((action) => ({
+            action,
+            gold: isGathering
+                ? calculateGatheringGoldPerHour(
+                      action,
+                      actionBuffs,
+                      playerLevel,
+                      otherEfficiency,
+                      gameData,
+                      calcContext
+                  )
+                : calculateProductionGoldPerHour(action, actionBuffs, playerLevel, otherEfficiency, calcContext),
+            inputUnpriced: !isGathering && actionHasUnpricedInputs(action, artisan),
+        }))
+    ).gold;
 }
 
 /**
@@ -2604,7 +2627,9 @@ function formatBuffWithDC(scaledValue, dcBonus, suffix, isPercent) {
  *   setups. Alchemy always gets both.
  * @param {Object|null} [options.sharedPrices] - An empty object handed to every call of one run, so what no gear changes
  *   (prices, upgrade chains, what is unpriced) is looked up once. Never keep one across a price or setting change.
- * @returns {{ xpPerHour: number, goldPerHour: number, teaCostPerHour: number }}
+ * @param {boolean} [options.goldOfAll] - True when every selected action is going to run (the queue): gold is then the
+ *   plain average of all that can start, a loss counted as one, and can be below 0. Otherwise it is the best one's
+ * @returns {{ xpPerHour: number, goldPerHour: number, teaCostPerHour: number, goldActionName: string|null }}
  */
 export function calculateSkillPerformance(
     skillName,
@@ -2612,7 +2637,14 @@ export function calculateSkillPerformance(
     teaHrids,
     playerLevel,
     selectedActionHrids = null,
-    { houseRoomLevels = null, alchemyContext = null, useRunningAlchemy = true, only = null, sharedPrices = null } = {}
+    {
+        houseRoomLevels = null,
+        alchemyContext = null,
+        useRunningAlchemy = true,
+        only = null,
+        sharedPrices = null,
+        goldOfAll = false,
+    } = {}
 ) {
     const normalizedSkill = skillName.toLowerCase();
     const isGathering = GATHERING_SKILLS.includes(normalizedSkill);
@@ -2660,6 +2692,7 @@ export function calculateSkillPerformance(
             calcContext.memos[name] = sharedPrices[name] ??= new Map();
         }
         sharedPrices.unpriced ??= new Map();
+        sharedPrices.inputUnpriced ??= new Map();
     }
 
     // Alchemy XP and gold are both derived from a representative item rather
@@ -2705,8 +2738,7 @@ export function calculateSkillPerformance(
     }
 
     let totalXp = 0;
-    let totalGold = 0,
-        goldCount = 0;
+    const goldRows = [];
     let hasMissingPrices = false;
     let blockedActionCount = 0;
 
@@ -2751,11 +2783,7 @@ export function calculateSkillPerformance(
                   )
                 : calculateProductionGoldPerHour(action, buffs, playerLevel, otherEfficiency, calcContext, gate)) -
             teaCost.total;
-        if (gold > 0) {
-            totalGold += gold;
-            goldCount++;
-            if (teaCost.hasMissingPrices) hasMissingPrices = true;
-        }
+        if (gold > 0 && teaCost.hasMissingPrices) hasMissingPrices = true;
         // Flagged whatever the sign, as findOptimalTeas does: an output nobody prices is what makes the action
         // read as a loss, and the 0 shown for it is then no answer
         const artisan = scoredArtisan(actionType, buffs);
@@ -2766,19 +2794,29 @@ export function calculateSkillPerformance(
             actionHasUnpricedMaterials(action, isGathering, gameData, { artisan, context: calcContext });
         known?.set(key, unpriced);
         if (unpriced) hasMissingPrices = true;
+
+        const inputsKnown = sharedPrices?.inputUnpriced;
+        const inputUnpriced = inputsKnown?.get(key) ?? (!isGathering && actionHasUnpricedInputs(action, artisan));
+        inputsKnown?.set(key, inputUnpriced);
+        goldRows.push({ action, gold, inputUnpriced });
     }
+
+    const best = bestActionGold(goldRows);
+    const averageGold = () => goldRows.reduce((sum, row) => sum + row.gold, 0) / (goldRows.length || 1);
 
     return {
         // Same divisor as findOptimalTeas for these teas: every skill-unlocked
         // action, including zero for recipes blocked by Artisan's action-level buff.
         xpPerHour: totalXp / actions.length,
-        goldPerHour: goldCount > 0 ? totalGold / goldCount : 0,
+        goldPerHour: goldOfAll ? averageGold() : best.gold,
+        // The action that figure is for; null when nothing earns, or for the average of all
+        goldActionName: goldOfAll ? null : (best.action?.name ?? null),
         teaCostPerHour: teaCost.total,
         // See actionHasUnpricedMaterials: true when a runnable action's gold depends on an item with no
         // price data (an input treated as free, an output as worth nothing), counted in goldPerHour or not.
         hasMissingPrices,
         // Actions the drinks' Action Level buff stops from starting: they count as 0 in the XP
-        // average above and are left out of the gold one, so a caller can say why a figure is low
+        // average above and are left out of the gold, so a caller can say why a figure is low
         blockedActionCount,
         actionsOffered: actions.length,
         // Some action's XP and gold both count crafting its upgrade item

@@ -788,15 +788,19 @@ class SkillingSimulatorUI {
         const skill = this.currentSkill;
         const level = this.currentLevel;
         const isAlchemy = skill === 'Alchemy';
-        const setup = setupFor(this.compareKey, skill);
+        // Read before anything waits: Compare can be changed while this runs
+        const setupKey = this.compareKey;
+        const setupLabel = this._setupLabel(setupKey);
+        const loadoutInput = this._loadoutInput();
+        const setup = setupFor(setupKey, skill);
         const setupNote = setup ? fitToLevel(setup, skill, level) : '';
         if (isAlchemy) {
             await this._prepareAlchemy(setup || { equipment: new Map(), teas: [] }, isCurrent);
             if (!isCurrent()) return;
         }
 
-        // From here on nothing waits, so every figure is for the same prices, gear and choices
-        const inputs = this._optimizerInputs();
+        // From here on nothing waits, so every figure is for the same prices and choices, and the setup read above
+        const inputs = { ...this._optimizerInputs(), loadout: loadoutInput };
         const selected = this.selectedActionHrids && new Set(this.selectedActionHrids);
         const basis = isAlchemy ? this._alchemyBasis.resolve(this.alchemyItemOverride, selected) : null;
         const volumeCap = isAlchemy && alchemyBestItems.volumeCapOn();
@@ -809,8 +813,8 @@ class SkillingSimulatorUI {
             volumeCap,
         });
         if (result) {
-            result.setupKey = this.compareKey;
-            result.setupLabel = this._setupLabel(this.compareKey);
+            result.setupKey = setupKey;
+            result.setupLabel = setupLabel;
             result.setupNote = setupNote;
             result.alchemyReason = basis?.reason ?? '';
         }
@@ -1221,12 +1225,16 @@ class SkillingSimulatorUI {
             : null;
         return {
             actions: this.selectedActionHrids ? [...this.selectedActionHrids].sort().join('|') : null,
-            loadout: this.compareKey
-                ? `${this.compareKey}|${setupSignature(setupFor(this.compareKey, this.currentSkill))}`
-                : null,
+            loadout: this._loadoutInput(),
             alchemy: item ? `${item.itemHrid}|${item.actionType}|${item.enhancementLevel || 0}` : null,
             goal: isAlchemy ? this.alchemyGoal : null,
         };
+    }
+
+    /** @returns {string|null} The compared setup as it is now: which one, its gear and its teas */
+    _loadoutInput() {
+        if (!this.compareKey) return null;
+        return `${this.compareKey}|${setupSignature(setupFor(this.compareKey, this.currentSkill))}`;
     }
 
     /**
@@ -1879,6 +1887,7 @@ class SkillingSimulatorUI {
         );
         section.appendChild(stats);
         if (basis?.context) this._appendAlchemyNotes(section, basis.context, result);
+        this._appendGoldAction(section, result.goldActionName);
         if (result.teasNotDrunk?.length) {
             const names = result.teasNotDrunk.map((hrid) => this._getItemName(hrid) || hrid).join(', ');
             section.appendChild(this._makeWarning(`Not counted, this pouch has no tea slot for it: ${names}.`));
@@ -1917,6 +1926,16 @@ class SkillingSimulatorUI {
             line.textContent = `Gold is unavailable: ${reason || 'no Alchemy item to price.'} XP uses a representative item.`;
         }
         return line;
+    }
+
+    /**
+     * Which action the gold figure is for: the best of the ticked ones, not their average.
+     * @param {HTMLElement} container
+     * @param {string|null|undefined} actionName
+     */
+    _appendGoldAction(container, actionName) {
+        if (actionName)
+            container.appendChild(this._makeFaintNote(`Gold is for ${actionName}, your best ticked action.`));
     }
 
     /**
@@ -2019,7 +2038,7 @@ class SkillingSimulatorUI {
         progression.title =
             this.currentSkill === 'Alchemy'
                 ? `Gold gains: for this item, after any sell tax, ${teasCounted}.`
-                : `Gold gains: after sell tax, average over the profitable actions, ${teasCounted}.`;
+                : `Gold gains: the most profitable ticked action with the change, less the most profitable without it. After sell tax, ${teasCounted}.`;
         container.appendChild(progression);
         container.appendChild(this._makeSortControl(container, result, achievableStats, loadoutItemMap));
         const goldWarning = unpricedGoldWarning(result);
@@ -2085,7 +2104,7 @@ class SkillingSimulatorUI {
         const xpResult = achievableStats?.xpResult;
         const goldResult = achievableStats?.goldResult;
         const hasXp = xpResult?.optimal?.avgScore > 0;
-        // Alchemy's is held to market volume like the rows; the others' is the search's own average
+        // Alchemy's is held to market volume like the rows; the others' is the search's own best action
         const goldFigures = achievableStats?.goldFigures;
         const goldPerHour = goldFigures ? goldFigures.goldPerHour : goldResult?.optimal?.avgScore;
         const hasGold = goldPerHour > 0;
@@ -2101,7 +2120,7 @@ class SkillingSimulatorUI {
             if (hasGold)
                 statsRow.appendChild(
                     this._makeStat(
-                        'Avg Gold/hr',
+                        'Gold/hr',
                         goldPerHour,
                         config.COLOR_PROFIT,
                         goldResult.optimal.hasMissingPrices ? UNPRICED_WARNING_TITLE : null
@@ -2109,6 +2128,7 @@ class SkillingSimulatorUI {
                 );
             container.appendChild(statsRow);
             if (goldFigures) this._appendAlchemyNotes(container, result.alchemyContext, goldFigures);
+            else if (hasGold) this._appendGoldAction(container, goldResult.optimal.bestActionName);
         }
 
         if (hasXp || hasGold) {
@@ -2910,7 +2930,7 @@ class SkillingSimulatorUI {
             el.title =
                 this.currentSkill === 'Alchemy'
                     ? 'For this item, after any sell tax and tea cost.'
-                    : 'After sell tax, average over the profitable actions, less tea cost.';
+                    : 'For the most profitable ticked action, after sell tax and tea cost.';
         }
         const warningHtml = warningTitle ? ` <sup title="${warningTitle}" style="cursor: help;">⚠</sup>` : '';
         el.innerHTML = `

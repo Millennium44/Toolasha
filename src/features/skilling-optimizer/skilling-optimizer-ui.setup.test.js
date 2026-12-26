@@ -476,6 +476,54 @@ describe('an Optimize run', () => {
         expect(ui.lastOptimizerResult).toBeNull();
     });
 
+    test('is for the loadout compared when it was pressed, and says so once another is picked', async () => {
+        world.figures = { alchemyProfitData: {}, signedGoldPerHour: 1 };
+        const step = {
+            breakpoint: 9,
+            enhancementLevel: 9,
+            itemHrid: '/items/axe',
+            itemName: 'Axe',
+            xpScore: 3,
+            goldScore: 3,
+        };
+        world.result.slots = { [MAIN]: { name: 'Main Hand', progression: [step] } };
+        await open('Alchemy', 'optimizer');
+        let release;
+        world.gate = new Promise((resolve) => (release = resolve));
+        button('Optimize').click();
+        await settle();
+        change(select('Compare:'), '9');
+        release();
+        await settle();
+        expect(world.optimized[0][4].setup.equipment.get(MAIN).itemHrid).toBe('/items/alembic');
+        expect(ui.lastOptimizerResult).toMatchObject({ setupKey: '8', setupLabel: 'Main ★' });
+        expect(text()).toContain('Each row is one change to Main ★');
+        expect(text()).toContain('These figures are for another loadout. Optimize again.');
+        change(select('Compare:'), '8');
+        expect(text()).not.toContain('Optimize again.');
+    });
+
+    test('nets the one step it shows, whatever the later ones would replace', async () => {
+        const at = (itemHrid, level) => ({
+            breakpoint: level,
+            enhancementLevel: level,
+            itemHrid,
+            itemName: itemHrid,
+            xpScore: level,
+            goldScore: level,
+        });
+        const cost = async (...progression) => {
+            // The Fight loadout wears the axe too
+            world.snapshots[2].equipment[0].itemHrid = '/items/axe';
+            world.result.slots = { [MAIN]: { name: 'Main Hand', progression } };
+            await open('Woodcutting', 'optimizer');
+            await press('Optimize');
+            return [...text().matchAll(/Cost: (\S+)/g)].map((match) => match[1]);
+        };
+        expect(await cost(at('/items/axe', 5), at('/items/better', 10))).toEqual(['100']);
+        expect(await cost(at('/items/axe', 1), at('/items/better', 10))).toEqual(['1.0K']);
+    });
+
     test('drawn again by a rebuilt panel still compares with the setup', async () => {
         const step = {
             breakpoint: 5,

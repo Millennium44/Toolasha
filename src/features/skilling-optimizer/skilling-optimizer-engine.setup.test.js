@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import marketAPI from '../../api/marketplace.js';
 import dataManager from '../../core/data-manager.js';
 import { attachTalismanBonuses } from '../../utils/talisman-bonuses.js';
-import { calculateSkillPerformance } from '../../utils/tea-optimizer.js';
+import { calculateSkillPerformance, findOptimalTeas, scoreEquipmentSetup } from '../../utils/tea-optimizer.js';
 import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
 import { rankAlchemyType } from '../alchemy/alchemy-rankings.js';
 
@@ -120,6 +120,20 @@ beforeEach(() => {
         outputItems: [{ itemHrid: name === 'feast' ? '/items/mystery' : '/items/gem', count: 2 }],
     });
     const actions = [action('coinify'), action('decompose'), action('transmute'), stew('stew', 1), stew('feast', 42)];
+    // Foraging: one rich spot, one that earns about what the tea costs, one that never does
+    const spot = (name, itemHrid) => ({
+        hrid: `/actions/foraging/${name}`,
+        name,
+        type: '/action_types/foraging',
+        baseTimeCost: 10e9,
+        levelRequirement: { skillHrid: '/skills/foraging', level: 1 },
+        experienceGain: { skillHrid: '/skills/foraging', value: 10 },
+        dropTable: [{ itemHrid, dropRate: 1, minCount: 1, maxCount: 1 }],
+    });
+    actions.push(spot('marginal', '/items/egg'), spot('rich', '/items/truffle'), spot('poor', '/items/weed'));
+    items.push(material('egg'), material('truffle'), material('weed'));
+    items.push(gear('sickle', 'foraging_tool', { foragingSpeed: 0.02 }));
+    items.push(gear('fine_sickle', 'foraging_tool', { foragingSpeed: 0.3 }));
     items.push(tea('cooking_tea', 'cooking_level', 0, 3), gear('spatula', 'cooking_tool', { cookingSpeed: 0.3 }));
     dataManager.initClientData = {
         itemDetailMap: Object.fromEntries(items.map((entry) => [entry.hrid, entry])),
@@ -366,4 +380,115 @@ test('a production row is worth what its setup earns with it, in gold too', () =
         expect(after.goldPerHour).toBeGreaterThan(result.goldBaseline);
         expect([goldScore, xpScore]).toEqual([after.goldPerHour, after.xpPerHour]);
     }
+});
+
+describe('gold over several actions of mixed sign', () => {
+    const TOOL_SLOT = at('foraging_tool');
+    const teas = ['/items/efficiency_tea'];
+    const earn = (itemHrid, enhancementLevel = 0, options = {}) =>
+        calculateSkillPerformance(
+            'Foraging',
+            new Map(itemHrid ? [[TOOL_SLOT, { itemHrid: `/items/${itemHrid}`, enhancementLevel }]] : []),
+            teas,
+            60,
+            null,
+            options
+        );
+    const only = (name, tool) =>
+        calculateSkillPerformance(
+            'Foraging',
+            new Map(tool ? [[TOOL_SLOT, { itemHrid: `/items/${tool}`, enhancementLevel: 0 }]] : []),
+            teas,
+            60,
+            new Set([`/actions/foraging/${name}`]),
+            { goldOfAll: true }
+        ).goldPerHour;
+
+    beforeEach(() => {
+        dataManager.characterSkills.push({ skillHrid: '/skills/foraging', level: 60 });
+        listAt({ egg: 10, truffle: 1000, weed: 1, efficiency_tea: 500 });
+    });
+
+    test('is the best action’s, so tipping another into profit never lowers it', () => {
+        // The faster tool is better at all three and makes the marginal one pay
+        expect(only('marginal', 'sickle')).toBeLessThan(0);
+        expect(only('marginal', 'fine_sickle')).toBeGreaterThan(0);
+        expect(only('poor', 'fine_sickle')).toBeLessThan(0);
+
+        expect(earn('fine_sickle')).toMatchObject({ goldPerHour: only('rich', 'fine_sickle'), goldActionName: 'rich' });
+        expect(earn('fine_sickle').goldPerHour).toBeGreaterThan(earn('sickle').goldPerHour);
+        expect(earn('sickle').goldPerHour).toBeGreaterThan(earn(null).goldPerHour);
+    });
+
+    test('ranks the better item, and its gain is that of the action run', () => {
+        const equipment = new Map([[TOOL_SLOT, { itemHrid: '/items/sickle', enhancementLevel: 0 }]]);
+        const result = optimizeSkill('Foraging', 60, null, null, { setup: { equipment, teas } });
+        const steps = result.slots[TOOL_SLOT].progression;
+        expect(steps[0].itemHrid).toBe('/items/fine_sickle');
+        const after = earn('fine_sickle', steps[0].enhancementLevel);
+        expect(after.goldActionName).toBe('rich');
+        expect(steps[0].goldScore - result.goldBaseline).toBeCloseTo(after.goldPerHour - only('rich', 'sickle'), 6);
+        const scores = steps.map((entry) => entry.goldScore);
+        expect(scores).toEqual([...scores].sort((a, b) => a - b));
+        // The other way round, the worse item is no upgrade
+        equipment.set(TOOL_SLOT, { itemHrid: '/items/fine_sickle', enhancementLevel: 20 });
+        const back = optimizeSkill('Foraging', 60, null, null, { setup: { equipment, teas } });
+        expect(back.slots[TOOL_SLOT].progression.every((entry) => entry.itemHrid === null)).toBe(true);
+    });
+
+    test('the tea search names the action and never passes over a set that earns more', () => {
+        const found = findOptimalTeas('Foraging', 'gold', null, null, null, null, new Map(), null, 60, {
+            collectAll: true,
+        });
+        expect(found.optimal.bestActionName).toBe('rich');
+        const rich = found.optimal.actionScores.find((entry) => entry.action === 'rich').score;
+        expect(found.optimal.avgScore).toBe(rich);
+        for (const other of found.allResults) expect(other.avgScore).toBeLessThanOrEqual(rich);
+        const teasFound = found.optimal.teas.map(({ hrid }) => hrid);
+        const same = calculateSkillPerformance('Foraging', new Map(), teasFound, 60, null);
+        expect(same.goldPerHour).toBeCloseTo(rich, 6);
+    });
+
+    test('of a queue is the plain average of all of it, losses included', () => {
+        const all = ['marginal', 'rich', 'poor'].map((name) => only(name, 'sickle'));
+        expect(earn('sickle', 0, { goldOfAll: true }).goldPerHour).toBeCloseTo((all[0] + all[1] + all[2]) / 3, 6);
+        expect(earn('fine_sickle', 0, { goldOfAll: true }).goldPerHour).toBeGreaterThan(
+            earn('sickle', 0, { goldOfAll: true }).goldPerHour
+        );
+    });
+});
+
+describe('gold where an input has no price', () => {
+    const recipe = (name, input, output) => ({
+        hrid: `/actions/cooking/${name}`,
+        name,
+        type: '/action_types/cooking',
+        baseTimeCost: 10e9,
+        levelRequirement: { skillHrid: '/skills/cooking', level: 1 },
+        experienceGain: { skillHrid: '/skills/cooking', value: 10 },
+        inputItems: [{ itemHrid: `/items/${input}`, count: 1 }],
+        outputItems: [{ itemHrid: `/items/${output}`, count: 1 }],
+    });
+    const run = (...recipes) => {
+        const map = dataManager.initClientData.actionDetailMap;
+        for (const entry of recipes) map[entry.hrid] = entry;
+        const ticked = new Set(recipes.map((entry) => entry.hrid));
+        return {
+            shown: calculateSkillPerformance('Cooking', new Map(), [], 60, ticked),
+            scored: scoreEquipmentSetup('Cooking', 'gold', new Map(), 60, ticked),
+        };
+    };
+    const known = recipe('known', 'dust', 'gem');
+    const free = recipe('free', 'mystery', 'junk');
+    const loss = recipe('loss', 'junk', 'dust');
+
+    test('the action that reads as free of cost is not picked over a priced one, and stays flagged', () => {
+        const { shown, scored } = run(loss, free, known);
+        expect(shown).toMatchObject({ goldActionName: 'known', hasMissingPrices: true });
+        expect(scored).toBeCloseTo(shown.goldPerHour, 6);
+        // Not even when the priced ones lose
+        expect(run(loss, free).shown).toMatchObject({ goldPerHour: 0, goldActionName: null, hasMissingPrices: true });
+        // Alone, it is shown and flagged
+        expect(run(free).shown).toMatchObject({ goldActionName: 'free', hasMissingPrices: true });
+    });
 });
