@@ -24,6 +24,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - The combat statistics window can be moved and resized, and updates while it is open.
 - Buy Missing Materials says when there is nothing to buy, and why.
 
+### Net worth ignores impossible readings
+
+- A reading over 100 times too high from a price fault no longer sets the All-Time High or flattens the chart. It stays in your saved history, and the chart says how many it left out.
+- No reading is saved before the game has sent its price ranges, which is how one could come out that high.
+
 ### Restoring a backup is safer
 
 - A large backup restored on a slow device is no longer overwritten by older data.
