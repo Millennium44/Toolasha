@@ -2374,9 +2374,13 @@ class SettingsUI {
                             .join(', ');
                         alert(
                             `The restore did not finish. These stores did not take their data: ${detail}. ` +
-                                `${total} entries were written elsewhere. The console has the detail; freeing disk ` +
-                                'space and restoring again is the usual fix.' +
-                                (landed.length > 0
+                                `${total} entries were written elsewhere. ` +
+                                (failed.some((entry) => entry.unsettled)
+                                    ? 'At least one took too long to answer and may still be saving. Wait a minute, ' +
+                                      'reload this page, then restore the same file again.'
+                                    : 'The console has the detail; freeing disk space and restoring again is the ' +
+                                      'usual fix.') +
+                                (landed.length > 0 || failed.some((entry) => entry.unsettled)
                                     ? ' Until you reload this page, changes to what was restored are not kept and ' +
                                       'sync waits.'
                                     : '') +

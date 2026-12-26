@@ -1143,9 +1143,10 @@ async function markRestoreStarted(payload) {
  * @param {function(Object): Promise<void>} [options.beforeDone] - With `markUnfinished`: given the result, does what
  *   the restore is not finished without (recording it for sync, saying what failed). If it throws, the marker stays
  * @returns {Promise<{restored: Record<string, number>, expected: Record<string, number>,
- *   failed: Array<{store: string, expected: number, written: number}>, complete: boolean,
+ *   failed: Array<{store: string, expected: number, written: number, unsettled?: boolean}>, complete: boolean,
  *   skipped: Array<{store: string, entries: number}>}>}
- *   What landed, what was meant to, and whether every store wrote its full count. `skipped` names the stores
+ *   What landed, what was meant to, and whether every store wrote its full count. A failed store is `unsettled` when
+ *   a player's restore gave up waiting for it: it may still land, and its keys refuse saves until a reload. `skipped` names the stores
  *   holding data that this build's database does not have; they do not make `complete` false, so a caller that
  *   tells the player what a restore did says them too
  */
@@ -1324,15 +1325,19 @@ async function importStores(payload, options, mark = { id: null }) {
             const letGo = options.markUnfinished ? storage.holdWrites?.(new Map([[storeName, latch]])) : null;
             let count = 0;
             let noted;
+            const attempt = {};
             try {
                 count = await storage.putAll(storeName, entries, {
                     bypassRestoreLatch: true,
                     ...(folds ? { folds } : {}),
                     ...(writeReport ? { strictFolds: true, writeReport } : {}),
+                    ...(options.markUnfinished ? { attempt } : {}),
                 });
                 // Latched here and not only after the last store: until then a save from this page's memory would
-                // land over what was just restored
-                if (options.markUnfinished && count === want && latch.size > 0) {
+                // land over what was just restored. A write given up on as too slow can still land, and a save made
+                // now is ordered behind it, so its keys are latched here and in the other tabs too. If it never
+                // lands, saves of those keys are refused until the reload the player is asked for
+                if (options.markUnfinished && (count === want || attempt.unsettled) && latch.size > 0) {
                     storage.finishRestore?.(new Map([[storeName, latch]]));
                     noted = others?.landed(storeName, latch);
                 }
@@ -1363,7 +1368,12 @@ async function importStores(payload, options, mark = { id: null }) {
                 console.error(
                     `[FullBackup] Store ${storeName} restored ${count} of ${want} keys — the rest did not land`
                 );
-                failed.push({ store: storeName, expected: want, written: count });
+                failed.push({
+                    store: storeName,
+                    expected: want,
+                    written: count,
+                    ...(attempt.unsettled ? { unsettled: true } : {}),
+                });
             } else if (latch.size > 0) written.set(storeName, latch);
         }
         reachedEnd = true;
