@@ -151,10 +151,14 @@ describe('a backup saved without a companion record', () => {
         const both = { s1: { id: 's1' }, s2: { id: 's2' } };
         const json = await backupOf({ settings: { [SESSIONS]: both, [GONE]: { old: 1 } } }, [GONE]);
 
-        device({ settings: { [SESSIONS]: { s2: { id: 's2' } }, [GONE]: { s1: Date.now() + 1000, s9: 8 } } });
+        const deletedAt = Date.now() + 1000;
+        device({ settings: { [SESSIONS]: { s2: { id: 's2' } }, [GONE]: { s1: deletedAt, s9: 8 } } });
         await pressRestore(json);
         expect(settings().get(SESSIONS)).toEqual(both);
-        expect(settings().get(GONE)).toEqual({ s9: 8 });
+        // Every restored session says so, or another device's deletion, heard of here or not, would take it again
+        const marks = settings().get(GONE);
+        expect(marks).toEqual({ s9: 8, 'restored:s1': expect.any(Number), 'restored:s2': expect.any(Number) });
+        expect(marks['restored:s1']).toBeGreaterThanOrEqual(deletedAt);
 
         // The device they are still damaged on: left alone
         device({ settings: { [SESSIONS]: {}, [GONE]: { s9: 8 } } });
