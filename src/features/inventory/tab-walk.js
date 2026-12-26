@@ -6,6 +6,11 @@
  * scrolls or redraws. The main button covers that spot at one width for the whole walk. What a stack is, which game
  * button acts on it and what counts as done belong to the walk's kind.
  *
+ * The controls are wider than the header button, so the header makes room for them: a style rule for that tab's
+ * header widens the button to the controls' width, which moves the tab name clear, and adds a line below for what
+ * the walk has to say, the closing summary included. A rule rather than inline styles, since the header is redrawn
+ * whenever the inventory changes.
+ *
  * The game closes its item popup on a press outside it. Every press on the controls reaches that listener except
  * the one on the main button while it acts, which would close the popup it is about to press. A popup that is still
  * up anyway is pressed outside by the walk before it brings up the next one.
@@ -60,8 +65,10 @@ const HEADER_GONE_MS = 1000;
 export const SUMMARY_MS = 15000;
 /** The main button's width for the whole walk, so no label moves either of its edges */
 const MAIN_WIDTH = 150;
-/** Room the closing summary wants beside the button before it goes under it instead */
-const SUMMARY_WIDTH = 180;
+/** The controls' width and a line's height, where the page cannot be measured */
+const CONTROLS_WIDTH = 220;
+const LINE_HEIGHT = 18;
+const ROOM_STYLE_ID = 'mwi-tab-walk-room';
 /** The game flags a message sent within 100 ms of an untrusted click: keep the walk's own well clear of a press */
 const SYNTHETIC_GAP_MS = 150;
 /** When the tile is clicked again if no popup has appeared, and how many clicks at most */
@@ -129,6 +136,12 @@ export class TabWalk {
         this.message = null;
         /** The header button's rectangle at the press that started the walk */
         this.spot = null;
+        /** The controls' full width, kept free in the header */
+        this.roomWidth = 0;
+        /** The header's place when the controls were put on it: what is said goes on its last line */
+        this.headerSpot = null;
+        /** The window's width then */
+        this.placedAt = null;
         /** When the walk last dispatched an untrusted event of its own */
         this.syntheticAt = 0;
     }
@@ -469,7 +482,9 @@ export class TabWalk {
             this._dismiss();
             this.watch.scheduleTimeout(() => {
                 const note = document.querySelector(`#${PANEL_ID}[data-active="false"] [data-role="note"]`);
-                if (note && itemMenus().length) note.textContent += ' · close the item popup';
+                if (!note || !itemMenus().length) return;
+                note.textContent += ' · close the item popup';
+                this._placeSummary(note.parentElement);
             }, DISMISS_MS);
         }, DISMISS_MS);
     }
@@ -485,7 +500,7 @@ export class TabWalk {
 
     /**
      * Where the controls go: the main button covers the pressed header button's spot, and keeps its width. Skip
-     * and x follow it, under it when there is no room to the right.
+     * and x follow it, under it when there is no room to the right. The header keeps the room they take free.
      * @private
      */
     _place(box) {
@@ -504,6 +519,88 @@ export class TabWalk {
         const zoom = parseFloat(getComputedStyle(box.firstElementChild).zoom) || 1;
         for (const button of box.querySelectorAll('button')) button.style.height = `${Math.round(height / zoom)}px`;
         box.querySelector('[data-role="open"]').style.width = `${Math.round(width / zoom)}px`;
+        if (!this.roomWidth && this.currentStep()) {
+            // Measured with Skip showing, once: the room stays the same through every state
+            const widths = [...box.querySelectorAll('button')].map((button) => button.getBoundingClientRect().width);
+            const measured = widths.every((value) => value > 0) ? widths.reduce((a, b) => a + b, 0) + 8 : 0;
+            this.roomWidth = Math.ceil(measured || CONTROLS_WIDTH);
+        }
+        // Again at a new width, which lays the header out anew. A new height alone is a phone's address bar
+        if (this.roomWidth && this.placedAt !== windowWidth) {
+            this.placedAt = windowWidth;
+            this._makeRoom(this.roomWidth, 0);
+            const header = this._header();
+            const moved = header?.querySelector(`.${this.kind.buttonClass}`)?.getBoundingClientRect();
+            this.headerSpot = header?.getBoundingClientRect() || null;
+            // Too full a row puts the widened button on its next line: the controls go with it
+            if (moved?.width && spot && (moved.left !== spot.left || moved.top !== spot.top)) {
+                this.spot = { left: moved.left, top: moved.top, width: spot.width, height: spot.height };
+                this._place(box);
+                return;
+            }
+        }
+        this._placeNote(box, this.roomWidth);
+    }
+
+    /** The header of the walk's tab, as it is drawn now. @private */
+    _header() {
+        return (
+            [...document.querySelectorAll('.toolasha-ct-section-header')].find(
+                (header) => header.dataset.tabId === this.tabId
+            ) || null
+        );
+    }
+
+    /**
+     * Keep room in the tab's header.
+     * @param {number} width - What the header button is widened to; 0 leaves it as it is
+     * @param {number} line - The height of a line added below; 0 adds none
+     * @private
+     */
+    _makeRoom(width, line) {
+        const id = String(this.tabId).replace(/["\\]/g, '\\$&');
+        const header = `.toolasha-ct-section-header[data-tab-id="${id}"]`;
+        const rules = [];
+        if (width) {
+            rules.push(
+                `${header} { flex-wrap: wrap; }`,
+                `${header} .${this.kind.buttonClass} { box-sizing: border-box; width: ${width}px; }`,
+                `${header} .toolasha-ct-section-name { position: static; flex: 1 1 64px; min-width: 64px; }`
+            );
+        }
+        if (line) rules.push(`${header} { padding-bottom: ${line + 4}px; }`);
+        let style = document.getElementById(ROOM_STYLE_ID);
+        if (!style) {
+            style = document.createElement('style');
+            style.id = ROOM_STYLE_ID;
+            document.head.appendChild(style);
+        }
+        const css = rules.join('\n');
+        if (style.textContent !== css) style.textContent = css;
+    }
+
+    /**
+     * Put the line of words on a line of the header's own, clear of the buttons, the tab name and the item tiles.
+     * @param {HTMLElement} box
+     * @param {number} width - The room kept for the buttons meanwhile
+     * @returns {number} Where the line starts, from the top of the window
+     * @private
+     */
+    _placeNote(box, width) {
+        const note = box.querySelector('[data-role="note"]');
+        const boxTop = parseFloat(box.style.top) || 0;
+        note.style.marginTop = '0px';
+        const line = note.hidden ? 0 : Math.ceil(note.getBoundingClientRect().height) || LINE_HEIGHT;
+        this._makeRoom(width, line);
+        const height = this._header()?.getBoundingClientRect().height || 0;
+        const under = boxTop + (this.spot?.height || LINE_HEIGHT) + 2;
+        // From where the header was, since the controls stay put while it scrolls
+        const top = height && this.headerSpot ? this.headerSpot.top + height - line - 2 : under;
+        // With no buttons above it the line goes there wherever they were: the header may have lost their row since
+        if (!line || !width) return top;
+        const zoom = parseFloat(getComputedStyle(note).zoom) || 1;
+        if (top > under) note.style.marginTop = `${Math.round((top - under) / zoom)}px`;
+        return top;
     }
 
     /** @private */
@@ -598,8 +695,13 @@ export class TabWalk {
         // Only an "Open N" press keeps itself from the game (see _ensureControls)
         open.dataset.opens = step ? 'true' : '';
         if (step) {
-            open.textContent = `${this.kind.verb} ${formatWithSeparator(step.count)} · ${this.index + 1}/${this.steps.length}`;
             const info = this.kind.describe(step);
+            // A press that takes fewer than the stack says so: "Read 1 of 470"
+            const amount =
+                info.uses < step.count
+                    ? `${formatWithSeparator(info.uses)} of ${formatWithSeparator(step.count)}`
+                    : formatWithSeparator(step.count);
+            open.textContent = `${this.kind.verb} ${amount} · ${this.index + 1}/${this.steps.length}`;
             title.push(...info.title);
             const state = this.kind.blocked() || this.message || step.problem;
             if (state) {
@@ -645,7 +747,7 @@ export class TabWalk {
     }
 
     /**
-     * The controls give way to a line beside the header button's spot, until the next walk or a while.
+     * The controls give way to a line under the tab's name, until the next walk or a while.
      * @param {string} text
      * @private
      */
@@ -659,23 +761,40 @@ export class TabWalk {
         note.title = [...this.kind.summaryHover(this), ...this._skippedLines()].join('\n');
         note.style.color = GAME_COLORS.good;
         note.addEventListener('click', () => this._removeControls());
-        this._place(box);
-        // Right of the button, where it is on screen again; under it when the window is too narrow for that
-        const beside = (this.spot?.left ?? 8) + (this.spot?.width || 0) + 6;
-        if (beside + SUMMARY_WIDTH <= (window.innerWidth || 0)) box.style.left = `${Math.round(beside)}px`;
-        else box.style.top = `${parseFloat(box.style.top) + (this.spot?.height || 18) + 2}px`;
-        box.style.maxWidth = `${Math.max(0, (window.innerWidth || 0) - parseFloat(box.style.left) - 4)}px`;
+        this._placeSummary(box);
         const clear = () => this._removeControls();
         dataManager.on('character_switching', clear);
         this.summaryCleanup = () => dataManager.off?.('character_switching', clear);
         this.watch.scheduleTimeout(clear, SUMMARY_MS);
     }
 
+    /**
+     * The summary alone, across the header's added line.
+     * @param {HTMLElement} box
+     * @private
+     */
+    _placeSummary(box) {
+        const windowWidth = window.innerWidth || 0;
+        const header = this.headerSpot?.width ? this.headerSpot : null;
+        const left = Math.max(4, header ? header.left + 10 : (this.spot?.left ?? 8));
+        const right = Math.min(windowWidth - 4, header ? header.left + header.width - 4 : windowWidth);
+        box.style.left = `${Math.round(Math.min(left, Math.max(4, windowWidth - CONTROLS_WIDTH - 4)))}px`;
+        box.style.maxWidth = `${Math.max(0, Math.round(right - parseFloat(box.style.left)))}px`;
+        box.style.top = `${Math.round(this.spot?.top ?? 80)}px`;
+        const top = this._placeNote(box, 0);
+        box.querySelector('[data-role="note"]').style.marginTop = '0px';
+        const line = box.getBoundingClientRect().height || LINE_HEIGHT;
+        box.style.top = `${Math.round(Math.max(4, Math.min(top, (window.innerHeight || 0) - line - 4)))}px`;
+    }
+
     /** @private */
     _removeControls() {
         this.summaryCleanup?.();
         this.summaryCleanup = null;
-        if (typeof document !== 'undefined') document.getElementById(PANEL_ID)?.remove();
+        if (typeof document !== 'undefined') {
+            document.getElementById(PANEL_ID)?.remove();
+            document.getElementById(ROOM_STYLE_ID)?.remove();
+        }
     }
 
     /** Tear everything down (tests, a feature disable). */

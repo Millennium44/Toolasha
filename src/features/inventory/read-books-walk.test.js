@@ -329,7 +329,7 @@ describe('two presses per book', () => {
         expect(walk.active).toBe(false);
         expect(note()).toBe('Read 10 books · 2 abilities');
         expect(role('note').title).toContain('Fireball: Lv 5 → 14');
-        expect(role('note').title).toContain('Heal: Lv 1 → 1 (new)');
+        expect(role('note').title).toContain('Heal: learned, Lv 1');
     });
 
     test('a new ability with ten books takes four presses: one book, then the other nine', async () => {
@@ -347,7 +347,7 @@ describe('two presses per book', () => {
         expect(label()).toBe('Next · 2/2');
         tap(role('stop'));
         expect(note()).toBe('Read 10 books · 1 ability');
-        expect(role('note').title).toContain('Invincible: Lv 1 → 10 (new)');
+        expect(role('note').title).toContain('Invincible: learned, Lv 10');
     });
 
     test('a drop before the press fixes the box first; a drop during the wait is counted', async () => {
@@ -366,7 +366,8 @@ describe('two presses per book', () => {
 
     test('an abilities message with the stack unchanged is not a read', async () => {
         await start([INVINCIBLE]);
-        expect(note()).toBe('new: the first read uses 1');
+        expect(label()).toBe('Read 1 of 10 · 1/1');
+        expect(note()).toBe('');
         await press();
         fire('abilities_updated', {
             endCharacterAbilities: [{ abilityHrid: '/abilities/invincible', level: 1, experience: 0 }],
@@ -461,10 +462,10 @@ describe('combat, switching and other walks', () => {
         expect(note()).toContain("can't read in combat");
         await press();
         expect(sent).toEqual([]);
-        expect(label()).toBe('Read 10 · 1/2');
+        expect(label()).toBe('Read 1 of 10 · 1/2');
         state.actions = [];
         emit('actions_updated');
-        expect(note()).toBe('new: the first read uses 1');
+        expect(note()).toBe('');
     });
 
     test('a character switch mid-wait ends it, and the late answer counts for nothing', async () => {
@@ -524,5 +525,115 @@ describe('the stored field', () => {
             expect(data.findTab(merged, id).tab.readBooksButton).toBe(true);
             expect(data.findTab(merged, id).tab.items).toEqual([FIREBALL]);
         }
+    });
+});
+
+describe('the controls and the tab name', () => {
+    const LINE = 20;
+    let original;
+    let width;
+    let before;
+
+    /** The header laid out as the browser does it: chevron, other buttons, this button, the name, wrapping if told to */
+    function rectOf(el) {
+        const make = (left, top, w, h) => ({ left, top, width: w, height: h, right: left + w, bottom: top + h });
+        if (el.closest(`#${PANEL_ID}`)) {
+            if (el.dataset.role === 'open') return make(0, 0, parseFloat(el.style.width) || 150, 18);
+            if (el.dataset.role === 'skip') return make(0, 0, el.hidden ? 0 : 30, 18);
+            if (el.dataset.role === 'stop') return make(0, 0, 20, 18);
+            if (el.dataset.role === 'note' || el.id) return make(0, 0, 200, 16);
+        }
+        if (!header?.contains(el)) return make(0, 0, 0, 0);
+        const css = getComputedStyle(header);
+        const buttonWidth = parseFloat(getComputedStyle(header.querySelector('.toolasha-ct-books-btn')).width) || 66;
+        const wraps = css.flexWrap === 'wrap';
+        let left = 30 + before;
+        let row = 0;
+        if (wraps && left + buttonWidth > width) [left, row] = [10, 1];
+        const button = make(left, 300 + row * LINE, buttonWidth, 18);
+        let nameLeft = button.right + 6;
+        if (wraps && nameLeft + 64 > width) [nameLeft, row] = [10, row + 1];
+        if (el.matches('.toolasha-ct-books-btn')) return button;
+        if (el.matches('.toolasha-ct-section-name')) return make(nameLeft, 300 + row * LINE, 60, 18);
+        if (el === header) return make(0, 298, width, (row + 1) * LINE + (parseFloat(css.paddingBottom) || 2));
+        return make(0, 0, 0, 0);
+    }
+
+    beforeEach(() => {
+        original = HTMLElement.prototype.getBoundingClientRect;
+        HTMLElement.prototype.getBoundingClientRect = function () {
+            return rectOf(this);
+        };
+        before = 0;
+    });
+    afterEach(() => {
+        HTMLElement.prototype.getBoundingClientRect = original;
+        window.innerWidth = 1024;
+    });
+
+    const name = () => header.querySelector('.toolasha-ct-section-name').getBoundingClientRect();
+    const button = () => header.querySelector('.toolasha-ct-books-btn').getBoundingClientRect();
+    const at = () => ({ left: parseFloat(panel().style.left), top: parseFloat(panel().style.top) });
+    const controlsEnd = () => at().left + parseFloat(role('open').style.width) + 4 + 30 + 4 + 20;
+    /** Where the line of words is drawn: under the buttons while they show */
+    const noteTop = () => {
+        const buttons = role('buttons').style.display === 'none' ? 0 : 18 + 2;
+        return at().top + buttons + (parseFloat(role('note').style.marginTop) || 0);
+    };
+
+    test.each([
+        ['a wide window', 1024, 0],
+        ['a 412 px phone', 412, 0],
+        ['a 412 px phone with two more buttons before it', 412, 160],
+        ['a 390 px phone where the widened button takes the next line', 390, 160],
+    ])('%s: neither the controls nor the summary covers the name or a tile', async (_title, windowWidth, others) => {
+        window.innerWidth = width = windowWidth;
+        before = others;
+        await start([FIREBALL, INVINCIBLE]);
+        const clear = () => {
+            expect(at()).toEqual({ left: button().left, top: button().top });
+            expect(controlsEnd()).toBeLessThanOrEqual(windowWidth);
+            if (name().top === at().top) expect(controlsEnd()).toBeLessThanOrEqual(name().left);
+        };
+        clear();
+        // A redraw of the header, as after every read, keeps the room
+        drawHeader([FIREBALL, INVINCIBLE]);
+        clear();
+
+        await press();
+        answer();
+        clear();
+        tap(role('stop'));
+        expect(note()).toContain('Read 9 books');
+        expect(noteTop()).toBeGreaterThanOrEqual(name().bottom);
+        expect(noteTop() + 16).toBeLessThanOrEqual(header.getBoundingClientRect().bottom);
+        expect(button().width).toBe(66);
+
+        // Pressed away: the header is as it was
+        tap(role('note'));
+        expect(panel()).toBeNull();
+        expect(document.getElementById('mwi-tab-walk-room')).toBeNull();
+    });
+
+    test('a state said mid-walk stands on a line of the header, not over the tiles', async () => {
+        window.innerWidth = width = 412;
+        await start([FIREBALL]);
+        menus().forEach((menu) => menu.remove());
+        await press();
+        expect(note()).not.toBe('');
+        expect(noteTop()).toBeGreaterThanOrEqual(name().bottom);
+        expect(noteTop() + 16).toBeLessThanOrEqual(header.getBoundingClientRect().bottom);
+    });
+
+    test('a phone turned mid-walk: the controls follow the header, and a height change moves nothing', async () => {
+        window.innerWidth = width = 900;
+        before = 160;
+        await start([FIREBALL]);
+        expect(at().left).toBe(190);
+        window.dispatchEvent(new Event('resize'));
+        expect(at().left).toBe(190);
+        window.innerWidth = width = 390;
+        window.dispatchEvent(new Event('resize'));
+        expect(at()).toEqual({ left: 10, top: 320 });
     });
 });

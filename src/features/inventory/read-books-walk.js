@@ -24,8 +24,8 @@ const COMBAT = [`${COMBAT_REFUSAL} Press Read again after the fight.`, "can't re
 /** @param {number} count @param {string} one @param {string} many @returns {string} */
 const counted = (count, one, many) => `${formatWithSeparator(count)} ${count === 1 ? one : many}`;
 
-/** @param {number|null} from @param {number} to @returns {string} A newly learned ability started at level 1 */
-const levels = (from, to) => `Lv ${from ?? 1} → ${to}${from === null ? ' (new)' : ''}`;
+/** @param {number|null} from - null for an ability learned in this walk @param {number} to @returns {string} */
+const levels = (from, to) => (from === null ? `learned, Lv ${to}` : `Lv ${from} → ${to}`);
 
 /** The server's answer to a read, whoever pressed Learn */
 function onAbilities(walk, data, context) {
@@ -132,9 +132,8 @@ export const booksKind = {
             level === null ? 'Not learned yet: the first read uses one book' : `Lv ${level}`,
             'Reading uses the books up',
         ];
-        // The label says the whole stack is sent; said beside it, since a phone has no hover
-        const notes = level === null && step.count > 1 ? ['new: the first read uses 1'] : [];
-        return { title, warnTitle: [], notes, worse: null };
+        // The whole stack is sent, but learning takes one: the label says so, since a phone has no hover
+        return { title, warnTitle: [], notes: [], worse: null, uses: level === null ? 1 : step.count };
     },
 
     /** Books read, abilities they went into, and any book left out with why */
