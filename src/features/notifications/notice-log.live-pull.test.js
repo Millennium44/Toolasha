@@ -8,8 +8,9 @@
  */
 
 import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { learnServerClock, resetServerClock } from '../../core/server-clock.js';
 
-const store = vi.hoisted(() => ({ data: new Map(), pullListeners: [] }));
+const store = vi.hoisted(() => ({ data: new Map(), pullListeners: [], writeListeners: [], waiting: null }));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: { getCurrentCharacterId: () => 'char-1', on: () => {}, off: () => {} },
@@ -17,15 +18,20 @@ vi.mock('../../core/data-manager.js', () => ({
 
 vi.mock('../../core/storage.js', () => ({
     default: {
+        onWrite: (listener) => store.writeListeners.push(listener),
         tryGet: async (key) => {
-            const value = store.data.get(key);
+            const value = structuredClone(store.data.get(key));
             return value === undefined ? { found: false, value: null } : { found: true, value };
         },
         parseJSON: (raw) => (typeof raw === 'string' ? JSON.parse(raw) : raw),
         setJSON: async (key, value, storeName, immediate, options = {}) => {
-            const stored = store.data.get(key);
-            const next = options.fold ? options.fold(stored, value) : value;
-            store.data.set(key, JSON.parse(JSON.stringify(next)));
+            const land = () => {
+                const next = options.fold ? options.fold(store.data.get(key), value) : value;
+                store.data.set(key, JSON.parse(JSON.stringify(next)));
+            };
+            // A debounced write: a test holding writes lands them itself, against what is stored by then
+            if (store.waiting) store.waiting.push(land);
+            else land();
         },
     },
 }));
@@ -66,6 +72,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
     store.data.clear();
+    store.waiting = null;
     _resetNoticeLog();
 });
 
@@ -111,41 +118,6 @@ describe('mergeNoticeLogs', () => {
         );
         expect(merged.entries.map((e) => e.at)).toEqual([40, 60]);
         expect(merged.clearedIds).toHaveLength(1);
-    });
-
-    test('a full list settles with a device still on 3.105.0', () => {
-        // 3.105.0's own cut, copied from its mergeNoticeLogs
-        const released = (local, incoming) => ({
-            ...mergeNoticeLogs({ ...local, clearedIds: [] }, { ...incoming, clearedIds: [] }),
-            clearedIds: [...new Set([...local.clearedIds, ...incoming.clearedIds])].slice(-MAX_ENTRIES),
-        });
-        const names = (from, count) =>
-            Array.from({ length: count }, (_, i) => JSON.stringify([from + i, 'buff_ended', '', '']));
-        // Both hold the same full list, then each clears once more: the released build notices older than the list's
-        const shared = names(1000, MAX_ENTRIES);
-        const cleared = (ids) => ({
-            entries: [],
-            seenAt: 0,
-            clearedIds: [...new Set([...shared, ...ids])].slice(-MAX_ENTRIES),
-        });
-        let ours = cleared(names(5000, 3));
-        let theirs = cleared(names(1, 3));
-        let gist = cleared([]);
-        let lastUpload = 0;
-        const asSet = (log) => JSON.stringify([...log.clearedIds].sort());
-        for (let round = 1; round <= 10; round += 1) {
-            for (const device of ['ours', 'theirs']) {
-                const merge = device === 'ours' ? mergeNoticeLogs : released;
-                const next = merge(device === 'ours' ? ours : theirs, gist);
-                if (device === 'ours') ours = next;
-                else theirs = next;
-                if (asSet(next) === asSet(gist)) continue;
-                gist = next;
-                lastUpload = round;
-            }
-        }
-        expect(lastUpload).toBeLessThanOrEqual(3);
-        expect(asSet(ours)).toBe(asSet(theirs));
     });
 
     test('a clear made on a device whose clock runs a day ahead drops nothing it did not name', () => {
@@ -226,5 +198,75 @@ describe('a save folds under what a pull wrote', () => {
         appendNotice({ key: 'new', category: 'buffs', subject: '', text: 'y', urgency: 'normal', at: Date.now() + 10 });
         await flush();
         expect(store.data.get(noticeLogKey('char-1')).entries.map((e) => e.key)).toEqual(['new']);
+    });
+});
+
+describe('what a clear covers, and what other tabs see', () => {
+    test('a notice another device recorded before this one cleared, and never synced, is kept', async () => {
+        learnServerClock(Date.now());
+        await loadNoticeLog();
+        appendNotice({ ...entry(1000, 'mine') });
+        await clearNotices();
+        resetServerClock();
+
+        const cleared = store.data.get(noticeLogKey('char-1'));
+        const merged = mergeNoticeLogs(cleared, { entries: [entry(400, 'theirs')], seenAt: 0 });
+
+        expect(merged.entries.map((e) => e.key)).toEqual(['theirs']);
+    });
+
+    test('a notice pulled in while the clear is waiting to be written is not named by it', async () => {
+        await loadNoticeLog();
+        appendNotice({ ...entry(10, 'held') });
+        await flush();
+        const key = noticeLogKey('char-1');
+
+        store.waiting = [];
+        const clearing = clearNotices();
+        await flush();
+        store.data.set(key, { entries: [entry(10, 'held'), entry(20, 'pulled')], seenAt: 0 });
+        store.waiting.forEach((land) => land());
+        await clearing;
+
+        expect(store.data.get(key).entries.map((e) => e.key)).toEqual(['pulled']);
+    });
+
+    test('a stored notice this tab never read is cleared with the rest', async () => {
+        await loadNoticeLog();
+        const key = noticeLogKey('char-1');
+        store.data.set(key, { entries: [entry(10, 'unread')], seenAt: 0 });
+
+        await clearNotices();
+        await flush();
+
+        expect(store.data.get(key).entries).toEqual([]);
+        expect(store.data.get(key).clearedIds).toHaveLength(1);
+    });
+
+    test('a bulk write that lists no keys is read again', async () => {
+        await loadNoticeLog();
+        store.data.set(noticeLogKey('char-1'), { entries: [entry(10, 'theirs')], seenAt: 0 });
+        for (const listener of store.writeListeners) listener({ storeName: 'settings', keys: null, origin: 'remote' });
+        await flush();
+
+        expect(readNotices().map((e) => e.key)).toEqual(['theirs']);
+    });
+
+    test('a clear in another tab empties this one', async () => {
+        await loadNoticeLog();
+        appendNotice({ key: 'a', category: 'buffs', subject: '', text: 'a', urgency: 'normal', at: 10 });
+        await flush();
+        const key = noticeLogKey('char-1');
+        // What the other tab's clear left in storage
+        store.data.set(key, {
+            entries: [],
+            seenAt: 20,
+            clearedIds: [JSON.stringify([10, 'a', '', 'a'])],
+        });
+
+        for (const listener of store.writeListeners) listener({ storeName: 'settings', keys: [key], origin: 'remote' });
+        await flush();
+
+        expect(readNotices()).toEqual([]);
     });
 });

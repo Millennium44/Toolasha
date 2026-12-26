@@ -6,6 +6,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Trial records and cleared notices sync properly
+
+- A sync no longer drops guild trials this device recorded, and a trial two devices could not name alike is counted once.
+- Notices you cleared stay cleared after several clears and in every open tab, and a clear no longer drops ones you have not seen.
+- Trial records and cleared notices stop uploading once your devices agree. Update all your devices together: one still on an older version can lose an old trial.
+
 ### Best Items says why there is no catalyst and when volume is unknown
 
 - Hover the dash in the Catalyst column to see why none is picked, such as success already being 100%.

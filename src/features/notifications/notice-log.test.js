@@ -474,13 +474,15 @@ describe('character_switching', () => {
 });
 
 test('clearing during a pending read does not resurrect the saved notices', async () => {
-    let finishRead;
-    store.read = () => new Promise((resolve) => (finishRead = resolve));
+    // The load's read and the clear's own both wait
+    const reads = [];
+    store.read = () => new Promise((resolve) => reads.push(resolve));
     const loading = loadNoticeLog();
 
     await clearNotices();
-    finishRead({ entries: [notice({ subject: 'already cleared' })], seenAt: 0 });
+    reads.forEach((finish) => finish({ entries: [notice({ subject: 'already cleared' })], seenAt: 0 }));
     await loading;
+    await settle();
 
     expect(readNotices()).toEqual([]);
     expect(store.data.get(noticeLogKey('char-1')).entries).toEqual([]);
