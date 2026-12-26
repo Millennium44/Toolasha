@@ -2115,25 +2115,23 @@ class CombatSimulator {
             throw new Error('Checking triggers for a dead unit');
         }
 
-        // Monsters carry nothing to eat or drink, and this is asked of every unit after every event
-        if (!unit.food.some(Boolean) && !unit.drinks.some(Boolean)) return false;
+        // A stunned unit eats and drinks nothing (Consumable.shouldTrigger refuses every slot)
+        if (unit.isStunned) return false;
 
+        // The target is worked out at the first filled slot: monsters have none, and this is asked of every unit
+        // after every event
         let triggeredSomething = false;
-        const target = CombatUtilities.getTarget(enemies);
-
-        for (const food of unit.food) {
-            if (food && food.shouldTrigger(this.simulationTime, unit, target, friendlies, enemies)) {
-                const result = this.tryUseConsumable(unit, food);
-                if (result) {
-                    triggeredSomething = true;
-                }
-            }
-        }
-
-        for (const drink of unit.drinks) {
-            if (drink && drink.shouldTrigger(this.simulationTime, unit, target, friendlies, enemies)) {
-                const result = this.tryUseConsumable(unit, drink);
-                if (result) {
+        let target;
+        for (let kind = 0; kind < 2; kind++) {
+            const slots = kind === 0 ? unit.food : unit.drinks;
+            for (let i = 0; i < slots.length; i++) {
+                const consumable = slots[i];
+                if (!consumable) continue;
+                if (target === undefined) target = CombatUtilities.getTarget(enemies);
+                if (
+                    consumable.shouldTrigger(this.simulationTime, unit, target, friendlies, enemies) &&
+                    this.tryUseConsumable(unit, consumable)
+                ) {
                     triggeredSomething = true;
                 }
             }

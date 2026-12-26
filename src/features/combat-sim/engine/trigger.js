@@ -136,6 +136,9 @@ class Trigger {
         this.conditionHrid = conditionHrid;
         this.comparatorHrid = comparatorHrid;
         this.value = value;
+        // buffConditionKey's answer for `conditionHrid`, kept here: it is wanted on every check
+        this.buffKey = undefined;
+        this.buffKeyCondition = null;
     }
 
     static createFromDTO(dto) {
@@ -261,21 +264,23 @@ class Trigger {
         let dependencyValue;
         switch (this.conditionHrid) {
             case '/combat_trigger_conditions/number_of_active_units':
-                dependencyValue = dependency.filter((unit) => unit.combatDetails.currentHitpoints > 0).length;
+                dependencyValue = 0;
+                for (const unit of dependency) if (unit.combatDetails.currentHitpoints > 0) dependencyValue++;
                 break;
             case '/combat_trigger_conditions/number_of_dead_units':
-                dependencyValue = dependency.filter((unit) => unit.combatDetails.currentHitpoints <= 0).length;
+                dependencyValue = 0;
+                for (const unit of dependency) if (unit.combatDetails.currentHitpoints <= 0) dependencyValue++;
                 break;
-            case '/combat_trigger_conditions/lowest_hp_percentage':
-                dependencyValue =
-                    dependency
-                        .filter((unit) => unit.combatDetails.currentHitpoints > 0)
-                        .reduce((prev, curr) => {
-                            const currentHpPercentage =
-                                curr.combatDetails.currentHitpoints / curr.combatDetails.maxHitpoints;
-                            return currentHpPercentage < prev ? currentHpPercentage : prev;
-                        }, 2) * 100;
+            case '/combat_trigger_conditions/lowest_hp_percentage': {
+                let lowest = 2;
+                for (const unit of dependency) {
+                    if (!(unit.combatDetails.currentHitpoints > 0)) continue;
+                    const share = unit.combatDetails.currentHitpoints / unit.combatDetails.maxHitpoints;
+                    if (share < lowest) lowest = share;
+                }
+                dependencyValue = lowest * 100;
                 break;
+            }
             default: {
                 // Per living unit, exactly what the single-target path reads,
                 // then combined. Buff conditions return the buff OBJECT (see
@@ -285,18 +290,17 @@ class Trigger {
                 // instead gives both comparators the reading the single-target
                 // path would give: is_active/is_inactive become any/none, and
                 // >= n becomes "at least n of them have it".
-                const values = dependency
-                    .filter((unit) => unit.combatDetails.currentHitpoints > 0)
-                    .map((unit) => this.readUnit(unit, currentTime, caster, ability, entries));
-                if (values.includes(UNKNOWN)) {
-                    return false;
+                // Numbers (current_hp, missing_mp, ...) still add up; a buff
+                // object or a status boolean counts as one unit.
+                dependencyValue = 0;
+                let unknown = false;
+                for (const unit of dependency) {
+                    if (!(unit.combatDetails.currentHitpoints > 0)) continue;
+                    const reading = this.readUnit(unit, currentTime, caster, ability, entries);
+                    if (reading === UNKNOWN) unknown = true;
+                    else dependencyValue += typeof reading === 'number' ? reading : reading ? 1 : 0;
                 }
-                dependencyValue = values.reduce((prev, cur) => {
-                    // Numbers (current_hp, missing_mp, ...) still add up; a buff
-                    // object or a status boolean counts as one unit.
-                    const numeric = typeof cur === 'number' ? cur : cur ? 1 : 0;
-                    return prev + numeric;
-                }, 0);
+                if (unknown) return false;
                 break;
             }
         }
@@ -312,11 +316,15 @@ class Trigger {
      *   sentinel for a condition this engine does not model
      */
     getDependencyValue(source, currentTime) {
-        const buffKey = buffConditionKey(this.conditionHrid);
+        if (this.buffKeyCondition !== this.conditionHrid) {
+            this.buffKey = buffConditionKey(this.conditionHrid);
+            this.buffKeyCondition = this.conditionHrid;
+        }
+        const buffKey = this.buffKey;
         if (buffKey) {
             if (!buffKey.prefix) return source.combatBuffs[buffKey.key];
-            const buffs = Object.keys(source.combatBuffs).filter((buff) => buff.startsWith(buffKey.key));
-            return source.combatBuffs[buffs?.[0]];
+            for (const key in source.combatBuffs) if (key.startsWith(buffKey.key)) return source.combatBuffs[key];
+            return undefined;
         }
         switch (this.conditionHrid) {
             case '/combat_trigger_conditions/current_hp':
