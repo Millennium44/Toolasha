@@ -28,7 +28,7 @@ const idleReaper = createIdlePoolReaper(
 );
 
 /**
- * Index an outcome list for drawing without walking it from the start. A chest's list holds 5,000
+ * Index an outcome list for drawing without walking it from the start. A chest's list holds 10,000
  * samples, and a linear walk per draw ran long targets into the pool's task limit. The draw picks the
  * same entry as drawFromDistribution() for every roll: the first whose running probability sum
  * exceeds the roll, else the last. `guide[k]` is where that entry's search starts for rolls in

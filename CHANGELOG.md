@@ -6,6 +6,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Risk of Ruin counts rare drops and tea correctly
+
+- A dungeon chest now plays at its true average payout. Rare drops came up too often or too rarely, which skewed the ruin chance and the suggested share.
+- Enhancing now includes the cost of the teas your success rate assumes, and says so when a tea has no price.
+
 ### Smaller fixes to tasks, price targets and exports
 
 - A task claimed or rerolled just before switching characters is no longer counted for the character you switched to.

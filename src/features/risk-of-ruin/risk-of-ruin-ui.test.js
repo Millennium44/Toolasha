@@ -650,6 +650,41 @@ describe('RiskOfRuinUI enhancement with incomplete input prices', () => {
         expect(buildEnhancementModel.mock.calls[0][1].conservation).toBe(0.046);
     });
 
+    test('hands the bench teas to the model and names their share of the attempt cost', async () => {
+        const itemDetailMap = {
+            '/items/cheese_sword': {
+                name: 'Cheese Sword',
+                itemLevel: 1,
+                enhancementCosts: [{ itemHrid: '/items/coin', count: 12 }],
+            },
+        };
+        dataManager.getInitClientData.mockImplementation(() => ({ itemDetailMap }));
+        dataManager.getItemDetails.mockImplementation((hrid) => itemDetailMap[hrid] ?? null);
+        const teas = { enhancing: false, superEnhancing: false, ultraEnhancing: true, blessed: false };
+        vi.mocked(getEnhancingParams).mockReturnValueOnce({ enhancingLevel: 100, teas, guzzlingBonus: 1 });
+        buildEnhancementModel.mockClear();
+        buildEnhancementModel.mockReturnValueOnce({
+            expectedTotalCost: 1000,
+            maxSinglePossibleLoss: 562,
+            perLevelOutcomeDistributions: [],
+            costPerAttempt: 562,
+            teaCostPerAttempt: 550,
+            protectionCostOnFailure: 0,
+        });
+        initializeBuilt();
+        const root = panel();
+        root.querySelector('#mwi-ror-mode').value = 'enhancement';
+        riskOfRuinUI._renderModeInputs();
+        root.querySelector('#mwi-ror-item').value = '/items/cheese_sword';
+
+        await riskOfRuinUI._compute();
+
+        expect(buildEnhancementModel.mock.calls[0][1].teas).toEqual(teas);
+        const text = root.querySelector('#mwi-ror-results').textContent;
+        expect(text).toMatch(/Cost per attempt \(materials and tea, every attempt\): 562/);
+        expect(text).toMatch(/Tea \(hourly cost spread per attempt\): 550/);
+    });
+
     test('rejects protect-from +1 because the game disables that action setting', async () => {
         dataManager.getInitClientData.mockImplementation(() => ({
             itemDetailMap: {
