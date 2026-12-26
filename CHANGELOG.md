@@ -6,6 +6,16 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased â€” branch `main`
 
+### Reply to the last person who whispered you
+
+A new setting, off by default, fills an empty chat box with "/w Name " for the last player who whispered you when you open the Whisper tab. Nothing is sent, and text you typed is never replaced.
+
+### Damage taken is filed under the right attack after a parry
+
+- Sim Accuracy and the lab stat check no longer put a hit under another attack or monster once you have parried.
+- Sim Accuracy says so instead of comparing damage taken in one build, zone or tier against a simulation of another.
+- The performance report names slow handlers instead of listing them all as `<id>`.
+
 ### Risk of Ruin counts rare drops and tea correctly
 
 - A dungeon chest now plays at its true average payout. Rare drops came up too often or too rarely, which skewed the ruin chance and the suggested share.
@@ -206,6 +216,7 @@ The watchlist, treasure tracker, transmute walk and Combat Sim key costs show â‰
 
 ### Smaller fixes on screen
 
+- The net worth chart hover box wraps long lines and stays inside the chart.
 - Combat Sim equipment names are no longer cut to a few letters on a phone.
 - The dungeon tracker's wave average and time left are right after a missed wave.
 - Opening another channel's mentions clears the first channel's badge.

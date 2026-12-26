@@ -2569,6 +2569,16 @@ function registerFeatures() {
             liveStop: true,
         },
         {
+            key: 'whisperBack',
+            name: 'Whisper Back',
+            category: 'Chat',
+            module: Guild.whisperBack,
+            async: false,
+            // initialize() bails on this setting, so the gate follows it; disable() removes every listener and fill
+            setting: 'chat_whisperBack',
+            liveStop: true,
+        },
+        {
             key: 'mentionTracker',
             name: 'Mention Tracker',
             category: 'Chat',

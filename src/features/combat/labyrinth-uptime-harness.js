@@ -479,14 +479,17 @@ function extractAttacks(ticks, opts) {
             // splat on the player, so nothing ever pays it off, and it would
             // sit at the head of the queue and take the label of the next hit
             // that lands. A monster has one swing in flight at a time, so when
-            // it swings again every older swing has resolved or was parried:
-            // keep only as many as this tick's splats still pay off, however
-            // late they arrive. (The outgoing direction nets its parries in
+            // it swings again every older swing has resolved or was parried.
+            // A splat normally arrives on the tick of its own swing, so this
+            // tick's splats belong to its new swings first; keep only as many
+            // older ones as the splats left over still pay off, however late
+            // they arrive. (The outgoing direction nets its parries in
             // `parryBalance` instead.)
             if (!playerAttacks && prevAtk !== undefined && Number.isFinite(atk) && atk > prevAtk) {
                 const resolving =
                     prevDefDmg !== undefined && ddmg !== null && ddmg > prevDefDmg ? ddmg - prevDefDmg : 0;
-                while (pending.length > resolving) pending.shift();
+                const fresh = nonDamaging.has(prevLabel || attacker.abilityHrid || 'autoAttack') ? 0 : atk - prevAtk;
+                while (pending.length > Math.max(0, resolving - fresh)) pending.shift();
             }
             // The attacker's swings drive cast share, labelled by the ability it
             // was preparing before the swing (the hit was cast by what came
