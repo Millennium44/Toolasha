@@ -344,6 +344,42 @@ describe('buildDungeonChestModel', () => {
         expect(totalProb).toBeCloseTo(1, 10);
     });
 
+    test('the sample averages what the drop table pays, rare drops included', () => {
+        // Rare rows of the live Chimerical Chest beside its guaranteed essence; one lucky or unlucky hit more
+        // of these is what used to move the whole sample's average
+        const table = [
+            { itemHrid: '/items/essence', dropRate: 1, minCount: 400, maxCount: 800 },
+            { itemHrid: '/items/essence', dropRate: 0.05, minCount: 2000, maxCount: 4000 },
+            { itemHrid: '/items/talon', dropRate: 0.02, minCount: 1, maxCount: 1 },
+            { itemHrid: '/items/tunic', dropRate: 0.003, minCount: 1, maxCount: 1 },
+            { itemHrid: '/items/staff', dropRate: 0.002, minCount: 1, maxCount: 1 },
+        ];
+        const prices = { essence: 300, talon: 7_000_000, tunic: 40_000_000, staff: 60_000_000 };
+        initData.openableLootDropMap['/items/chimerical_chest'] = table;
+        for (const [name, price] of Object.entries(prices)) {
+            itemDetails[`/items/${name}`] = {};
+            dropPrices[`/items/${name}`] = price;
+        }
+        const exact = table.reduce(
+            (sum, d) => sum + d.dropRate * ((d.minCount + d.maxCount) / 2) * dropPrices[d.itemHrid],
+            0
+        );
+        const exactVariance = table.reduce((sum, d) => {
+            const mean = (d.minCount + d.maxCount) / 2;
+            const square = mean ** 2 + ((d.maxCount - d.minCount + 1) ** 2 - 1) / 12;
+            return sum + dropPrices[d.itemHrid] ** 2 * (d.dropRate * square - (d.dropRate * mean) ** 2);
+        }, 0);
+
+        for (const rngSeed of [1, 2, 3, 4, 5, 6]) {
+            const { outcomeDistribution, cost } = buildDungeonChestModel('/items/chimerical_chest', { rngSeed });
+            const mean = outcomeDistribution.reduce((sum, o) => sum + o.prob * (o.net + cost), 0);
+            const variance = outcomeDistribution.reduce((sum, o) => sum + o.prob * (o.net + cost - mean) ** 2, 0);
+            expect(Math.abs(mean / exact - 1)).toBeLessThan(0.002);
+            // Even rolls must not flatten the swings the ruin figure is about
+            expect(Math.abs(variance / exactVariance - 1)).toBeLessThan(0.05);
+        }
+    });
+
     test('reduces maxSinglePossibleLoss by the guaranteed minimum payout, like a real chest', () => {
         marketPrices['/items/chimerical_entry_key'] = { ask: 1000, bid: 900 };
         marketPrices['/items/chimerical_chest_key'] = { ask: 2000, bid: 1800 };

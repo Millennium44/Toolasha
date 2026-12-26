@@ -5,7 +5,7 @@
  * rule off, so clearing one used to switch it off without the player typing a 0.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const saved = vi.hoisted(() => ({ values: {}, writes: [], listeners: [] }));
 
@@ -162,5 +162,46 @@ describe('bulk sell rule boxes', () => {
         vi.spyOn(bulkSell, '_stop').mockImplementation(() => {});
         bulkSell.cleanup();
         expect(saved.listeners).toEqual([]);
+    });
+});
+
+describe('the strip across a rebuild', () => {
+    afterEach(() => {
+        bulkSell._removePanel();
+        bulkSell.panelPosition = null;
+        vi.useRealTimers();
+    });
+
+    test('dragged, it comes back where it was left after the market was closed', () => {
+        vi.useFakeTimers();
+        document.body.innerHTML = '';
+        bulkSell.chip = null;
+        bulkSell.panelPosition = { left: 40, top: 50 };
+        bulkSell._buildPanel();
+        vi.runOnlyPendingTimers();
+        const element = bulkSell.chip;
+        element.getBoundingClientRect = () => ({
+            left: parseFloat(element.style.left),
+            top: parseFloat(element.style.top),
+        });
+        const press = (type, target, x, y) =>
+            target.dispatchEvent(new PointerEvent(type, { button: 0, clientX: x, clientY: y, bubbles: true }));
+        press('pointerdown', element, 45, 55);
+        press('pointermove', document, 205, 125);
+        press('pointerup', document, 205, 125);
+        expect([element.style.left, element.style.top]).toEqual(['200px', '120px']);
+
+        bulkSell._removePanel();
+        bulkSell._buildPanel();
+        vi.runOnlyPendingTimers();
+        expect(bulkSell.chip).not.toBe(element);
+        expect([bulkSell.chip.style.left, bulkSell.chip.style.top]).toEqual(['200px', '120px']);
+
+        // The strip taken down no longer follows the window; the one on the page does
+        element.style.left = '5000px';
+        bulkSell.chip.style.left = '5000px';
+        window.dispatchEvent(new Event('resize'));
+        expect(element.style.left).toBe('5000px');
+        expect(bulkSell.chip.style.left).not.toBe('5000px');
     });
 });

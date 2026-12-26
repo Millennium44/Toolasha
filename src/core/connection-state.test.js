@@ -119,4 +119,60 @@ describe('ConnectionState', () => {
         expect(connectionState.isConnected()).toBe(true);
         expect(connectionState.getState()).toBe('connected');
     });
+
+    test('a socket that closes while its login is still being handled stays disconnected', async () => {
+        const { default: connectionState } = await import('./connection-state.js');
+        const onReconnected = vi.fn();
+        const socket = {};
+        socketHandlers.get('open')({}, socket);
+        messageHandlers.get('init_character_data')({});
+        connectionState.on('reconnected', onReconnected);
+
+        // A takeover, or the player leaving for the character list, before data-manager has finished
+        socketHandlers.get('close')({ code: 1005, wasClean: true }, socket);
+        connectionState.handleCharacterInitialized({});
+
+        expect(connectionState.getState()).toBe('disconnected');
+        expect(onReconnected).not.toHaveBeenCalled();
+    });
+
+    test('a login finishing after the next socket opened does not answer for that socket', async () => {
+        const { default: connectionState } = await import('./connection-state.js');
+        const onReconnected = vi.fn();
+        connectionState.on('reconnected', onReconnected);
+        socketHandlers.get('open')({}, { label: 'first' });
+        messageHandlers.get('init_character_data')({});
+
+        socketHandlers.get('open')({}, { label: 'second' });
+        connectionState.handleCharacterInitialized({});
+        expect(connectionState.getState()).toBe('reconnecting');
+
+        messageHandlers.get('init_character_data')({});
+        expect(connectionState.isConnected()).toBe(true);
+        expect(onReconnected).toHaveBeenCalledTimes(2);
+    });
+
+    test("with no open ever seen, the last character's socket closing after a switch does not disconnect", async () => {
+        const { default: connectionState } = await import('./connection-state.js');
+        const first = { label: 'first' };
+        const second = { label: 'second' };
+        const login = messageHandlers.get('init_character_data');
+        login({}, { socket: first });
+        connectionState.handleCharacterInitialized({});
+
+        login({}, { socket: second });
+        socketHandlers.get('close')({ code: 1005, wasClean: true }, first);
+        connectionState.handleCharacterInitialized({});
+        expect(connectionState.getState()).toBe('connected');
+
+        // The socket that is live now still counts
+        socketHandlers.get('close')({ code: 1005, wasClean: true }, second);
+        expect(connectionState.getState()).toBe('disconnected');
+    });
+
+    test('a login whose message was never seen here still connects', async () => {
+        const { default: connectionState } = await import('./connection-state.js');
+        connectionState.handleCharacterInitialized({});
+        expect(connectionState.isConnected()).toBe(true);
+    });
 });

@@ -473,7 +473,7 @@ function processActionPanel(panel) {
 }
 
 /**
- * Redraw the button of every open production panel, once per burst of ledger changes.
+ * Redraw the button of every open production, enhancing and Alchemy panel, once per burst of ledger changes.
  * @returns {void}
  */
 function redrawPanelsForClaims() {
@@ -490,6 +490,7 @@ function redrawPanelsForClaims() {
         document.querySelectorAll('[class*="SkillActionDetail_enhancingComponent"]').forEach((panel) => {
             if (processedEnhancingPanels.has(panel)) updateEnhancementButton(panel);
         });
+        scheduleAlchemyUpdate();
     });
 }
 

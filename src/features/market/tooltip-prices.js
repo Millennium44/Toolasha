@@ -1668,7 +1668,8 @@ class TooltipPrices {
                 // Before a red "Selling wins" line, so the greens read first and the red stays about alchemy
                 const loser = container.querySelector('.mwi-selling-loser');
                 if (loser) loser.insertAdjacentHTML('beforebegin', lines);
-                else container.insertAdjacentHTML('beforeend', lines);
+                // Into the list under the heading, not beside it, where they would miss its smaller, indented text
+                else (container.lastElementChild || container).insertAdjacentHTML('beforeend', lines);
             } else {
                 const divided = !tooltipText.querySelector(`.${INSTEAD_SECTION_CLASS}`);
                 const div = dom.createStyledDiv(

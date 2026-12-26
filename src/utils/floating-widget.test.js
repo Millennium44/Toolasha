@@ -10,7 +10,7 @@
  * refuse.
  */
 
-import { describe, test, expect, vi } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('../core/config.js', () => ({
     default: {
@@ -158,6 +158,80 @@ describe('a main button sized to the widest label it will ever carry', () => {
 
         expect(widget.main.style.display).toBe('');
         expect(widget.main.textContent).toBe('▶ Go');
+    });
+});
+
+describe('a placed widget and the window', () => {
+    const viewport = (width, height) => {
+        window.innerWidth = width;
+        window.innerHeight = height;
+        window.dispatchEvent(new Event('resize'));
+    };
+    const at = (widget) => [widget.element.style.left, widget.element.style.top];
+    let widget;
+
+    /** A 300x40 strip, laid out where its own styles put it */
+    function place(options) {
+        widget = createFloatingWidget({ id: 'placed', ...options });
+        const { element } = widget;
+        Object.defineProperty(element, 'offsetWidth', { value: 300 });
+        Object.defineProperty(element, 'offsetHeight', { value: 40 });
+        element.getBoundingClientRect = () => ({
+            left: parseFloat(element.style.left),
+            top: parseFloat(element.style.top),
+        });
+        document.body.appendChild(element);
+        return element;
+    }
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        viewport(1200, 800);
+    });
+    afterEach(() => {
+        widget.remove();
+        vi.useRealTimers();
+        viewport(1024, 768);
+    });
+
+    test('it is brought back inside when the window shrinks', () => {
+        place({ position: { left: 880, top: 740 } });
+        vi.runAllTimers();
+        expect(at(widget)).toEqual(['880px', '740px']);
+
+        viewport(700, 400);
+        expect(at(widget)).toEqual(['400px', '360px']);
+    });
+
+    test('one never placed keeps to its right edge, and a removed one stops listening', () => {
+        const element = place({ right: '24px' });
+        viewport(700, 400);
+        expect(element.style.left).toBe('');
+        expect(element.style.right).toBe('24px');
+
+        element.style.left = '900px';
+        element.style.top = '10px';
+        widget.remove();
+        viewport(600, 400);
+        expect(element.style.left).toBe('900px');
+    });
+
+    test('pressing its background without dragging does not save where a small window put it', () => {
+        const onMove = vi.fn();
+        const element = place({ position: { left: 880, top: 740 }, onMove });
+        vi.runAllTimers();
+        viewport(700, 400);
+
+        const press = (type, target, x, y) =>
+            target.dispatchEvent(new PointerEvent(type, { button: 0, clientX: x, clientY: y, bubbles: true }));
+        press('pointerdown', element, 410, 370);
+        press('pointerup', document, 410, 370);
+        expect(onMove).not.toHaveBeenCalled();
+
+        press('pointerdown', element, 410, 370);
+        press('pointermove', document, 210, 170);
+        press('pointerup', document, 210, 170);
+        expect(onMove).toHaveBeenCalledWith({ left: 200, top: 160 });
     });
 });
 
