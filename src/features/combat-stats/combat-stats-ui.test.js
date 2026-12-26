@@ -64,7 +64,11 @@ vi.mock('../../core/config.js', () => ({
         COLOR_TEXT_SECONDARY: '#999',
         COLOR_TOOLTIP_PROFIT: '#5f5',
         getSetting: () => true,
-        getSettingValue: (key, fallback) => (key === 'combatStatsChatMessage' ? mocks.template : (fallback ?? null)),
+        getSettingValue: (key, fallback) => {
+            if (key === 'combatStatsChatMessage') return mocks.template;
+            if (key === 'mobileMode' && mocks.mobileMode) return mocks.mobileMode;
+            return fallback ?? null;
+        },
         setSettingValue: vi.fn((key, value) => {
             if (key === 'combatStatsChatMessage') mocks.template = value;
         }),
@@ -212,6 +216,8 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const popup = () => document.querySelector('.toolasha-combat-stats-popup');
 const picker = () => document.querySelector('.toolasha-combat-stats-session-picker');
+/** The cards as last drawn: a redraw replaces them inside the window that stays */
+const drawn = () => popup().querySelector('.toolasha-combat-stats-body').lastElementChild;
 
 beforeEach(() => {
     mocks.live = {
@@ -277,12 +283,14 @@ describe('the popup follows the pricing mode', () => {
 
     test.each(['profitCalc_pricingMode', 'profitCalc_keyPricingMode'])('%s redraws it, once', async (key) => {
         await combatStatsUI.showPopup();
-        const before = popup();
+        const opened = popup();
+        const before = drawn();
 
         fire(key);
         await flush();
 
-        expect(popup()).not.toBe(before);
+        expect(popup()).toBe(opened);
+        expect(drawn()).not.toBe(before);
         expect(document.querySelectorAll('.toolasha-combat-stats-popup')).toHaveLength(1);
         expect(settingListeners[key]).toHaveLength(1);
     });
@@ -292,19 +300,19 @@ describe('the popup follows the pricing mode', () => {
             for (const cb of [...(dataListeners.expected_value_initialized || [])]) cb();
         };
         await combatStatsUI.showPopup();
-        const opened = popup();
+        const opened = drawn();
 
         recomputed();
         await flush();
-        expect(popup()).toBe(opened);
+        expect(drawn()).toBe(opened);
 
         fire('profitCalc_pricingMode');
         await flush();
-        const switched = popup();
+        const switched = drawn();
         recomputed();
         await flush();
 
-        expect(popup()).not.toBe(switched);
+        expect(drawn()).not.toBe(switched);
         expect(dataListeners.expected_value_initialized).toHaveLength(1);
     });
 
@@ -1452,5 +1460,215 @@ describe('a drop with no market price', () => {
         const rows = [...popup().querySelectorAll('[title*="not fully priced"]')].map((row) => row.textContent);
         expect(rows.map((text) => text.split(':')[0])).toEqual(['Income', 'Daily Income', 'Daily Profit']);
         expect(rows.every((text) => text.endsWith(' *'))).toBe(true);
+    });
+});
+
+describe('the window updates live', () => {
+    const tick = () => vi.advanceTimersByTimeAsync(2000);
+    const open = async () => {
+        await combatStatsUI.showPopup();
+    };
+    const income = () => popup().querySelector('[data-section="LiveGuy|Consumable Costs"]');
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        mocks.mobileMode = null;
+    });
+
+    afterEach(() => {
+        combatStatsUI.closePopup();
+        mocks.interrupted = false;
+        mocks.mobileMode = null;
+        vi.useRealTimers();
+    });
+
+    test('redraws the run as it goes, keeping the window, scroll position and opened sections', async () => {
+        await open();
+        const window_ = popup();
+        income().click();
+        const body = popup().querySelector('.toolasha-combat-stats-body');
+        body.scrollTop = 40;
+        const before = drawn();
+
+        mocks.live.players[0].loot = { 1: { itemHrid: '/items/coin', count: 123456 } };
+        await tick();
+
+        expect(popup()).toBe(window_);
+        expect(drawn()).not.toBe(before);
+        expect(income().dataset.open).toBe('1');
+        expect(income().textContent).toContain('▼');
+        expect(body.textContent).toContain('123K');
+        expect(body.scrollTop).toBe(40);
+    });
+
+    test('Copy and Chat read the run as redrawn, not as first opened', async () => {
+        const writeText = vi.fn(async () => {});
+        vi.stubGlobal('navigator', { clipboard: { writeText } });
+        await open();
+        mocks.live.players[0].loot = { 1: { itemHrid: '/items/coin', count: 123456 } };
+        await tick();
+
+        [...popup().querySelectorAll('button')].find((b) => b.textContent.includes('Copy')).click();
+
+        expect(writeText.mock.calls[0][0]).toContain('123K');
+    });
+
+    test.each([
+        ['the tab is hidden', () => vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)],
+        [
+            'text in it is selected',
+            () => vi.spyOn(window, 'getSelection').mockReturnValue({ isCollapsed: false, anchorNode: drawn() }),
+        ],
+        ['a press is held in it', () => popup().dispatchEvent(new Event('pointerdown', { bubbles: true }))],
+        ['the chat picker is open', () => popup().querySelector('.toolasha-combat-chat-caret').click()],
+    ])('holds off while %s', async (_name, disturb) => {
+        await open();
+        const before = drawn();
+        disturb();
+
+        await tick();
+
+        expect(drawn()).toBe(before);
+    });
+
+    test('holds off while the pointer rests on a row with a note, not on a card', async () => {
+        await open();
+        const over = (el) => el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+        const row = drawn().querySelector('[data-section="LiveGuy|Consumable Costs"]');
+        row.title = 'a note';
+        over(row);
+        const before = drawn();
+        await tick();
+        expect(drawn()).toBe(before);
+
+        over(drawn().querySelector('[data-card]'));
+        await tick();
+        expect(drawn()).not.toBe(before);
+    });
+
+    test('a tap on a row with a note does not hold the redraw', async () => {
+        await open();
+        const row = drawn().querySelector('[data-section="LiveGuy|Consumable Costs"]');
+        row.title = 'a note';
+        row.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'touch' }));
+        row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+        const before = drawn();
+
+        await tick();
+
+        expect(drawn()).not.toBe(before);
+    });
+
+    test('each drop list keeps its own scroll through a redraw', async () => {
+        const loot = { 1: { itemHrid: '/items/coin', count: 5 } };
+        mocks.live.players = [player('LiveGuy', 5, true), player('Other', 7)].map((p) => ({ ...p, loot }));
+        await open();
+        const list = (name) => popup().querySelector(`[data-drop-list="${name}"]`);
+        list('LiveGuy').scrollTop = 30;
+        list('Other').scrollTop = 70;
+        // Setting it may itself count as scrolling
+        await tick();
+        const before = drawn();
+
+        await tick();
+
+        expect(drawn()).not.toBe(before);
+        expect([list('LiveGuy').scrollTop, list('Other').scrollTop]).toEqual([30, 70]);
+    });
+
+    test.each(['wheel', 'touchmove', 'scroll'])('holds off just after a %s in a drop list', async (type) => {
+        await open();
+        const before = drawn();
+        await vi.advanceTimersByTimeAsync(1500);
+        popup().querySelector('[data-drop-list]').dispatchEvent(new Event(type));
+
+        await vi.advanceTimersByTimeAsync(500);
+        expect(drawn()).toBe(before);
+
+        await tick();
+        expect(drawn()).not.toBe(before);
+    });
+
+    test('the chat picker opened after a redraw previews the new figures, and does not drag', async () => {
+        await open();
+        mocks.live.players[0].loot = { 1: { itemHrid: '/items/coin', count: 123456 } };
+        await tick();
+        const built = vi.spyOn(combatStatsUI, 'buildChatMessageFor');
+
+        popup().querySelector('.toolasha-combat-chat-caret').click();
+
+        expect(built.mock.calls.at(-1)[0]).toBe(combatStatsUI.playerStats[0]);
+        expect(popup().querySelector('.toolasha-combat-chat-popover').dataset.dragIgnore).toBe('');
+    });
+
+    test('a release lets it go again, and an archived run is left alone', async () => {
+        await open();
+        popup().dispatchEvent(new Event('pointerdown', { bubbles: true }));
+        document.dispatchEvent(new Event('pointerup'));
+        const before = drawn();
+        await tick();
+        expect(drawn()).not.toBe(before);
+
+        combatStatsUI.viewing = ARCHIVED.key;
+        await combatStatsUI.showPopup();
+        const archived = drawn();
+        await tick();
+        expect(drawn()).toBe(archived);
+    });
+
+    test('a new run redraws the archive list and header too', async () => {
+        await open();
+        const header = picker();
+        mocks.live = { ...mocks.live, combatStartTime: '2026-08-06T10:00:00Z' };
+
+        await tick();
+        await vi.advanceTimersByTimeAsync(1);
+
+        expect(picker()).not.toBe(header);
+    });
+
+    test.each([
+        ['close', () => combatStatsUI.closePopup()],
+        ['cleanup', () => combatStatsUI.cleanup()],
+    ])('%s stops the timer and drops every listener', async (_name, end) => {
+        const added = vi.spyOn(window, 'addEventListener');
+        const removed = vi.spyOn(window, 'removeEventListener');
+        const onDocument = vi.spyOn(document, 'addEventListener');
+        const offDocument = vi.spyOn(document, 'removeEventListener');
+        await open();
+        const listeners = (spy) =>
+            spy.mock.calls.filter(([type]) => ['resize', 'pointerup', 'pointercancel'].includes(type));
+
+        end();
+
+        expect(combatStatsUI.liveTimer).toBe(null);
+        expect(popup()).toBe(null);
+        for (const [type, fn] of listeners(onDocument)) {
+            expect(offDocument.mock.calls.some(([t, f]) => t === type && f === fn)).toBe(true);
+        }
+        const resize = listeners(added).filter(([, fn]) => String(fn).includes('fitHeight'));
+        expect(resize).toHaveLength(1);
+        expect(removed.mock.calls.some(([, f]) => f === resize[0][1])).toBe(true);
+    });
+
+    test('elsewhere than a phone it floats with no backdrop, a drag handle and a resize grip', async () => {
+        await open();
+        expect(document.querySelector('.toolasha-combat-stats-overlay')).toBe(null);
+        expect(popup().style.position).toBe('fixed');
+        expect(popup().querySelector('.toolasha-resize-grip')).not.toBe(null);
+        expect(popup().querySelector('h2').parentElement.style.cursor).toBe('move');
+    });
+
+    test('on a phone it stays the full-screen modal, and still updates', async () => {
+        mocks.mobileMode = 'on';
+        await open();
+        expect(document.querySelector('.toolasha-combat-stats-overlay')).not.toBe(null);
+        expect(popup().querySelector('.toolasha-resize-grip')).toBe(null);
+        expect(popup().style.position).toBe('');
+        const before = drawn();
+
+        await tick();
+
+        expect(drawn()).not.toBe(before);
     });
 });

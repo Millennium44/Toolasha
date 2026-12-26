@@ -504,6 +504,7 @@ vi.mock('../../core/settings-storage.js', () => ({
             if (sharedRecord.fail) throw new Error('storage closed');
         },
         reconcileKeyMigrationState: async () => {},
+        backupSecretsNotice: async () => mocks.secretsNotice ?? '',
         exportSettings: async () => '{}',
         importSettings: async () => null,
         resetToDefaults: async () => {
@@ -2382,6 +2383,23 @@ describe('restoring a backup says whether it worked', () => {
         expect(button.textContent).toBe('Saved ✓');
         expect(mocks.downloads.at(-1)).not.toContain('incomplete');
         expect(globalThis.alert).not.toHaveBeenCalled();
+    });
+
+    test('Back Up Everything says when the file holds a credential, before and after saving', async () => {
+        const host = document.createElement('div');
+        settingsUI.addUtilityButtons(host);
+        const button = [...host.querySelectorAll('button')].find((el) => el.textContent.includes('Back Up Everything'));
+        expect(button.title).toContain('GitHub token');
+        document.body.innerHTML = '';
+        await settingsUI.handleFullBackup(button);
+        expect(document.body.textContent).not.toContain('plain text');
+        mocks.secretsNotice = 'This file holds your token, in plain text.';
+        try {
+            await settingsUI.handleFullBackup(button);
+        } finally {
+            mocks.secretsNotice = '';
+        }
+        expect(document.body.textContent).toContain('This file holds your token, in plain text.');
     });
 
     test('a restore that latched stores is logged as a restore prompt naming them', async () => {

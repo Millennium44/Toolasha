@@ -457,6 +457,59 @@ describe('the Buy Missing Materials button', () => {
 
         expect(state.openMaterialsList).not.toHaveBeenCalled();
     });
+
+    const pressBuy = async (section) => {
+        findBuyButton(section).click();
+        await Promise.resolve();
+        await Promise.resolve();
+    };
+    const notes = (section) =>
+        [...section.querySelectorAll('.mwi-crafting-plan-buy-note')].map((note) => note.textContent);
+    const line = (itemHrid, missing, isTradeable = true) => ({
+        itemHrid,
+        itemName: itemHrid,
+        missing,
+        required: 10,
+        isTradeable,
+    });
+
+    test('says so beside the button when nothing is missing any more, once however often pressed', async () => {
+        state.plan = craftPlanBuying('/items/wood', 'Wood', 100);
+        state.missing = [line('/items/wood', 0)];
+
+        const section = buildPlanUI('/actions/crafting/wooden_bow');
+        expect(notes(section)).toEqual([]);
+        await pressBuy(section);
+        await pressBuy(section);
+
+        expect(notes(section)).toEqual(['Nothing to buy: you have it all']);
+        expect(findBuyButton(section).nextElementSibling.className).toBe('mwi-crafting-plan-buy-note');
+    });
+
+    test('tells missing-but-unsold apart from having it all', async () => {
+        state.plan = craftPlanBuying('/items/wood', 'Wood', 100);
+        state.missing = [line('/items/wood', 0), line('/items/bound_soul', 3, false)];
+
+        const section = buildPlanUI('/actions/crafting/wooden_bow');
+        await pressBuy(section);
+
+        expect(notes(section)).toEqual(["Nothing to buy: what's missing isn't sold on the market"]);
+        expect(state.openMaterialsList).not.toHaveBeenCalled();
+    });
+
+    test('takes the line away once a press opens the shopping trip, unsold lines or not', async () => {
+        state.plan = craftPlanBuying('/items/wood', 'Wood', 100);
+        state.missing = [];
+        const section = buildPlanUI('/actions/crafting/wooden_bow');
+        await pressBuy(section);
+        expect(notes(section)).toHaveLength(1);
+
+        state.missing = [line('/items/wood', 5), line('/items/bound_soul', 3, false)];
+        await pressBuy(section);
+
+        expect(notes(section)).toEqual([]);
+        expect(state.openMaterialsList).toHaveBeenCalledTimes(1);
+    });
 });
 
 describe('the crafting plan and the reservation ledger', () => {

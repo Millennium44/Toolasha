@@ -4118,6 +4118,8 @@ class Storage {
      * @param {boolean} [options.strictFolds] - Abort the store rather than replace a key when its fold fails
      * @param {{values: Object, failedFolds: Array<string>}} [options.writeReport] - Optional result sink;
      *   values are published only at commit, failed folds name keys that forced an abort
+     * @param {{unsettled?: boolean}} [options.attempt] - Set `unsettled: true` when the write was given up on: it
+     *   counts as 0 written and may still land
      * @returns {Promise<number>} Number of entries successfully written
      */
     async putAll(storeName, entries, options = {}) {
@@ -4143,7 +4145,8 @@ class Storage {
      *   commits?: Record<string, {landed: boolean}>}} [options] - Restore/bookkeeping write exemption, the keys whose
      *   value is folded into the stored copy (see `set`), and their queued writes' commit records (a folded key
      *   whose commit landed meanwhile is not folded again)
-     * @param {{offline?: boolean}} [options.attempt] - Set `offline: true` when no connection let it try at all
+     * @param {{offline?: boolean, unsettled?: boolean}} [options.attempt] - Set `offline: true` when no connection let
+     *   it try at all, `unsettled: true` when the write was given up on and may still land
      * @returns {Promise<Array<string>>} The keys that were written
      * @private
      */
@@ -4180,9 +4183,12 @@ class Storage {
             return [];
         }
 
-        return this._guardedWrite('putAll', `${keys.length} keys`, storeName, [], () =>
+        const unsettled = [];
+        const written = await this._guardedWrite('putAll', `${keys.length} keys`, storeName, unsettled, () =>
             this._runPutAll(storeName, entries, keys, options.folds || null, options)
         );
+        if (written === unsettled && options.attempt) options.attempt.unsettled = true;
+        return written;
     }
 
     /**
