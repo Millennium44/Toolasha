@@ -1533,6 +1533,15 @@ describe('route rates — every action of a skill, locked ones included', () => 
         const afterReprice = calls;
         await repriced.routeRates('/skills/cooking');
         expect(calls - afterReprice).toBe(1);
+
+        // Route rates bounded at another share of the traded volume are measured again
+        liquidity.share = 0.5;
+        try {
+            await repriced.routeRates('/skills/cooking');
+            expect(calls - afterReprice).toBe(2);
+        } finally {
+            delete liquidity.share;
+        }
     });
 });
 

@@ -104,6 +104,12 @@ describe('cachedStats and a pricing-setting change', () => {
         expect(actionPanelSort.getCachedStats('/actions/milking/cow')).toBeNull();
     });
 
+    test('so does a new share of traded volume: the pinned page holds rates capped at the old one', () => {
+        cacheSomething();
+        writePricingSetting('profitCalc_liquidityShare');
+        expect(actionPanelSort.getCachedStats('/actions/milking/cow')).toBeNull();
+    });
+
     test('so does switching Craft, which prices an upgrade item at its crafting cost', () => {
         cacheSomething();
         writePricingSetting('profitCalc_craftUpgradeItems');

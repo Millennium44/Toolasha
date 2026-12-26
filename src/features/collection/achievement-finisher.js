@@ -126,13 +126,7 @@ const READINESS_EVENTS = [
 ];
 
 /** Toolasha settings that change a buy cost (the rest of the pricing rule is in the cache's `pricingStamp`) */
-const READINESS_SETTINGS = [
-    'profitCalc_pricingMode',
-    'profitCalc_patientTickBuy',
-    'profitCalc_patientTickSell',
-    // How much of a week's volume a route may buy
-    'profitCalc_liquidityShare',
-];
+const READINESS_SETTINGS = ['profitCalc_pricingMode', 'profitCalc_patientTickBuy', 'profitCalc_patientTickSell'];
 
 /** Settings that decide whether, and from where, an output's sell volume can be measured */
 const VOLUME_SETTINGS = [
