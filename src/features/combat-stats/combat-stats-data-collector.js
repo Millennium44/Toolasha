@@ -126,6 +126,13 @@ const COMBAT_STORE = 'combatStats';
 const DISCARD_LEGACY = { migrate: 'discard' };
 
 /**
+ * How every `latestCombatRun` write is made: a fold that answers the new value. Replacing this record loses the
+ * run it held unless the archive of that run lands too, and the archive reads before it writes, which a closing
+ * page drops. As a fold, this write is dropped with it. Every write needs it: the newest one brings its own fold.
+ */
+const KEEP_WITH_ARCHIVE = { fold: (_stored, value) => value };
+
+/**
  * Stored shape of the trackers that carries a wall-clock `startTime` plus the
  * time deliberately left out of the rate (`excludedMs`), the last snapshot
  * reconciled (`lastSnapshotAt`) and the battle-traffic clock (`trafficAt`,
@@ -407,7 +414,7 @@ class CombatStatsDataCollector {
         try {
             if (!owner || !(await storeReadable(LATEST_RUN_KEY))) return;
             if (dataManager.getCurrentCharacterId() !== owner || this.latestCombatData !== session) return;
-            await storage.set(scopedFor(LATEST_RUN_KEY, owner), session, COMBAT_STORE);
+            await storage.set(scopedFor(LATEST_RUN_KEY, owner), session, COMBAT_STORE, false, KEEP_WITH_ARCHIVE);
         } catch (error) {
             console.error('[Combat Stats] Could not persist the interrupted-connection mark:', error);
         }
@@ -1533,7 +1540,8 @@ class CombatStatsDataCollector {
             // loot, xp and party roster under the arriving character.
             if (currentCharacterId && (await storeReadable(LATEST_RUN_KEY))) {
                 if (dataManager.getCurrentCharacterId() !== currentCharacterId) return;
-                await storage.set(scopedFor(LATEST_RUN_KEY, currentCharacterId), combatData, COMBAT_STORE);
+                const runKey = scopedFor(LATEST_RUN_KEY, currentCharacterId);
+                await storage.set(runKey, combatData, COMBAT_STORE, false, KEEP_WITH_ARCHIVE);
             }
 
             // Save the tracking state (player and party alike) once per wave
