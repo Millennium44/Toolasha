@@ -148,6 +148,8 @@ function tileHrids(grid) {
 
 describe('alchemy item sort', () => {
     beforeEach(async () => {
+        // Pricing stops and resumes later past a time budget: a slow runner would sort half the tiles
+        vi.spyOn(performance, 'now').mockReturnValue(0);
         storageMock.reset();
         dataManagerEvents.clear();
         profitAnswers.clear();

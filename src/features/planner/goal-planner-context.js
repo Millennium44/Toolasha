@@ -52,6 +52,7 @@ import {
     needsVolumeLookup,
     volumeCooldownMs,
     volumeSource,
+    liquidityShare,
 } from './market-liquidity.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { computeBestCraftingPlan } from '../crafting-plan/crafting-plan-calculator.js';
@@ -93,6 +94,8 @@ const MAX_PRICING_REDOS = 2;
 const VOLUME_BATCH = 6;
 /** How far a batch grows while the pool knows nothing: the history cache still holds what one batch asked */
 const VOLUME_BATCH_MAX = 48;
+/** What bounded rates were worked out under: the history pool, and the share of its volume one seller takes */
+const volumeBasis = () => `${volumeSource()}|${liquidityShare()}`;
 /** How many held items the enhancing XP rate ranks, highest item level first */
 const ENHANCING_XP_CANDIDATES = 25;
 
@@ -916,7 +919,7 @@ function createVolumeBounds(measured) {
     };
     unsettleSales();
     /** Which pool the bounds so far were made from */
-    let source = volumeSource();
+    let source = volumeBasis();
 
     let checked = measured.ironCow;
     /** Every rate was asked about and nothing was known: a volume the training turns up later does not unsay it */
@@ -969,7 +972,7 @@ function createVolumeBounds(measured) {
          * @returns {Array<string>|null} Actions whose training margin is back to its quote; null when nothing moved
          */
         followSource() {
-            const now = volumeSource();
+            const now = volumeBasis();
             if (now === source || measured.ironCow) return null;
             source = now;
             for (const entry of entries) Object.assign(entry, { bounded: null, marked: null, settled: false });
@@ -1849,7 +1852,7 @@ async function priceContext(measureRates) {
         // when the player presses Optimize route; memoised with the rest of this pricing, so Refresh
         // (a new context) is what re-measures it, or a change of the pool that says how fast things sell
         routeRates: (skillHrid, { onProgress } = {}) => {
-            const key = `${skillHrid}|${volumeSource()}`;
+            const key = `${skillHrid}|${volumeBasis()}`;
             // Everyone waiting on this skill's one measurement hears about it, not only whoever
             // started it: a second press joins the sweep already running and must not sit on a
             // line that never moves. Each listener is its caller's own.
@@ -1871,7 +1874,7 @@ async function priceContext(measureRates) {
                     try {
                         const rates = await onSteadyInputs(() => measureRouteRates(skillHrid, tell));
                         // Measured again under another pool than the one it is filed under
-                        if (`${skillHrid}|${volumeSource()}` !== key) routeCache.delete(key);
+                        if (`${skillHrid}|${volumeBasis()}` !== key) routeCache.delete(key);
                         return rates;
                     } catch (error) {
                         // A failed measurement is not remembered: the next press tries again

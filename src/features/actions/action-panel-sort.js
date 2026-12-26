@@ -22,6 +22,8 @@ const PRICING_VALUE_SETTING_KEYS = Object.freeze([
     IRONCOW_VALUATION_SETTING,
     'profitCalc_excludeSellTax',
     'profitCalc_craftUpgradeItems',
+    // The pinned page caches volume-capped rates here
+    'profitCalc_liquidityShare',
 ]);
 
 /** Sort modes the toolbar button cycles through; anything else stored is treated as 'default' */

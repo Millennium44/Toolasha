@@ -417,9 +417,18 @@ describe('rankProductionArbitrage', () => {
         await rankProductionArbitrage();
         expect(calculator.calls).toHaveLength(18);
 
+        // And the share of traded volume the rows were capped at
+        settings.profitCalc_liquidityShare = 50;
+        await rankProductionArbitrage();
+        expect(calculator.calls).toHaveLength(21);
+        await rankProductionArbitrage();
+        expect(calculator.calls).toHaveLength(21);
+        delete settings.profitCalc_liquidityShare;
+        await rankProductionArbitrage();
+
         // And nothing else
         await rankProductionArbitrage();
-        expect(calculator.calls).toHaveLength(18);
+        expect(calculator.calls).toHaveLength(24);
     });
 
     test('a second call while the first runs joins it', async () => {

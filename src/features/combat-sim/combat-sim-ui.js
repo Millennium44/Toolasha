@@ -144,6 +144,7 @@ import { MIRROR_ITEM_HRID, mirrorsToBuy } from '../../utils/mirror-route.js';
 import {
     budgetPartialCostText,
     ladderSentence,
+    noBuyersSentence,
     partialCostFlagHtml,
     partialCostMarkHtml,
     partialCostOf,
@@ -1797,8 +1798,9 @@ export function upgradeCostCell(result) {
         return { text: 'free', color: '#4caf50', title: 'Costs nothing up front.' };
     }
     const ladder = result?.costDetail?.ladder;
-    if (ladder) return { text: formatKMB(cost), color: null, title: ladderSentence(ladder) };
-    return { text: formatKMB(cost), color: null, title: '' };
+    const unbid = noBuyersSentence(result?.costDetail);
+    const title = [ladder ? ladderSentence(ladder) : '', unbid].filter(Boolean).join(' ');
+    return { text: formatKMB(cost), color: null, title };
 }
 
 /**
@@ -18470,7 +18472,9 @@ class CombatSimUI {
 
         // A replaced or freed piece with no sale price adds nothing to the credit; "resale credit 0" alone would
         // read as a sale that happened to fetch nothing
-        const unsellable = (detail?.credits || []).filter((credit) => credit.noSalePrice);
+        const unbid = noBuyersSentence(detail);
+        if (unbid) parts.push(`<span style="color:#ff9800;">${escapeAttribute(unbid)}</span>`);
+        const unsellable = (detail?.credits || []).filter((credit) => credit.noSalePrice && !credit.noBuyers);
         if (unsellable.length) {
             parts.push(
                 `<span style="color:#ff9800;">No sale price for ${unsellable

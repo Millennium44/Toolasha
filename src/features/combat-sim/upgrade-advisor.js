@@ -3478,7 +3478,7 @@ function freedPiecesCredit(candidate, spend) {
             hrid: item.hrid,
             enhancementLevel: item.enhancementLevel || 0,
             price: sellValue(item.hrid, item.enhancementLevel || 0),
-            ...(hasSalePrice(item.hrid, item.enhancementLevel || 0) ? {} : { noSalePrice: true }),
+            ...unsoldFlags(item.hrid, item.enhancementLevel || 0),
         }));
     const rawCredit = entries.reduce((sum, entry) => sum + entry.price, 0);
     const credit = Math.min(rawCredit, Math.max(0, spend));
@@ -3789,9 +3789,10 @@ function enhancementMarketTrade(candidate) {
         enhancementLevel: candidate.currentLevel || 0,
     });
     if (!(sold?.price > 0) || sold.production) return null;
-    const proceeds = saleProceeds(sold);
+    const { noBuyers } = resolveSale(candidate.currentHrid, candidate.currentLevel || 0);
+    const proceeds = noBuyers ? 0 : saleProceeds(sold);
     const { credit, capped } = capEnhancementCredit(buy, proceeds);
-    return { buy, proceeds, grossSell: sold.price, credit, capped };
+    return { buy, proceeds, grossSell: noBuyers ? 0 : sold.price, credit, capped, ...(noBuyers ? { noBuyers } : {}) };
 }
 
 /**
@@ -4037,7 +4038,7 @@ function resolveRefineRoute(itemHrid, targetLevel, gameData, { isSelf = true, ca
             target > copy.level ? calculateDirectEnhancementCost(itemHrid, copy.level, target, gameData) : 0;
         if (enhance == null) continue;
         // A bag copy another loadout wears is refined out of that loadout: it costs its resale
-        const price = materials.cost + Math.max(0, enhance) + (copy.claimed ? sellValue(baseHrid, copy.level) : 0);
+        const price = materials.cost + Math.max(0, enhance) + (copy.claimed ? keepValue(baseHrid, copy.level) : 0);
         // Compared after resale: a worn base that is refined is not sold, so it costs what it would have
         // fetched on top. That also settles a tie in favor of a spare of the same level.
         const net = price + (copy.taken ? sellValue(baseHrid, copy.level) : 0);
@@ -4102,7 +4103,7 @@ function resolveRefineRoute(itemHrid, targetLevel, gameData, { isSelf = true, ca
             isSelf: true,
             baseCost: 0,
             // Inside the price already; named so the materials and the total can be told apart
-            ...(best.copy.claimed ? { claimed: true, claimedForfeit: sellValue(baseHrid, best.copy.level) } : {}),
+            ...(best.copy.claimed ? { claimed: true, claimedForfeit: keepValue(baseHrid, best.copy.level) } : {}),
             refine: {
                 baseHrid,
                 materialCost: materials.cost,
@@ -4353,7 +4354,7 @@ function mirrorHeldInputs(itemHrid, { isSelf = true, candidate = null } = {}) {
         .filter((copy) => !copy.equipped || copy.taken)
         .map((copy) => ({
             level: copy.level,
-            forfeit: copy.taken || copy.claimed ? sellValue(itemHrid, copy.level) : 0,
+            forfeit: copy.claimed ? keepValue(itemHrid, copy.level) : copy.taken ? sellValue(itemHrid, copy.level) : 0,
             piece: copy.taken ? { hrid: itemHrid, level: copy.level } : null,
             claimed: copy.claimed,
             taken: copy.taken,
@@ -4559,7 +4560,9 @@ function withSaleTaxOf(candidate, read) {
 }
 
 /**
- * The sell-side price of a piece, null when it cannot be sold at all.
+ * What a piece is worth to its owner on the sell side: the sale-side figure, a +0 with no quote answering with
+ * what it costs to craft. This is the value of keeping a piece, and what a loadout loses when a row takes its
+ * copy; what selling it would actually bring is {@link resolveSale}.
  *
  * With no quote the resolver answers a +0 with what it costs to craft. For gear the market does not take (a
  * refined cape) that is no sale: nobody can pay it, so the piece is worth nothing as a trade-in, as it already
@@ -4568,9 +4571,52 @@ function withSaleTaxOf(candidate, read) {
  * @param {number} level - Enhancement level
  * @returns {Object} As `resolveItemPrice`
  */
-function resolveSale(hrid, level) {
+function resolveKeep(hrid, level) {
     const resolved = resolveItemPrice(hrid, { context: 'profit', side: 'sell', enhancementLevel: level });
     return resolved?.production && isSelfEnhancedItem(hrid) ? { ...resolved, price: null, missing: true } : resolved;
+}
+
+/**
+ * The sell-side price of a piece, null when it cannot be sold.
+ *
+ * Tradable +0 gear nobody is bidding on brings nothing back, whatever figure stands in for the empty side of its
+ * book: its craft cost, the official value, or (selling at the ask) somebody else's unfilled listing. A custom
+ * price still stands, as the player's own answer. Enhanced levels are as `resolveKeep` reads them.
+ * @param {string} hrid - Item HRID
+ * @param {number} level - Enhancement level
+ * @returns {Object} As `resolveItemPrice`, with `noBuyers` when there is no bid
+ */
+function resolveSale(hrid, level) {
+    const resolved = resolveKeep(hrid, level);
+    if (level > 0 || resolved?.custom || isSelfEnhancedItem(hrid)) return resolved;
+    let noBuyers = Boolean(resolved?.production);
+    if (!noBuyers) {
+        const book = getItemPrices(hrid, 0);
+        noBuyers = Boolean(book) && !(book.bid > 0 && !book.bidEstimated);
+    }
+    return noBuyers ? { ...resolved, price: null, missing: true, production: false, noBuyers: true } : resolved;
+}
+
+/**
+ * The marks a credit line carries when its piece brings nothing back.
+ * @param {string} hrid - Item HRID
+ * @param {number} level - Enhancement level
+ * @returns {{noSalePrice?: true, noBuyers?: true}} Empty when it can be sold
+ */
+function unsoldFlags(hrid, level) {
+    if (hasSalePrice(hrid, level)) return {};
+    return resolveSale(hrid, level).noBuyers ? { noSalePrice: true, noBuyers: true } : { noSalePrice: true };
+}
+
+/**
+ * What using a copy another loadout wears costs: {@link resolveKeep}'s figure after tax. That loadout loses the
+ * piece, so it is not free merely because nobody would buy it.
+ * @param {string} hrid - Item HRID
+ * @param {number} level - Enhancement level
+ * @returns {number} Value, 0 when unpriced
+ */
+function keepValue(hrid, level) {
+    return saleProceeds(resolveKeep(hrid, level));
 }
 
 /**
@@ -4894,7 +4940,13 @@ function heldSwapCopy(itemHrid, targetLevel, isSelf, candidate = null) {
         .map((copy) => ({
             ...copy,
             ...(owned ? { claimed: false, owned: true } : {}),
-            forfeit: !owned && (copy.claimed || copy.taken) ? sellValue(itemHrid, copy.level) : 0,
+            forfeit: owned
+                ? 0
+                : copy.claimed
+                  ? keepValue(itemHrid, copy.level)
+                  : copy.taken
+                    ? sellValue(itemHrid, copy.level)
+                    : 0,
             atLevel: copiesAtLevel(held, copy.level, owned),
         }));
     // Cheapest first; among equals the lowest sufficient level, the best-fitting spare
@@ -4931,7 +4983,7 @@ function resolveSelfEnhancePrice(itemHrid, targetLevel, gameData, { isSelf = tru
     const plan = planSelfEnhance(targetLevel, marked);
     // Enhancing a copy another loadout wears takes it out of that loadout (its resale is forfeited); a copy
     // the row takes off is spent instead, so its sale is withheld from the row's credit
-    const forfeit = plan.copy?.claimed ? sellValue(itemHrid, plan.copy.level) : 0;
+    const forfeit = plan.copy?.claimed ? keepValue(itemHrid, plan.copy.level) : 0;
     const consumed = plan.copy?.taken ? [{ hrid: itemHrid, level: plan.copy.level }] : [];
     const ladder = {
         itemHrid,
@@ -5676,6 +5728,7 @@ function explainUpgradeCostAtTax(candidate, gameData, isSelf) {
                 enhancementLevel: entry.enhancementLevel,
                 price: entry.price,
                 ...(entry.noSalePrice ? { noSalePrice: true } : {}),
+                ...(entry.noBuyers ? { noBuyers: true } : {}),
             })),
         ],
         credit: (detail.credit || 0) + freed.credit,
@@ -5698,6 +5751,9 @@ function explainUpgradeCostRoutes(candidate, gameData, isSelf) {
     if (!mirror || !(detail.net == null || mirror.net < detail.net)) return detail;
     const name = gameData?.itemDetailMap?.[candidate.currentHrid]?.name || candidate.currentHrid.split('/').pop();
     const forgone = forgoneSales(mirror.consumed, () => name);
+    const worn = candidate.currentLevel || 0;
+    const wornFlags =
+        consumedShare(mirror.consumed, candidate.currentHrid, worn) < 1 ? unsoldFlags(candidate.currentHrid, worn) : {};
     return {
         buys: [
             {
@@ -5719,7 +5775,9 @@ function explainUpgradeCostRoutes(candidate, gameData, isSelf) {
                           rawPrice: mirror.rawCredit,
                       },
                   ]
-                : [],
+                : wornFlags.noBuyers
+                  ? [{ hrid: candidate.currentHrid, name, enhancementLevel: worn, price: 0, ...wornFlags }]
+                  : [],
         gross: mirror.baseCost,
         credit: mirror.credit,
         net: mirror.net,
@@ -5860,6 +5918,7 @@ function explainUpgradeCostWithoutMirror(candidate, gameData, isSelf) {
                         price: credit,
                         rawPrice: proceeds,
                         grossPrice: trade.grossSell,
+                        ...(trade.noBuyers ? { noSalePrice: true, noBuyers: true } : {}),
                     },
                 ],
                 gross: buy,
@@ -5953,7 +6012,7 @@ function explainUpgradeCostWithoutMirror(candidate, gameData, isSelf) {
         price:
             (1 - consumedShare(refineConsumed, item.hrid, item.enhancementLevel || 0)) *
             sellValue(item.hrid, item.enhancementLevel || 0),
-        ...(hasSalePrice(item.hrid, item.enhancementLevel || 0) ? {} : { noSalePrice: true }),
+        ...unsoldFlags(item.hrid, item.enhancementLevel || 0),
     }));
 
     const unpriced = buys.filter((buy) => buy.price === null).map((buy) => buy.name);
@@ -8971,7 +9030,7 @@ function explainLabCandidateCostAtTax(candidate, gameData, isSelf, route = true)
 
     const nameOf = (hrid) => gameData?.itemDetailMap?.[hrid]?.name || hrid.split('/').pop().replace(/_/g, ' ');
     detail.kept = candidate.keptItems.map((item) => {
-        const resolved = resolveSale(item.hrid, item.enhancementLevel || 0);
+        const resolved = resolveKeep(item.hrid, item.enhancementLevel || 0);
         const { price } = resolved;
         return {
             hrid: item.hrid,
@@ -13463,7 +13522,7 @@ export function priceMergedAcquisition(members, gameData, pricing = {}) {
                 // A piece nothing sells for adds 0 to the purchase's discount: say so, not "0 back". Judged on the
                 // final price (the last line absorbs the remainder) and only for a line that reads 0
                 for (const line of lines) {
-                    if (line.price === 0 && !hasSalePrice(line.hrid, line.enhancementLevel)) line.noSalePrice = true;
+                    if (line.price === 0) Object.assign(line, unsoldFlags(line.hrid, line.enhancementLevel));
                 }
                 return withNotes({
                     ...base,

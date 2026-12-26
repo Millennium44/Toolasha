@@ -178,6 +178,7 @@ import combatSimUI from './combat-sim-ui.js';
 import {
     budgetPartialCostText,
     compactCostLines,
+    noBuyersSentence,
     partialCostMarkHtml,
     partialCostOf,
     sharedRouteText,
@@ -588,12 +589,15 @@ function skillingKeptReason(candidate) {
  * a cost rather than as money coming back.
  *
  * @param {number|null|undefined} cost - Net coin cost; negative is a credit
- * @returns {string} Cell text
+ * @param {Object} [detail] - The row's `costDetail`; a piece taken off that nobody is bidding on is said on hover
+ * @returns {string} Cell HTML
  */
-function goldCostCell(cost) {
-    if (cost > 0) return shortFigure(cost);
-    if (cost === 0) return 'free';
-    return Number.isFinite(cost) ? `+${formatKMB(-cost)} back` : '—';
+function goldCostCell(cost, detail) {
+    let text = Number.isFinite(cost) ? `+${formatKMB(-cost)} back` : '—';
+    if (cost > 0) text = shortFigure(cost);
+    else if (cost === 0) text = 'free';
+    const why = noBuyersSentence(detail);
+    return why ? `<span title="${escapeHtmlAttribute(why)}">${text}</span>` : text;
 }
 
 /**
@@ -8023,7 +8027,7 @@ class LabSimUI {
                                 <span style="color:#e0e0e0;">${simCandidateLabelHtml(pick.candidate)}
                                     <span style="color:${GAME_COLORS.textDim};">· ${rooms} room${rooms === 1 ? '' : 's'}</span>
                                     ${combatSimUI.upgradeRowActionsHtml(pick)}</span>
-                                <span style="white-space:nowrap; color:#aaa;">${partialCostMarkHtml(pick, goldCostCell(pick.cost))}
+                                <span style="white-space:nowrap; color:#aaa;">${partialCostMarkHtml(pick, goldCostCell(pick.cost, pick.costDetail))}
                                     <span style="color:#4caf50;">−${(pick.marginalAttemptsSaved ?? -pick.attemptsDelta).toFixed(1)} attempts</span></span>
                             </div>`;
                     })
@@ -10917,7 +10921,7 @@ class LabSimUI {
                 cost: Number.isFinite(r.cost) ? r.cost : Infinity,
                 costKnown: Number.isFinite(r.cost),
                 // A shrine row priced on part of its bill (tokens with no rate) or a guess at it says so
-                costStr: partialCostMarkHtml(r, goldCostCell(r.cost)),
+                costStr: partialCostMarkHtml(r, goldCostCell(r.cost, r.costDetail)),
                 winRate,
                 winRateStr: winRate.toFixed(2) + '%',
                 deltaVal: delta,
@@ -11768,7 +11772,7 @@ class LabSimUI {
                 parts.push(
                     credit.noSalePrice
                         ? line(
-                              `Sell ${simItemLabelHtml(credit.hrid, credit.name)} +${credit.enhancementLevel} — no sale price, so nothing is credited back`,
+                              `Sell ${simItemLabelHtml(credit.hrid, credit.name)} +${credit.enhancementLevel} — ${credit.noBuyers ? 'no buyers, so nothing back' : 'no sale price, so nothing is credited back'}`,
                               '#ff9800'
                           )
                         : line(
@@ -12778,7 +12782,7 @@ class LabSimUI {
                 desc: r.candidate?.description || '',
                 candidate: r.candidate,
                 cost: Number.isFinite(r.cost) ? r.cost : Infinity,
-                costStr: goldCostCell(r.cost),
+                costStr: goldCostCell(r.cost, r.costDetail),
                 clearRate,
                 clearRateStr: clearRate.toFixed(1) + '%',
                 deltaVal,

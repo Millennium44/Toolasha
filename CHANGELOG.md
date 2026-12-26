@@ -11,6 +11,22 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - Sessions you merged on one device no longer lose attempts, or count them twice, when another device kept enhancing.
 - A session deleted on two devices stays deleted, and a finished one no longer goes back to tracking after a sync. Update all your devices together.
 
+### Upgrades no longer count gear nobody buys as gold back
+
+When the +0 piece you wear has no buy orders, an upgrade row now counts nothing back for it, and the Cost hover says so. Its crafting cost was credited before, which could make a real cost look like a gain.
+
+### The task reroll walk leaves nearly done tasks alone
+
+A task that is 75% done or more is no longer rerolled or discarded by the walk. The summary says how many it kept for that reason.
+
+### Iron Bell: "Largest I can run" keeps 3M gold back
+
+It now holds back the same 3M gold as "Bells you can buy now", so a run no longer leaves you with nothing.
+
+### Choose how much of the market profit/hr counts on
+
+A new setting, "Profit/hr: share of an item's daily volume you can sell (%)", covers every volume-capped profit/hr and the Goal Planner. It starts at 25%, what they already used. Craft & Enhance now uses it too instead of the full day's volume, so its hourly profit drops on slow sellers.
+
 ### Upgrade analysis can suggest a talisman belt
 
 With no belt on, ticking Talismans in the Combat Sim's Upgrade tab now adds two rows for a belt with new talismans: average rolls, and the best set to aim for. Each shows its cost, payback and gain. The talisman lines ranking they need runs by itself first.

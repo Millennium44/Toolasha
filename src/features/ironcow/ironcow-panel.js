@@ -52,7 +52,14 @@ import {
     offlineWindow,
 } from './starfruit-loop.js';
 import { buildQueueSteps, queueRowsNeeded, readQueueSlots, startQueueWalk } from './ironcow-queue-walk.js';
-import { batchStages, bellBudget, coinReserve, walkQueueCoins, withBatchStages } from './coin-reserve.js';
+import {
+    LOW_GOLD_BUFFER,
+    batchStages,
+    bellBudget,
+    coinReserve,
+    walkQueueCoins,
+    withBatchStages,
+} from './coin-reserve.js';
 import {
     ESTIMATE_NOTE,
     UNQUOTED_NOTE,
@@ -1817,7 +1824,9 @@ class IronCowFarmPanel {
         if (check.need > 0) {
             const largest = button('Largest I can run', () => this._runLargest());
             largest.style.marginTop = '2px';
-            largest.title = 'Fills the helper with the largest batch your gold pays the decompose fees for.';
+            largest.title =
+                'Fills the helper with the largest batch your gold pays the decompose fees for, keeping ' +
+                `${coins(LOW_GOLD_BUFFER)} back.`;
             holder.appendChild(largest);
         }
         return [holder];
@@ -2056,7 +2065,8 @@ class IronCowFarmPanel {
 
     /**
      * "Largest I can run": fill the helper with the largest batch the gold on hand pays for, from the
-     * inventory, queue and gold as they are right now.
+     * inventory, queue and gold as they are right now. What the queue needs and the same buffer the bells
+     * budget keeps (`LOW_GOLD_BUFFER`) are held back.
      * @private
      */
     _runLargest() {
@@ -2075,13 +2085,21 @@ class IronCowFarmPanel {
             );
             return;
         }
-        const result = affordableBatch(this.loop, state, check.held - check.queueNeed, {
+        const kept = `${coins(LOW_GOLD_BUFFER)} is kept back`;
+        const purse = check.held - check.queueNeed - LOW_GOLD_BUFFER;
+        // Nothing spare is a batch of nothing, however much of it the queue has already paid for
+        if (purse <= 0) {
+            const queueToo = check.queueNeed > 0 ? `, on top of the ${coins(check.queueNeed)} the queue needs` : '';
+            this._status(`Largest you can run is 0: ${kept}${queueToo}.`);
+            return;
+        }
+        const result = affordableBatch(this.loop, state, purse, {
             max: this.queueMax,
             hours: this.batchHours,
             queuedDecompose: check.missing.queued.decompose.performed,
         });
         if (!result.batch) {
-            this._status(result.reason);
+            this._status(`${result.reason} ${kept}.`);
             return;
         }
         this._edits.batch++;
@@ -2093,6 +2111,7 @@ class IronCowFarmPanel {
         }
         const resized = this._batchFor(this.batchHours, state);
         if (resized) this._syncFields(resized);
+        this._status(`Sized to your gold: ${kept}.`);
     }
 
     /**

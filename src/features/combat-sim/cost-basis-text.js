@@ -172,11 +172,24 @@ function creditClause(detail, market) {
         // `freedCreditCapped`: the pieces an enhance frees, held to what the row costs in the same way
         if (detail.creditCapped || detail.freedCreditCapped) out += ' (resale capped at the purchase)';
     }
-    if (unsold.length) {
-        const levels = unsold.map((credit) => `+${credit.enhancementLevel}`).join(' and ');
-        out += `, nothing credited for your ${levels} (no sale price)`;
-    }
+    const levelsOf = (entries) => entries.map((credit) => `+${credit.enhancementLevel}`).join(' and ');
+    const unbid = unsold.filter((credit) => credit.noBuyers);
+    const unquoted = unsold.filter((credit) => !credit.noBuyers);
+    if (unbid.length) out += `, no buyers for your ${levelsOf(unbid)}, so nothing back`;
+    if (unquoted.length) out += `, nothing credited for your ${levelsOf(unquoted)} (no sale price)`;
     return out;
+}
+
+/**
+ * The hover sentence for pieces a row takes off that nobody is bidding on.
+ * @param {Object|null} detail - `costDetail`
+ * @returns {string} Plain text, empty when every piece has a buyer
+ */
+export function noBuyersSentence(detail) {
+    const unbid = (detail?.credits || []).filter((credit) => credit.noBuyers);
+    if (!unbid.length) return '';
+    const names = unbid.map((credit) => `+${credit.enhancementLevel} ${credit.name}`).join(' and ');
+    return `No buyers for your ${names}, so nothing back.`;
 }
 
 /**

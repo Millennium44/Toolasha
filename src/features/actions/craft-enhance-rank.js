@@ -45,6 +45,7 @@ import { combatZones, openableDrops, zoneDrops } from '../../utils/drop-sources.
 import { DUNGEON_TOKEN_HRIDS, shopCosts } from '../../utils/token-valuation.js';
 import { isTesterShopEntry } from '../../utils/shop-index.js';
 import { breakpointsFor, JEWELRY_EQUIPMENT_TYPES } from '../../utils/enhancement-breakpoints.js';
+import { absorbablePerHour } from '../planner/market-liquidity.js';
 
 /**
  * The three ways a dungeon input is valued:
@@ -1015,7 +1016,7 @@ export function buildCraftEnhanceRow({
 
 /**
  * A level's profit per hour once the market's traded volume is taken into account: no more units an hour can be
- * sold than the market takes (`unitsPerDay / 24`), so a faster maker is held to that.
+ * sold than your share of what trades ({@link absorbablePerHour}), so a faster maker is held to that.
  *
  * Only a measured volume caps (`known`): an unknown one is not 0, and 0 is only ever a measured 0. Only a positive
  * profit per unit is capped: with a loss on every unit, making fewer of them is not a better hour to show, so a
@@ -1032,7 +1033,7 @@ export function capProfitByVolume(level, volume) {
     if (uncapped === null || level.status !== 'ok') return none;
     if (!volume || volume.known !== true || !Number.isFinite(volume.unitsPerDay) || volume.unitsPerDay < 0) return none;
     if (!(level.profitPerUnit > 0) || !(level.unitsPerHour > 0)) return none;
-    const unitsPerHourCap = volume.unitsPerDay / 24;
+    const unitsPerHourCap = absorbablePerHour(volume);
     if (unitsPerHourCap >= level.unitsPerHour) return { ...none, unitsPerHourCap };
     return {
         capped: true,

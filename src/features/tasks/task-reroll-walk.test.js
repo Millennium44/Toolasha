@@ -123,6 +123,7 @@ const {
     preferredRerollOption,
     nextRerollCosts,
     chooseReroll,
+    isNearlyDone,
 } = await import('./task-reroll-walk.js');
 const walk = taskRerollWalkFeature.walk;
 // The shield popup's own module: the walk reads its live cap from here, so an
@@ -4116,5 +4117,127 @@ describe('the board watcher off the Tasks page', () => {
         walk.summary = 'Rerolled 3';
         watcher.callback([{ type: 'childList', target: document.body, addedNodes: [], removedNodes: [] }]);
         expect(walk.summary).toBe('');
+    });
+});
+
+describe('a task 75% or more done is never rerolled or discarded', () => {
+    const progressed = (currentCount, goalCount, actionHrid = MILKING) => ({
+        ...quest(actionHrid),
+        currentCount,
+        goalCount,
+    });
+    const atCap = () => {
+        stored.values.taskCapCoinThreshold_7 = 10000;
+        stored.values.taskCapCowbellThreshold_7 = 1;
+    };
+    const oneCard = async (q, buttons = AT_REST) => {
+        const list = board([{ name: 'Milking - Cow', buttons, quest: q }]);
+        await walk.start();
+        return list;
+    };
+
+    test.each([
+        [299, 400, false],
+        [300, 400, true],
+        [3, 4, true],
+        [399, 400, true],
+        [0, 0, false],
+        [5, 0, false],
+        [5, undefined, false],
+    ])('%s of %s done counts as nearly done: %s', (current, goal, nearly) => {
+        expect(isNearlyDone({ currentCount: current, goalCount: goal })).toBe(nearly);
+    });
+
+    test('the walk moves past it, offers the next card, and says why in the summary', async () => {
+        const list = board([
+            { name: 'Milking - Cow', buttons: AT_REST, quest: progressed(300, 400) },
+            { name: 'Milking - Cow', buttons: AT_REST, quest: progressed(299, 400) },
+        ]);
+        await walk.start();
+
+        expect(chipText()).toContain('Reroll #2');
+        walk.advance();
+        expect(clicks).toEqual(['Milking - Cow:Reroll']);
+        expect(walk.tally).toMatchObject({ kept: 1, nearlyDone: 1 });
+        expect(list).toBeTruthy();
+    });
+
+    test('a board of nothing else ends without a press', async () => {
+        await oneCard(progressed(3, 4));
+        expect(chipText()).toBe('↻ Walk again');
+        expect(chipTitle()).toContain('1 kept (1 nearly done), 0 rerolled, 0 trashed');
+        expect(clicks).toEqual([]);
+    });
+
+    test('is not discarded at the cap', async () => {
+        atCap();
+        await oneCard(progressed(3, 4));
+        expect(chipText()).not.toContain('Trash');
+        expect(walk.advance()).toBe(false);
+        expect(clicks).toEqual([]);
+    });
+
+    test('its MooPass free reroll is left alone, the menu shut or open', async () => {
+        mooPass.buffs = [{}];
+        atCap();
+        await oneCard({ ...progressed(3, 4), mooPassRerollCount: 0 });
+        expect(chipText()).toBe('↻ Walk again');
+        walk.stop();
+        walk.hidden = false;
+
+        await oneCard({ ...progressed(3, 4), mooPassRerollCount: 0 }, ['Back', 'MooPass Free Reroll']);
+        expect(chipText()).toBe('▶ Close the menu on #1 (nearly done)');
+        walk.advance();
+        expect(clicks).toEqual(['Milking - Cow:Back']);
+    });
+
+    test('an open paid chooser and an open discard confirm are only closed', async () => {
+        await oneCard(progressed(3, 4), ['Back', '10,000', '1']);
+        expect(chipText()).toBe('▶ Close the menu on #1 (nearly done)');
+        walk.stop();
+        walk.hidden = false;
+
+        atCap();
+        await oneCard(progressed(3, 4), ['Back', 'Confirm Discard']);
+        walk.advance();
+        expect(clicks).toEqual(['Milking - Cow:Back']);
+    });
+
+    test.each([
+        ['open', AT_REST, false],
+        ['pay', ['Back', '10,000'], false],
+        ['trash', AT_REST, true],
+        ['confirmDiscard', ['Confirm Discard'], true],
+    ])('a %s step planned at 74%% presses nothing once progress reaches 75%%', async (kind, buttons, capped) => {
+        if (capped) atCap();
+        const q = progressed(299, 400);
+        await oneCard(q, buttons);
+        expect(walk.step.kind).toBe(kind);
+
+        q.currentCount = 300;
+        expect(walk.advance()).toBe(false);
+        expect(clicks).toEqual([]);
+        // Planned again: nothing left but closing an open menu
+        expect([undefined, 'back']).toContain(walk.step?.kind);
+    });
+
+    test('an armed manual step is withdrawn when the game reports the progress', async () => {
+        const q = progressed(299, 400);
+        const list = board([{ name: 'Milking - Cow', buttons: ['Back', '10,000'], quest: q }]);
+        walk.cleanup();
+        await walk.initialize();
+        await walk.start();
+        walk.manualFor.add([q.id, 0, 0, 0].join(':'));
+        walk._replan();
+        expect(walk.step).toMatchObject({ kind: 'pay', manual: true });
+
+        q.currentCount = 300;
+        emit('quests_updated', { endCharacterQuests: [q] });
+        vi.advanceTimersByTime(200);
+
+        expect(walk.step?.kind).toBe('back');
+        expect(chipText()).not.toContain('highlighted');
+        expect(list.querySelector('button[style*="outline"]')).toBeNull();
+        walk.cleanup();
     });
 });

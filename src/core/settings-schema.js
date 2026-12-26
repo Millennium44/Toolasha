@@ -2816,6 +2816,19 @@ export const settingsGroups = {
                     '"vol-capped" marker. Needs Market price history data. Iron Cow is never capped. Turn off to see ' +
                     'raw rates.',
             },
+            profitCalc_liquidityShare: {
+                id: 'profitCalc_liquidityShare',
+                label: "Profit/hr: share of an item's daily volume you can sell (%)",
+                type: 'number',
+                default: 25,
+                min: 1,
+                max: 100,
+                step: 1,
+                help:
+                    "The percent of each item's daily market volume that volume-capped profit/hr, the Goal Planner " +
+                    'and Craft & Enhance assume you can sell. Lower caps harder. The Dungeon shop planner has its ' +
+                    'own setting.',
+            },
             profitCalc_customPriceOverrides: {
                 id: 'profitCalc_customPriceOverrides',
                 label: 'Custom price overrides',
@@ -4694,8 +4707,8 @@ export const settingsGroups = {
                 help:
                     'Adds a floating Reroll walk panel to the Tasks page (and a 🎲 in the task panel header to show ' +
                     'or hide it). It works down the board using your protection list and "Block rerolls at" ' +
-                    'thresholds and tells you what the next click will do. One click is always one game action. It ' +
-                    'never chains clicks.',
+                    'limits, leaves tasks 75% done or more alone, and says what the next click will do. One click ' +
+                    'is one game action.',
                 requiresRefresh: true,
             },
             tasks_rerollWalkCurrency: {
