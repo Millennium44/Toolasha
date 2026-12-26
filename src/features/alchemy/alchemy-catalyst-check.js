@@ -1,5 +1,5 @@
 /**
- * Alchemy Catalyst Check
+ * Alchemy Catalyst Check, and the loss check that shares its hold
  *
  * A soft check on the alchemy Start and Queue buttons: pressing one without the most profitable catalyst selected
  * does nothing the first time, and a message says which catalyst is best and what the current choice costs. One more
@@ -21,13 +21,23 @@
  * either state of the guard's double-confirm. Taking turns would swallow presses in a loop: its confirming press would
  * be this check's first press, whose second press would be the guard's new first press. The answer comes from
  * asking the guard, so it does not depend on which of the two capture listeners was registered first.
+ *
+ * ## The loss check
+ *
+ * `alchemyLossCheck` holds the same press when the setup loses `LOSS_MIN_COINS` or more an hour, by the panel's own
+ * Profitability figure (the same calculator call). It is one listener, one pending press and one message with the
+ * catalyst check, never a second guard, and each of the two settings works without the other. Unlike the catalyst
+ * verdict it still speaks when an output or a drink has no price or a price is an estimate, and says so, since the
+ * worse mistake is to stay quiet about a large loss. It is quiet when there is no figure, and for an Iron Cow unless
+ * what the figure rests on is what its valuation says it can get (see `restsOnMarket`).
  */
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import expectedValueCalculator from '../market/expected-value-calculator.js';
 import alchemyActionProtection from './alchemy-action-protection.js';
-import { readAlchemyPanelSelection } from './alchemy-profit.js';
+import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
+import { readAlchemyPanelSelection, getAlchemyTabElements } from './alchemy-profit.js';
 import { activeAlchemyAction } from './alchemy-item-selector.js';
 import {
     TYPE_CATALYSTS,
@@ -43,11 +53,17 @@ import {
 import { runningAction } from '../../utils/combat-actions.js';
 import { parseItemHash } from '../../utils/item-hash.js';
 import { MENU_SELECTOR, TILE_SELECTOR } from '../../utils/item-selector-dom.js';
-import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
-import { formatKMB } from '../../utils/formatters.js';
+import { isIronCowCharacter, getIronCowValuationMode } from '../../utils/ironcow-valuation.js';
+import { getItemPriceInfo } from '../../utils/market-data.js';
+import { formatKMB, formatLargeNumber } from '../../utils/formatters.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
 
 const SETTING = 'alchemyCatalystCheck';
+const LOSS_SETTING = 'alchemyLossCheck';
+const SETTINGS = [SETTING, LOSS_SETTING];
+/** The same options the Profitability panel passes, so both read the personal-use switch alike */
+const PANEL_TAX_OPTIONS = Object.freeze({ honorExcludeSellTax: true });
+const ALCHEMY_ESSENCE = '/items/alchemy_essence';
 const MESSAGE_CLASS = 'mwi-alchemy-catalyst-check';
 const BUTTONS_SELECTOR = '[class*="SkillActionDetail_buttonsContainer"]';
 const ALCHEMY_PANEL_SELECTOR = '[class*="SkillActionDetail_alchemyComponent"]';
@@ -58,6 +74,8 @@ const EMPTY_SLOT_SELECTOR = '[class*="ItemSelector_emptySlot"]';
 export const MARGIN_MIN_COINS = 10_000;
 /** Nor is one smaller than this share of what the best option earns */
 export const MARGIN_RATIO = 0.05;
+/** A setup losing this many coins an hour or more is held by the loss check */
+export const LOSS_MIN_COINS = 10_000;
 /** How long the second press stays armed; long enough to read the message on a phone */
 const CONFIRM_WINDOW_MS = 15_000;
 /** A press this soon after the held one is the same double-click or double-tap, not a decision */
@@ -170,31 +188,154 @@ export function messageCanBeSeen(node) {
     return clipTo({ left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight });
 }
 
+/**
+ * The Profitability panel's own figure for what is set up now: the same calculator call it makes, with the live
+ * catalyst slot, drinks and gear. The panel's what-if pick plays no part in it.
+ *
+ * @param {string} action - The alchemy tab: coinify, decompose, transmute or unrefine
+ * @param {{itemHrid: string, enhancementLevel: number}} selection - The panel's input
+ * @returns {Object|null} The calculator's answer, null when there is no figure
+ */
+function panelProfit(action, { itemHrid, enhancementLevel: level }) {
+    const calculator = alchemyProfitCalculator;
+    const tax = PANEL_TAX_OPTIONS;
+    if (action === 'coinify') {
+        return calculator.calculateCoinifyProfit(itemHrid, level, true, null, null, null, null, tax);
+    }
+    if (action === 'decompose') {
+        return calculator.calculateDecomposeProfit(itemHrid, level, true, null, null, null, null, tax);
+    }
+    if (action === 'transmute') {
+        return calculator.calculateTransmuteProfit(itemHrid, true, null, null, null, level, null, tax);
+    }
+    if (action === 'unrefine') return calculator.calculateUnrefineProfit(itemHrid, level, true, null, null, tax);
+    return null;
+}
+
+/**
+ * The same figure with another catalyst in the slot, for the one line naming a better one.
+ * @param {string} action - coinify, decompose or transmute
+ * @param {{itemHrid: string, enhancementLevel: number}} selection - The panel's input
+ * @param {'none'|'typeSpecific'|'prime'} choice - The catalyst to force
+ * @returns {Object|null} The calculator's answer
+ */
+function forcedProfit(action, { itemHrid, enhancementLevel: level }, choice) {
+    const calculator = alchemyProfitCalculator;
+    const tax = PANEL_TAX_OPTIONS;
+    if (action === 'coinify') {
+        return calculator.calculateCoinifyProfit(itemHrid, level, true, null, null, choice, null, tax);
+    }
+    if (action === 'decompose') {
+        return calculator.calculateDecomposeProfit(itemHrid, level, true, null, null, choice, null, tax);
+    }
+    return calculator.calculateTransmuteProfit(itemHrid, true, null, choice, null, level, null, tax);
+}
+
+/**
+ * The prices a figure was made from: the input, the catalyst and drinks bought, and what is sold. The bonus essence
+ * and crate are left out: they only add to the figure, so leaving them unchecked cannot turn a gain into a loss.
+ *
+ * @param {Object} data - The calculator's answer
+ * @returns {Array<{itemHrid: string, side: 'buy'|'sell', enhancementLevel: number}>} One entry per price
+ */
+function pricedTerms(data) {
+    const term = (itemHrid, side, enhancementLevel = 0) => ({ itemHrid, side, enhancementLevel });
+    const outputs = (data.dropRevenues || []).filter((drop) => !drop.isRare && drop.itemHrid !== ALCHEMY_ESSENCE);
+    return [
+        term(data.itemHrid, 'buy', data.enhancementLevel),
+        ...(data.catalystCost?.itemHrid ? [term(data.catalystCost.itemHrid, 'buy')] : []),
+        ...(data.consumableCosts || []).map((drink) => term(drink.itemHrid, 'buy')),
+        ...outputs.map((drop) => term(drop.itemHrid, drop.isSelfReturn ? 'buy' : 'sell', drop.enhancementLevel || 0)),
+    ];
+}
+
+const priceOf = ({ itemHrid, side, enhancementLevel }) =>
+    getItemPriceInfo(itemHrid, { context: 'profit', side, enhancementLevel });
+
+/**
+ * Whether an Iron Cow's figure rests on a price it cannot get: it cannot use the market, so anything but the vendor
+ * or coinify value its valuation gives says nothing about its coins. A term with no price at all is not in the
+ * figure, and is named by the message instead.
+ *
+ * @param {Object} data - The calculator's answer
+ * @returns {boolean} True to stay quiet
+ */
+function restsOnMarket(data) {
+    if (data.assumedCapes?.length > 0 || data.shopValuedOutputs?.length > 0) return true;
+    return pricedTerms(data).some((entry) => {
+        const { source } = priceOf(entry);
+        return source !== null && source !== 'vendor' && source !== 'coinify';
+    });
+}
+
+/**
+ * Whether the loss rests on a price nobody trades at.
+ * @param {Object} data - The calculator's answer
+ * @returns {boolean} True when any price is only an estimate
+ */
+function hasEstimates(data) {
+    if (data.estimatedOutputs?.length > 0 || data.assumedCapes?.length > 0) return true;
+    return pricedTerms(data).some((entry) => priceOf(entry).estimated);
+}
+
+const itemName = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid;
+
+/**
+ * What the loss figure leaves out for want of a price, and what it says about estimates.
+ * @param {Object} data - The calculator's answer
+ * @returns {string[]} Zero or more sentences
+ */
+function lossNotes(data) {
+    const partly = new Set();
+    const uncounted = new Set();
+    for (const hrid of data.unpricedOutputs || []) {
+        // A crate or essence worth something but not all of it rides in at what could be priced
+        const counted = (data.dropRevenues || []).some((drop) => drop.itemHrid === hrid && drop.price > 0);
+        (counted ? partly : uncounted).add(hrid);
+    }
+    for (const drink of data.consumableCosts || []) {
+        if (drink.missingPrice) uncounted.add(drink.itemHrid);
+    }
+
+    const notes = [];
+    const names = (set) => [...set].map(itemName).join(', ');
+    if (uncounted.size) {
+        const verb = uncounted.size > 1 ? 'have' : 'has';
+        notes.push(`Not counting ${names(uncounted)}, which ${verb} no price.`);
+    }
+    if (partly.size) notes.push(`Not fully counting ${names(partly)}: some contents have no price.`);
+    if (hasEstimates(data)) notes.push('Some prices are estimates.');
+    return notes;
+}
+
 class AlchemyCatalystCheck {
     constructor() {
         this.isInitialized = false;
         this.clickHandler = null;
-        this.settingUnsubscribe = null;
+        this.settingUnsubscribers = [];
         /** The held first press: what it was held for, and everything that keeps it armed */
         this.pending = null;
-        /** "Skip until reload": kept in memory only, so a reload or a character switch ends it */
-        this.skipped = false;
+        /** The checks "Skip until reload" silenced: memory only, so a reload or a character switch ends it */
+        this.skipped = new Set();
         /** The setup the player last went ahead with, and when. Compared on each press, so it needs no timer */
         this.acknowledged = null;
     }
 
     initialize() {
         if (this.isInitialized) return;
-        if (!config.getSetting(SETTING)) return;
+        if (!SETTINGS.some((key) => config.getSetting(key))) return;
         this.isInitialized = true;
 
         this.clickHandler = (event) => this.onClick(event);
         document.addEventListener('click', this.clickHandler, true);
-        this.settingUnsubscribe = config.onSettingChange(SETTING, (value) => {
-            if (value) return;
-            this.clearPending();
-            this.acknowledged = null;
-        });
+        // Either switch changing makes a held press and its message stale: the next press is judged afresh
+        this.settingUnsubscribers = SETTINGS.map((key) =>
+            config.onSettingChange(key, (value) => {
+                this.clearPending();
+                this.acknowledged = null;
+                if (value) this.skipped.delete(key);
+            })
+        );
         // Up before the first press, which would otherwise find the figures not ready and say nothing
         if (!expectedValueCalculator.isInitialized) requestExpectedValue();
     }
@@ -203,11 +344,11 @@ class AlchemyCatalystCheck {
         try {
             if (this.clickHandler) document.removeEventListener('click', this.clickHandler, true);
             this.clickHandler = null;
-            this.settingUnsubscribe?.();
-            this.settingUnsubscribe = null;
+            for (const unsubscribe of this.settingUnsubscribers) unsubscribe?.();
+            this.settingUnsubscribers = [];
             this.clearPending();
             document.querySelectorAll(`.${MESSAGE_CLASS}`).forEach((el) => el.remove());
-            this.skipped = false;
+            this.skipped.clear();
             this.acknowledged = null;
         } catch (error) {
             console.error('[AlchemyCatalystCheck] Disable failed part-way:', error);
@@ -240,7 +381,8 @@ class AlchemyCatalystCheck {
      */
     shouldHold(event) {
         // Turned off between the presses, from any UI: nothing may stay blocked
-        if (!config.getSetting(SETTING)) {
+        const enabled = SETTINGS.filter((key) => config.getSetting(key));
+        if (enabled.length === 0) {
             this.clearPending();
             return false;
         }
@@ -249,7 +391,8 @@ class AlchemyCatalystCheck {
         if (!button || !isActionButton(button)) return false;
         const buttons = button.closest(BUTTONS_SELECTOR);
         const panel = button.closest(ALCHEMY_PANEL_SELECTOR);
-        if (this.skipped) return false;
+        const active = enabled.filter((key) => !this.skipped.has(key));
+        if (active.length === 0) return false;
 
         // The stronger guard's press, in whichever order the two listeners run
         if (alchemyActionProtection.protectedCategoryFor?.(button)) {
@@ -277,27 +420,52 @@ class AlchemyCatalystCheck {
             return false;
         }
 
+        const loss = active.includes(LOSS_SETTING) ? this.judgeLoss(context) : null;
+        const catalyst = active.includes(SETTING) ? this.judgeCatalyst(context) : null;
+        if (!loss && !catalyst) return false;
+        return this.hold(panel, buttons, context, { loss, catalyst });
+    }
+
+    /**
+     * The catalyst check's verdict on the panel.
+     * @param {{action: string, selection: Object, catalystHrid: string|null}} context - The panel now
+     * @returns {Object|null} From {@link judgeCatalystPress}, null when the press is no business of this check
+     */
+    judgeCatalyst(context) {
+        if (!TYPE_CATALYSTS[context.action]) return null;
         const verdict = judgeCatalystPress(
             computeCatalystAnswer(context.action, context.selection),
             context.catalystHrid
         );
-        if (!verdict.hold || this.cannotActOn(verdict)) return false;
+        return verdict.hold && !this.cannotActOn(verdict) ? verdict : null;
+    }
 
-        return this.hold(panel, buttons, context, verdict);
+    /**
+     * The loss check's verdict on the panel.
+     * @param {{action: string, selection: Object}} context - The panel now
+     * @returns {Object|null} The panel's own figure when it loses enough to stop for, else null
+     */
+    judgeLoss({ action, selection }) {
+        const ironCow = isIronCowCharacter();
+        if (ironCow && getIronCowValuationMode() === 'market') return null;
+        const data = panelProfit(action, selection);
+        if (!data || !Number.isFinite(data.profitPerHour) || data.profitPerHour > -LOSS_MIN_COINS) return null;
+        return ironCow && restsOnMarket(data) ? null : data;
     }
 
     /**
      * What the panel is set to do now.
      * @param {Element} panel - The alchemy panel to read
      * @returns {{action: string, selection: Object, catalystHrid: string|null, signature: string}|null} Null on a tab
-     *   with no catalyst, with no input, or with a slot that cannot be read
+     *   that is no alchemy action, with no input, or with a catalyst slot that cannot be read. Unrefine takes no
+     *   catalyst, so its slot is not looked at
      */
     readContext(panel) {
         const action = activeAlchemyAction();
-        if (!TYPE_CATALYSTS[action]) return null;
+        if (!TYPE_CATALYSTS[action] && action !== 'unrefine') return null;
         const selection = readAlchemyPanelSelection(panel);
         if (!selection?.itemHrid) return null;
-        const catalystHrid = readSlottedCatalyst(panel);
+        const catalystHrid = action === 'unrefine' ? null : readSlottedCatalyst(panel);
         if (catalystHrid === undefined) return null;
         const signature = [
             dataManager.getCurrentCharacterId?.() || '',
@@ -390,11 +558,11 @@ class AlchemyCatalystCheck {
      * @param {Element} panel - The alchemy panel
      * @param {Element} buttons - The panel's button strip
      * @param {{signature: string}} context - What was pressed for
-     * @param {Object} verdict - From {@link judgeCatalystPress}
+     * @param {{loss: Object|null, catalyst: Object|null}} verdicts - Why: at least one of the two
      * @returns {boolean} True when the press is held, false when the message could not be shown and it goes through
      */
-    hold(panel, buttons, context, verdict) {
-        const node = this.buildMessage(verdict);
+    hold(panel, buttons, context, verdicts) {
+        const node = verdicts.loss ? this.buildLossMessage(context, verdicts) : this.buildMessage(verdicts.catalyst);
         // After the strip, never in it: the protected-category guard takes every button in there for an action press
         buttons.insertAdjacentElement('afterend', node);
         let seen = false;
@@ -455,11 +623,68 @@ class AlchemyCatalystCheck {
     }
 
     /**
-     * The message under the buttons. Plain text and real buttons, so it needs no hover and wraps at phone width.
+     * The catalyst message under the buttons.
      * @param {{best: Object, current: Object, gap: number}} verdict - The figures
      * @returns {HTMLElement} The message
      */
     buildMessage({ best, current, gap }) {
+        const { node, line } = this.messageShell();
+        const rate = (option) => `${signed(option.profitPerHour)}/hr`;
+        line(`Best: ${catalystName(best)}, ${rate(best)}.`, GAME_COLORS.good);
+        line(
+            `Your choice, ${catalystName(current)}: ${rate(current)}, which is ${formatKMB(Math.round(gap))}/hr less.`
+        );
+        this.noneOwnedLine(line, best);
+        return this.finishMessage(node, line, [SETTING]);
+    }
+
+    /**
+     * The message for a setup that loses coins, with one line more when the catalyst check would also have spoken.
+     * @param {{action: string, selection: Object}} context - What was pressed for
+     * @param {{loss: Object, catalyst: Object|null}} verdicts - The figures
+     * @returns {HTMLElement} The message
+     */
+    buildLossMessage({ action, selection }, { loss, catalyst }) {
+        const { node, line } = this.messageShell();
+        const coins = (value) => formatLargeNumber(Math.abs(Math.round(value)));
+        const tab = getAlchemyTabElements()
+            .find((el) => el.getAttribute('aria-selected') === 'true')
+            ?.textContent?.trim();
+        const level = selection.enhancementLevel ? ` +${selection.enhancementLevel}` : '';
+        const what = `${tab || action[0].toUpperCase() + action.slice(1)} ${itemName(selection.itemHrid)}${level}`;
+        line(
+            `${what} loses ${coins(loss.profitPerHour)}/hr, ${coins(loss.profitPerAction)} per action.`,
+            GAME_COLORS.bad
+        );
+
+        const settings = [LOSS_SETTING];
+        const better = catalyst && forcedProfit(action, selection, catalyst.best.key)?.profitPerHour;
+        if (Number.isFinite(better) && better > loss.profitPerHour) {
+            const verb = Math.round(better) < 0 ? 'loses' : 'makes';
+            line(`With ${catalystName(catalyst.best)} instead it ${verb} ${coins(better)}/hr.`, GAME_COLORS.good);
+            this.noneOwnedLine(line, catalyst.best);
+            settings.push(SETTING);
+        }
+        for (const note of lossNotes(loss)) line(note, GAME_COLORS.textDim);
+        return this.finishMessage(node, line, settings);
+    }
+
+    /**
+     * An inventory not loaded yet says nothing about what is owned.
+     * @param {Function} line - Adds a line to the message
+     * @param {{hrid: string|null}} best - The catalyst named
+     */
+    noneOwnedLine(line, best) {
+        if (best.hrid && dataManager.getInventory?.() && ownedCatalystCount(best.hrid) === 0) {
+            line('You have none of the best one. Its figure counts buying it.', GAME_COLORS.textDim);
+        }
+    }
+
+    /**
+     * The box under the buttons. Plain text and real buttons, so it needs no hover and wraps at phone width.
+     * @returns {{node: HTMLElement, line: Function}} The box, and a way to add a line of text to it
+     */
+    messageShell() {
         const node = document.createElement('div');
         node.className = MESSAGE_CLASS;
         node.setAttribute('role', 'status');
@@ -476,22 +701,23 @@ class AlchemyCatalystCheck {
             lineHeight: '1.35',
             overflowWrap: 'anywhere',
         });
-
-        const rate = (option) => `${signed(option.profitPerHour)}/hr`;
         const line = (text, color) => {
             const row = document.createElement('div');
             row.textContent = text;
             if (color) row.style.color = color;
             node.appendChild(row);
         };
-        line(`Best: ${catalystName(best)}, ${rate(best)}.`, GAME_COLORS.good);
-        line(
-            `Your choice, ${catalystName(current)}: ${rate(current)}, which is ${formatKMB(Math.round(gap))}/hr less.`
-        );
-        // An inventory not loaded yet says nothing about what is owned
-        if (best.hrid && dataManager.getInventory?.() && ownedCatalystCount(best.hrid) === 0) {
-            line('You have none of the best one. Its figure counts buying it.', GAME_COLORS.textDim);
-        }
+        return { node, line };
+    }
+
+    /**
+     * The closing line and the two controls, which act on the checks that held this press.
+     * @param {HTMLElement} node - The box
+     * @param {Function} line - Adds a line to it
+     * @param {string[]} settings - The settings ids of the checks that held the press
+     * @returns {HTMLElement} The message
+     */
+    finishMessage(node, line, settings) {
         line(`Press again within ${CONFIRM_WINDOW_MS / 1000} s to go ahead.`);
 
         const controls = document.createElement('div');
@@ -511,12 +737,18 @@ class AlchemyCatalystCheck {
             controls.appendChild(button);
         };
         control('Skip until reload', () => {
-            this.skipped = true;
+            for (const key of settings) this.skipped.add(key);
             this.clearPending();
         });
-        control('Turn this check off', () => {
+        const off =
+            settings.length > 1
+                ? 'Turn both checks off'
+                : settings[0] === LOSS_SETTING
+                  ? 'Turn the loss check off'
+                  : 'Turn this check off';
+        control(off, () => {
             this.clearPending();
-            config.setSetting(SETTING, false);
+            for (const key of settings) config.setSetting(key, false);
         });
         node.appendChild(controls);
         return node;
