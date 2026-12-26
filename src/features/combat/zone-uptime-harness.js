@@ -563,10 +563,15 @@ function snapshotSignature(snapshot) {
  * fields are the zone edition's.
  *
  * @param {Object} real - From {@link mergeWaveIncoming}
- * @param {Object} context - `{zoneHrid, gameData, segmentLoadouts}`
- * @returns {string[]} Mismatch codes: 'party', 'zone', 'wave', 'build'
+ * @param {Object} context - `{zoneHrid, difficultyTier, simLoadout, gameData, segmentLoadouts,
+ *   segmentZones}`: where and in what kit the sim fought, and what each segment says of itself. A
+ *   segment that does not say (null) is not a difference
+ * @returns {string[]} Mismatch codes: 'party', 'zone', 'wave', 'place', 'build', 'kit'
  */
-export function zoneUptimeMismatches(real, { zoneHrid, gameData, segmentLoadouts } = {}) {
+export function zoneUptimeMismatches(
+    real,
+    { zoneHrid, difficultyTier, simLoadout, gameData, segmentLoadouts, segmentZones } = {}
+) {
     const mismatches = [];
     if ((real?.partySize || 1) > 1) mismatches.push('party');
     if (!zoneHrid) mismatches.push('zone');
@@ -582,10 +587,22 @@ export function zoneUptimeMismatches(real, { zoneHrid, gameData, segmentLoadouts
         if ((real?.waveHrids || []).some((hrid) => !known.has(hrid))) mismatches.push('wave');
     }
 
+    // The sim fights the zone, tier and kit of the largest saved sample, which
+    // need not be the ones of the recording still in memory.
+    const elsewhere = (segmentZones || []).some(
+        (zone) =>
+            zone?.zoneHrid &&
+            (zone.zoneHrid !== zoneHrid || (Number(zone.difficultyTier) || 0) !== (Number(difficultyTier) || 0))
+    );
+    if (zoneHrid && elsewhere) mismatches.push('place');
+
     // Mixed builds across segments would average two different characters into
     // one table and compare it against a sim of a third.
     const signatures = new Set((segmentLoadouts || []).map(snapshotSignature));
     if (signatures.size > 1) mismatches.push('build');
+    else if (simLoadout && segmentLoadouts?.[0] && !signatures.has(snapshotSignature(simLoadout))) {
+        mismatches.push('kit');
+    }
 
     return mismatches;
 }

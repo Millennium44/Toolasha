@@ -2454,6 +2454,7 @@ class ReplayCheck {
         // decompositions (the zone uptime harness) can read its per-ability
         // attack histograms without paying for a second simulation.
         this.lastSimResult = null;
+        this.simulated = null;
         // The per-monster incoming-damage decomposition of that sim against
         // the recording, computed once per check — see decomposeIncoming
         this.uptime = null;
@@ -3039,6 +3040,7 @@ class ReplayCheck {
         // comparison beside this attempt's recording would mislabel the result.
         this.comparison = null;
         this.lastSimResult = null;
+        this.simulated = null;
         this.uptime = null;
         this.error = null;
         this.progress = 0;
@@ -3139,6 +3141,11 @@ class ReplayCheck {
             if (generation !== this.generation) return null;
 
             this.lastSimResult = simResult;
+            this.simulated = {
+                zoneHrid: observed.zoneHrid,
+                difficultyTier: observed.difficultyTier || 0,
+                simLoadout: simulated,
+            };
             this.comparison = compareRun(observed, predictFromSim(simResult));
             // The incoming-damage decomposition of the same sim against the
             // same recording — pure arithmetic on what is already in hand, so
@@ -3188,9 +3195,10 @@ class ReplayCheck {
         if (!real.usable) return { unusable: real.reason };
 
         const mismatches = zoneUptimeMismatches(real, {
-            zoneHrid: this.observed()?.zoneHrid || null,
+            ...this.simulated,
             gameData,
             segmentLoadouts: segments.map((entry) => entry.loadout ?? null),
+            segmentZones: segments.map((entry) => entry.combatZone ?? null),
         });
         if (mismatches.length) return { real, mismatches };
 
@@ -3214,6 +3222,7 @@ class ReplayCheck {
         this.history = [];
         this.comparison = null;
         this.lastSimResult = null;
+        this.simulated = null;
         this.uptime = null;
         this.error = null;
         // The one write meant to lose entries — stamped, so it also survives
@@ -3248,6 +3257,7 @@ class ReplayCheck {
         historyRecord.reset();
         this.comparison = null;
         this.lastSimResult = null;
+        this.simulated = null;
         this.uptime = null;
         this._replay = null;
         this.error = null;
@@ -3726,7 +3736,9 @@ const UPTIME_MISMATCH_TEXT = {
     party: 'the recording is from a party, and only solo runs decompose against a solo sim',
     zone: 'the recording is not stamped with a zone',
     wave: 'the recording contains monsters foreign to the simmed zone',
+    place: 'the recording is of another zone or tier than the one simulated',
     build: 'the recording spans more than one loadout',
+    kit: 'the recording was made with another build than the one simulated',
 };
 
 /**
