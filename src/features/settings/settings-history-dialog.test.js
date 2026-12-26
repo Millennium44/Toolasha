@@ -38,6 +38,7 @@ const { default: config } = await import('../../core/config.js');
 const { default: settingsHistory } = await import('../../core/settings-history.js');
 const { getSettingDefinition } = await import('../../core/settings-schema.js');
 const { default: settingsUI } = await import('./settings-ui.js');
+const { registeredCommands } = await import('../../utils/command-registry.js');
 const { IRON_COW_SETTINGS } = await import('./iron-cow-mode.js');
 const { closeSettingsHistory, currentValues, describeMoment, planReturn, usableValue } =
     await import('./settings-history-dialog.js');
@@ -316,14 +317,25 @@ test('settings another tab changed since are read first, and the list drawn agai
     expect(data.get(HISTORY).before).toEqual([]);
 });
 
-describe('a pressed sync pull', () => {
+describe.each(['the button', 'the Ctrl+K command'])('a sync pull asked for with %s', (from) => {
     const pull = async (work) => {
         const { default: syncManager } = await import('../sync/sync-manager.js');
         vi.spyOn(syncManager, 'pull').mockImplementation(async () => {
             work?.();
             return { ok: true };
         });
-        return run(settingsUI._pullKeepingSettings());
+        if (from === 'the button') {
+            const host = document.createElement('div');
+            document.body.append(host);
+            settingsUI.addSyncControls(host);
+            [...host.querySelectorAll('button')].find((el) => el.textContent.includes('Pull from GitHub')).click();
+            return flush();
+        }
+        vi.spyOn(syncManager, 'isConfigured').mockReturnValue(true);
+        await run(syncManager.initialize());
+        const command = registeredCommands().find(({ name }) => name === 'Sync pull');
+        await run(command.run());
+        syncManager.cleanup();
     };
 
     test('that changed settings leaves a copy from before it', async () => {

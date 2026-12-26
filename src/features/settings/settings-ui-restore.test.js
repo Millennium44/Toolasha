@@ -40,8 +40,17 @@ vi.mock('../../core/storage.js', () => {
                 return { written: next !== undefined, value: rows(store).get(key) };
             },
             FOLD_DELETE: 'fold-delete',
+            writeTimeoutCount: () => fake.timeouts,
             putAll: async (store, entries, options) => {
                 await fake.before?.('put', store, entries);
+                if (fake.slow && store === 'settings' && Object.keys(entries).includes('script_settingsMap_c1')) {
+                    // Given up on, and landing all the same: at once, or when the test says
+                    const land = () => Object.entries(entries).forEach(([key, value]) => rows(store).set(key, value));
+                    if (fake.slow === 'before') land();
+                    else fake.land = land;
+                    fake.timeouts += 1;
+                    return 0;
+                }
                 if (fake.refuse.has(store) && !Object.keys(entries).some((key) => key.startsWith('toolasha_')))
                     return 0;
                 for (const [key, value] of Object.entries(entries)) {
@@ -106,7 +115,15 @@ async function pressRestore(json) {
 }
 
 beforeEach(() => {
-    Object.assign(fake, { db: new Map(), damaged: new Set(), refuse: new Set(), before: null, answers: null });
+    Object.assign(fake, {
+        db: new Map(),
+        damaged: new Set(),
+        refuse: new Set(),
+        before: null,
+        answers: null,
+        slow: null,
+    });
+    fake.timeouts = 0;
     for (const level of ['warn', 'error', 'info']) vi.spyOn(console, level).mockImplementation(() => {});
     vi.stubGlobal('navigator', {});
     vi.stubGlobal('alert', vi.fn());
@@ -222,6 +239,21 @@ describe('settings history around a restored backup', () => {
         expect(historyOf('c1')).not.toHaveProperty('replaced');
         expect(historyOf('c1').before).toEqual([]);
     });
+
+    test.each(['before', 'after'])(
+        'a write given up on that lands %s the settings are read again leaves the copy',
+        async (when) => {
+            const json = await backupOf({ settings: { [MAP]: map(true) } });
+            device({ settings: { [MAP]: map(false), ...withHistory('c1') } });
+            fake.slow = when;
+            await pressRestore(json);
+            expect(settings().get(MAP)).toEqual(map(when === 'before'));
+            fake.land?.();
+            expect(settings().get(MAP)).toEqual(map(true));
+            expect(historyOf('c1').before).toHaveLength(1);
+            expect(historyOf('c1').before[0]).toMatchObject({ kind: 'backup', values: { [NAME]: false } });
+        }
+    );
 
     test('a copy that cannot be kept is asked about, and Cancel restores nothing', async () => {
         const json = await backupOf({ settings: { [MAP]: map(true) } });

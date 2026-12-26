@@ -2323,6 +2323,7 @@ class SettingsUI {
                 // the sync gist's newer stamps, nor its other keys to the gist's
                 // copies, at the next automatic merge
                 syncManager.prepareFullRestore?.(payload);
+                const timeouts = storage.writeTimeoutCount?.();
                 let landed = [];
                 let restoredMessage = '';
                 // Run while the restore still counts as unfinished: a page closed before the sync note is written, or
@@ -2340,7 +2341,7 @@ class SettingsUI {
                     // A restored settings map whose record of applied upgrades did not come with it must not keep this
                     // device's: the upgrades it names would never run on the restored map
                     await settingsStorage.reconcileKeyMigrationState(writtenKeys?.settings ?? []);
-                    await this._noteBackupLanded(copies, writtenKeys?.settings);
+                    await this._noteBackupLanded(copies, writtenKeys?.settings, timeouts);
                     await releaseSync?.();
                     const syncWarning =
                         landed.length > 0 && recorded === false
@@ -2483,7 +2484,7 @@ class SettingsUI {
         };
 
         row.appendChild(makeButton('⬆ Push to GitHub', 'Pushing…', () => syncManager.push()));
-        row.appendChild(makeButton('⬇ Pull from GitHub', 'Pulling…', () => this._pullKeepingSettings()));
+        row.appendChild(makeButton('⬇ Pull from GitHub', 'Pulling…', () => syncManager.pullKeepingSettings()));
         row.appendChild(
             makeButton('Unlink gist', 'Unlinking…', async () => {
                 const answer = await askChoice({
@@ -4049,7 +4050,7 @@ class SettingsUI {
         const token =
             values && this._isSettingsOwner(owner) ? await settingsHistory.saveBefore(owner, kind, values) : null;
         if (!this._isSettingsOwner(owner)) {
-            await settingsHistory.dropBefore(owner, token);
+            await config.settleBefore(owner, token);
             return null;
         }
         if (token) return { token };
@@ -4116,46 +4117,23 @@ class SettingsUI {
             copies.set(id, token);
         }
         if (kept || (await this._goOnWithoutCopy('Restore anyway'))) return copies;
-        for (const [id, token] of copies) await settingsHistory.dropBefore(id, token);
+        for (const [id, token] of copies) await config.settleBefore(id, token);
         return null;
     }
 
     /**
      * A backup was restored: for each character whose settings it wrote, what they lack now was not removed by
-     * another script. A copy kept for a character it did not write is taken out again.
+     * another script. A copy kept for a character it did not write is taken out again once that is certain.
      * @param {Map<string, Object|null>} copies - From {@link _keepBeforeBackup}
      * @param {string[]} [writtenKeys] - The settings keys the restore wrote
+     * @param {number} [timeouts] - See `config.settleBefore`
      * @returns {Promise<void>}
      */
-    async _noteBackupLanded(copies, writtenKeys = []) {
+    async _noteBackupLanded(copies, writtenKeys = [], timeouts) {
         const written = this._charactersOfMaps(writtenKeys);
         for (const [id, token] of copies) {
             if (written.has(id)) await settingsHistory.commitBefore(id, token, { replaced: true });
-            else await settingsHistory.dropBefore(id, token);
-        }
-    }
-
-    /**
-     * Pull from the sync gist, with a copy of the settings from before it when the pull changed them.
-     * @returns {Promise<Object>} The pull's outcome
-     */
-    async _pullKeepingSettings() {
-        const owner = this._settingsOwner();
-        const before = await storedValues();
-        const token =
-            before && this._isSettingsOwner(owner) ? await settingsHistory.saveBefore(owner, 'pull', before) : null;
-        let result = null;
-        try {
-            result = await syncManager.pull();
-            return result;
-        } finally {
-            if (token) {
-                // After a character switch the next load says what the pull left
-                const now = this._isSettingsOwner(owner) ? await storedValues() : null;
-                const unchanged = now && settingsHistory.canonicalValue(now) === settingsHistory.canonicalValue(before);
-                if (unchanged) await settingsHistory.dropBefore(owner, token);
-                else await settingsHistory.commitBefore(owner, token, { after: now || undefined });
-            }
+            else await config.settleBefore(id, token, { timeouts, replaced: true });
         }
     }
 

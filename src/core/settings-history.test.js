@@ -311,14 +311,69 @@ describe('copies before a change', () => {
             // Seven in a row, each from what the one before it left
             for (let a = 0; a < 7; a++) await commit(await save(kind, { a }), { after: { a: a + 1 } });
             expect(kinds()[0]).toEqual([kind, 0]);
-            expect(record().before).toHaveLength(MAX_BEFORE);
+            // What the later ones left is counted on its own
+            expect(kinds().map(([, a]) => a)).toEqual([0, 2, 3, 4, 5, 6]);
         }
     });
 
     test('five states of the player’s own stay, however many times one is replaced again untouched', async () => {
         for (let a = 1; a <= 5; a++) await commit(await save('reset', { a }), { after: { a: a + 100 } });
         for (let a = 105; a < 109; a++) await commit(await save('import', { a }), { after: { a: a + 1 } });
-        expect(kinds().map(([, a]) => a)).toEqual([1, 2, 3, 4, 5]);
+        expect(kinds().map(([, a]) => a)).toEqual([1, 2, 3, 4, 5, 105, 106, 107, 108]);
+    });
+
+    test('with a full list, going back to the oldest and then Reset keeps the settings gone back to', async () => {
+        for (let a = 1; a <= 5; a++) await commit(await save('import', { a }), { after: { a: a + 100 } });
+        const oldest = record().before[0];
+        await commit(await save('restore', { a: 50 }), { after: { a: 1 }, returnedTo: oldest.at });
+        expect(kinds().map(([, a]) => a)).toContain(1);
+        const again = await save('reset', { a: 1 });
+        await commit(again);
+        expect(again.at).toBe(oldest.at);
+        // Held already, and now the last to go
+        expect(kinds().map(([, a]) => a)).toEqual([3, 4, 5, 50, 1]);
+        for (let a = 6; a <= 9; a++) await commit(await save('import', { a }), { after: { a: a + 100 } });
+        expect(kinds().map(([, a]) => a)).toEqual([1, 6, 7, 8, 9]);
+    });
+
+    test.each(['import', 'pull'])(
+        'with a full list, %s and then Reset keeps what the first one brought',
+        async (kind) => {
+            for (let a = 1; a <= 5; a++) await commit(await save('restore', { a }), { after: { a: a + 100 } });
+            await commit(await save(kind, { a: 6 }), { after: { a: 77 } });
+            await commit(await save('reset', { a: 77 }), { after: { a: 0 } });
+            expect(kinds().map(([, a]) => a)).toContain(77);
+            // Nor is it the first to go at the next change
+            await commit(await save('import', { a: 8 }), { after: { a: 9 } });
+            expect(kinds().map(([, a]) => a)).toEqual([3, 4, 5, 6, 77, 8]);
+        }
+    );
+
+    test('of those holding what a change left, one a day copy holds too goes first', async () => {
+        const day = { at: 1, day: '2026-11-01', values: { a: 3 }, unset: [] };
+        data.set(HISTORY, { v: 1, days: [day], before: [] });
+        for (let a = 0; a < 7; a++) await commit(await save('import', { a }), { after: { a: a + 1 } });
+        expect(kinds().map(([, a]) => a)).toEqual([0, 1, 2, 4, 5, 6]);
+    });
+
+    test('settings held already count as kept when the record cannot be written', async () => {
+        for (const a of [1, 2]) await commit(await save('import', { a }), { after: { a: a + 100 } });
+        holds.refuse = true;
+        expect(await save('reset', { a: 1 })).toMatchObject({ reused: true });
+        holds.refuse = false;
+        expect(kinds().map(([, a]) => a)).toEqual([1, 2]);
+    });
+
+    test('one is taken out only when what it holds was read and is still stored', async () => {
+        const settle = async (now, options) => {
+            data.delete(HISTORY);
+            await run(settingsHistory.settleBefore('alice', await save('copy', { a: 1 }), now, options));
+            return record().before.length;
+        };
+        expect(await settle({ a: 1 })).toBe(0);
+        expect(await settle({ a: 2 })).toBe(1);
+        expect(await settle(null)).toBe(1);
+        expect(await settle({ a: 1 }, { unsure: true })).toBe(1);
     });
 
     test('what a reset or an import left is learned from the load after it', async () => {
@@ -344,13 +399,13 @@ describe('copies before a change', () => {
     test('one whose change never ran is taken out, and takes no other with it', async () => {
         for (let a = 1; a <= 5; a++) await commit(await save('restore', { a }), { after: { a: a + 100 } });
         const kept = structuredClone(record().before);
-        await run(settingsHistory.dropBefore('alice', await save('restore', { a: 50 })));
+        await run(settingsHistory.settleBefore('alice', await save('restore', { a: 50 }), { a: 50 }));
         expect(record().before).toEqual(kept);
         // Reused, so there is nothing of this change to take out
         const again = await save('restore', { a: 3 });
         expect(again.reused).toBe(true);
-        await run(settingsHistory.dropBefore('alice', again));
-        expect(record().before).toEqual(kept);
+        await run(settingsHistory.settleBefore('alice', again, { a: 3 }));
+        expect(kinds().map(([, a]) => a)).toEqual([1, 2, 4, 5, 3]);
     });
 
     test('say so when they could not be kept', async () => {
@@ -560,6 +615,71 @@ test('copying from another character keeps the settings it replaces, of the char
     const untouched = structuredClone(data.get(MAP));
     expect(await run(config.copySettingsFromCharacter('bob', []))).toMatchObject({ success: false, notKept: true });
     expect(data.get(MAP)).toEqual(untouched);
+});
+
+/**
+ * Make the write of one settings map slower than storage waits for: reported as failed, it lands all the same.
+ * @param {string} key - The map
+ * @param {'start'|'answer'} hold - `start`: it lands once released; `answer`: it lands at once, unreported
+ * @returns {() => void} Release it
+ */
+function outlast(key, hold) {
+    const setMany = storage.setMany.bind(storage);
+    let release;
+    vi.spyOn(storage, 'setMany').mockImplementation(async (entries, ...rest) => {
+        if (!(key in entries)) return setMany(entries, ...rest);
+        holds[hold] = new Promise((resolve) => (release = resolve));
+        const written = await setMany(entries, ...rest);
+        holds[hold] = null;
+        return written;
+    });
+    return () => release();
+}
+
+describe.each([
+    ['before the stored settings are read again', 'answer'],
+    ['after that', 'start'],
+])('a write reported as failed that lands %s', (_when, hold) => {
+    const ID = 'actionBar_showRecycleTime';
+    const BOB = 'script_settingsMap_bob';
+    const outcome = async (work) => {
+        await flush(120_000);
+        const result = await work;
+        return result;
+    };
+
+    test('leaves the copy when copying from another character', async () => {
+        await load();
+        const mine = config.getSetting(ID);
+        data.set(BOB, structuredClone({ ...data.get(MAP), [ID]: { ...data.get(MAP)[ID], isTrue: !mine } }));
+        const release = outlast(MAP, hold);
+        expect((await outcome(config.copySettingsFromCharacter('bob', []))).success).toBe(false);
+        expect(data.get(MAP)[ID].isTrue).toBe(hold === 'start' ? mine : !mine);
+        release();
+        await flush();
+        expect(data.get(MAP)[ID].isTrue).toBe(!mine);
+        expect(record().before).toHaveLength(1);
+        expect(record().before[0]).toMatchObject({ kind: 'copy', values: { [ID]: mine } });
+    });
+
+    test('leaves the copy when copying to another character', async () => {
+        await load();
+        const mine = config.getSetting(ID);
+        data.set(BOB, structuredClone({ ...data.get(MAP), [ID]: { ...data.get(MAP)[ID], isTrue: !mine } }));
+        await run(settingsStorage.addToKnownCharacters('bob', 'bob'));
+        const release = outlast(BOB, hold);
+        expect((await outcome(config.syncSettingsToAllCharacters(['bob'], []))).count).toBe(0);
+        release();
+        await flush();
+        expect(data.get(BOB)[ID].isTrue).toBe(mine);
+        expect(data.get('toolasha_local_settingsHistory_bob').before[0].values[ID]).toBe(!mine);
+    });
+});
+
+test('copying from a character with nothing to copy leaves no copy', async () => {
+    await load();
+    expect((await run(config.copySettingsFromCharacter('nobody', []))).success).toBe(false);
+    expect(record().before).toEqual([]);
 });
 
 describe('copying settings to other characters', () => {
