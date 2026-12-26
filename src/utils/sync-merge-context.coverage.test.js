@@ -553,6 +553,24 @@ const FIXTURES = {
         a: { startedAt: EARLIER, roster: ['One'], members: { One: { abilities: {} } } },
         b: { startedAt: EARLIER, roster: ['Two'], members: { Two: { abilities: {} } } },
     },
+    'Guild trial ledger': {
+        store: 'guildHistory',
+        key: 'guildTrialLedger_Guild__1760000000000',
+        a: {
+            weekStart: 1760000000000,
+            scope: 'Guild',
+            members: { alice: { name: 'Alice', trials: 1, damage: 900 } },
+            participation: {},
+            trials: [{ trialId: 'a:1', at: EARLIER, encounter: 'Chaos Lord', memberFigures: [{ name: 'Alice' }] }],
+        },
+        b: {
+            weekStart: 1760000000000,
+            scope: 'Guild',
+            members: { cara: { name: 'Cara', trials: 1, damage: 500 } },
+            participation: {},
+            trials: [{ trialId: 'b:1', at: LATER, encounter: 'Badger', memberFigures: [{ name: 'Cara' }] }],
+        },
+    },
     'Guild trial records': {
         store: 'guildHistory',
         key: 'guildTrials_Some Guild',
