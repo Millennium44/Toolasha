@@ -355,7 +355,8 @@ class CombatUnit {
     extraBuffs = {};
     /**
      * `combatBuffs` as parallel arrays in the same order, so a rebuild need not walk the object. The engine's own
-     * writes keep them in step (`_writeBuff`, `_dropBuff`); anything else is picked up by a scan of the object.
+     * writes keep them in step (`_writeBuff`, `_dropBuff`). A new map is noticed by itself; a buff written by hand into
+     * the same map is seen only by the next direct `updateCombatDetails` or `refreshCombatDetails`, so call one after.
      */
     _foldedKeys = [];
     _foldedSlots = [];
@@ -563,7 +564,8 @@ class CombatUnit {
      * The stats follow from the unit's own levels and gear, which do not change during a run, and its buffs. A drink
      * that ticks again, an aura recast at the same strength, a full Fury stack renewed or a reset with nothing on it
      * would rebuild to the same numbers. The buffs are compared by value and in order (the order decides rounding).
-     * Whatever changes levels, gear or a folded stat directly calls `updateCombatDetails` or clears `_statsFresh`.
+     * Whatever changes levels or a folded stat directly calls `updateCombatDetails` or clears `_statsFresh`; changed
+     * gear needs `updateCombatDetails`, since a rebuild for the fight's own buffs reuses the last gear totals.
      *
      * This walks `combatBuffs` itself, so it also sees a buff written there by hand; the engine's own writes use
      * `_settleBuffs`, which already knows.
