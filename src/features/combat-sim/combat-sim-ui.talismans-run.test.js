@@ -698,6 +698,23 @@ vi.mock('./talisman-line-ranking-ui.js', () => ({
         rerollProblem() {
             return mocks.rerollProblem;
         }
+        isAnalysisRun() {
+            return Boolean(mocks.ranking);
+        }
+        stop() {}
+        rankingSimEstimate() {
+            return 50;
+        }
+        async rankForAnalysis(dto) {
+            mocks.rankCalls.push(dto.hrid);
+            mocks.ranking = true;
+            try {
+                if (mocks.onRank) await mocks.onRank();
+                return mocks.rankResult;
+            } finally {
+                mocks.ranking = false;
+            }
+        }
         async prepareRerolls(dto) {
             mocks.prepareCalls.push(dto.hrid);
             if (mocks.onPrepare) await mocks.onPrepare();
@@ -928,6 +945,9 @@ describe('Analyze with the Talismans chip', () => {
         mocks.talismanAvailable = true;
         mocks.rerollProblem = null;
         mocks.prepareCalls.length = 0;
+        mocks.rankCalls = [];
+        mocks.onRank = null;
+        mocks.rankResult = { set: null, why: 'no set in this test' };
         mocks.triedCalls = [];
         mocks.triedBelt = null;
         mocks.onPrepare = null;
@@ -1119,6 +1139,39 @@ describe('Analyze with the Talismans chip', () => {
             });
         });
 
+        test('a resume takes the saved new talismans and ranks nothing', async () => {
+            const { CURRENT_BELT_ITEMS } = await import('../../__fixtures__/talisman-bonuses.js');
+            const { TALISMAN_INFO } = await import('../../__fixtures__/talisman-reroll.js');
+            const { FULL_MODIFIER_DETAILS } = await import('../../__fixtures__/talisman-full-modifiers.js');
+            mocks.gameData = {
+                talismansEnabled: true,
+                talismanInfo: TALISMAN_INFO,
+                talismanModifierDetailMap: FULL_MODIFIER_DETAILS,
+                itemDetailMap: CURRENT_BELT_ITEMS,
+            };
+            mocks.ownedTalismans = [];
+            mocks.editedDTOs.player1.equipment = {};
+            mocks.triedBelt = {
+                hrid: '/items/dragon_belt',
+                level: 0,
+                label: 'Dragon Belt',
+                slots: 2,
+                cost: { kind: 'priced', price: 10 },
+                needs: '',
+            };
+            mocks.rankCalls = [];
+            mocks.onRank = null;
+            mocks.rankResult = {
+                set: { talismans: [{ modifiers: [{ hrid: '/talisman_modifiers/critical_rate', grade: 4 }] }] },
+            };
+            await stopAfterOneRow();
+            mocks.rankCalls = [];
+            mocks.rankResult = { set: null, why: 'ranked again' };
+            await resume();
+            expect(mocks.rankCalls).toEqual([]);
+            expect(seen[0].talismanInputs.newTalismans.aim.talismans).toHaveLength(1);
+        });
+
         test('a spare talisman sold since still refuses the resume', async () => {
             await stopAfterOneRow();
             mocks.ownedTalismans = [];
@@ -1187,6 +1240,80 @@ describe('Analyze with the Talismans chip', () => {
                 beltPicker: false,
                 rerollStatus: 'no_belt',
                 triedBelt: { hrid: '/items/dragon_belt', level: 0, cost: { kind: 'priced', price: 30_000_000 } },
+            });
+        });
+
+        describe('and too few talismans to fill it', () => {
+            beforeEach(async () => {
+                const { CURRENT_BELT_ITEMS } = await import('../../__fixtures__/talisman-bonuses.js');
+                const { TALISMAN_INFO } = await import('../../__fixtures__/talisman-reroll.js');
+                const { FULL_MODIFIER_DETAILS } = await import('../../__fixtures__/talisman-full-modifiers.js');
+                mocks.gameData = {
+                    talismansEnabled: true,
+                    talismanInfo: TALISMAN_INFO,
+                    talismanModifierDetailMap: FULL_MODIFIER_DETAILS,
+                    itemDetailMap: CURRENT_BELT_ITEMS,
+                };
+                mocks.triedBelt = TRIED;
+                mocks.rankCalls = [];
+                mocks.onRank = null;
+                mocks.rankResult = {
+                    set: {
+                        talismans: [
+                            { slotIndex: 1, modifiers: [{ hrid: '/talisman_modifiers/critical_rate', grade: 4 }] },
+                        ],
+                    },
+                };
+            });
+
+            test('Analyze ranks first and hands over both rows’ talismans', async () => {
+                await press();
+                expect(mocks.rankCalls).toEqual(['player1']);
+                const { newTalismans } = seen[0].talismanInputs;
+                expect(newTalismans.average.talismans).toHaveLength(2);
+                expect(newTalismans.aim.talismans).toHaveLength(1);
+                // No core is listed here, so neither row has a total
+                expect(newTalismans.average.cost).toBeNull();
+            });
+
+            test('a ranking with no set leaves the average row and says why', async () => {
+                mocks.rankResult = { set: null, why: 'The ranking stopped.' };
+                await press();
+                const { newTalismans } = seen[0].talismanInputs;
+                expect(newTalismans.average).toBeTruthy();
+                expect(newTalismans.aim).toBeNull();
+                expect(newTalismans.why).toBe('The ranking stopped.');
+            });
+
+            test('Stop during the ranking stops the whole Analyze', async () => {
+                mocks.onRank = () => ui.panel.querySelector('#mwi-csim-upgrade-stop').click();
+                await press();
+                expect(seen).toEqual([]);
+                expect(ui.panel.querySelector('#mwi-csim-status').textContent).toContain('cancelled');
+            });
+
+            test('Compare zones: the average row only, with no ranking', async () => {
+                const box = ui.panel.querySelector('#mwi-csim-upgrade-zones-on');
+                box.checked = true;
+                box.dispatchEvent(new Event('change', { bubbles: true }));
+                ui.panel.querySelector('#mwi-csim-zone').innerHTML = mocks.zones
+                    .map((z) => `<option value="${z.hrid}">${z.name}</option>`)
+                    .join('');
+                ui.panel.querySelector('#mwi-csim-zone').value = '/zones/a';
+                await press();
+                expect(mocks.rankCalls).toEqual([]);
+                expect(seen).toHaveLength(2);
+                expect(seen[0].talismanInputs.newTalismans).toMatchObject({ aim: null });
+                expect(seen[0].talismanInputs.newTalismans.average.talismans).toHaveLength(2);
+                expect(seen[1].talismanInputs).toEqual(seen[0].talismanInputs);
+            });
+
+            test('the note above the chips counts the ranking before the run', () => {
+                mocks.rerollProblem = 'no_ranking';
+                const note = ui._talismanNoteLines().join(' ');
+                // The held talisman's own row, plus the two new ones and the ranking's sims
+                expect(note).toContain('3 belt rows to try, 53 simulations');
+                expect(note).toContain('ranking runs first: up to 50');
             });
         });
 

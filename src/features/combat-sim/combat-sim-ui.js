@@ -228,6 +228,7 @@ import {
     generateTalismanSwaps,
     generateTriedBeltRows,
     isTalismanCandidate,
+    pendingRerollEstimate,
     rerollTargetsToSave,
     savedRerollTargets,
     talismanCostSentence,
@@ -235,6 +236,9 @@ import {
     talismanRunNote,
     wearsNoBelt,
 } from './talisman-upgrade-candidates.js';
+import { planNewTalismans } from './talisman-new-talismans.js';
+import { makeOrbSolver } from '../talismans/talisman-ranking-view.js';
+import { getBeltSlotCount } from '../../utils/talisman-bonuses.js';
 import {
     VERIFY_DEFAULTS,
     VERIFY_METRICS,
@@ -5640,6 +5644,8 @@ class CombatSimUI {
         this.panel.querySelector('#mwi-csim-upgrade-run').addEventListener('click', () => this._onUpgradeAnalyze());
         this.panel.querySelector('#mwi-csim-upgrade-stop').addEventListener('click', () => {
             this._upgradeAborted = true;
+            // A ranking Analyze started for its talisman rows stops with it
+            if (this._talismanRanking?.isAnalysisRun?.()) this._talismanRanking.stop();
             // The advisor only polls the abort flag between simulations. Stop
             // the one already in flight too, otherwise an uncapped run can
             // make the button appear unresponsive for a very long time.
@@ -9220,6 +9226,80 @@ class CombatSimUI {
             picker ? picker.triedBeltFor(playerDTO, selfHrid) : startingTriedBelt(gameData?.itemDetailMap)
         );
         return { ...(tried ? { triedBelt: tried } : {}), ...(picker ? {} : { beltPicker: false }) };
+    }
+
+    /**
+     * The tried belt's slot count when the new-talisman rows apply to a build: no belt worn, a belt to try and too
+     * few combat talismans held to fill it. 0 otherwise.
+     * @param {Object|null} inputs - `talismanInputs`
+     * @param {Object} playerDTO
+     * @param {Object} gameData
+     * @returns {number}
+     * @private
+     */
+    _newTalismanSlots(inputs, playerDTO, gameData) {
+        const belt = inputs?.triedBelt;
+        if (!belt?.hrid || !gameData?.talismansEnabled || !wearsNoBelt(playerDTO)) return 0;
+        const slots = getBeltSlotCount({ itemHrid: belt.hrid }, gameData.itemDetailMap);
+        return (inputs.owned?.length || 0) < slots ? slots : 0;
+    }
+
+    /**
+     * Work out the new-talisman rows' lines and costs into a run's `talismanInputs`, running the Talisman lines
+     * ranking first when there is no current one. A resumed run takes its saved ones and ranks nothing.
+     * @param {Object|null} inputs - Written to
+     * @param {Object} playerDTO
+     * @param {Object} gameData
+     * @param {Object|null} [saved] - A resumed run's saved targets
+     * @param {boolean} [rank] - False for Compare zones, where only the average row is added: a ranking is for one zone
+     * @private
+     */
+    async _addNewTalismans(inputs, playerDTO, gameData, saved = null, rank = true) {
+        if (saved) {
+            if (inputs && saved.newTalismans) inputs.newTalismans = saved.newTalismans;
+            return;
+        }
+        const slots = this._newTalismanSlots(inputs, playerDTO, gameData);
+        if (!slots || this._upgradeAborted) return;
+        let solver = null;
+        try {
+            const section = this._talismanRanking;
+            const noSet = (why) => ({ set: null, why });
+            const ranked = !rank
+                ? noSet('Compare zones tries none, since a Talisman lines ranking is for one zone.')
+                : section
+                  ? await section.rankForAnalysis(playerDTO)
+                  : noSet('"Talisman lines" is off in settings, so there is no set to aim for.');
+            if (this._upgradeAborted) return;
+            solver = ranked.set ? makeOrbSolver(() => this._upgradeAborted) : null;
+            inputs.newTalismans = await planNewTalismans({
+                gameData,
+                belt: inputs.triedBelt,
+                slots,
+                set: ranked.set,
+                setWhy: ranked.why,
+                solver,
+            });
+        } catch (error) {
+            console.error('[CombatSimUI] Working out the new talisman rows failed:', error);
+            inputs.newTalismans = { average: null, aim: null, why: 'Working them out failed (see the console).' };
+        } finally {
+            solver?.dispose?.();
+        }
+    }
+
+    /**
+     * What a pre-run count adds for the new-talisman rows: the rows, and the ranking's sims when it has to run.
+     * @returns {{rows: number, rankSims: number}|null} null when the rows do not apply
+     * @private
+     */
+    _newTalismanPending(inputs, playerDTO, gameData) {
+        if (!this._newTalismanSlots(inputs, playerDTO, gameData)) return null;
+        const section = this._talismanRanking;
+        const zones = this.panel?.querySelector('#mwi-csim-upgrade-zones-on')?.checked;
+        if (!section || zones) return { rows: 1, rankSims: 0 };
+        const fresh = section.rerollProblem(playerDTO) === null;
+        return { rows: 2, rankSims: fresh ? 0 : section.rankingSimEstimate(playerDTO) };
     }
 
     /**
@@ -14969,8 +15049,18 @@ class CombatSimUI {
                 beltless,
             });
             if (beltless) {
-                const rows = generateTriedBeltRows(dto, gameData, inputs).length;
-                const count = `${formatWithSeparator(rows)} belt row${rows === 1 ? '' : 's'} to try`;
+                const pending = this._newTalismanPending(inputs, dto, gameData);
+                if (pending) inputs.newTalismanSims = pending.rows + pending.rankSims;
+                const rows = generateTriedBeltRows(dto, gameData, inputs).length + (pending?.rows || 0);
+                const sims = pendingRerollEstimate(inputs);
+                const count =
+                    `${formatWithSeparator(rows)} belt row${rows === 1 ? '' : 's'} to try` +
+                    (pending
+                        ? `, ${formatWithSeparator(rows - pending.rows + sims)} simulations for them` +
+                          (pending.rankSims
+                              ? ` (the Talisman lines ranking runs first: up to ${formatWithSeparator(pending.rankSims)})`
+                              : '')
+                        : '');
                 return [`Talismans: ${count}. ${talismanRunNote(inputs, 0, 0)}`];
             }
             const problem = this._talismanRanking ? this._talismanRanking.rerollProblem(dto) : 'no_ranking';
@@ -15626,6 +15716,10 @@ class CombatSimUI {
                                 ? worn * REROLLS_PER_TALISMAN
                                 : 0,
                     });
+                    // Each zone also measures the average-rolls row
+                    if (this._newTalismanSlots(base.talismanInputs, measured, this._panelGameData())) {
+                        base.talismanInputs.newTalismanSims = 1;
+                    }
                 }
                 let total = 0;
                 // The rules the next run would read (a refused overlay shows live data: nothing runs then)
@@ -15916,6 +16010,7 @@ class CombatSimUI {
             if (upgradeModes.includes('talisman')) {
                 this._setStatus('Working out the talisman reroll targets…');
                 params.talismanInputs = await this._talismanInputsFor(playerDTOs[playerIndex], selfHrid, gameData);
+                await this._addNewTalismans(params.talismanInputs, playerDTOs[playerIndex], gameData, null, false);
                 // Stop here leaves the loop below to mark every zone not run
                 if (!current()) {
                     superseded = true;
@@ -16689,12 +16784,14 @@ class CombatSimUI {
                 this._setStatus('Working out the talisman reroll targets… (Stop cancels)');
                 try {
                     const saved = resume ? await loadCheckpoint(checkpointKey, { ownerId }) : null;
+                    const targets = savedRerollTargets(saved);
                     params.talismanInputs = await this._talismanInputsFor(
                         playerDTOs[playerIndex],
                         selfHrid,
                         gameData,
-                        savedRerollTargets(saved)
+                        targets
                     );
+                    await this._addNewTalismans(params.talismanInputs, playerDTOs[playerIndex], gameData, targets);
                 } finally {
                     if (stop) stop.style.display = 'none';
                 }

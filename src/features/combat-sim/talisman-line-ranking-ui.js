@@ -251,6 +251,70 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         cancelActiveSimulations();
     }
 
+    /** A Stop on a ranking the Upgrade tab's Analyze started stops the whole analysis */
+    stop() {
+        if (this._forAnalysis && this.isBusy()) this.host._upgradeAborted = true;
+        return super.stop();
+    }
+
+    /** @returns {boolean} Whether the run in flight was started by Analyze */
+    isAnalysisRun() {
+        return Boolean(this._forAnalysis);
+    }
+
+    /**
+     * The planned set for a build, for Analyze's new-talisman rows: a finished ranking that still matches the
+     * controls is used as it is, otherwise one is run now with the section's controls.
+     * @param {Object} playerDTO - The analyzed build (the live character's)
+     * @returns {Promise<{set: Object|null, why?: string}>}
+     */
+    async rankForAnalysis(playerDTO) {
+        if (this.rerollProblem(playerDTO) !== null) {
+            this._forAnalysis = true;
+            try {
+                await this._onRun({ skipBlocked: true });
+            } finally {
+                this._forAnalysis = false;
+            }
+        }
+        const result = this._result;
+        if (this.rerollProblem(playerDTO) === null) {
+            return result.set
+                ? { set: result.set }
+                : { set: null, why: 'The ranking found no line worth a set to aim for.' };
+        }
+        const why =
+            result?.status === 'refused' && result.message
+                ? result.message
+                : result?.status === 'stopped'
+                  ? 'The Talisman lines ranking stopped before it finished.'
+                  : 'The Talisman lines ranking did not finish.';
+        return { set: null, why };
+    }
+
+    /**
+     * How many sims a ranking of a build would take now, its tried belt on; 0 when it would be refused.
+     * @param {Object} playerDTO
+     * @returns {number}
+     */
+    rankingSimEstimate(playerDTO) {
+        const gameData = this._payload();
+        const { zoneHrid } = this.host._readUpgradeInputs();
+        const tried = this._tryBeltNow()?.tried;
+        const dto = tried ? withTriedBelt(playerDTO, tried) : playerDTO;
+        const ready = combatRankingReadiness({ gameData, playerDTO: dto, zoneHrid });
+        if (!ready.ok) return 0;
+        const { grade } = this._readControls();
+        const lines = talismanLines(gameData.talismanModifierDetailMap, COMBAT_TALISMAN_TYPE);
+        const { valued } = checkCombatLines(lines, ready.belt, gameData, grade || 6);
+        return estimateCombatRankingSims({
+            lineCount: valued.length,
+            specialCount: valued.filter(isSpecialLine).length,
+            slots: ready.slots,
+            hasCurrent: wornTalismans(dto.talismans, ready.slots).length > 0,
+        });
+    }
+
     /** Start the clock a run's time estimate reads */
     _etaStart() {
         this._eta = { startedAt: Date.now(), baseAt: null, baseDone: 1 };
@@ -272,7 +336,11 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
                   lanes: analysisConcurrency(),
               })
             : '';
-        this._progress(`${done} / ${total} · ${description}${left ? ` · ${left}` : ''}`);
+        const text = `${done} / ${total} · ${description}${left ? ` · ${left}` : ''}`;
+        this._progress(text);
+        if (this._forAnalysis) {
+            this.host._setStatus(`Ranking talisman lines for the new talisman rows: ${text} (Stop cancels)`);
+        }
     }
 
     /**

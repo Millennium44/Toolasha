@@ -61,6 +61,8 @@ export function computeTalismanCombat({ talismans, belt, gameData, modeledStats 
             const scaled = scaleTalismanModifier(modifier, modifierDetailMap, power);
             if (!scaled || scaled.detail.targetHrid !== TARGET_COMBAT) continue;
             const names = (scaled.detail.keys || []).map(talismanStatName);
+            // A fraction of a copy: the Upgrade tab's average-of-fresh-rolls build. A real line has none
+            const share = Number.isFinite(modifier.share) ? modifier.share : 1;
             const special = isSpecialModifierDetail(scaled.detail);
             for (const name of names) {
                 const into = TALISMAN_MECHANICS.includes(name)
@@ -68,7 +70,7 @@ export function computeTalismanCombat({ talismans, belt, gameData, modeledStats 
                     : modeledStats?.has(name)
                       ? result.stats
                       : result.unmodeled;
-                accumulator.add(into, [name], scaled.value, special, `${modifier.hrid}|${name}`);
+                accumulator.add(into, [name], scaled.value * share, special, `${modifier.hrid}|${name}`);
             }
         }
     }

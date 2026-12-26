@@ -1082,12 +1082,13 @@ export class TalismanRankingSectionBase {
      * @param {Function} body - `(current) => Promise`
      * @param {Object} [options]
      * @param {Function} [options.refuse] - `(text)`: where a refused press or a failure says why (default: the ranking's)
+     * @param {boolean} [options.skipBlocked] - The host's own run asks for this one, so its busy state does not refuse it
      */
     async _guardedRun(body, options = {}) {
         if (this._running) return;
         // A refused press says why without wiping a ranking already drawn
         const refuse = options.refuse || ((text) => (this._result ? this._notice(text) : this._renderMessage(text)));
-        const blocked = this._blocked();
+        const blocked = options.skipBlocked ? null : this._blocked();
         if (blocked) {
             refuse(blocked);
             return;
@@ -1118,7 +1119,7 @@ export class TalismanRankingSectionBase {
         }
     }
 
-    _onRun() {
+    _onRun(options) {
         // A Budget set needs a readable budget: refused here, with the reason, rather than run on a guess
         const typed = this._readControls();
         if (typed.setMode === 'budget' && typed.budgetError) {
@@ -1150,7 +1151,7 @@ export class TalismanRankingSectionBase {
             this._result = result;
             this._render(result);
             this._keepRanking(result);
-        });
+        }, options);
     }
 
     /** What a kept ranking says it was measured for (`{kind, ...}`); a subclass names it, null keeps nothing */

@@ -6109,7 +6109,10 @@ export function testRulesUnpricedNames(candidate, gameData) {
         const belt = candidate.talismanBelt;
         if (!belt || isFreeTalismanRow(candidate)) return [];
         if (!(divergent instanceof Set)) return ['the test-server data'];
-        return divergent.has(belt.hrid) ? [nameOf(belt.hrid)] : [];
+        // New talismans are bought as cores too; a held belt is not bought again
+        const held = belt.kind === 'bag' || belt.kind === 'worn';
+        const bought = [...(held ? [] : [belt.hrid]), ...(candidate.newTalismans?.coreHrids || [])];
+        return bought.filter((hrid) => divergent.has(hrid)).map(nameOf);
     }
     if (!(divergent instanceof Set)) return ['the test-server data'];
     const hrids = new Set();

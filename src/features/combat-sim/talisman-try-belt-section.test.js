@@ -566,6 +566,41 @@ describe('what puts a tried result out of date', () => {
     });
 });
 
+describe('the ranking Analyze asks for', () => {
+    const beltless = () => ({ ...dto, hrid: '/players/1' });
+
+    test('is run when there is none, even while the host is busy, then reused', async () => {
+        host.busy = true;
+        const first = await section.rankForAnalysis(beltless());
+        expect(first.set.talismans.length).toBeGreaterThan(0);
+        const sims = mocks.sims.length;
+        expect(sims).toBeGreaterThan(10);
+        await section.rankForAnalysis(beltless());
+        expect(mocks.sims).toHaveLength(sims);
+        expect(section.isAnalysisRun()).toBe(false);
+    });
+
+    test('is run again when the belt tried changed since', async () => {
+        await section.rankForAnalysis(beltless());
+        const sims = mocks.sims.length;
+        choose('try-belt-level', 1);
+        await section.rankForAnalysis(beltless());
+        expect(mocks.sims.length).toBeGreaterThan(sims);
+    });
+
+    test('counts its sims before running', () => {
+        expect(section.rankingSimEstimate(beltless())).toBeGreaterThan(10);
+    });
+
+    test('Stop on the section stops the analysis, and the reason comes back with no set', async () => {
+        mocks.onSim = () => section.stop();
+        const out = await section.rankForAnalysis(beltless());
+        expect(host._upgradeAborted).toBe(true);
+        expect(out.set).toBeNull();
+        expect(out.why).toContain('stopped');
+    });
+});
+
 describe('the other tools with no belt worn', () => {
     test('the belt advisor compares against a worn belt, so it points at the picker', async () => {
         dto.talismans = [{ slotIndex: 1, modifiers: [crit(6)] }];
