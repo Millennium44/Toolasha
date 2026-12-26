@@ -75,6 +75,8 @@ export class RestoreTabs {
         /** When a restore this page was closed in the middle of began, as far as it heard; null when none */
         this._cutOffSince = null;
         this._reload = false;
+        /** The record could not be read: everything is latched, and there is nothing left to find out */
+        this._blind = false;
         this._listeners = new Set();
         /** Another tab restored something under this page, and whether the listeners have been told */
         this._elsewhere = false;
@@ -134,17 +136,20 @@ export class RestoreTabs {
      */
     async catchUp(since) {
         const stores = Array.from(this._storage.db?.objectStoreNames ?? []);
-        const mine = this._storage._catchUps;
         this.listen();
+        if (this._blind) return;
         if (this._channel && (await this._mayBeRunning())) await new Promise((r) => setTimeout(r, this.hearMs));
         let probed = null;
-        for (let attempt = 0; attempt < READ_ATTEMPTS && !probed; attempt += 1) {
+        for (let attempt = 0; attempt < READ_ATTEMPTS && !probed && !this._blind; attempt += 1) {
             if (attempt > 0) await new Promise((r) => setTimeout(r, this.hearMs));
             probed = await this._storage.tryGet(LAST_RESTORE_KEY, 'settings');
-            // Closed again since, or a later catch-up has begun: that one finds out, and nothing is wrong to report
-            if (this._storage._closingForTeardown || this._storage._catchUps !== mine) return;
+            // Closed again: the next one finds out. Not for a later catch-up having begun, as a read that never
+            // answers begins one itself (the connection is reopened), and none would ever get as far as saying so
+            if (this._storage._closingForTeardown) return;
         }
+        if (this._blind) return;
         if (!probed) {
+            this._blind = true;
             console.warn(
                 '[RestoreTabs] Cannot tell what was restored without this page; it saves nothing until reload'
             );

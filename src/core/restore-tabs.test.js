@@ -558,8 +558,25 @@ describe('a backup restored in one tab, with another open', () => {
         own.holds.refuseReads = true;
         await frozen.storage.reopenAfterRestore();
         expect(await frozen.storage.set('k', 'memory', 'settings', true)).toBe(false);
+        // Any key may have been restored, so none of them is saved
+        expect(await frozen.storage.set('other', 'memory', 'settings', true)).toBe(false);
         expect(fake.data.get('k')).toBe('backup');
         expect(told).toHaveBeenCalledTimes(1);
         expect(frozen.storage.restoreTabs.needsReload()).toBe(true);
     });
+
+    test('a page whose reads of the record never answer stops waiting, and says to reload', async () => {
+        const frozen = await openTab();
+        const told = vi.fn();
+        frozen.storage.restoreTabs.onRestored(told);
+        frozen.storage.readTimeoutMs = 30;
+        await frozen.storage.closeForTeardown();
+        // Every connection it opens is as stuck as the last
+        const own = ownConnection(frozen.storage);
+        own.holds.start = new Promise(() => {});
+        void frozen.storage.reopenAfterRestore();
+        await vi.waitFor(() => expect(told).toHaveBeenCalledTimes(1), { timeout: 4000 });
+        await vi.waitFor(() => expect(frozen.storage.isRestoreInProgress()).toBe(false), { timeout: 4000 });
+        expect(await frozen.storage.set('other', 'memory', 'settings', true)).toBe(false);
+    }, 10_000);
 });
