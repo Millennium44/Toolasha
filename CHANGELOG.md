@@ -15,6 +15,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 When the +0 piece you wear has no buy orders, an upgrade row now counts nothing back for it, and the Cost hover says so. Its crafting cost was credited before, which could make a real cost look like a gain.
 
+### Risk of Ruin counts rare drops and tea correctly
+
+- A dungeon chest now plays at its true average payout. Rare drops came up too often or too rarely, which skewed the ruin chance and the suggested share.
+- Enhancing now includes the cost of the teas your success rate assumes, and says so when a tea has no price.
+
 ### The task reroll walk leaves nearly done tasks alone
 
 A task that is 75% done or more is no longer rerolled or discarded by the walk. The summary says how many it kept for that reason.
@@ -178,6 +183,7 @@ The watchlist, treasure tracker, transmute walk and Combat Sim key costs show â‰
 - An enhancing session no longer continues into a run with a different protection level after a reload.
 - Settings restored from an older backup get the upgrades they still need.
 - An unanswered popup at startup no longer holds up the health checks.
+- Settings another script adds to your sync are kept when several game tabs are open.
 
 ### Smaller fixes to crafting, volume and Iron Bell figures
 
@@ -194,6 +200,7 @@ The watchlist, treasure tracker, transmute walk and Combat Sim key costs show â‰
 - Opening another channel's mentions clears the first channel's badge.
 - Dragging a player color saves once, when you finish.
 - The game's Refresh button is hidden during a listing walk in any language.
+- The My Listings Refresh button works when listing prices are switched off.
 
 ### Profits no longer lean on guessed or missing prices
 
@@ -324,6 +331,7 @@ A copy must be held on steps below Protect From, and a +0 item never runs. Missi
 - Listings filled meanwhile are no longer called undercut, and level-ups are not announced twice.
 - A second low combat supply is announced after the first, and the gear warning updates.
 - A tab that reloads into the old version still offers the update.
+- Losing the connection while a character loads is noticed, so the reload after a takeover still happens.
 
 ### Queue times follow how runs really end
 
