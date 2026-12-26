@@ -332,6 +332,8 @@ class CombatSimulator {
         this.taskDamageKills = {};
         /** Whether the run records low-health time and effective damage: nobody reads a labyrinth room's */
         this.keepsPartyFigures = !this.labyrinth;
+        /** Whether to work out who caused each hit's damage too. It costs a few percent, so only a run that shows it asks */
+        this.creditsDamage = false;
         /** Shares each hit between its dealer and the teammates who helped it; null when nobody asks */
         this.damageCredit = null;
         this.allPlayersDead = false;
@@ -680,7 +682,8 @@ class CombatSimulator {
         let chunkAt = chunks ? chunks.nextBoundary() : Infinity;
         const lowHealth = this.keepsPartyFigures ? new LowHealthClock(this.players) : null;
         // One player alone has nobody to share with
-        this.damageCredit = this.keepsPartyFigures && this.players.length > 1 ? new DamageCredit() : null;
+        const credits = this.creditsDamage && this.keepsPartyFigures && this.players.length > 1;
+        this.damageCredit = credits ? new DamageCredit() : null;
 
         while (this.simulationTime < simulationTimeLimit && !this.converged) {
             const nextEvent = this.eventQueue.getNextEvent();

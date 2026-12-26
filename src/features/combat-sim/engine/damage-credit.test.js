@@ -26,8 +26,10 @@ import {
     TRIDENT,
     build,
     dto,
-    run,
+    run as fight,
 } from './seeded-fight.fixture.js';
+
+const run = (options) => fight({ credit: true, ...options });
 
 afterEach(() => {
     vi.restoreAllMocks();
@@ -74,6 +76,15 @@ describe('the party adds up', () => {
     test('nothing is recorded for one player alone or in a labyrinth', () => {
         expect(run({ party: [SPEAR], hours: 0.2 }).damageHelped).toBe(null);
         expect(run({ party: [dto('fury_spear', [], { food: false })], room: 60, hours: 0.2 }).damageHelped).toBe(null);
+    });
+
+    test('a run that does not ask records nothing, and fights the same fight', () => {
+        const party = { party: [SPEAR, PIERCER, TRIDENT], hours: 0.5 };
+        const { damageHelped: none, ...plain } = fight(party);
+        const { damageHelped: some, ...asked } = run(party);
+        expect(none).toBe(null);
+        expect(sum(Object.values(some).map(sum))).toBeGreaterThan(0);
+        expect(JSON.stringify(asked)).toBe(JSON.stringify(plain));
     });
 
     test('a party that brings nothing for each other keeps its own damage', () => {

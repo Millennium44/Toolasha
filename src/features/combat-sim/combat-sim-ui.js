@@ -9589,6 +9589,8 @@ class CombatSimUI {
                     hours,
                     communityBuffs,
                     taskDamageMode: this._taskDamageMode(),
+                    // This result is shown, and kept for the comparison views
+                    creditDamage: true,
                 },
                 (percent) => {
                     if (!this._isCurrentRun(ownerId, startToken)) return;

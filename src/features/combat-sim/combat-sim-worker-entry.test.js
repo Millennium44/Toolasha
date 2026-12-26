@@ -21,6 +21,7 @@ const harness = vi.hoisted(() => ({
     players: [],
     respawnIntervals: [],
     keepBuffs: [],
+    credits: [],
 }));
 
 vi.mock('./engine/labyrinth.js', () => ({
@@ -58,6 +59,7 @@ vi.mock('./engine/combat-simulator.js', () => ({
         simulate() {
             harness.respawnIntervals.push(this.playerRespawnInterval);
             harness.keepBuffs.push(this.keepBuffsOnRespawn);
+            harness.credits.push(this.creditsDamage);
             if (harness.simulateThrows) throw new Error('a monster the engine could not build');
             return { encounters: 0 };
         }
@@ -115,6 +117,7 @@ beforeEach(async () => {
     harness.players = [];
     harness.respawnIntervals = [];
     harness.keepBuffs = [];
+    harness.credits = [];
     vi.stubGlobal('postMessage', (message) => harness.posted.push(message));
     vi.stubGlobal('onmessage', null);
     vi.resetModules();
@@ -169,6 +172,15 @@ describe('the player respawn a run asks for', () => {
         expect(harness.respawnIntervals).toEqual([undefined]);
         expect(harness.keepBuffs).toEqual([undefined]);
     });
+});
+
+test('a run credits damage to teammates only when its message asks', () => {
+    for (const creditDamage of [true, false, undefined]) {
+        const message = startMessage(null);
+        message.data.creditDamage = creditDamage;
+        globalThis.onmessage(message);
+    }
+    expect(harness.credits).toEqual([true, false, false]);
 });
 
 describe('drinks and food in a labyrinth sim', () => {

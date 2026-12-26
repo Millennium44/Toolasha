@@ -85,6 +85,7 @@ describe('fights that differ in one thing', () => {
         ['a community buff', { communityBuffs: { comExp: 1, comDrop: 0 } }],
         ['the task damage mode', { taskDamageMode: 'everyFight' }],
         ['the respawn time', { playerRespawnSeconds: 60 }],
+        ['a run that credits damage to teammates', { creditDamage: true }],
         ['a precision target', { precision: { target: 1 } }],
         ['who is in the party', { playerDTOs: [fighter()] }],
     ])('%s is another fight', (_name, extra) => {

@@ -51,6 +51,7 @@ onmessage = function (event) {
             isTaskFight,
             taskDamageMode,
             playerRespawnSeconds,
+            creditDamage,
             captureBuffs,
             capturePlayerDetails,
             playerCombatBuffs,
@@ -134,6 +135,8 @@ onmessage = function (event) {
             combatSimulator.playerRespawnInterval = playerRespawnSeconds * 1e9;
             combatSimulator.keepBuffsOnRespawn = true;
         }
+
+        combatSimulator.creditsDamage = creditDamage === true;
 
         // The blind-buff probe turns on capture around the run and reads back the
         // buffs the engine applied to the monster on its own (for the

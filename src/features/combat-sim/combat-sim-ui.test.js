@@ -9204,6 +9204,8 @@ describe('the Solo checkbox end to end: Simulate and All Zones', () => {
 
         await ui._onSimulate();
 
+        // The result is shown, so it has to carry the Effective DPS record
+        expect(mocks.simRunArgs.creditDamage).toBe(true);
         expect(mocks.simRunArgs.playerDTOs).toEqual([
             { hrid: 'player2', equipment: {}, food: [null, null, null], debuffOnLevelGap: 0 },
         ]);

@@ -861,6 +861,8 @@ export function splitTaskRemaining(playerDTOs, taskDamageMode, chunks, index) {
  * @param {number} [params.playerRespawnSeconds] - How long a dead player waits to
  *   respawn in an open zone. Omit for the engine's own (the live server's 150 s). When given, the respawn
  *   also keeps the player's buffs (the test server's rule).
+ * @param {boolean} [params.creditDamage] - Also record who caused each hit's damage (`damageHelped`, the Effective DPS
+ *   row). Off by default, for its few percent of run time: pass true for a result a player is shown in full.
  * @param {Function} [onProgress] - Called with (percent: 0-100)
  * @param {Object} [options]
  * @param {AbortSignal} [options.signal] - Stops this run's chunks. A run with a signal belongs to its owner: another
@@ -949,6 +951,7 @@ export async function runSimulation(params, onProgress, { preempt = true, worker
             extraBuffs,
             taskDamageMode,
             playerRespawnSeconds: params.playerRespawnSeconds,
+            creditDamage: params.creditDamage === true,
             // Each chunk needs its own stream or all four would replay the same
             // fights, but chunk N must match across compared runs — so the
             // per-chunk seed is derived from (seed, index), not randomized.

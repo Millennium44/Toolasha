@@ -282,6 +282,14 @@ describe('the player respawn a run asks for', () => {
     });
 });
 
+test('every chunk of a run is told alike whether to credit damage to teammates, and by default not to', async () => {
+    const messages = captureWorkerMessages();
+    const params = { zoneHrid: '/actions/combat/fly', difficultyTier: 0, hours: 100 };
+    await runSimulation({ ...params, creditDamage: true });
+    await runSimulation(params);
+    expect(messages.map((message) => message.creditDamage)).toEqual([...Array(4).fill(true), ...Array(4).fill(false)]);
+});
+
 describe('how the run models task damage', () => {
     // taskDamage is a conditional stat — it pays only while the monster is your
     // combat task — so the engine needs telling, and the only way it can be told

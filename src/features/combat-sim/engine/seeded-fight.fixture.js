@@ -252,6 +252,7 @@ export function run({
     room,
     rules = true,
     mode = 'off',
+    credit = false,
 }) {
     setGameData({ ...GAME_DATA, dragonPlanetRules: rules });
     seedSimRng(seed);
@@ -259,5 +260,7 @@ export function run({
     const labyrinth = room ? new Labyrinth(OGRE, room, []) : null;
     const players = party.map((source, index) => build(source, index, mechanics));
     for (const player of players) player.zoneBuffs = labyrinth ? labyrinth.buffs : place.buffs;
-    return new CombatSimulator(players, place, null, labyrinth, mode).simulate(hours * HOUR);
+    const simulator = new CombatSimulator(players, place, null, labyrinth, mode);
+    simulator.creditsDamage = credit;
+    return simulator.simulate(hours * HOUR);
 }
