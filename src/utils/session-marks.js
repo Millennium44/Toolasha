@@ -221,6 +221,23 @@ export function outlivedBy(mark, record) {
 }
 
 /**
+ * The mark of a record merged into another, which is no record of its own any more: deleted when it was merged, as the
+ * merge itself writes it. That write follows the record's, so a page that closed in between left it out, and an older
+ * build goes by nothing else. A restore since stands.
+ * @param {Mark|undefined} mark
+ * @param {Object} part - The record as merged, with `mergedAt`
+ * @returns {Mark|undefined}
+ */
+export function mergedAway(mark, part) {
+    const restored = mark?.restored ?? 0;
+    if (!(part.mergedAt > restored)) return mark;
+    const cuts = new Map(mark?.cuts);
+    const own = ownAttemptsOf(part);
+    if (![...cuts].some(([n, at]) => n >= own && at >= part.mergedAt)) cuts.set(own, part.mergedAt);
+    return makeMark(cuts, restored, true);
+}
+
+/**
  * Two devices' marks folded, judged against the records each side holds.
  *
  * A side that shows a record its own deletions would hide had it put back by an older build. An older build's deletion

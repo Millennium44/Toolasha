@@ -6,7 +6,7 @@ import { beforeEach, afterEach, describe, expect, test, vi } from 'vitest';
 import './enhancement-storage.js';
 import { addsToRemote, mergeForUpload } from '../sync/sync-payload.js';
 import { mergeForKey } from '../../utils/sync-merge-registry.js';
-import { foldSessions } from './enhancement-session.js';
+import { extendSession, foldSessions, resumeSession } from './enhancement-session.js';
 
 const SESSIONS = 'enhancementTracker_sessions_c1';
 const GRAVES = 'enhancementTracker_sessionTombstones_c1';
@@ -213,21 +213,19 @@ describe('sessions merged by hand on one device', () => {
         }
     });
 
-    test.each([105, 130])(
-        'one that went on with the session to %i keeps its attempts, and the merged one',
-        async (n) => {
-            for (const mine of [merged, unrecorded(merged)]) {
-                for (const order of [
-                    [mine, goneOn(both, 'Y', n)],
-                    [goneOn(both, 'Y', n), mine],
-                ]) {
-                    const out = await rounds(...order);
-                    expect(totals(out)).toEqual({ X: 20, Y: n });
-                    expect(out[GRAVES].X).toBeUndefined();
-                }
+    test.each([105, 130])('one that went on with the session to %i has the merged one in it too', async (n) => {
+        for (const mine of [merged, unrecorded(merged)]) {
+            for (const order of [
+                [mine, goneOn(both, 'Y', n)],
+                [goneOn(both, 'Y', n), mine],
+            ]) {
+                const out = await rounds(...order);
+                expect(totals(out)).toEqual({ Y: n + 20 });
+                expect(out[SESSIONS].Y.mergedFrom).toEqual(['X']);
+                expect(out[GRAVES]).toEqual(dead('X', NOW - 10, 20));
             }
         }
-    );
+    });
 
     test('one that never heard of the merged session gets it from the record the merge kept', async () => {
         const other = goneOn(device([Y], {}, 'Y'), 'Y', 130);
@@ -238,12 +236,12 @@ describe('sessions merged by hand on one device', () => {
             [other, both, merged],
         ]) {
             const out = await rounds(...order);
-            expect(totals(out)).toEqual({ X: 20, Y: 130 });
-            expect(out[SESSIONS].X).toMatchObject(X);
+            expect(totals(out)).toEqual({ Y: 150 });
+            expect(out[SESSIONS].Y.mergedParts).toMatchObject([X]);
         }
     });
 
-    test('each keeps its own offline gaps when the merge does not hold', async () => {
+    test('the offline gaps of both are there once, and each run keeps its own', async () => {
         const gap = (from) => ({ from, to: from + 5, count: 2 });
         const parts = device([
             { ...X, offlineGaps: [gap(10)] },
@@ -253,22 +251,24 @@ describe('sessions merged by hand on one device', () => {
         // As a merge that carries every run's gaps leaves it
         mine[SESSIONS].Y.offlineGaps = [gap(60), gap(10)];
         const out = await rounds(mine, goneOn(parts, 'Y', 130));
-        expect(out[SESSIONS].X.offlineGaps).toEqual([gap(10)]);
-        expect(out[SESSIONS].Y.offlineGaps).toEqual([gap(60)]);
+        expect(out[SESSIONS].Y.offlineGaps).toEqual([gap(60), gap(10)]);
+        expect(out[SESSIONS].Y.mergedParts[0].offlineGaps).toEqual([gap(10)]);
+        // ...also when the session is deleted by a device that did not know of the merge
+        const back = await rounds(mine, device([], dead('Y', NOW - 5, 100)));
+        expect(back[SESSIONS].X.offlineGaps).toEqual([gap(10)]);
     });
 
-    test('merged on, one into another: whatever is in no kept copy comes back', async () => {
+    test('merged on, one into another: a run that went on elsewhere counts once, at its furthest', async () => {
         const Z = session('Z', 5, 150);
         const three = device([X, Y, Z]);
         const chained = mergeByHand(mergeByHand(three, ['X', 'Y']), ['Y', 'Z']);
         expect(totals(chained)).toEqual({ Z: 125 });
         for (const [other, expected] of [
             [three, { Z: 125 }],
-            // Y outlived its merge, and Z holds it as it was then: counted twice, never lost
-            [goneOn(three, 'Y', 130), { Y: 130, Z: 125 }],
-            // Y comes back as it was merged, with X in it
-            [goneOn(three, 'Z', 9), { Y: 120, Z: 9 }],
-            [goneOn(device([Z]), 'Z', 9), { Y: 120, Z: 9 }],
+            [goneOn(three, 'X', 25), { Z: 130 }],
+            [goneOn(three, 'Y', 130), { Z: 155 }],
+            [goneOn(three, 'Z', 9), { Z: 129 }],
+            [goneOn(device([Z]), 'Z', 9), { Z: 129 }],
         ]) {
             for (const order of [
                 [chained, other],
@@ -301,15 +301,71 @@ describe('sessions merged by hand on one device', () => {
             expect(totals(await rounds(...order))).toEqual({ Y: 130 });
     });
 
-    test('a session kept says so itself, for the sync that writes it before its deletion mark', () => {
+    test('a merge is told by the session holding it, for the sync that writes no deletion marks', () => {
         // The gist has no marks key yet, so the pull writes the sessions and leaves this device's marks as they were
         const theirs = { [SESSIONS]: goneOn(both, 'Y', 130)[SESSIONS] };
         const context = { download: theirs, key: SESSIONS, sides: [merged, theirs] };
         const { foldPull } = mergeForKey('settings', SESSIONS);
         const pulled = { ...merged, [SESSIONS]: foldPull(merged[SESSIONS], theirs[SESSIONS], context) };
-        expect(totals(pulled)).toEqual({ X: 20, Y: 130 });
+        expect(totals(pulled)).toEqual({ Y: 150 });
         const again = foldPull(pulled[SESSIONS], theirs[SESSIONS], { ...context, sides: [pulled, theirs] });
-        expect(totals({ [SESSIONS]: again })).toEqual({ X: 20, Y: 130 });
+        expect(totals({ [SESSIONS]: again })).toEqual({ Y: 150 });
+    });
+
+    test('a merge whose deletion never landed counts the merged session once, and puts the deletion down', async () => {
+        // The page closed in between: X is in Y, and nothing says it is deleted
+        const closed = { ...merged, [GRAVES]: {} };
+        for (const order of [
+            [closed, both],
+            [both, closed],
+        ]) {
+            const out = await rounds(...order);
+            expect(totals(out)).toEqual({ Y: 120 });
+            // An older build goes by this alone
+            expect(out[GRAVES]).toEqual(dead('X', NOW - 10, 20));
+        }
+        // The same where both ended up in one list
+        const listed = device([X, merged[SESSIONS].Y], {}, 'Y');
+        expect(totals(await rounds(listed, listed))).toEqual({ Y: 120 });
+        // Not once every device has dropped such a deletion
+        const old = JSON.parse(JSON.stringify(closed).replaceAll(String(NOW - 10), String(NOW - 40 * DAY)));
+        expect((await rounds(old, both))[GRAVES]).toEqual({});
+    });
+
+    test('one run merged into two sessions on two devices is in the one merged later', async () => {
+        const Z = session('Z', 5, 150);
+        const three = device([X, Y, Z]);
+        const one = mergeByHand(three, ['X', 'Y'], NOW - 20);
+        const two = mergeByHand(three, ['X', 'Z'], NOW - 10);
+        for (const order of [
+            [one, two],
+            [two, one],
+        ])
+            expect(totals(await rounds(...order))).toEqual({ Y: 100, Z: 25 });
+    });
+
+    test('two devices merging in a circle keep both runs once', async () => {
+        const one = mergeByHand(both, ['X', 'Y'], NOW - 20);
+        const two = mergeByHand(both, ['Y', 'X'], NOW - 10);
+        for (const order of [
+            [one, two],
+            [two, one],
+        ])
+            expect(totals(await rounds(...order))).toEqual({ X: 120 });
+    });
+
+    test('two devices merging one session at different lengths into it agree in any order', async () => {
+        const one = mergeByHand(goneOn(both, 'X', 25), ['X', 'Y'], NOW - 20);
+        const two = mergeByHand(goneOn(both, 'Y', 110), ['X', 'Y'], NOW - 10);
+        const three = goneOn(both, 'Y', 105);
+        const ends = [];
+        for (const order of [
+            [one, two, three],
+            [three, one, two],
+            [two, three, one],
+        ])
+            ends.push(await rounds(...order));
+        for (const end of ends) expect(totals(end)).toEqual({ Y: 135 });
     });
 
     test('deleting the session elsewhere takes only what that device knew was in it', async () => {
@@ -327,6 +383,50 @@ describe('sessions merged by hand on one device', () => {
                 [other, merged],
             ])
                 expect(totals(await rounds(...order))).toEqual(expected);
+        }
+    });
+});
+
+describe('a run closed on one device', () => {
+    const open = session('s1', 9, 100, { lastAttempt: { timestamp: 100 }, endTime: null });
+    const closed = { ...open, state: 'completed', endTime: 100 };
+    const pairs = (a, b) => [
+        [device([a], {}, a.state === 'tracking' ? 's1' : null), device([b], {}, b.state === 'tracking' ? 's1' : null)],
+        [device([b], {}, b.state === 'tracking' ? 's1' : null), device([a], {}, a.state === 'tracking' ? 's1' : null)],
+    ];
+
+    test('at its last attempt is closed everywhere, and says so in the gist', async () => {
+        for (const pair of pairs(open, closed)) {
+            const out = await fold(...pair);
+            expect(out[SESSIONS].s1).toMatchObject({ state: 'completed', endTime: 100 });
+            expect(out[RUNNING]).toBeNull();
+        }
+        expect(addsToRemote(text(device([closed])), text(device([open], {}, 's1')))).toBe(true);
+    });
+
+    test('and merged into on the other is closed with the merged one in it', async () => {
+        const X = session('X', 2, 50, { state: 'completed', endTime: 50 });
+        const merged = mergeByHand(device([X, open], {}, 's1'), ['X', 's1']);
+        for (const order of [
+            [merged, device([X, closed])],
+            [device([X, closed]), merged],
+        ]) {
+            const out = await rounds(...order);
+            expect(out[SESSIONS]).toEqual({ s1: expect.objectContaining({ state: 'completed', totalAttempts: 11 }) });
+        }
+    });
+
+    test.each([
+        ['resumed', (run, at) => resumeSession(run, at)],
+        ['extended', (run, at) => extendSession(run, 12, at)],
+        ['resumed on a device whose clock is behind', (run) => resumeSession(run, 40)],
+    ])('is open again once %s, though no attempt was made yet', async (_how, reopen) => {
+        const again = structuredClone(closed);
+        reopen(again, 100);
+        for (const pair of pairs(again, closed)) {
+            const out = await fold(...pair);
+            expect(out[SESSIONS].s1.state).toBe('tracking');
+            expect(out[RUNNING]).toBe('s1');
         }
     });
 });

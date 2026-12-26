@@ -906,6 +906,39 @@ describe('sessions merged by hand', () => {
         expect(stored().s2.mergedParts[0].mergedAt).toBe(settings().get(TOMBSTONES).s1);
     });
 
+    test('a page that closes before the deletion lands leaves the merge, and the next load puts the deletion down', async () => {
+        const a = await mergedInOneTab();
+        await a.saveSessions(a.sessions);
+        // The page-close write folds and stores the sessions; the tombstones' own write comes too late
+        const update = storageMock.update.getMockImplementation();
+        storageMock.update.mockImplementation(async (key, ...rest) =>
+            key === TOMBSTONES ? false : update(key, ...rest)
+        );
+        storageMock.teardownListeners.at(-1)('pagehide');
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        storageMock.update.mockImplementation(update);
+        expect(stored().s2.totalAttempts).toBe(8);
+        expect(graves()).toEqual([]);
+
+        const b = await openTab();
+        expect(Object.keys(b.sessions)).toEqual(['s2']);
+        await b.flushSessionWrites();
+        expect(settings().get(TOMBSTONES).s1).toBe(stored().s2.mergedParts[0].mergedAt);
+    });
+
+    test('a stale tab that went on with the merged-away session does not count it twice', async () => {
+        const a = await mergedInOneTab();
+        const b = await openTab();
+        await a.saveSessions(a.sessions);
+        await a.flushSessionWrites();
+        const own = b.sessions.s1;
+        Object.assign(own, { totalAttempts: 6, lastUpdateTime: 300 });
+        await b.saveSessions(b.sessions);
+        await b.flushSessionWrites();
+        expect(Object.keys(stored())).toEqual(['s2']);
+        expect(stored().s2.totalAttempts).toBe(11);
+    });
+
     test('deleting the merged session deletes what is in it, at one time', async () => {
         const a = await mergedInOneTab();
         await a.saveSessions(a.sessions);

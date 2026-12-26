@@ -20,10 +20,12 @@
  *
  * - a session only the other tab has is kept, and joins this tab's list;
  * - a session both have goes to the copy with more attempts of its own run (not
- *   counting sessions merged into it by hand, see {@link planCopies}), and on a
- *   tie the one with the later activity stamp; otherwise this tab's copy stands. Attempts
+ *   counting sessions merged into it by hand), and on a tie the one with the later
+ *   activity stamp, then the finished one; otherwise this tab's copy stands. Attempts
  *   first: a session only ever gains them, while a stale copy closed by a reload,
  *   or by a device whose clock runs fast, can carry the later stamp;
+ * - a session merged by hand into another is in that one, wherever another copy of either
+ *   is, and nowhere else: each run once, at its furthest (see {@link planCopies});
  * - a removal, from either tab, is a tombstone under its own key: the id, when
  *   it went and how far the removed copy was (`utils/session-marks.js`). A copy
  *   with more attempts than that outlives it. Tombstones are read fresh before every merge. One older than
@@ -67,9 +69,11 @@ import {
     withDeletion,
     withoutOldParts,
     writeMarks,
+    mergedAway,
 } from '../../utils/session-marks.js';
 import { stableStringify } from '../../utils/stable-stringify.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
+import { getActiveSpans, setMergedRuns } from './enhancement-session.js';
 
 const STORAGE_KEY = 'enhancementTracker_sessions';
 const TOMBSTONE_KEY = 'enhancementTracker_sessionTombstones';
@@ -94,36 +98,45 @@ function mergedInto(session) {
     return all;
 }
 
+/** How often a session's own run was reopened: a stretch per resume or extension, the merged runs' own left out */
+function reopenedOf(session) {
+    const past = Array.isArray(session?.pastActiveSpans) ? session.pastActiveSpans.length : 0;
+    return partsOf(session).reduce((left, part) => left - getActiveSpans(part).length, past);
+}
+
+/** What tells copies of one run apart, whatever was merged into them */
+const OWN_RUN = ['own', 'reopened', 'active', 'finished'];
+
 /**
- * Whether one copy of a session should replace the other: the one whose own run got further, whatever was merged into
- * either, then the one with more merged into it. Never both ways round, unless nothing here tells them apart.
+ * Whether one copy of a session's own run should replace the other: the one that got further, then the one reopened
+ * since, then the later active one, then the finished one: a run closed at its last attempt carries that attempt's
+ * time, and an open copy of it says less. What was merged into either decides last; {@link planCopies} settles that
+ * apart. Never both ways round, unless nothing here tells them apart.
  * @param {Object} stored
  * @param {Object} held
- * @param {(id: string) => Object|undefined} [rowOf] - A session either side still lists, for one merged in by a build
- *   that kept no record of it
+ * @param {string[]} [fields] - {@link OWN_RUN} to leave what was merged into them aside
  * @returns {boolean}
  */
-function storedIsNewer(stored, held, rowOf = () => undefined) {
+function storedIsNewer(stored, held, fields = undefined) {
     const [theirs, mine] = [stored, held].map((copy) => {
-        const merged = mergedInto(copy);
-        const unrecorded = [...merged].filter(([id, part]) => !part && rowOf(id)).map(([id]) => rowOf(id));
+        const merged = [...mergedInto(copy).keys()];
         return {
-            own: unrecorded.reduce((left, row) => left - ownAttemptsOf(row), ownAttemptsOf(copy)),
-            merged: merged.size,
-            total: attemptsOf(copy),
+            own: ownAttemptsOf(copy),
+            reopened: reopenedOf(copy),
             active: activityOf(copy),
-            names: [...merged.keys()].sort().join(),
+            finished: copy?.state === 'completed',
+            merged: merged.length,
+            total: attemptsOf(copy),
+            names: merged.sort().join(),
         };
     });
-    for (const by of ['own', 'merged', 'total', 'active', 'names']) {
-        if (theirs[by] !== mine[by]) return theirs[by] > mine[by];
-    }
+    for (const by of fields || Object.keys(mine)) if (theirs[by] !== mine[by]) return theirs[by] > mine[by];
     return false;
 }
 
 /** What a session says of itself, less what a fold joins from every copy anyway */
 function ownContent(session) {
-    const { gapAttempts, offlineGaps, keptOver, lastAttempt, ...rest } = session;
+    const { gapAttempts, offlineGaps, keptOver, lastAttempt, mergedAt: _mergedAt, ...rest } = session;
     const { gapThrough, ...last } = lastAttempt || {};
     return stableStringify([rest, last]) + stableStringify([gapAttempts, offlineGaps, keptOver, gapThrough]);
 }
@@ -132,111 +145,225 @@ function ownContent(session) {
  * {@link storedIsNewer} between devices: a tie is settled by what the copies say, so every device keeps the same one.
  * With each keeping its own, or the one that happens to come second, they would replace each other's upload for ever.
  */
-function newerAnywhere(a, b, rowOf) {
-    if (storedIsNewer(a, b, rowOf)) return true;
-    return !storedIsNewer(b, a, rowOf) && ownContent(a) > ownContent(b);
+function newerAnywhere(a, b) {
+    if (storedIsNewer(a, b)) return true;
+    if (storedIsNewer(b, a)) return false;
+    const [one, two] = [ownContent(a), ownContent(b)];
+    // Alike but for the order of its fields, which a payload shows
+    return one === two ? JSON.stringify(a) > JSON.stringify(b) : one > two;
+}
+
+const isRecord = (session) => session !== null && typeof session === 'object';
+
+/**
+ * A copy with a record of every run merged into it that some copy is left of, for a merge made by a build that kept
+ * none. Its totals hold them already.
+ * @param {Object} session
+ * @param {Map<string, Object>} known - The furthest copy of each run either side has
+ * @returns {Object} `session` itself when nothing is missing
+ */
+function withRecords(session, known) {
+    const parts = partsOf(session);
+    const recordedParts = parts.map((part) => withRecords(part, known));
+    const recorded = new Set(recordedParts.flatMap((part) => [part.id, ...mergedInto(part).keys()]));
+    const missing = (Array.isArray(session.mergedFrom) ? session.mergedFrom : [])
+        .filter((id) => !recorded.has(id) && id !== session.id)
+        .map((id) => known.get(id))
+        .filter((row) => row && !mergedInto(row).has(session.id));
+    const found = missing.filter((row) => !missing.some((other) => other !== row && mergedInto(other).has(row.id)));
+    if (found.length === 0 && recordedParts.every((part, at) => part === parts[at])) return session;
+    return { ...session, mergedParts: [...recordedParts, ...new Set(found)] };
 }
 
 /**
- * Which copy of every session a fold keeps.
+ * Which sessions a fold keeps, each as it is to be stored.
  *
- * A session merged by hand into another lives on inside it, and only its deletion travels. So when the copy it went
- * into is not the one kept (the other device went on with that session, or deleted it, before it heard of the merge),
- * the merged session is a session of its own again: its attempts would be in no session otherwise. It comes back from
- * a list that still has it, or from the record the merge kept.
+ * A session merged by hand into another lives on inside it as a run of its own (`mergedParts`). Every copy of a run
+ * counts, listed or inside another session, and the fold keeps one of each: at its furthest copy, in one place.
+ * - A merge stands: a run any copy says was merged into a session that is there is in that session, also when the copy
+ *   of that session that got further had not heard of it. Of two merges of one run the later holds.
+ * - A run whose session was deleted by a device that did not know it was in there is a session of its own again.
+ * - One deleted after it was merged is not put into a copy that lacks it.
  * @param {[Object, Object]} maps - Both sides' sessions; not changed
  * @param {Array<Map<string, import('../../utils/session-marks.js').Mark>>} marks - The deletions each side's sessions are judged by
  * @param {typeof storedIsNewer} [isNewer] - {@link newerAnywhere} between devices
- * @returns {{kept: Map<string, {session: Object, copies: Object[]}>, revived: Set<string>}} In the order of the first
- *   map, then the second, then the ones neither lists. `copies` are the other lists' copies too
+ * @returns {{kept: Map<string, Object>, revived: Set<string>}} In the order of the first map, then the second, then the
+ *   ones neither lists. A session nothing had to be added to is the listed object itself; `revived` are those no side
+ *   shows
  */
 function planCopies(maps, marks, isNewer = storedIsNewer) {
-    /**
-     * Whether what was merged into this copy was deleted with it, or later. A part says when it was merged; one that
-     * does not is told by its stamp, which `bury` puts alike on a session and on everything merged into it.
-     */
-    const deletedToo = (side, id, session, partId, part) => {
-        const known = marks.map((map) => map.get(partId)).filter(Boolean);
-        // One that came back out of a further merge has parts from before it, whose deletions that merge moved up
-        const since = Math.max(part?.mergedAt || 0, session.keptOver || 0);
-        if (part?.mergedAt) return known.some((mark) => deletionsOf(mark, part).some((at) => at > since));
-        const at = deletionsOf(marks[side]?.get(id), session);
-        return known.some((mark) => [...mark.cuts.values()].some((when) => at.includes(when)));
-    };
-    const isRecord = (session) => session !== null && typeof session === 'object';
     const rows = new Map();
+    const odd = new Map();
     maps.forEach((map, side) => {
         for (const [id, session] of Object.entries(isRecord(map) ? map : {})) {
             if (session == null) continue;
-            if (!rows.has(id)) rows.set(id, []);
-            rows.get(id).push({ side, session });
+            if (!isRecord(session)) odd.set(id, session);
+            else rows.set(id, [...(rows.get(id) || []), { side, session }]);
         }
     });
-    const parts = new Map();
-    const revived = new Set();
-    const kept = new Map([...rows.keys()].map((id) => [id, null]));
-    const rowOf = (id) => {
-        const copies = (rows.get(id) || []).map((row) => row.session);
-        return copies.reduce(
-            (best, copy) => (best && ownAttemptsOf(best) >= ownAttemptsOf(copy) ? best : copy),
-            undefined
-        );
+    /** The furthest copy of each run anywhere, for one merged in without a record */
+    const known = new Map();
+    const note = (id, copy) => {
+        if (copy && !(ownAttemptsOf(known.get(id)) >= ownAttemptsOf(copy) && known.has(id))) known.set(id, copy);
     };
-    const waiting = [...rows.keys()];
-    const bringBack = (id, part) => {
-        if (part) {
-            if (parts.get(id)?.includes(part)) return;
-            parts.set(id, [...(parts.get(id) || []), part]);
-        } else if (revived.has(id)) return;
-        revived.add(id);
-        waiting.push(id);
-    };
-    /** Bring back what was merged into a copy that is not kept, less what `elsewhere` has or was deleted */
-    const release = (copy, copyId, side, elsewhere) => {
-        const covered = (partId, part) => elsewhere(partId, part) || deletedToo(side, copyId, copy, partId, part);
-        const recorded = new Set(mergedInto({ mergedParts: partsOf(copy) }).keys());
-        const walk = (record) => {
-            for (const part of partsOf(record)) {
-                if (covered(part.id, part)) walk(part);
-                else bringBack(part.id, part);
-            }
-        };
-        walk(copy);
-        for (const id of mergedInto(copy).keys()) {
-            if (!recorded.has(id) && rows.has(id) && !covered(id, null)) bringBack(id, null);
-        }
-    };
-    while (waiting.length > 0) {
-        const id = waiting.shift();
-        const held = rows.get(id) || [];
-        const open = revived.has(id) || held.some(({ side, session }) => !hides(marks[side].get(id), session));
-        if (!open) {
-            for (const { side, session } of held) release(session, id, side, () => false);
-            continue;
-        }
-        const listed = held.map((row) => row.session);
-        const released = parts.get(id) || [];
-        const copies = [...listed, ...released];
-        // Nothing to tell two lists' copies apart: the second's, which is this tab's own
-        const best = listed.length > 0 ? listed.reduce((a, b) => (isNewer(a, b, rowOf) ? a : b)) : released[0];
-        // ...and one that is listed before a record of it
-        const session = released.reduce(
-            (a, b) => ((listed.includes(a) ? storedIsNewer : isNewer)(b, a, rowOf) ? b : a),
-            best
-        );
-        kept.set(id, { session, copies });
-        const inside = mergedInto(session);
-        for (const copy of copies) {
-            if (copy === session) continue;
-            release(copy, id, 0, (partId, part) => {
-                if (!inside.has(partId)) return false;
-                const mine = inside.get(partId);
-                return !mine || !part || ownAttemptsOf(mine) >= ownAttemptsOf(part);
-            });
+    for (const [id, held] of rows) {
+        for (const { session } of held) {
+            note(id, session);
+            for (const [partId, part] of mergedInto(session)) note(partId, part);
         }
     }
-    for (const [id, entry] of kept) if (!entry) kept.delete(id);
-    return { kept, revived };
+
+    /** id -> every copy of the run: those inside other sessions first, then the listed ones, the second map's last */
+    const runs = new Map();
+    /** id of a session -> the merges into it that any copy tells of */
+    const merges = new Map();
+    /** id of a merged run -> when it was, as any copy tells: its deletions at those times are the merges' own */
+    const mergeTimes = new Map();
+    const collect = (id, copy, side, listed) => {
+        if (!runs.has(id)) runs.set(id, { inside: [], listed: [] });
+        runs.get(id)[listed ? 'listed' : 'inside'].push(copy);
+        for (const part of partsOf(copy)) {
+            const at = part.mergedAt || marks[side].get(part.id)?.at || 0;
+            if (!merges.has(id)) merges.set(id, []);
+            if (!mergeTimes.has(part.id)) mergeTimes.set(part.id, new Set());
+            if (part.mergedAt) mergeTimes.get(part.id).add(part.mergedAt);
+            merges.get(id).push({ child: part.id, into: id, at, part, holder: copy, side });
+            collect(part.id, part, side, false);
+        }
+    };
+    for (const [id, held] of rows)
+        for (const { side, session } of held) collect(id, withRecords(session, known), side, true);
+    const copiesOf = (id) => [...runs.get(id).inside, ...runs.get(id).listed];
+    const bests = new Map([...runs.keys()].map((id) => [id, copiesOf(id).reduce((a, b) => (isNewer(a, b) ? a : b))]));
+
+    /**
+     * Whether a run merged into a copy was deleted with it, or later. A part says when it was merged; one that does not
+     * is told by its stamp, which `bury` puts alike on a session and on everything merged into it.
+     */
+    const deletedToo = ({ child, into, part, holder, side }) => {
+        const known = marks.map((map) => map.get(child)).filter(Boolean);
+        // One that came back out of a further merge has parts from before it, whose deletions that merge moved up
+        const since = Math.max(part.mergedAt || 0, holder.keptOver || 0);
+        if (part.mergedAt) {
+            const merged = mergeTimes.get(child);
+            return known.some((mark) => deletionsOf(mark, part).some((at) => at > since && !merged.has(at)));
+        }
+        const at = deletionsOf(marks[side].get(into), holder);
+        return known.some((mark) => [...mark.cuts.values()].some((when) => at.includes(when)));
+    };
+    const stands = (merge) =>
+        partsOf(bests.get(merge.into)).some((part) => part.id === merge.child) || !deletedToo(merge);
+
+    // What is there: the sessions a side shows, and what was merged into them...
+    const live = new Set();
+    const bring = (first) => {
+        const waiting = [first];
+        while (waiting.length > 0) {
+            const id = waiting.pop();
+            if (live.has(id)) continue;
+            live.add(id);
+            for (const merge of merges.get(id) || []) if (stands(merge)) waiting.push(merge.child);
+        }
+    };
+    const shown = new Set(
+        [...rows]
+            .filter(([id, held]) => held.some(({ side, session }) => !hides(marks[side].get(id), session)))
+            .map(([id]) => id)
+    );
+    for (const id of shown) bring(id);
+    // ...then what was in a deleted one and was not deleted itself
+    const gone = new Set();
+    const release = (id) => {
+        if (live.has(id) || gone.has(id)) return;
+        gone.add(id);
+        for (const merge of merges.get(id) || []) {
+            if (live.has(merge.child)) continue;
+            if (deletedToo(merge)) release(merge.child);
+            else bring(merge.child);
+        }
+    };
+    for (const id of [...rows.keys(), ...runs.keys()]) release(id);
+
+    // One place for each: the latest merge that leads into no circle
+    const into = new Map();
+    const inside = new Map();
+    const order = (a, b) => b.at - a.at || (a.into + a.child < b.into + b.child ? 1 : -1);
+    const standing = [...merges.values()]
+        .flat()
+        .filter((merge) => live.has(merge.into) && live.has(merge.child) && stands(merge));
+    for (const merge of standing.sort(order)) {
+        if (into.has(merge.child)) continue;
+        let above = merge.into;
+        while (above !== undefined && above !== merge.child) above = into.get(above)?.into;
+        if (above === merge.child) continue;
+        into.set(merge.child, merge);
+        inside.set(merge.into, [...(inside.get(merge.into) || []), merge.child]);
+    }
+
+    const same = (a, b) => stableStringify(a) === stableStringify(b);
+    const compose = (id) => {
+        const copies = copiesOf(id);
+        const best = bests.get(id);
+
+        const wanted = (inside.get(id) || []).map((child) => {
+            const { mergedAt: _before, ...part } = compose(child);
+            // A later merge that did not hold left its deletion behind, which this one must not be older than
+            const at = Math.max(into.get(child).at, ...mergeTimes.get(child));
+            return at > 0 ? { ...part, mergedAt: at } : part;
+        });
+        const holdsThem = (copy) => {
+            const parts = partsOf(copy);
+            return parts.length === wanted.length && parts.every((part) => wanted.some((run) => same(part, run)));
+        };
+        // Of copies as far as the best, one that is that session already: building it anew from another would
+        // come out in another order, and two devices would each send the other theirs
+        const ready = copies.filter((copy) => !storedIsNewer(best, copy, OWN_RUN) && holdsThem(copy));
+        if (ready.length > 0)
+            return withJoined(
+                ready.reduce((a, b) => (isNewer(a, b) ? a : b)),
+                copies
+            );
+        const session = structuredClone(withJoined(best, copies));
+        setMergedRuns(session, structuredClone(wanted), same);
+        return session;
+    };
+    const kept = new Map();
+    for (const id of [...rows.keys(), ...runs.keys()]) {
+        if (kept.has(id) || !live.has(id) || into.has(id)) continue;
+        let session = compose(id);
+        if (session.mergedAt !== undefined) {
+            const { mergedAt: _before, ...own } = session;
+            session = own;
+        }
+        kept.set(id, session);
+    }
+    for (const [id, value] of odd) if (!kept.has(id) && marks.every((side) => !side.get(id)?.dead)) kept.set(id, value);
+    return { kept, revived: new Set([...kept.keys()].filter((id) => !shown.has(id) && !odd.has(id))) };
+}
+
+/**
+ * The furthest copy of a run with what the others alone know: a gap one of them counted, offline gaps, how far a
+ * reload counted, and what it was kept over.
+ * @param {Object} best
+ * @param {Object[]} copies - `best` among them
+ * @returns {Object} `best` itself when they add nothing
+ */
+function withJoined(best, copies) {
+    if (copies.length < 2) return best;
+    const joined = {};
+    const gap = gapsFor(best, copies);
+    if (gap > 0 && gap !== best.gapAttempts) joined.gapAttempts = gap;
+    const offline = offlineGapsFor(best, copies);
+    if (offline.length > (best.offlineGaps?.length || 0)) joined.offlineGaps = offline;
+    // The watermark that says how far gaps were counted: reconciliation moves no stamp, so a stale copy could
+    // otherwise win and count those attempts again
+    const through = gapWatermarkOf(best.lastAttempt, ...copies.map((copy) => copy.lastAttempt));
+    if (through !== null && !(best.lastAttempt.gapThrough >= through)) {
+        joined.lastAttempt = { ...best.lastAttempt, gapThrough: through };
+    }
+    const keptOver = Math.max(0, ...copies.map((copy) => copy.keptOver || 0));
+    if (keptOver > (best.keptOver || 0)) joined.keptOver = keptOver;
+    return Object.keys(joined).length > 0 ? { ...best, ...joined } : best;
 }
 
 /**
@@ -385,23 +512,23 @@ function noteLandedRemovals(sessions) {
  * tombstone is written at once and the sessions seconds later, so a page that dies in between would keep the merged
  * session's deletion and not the merge, and its attempts would be nowhere.
  */
-const mergedAway = new Map();
+const waitingGraves = new Map();
 
 /** The tombstones a fold here goes by: the ones put down, and those waiting for their merge to land */
 function gravesHere() {
-    if (mergedAway.size === 0) return tombstoneRecord.get();
+    if (waitingGraves.size === 0) return tombstoneRecord.get();
     const graves = { ...tombstoneRecord.get() };
-    for (const [id, { session, at }] of mergedAway) bury(id, session, at, {}, graves);
+    for (const [id, { session, at }] of waitingGraves) bury(id, session, at, {}, graves);
     return graves;
 }
 
 /** Put down the waiting tombstones: all, or those a sessions map shows have landed */
 function buryMerged(landed = null) {
     let buried = false;
-    for (const [id, { session, at }] of mergedAway) {
+    for (const [id, { session, at }] of waitingGraves) {
         if (landed && Object.hasOwn(landed, id)) continue;
         bury(id, session, at);
-        mergedAway.delete(id);
+        waitingGraves.delete(id);
         buried = true;
     }
     if (buried) tombstoneRecord.save();
@@ -474,12 +601,12 @@ function noteRemovals(sessions) {
         const at = removalTime(id, session, now);
         if (inside.has(id)) {
             stampMerge(sessions, id, at);
-            mergedAway.set(id, { session: structuredClone(session), at });
+            waitingGraves.set(id, { session: structuredClone(session), at });
             continue;
         }
         bury(id, session, at, sessions || {});
         // Deleted with it: nothing left to wait for
-        for (const partId of mergedInto(session).keys()) mergedAway.delete(partId);
+        for (const partId of mergedInto(session).keys()) waitingGraves.delete(partId);
         removed = true;
     }
     if (removed) tombstoneRecord.save();
@@ -559,50 +686,41 @@ function adoptInPlace(held, stored) {
 }
 
 /**
+ * What {@link planCopies} keeps, with what a session brought back was kept over.
+ * @returns {Map<string, Object>} Sessions by id; none of the ones handed in is changed
+ */
+function foldedSessions(maps, marks, isNewer) {
+    const { kept, revived } = planCopies(maps, marks, isNewer);
+    for (const id of revived) {
+        const session = kept.get(id);
+        const keptOver = Math.max(0, ...marks.map((side) => side.get(id)?.at || 0));
+        if (keptOver > (session.keptOver || 0)) kept.set(id, { ...session, keptOver });
+    }
+    return kept;
+}
+
+/**
  * Fold the stored sessions into `held` by id, dropping the ones in `graves`.
- * Mutates and returns `held`.
+ * Mutates and returns `held`, whose sessions stay the objects they are.
  * @param {Object} stored - The stored sessions map
  * @param {Object} held - A tab's sessions map
  * @param {Object} graves - `{id: removedAt}`
  * @param {Object} [storedGraves] - The ones that hide a stored session, when not the same
  * @returns {Object} `held`
  */
-function foldSessions(stored, held, graves, storedGraves = graves, isNewer = storedIsNewer) {
-    const marks = [readMarks(storedGraves), readMarks(graves)];
+function foldSessions(stored, held, graves, storedGraves = graves) {
     // Stored order first, then this tab's new ones — the order a plain map fold gives,
     // and the one the panel numbers sessions by
     const maps = [stored === held ? null : stored, held];
-    const { kept, revived } = planCopies(maps, marks, isNewer);
-    const merged = new Map();
-    for (const [id, { session, copies }] of kept) {
-        const mine = held[id];
-        const isRow = mine === session || stored?.[id] === session;
-        // One brought back out of another session is that session's own record of it
-        const winner = isRow ? session : structuredClone(session);
-        if (!isRow) delete winner.mergedAt;
-        const out = mine !== null && typeof mine === 'object' ? mine : winner;
-        // Read before this tab's own copy takes on what the other says
-        const deleted = revived.has(id) ? marks.map((side) => side.get(id)?.at || 0) : [];
-        const keptOver = Math.max(0, ...deleted, ...copies.map((copy) => copy?.keptOver || 0));
-        if (copies.length > 1 && typeof out === 'object') {
-            const gap = gapsFor(session, copies);
-            const offline = offlineGapsFor(session, copies);
-            const lasts = copies.map((copy) => copy.lastAttempt);
-            if (out !== winner) adoptInPlace(out, winner);
-            if (gap > 0) out.gapAttempts = gap;
-            if (offline.length > 0) out.offlineGaps = offline;
-            // ...nor the watermark that says how far it was counted: reconciliation moves
-            // no stamp, so a stale copy could otherwise win and count those attempts again
-            const through = gapWatermarkOf(out.lastAttempt, ...lasts);
-            if (through !== null && !(out.lastAttempt.gapThrough >= through)) {
-                out.lastAttempt = { ...out.lastAttempt, gapThrough: through };
-            }
-        }
-        if (keptOver > 0) out.keptOver = keptOver;
-        merged.set(id, out);
-    }
+    const kept = foldedSessions(maps, [readMarks(storedGraves), readMarks(graves)]);
+    const mine = { ...held };
     for (const id of Object.keys(held)) delete held[id];
-    for (const [id, session] of merged) held[id] = session;
+    for (const [id, session] of kept) {
+        held[id] = session;
+        if (session === mine[id] || !isRecord(session) || !isRecord(mine[id])) continue;
+        adoptInPlace(mine[id], session);
+        held[id] = mine[id];
+    }
     return held;
 }
 
@@ -620,7 +738,7 @@ function mergeSessions(stored, memory) {
     noteLandedRemovals(stored);
     foldSessions(stored, held, gravesHere());
     // A merge that did not hold (the session it went into was deleted in another tab) deletes nothing
-    for (const id of mergedAway.keys()) if (Object.hasOwn(held, id)) mergedAway.delete(id);
+    for (const id of waitingGraves.keys()) if (Object.hasOwn(held, id)) waitingGraves.delete(id);
     knownIds = heldIn(held);
     settleGraves(stored, held);
     return held;
@@ -654,7 +772,38 @@ function settleGraves(stored, held) {
         putMark(graves, id, null);
         changed = true;
     }
+    if (markMergedAway(graves, Object.values(isMap(stored) ? stored : {}), held, now)) changed = true;
     if (changed) tombstoneRecord.save();
+}
+
+/**
+ * Put down the tombstones of the runs merged into these sessions that are missing: a page that closed as the merge was
+ * written left them out, and a merge between devices has no other. An older build lists such a run beside the session
+ * holding it otherwise. None past {@link TOMBSTONE_TTL_MS}, which every device has pruned.
+ * @param {Object} graves - Tombstones, mutated
+ * @param {Object[]} sessions - As stored: a tombstone never goes ahead of the merge it is for
+ * @param {Object} listed - The sessions that stay sessions of their own
+ * @param {number} now - Epoch ms
+ * @returns {boolean} Whether any was missing
+ */
+function markMergedAway(graves, sessions, listed, now) {
+    const marks = readMarks(graves);
+    let changed = false;
+    for (const [id, part] of sessions.flatMap((session) => [...mergedInto(session)])) {
+        if (!(part?.mergedAt >= now - TOMBSTONE_TTL_MS) || Object.hasOwn(listed, id)) continue;
+        const mark = mergedAway(marks.get(id), part);
+        if (
+            !mark ||
+            (marks.has(id) &&
+                stableStringify([...mark.cuts, mark.dead]) ===
+                    stableStringify([...marks.get(id).cuts, marks.get(id).dead]))
+        )
+            continue;
+        marks.set(id, mark);
+        putMark(graves, id, mark);
+        changed = true;
+    }
+    return changed;
 }
 
 /**
@@ -679,7 +828,6 @@ function mergeSessionsBeforeTeardown(stored, memory) {
     const held = memory && typeof memory === 'object' ? memory : {};
     noteRemovals(held);
     noteLandedRemovals(stored);
-    buryMerged();
     const graves = tombstoneRecord.get();
     foldSessions(stored, held, graves, marksOf(graves, unlandedRemovals));
     knownIds = heldIn(held);
@@ -885,7 +1033,8 @@ export function importSession(jsonStr) {
  * that needs the next load to come from storage.
  */
 export function resetPendingSessionCache() {
-    buryMerged();
+    // Their merges are not stored yet, and the tombstones would be first; the next fold that reads them puts them down
+    waitingGraves.clear();
     // Before the record drops them: a departing write still waiting folds with these
     departingGraves = { ...tombstoneRecord.get() };
     // Before the reset issues the departing tombstone write, whose fold reads it
@@ -973,10 +1122,10 @@ function sharedMarks(context, from) {
         return !(mark.at < now - TOMBSTONE_TTL_MS * (mark.dead || side === 0 ? 1 : 2));
     });
     const { kept, revived } = planCopies(sessions, [marks, marks], newerAnywhere);
-    for (const id of revived) {
-        if (marks.has(id)) marks.set(id, outlivedBy(marks.get(id), kept.get(id).session));
-    }
-    return marks;
+    for (const id of revived) if (marks.has(id)) marks.set(id, outlivedBy(marks.get(id), kept.get(id)));
+    const graves = writeMarks(marks);
+    const changed = markMergedAway(graves, [...kept.values()], Object.fromEntries(kept), now);
+    return changed ? readMarks(graves) : marks;
 }
 
 const isMap = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -990,9 +1139,9 @@ const isMap = (value) => Boolean(value) && typeof value === 'object' && !Array.i
  * @returns {Object}
  */
 function mergeSyncedSessions(local, incoming, context) {
-    const graves = context?.sides ? writeMarks(sharedMarks(withArguments(local, incoming, context), STORAGE_KEY)) : {};
-    const [base, held] = [local, incoming].map((value) => (isMap(value) ? structuredClone(value) : {}));
-    const folded = foldSessions(base, held, graves, graves, newerAnywhere);
+    const marks = context?.sides ? sharedMarks(withArguments(local, incoming, context), STORAGE_KEY) : new Map();
+    const maps = [local, incoming].map((value) => (isMap(value) ? value : {}));
+    const folded = Object.fromEntries(structuredClone(foldedSessions(maps, [marks, marks], newerAnywhere)));
     // One order on every device, by when the session began (its id says): a payload that differs in order alone is
     // uploaded all the same, and each device's own order would be sent back and forth for ever
     return Object.fromEntries(
@@ -1015,13 +1164,10 @@ function mergeCurrentSession(local, incoming, context) {
     // Never by which side is the local one: two devices would each put their own back
     if (maps.length === 0) return context?.sides ? ([local, incoming].filter(Boolean).sort().pop() ?? null) : incoming;
     const marks = sharedMarks(context, CURRENT_SESSION_KEY);
-    const furthest = (id) => {
-        const copies = maps.map((map) => map[id]).filter((copy) => copy && !hides(marks.get(id), copy));
-        return copies.reduce((best, copy) => (best && !newerAnywhere(copy, best) ? best : copy), null);
-    };
+    const { kept } = planCopies(maps, [marks, marks], newerAnywhere);
     let best = null;
     for (const id of [incoming, local].sort().reverse()) {
-        const session = id ? furthest(id) : null;
+        const session = id ? kept.get(id) : null;
         if (!session || session.state === 'completed') continue;
         if (!best || activityOf(session) > activityOf(best.session)) best = { id, session };
     }

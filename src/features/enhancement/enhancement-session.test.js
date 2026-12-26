@@ -15,6 +15,10 @@ import {
     getActiveSpans,
     getProtectionBreakdown,
     foldSessions,
+    setMergedRuns,
+    addCoinCost,
+    addMirrorCost,
+    addKeptProtection,
     planSessionMerge,
     resumeSession,
     extendSession,
@@ -1346,7 +1350,6 @@ describe('attempts missed in gaps', () => {
 
 describe('addKeptProtection', () => {
     test('counts a kept protection apart from protectionCount and cost, and an older session reads as 0', async () => {
-        const { createSession, addKeptProtection, addProtectionCost } = await import('./enhancement-session.js');
         const session = createSession('/items/cheese_boots', 'Cheese Boots', 0, 10, 2);
         expect(session.protectionsKept).toBeUndefined();
         addKeptProtection(session);
@@ -1355,5 +1358,87 @@ describe('addKeptProtection', () => {
         expect(session.protectionsKept).toBe(2);
         expect(session.protectionCount).toBe(1);
         expect(session.protectionCost).toBe(100);
+    });
+});
+
+describe('changing which runs a session was merged from', () => {
+    /** A run with every counter and cost moving, from one level to another */
+    function run(id, from, to, at, { fails = 3, protection = '/items/shield', target = 10 } = {}) {
+        const session = createSession('/items/sword', 'Sword', from, target, 5);
+        Object.assign(session, { id, startTime: at, predictions: { expectedAttempts: fails, expectedProtections: 1 } });
+        for (let n = 0; n < fails; n += 1) recordFailure(session, from, from);
+        for (let level = from; level < to; level += 1) recordSuccess(session, level, level + 1, level === from);
+        addMaterialCost(session, '/items/essence', fails * 2, 50);
+        addMaterialCost(session, `/items/only_${id}`, 1, 9);
+        addCoinCost(session, 100 * fails);
+        addProtectionCost(session, protection, 1000);
+        addMirrorCost(session, 700);
+        addKeptProtection(session);
+        addGapAttempts(session, fails);
+        session.totalXP = fails * 11;
+        session.offlineGaps = [{ from: at, to: at + 5, count: 2 }];
+        session.lastUpdateTime = at + 1000 * fails;
+        session.lastAttempt = { timestamp: session.lastUpdateTime, level: to };
+        finalizeSession(session, session.lastUpdateTime);
+        return session;
+    }
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const merged = (...runs) => foldSessions(structuredClone(runs));
+    const X = run('X', 0, 2, 10_000);
+    const Y = run('Y', 2, 4, 100_000, { protection: '/items/other_shield' });
+    // The same run gone further on another device
+    const longer = run('Y', 2, 6, 100_000, { protection: '/items/other_shield', fails: 8 });
+    const later = run('Z', 4, 8, 900_000);
+
+    test.each([
+        ['ended', later],
+        ['still running', { ...later, state: SessionState.TRACKING, endTime: null }],
+    ])('a longer copy of one reads as if that had been merged, into a session %s', (_how, Z) => {
+        const session = merged(X, Y, Z);
+        setMergedRuns(session, [structuredClone(X), structuredClone(longer)], same);
+        const expected = merged(X, longer, Z);
+        // The runs come in another order, no more
+        const sorted = ({ legPredictions, mergedFrom, mergedParts, ...rest }) => ({
+            ...rest,
+            legs: legPredictions.map((leg) => JSON.stringify(leg)).sort(),
+            from: [...mergedFrom].sort(),
+            parts: mergedParts.map((part) => JSON.stringify(part)).sort(),
+            offlineGaps: [...rest.offlineGaps].sort((a, b) => a.from - b.from),
+        });
+        expect(sorted(session)).toEqual(sorted(expected));
+    });
+
+    test('taken out, one leaves the session as it was before it, but for its forecast', () => {
+        const session = merged(X, later);
+        setMergedRuns(session, [], same);
+        const alone = structuredClone(later);
+        for (const field of [
+            'totalAttempts',
+            'totalXP',
+            'coinCost',
+            'coinCount',
+            'protectionCount',
+            'protectionsKept',
+            'mirrorCount',
+            'gapAttempts',
+            'totalCost',
+            'attemptsPerLevel',
+            'materialCosts',
+            'offlineGaps',
+            'startLevel',
+            'startTime',
+        ])
+            expect(session[field], field).toEqual(alone[field]);
+        expect(session.mergedFrom).toBeUndefined();
+        expect(session.mergedParts).toBeUndefined();
+        expect(session.legPredictions.map((leg) => leg.sessionId)).toEqual(['Z']);
+        expect(getSessionDuration(session)).toBe(getSessionDuration(alone));
+    });
+
+    test('the same runs change nothing', () => {
+        const session = merged(X, Y, later);
+        const before = structuredClone(session);
+        setMergedRuns(session, structuredClone(session.mergedParts), same);
+        expect(session).toEqual(before);
     });
 });
