@@ -748,9 +748,13 @@ class LabyrinthClearRate {
     onSkipEditClick(event) {
         if (!config.getSetting('labyrinthSkipEditAutofill')) return;
         const button = event.target?.closest?.('button');
-        if (!button || button.textContent.trim() !== 'Edit') return;
-        const cell = button.closest('[class*="LabyrinthPanel_skipThreshold"]');
+        const cell = button?.closest('[class*="LabyrinthPanel_skipThreshold"]');
         if (!cell) return;
+        // The label follows the client's language (the Chinese client says 编辑), so a game button pressed while
+        // the row has no input open counts too. Save and Cancel only exist beside an input.
+        const labelled = ['Edit', '编辑'].includes(button.textContent.trim());
+        const own = /(^|\s)mwi-/.test(button.className || '') || (button.id || '').startsWith('mwi-');
+        if (own || (!labelled && cell.querySelector('input'))) return;
         const roomHrid = this.extractRoomHrid(cell);
         if (!roomHrid) return;
 
