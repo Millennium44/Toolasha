@@ -4,7 +4,7 @@
  */
 
 import settingsStorage from './settings-storage.js';
-import settingsHistory, { valuesOf } from './settings-history.js';
+import settingsHistory, { canonicalValue, valuesOf } from './settings-history.js';
 import { settingsGroups } from './settings-schema.js';
 import dataManager from './data-manager.js';
 import storage from './storage.js';
@@ -59,6 +59,14 @@ const RELOAD_RECOVERY_SETTING_KEY = 'startupRecovery_autoReload';
  * - Constants (colors, URLs, formatters)
  * - User settings with persistence
  */
+/**
+ * @param {{map: Object, storedIds: string[]|null}} now - From `settingsStorage.readStoredSettings`
+ * @returns {string} Its ids and values as text, equal for equal settings
+ */
+function storedText(now) {
+    return canonicalValue([[...(now.storedIds ?? [])].sort(), valuesOf((id) => now.map[id])]);
+}
+
 class Config {
     constructor() {
         // Number formatting separators (locale-aware)
@@ -1701,20 +1709,55 @@ class Config {
     }
 
     /**
-     * Sync current settings to all other characters
-     * @returns {Promise<{success: boolean, count: number, error?: string}>} Result object
+     * Copy this character's settings onto other characters, each of whose settings are kept in its history first.
+     * @param {string[]} [targetIds] - Who receives them; every other known character when omitted
+     * @param {Iterable<string>} [modeManagedIds] - See `settingsStorage.syncSettingsToAllCharacters`
+     * @param {{goOnWithout?: (ids: string[]) => Promise<boolean>}} [options] - Asked, before anything is written, when
+     *   no copy could be kept for these characters; without it the answer is no
+     * @returns {Promise<{success: boolean, count: number, cancelled?: boolean, error?: string}>} Result object
      */
-    async syncSettingsToAllCharacters(targetIds, modeManagedIds) {
+    async syncSettingsToAllCharacters(targetIds, modeManagedIds, { goOnWithout } = {}) {
         // The map in hand is not this character's settings, or holds defaults for the device-wide ones
-        if (this.isSettingsReloading() || this.isHoldingSharedSettings()) {
-            return { success: false, count: 0, error: 'Settings are still loading. Try again in a moment.' };
-        }
+        const notInHand = () => this.isSettingsReloading() || this.isHoldingSharedSettings();
+        const loading = { success: false, count: 0, error: 'Settings are still loading. Try again in a moment.' };
+        if (notInHand()) return loading;
+        /** Character → `{token, stored}`: its copy, and what was stored when it was made */
+        const copies = new Map();
         try {
             const characterId = dataManager.getCurrentCharacterId();
             if (!characterId) {
                 return { success: false, count: 0, error: 'No character ID available' };
             }
             settingsStorage.setCharacterId(characterId, dataManager.getCurrentCharacterName());
+            const listed = targetIds ?? (await settingsStorage.getKnownCharacters()).map((character) => character.id);
+            const unkept = [];
+            for (const id of new Set(listed.map(String))) {
+                if (id === String(characterId)) continue;
+                const now = await settingsStorage.readStoredSettings(id);
+                // Nothing stored means nothing to come back to
+                const token = now?.storedIds
+                    ? await settingsHistory.saveBefore(
+                          id,
+                          'copy',
+                          valuesOf((setting) => now.map[setting])
+                      )
+                    : null;
+                if (token) copies.set(id, { token, stored: storedText(now) });
+                else if (!now || now.storedIds) unkept.push(id);
+            }
+            if (unkept.length > 0 && !(await goOnWithout?.(unkept))) {
+                return {
+                    success: false,
+                    count: 0,
+                    cancelled: Boolean(goOnWithout),
+                    error: 'A copy of the settings being replaced could not be saved first.',
+                };
+            }
+            // The storage below copies from whoever is current by then
+            if (dataManager.getCurrentCharacterId() !== characterId) {
+                return { success: false, count: 0, error: 'The character changed.' };
+            }
+            if (notInHand()) return loading;
             const syncedCount = await settingsStorage.syncSettingsToAllCharacters(
                 this.settingsMap,
                 targetIds,
@@ -1724,6 +1767,27 @@ class Config {
         } catch (error) {
             console.error('[Config] Failed to sync settings:', error);
             return { success: false, count: 0, error: error.message };
+        } finally {
+            await this._settleCopies(copies);
+        }
+    }
+
+    /**
+     * Keep the copy of each character whose stored settings are no longer what they were, and take the others out.
+     * What is stored decides, not what the write answered: one reported as failed may have landed.
+     * @param {Map<string, {token: Object, stored: string}>} copies - From `syncSettingsToAllCharacters`
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _settleCopies(copies) {
+        for (const [id, { token, stored }] of copies) {
+            try {
+                const now = await settingsStorage.readStoredSettings(id);
+                if (now && storedText(now) === stored) await settingsHistory.dropBefore(id, token);
+                else await settingsHistory.commitBefore(id, token, { replaced: Boolean(now) });
+            } catch (error) {
+                console.error(`[Config] Keeping the copy of ${id}'s settings failed:`, error);
+            }
         }
     }
 

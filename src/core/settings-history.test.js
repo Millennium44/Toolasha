@@ -562,6 +562,93 @@ test('copying from another character keeps the settings it replaces, of the char
     expect(data.get(MAP)).toEqual(untouched);
 });
 
+describe('copying settings to other characters', () => {
+    const ID = 'actionBar_showRecycleTime';
+    const keyOf = (id) => `script_settingsMap_${id}`;
+    const historyOf = (id) => data.get(`toolasha_local_settingsHistory_${id}`);
+    const seed = (id, isTrue) => {
+        const map = structuredClone(data.get(MAP));
+        map[ID].isTrue = isTrue;
+        data.set(keyOf(id), map);
+    };
+    let mine;
+
+    beforeEach(async () => {
+        await load();
+        mine = config.getSetting(ID);
+        for (const id of ['bob', 'cat', 'dan']) {
+            seed(id, !mine);
+            await run(settingsStorage.addToKnownCharacters(id, id));
+        }
+    });
+
+    test('three receive them and one write fails: the two written keep a copy, the third keeps none', async () => {
+        const setMany = storage.setMany.bind(storage);
+        vi.spyOn(storage, 'setMany').mockImplementation((entries, ...rest) =>
+            keyOf('cat') in entries ? Promise.resolve(false) : setMany(entries, ...rest)
+        );
+        const result = await run(config.syncSettingsToAllCharacters(['bob', 'cat', 'dan'], []));
+        expect(result).toEqual({ success: true, count: 2 });
+        for (const id of ['bob', 'dan']) {
+            expect(data.get(keyOf(id))[ID].isTrue).toBe(mine);
+            expect(historyOf(id).before).toHaveLength(1);
+            expect(historyOf(id).before[0]).toMatchObject({ kind: 'copy', settle: true, values: { [ID]: !mine } });
+        }
+        expect(data.get(keyOf('cat'))[ID].isTrue).toBe(!mine);
+        expect(historyOf('cat').before).toEqual([]);
+        expect(historyOf('cat')).not.toHaveProperty('replaced');
+        // The one copied from is not touched
+        expect(record().before).toEqual([]);
+    });
+
+    test('a write that landed though it was reported as failed keeps its copy', async () => {
+        const setMany = storage.setMany.bind(storage);
+        vi.spyOn(storage, 'setMany').mockImplementation(async (entries, ...rest) => {
+            const written = await setMany(entries, ...rest);
+            return keyOf('cat') in entries ? false : written;
+        });
+        expect((await run(config.syncSettingsToAllCharacters(['cat'], []))).count).toBe(0);
+        expect(historyOf('cat').before[0].values[ID]).toBe(!mine);
+    });
+
+    test('one that already had the same settings keeps no copy', async () => {
+        seed('bob', mine);
+        expect((await run(config.syncSettingsToAllCharacters(['bob', 'dan'], []))).count).toBe(2);
+        expect(historyOf('bob').before).toEqual([]);
+        expect(historyOf('dan').before).toHaveLength(1);
+    });
+
+    test('a copy that cannot be kept is asked about before anything is written, and no leaves all as they were', async () => {
+        const saveBefore = settingsHistory.saveBefore.bind(settingsHistory);
+        vi.spyOn(settingsHistory, 'saveBefore').mockImplementation((id, ...rest) =>
+            id === 'cat' ? Promise.resolve(null) : saveBefore(id, ...rest)
+        );
+        const goOnWithout = vi.fn(async () => false);
+        const copy = (options) => run(config.syncSettingsToAllCharacters(['bob', 'cat', 'dan'], [], options));
+        expect(await copy({ goOnWithout })).toMatchObject({ success: false, cancelled: true });
+        expect(goOnWithout).toHaveBeenCalledWith(['cat']);
+        expect((await copy()).success).toBe(false);
+        for (const id of ['bob', 'cat', 'dan']) expect(data.get(keyOf(id))[ID].isTrue).toBe(!mine);
+        expect(historyOf('bob').before).toEqual([]);
+
+        goOnWithout.mockResolvedValue(true);
+        expect(await copy({ goOnWithout })).toEqual({ success: true, count: 3 });
+        expect(historyOf('dan').before).toHaveLength(1);
+    });
+
+    test('a character switch while the copies are made copies nothing', async () => {
+        const saveBefore = settingsHistory.saveBefore.bind(settingsHistory);
+        vi.spyOn(settingsHistory, 'saveBefore').mockImplementation(async (...args) => {
+            const token = await saveBefore(...args);
+            session.id = 'cat';
+            return token;
+        });
+        expect((await run(config.syncSettingsToAllCharacters(['bob'], []))).success).toBe(false);
+        expect(data.get(keyOf('bob'))[ID].isTrue).toBe(!mine);
+        expect(historyOf('bob').before).toEqual([]);
+    });
+});
+
 test('valuesOf copies objects, so a later change to the map does not reach a copy', () => {
     const entry = { type: 'enhanceGear', value: { enabled: true, level: 5 } };
     const values = valuesOf((id) => (id.startsWith('enhanceSim_') ? entry : undefined));
