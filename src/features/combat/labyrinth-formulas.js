@@ -25,8 +25,78 @@ export const ROOM_DURATION = 120;
 export const BASE_SKILLING_TIME = 10;
 export const BASE_ENHANCING_TIME = 8;
 export const UPGRADE_STEP = 0.01;
+/** Action speed an enhancing room gains for each level the character has above the room */
+export const ENHANCING_SPEED_PER_LEVEL = 0.01;
 export const UPGRADE_SUCCESS_STEP = 0.005;
 export const UPGRADE_MAX_LEVEL = 12;
+
+/**
+ * One attempt's length in a skilling or enhancing room, in whole milliseconds, cut down as the server cuts it.
+ *
+ * Measured on the test server 2026-12-26: an enhancing room also gains 1% action speed for each level above the
+ * room (8000 / (1 + speed + 0.71) = 3990 for Enhancing 100 in room 29); a skilling room does not.
+ *
+ * Not measured: a room above the character's level (taken as no bonus, never a penalty) and any cap on the
+ * level bonus (none applied).
+ *
+ * @param {boolean} isEnhancing - Enhancing room rather than a skilling one
+ * @param {number} speedBonus - Summed action speed from gear, buffs and upgrades (0.25 is 25%)
+ * @param {number} [levelsAbove] - Effective level less room level, the difference the success rate uses
+ * @returns {number} Milliseconds
+ */
+export function roomActionMs(isEnhancing, speedBonus, levelsAbove = 0) {
+    const base = (isEnhancing ? BASE_ENHANCING_TIME : BASE_SKILLING_TIME) * 1000;
+    const levelSpeed = isEnhancing ? enhancingLevelSpeed(levelsAbove) : 0;
+    // The epsilon keeps a quotient that is whole on paper from being cut a millisecond short by floating point
+    return Math.floor(base / Math.max(0.05, 1 + speedBonus + levelSpeed) + 1e-6);
+}
+
+/**
+ * The action speed an enhancing room takes from the level difference.
+ * @param {number} levelsAbove - Effective level less room level
+ * @returns {number} Ratio, 0 at or below the room's level
+ */
+export function enhancingLevelSpeed(levelsAbove) {
+    return Math.max(0, Number(levelsAbove) || 0) * ENHANCING_SPEED_PER_LEVEL;
+}
+
+/**
+ * How many attempts of that length a room holds.
+ * @param {number} actionMs - From {@link roomActionMs}
+ * @returns {number}
+ */
+export function roomAttempts(actionMs) {
+    return Math.max(1, Math.floor((ROOM_DURATION * 1000) / actionMs));
+}
+
+/**
+ * The gear a skilling room is fought in: the room's loadout, and the worn item in every slot the loadout leaves
+ * empty. Measured on the test server 2026-12-26 (a worn Necklace of Speed counts under a loadout with no neck).
+ * A two-handed piece and a one-handed piece never both stay: the loadout's choice clears the worn one.
+ *
+ * Another skill's worn tool is left out when `skillId` is given. Keys may be item locations or equipment types;
+ * both maps must use the same kind.
+ *
+ * @param {Object} loadout - slot hrid -> item
+ * @param {Object} worn - slot hrid -> item
+ * @param {string|null} [skillId] - e.g. 'milking'
+ * @returns {Object} A new slot hrid -> item object
+ */
+export function fillEmptySlotsFromWorn(loadout, worn, skillId = null) {
+    const tail = (key) => key.slice(key.lastIndexOf('/') + 1);
+    const filled = { ...loadout };
+    const taken = new Set(Object.keys(filled).map(tail));
+    const loadoutOneHand = taken.has('main_hand') || taken.has('off_hand');
+    for (const [key, item] of Object.entries(worn || {})) {
+        const slot = tail(key);
+        if (taken.has(slot)) continue;
+        if (slot === 'two_hand' && loadoutOneHand) continue;
+        if ((slot === 'main_hand' || slot === 'off_hand') && taken.has('two_hand')) continue;
+        if (skillId && slot.endsWith('_tool') && slot !== `${skillId}_tool`) continue;
+        filled[key] = item;
+    }
+    return filled;
+}
 
 /**
  * How far either side of the character's own level the skip-threshold searches

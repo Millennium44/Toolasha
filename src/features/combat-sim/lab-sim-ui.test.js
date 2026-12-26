@@ -4908,6 +4908,18 @@ describe('a Skill Loadouts row resolves its name among skilling loadouts only', 
         });
     });
 
+    test('a slot the loadout leaves empty keeps the worn item, but no other skill tool', () => {
+        const neck = { hrid: '/items/necklace_of_speed', enhancementLevel: 2 };
+        const map = ui._buildSkillEquipmentMap(gameData, {
+            '/equipment_types/neck': neck,
+            '/equipment_types/milking_tool': { hrid: '/items/brush', enhancementLevel: 0 },
+        });
+        expect(map['/skills/woodcutting']).toEqual({
+            '/equipment_types/woodcutting_tool': { hrid: AXE, enhancementLevel: 5 },
+            '/equipment_types/neck': neck,
+        });
+    });
+
     test('a belt saved under its old hrid stays in the kit under the new one, so its talismans still count', () => {
         const [, woodcutting] = bundledLoadoutSnapshotMock.getAllSnapshots();
         woodcutting.equipment.push({
