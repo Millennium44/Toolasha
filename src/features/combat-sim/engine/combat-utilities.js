@@ -412,9 +412,8 @@ class CombatUtilities {
             sourceAccuracyRating *= 1 + abilityEffect.bonusAccuracyRatio;
         }
 
-        hitChance =
-            Math.pow(sourceAccuracyRating, 1.4) /
-            (Math.pow(sourceAccuracyRating, 1.4) + Math.pow(targetEvasionRating, 1.4));
+        const accuracyPower = Math.pow(sourceAccuracyRating, 1.4);
+        hitChance = accuracyPower / (accuracyPower + Math.pow(targetEvasionRating, 1.4));
 
         if (combatStyle === '/combat_styles/ranged') {
             critChance = 0.3 * hitChance;

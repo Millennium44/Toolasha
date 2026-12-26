@@ -256,6 +256,31 @@ function shiftLoggedHp(log, hrid, delta) {
     return log;
 }
 
+/** Whether anyone in the list still stands */
+function anyAlive(units) {
+    for (const unit of units) if (unit.combatDetails.currentHitpoints > 0) return true;
+    return false;
+}
+
+/**
+ * Whom a monster goes for: one random draw over the candidates' threat. Each one's share starts at the running total
+ * minus its own threat, which is not always the previous total to the last bit, so it is worked out that way.
+ * @param {Array<Object>} units - The living candidates
+ * @returns {Object} The unit picked
+ */
+function pickByThreat(units) {
+    let total = 0;
+    for (const unit of units) total += unit.combatDetails.combatStats.threat;
+    const roll = random() * total;
+    let running = 0;
+    for (const unit of units) {
+        const threat = unit.combatDetails.combatStats.threat;
+        running += threat;
+        if (roll >= running - threat && roll < running) return unit;
+    }
+    throw new Error('No target within the threat roll');
+}
+
 class CombatSimulator {
     /**
      * @param {Array} players
@@ -1132,9 +1157,14 @@ class CombatSimulator {
      * @returns {Object|undefined} The parrying unit, or undefined
      */
     checkParry(targets, maxAttempts = PARRY_MAX_ROLLS) {
-        const eligible = targets.filter(
-            (unit) => unit && unit.combatDetails.currentHitpoints > 0 && unit.combatDetails.combatStats.parry > 0
-        );
+        // Most fights have nobody who parries, and this is asked on every attack
+        let eligible = null;
+        for (const unit of targets) {
+            if (unit && unit.combatDetails.currentHitpoints > 0 && unit.combatDetails.combatStats.parry > 0) {
+                (eligible ??= []).push(unit);
+            }
+        }
+        if (eligible === null) return undefined;
         for (let attempt = 0; attempt < maxAttempts && eligible.length; attempt++) {
             const index = Math.floor(random() * eligible.length);
             const [unit] = eligible.splice(index, 1);
@@ -1213,7 +1243,8 @@ class CombatSimulator {
         }
 
         const aliveTargets = targets.filter((unit) => unit && unit.combatDetails.currentHitpoints > 0);
-        const attackedTargets = new Set();
+        // At most a wave's worth, so a list is quicker to search than a set is to build
+        const attackedTargets = [];
         // Dev rule (2026-12-06): every auto hit can spend stored overkill, so an auto banks what it carries past a
         // kill at once (no pool, so a pierce's next hit spends what the first stored). Ability casts keep their
         // pool: only the first target of a cast spends.
@@ -1226,7 +1257,7 @@ class CombatSimulator {
                 // pick a player this same attack already killed, hitting a
                 // corpse for 0 and counting the death a second time.
                 const liveTargets = aliveTargets.filter(
-                    (unit) => unit.combatDetails.currentHitpoints > 0 && !attackedTargets.has(unit)
+                    (unit) => unit.combatDetails.currentHitpoints > 0 && !attackedTargets.includes(unit)
                 );
                 if (liveTargets.length === 0) {
                     break;
@@ -1234,21 +1265,7 @@ class CombatSimulator {
                 if (liveTargets.length === 1) {
                     target = liveTargets[0];
                 } else {
-                    let cumulativeThreat = 0;
-                    const cumulativeRanges = [];
-                    liveTargets.forEach((player) => {
-                        const playerThreat = player.combatDetails.combatStats.threat;
-                        cumulativeThreat += playerThreat;
-                        cumulativeRanges.push({
-                            player: player,
-                            rangeStart: cumulativeThreat - playerThreat,
-                            rangeEnd: cumulativeThreat,
-                        });
-                    });
-                    const randomValueHit = random() * cumulativeThreat;
-                    target = cumulativeRanges.find(
-                        (range) => randomValueHit >= range.rangeStart && randomValueHit < range.rangeEnd
-                    ).player;
+                    target = pickByThreat(liveTargets);
                 }
             } else if (!target || target.combatDetails.currentHitpoints <= 0) {
                 // Player pierce walks the enemies positionally, so index i is
@@ -1256,7 +1273,7 @@ class CombatSimulator {
                 // to a damage-over-time tick between the two. Nothing to pierce.
                 break;
             }
-            attackedTargets.add(target);
+            attackedTargets.push(target);
             let source = event.source;
 
             const parryTarget = this.checkParry(targets);
@@ -1270,7 +1287,8 @@ class CombatSimulator {
             const targetWasAlive = target.combatDetails.currentHitpoints > 0;
 
             // Nobody left for a chain to carry on to: the only enemy alive, or the last one in line
-            const lastEnemy = !parryTarget && !aliveTargets.some((unit) => isAlive(unit) && !attackedTargets.has(unit));
+            const lastEnemy =
+                !parryTarget && !aliveTargets.some((unit) => isAlive(unit) && !attackedTargets.includes(unit));
             const attackResult = this._processAttack(source, target, null, lastEnemy ? { lastEnemy } : null);
             if (this.zone.isDungeon && target.isPlayer && attackResult.didHit && attackResult.damageDone > 0) {
                 const log = this.generateCombatLog(source, 'autoAttack', target, attackResult);
@@ -1451,24 +1469,20 @@ class CombatSimulator {
         }
 
         if (this.enemies) {
-            const deadEnemies = this.enemies.filter(
-                (enemy) => enemy.combatDetails.currentHitpoints <= 0 && enemy.experienceRate === 0
-            );
-            if (deadEnemies.length > 0) {
-                deadEnemies.forEach((enemy) => {
-                    // A missing or zero enrageTime means the monster never enrages;
-                    // dividing by it would make experienceRate NaN and silently poison
-                    // all XP, so treat it as the un-enraged base rate.
-                    if (!enemy.enrageTime) {
-                        enemy.experienceRate = 1.0;
-                        return;
-                    }
-                    let aliveDuration = this.simulationTime - this.enrageBeginTime;
-                    if (aliveDuration > enemy.enrageTime) {
-                        aliveDuration = enemy.enrageTime;
-                    }
-                    enemy.experienceRate = 1.0 + aliveDuration / enemy.enrageTime;
-                });
+            for (const enemy of this.enemies) {
+                if (!(enemy.combatDetails.currentHitpoints <= 0) || enemy.experienceRate !== 0) continue;
+                // A missing or zero enrageTime means the monster never enrages;
+                // dividing by it would make experienceRate NaN and silently poison
+                // all XP, so treat it as the un-enraged base rate.
+                if (!enemy.enrageTime) {
+                    enemy.experienceRate = 1.0;
+                    continue;
+                }
+                let aliveDuration = this.simulationTime - this.enrageBeginTime;
+                if (aliveDuration > enemy.enrageTime) {
+                    aliveDuration = enemy.enrageTime;
+                }
+                enemy.experienceRate = 1.0 + aliveDuration / enemy.enrageTime;
             }
         }
 
@@ -1477,9 +1491,9 @@ class CombatSimulator {
         // Read once, up front: a pass where thorns kill the last monster and the
         // last player in the same blow satisfies both the wave-cleared branch
         // and the wipe branch, and the two must not both do their accounting.
-        const allPlayersDown = !this.players.some((player) => player.combatDetails.currentHitpoints > 0);
+        const allPlayersDown = !anyAlive(this.players);
 
-        if (this.enemies && !this.enemies.some((enemy) => enemy.combatDetails.currentHitpoints > 0)) {
+        if (this.enemies && !anyAlive(this.enemies)) {
             // Every queued swing goes, the players' as well as the departing
             // monsters'. A wave change resets every auto attack: the next
             // spawn's startAttacks() hands each unit its first swing at the
@@ -2576,21 +2590,7 @@ class CombatSimulator {
                     (unit) => unit && !avoidTarget.includes(unit.hrid) && unit.combatDetails.currentHitpoints > 0
                 );
                 if (!source.isPlayer && targets.length > 0 && abilityEffect.targetType === 'enemy') {
-                    let cumulativeThreat = 0;
-                    const cumulativeRanges = [];
-                    targets.forEach((player) => {
-                        const playerThreat = player.combatDetails.combatStats.threat;
-                        cumulativeThreat += playerThreat;
-                        cumulativeRanges.push({
-                            player: player,
-                            rangeStart: cumulativeThreat - playerThreat,
-                            rangeEnd: cumulativeThreat,
-                        });
-                    });
-                    const randomValueHit = random() * cumulativeThreat;
-                    target = cumulativeRanges.find(
-                        (range) => randomValueHit >= range.rangeStart && randomValueHit < range.rangeEnd
-                    ).player;
+                    target = pickByThreat(targets);
                     avoidTarget.push(target.hrid);
                 }
                 if (targets.length <= 0) {
@@ -2882,6 +2882,7 @@ class CombatSimulator {
     _applyExpose(attacker, holder) {
         if (attacker === holder || attacker.isPlayer === holder.isPlayer) return;
         if (attacker.combatDetails.currentHitpoints <= 0 || holder.combatDetails.currentHitpoints <= 0) return;
+        if (holder.lacksExpose?.()) return;
         for (const key in holder.combatBuffs) {
             const buff = holder.combatBuffs[key];
             if (buff.typeHrid !== '/buff_types/expose' || !(buff.ratioBoost > 0)) continue;
