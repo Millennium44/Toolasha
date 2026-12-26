@@ -145,6 +145,11 @@ const ALLOWLIST = new Map([
         'Pure functions over the data manager and the belt alias table; no module state to share.',
     ],
     [
+        'src/utils/open-loot-items.js',
+        // The custom tab header (market) and the Open loot walk (actions) sort a tab's items with it
+        'Pure reads of the data manager; no module state to share.',
+    ],
+    [
         'src/utils/book-transmute.js',
         // The Item Dictionary calculator, the tooltip pointer and the Best Items Lookup tab
         'Pure arithmetic over the game item map. Its only state is two target indexes memoized on the itemDetailMap object they were built from; every copy rebuilds the same indexes from the same map, so copies cannot disagree.',

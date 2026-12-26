@@ -2,13 +2,13 @@
 /**
  * A character switch runs cleanup() then initialize() again for the feature
  * (see feature-registry.js's disable/reinit cycle). lastOptimizerResult and
- * optimizerLoadout used to survive that cycle untouched:
+ * compareKey used to survive that cycle untouched:
  *
  * - lastOptimizerResult was computed against the departing character's level
  *   and item availability. _buildPanel() renders it unconditionally whenever
  *   the Optimizer tab is reopened — with no click on "Optimize" needed — so
  *   the new character's panel would show the old character's numbers.
- * - optimizerLoadout is a direct object reference into the departing
+ * - compareKey is a direct object reference into the departing
  *   character's loadout snapshots. getLoadoutSnapshot() itself already
  *   reloads a fresh, character-scoped snapshot list on switch, but nothing
  *   re-pointed this field at it, so a same-named loadout on the new
@@ -27,7 +27,8 @@ vi.mock('../../utils/dom-observer-helpers.js', () => ({
     createMutationWatcher: () => () => {},
 }));
 vi.mock('./skilling-optimizer-engine.js', () => ({
-    calculateSkillPerformance: () => null,
+    helpsSkill: () => true,
+    evaluateSetup: () => null,
     getSkillActionsForDisplay: () => [],
     getItemsForSlot: () => [],
     getAlchemyItemOptions: () => [],
@@ -88,19 +89,20 @@ describe('character switch: cleanup() resets character-scoped optimizer state', 
         expect(skillingSimulatorUI.lastOptimizerResult).toBeNull();
     });
 
-    test('optimizerLoadout does not survive cleanup()', () => {
+    test('the compared loadout does not survive cleanup()', () => {
         skillingOptimizer.initialize();
-        skillingSimulatorUI.optimizerLoadout = { name: 'Default', equipment: [{ itemHrid: '/items/axe' }] };
+        skillingSimulatorUI.compareKey = '7';
+        skillingSimulatorUI._compareChosen = true;
 
         skillingOptimizer.cleanup();
 
-        expect(skillingSimulatorUI.optimizerLoadout).toBeNull();
+        expect(skillingSimulatorUI.compareKey).toBeNull();
     });
 
     test('a fresh initialize() after the switch starts with no stale result to render', () => {
         skillingOptimizer.initialize();
         skillingSimulatorUI.lastOptimizerResult = { slots: {}, playerLevel: 80 };
-        skillingSimulatorUI.optimizerLoadout = { name: 'Default', equipment: [] };
+        skillingSimulatorUI.compareKey = '7';
 
         // The switch: torn down for the departing character...
         skillingOptimizer.cleanup();
@@ -108,6 +110,6 @@ describe('character switch: cleanup() resets character-scoped optimizer state', 
         skillingOptimizer.initialize();
 
         expect(skillingSimulatorUI.lastOptimizerResult).toBeNull();
-        expect(skillingSimulatorUI.optimizerLoadout).toBeNull();
+        expect(skillingSimulatorUI.compareKey).toBeNull();
     });
 });

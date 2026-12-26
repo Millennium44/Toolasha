@@ -18,7 +18,8 @@ vi.mock('../../utils/dom-observer-helpers.js', () => ({
     createMutationWatcher: () => () => {},
 }));
 vi.mock('./skilling-optimizer-engine.js', () => ({
-    calculateSkillPerformance: () => mocks.performance,
+    helpsSkill: () => true,
+    evaluateSetup: () => mocks.performance,
     getSkillActionsForDisplay: () => [],
     getItemsForSlot: () => [],
     getAlchemyItemOptions: () => [],

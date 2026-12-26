@@ -983,3 +983,27 @@ describe('alchemy queue matching uses exact item identity', () => {
         }
     });
 });
+
+describe('another walk is running', () => {
+    afterEach(() => {
+        delete window.Toolasha;
+    });
+
+    test.each([
+        ['openLootWalk', 'Stop the Open loot walk first.'],
+        ['transmuteQueueWalk', 'Stop the alchemy walk first.'],
+    ])('%s: nothing opens, and the strip says why', (name, reason) => {
+        const other = { active: true };
+        window.Toolasha = { Actions: { [name]: other } };
+        mocks.navigatedActions.length = 0;
+        expect(craftingPlanWalk.start([step('/actions/crafting/a')])).toBe(false);
+        expect(craftingPlanWalk.active).toBe(false);
+        expect(mocks.navigatedActions).toEqual([]);
+        expect(stripText()).toBe(reason);
+
+        other.active = false;
+        expect(craftingPlanWalk.start([step('/actions/crafting/a')])).toBe(true);
+        expect(stripText()).toContain('Step 1 of 1');
+        craftingPlanWalk.stop();
+    });
+});

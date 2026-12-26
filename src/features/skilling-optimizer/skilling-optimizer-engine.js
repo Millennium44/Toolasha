@@ -9,6 +9,7 @@ import dataManager from '../../core/data-manager.js';
 import {
     scoreEquipmentSetup,
     findOptimalTeas,
+    getDrinkSlotCount,
     getSkillActionsForDisplay,
     calculateSkillPerformance,
     skillGoldHasUnpricedMaterials,
@@ -19,6 +20,8 @@ import { resolveItemPrice, outputTaxRate } from '../../utils/profit-helpers.js';
 import { getItemPrice } from '../../utils/market-data.js';
 import { calculateDirectEnhancementCost } from '../combat-sim/direct-enhancement-cost.js';
 import { breakpointsFor } from '../../utils/enhancement-breakpoints.js';
+import { capProfitRateCached, sellsFromProfitData } from '../../utils/liquidity-cap.js';
+import { attachTalismanBonuses, talismanBonusesOf } from '../../utils/talisman-bonuses.js';
 
 export { getSkillActionsForDisplay, calculateSkillPerformance, findOptimalTeas, resolveActiveAlchemyItemContext };
 
@@ -193,51 +196,6 @@ function meetsLevelRequirements(itemDetail, playerLevels) {
 }
 
 /**
- * Get all equipment candidates for a slot that the player can equip.
- * @param {string} locationHrid
- * @param {Map<string, number>} playerLevels
- * @param {Object} itemDetailMap
- * @returns {Array<{ hrid: string, name: string }>}
- */
-function getCandidatesForSlot(locationHrid, playerLevels, itemDetailMap) {
-    const validEqTypes = new Set(LOCATION_TO_EQUIPMENT_TYPES[locationHrid] || []);
-    if (!validEqTypes.size) return [];
-
-    return Object.entries(itemDetailMap)
-        .filter(([_hrid, detail]) => {
-            if (!detail.equipmentDetail) return false;
-            if (!validEqTypes.has(detail.equipmentDetail.type)) return false;
-            if (!detail.equipmentDetail.noncombatStats) return false;
-            return meetsLevelRequirements(detail, playerLevels);
-        })
-        .map(([hrid, detail]) => ({ hrid, name: detail.name }));
-}
-
-/**
- * Score a single candidate item in a slot at a specific enhancement level.
- * @param {string} itemHrid
- * @param {string} locationHrid
- * @param {string} skillName
- * @param {string} goal
- * @param {number} enhancementLevel
- * @param {number} playerLevel
- * @returns {number}
- */
-function scoreCandidate(
-    itemHrid,
-    locationHrid,
-    skillName,
-    goal,
-    enhancementLevel,
-    playerLevel,
-    selectedActionHrids,
-    alchemyContext
-) {
-    const equipment = new Map([[locationHrid, { itemHrid, enhancementLevel }]]);
-    return scoreEquipmentSetup(skillName, goal, equipment, playerLevel, selectedActionHrids, [], alchemyContext);
-}
-
-/**
  * Build the set of noncombatStats field names that are relevant to a skill.
  * @param {string} skillName
  * @returns {Set<string>}
@@ -259,6 +217,52 @@ function getRelevantStatsForSkill(skillName) {
     ]);
     if (GATHERING_SKILLS.has(key)) fields.add('gatheringQuantity');
     return fields;
+}
+
+/**
+ * Whether wearing an item can change a skill's figures: a stat the skill reads, or a pouch's extra drink slots.
+ * @param {Object} detail - Item detail
+ * @param {Set<string>} relevantStats - From {@link getRelevantStatsForSkill}
+ * @returns {boolean}
+ */
+function affectsSkill(detail, relevantStats) {
+    const { noncombatStats, combatStats } = detail?.equipmentDetail || {};
+    if (combatStats?.drinkSlots > 0) return true;
+    return Object.entries(noncombatStats || {}).some(([field, value]) => value > 0 && relevantStats.has(field));
+}
+
+/**
+ * Whether an item does anything for a skill.
+ * @param {string} itemHrid
+ * @param {string} skillName
+ * @returns {boolean}
+ */
+export function helpsSkill(itemHrid, skillName) {
+    const detail = dataManager.getInitClientData()?.itemDetailMap?.[itemHrid];
+    return affectsSkill(detail, getRelevantStatsForSkill(skillName));
+}
+
+/**
+ * Get the equipment candidates for a slot: what the player can equip and what can change the skill's figures. An
+ * item that changes nothing scores exactly what the slot scores without it, so leaving it out only saves time.
+ * @param {string} locationHrid
+ * @param {Map<string, number>} playerLevels
+ * @param {Object} itemDetailMap
+ * @param {Set<string>} relevantStats
+ * @returns {Array<{ hrid: string, name: string, type: string }>}
+ */
+function getCandidatesForSlot(locationHrid, playerLevels, itemDetailMap, relevantStats) {
+    const validEqTypes = new Set(LOCATION_TO_EQUIPMENT_TYPES[locationHrid] || []);
+    if (!validEqTypes.size) return [];
+
+    return Object.entries(itemDetailMap)
+        .filter(([_hrid, detail]) => {
+            if (!detail.equipmentDetail) return false;
+            if (!validEqTypes.has(detail.equipmentDetail.type)) return false;
+            if (!affectsSkill(detail, relevantStats)) return false;
+            return meetsLevelRequirements(detail, playerLevels);
+        })
+        .map(([hrid, detail]) => ({ hrid, name: detail.name, type: detail.equipmentDetail.type }));
 }
 
 /**
@@ -472,37 +476,185 @@ export function calculateSlotUpgradeCost(itemHrid, enhancementLevel, currentEqui
 }
 
 /**
- * Whether a Gold tea search has anything to price. Every skill but Alchemy does; Alchemy
- * prices one item, so it needs the running or chosen item.
- * @param {string} skillName - Skill display name
- * @param {Object|null} alchemyContext - Resolved Alchemy item context
- * @returns {boolean}
+ * What a whole setup earns: {@link calculateSkillPerformance}, with the two things a plan needs on top. Teas beyond the
+ * setup's drink slots are not drunk, and Alchemy's gold is held to what the market buys, as Best Items holds it.
+ *
+ * @param {string} skillName
+ * @param {{equipment: Map<string, Object>, teas: Array<string|null>}} setup
+ * @param {number} playerLevel
+ * @param {Set<string>|null} selectedActionHrids
+ * @param {Object} [options]
+ * @param {Object|null} [options.alchemyContext] - The Alchemy item to price. Null prices none: no gold, and XP from a
+ *   representative item
+ * @param {boolean} [options.volumeCap] - Hold Alchemy gold to the measured market volume (what is already looked up)
+ * @param {'xp'|'gold'|null} [options.only] - See {@link calculateSkillPerformance}
+ * @param {Object|null} [options.sharedPrices] - See {@link calculateSkillPerformance}
+ * @returns {Object} Its figures, plus `teasNotDrunk` (HRIDs), and for Alchemy `uncappedGoldPerHour`, `liquidityLimit`
+ *   (null when volume does not bind) and `unmeasured` (sold items with no volume figure)
  */
-function hasAlchemyGoldBasis(skillName, alchemyContext) {
-    return skillName.toLowerCase() !== 'alchemy' || Boolean(alchemyContext);
+export function evaluateSetup(
+    skillName,
+    { equipment, teas },
+    playerLevel,
+    selectedActionHrids = null,
+    { alchemyContext = null, volumeCap = false, only = null, sharedPrices = null } = {}
+) {
+    const itemDetailMap = dataManager.getInitClientData()?.itemDetailMap || {};
+    const chosen = (teas || []).filter(Boolean);
+    const drunk = chosen.slice(0, getDrinkSlotCount(equipment, itemDetailMap));
+    const isAlchemy = skillName.toLowerCase() === 'alchemy';
+    const performance = calculateSkillPerformance(skillName, equipment, drunk, playerLevel, selectedActionHrids, {
+        alchemyContext: isAlchemy ? alchemyContext : null,
+        useRunningAlchemy: false,
+        only,
+        sharedPrices,
+    });
+    const result = { ...performance, teasNotDrunk: chosen.slice(drunk.length) };
+    if (!isAlchemy) return result;
+    // The representative item stands in for XP only: its gold answers a question nobody asked
+    if (!alchemyContext) return { ...result, goldPerHour: 0, signedGoldPerHour: null, hasMissingPrices: false };
+
+    result.uncappedGoldPerHour = result.goldPerHour;
+    result.liquidityLimit = null;
+    result.unmeasured = [];
+    if (volumeCap && result.goldPerHour > 0) {
+        const capped = capProfitRateCached({
+            goldPerHour: result.goldPerHour,
+            sells: sellsFromProfitData(result.alchemyProfitData),
+        });
+        result.goldPerHour = capped.goldPerHour;
+        result.liquidityLimit = capped.capped ? capped.limit : null;
+        result.unmeasured = capped.unmeasured || [];
+    }
+    return result;
+}
+
+const MAIN_HAND = '/item_locations/main_hand';
+const OFF_HAND = '/item_locations/off_hand';
+
+/**
+ * A setup's gear with one slot changed. A two-handed weapon takes the off hand with it, and an off-hand item takes off
+ * a two-handed weapon. The setup's talisman bonuses come along: a plain Map copy drops them.
+ * @param {Map<string, Object>} equipment
+ * @param {string} locationHrid
+ * @param {{itemHrid: string, enhancementLevel: number}} item
+ * @param {Object} itemDetailMap
+ * @returns {Map<string, Object>}
+ */
+function withSlot(equipment, locationHrid, item, itemDetailMap) {
+    const isTwoHand = (itemHrid) => itemDetailMap[itemHrid]?.equipmentDetail?.type === '/equipment_types/two_hand';
+    const swapped = attachTalismanBonuses(new Map(equipment), talismanBonusesOf(equipment));
+    swapped.set(locationHrid, item);
+    if (locationHrid === MAIN_HAND && isTwoHand(item.itemHrid)) swapped.delete(OFF_HAND);
+    if (locationHrid === OFF_HAND && isTwoHand(swapped.get(MAIN_HAND)?.itemHrid)) swapped.delete(MAIN_HAND);
+    return swapped;
 }
 
 /**
- * Optimize a skill for the given player level and selected actions.
- * Equipment is always scored for XP (efficiency/speed benefit both goals equally).
- * Returns per-slot progression plus tea results for both XP and Gold goals.
+ * The XP and gold of the starting point and of any one-slot change to it. With a setup, that setup with the slot
+ * swapped. Without one, the item alone on an otherwise empty character with no teas.
+ * Each figure is worked out once per run; the memo is this object's, so it cannot outlive the run's prices and gear.
+ * @returns {{baseline: function(string): number, swap: function(string, string, number, string): number,
+ *   performance: Object|null}}
+ */
+function makeScorer({ skillName, playerLevel, selectedActionHrids, alchemyContext, setup, volumeCap, itemDetailMap }) {
+    const isAlchemy = skillName.toLowerCase() === 'alchemy';
+    const memo = new Map();
+    const remember = (key, make) => {
+        if (!memo.has(key)) memo.set(key, make());
+        return memo.get(key);
+    };
+
+    if (!setup && !isAlchemy) {
+        const score = (goal, equipment) =>
+            scoreEquipmentSetup(skillName, goal, equipment, playerLevel, selectedActionHrids, [], null);
+        return {
+            performance: null,
+            baseline: (goal) => remember(goal, () => score(goal, new Map())),
+            swap: (goal, locationHrid, itemHrid, enhancementLevel) =>
+                remember(`${goal}|${locationHrid}|${itemHrid}|${enhancementLevel}`, () =>
+                    score(goal, new Map([[locationHrid, { itemHrid, enhancementLevel }]]))
+                ),
+        };
+    }
+
+    const start = setup || { equipment: new Map(), teas: [] };
+    const sharedPrices = {};
+    const evaluate = (equipment, only) =>
+        evaluateSetup(skillName, { equipment, teas: start.teas }, playerLevel, selectedActionHrids, {
+            alchemyContext,
+            volumeCap,
+            sharedPrices,
+            only,
+        });
+    const performance = evaluate(start.equipment, null);
+    const read = (figures, goal) => (goal === 'xp' ? figures.xpPerHour : figures.goldPerHour) || 0;
+    return {
+        performance,
+        baseline: (goal) => read(performance, goal),
+        swap: (goal, locationHrid, itemHrid, enhancementLevel) => {
+            // Alchemy works out both figures together; the others only the one asked for
+            const only = isAlchemy ? null : goal;
+            const figures = remember(`${only}|${locationHrid}|${itemHrid}|${enhancementLevel}`, () =>
+                evaluate(withSlot(start.equipment, locationHrid, { itemHrid, enhancementLevel }, itemDetailMap), only)
+            );
+            return read(figures, goal);
+        },
+    };
+}
+
+/**
+ * Whether a score beats another by more than rounding: the same rate reached by another sum is not an upgrade.
+ * @param {number} score
+ * @param {number} than
+ * @returns {boolean}
+ */
+function beats(score, than) {
+    return score > than + Math.abs(than) * 1e-9;
+}
+
+/**
+ * Optimize a skill for the given player level and selected actions: for each slot, the best item at each breakpoint.
+ *
+ * With a `setup`, each candidate is scored inside it (its other gear, its teas, its talismans), against the setup as it
+ * stands, so a row's gain is what that one change is worth. Without one, each is scored alone on an empty character.
  *
  * @param {string} skillName
  * @param {number} playerLevel
  * @param {Set<string>|null} selectedActionHrids - HRIDs of actions to score against, or null for all
+ * @param {Object|null} alchemyItemOverride - The Alchemy item to price
+ * @param {Object} [options]
+ * @param {'xp'|'gold'|null} [options.goal] - What ranks the slots; null is gold for gathering, XP for production
+ * @param {string|null} [options.alchemySource] - Where the item came from ('selected', 'running', 'best'), or null when
+ *   the caller found none. Left out, no item given means the running action's
+ * @param {{equipment: Map<string, Object>, teas: Array<string|null>}|null} [options.setup]
+ * @param {Map<string, number>|null} [options.ownedLevels] - Owned items, for `achievableEquipment`
+ * @param {boolean} [options.volumeCap] - See {@link evaluateSetup}
  * @returns {Object|null}
  */
-export function optimizeSkill(skillName, playerLevel, selectedActionHrids = null, alchemyItemOverride = null) {
+export function optimizeSkill(
+    skillName,
+    playerLevel,
+    selectedActionHrids = null,
+    alchemyItemOverride = null,
+    { goal: goalChoice = null, alchemySource, setup = null, ownedLevels = null, volumeCap = false } = {}
+) {
     // Gathering skills: score for Gold — captures gathering quantity, rare/essence find + speed/efficiency.
     // Production skills: score for XP — more reliable since it doesn't depend on market prices.
-    const goal = GATHERING_SKILLS.has(skillName.toLowerCase()) ? 'gold' : 'xp';
+    const goal = goalChoice || (GATHERING_SKILLS.has(skillName.toLowerCase()) ? 'gold' : 'xp');
     const gameData = dataManager.getInitClientData();
     if (!gameData?.itemDetailMap) return null;
 
     const { itemDetailMap } = gameData;
+    const isAlchemy = skillName.toLowerCase() === 'alchemy';
     const playerLevels = buildPlayerLevelMap(skillName, playerLevel);
-    const alchemyContext =
-        skillName.toLowerCase() === 'alchemy' ? alchemyItemOverride || resolveActiveAlchemyItemContext() : null;
+    let alchemyContext = null;
+    let source = null;
+    if (isAlchemy) {
+        const running = !alchemyItemOverride && alchemySource === undefined ? resolveActiveAlchemyItemContext() : null;
+        alchemyContext = alchemyItemOverride || running;
+        source = alchemySource ?? (alchemyItemOverride ? 'selected' : running ? 'running' : null);
+    }
     if (
         alchemyContext &&
         (!isAlchemyContextApplicable(alchemyContext, itemDetailMap) ||
@@ -511,31 +663,28 @@ export function optimizeSkill(skillName, playerLevel, selectedActionHrids = null
         return null;
     }
 
-    const xpBaseline = scoreEquipmentSetup(
+    const scorer = makeScorer({
         skillName,
-        'xp',
-        new Map(),
         playerLevel,
         selectedActionHrids,
-        [],
-        alchemyContext
-    );
-    const goldBaseline = scoreEquipmentSetup(
-        skillName,
-        'gold',
-        new Map(),
-        playerLevel,
-        selectedActionHrids,
-        [],
-        alchemyContext
-    );
+        alchemyContext,
+        setup,
+        volumeCap,
+        itemDetailMap,
+    });
+    const xpBaseline = scorer.baseline('xp');
+    const goldBaseline = scorer.baseline('gold');
     const baseline = goal === 'xp' ? xpBaseline : goldBaseline;
+    const relevantStats = getRelevantStatsForSkill(skillName);
 
     const slots = {};
-    const optimalEquipmentAtMax = new Map();
+    let achievableEquipment = setup
+        ? attachTalismanBonuses(new Map(setup.equipment), talismanBonusesOf(setup.equipment))
+        : null;
 
     for (const locationHrid of SKILLING_LOCATIONS) {
-        const candidates = getCandidatesForSlot(locationHrid, playerLevels, itemDetailMap);
+        const candidates = getCandidatesForSlot(locationHrid, playerLevels, itemDetailMap, relevantStats);
+        const worn = setup?.equipment.get(locationHrid) ?? null;
         if (!candidates.length) continue;
 
         // Collect union of all breakpoints across candidates (refined items differ)
@@ -560,114 +709,75 @@ export function optimizeSkill(skillName, playerLevel, selectedActionHrids = null
                 // scored at +10 even in lower buckets — bestEffectiveLevel keeps
                 // what was actually scored, since it can differ from the bucket
                 const effectiveLevel = candidate.hrid.includes('_refined') ? Math.max(bp, 10) : bp;
-                const score = scoreCandidate(
-                    candidate.hrid,
-                    locationHrid,
-                    skillName,
-                    goal,
-                    effectiveLevel,
-                    playerLevel,
-                    selectedActionHrids,
-                    alchemyContext
-                );
+                const score = scorer.swap(goal, locationHrid, candidate.hrid, effectiveLevel);
 
-                if (score > bestScore) {
+                if (beats(score, bestScore)) {
                     bestScore = score;
                     bestItem = candidate;
                     bestEffectiveLevel = effectiveLevel;
                 }
             }
 
+            const scoreOf = (wanted) => {
+                if (!bestItem) return wanted === 'xp' ? xpBaseline : goldBaseline;
+                if (goal === wanted) return bestScore;
+                return scorer.swap(wanted, locationHrid, bestItem.hrid, bestEffectiveLevel);
+            };
             progression.push({
                 breakpoint: bp,
                 enhancementLevel: bestItem ? bestEffectiveLevel : bp,
                 itemHrid: bestItem?.hrid ?? null,
                 itemName: bestItem?.name ?? null,
                 score: bestScore,
-                xpScore: (() => {
-                    if (!bestItem) return xpBaseline;
-                    if (goal === 'xp') return bestScore;
-                    return scoreCandidate(
-                        bestItem.hrid,
-                        locationHrid,
-                        skillName,
-                        'xp',
-                        bestEffectiveLevel,
-                        playerLevel,
-                        selectedActionHrids,
-                        alchemyContext
-                    );
-                })(),
-                goldScore: (() => {
-                    if (!bestItem) return goldBaseline;
-                    if (goal === 'gold') return bestScore;
-                    return scoreCandidate(
-                        bestItem.hrid,
-                        locationHrid,
-                        skillName,
-                        'gold',
-                        bestEffectiveLevel,
-                        playerLevel,
-                        selectedActionHrids,
-                        alchemyContext
-                    );
-                })(),
+                xpScore: scoreOf('xp'),
+                goldScore: scoreOf('gold'),
                 isChange: (bestItem?.hrid ?? null) !== lastWinnerHrid,
             });
 
             lastWinnerHrid = bestItem?.hrid ?? null;
         }
 
-        // Only include slots where at least one item beats the baseline
-        if (!progression.some((p) => p.itemHrid !== null)) continue;
+        if (setup && ownedLevels) {
+            let best = null;
+            for (const { hrid: itemHrid } of candidates) {
+                if (!ownedLevels.has(itemHrid)) continue;
+                const enhancementLevel = ownedLevels.get(itemHrid);
+                const score = scorer.swap(goal, locationHrid, itemHrid, enhancementLevel);
+                if (beats(score, best?.score ?? baseline)) best = { itemHrid, enhancementLevel, score };
+            }
+            if (best) {
+                const { itemHrid, enhancementLevel } = best;
+                achievableEquipment = withSlot(
+                    achievableEquipment,
+                    locationHrid,
+                    { itemHrid, enhancementLevel },
+                    itemDetailMap
+                );
+            }
+        }
+
+        // A slot where nothing beats the baseline is left out, unless the setup already wears something useful there:
+        // that one is as good as it gets, which is an answer
+        const wornCounts = Boolean(worn) && affectsSkill(itemDetailMap[worn.itemHrid], relevantStats);
+        if (!wornCounts && !progression.some((p) => p.itemHrid !== null)) continue;
 
         slots[locationHrid] = {
             name: SLOT_DISPLAY_NAMES[locationHrid] || locationHrid,
             candidateCount: candidates.length,
             progression,
         };
-
-        // Record the optimal item at max breakpoint for tea optimization
-        const maxEntry = progression[progression.length - 1];
-        if (maxEntry?.itemHrid) {
-            optimalEquipmentAtMax.set(locationHrid, { itemHrid: maxEntry.itemHrid, enhancementLevel: 20 });
-        }
     }
-
-    // Run tea optimizer for both goals with optimal equipment at max enhancement
-    const xpTeaResult = findOptimalTeas(
-        skillName,
-        'xp',
-        null,
-        null,
-        null,
-        alchemyContext,
-        optimalEquipmentAtMax,
-        selectedActionHrids,
-        playerLevel
-    );
-    // Alchemy gold is priced per item; with no running or chosen item there is nothing to
-    // price, so the tea search would only spend time producing an unusable answer
-    const goldTeaResult = hasAlchemyGoldBasis(skillName, alchemyContext)
-        ? findOptimalTeas(
-              skillName,
-              'gold',
-              null,
-              null,
-              null,
-              alchemyContext,
-              optimalEquipmentAtMax,
-              selectedActionHrids,
-              playerLevel
-          )
-        : null;
 
     // Every row's gold gain, its Payback and the gold sorts are scored by the tile calculators,
     // which treat an unpriced material as worth 0 rather than excluding the action. That holds on
     // every skill, whatever goal ranks the slots, so the check does too. An unpriced input is the
-    // case that understates a cost, and is told apart for the wording.
-    const goldHasMissingPrices = skillGoldHasUnpricedMaterials(skillName, playerLevel, selectedActionHrids);
+    // case that understates a cost, and is told apart for the wording. Alchemy's actions list no
+    // materials: what its item consumes and yields is checked by the calculation itself.
+    const goldHasMissingPrices = isAlchemy
+        ? Boolean(scorer.performance?.hasMissingPrices)
+        : skillGoldHasUnpricedMaterials(skillName, playerLevel, selectedActionHrids);
     const goldHasUnpricedInputs =
+        !isAlchemy &&
         goldHasMissingPrices &&
         skillGoldHasUnpricedMaterials(skillName, playerLevel, selectedActionHrids, { inputsOnly: true });
 
@@ -681,9 +791,12 @@ export function optimizeSkill(skillName, playerLevel, selectedActionHrids = null
         goldHasMissingPrices,
         goldHasUnpricedInputs,
         alchemyContext,
+        alchemySource: source,
         selectedActionHrids,
-        alchemyContextIsManual: skillName.toLowerCase() === 'alchemy' && alchemyItemOverride !== null,
-        xpTeaResult: xpTeaResult?.error ? null : xpTeaResult,
-        goldTeaResult: goldTeaResult?.error ? null : goldTeaResult,
+        setup,
+        // The starting point's own figures; null when each item was scored alone
+        performance: scorer.performance,
+        // The setup with each slot's best owned improvement; null without a setup
+        achievableEquipment,
     };
 }

@@ -112,7 +112,7 @@ function itemsStampOf(tab) {
 }
 
 /** A tab's own fields: what `ownStampOf` dates, alongside the order of its children */
-const OWN_FIELDS = ['name', 'color', 'transmuteButton', 'sellButton'];
+const OWN_FIELDS = ['name', 'color', 'transmuteButton', 'sellButton', 'openLootButton'];
 
 /**
  * When a tab's OWN fields last changed: its name, its color and the order of its children.
@@ -1729,6 +1729,25 @@ export function setTabSellButton(config, tabId, on) {
     if (result) {
         if (on) result.tab.sellButton = true;
         else delete result.tab.sellButton;
+        stampTab(c, tabId, serverNow(), { own: true });
+    }
+    return c;
+}
+
+/**
+ * Show or hide a tab's "Open loot" header button (stored as `openLootButton`). Off is no field at all, as for
+ * {@link setTabTransmuteButton}.
+ * @param {Object} config
+ * @param {string} tabId
+ * @param {boolean} on
+ * @returns {Object} new config
+ */
+export function setTabOpenLootButton(config, tabId, on) {
+    const c = clone(config);
+    const result = _findNode(c.tabs, tabId);
+    if (result) {
+        if (on) result.tab.openLootButton = true;
+        else delete result.tab.openLootButton;
         stampTab(c, tabId, serverNow(), { own: true });
     }
     return c;

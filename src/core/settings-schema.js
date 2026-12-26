@@ -1090,7 +1090,7 @@ export const settingsGroups = {
                 default: true,
                 help:
                     "The Combat and Lab advisors price a supported upgrade by Equipment Watch's preferred route " +
-                    '(Buy, Craft or Mirror, or Auto for the lowest real cost). Supported means one tradable item of ' +
+                    '(Buy, Craft or Mirror, or Auto for the cheapest of these or enhancing a lower copy). Supported means one tradable item of ' +
                     "your own. Others keep the advisor's own quote. Rerun the analysis after changing this.",
             },
             equipmentWatch_routePreference: {
@@ -3145,7 +3145,7 @@ export const settingsGroups = {
                 label: 'Custom Inventory Tabs: Enable',
                 type: 'checkbox',
                 default: true,
-                help: 'Adds a Toollennium tab to the character panel where you can organize inventory items into personal tabs. + Tab adds one; Queue alchemy walks a tab through alchemy, Bulk sell opens Bulk Sell on it.',
+                help: 'Adds a Toollennium tab to the character panel where you can organize inventory items into personal tabs. + Tab adds one; Queue alchemy walks a tab through alchemy, Open loot walks its chests, Bulk sell opens Bulk Sell on it.',
                 requiresRefresh: true,
             },
             inventoryTabs_alchemyQueueOrder: {

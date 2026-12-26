@@ -4,10 +4,32 @@ import {
     priceAcquisitionRoute,
     selectAcquisitionRoute,
 } from '../../utils/acquisition-route.js';
-import { craftAcquisitionRoutes } from '../../utils/acquisition-craft.js';
+import { craftAcquisitionRoutes, lowerCopyRoutes } from '../../utils/acquisition-craft.js';
+
+/** Routes a row may be priced by, in the order a tie is settled */
+export const ADVISOR_ROUTES = ['buy', 'craft', 'mirror', 'enhance'];
 
 /**
- * Compare the existing quote with shared Buy/Craft/Mirror accounting. Unsupported
+ * One alternative of a route: the cheapest its shopping can be counted for, else the cheapest.
+ * @param {Array<Object>} options - Priced alternatives, some marked `ambiguous`
+ * @returns {{pick: Object|null, over: Array<Object>}} `over` holds the ambiguous ones that would have been cheaper
+ */
+function pickAlternative(options) {
+    const clear = chooseCraftAcquisition(options.filter((option) => !option.ambiguous));
+    const pick = Number.isFinite(clear?.real) ? clear : chooseCraftAcquisition(options);
+    const over = options.filter(
+        (option) =>
+            option !== pick &&
+            option.ambiguous &&
+            Number.isFinite(option.real) &&
+            option.real < (pick?.real ?? Infinity)
+    );
+    return { pick, over };
+}
+
+/**
+ * Compare the existing quote with shared Buy/Craft/Mirror accounting, and with a lower
+ * copy of the item enhanced the rest of the way (`enhance`). Unsupported
  * contexts return a reason, never a plausible quote borrowed from local stock.
  * The caller supplies a candidate-scoped inventory snapshot and all services.
  * @param {Object} context - target, copies, sellIds, preference and unsupported reason
@@ -18,11 +40,13 @@ export function compareAdvisorAcquisition(context, services) {
     if (context.unsupported) return { status: 'unsupported', reason: context.unsupported };
     const { target, preference = 'auto' } = context;
     const rows = [priceAcquisitionRoute({ id: 'buy', gross: services.buy(target.itemHrid, target.level) }, context)];
-    const craft = chooseCraftAcquisition(craftAcquisitionRoutes(context, services));
+    const { pick: craft, over: craftOver } = pickAlternative(craftAcquisitionRoutes(context, services));
     if (craft) rows.push(craft);
     const mirror = services.mirror?.(context);
     if (mirror) rows.push(priceAcquisitionRoute({ ...mirror, id: 'mirror' }, context));
-    const { chosen } = selectAcquisitionRoute(rows, { preference });
+    const { pick: lower, over: lowerOver } = pickAlternative(lowerCopyRoutes(context, services));
+    if (lower) rows.push(lower);
+    const { chosen } = selectAcquisitionRoute(rows, { preference, eligible: ADVISOR_ROUTES });
     return {
         status: chosen ? 'priced' : 'unknown',
         route: chosen?.id || null,
@@ -30,6 +54,8 @@ export function compareAdvisorAcquisition(context, services) {
         real: chosen?.real ?? null,
         preference,
         routes: rows,
+        // Cheaper alternatives whose shopping a held copy makes ambiguous: named to the player, never chosen
+        passedOver: [...craftOver, ...lowerOver],
         notes: [
             ...(context.notes || []),
             ...(chosen?.warnings || []),

@@ -441,6 +441,7 @@ export const simUiCrossingGlobals = new Map(
         ['src/utils/patch-markers.js', 'patchMarkers'],
         ['src/utils/yield-to-browser.js', 'yieldToBrowser'],
         ['src/utils/mirror-route.js', 'mirrorRoute'],
+        ['src/utils/ironcow-valuation.js', 'ironcowValuation'],
         ['src/utils/ability-level-step.js', 'abilityLevelStep'],
         ['src/utils/achievement-combat-buffs.js', 'achievementCombatBuffs'],
         ['src/utils/talisman-bonuses.js', 'talismanBonuses'],

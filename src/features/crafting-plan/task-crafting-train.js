@@ -711,6 +711,7 @@ class TaskCraftingTrain {
         // match the inventory-aware reservation placed below.
         const currentWalk = mergeWalkSteps(plans);
         if (!currentWalk?.steps?.length) return false;
+        if (craftingPlanWalk.refuseStart()) return false;
         const ownerId = mergedWalkOwner(plans.map((plan) => plan.itemHrid));
         const label = `Task walk: ${group.tasks.map((task) => task.target.label).join(', ')}`;
         const heldAtStart = heldTaskItems(plans);

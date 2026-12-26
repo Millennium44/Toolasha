@@ -604,12 +604,16 @@ describe('sync', () => {
     };
     const ids = () => read().tabs.map((t) => t.id);
 
-    test('a removed tab comes back with its Queue alchemy and Bulk sell buttons', async () => {
+    test('a removed tab comes back with its header buttons', async () => {
         const saved = layout();
         const empty = saved.tabs.find((t) => t.id === 'empty');
-        Object.assign(empty, { transmuteButton: true, sellButton: true });
+        Object.assign(empty, { transmuteButton: true, sellButton: true, openLootButton: true });
         await start(saved);
-        expect(read().tabs.find((t) => t.id === 'empty')).toMatchObject({ transmuteButton: true, sellButton: true });
+        expect(read().tabs.find((t) => t.id === 'empty')).toMatchObject({
+            transmuteButton: true,
+            sellButton: true,
+            openLootButton: true,
+        });
 
         const removed = await apply([{ op: 'removeTab', tabId: 'empty' }]);
         await flush();
@@ -618,6 +622,7 @@ describe('sync', () => {
         expect(stored().tabs.find((t) => t.id === back.refs.empty)).toMatchObject({
             transmuteButton: true,
             sellButton: true,
+            openLootButton: true,
         });
     });
 

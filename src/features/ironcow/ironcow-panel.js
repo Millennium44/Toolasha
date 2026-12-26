@@ -52,6 +52,7 @@ import {
     offlineWindow,
 } from './starfruit-loop.js';
 import { buildQueueSteps, queueRowsNeeded, readQueueSlots, startQueueWalk } from './ironcow-queue-walk.js';
+import craftingPlanWalk from '../crafting-plan/crafting-plan-walk.js';
 import {
     LOW_GOLD_BUFFER,
     batchStages,
@@ -1918,6 +1919,11 @@ class IronCowFarmPanel {
         const plan = this._walkPlan(batch);
         if (plan.blocked) {
             this._status(`Not walked — ${plan.blocked}`);
+            return;
+        }
+        const blockedBy = craftingPlanWalk.blockedBy();
+        if (blockedBy) {
+            this._status(`Not walked — ${blockedBy}`);
             return;
         }
         if (!startQueueWalk(this.loop, plan.missing.batch, { finalNote: plan.notes.join(' ') })) {

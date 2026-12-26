@@ -400,6 +400,20 @@ describe('catalyst choice', () => {
 });
 
 describe('the walk', () => {
+    test('does not start while the Open loot walk is running', () => {
+        const other = document.createElement('div');
+        other.id = 'mwi-open-loot-walk';
+        other.dataset.active = 'true';
+        document.body.appendChild(other);
+        expect(walk.start({ tabName: 'Transmute', entries: [] })).toEqual({
+            started: false,
+            message: 'Stop the Open loot walk first.',
+        });
+        other.dataset.active = 'false';
+        expect(walk.start({ tabName: 'Transmute', entries: [] }).message).not.toContain('Open loot');
+        other.remove();
+    });
+
     test('a step opens Transmute on the item with ∞ and the best held catalyst, and Queue it presses Add Queue once', async () => {
         await startWalk();
         expect(text()).toContain('Step 1 of 2: Crystal Shard ×20');
