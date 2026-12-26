@@ -579,4 +579,15 @@ describe('a backup restored in one tab, with another open', () => {
         await vi.waitFor(() => expect(frozen.storage.isRestoreInProgress()).toBe(false), { timeout: 4000 });
         expect(await frozen.storage.set('other', 'memory', 'settings', true)).toBe(false);
     }, 10_000);
+
+    test('a record left in the earlier shape is still read', async () => {
+        const frozen = await openTab();
+        await frozen.storage.closeForTeardown();
+        fake.data.set('toolasha_local_lastRestore', { at: Date.now() + 1, keys: [['settings', ['k']]] });
+        ownConnection(frozen.storage);
+        await frozen.storage.reopenAfterRestore();
+        expect(await frozen.storage.set('k', 'memory', 'settings', true)).toBe(false);
+        expect(await frozen.storage.set('other', 'memory', 'settings', true)).toBe(true);
+    });
 });
+
