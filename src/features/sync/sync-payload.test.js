@@ -355,6 +355,7 @@ describe('redaction', () => {
 
     test('strips the persistence-attempt stamp, which is one browser’s history and not the account’s', () => {
         storeState.stores.settings.toolasha_local_persistStorageAttemptedAt = 1700000000000;
+        storeState.stores.settings.toolasha_local_settingsHistory_123 = { v: 1, days: [], before: {} };
 
         const safe = redactSettingsStore(storeState.stores.settings);
 
@@ -362,6 +363,7 @@ describe('redaction', () => {
         // persist() ask for up to a day, on account of a different device's
         // history — see storage-persistence.js.
         expect(safe.toolasha_local_persistStorageAttemptedAt).toBeUndefined();
+        expect(safe.toolasha_local_settingsHistory_123).toBeUndefined();
         expect(safe.some_other_key).toBe(42);
     });
 

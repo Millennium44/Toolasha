@@ -54,6 +54,8 @@ const coreExternalGlobals = new Map([
     // second (never-started) throttle and, on the ui side, a mirror that
     // never gets written to at all.
     [normalize(join(__dirname, 'src/core/settings-mirror.js')), 'Toolasha.Core.settingsMirror'],
+    // One day memo and one set of listeners: config (core) keeps the copies, the settings panel (ui) shows them
+    [normalize(join(__dirname, 'src/core/settings-history.js')), 'Toolasha.Core.settingsHistory'],
     // One device-local "already asked / already declined" stamp. The ui
     // bundle's settings-panel notice (settings-ui.js) is now the only caller
     // of requestPersistence(); a bundle-local copy would read and write its
