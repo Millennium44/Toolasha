@@ -102,7 +102,8 @@ describe('read-only route comparison', () => {
         const craft = compareAdvisorAcquisition(ctx, services()).routes.find((route) => route.id === 'craft');
         expect(craft.landing).toMatchObject({ targetLevel: 13 });
         ctx.recipe.upgradeItemHrid = null;
-        expect(compareAdvisorAcquisition(ctx, services()).routes).toHaveLength(1);
+        const without = compareAdvisorAcquisition(ctx, services()).routes;
+        expect(without.some((route) => route.id === 'craft')).toBe(false);
     });
     test('a batch of enhanced outputs shares the base and inputs but pays each finish whole', () => {
         const ctx = context();
@@ -164,7 +165,9 @@ describe('read-only route comparison', () => {
             sharedRoute: { applied: true, route: 'craft', real: 170, cash: 100, advisorNet: 200, preference: 'auto' },
         };
         const text = sharedRouteText(applied);
-        expect(text).toBe("Priced by Craft, the lowest real cost: 170, 30 below the advisor's own quote.");
+        expect(text).toBe(
+            "Priced by Craft, the cheapest usable route compared: 170, 30 below the advisor's own quote."
+        );
         // A route-priced row names it whatever the setting is now, first in the compact account
         expect(compactCostLines(applied)[0].text).toBe(text);
         expect(

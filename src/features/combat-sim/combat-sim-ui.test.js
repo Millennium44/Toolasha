@@ -23750,6 +23750,43 @@ describe('a row priced by a shared route shops for what that route buys', () => 
         }
     });
 
+    test('a lower copy to enhance: Market opens that copy at its level, never the target, and no Watch', () => {
+        const opened = [];
+        mocks.bridgeMissingMats = { openMaterialsList: (lines) => opened.push(lines) };
+        try {
+            const shop = {
+                kind: 'enhance',
+                owned: false,
+                fromLevel: 5,
+                bill: [{ itemHrid: SPEAR, enhancementLevel: 5, count: 1 }],
+            };
+            const container = render(routeRow(shop));
+            const market = container.querySelector('[data-buy-action="market"]');
+            expect(market.getAttribute('data-buy-level')).toBe('5');
+            expect(market.getAttribute('title')).toContain('Opens the marketplace on the copy to buy and enhance: 1 ×');
+            expect(market.hasAttribute('data-craft-action')).toBe(false);
+            expect(container.querySelector('[data-buy-action="watch"]')).toBeNull();
+            wireUpgradeRowActions(container);
+            market.click();
+            expect(opened).toEqual([[{ itemHrid: SPEAR, count: 1, enhancementLevel: 5 }]]);
+        } finally {
+            mocks.bridgeMissingMats = null;
+        }
+    });
+
+    test('a held copy to enhance: an Enhance button, nothing to buy or watch', () => {
+        const row = routeRow({ kind: 'enhance', owned: true, fromLevel: 5, bill: [] });
+        const container = render(row);
+        expect(container.querySelector('[data-buy-action="enhance"]')).not.toBeNull();
+        expect(container.querySelector('[data-buy-action="market"]')).toBeNull();
+        expect(container.querySelector('[data-buy-action="watch"]')).toBeNull();
+        // What the lab basket skips a row on
+        expect(upgradeRowPurchase(row)).toMatchObject({
+            routeMaterials: null,
+            selfEnhance: { fromLevel: 5, toLevel: 13 },
+        });
+    });
+
     test('Mirror: Market opens the mirrors and the listed copies, never the item', () => {
         const opened = [];
         mocks.bridgeMissingMats = { openMaterialsList: (lines) => opened.push(lines) };
@@ -23798,7 +23835,9 @@ describe('a row priced by a shared route shops for what that route buys', () => 
 
     test('the cost basis names the route with the setting off, and never the stock craft title', () => {
         const html = ui._renderUpgradeCostBasis({ ...routeRow(craftShop), costSource: 'craft' });
-        expect(html).toContain("Priced by Craft, the lowest real cost: 170.0M, 230.0M below the advisor's own quote.");
+        expect(html).toContain(
+            "Priced by Craft, the cheapest usable route compared: 170.0M, 230.0M below the advisor's own quote."
+        );
         expect(html).not.toContain('No market listing');
     });
 

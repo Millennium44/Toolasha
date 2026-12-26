@@ -26,6 +26,8 @@ const state = vi.hoisted(() => ({
     preference: 'auto',
     compareRoutes: true,
     ironCow: false,
+    /** The side the profit mode buys on */
+    buySide: 'ask',
     tailoring: 125,
     favorites: new Set(),
     locked: new Set(),
@@ -141,7 +143,7 @@ vi.mock('../../utils/market-data.js', () => {
     };
     const modeOf = (context, side) => {
         if (context !== 'profit') return 'ask';
-        return side === 'sell' ? 'bid' : 'ask';
+        return side === 'sell' ? 'bid' : state.buySide;
     };
     return {
         onProfitPriceInputsChange: () => {},
@@ -247,6 +249,7 @@ beforeEach(() => {
         preference: 'auto',
         compareRoutes: true,
         ironCow: false,
+        buySide: 'ask',
         tailoring: 125,
         favorites: new Set(),
         locked: new Set(),
@@ -273,13 +276,14 @@ describe('Gemini Gloves +7', () => {
             craftBase: { name: 'Chrono Gloves', level: 10, owned: false, odds: 'always +7', finish: 0 },
         });
         expect(sharedRouteText(detail)).toBe(
-            "Priced by Craft, the lowest real cost: 260.2M, 75.8M below the advisor's own quote. " +
+            "Priced by Craft, the cheapest usable route compared: 260.2M, 75.8M below the advisor's own quote. " +
                 'Craft from Chrono Gloves +10, always +7.'
         );
     });
 
-    test('on a level 115 bench the plain base and an enhance win', () => {
+    test('on a level 115 bench with no +0 pair listed, the plain base and an enhance win', () => {
         state.finish = bench(STRONG);
+        delete state.books[`${GEMINI}:0`];
         const { cost, detail } = both(target(7));
         expect(cost).toBeCloseTo(INPUTS + (5.56 + 20.5) * M, 0);
         expect(detail.sharedRoute.craftBase).toMatchObject({ level: 0, finish: 20.5 * M });
@@ -443,10 +447,14 @@ describe('a held enhanced base', () => {
         state.inventory = [bag(CHRONO, 10)];
         state.favorites.add(`${CHRONO}:10`);
         const { cost, detail } = both(target(7));
-        expect(cost).toBe(336 * M);
-        expect(sharedRouteText(detail, { showKept: true })).toBe(
-            "Buy route, the same as the advisor's own quote. Craft from Chrono Gloves +10, always +7: 260.2M, " +
-                'not used. A held base at that level makes its shopping ambiguous.'
+        // The +11 base is the cheapest one no held copy stands in for
+        expect(cost).toBeCloseTo(INPUTS + 81 * M, 0);
+        expect(detail.sharedRoute.shop.bill).toContainEqual({ itemHrid: CHRONO, enhancementLevel: 11, count: 1 });
+        expect(sharedRouteText(detail)).toBe(
+            "Priced by Craft, the cheapest usable route compared: 299.6M, 36.4M below the advisor's own quote. " +
+                'Craft from Chrono Gloves +11, 30% +7, 70% +8. ' +
+                'Craft from Chrono Gloves +10, always +7: 260.2M, not used. ' +
+                'A held copy at that level makes its shopping ambiguous.'
         );
     });
 
@@ -455,5 +463,151 @@ describe('a held enhanced base', () => {
         expect(both(target(7)).craft).toBeUndefined();
         state.inventory = [bag(CHRONO, 10)];
         expect(both(target(7)).craft).toMatchObject({ baseAcquisition: 'owned', upgradeBaseLevel: 10 });
+    });
+});
+
+describe('a lower copy bought or held, and enhanced', () => {
+    beforeEach(() => {
+        state.finish = bench(STRONG);
+    });
+
+    test('buying +0 and enhancing beats the craft and the listing, and says so', () => {
+        const { cost, detail } = both(target(7));
+        expect(cost).toBeCloseTo((215.2 + 20.5) * M, 0);
+        expect(detail).toMatchObject({ source: 'sim', enhanceSource: expect.anything() });
+        expect(sharedRouteText(detail)).toBe(
+            'Buy at +0 and enhance to +7: 235.7M, the cheapest usable route compared, ' +
+                "100.3M below the advisor's own quote. " +
+                '20.5M of it is expected enhancing, which the shopping list leaves out.'
+        );
+        // It buys that one copy, and nothing of the craft
+        expect(detail.sharedRoute.shop).toMatchObject({
+            kind: 'enhance',
+            owned: false,
+            bill: [{ itemHrid: GEMINI, enhancementLevel: 0, count: 1 }],
+        });
+    });
+
+    test('a listed level between wins when it is the cheapest start', () => {
+        ask(GEMINI, 5, 216);
+        const { cost, detail } = both(target(7));
+        expect(cost).toBeCloseTo((216 + 17) * M, 0);
+        expect(detail.sharedRoute.shop.bill).toEqual([{ itemHrid: GEMINI, enhancementLevel: 5, count: 1 }]);
+    });
+
+    test('the listing wins when it is the cheapest', () => {
+        ask(GEMINI, 7, 230);
+        const { cost, detail } = both(target(7));
+        expect(cost).toBe(230 * M);
+        expect(detail.sharedRoute).toMatchObject({ applied: false, agrees: true, route: 'buy' });
+    });
+
+    test.each([
+        ['nothing', () => delete state.books[`${GEMINI}:0`]],
+        ['only a bid', () => (state.books[`${GEMINI}:0`] = { bid: 1 * M })],
+    ])('with %s at +0, it is not bought there', (_label, setup) => {
+        setup();
+        const { cost, detail } = both(target(7));
+        expect(cost).toBeCloseTo(INPUTS + (5.56 + 20.5) * M, 0);
+        expect(detail.sharedRoute.route).toBe('craft');
+    });
+
+    test('an ask far over the bid is what is paid, not the estimate the guard puts in its place', () => {
+        state.books[`${GEMINI}:0`] = { ask: 215.2 * M, bid: 1 * M };
+        expect(both(target(7)).cost).toBeCloseTo((215.2 + 20.5) * M, 0);
+    });
+
+    test('a mode that buys at the bid buys the lower copy at it', () => {
+        state.buySide = 'bid';
+        state.books[`${GEMINI}:0`] = { ask: 215.2 * M, bid: 200 * M };
+        const { cost, detail } = both(target(7));
+        expect(detail.sharedRoute.lowerCopy).toMatchObject({ level: 0, owned: false });
+        expect(cost).toBeCloseTo((200 + 20.5) * M, 0);
+        // An order at the bid is how that mode buys, so a book with no ask is one it can still join
+        state.books[`${GEMINI}:0`] = { bid: 200 * M };
+        expect(both(target(7)).cost).toBeCloseTo((200 + 20.5) * M, 0);
+    });
+
+    test('a bench that cannot be quoted leaves it out, never as a free enhance', () => {
+        state.finish = () => null;
+        const { detail } = both(target(7));
+        expect(detail.acquisitionComparison.routes.some((route) => route.id === 'enhance')).toBe(false);
+    });
+
+    test('a held +0 is enhanced instead, at what it would sell for, and buys nothing', () => {
+        state.inventory = [bag(GEMINI, 0, 2)];
+        const { cost, detail } = both(target(7));
+        expect(cost).toBeLessThan((215.2 + 20.5) * M);
+        expect(cost).toBeGreaterThan(20.5 * M);
+        expect(detail.sharedRoute).toMatchObject({ route: 'enhance', lowerCopy: { owned: true, level: 0 } });
+        expect(detail.sharedRoute.shop).toMatchObject({ kind: 'enhance', owned: true, fromLevel: 0, bill: [] });
+        expect(sharedRouteText(detail)).toContain('Enhance your +0 to +7: ');
+        expect(sharedRouteText(detail)).toMatch(/20\.5M of it is expected enhancing\.$/);
+    });
+
+    test.each([
+        ['favorite', () => state.favorites.add(`${GEMINI}:0`)],
+        ['locked', () => state.locked.add(`${GEMINI}:0`)],
+        ['reserved', () => (state.reserved[`${GEMINI}:0`] = 1)],
+    ])('a %s +0 is not spent, and buying another beside it is refused by name', (_label, setup) => {
+        state.inventory = [bag(GEMINI, 0)];
+        setup();
+        const { detail } = both(target(7));
+        expect(detail.sharedRoute.route).toBe('craft');
+        expect(sharedRouteText(detail)).toContain(
+            'Buy at +0 and enhance to +7: 235.7M, not used. A held copy at that level makes its shopping ambiguous.'
+        );
+    });
+
+    test('a worn +0 is not spent, and does not stop another being bought', () => {
+        state.inventory = [bag(GEMINI, 0, 1, 'hands')];
+        expect(both(target(7)).detail.sharedRoute).toMatchObject({
+            route: 'enhance',
+            lowerCopy: { owned: false, level: 0 },
+        });
+    });
+
+    test('a held copy the Enhance button would not open is named, not silently used', () => {
+        // The button takes the best spare: here the +3, while the +0 is the cheaper one to spend
+        state.inventory = [bag(GEMINI, 0), bag(GEMINI, 3)];
+        ask(GEMINI, 3, 280);
+        const { detail } = both(target(7));
+        expect(detail.sharedRoute.shop?.fromLevel).not.toBe(0);
+        expect(sharedRouteText(detail)).toContain('The Enhance button would not open that copy of yours.');
+    });
+
+    test('Iron Cow buys no lower copy, and may enhance a held one', () => {
+        state.ironCow = true;
+        const none = both(target(7)).detail.acquisitionComparison.routes;
+        expect(none.some((route) => route.id === 'enhance')).toBe(false);
+        state.inventory = [bag(GEMINI, 0)];
+        expect(both(target(7)).detail.sharedRoute.lowerCopy).toMatchObject({ owned: true });
+    });
+
+    test('+0 has no lower copy to start from', () => {
+        const { detail } = both(target(0));
+        expect(detail.acquisitionComparison.routes.some((route) => route.id === 'enhance')).toBe(false);
+    });
+
+    test('Prefer Craft still crafts, and does not call it the cheapest', () => {
+        state.preference = 'craft';
+        const { detail } = both(target(7));
+        expect(detail.sharedRoute.route).toBe('craft');
+        expect(sharedRouteText(detail)).toContain('Priced by Craft, your preferred route: 244.7M');
+    });
+
+    test('an enhancement row on the worn pair keeps its own quote, which is that enhance', () => {
+        state.inventory = [bag(GEMINI, 5, 1, 'hands')];
+        const { cost, detail } = both({
+            type: 'enhancement',
+            slot: '/equipment_types/hands',
+            currentHrid: GEMINI,
+            currentLevel: 5,
+            upgradeHrid: GEMINI,
+            upgradeLevel: 7,
+        });
+        expect(cost).toBeCloseTo(17 * M, 0);
+        expect(detail.sharedRoute.applied).toBe(false);
+        expect(detail.sharedRoute.passed).toBeUndefined();
     });
 });

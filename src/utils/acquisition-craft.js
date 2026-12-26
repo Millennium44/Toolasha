@@ -1,6 +1,77 @@
-/** Craft candidates for one target, with explicit inventory and injected services. */
+/** Craft and enhance-a-lower-copy candidates for one target, with explicit inventory and injected services. */
 import { priceAcquisitionRoute } from './acquisition-route.js';
 import { cheapestEnhancedBase, upgradeLandingCosts } from './upgrade-enhancement.js';
+
+/**
+ * Whether a copy already held at a level makes buying another there ambiguous to shop for: the missing count
+ * would take the held one.
+ * @param {Array<Object>} copies - The context's copies
+ * @param {string} itemHrid - Item bought
+ * @param {number} level - Level bought
+ * @returns {boolean}
+ */
+function heldAtLevel(copies, itemHrid, level) {
+    return copies.some((copy) => copy.itemHrid === itemHrid && copy.level === level && copy.usable !== false);
+}
+
+/**
+ * The ways to an enhanced target from a lower copy of the same item, bought or held, and the enhance from there.
+ *
+ * Every price is the caller's: `listed` answers only what is really for sale, and `enhance` is the same expected
+ * cost the Craft routes finish with. A copy marked `kept` is never spent, and `canBuyBase` false buys nothing.
+ * When the cheapest one to buy sits at a level already held, the cheapest clear one is returned beside it.
+ * @param {Object} context - target {itemHrid, level}, copies, sellIds and `canBuyBase`
+ * @param {Object} services - listed (or buy) and enhance callbacks, and optionally `opensCopy`: whether the player
+ *   can be taken to that held copy (one they cannot is `ambiguous`)
+ * @returns {Array<Object>} Priced `enhance` routes, each with `fromLevel`, `finish` and `baseAcquisition`
+ */
+export function lowerCopyRoutes(context, services) {
+    const { target, copies = [] } = context;
+    if (!(target.level > 0)) return [];
+    const { itemHrid } = target;
+    const priceOf = services.listed || services.buy;
+    const finishes = new Map();
+    const finishFrom = (from) => {
+        if (!finishes.has(from)) finishes.set(from, services.enhance(itemHrid, from, target.level));
+        const cost = finishes.get(from);
+        return Number.isFinite(cost) && cost >= 0 ? cost : null;
+    };
+    const cheapest = (skip) => {
+        let best = null;
+        for (let level = 0; level < target.level; level++) {
+            if (skip(level)) continue;
+            const price = priceOf(itemHrid, level);
+            // A copy that alone reaches the best total is not worth solving the enhance for
+            if (!Number.isFinite(price) || !(price > 0) || price >= (best?.gross ?? Infinity)) continue;
+            const finish = finishFrom(level);
+            if (finish === null || price + finish >= (best?.gross ?? Infinity)) continue;
+            best = { gross: price + finish, finish, fromLevel: level };
+        }
+        return best;
+    };
+    const options = [];
+    if (context.canBuyBase !== false) {
+        const held = (level) => heldAtLevel(copies, itemHrid, level);
+        const best = cheapest(() => false);
+        if (best) options.push({ ...best, consumed: [], baseAcquisition: 'buy', ambiguous: held(best.fromLevel) });
+        const clear = best && held(best.fromLevel) ? cheapest(held) : null;
+        if (clear) options.push({ ...clear, consumed: [], baseAcquisition: 'buy', ambiguous: false });
+    }
+    for (const copy of copies) {
+        if (copy.itemHrid !== itemHrid || copy.usable === false || copy.kept || !(copy.level < target.level)) continue;
+        const finish = finishFrom(copy.level);
+        if (finish === null) continue;
+        options.push({
+            gross: finish,
+            finish,
+            fromLevel: copy.level,
+            consumed: [{ id: copy.id, share: 1 }],
+            baseAcquisition: 'owned',
+            ambiguous: services.opensCopy?.(copy) === false,
+        });
+    }
+    return options.map((option) => priceAcquisitionRoute({ id: 'enhance', ...option }, context));
+}
 
 /**
  * Calculate Craft alternatives, retaining bought and owned bases until real-cost
@@ -11,8 +82,10 @@ import { cheapestEnhancedBase, upgradeLandingCosts } from './upgrade-enhancement
  * at some level, plus the enhance from wherever the craft lands. Those routes carry `landing`. The plain +0
  * base competes with the enhanced ones there, bought or held; a base crafted fresh for it is not weighed.
  * @param {Object} context - target {itemHrid, level}, recipe, copies and sellIds. A copy marked `kept` is
- *   never spent on an enhanced target; `canBuyBase` false (no market) leaves held bases only
- * @param {Object} services - buy, material, enhance, combineEligibility callbacks
+ *   never spent on an enhanced target; `canBuyBase` false (no market) leaves held bases only. A bought base at a
+ *   level already held is `ambiguous`, and the cheapest one that is not comes beside it
+ * @param {Object} services - buy, material, enhance, combineEligibility callbacks, and optionally `listed`: what
+ *   the base of an enhanced target is really for sale at
  * @returns {Array<Object>} All priced or explicitly unknown craft alternatives
  */
 export function craftAcquisitionRoutes(context, services) {
@@ -50,22 +123,24 @@ export function craftAcquisitionRoutes(context, services) {
             if (!finishes.has(from)) finishes.set(from, services.enhance(target.itemHrid, from, target.level));
             return finishes.get(from);
         };
-        const bought =
-            context.canBuyBase === false
-                ? null
-                : cheapestEnhancedBase({
-                      targetLevel: target.level,
-                      inputsCost: materials / outputCount,
-                      basePrice: (level) => {
-                          const price = services.buy(baseHrid, level);
-                          return Number.isFinite(price) ? price / outputCount : null;
-                      },
-                      finishCost,
-                      minBaseLevel: 0,
-                  });
+        const held = (level) => heldAtLevel(copies, baseHrid, level);
+        const cheapest = (skip) =>
+            cheapestEnhancedBase({
+                targetLevel: target.level,
+                inputsCost: materials / outputCount,
+                basePrice: (level) => {
+                    const price = skip(level) ? null : (services.listed || services.buy)(baseHrid, level);
+                    return Number.isFinite(price) ? price / outputCount : null;
+                },
+                finishCost,
+                minBaseLevel: 0,
+            });
+        const best = context.canBuyBase === false ? null : cheapest(() => false);
+        const clear = best && held(best.baseLevel) ? cheapest(held) : null;
         // `gross` is per craft, and the enhancing is per copy: the division below undoes the product
-        if (bought) {
+        for (const bought of [best, clear].filter(Boolean)) {
             bases.push({
+                ambiguous: held(bought.baseLevel),
                 gross: (bought.basePrice + bought.finish) * outputCount,
                 consumed: [],
                 baseLevel: bought.baseLevel,
@@ -131,7 +206,7 @@ export function craftAcquisitionRoutes(context, services) {
                 // How the base is had: 'none' (no base), 'buy' (listed at the level), 'owned' (a held
                 // copy, enhanced if short) or 'craft' (made fresh, then enhanced)
                 baseAcquisition: base.acquisition,
-                ...(base.landing ? { landing: base.landing } : {}),
+                ...(base.landing ? { landing: base.landing, ambiguous: Boolean(base.ambiguous) } : {}),
                 inputsBought,
                 eligibility: base.eligibility || available,
                 // An input bill, not a cart: expected counts may be fractional and an

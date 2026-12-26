@@ -1083,7 +1083,7 @@ export const settingsGroups = {
                 default: true,
                 help:
                     "The Combat and Lab advisors price a supported upgrade by Equipment Watch's preferred route " +
-                    '(Buy, Craft or Mirror, or Auto for the lowest real cost). Supported means one tradable item of ' +
+                    '(Buy, Craft or Mirror, or Auto for the cheapest of these or enhancing a lower copy). Supported means one tradable item of ' +
                     "your own. Others keep the advisor's own quote. Rerun the analysis after changing this.",
             },
             equipmentWatch_routePreference: {

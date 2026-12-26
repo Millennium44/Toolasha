@@ -930,7 +930,7 @@ describe('the advisor ranks a supported row on the shared route', () => {
         ]);
     });
 
-    test('an enhance of the worn copy, cheaper and with no shared equivalent, keeps its Cost', () => {
+    test('an enhance of the worn copy keeps its Cost: the shared enhance route is the same one', () => {
         wearTarget();
         game.prices[TARGET + ':10'] = { ask: 60 * M, bid: 50 * M };
         delete game.prices[TARGET + ':13'];
@@ -939,8 +939,9 @@ describe('the advisor ranks a supported row on the shared route', () => {
         expect(cost).toBe(80 * M);
         expect(detail.sharedRoute).toMatchObject({
             applied: false,
-            route: 'craft',
-            reason: 'The advisor quote is cheaper.',
+            route: 'enhance',
+            agrees: true,
+            reason: 'Same as the advisor quote.',
         });
     });
 

@@ -3301,6 +3301,8 @@ export { saveAllZonesSnapshot, loadAllZonesSnapshot };
  * is enhanced, not bought, so it gets an Enhance button in place of Watch and
  * Market. See `upgradeRowActionsHtml`.
  *
+ * It is also set for a tradable item whose Cost is enhancing a lower copy already held.
+ *
  * `refineMaterials` is set for a row priced as a refine: what is bought is the
  * refinement material (a shard stack), not the ★ item, so Watch and Market aim
  * at that instead. Save keeps the ★ item, which is the slot being saved for.
@@ -3375,18 +3377,22 @@ export function upgradeRowPurchase(result) {
     // row is an enhance at your own bench from a copy you hold. `fromLevel` is
     // the copy the price was laddered from, when the breakdown says.
     const ladder = result?.costDetail?.ladder || null;
-    const selfEnhance =
-        !isBook && !isConsumable && !items && isSelfEnhancedItem(itemHrid)
-            ? {
-                  fromLevel: Number.isFinite(ladder?.fromLevel) ? ladder.fromLevel : null,
-                  toLevel: targetLevel,
-                  // A refine is done at the crafting panel, not the Enhancing screen
-                  isSelf: ladder?.isSelf !== false && !ladder?.refine && !ladder?.mirror,
-              }
-            : null;
-
-    // A row priced by a Craft or Mirror route shops for what that route buys, never the item itself
     const routeShop = sharedRouteShopOf(result);
+    // A route that enhances a copy already held buys nothing: the row opens that copy, as a cape's does
+    const enhancesHeld = routeShop?.kind === 'enhance' && routeShop.owned;
+    const selfEnhance = enhancesHeld
+        ? { fromLevel: routeShop.fromLevel, toLevel: targetLevel, isSelf: true }
+        : !isBook && !isConsumable && !items && isSelfEnhancedItem(itemHrid)
+          ? {
+                fromLevel: Number.isFinite(ladder?.fromLevel) ? ladder.fromLevel : null,
+                toLevel: targetLevel,
+                // A refine is done at the crafting panel, not the Enhancing screen
+                isSelf: ladder?.isSelf !== false && !ladder?.refine && !ladder?.mirror,
+            }
+          : null;
+
+    // A row priced by a Craft, Mirror or enhance-a-lower-copy route shops for what that route buys, never the
+    // item at its target level
     const routeMaterials = routeShop?.bill?.length ? namedBill(routeShop.bill) : null;
 
     return {
@@ -3399,6 +3405,7 @@ export function upgradeRowPurchase(result) {
         items,
         selfEnhance,
         routeMaterials,
+        routeKind: routeMaterials ? routeShop.kind : null,
         routeCraft:
             routeShop?.kind === 'craft'
                 ? {
@@ -3438,7 +3445,7 @@ function sharedRouteShopOf(result) {
     // Only the route the row's Cost was priced by: a stamp that no longer lands on it shops nothing of its own
     if (!Number.isFinite(result.cost) || Math.abs(result.cost - stamp.real) > 1) return null;
     const shop = stamp.shop;
-    return shop && (shop.kind === 'craft' || shop.kind === 'mirror') ? shop : null;
+    return shop && ['craft', 'mirror', 'enhance'].includes(shop.kind) ? shop : null;
 }
 
 /**
@@ -3847,7 +3854,9 @@ export function upgradeRowActionsHtml(result) {
         const wanted = buy.routeMaterials.map((m) => `${m.count.toLocaleString()} × ${m.name}`).join(', ');
         const title = buy.routeCraft
             ? `Opens the marketplace on what this craft is short of: ${wanted}`
-            : `Opens the marketplace on what this mirror build buys: ${wanted}`;
+            : buy.routeKind === 'enhance'
+              ? `Opens the marketplace on the copy to buy and enhance: ${wanted}`
+              : `Opens the marketplace on what this mirror build buys: ${wanted}`;
         return `${save}<button type="button" ${mainAttrs} data-buy-action="market" data-buy-materials="${bill}"${craft}
             title="${escapeAttribute(title)}" style="${ROW_ACTION_STYLE}">Market</button>`;
     }
