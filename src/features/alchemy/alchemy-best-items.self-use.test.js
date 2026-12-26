@@ -726,7 +726,7 @@ describe('the Self-use materials box', () => {
         expect(profitCell('Hood').querySelector('[data-mwi-unpriced]')).not.toBeNull();
     });
 
-    test('a row the volume cap bounds is uncapped by the box, and nothing is looked up for it', async () => {
+    test('a row the volume cap bounds is uncapped by the box, and no sale is asked about', async () => {
         fixture();
         liquidity.throttleByItem['/items/leather'] = 0.5;
         await open('decompose');
@@ -739,7 +739,8 @@ describe('the Self-use materials box', () => {
         expect(profitCell('Hood').textContent).not.toContain('vol-capped');
         expect(profitCell('Hood').textContent).not.toContain('checking');
         expect(profitCell('Hood').textContent).toContain(formatKMB(15_100));
-        expect(liquidity.calls).toEqual([]);
+        // What goes in still has to be bought, so the row is asked about, but with nothing to sell
+        expect(liquidity.calls.every((call) => call.sells.length === 0)).toBe(true);
         // The Volume cap setting itself is not touched: unticking the box brings the cap back
         expect(bestItems.volumeCapOn()).toBe(true);
         tick(false);

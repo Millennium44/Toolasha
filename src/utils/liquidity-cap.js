@@ -52,6 +52,8 @@ import bundledMarketLiquidity from '../features/planner/market-liquidity.js';
 import { marketLiquidity as sharedMarketLiquidity } from './bundle-bridge.js';
 import { runPool } from './async-pool.js';
 import { isIronCowCharacter } from './ironcow-valuation.js';
+import { formatKMB } from './formatters.js';
+import { heldCoversBuy, HELD_STOCK_HOURS } from './held-stock.js';
 
 /** The one checkbox that turns display-wide capping off */
 export const LIQUIDITY_CAP_SETTING = 'profitCalc_liquidityCap';
@@ -337,6 +339,109 @@ function withUnmeasured(answer, unmeasured) {
 }
 
 /**
+ * The bought items a method names that can hold it back.
+ * @param {Array<Object>|undefined} buys
+ * @returns {Array<{itemHrid: string, unitsPerHour: number, held?: number, enhancementLevel?: number}>}
+ */
+function buyList(buys) {
+    return (Array.isArray(buys) ? buys : []).filter(
+        (bought) => bought?.itemHrid && bought.itemHrid !== COIN_HRID && Number(bought.unitsPerHour) > 0
+    );
+}
+
+/**
+ * The fastest a method can run on what can be had of its inputs: the share of the trade the player takes (the same
+ * {@link liquidityShare} as selling) plus what is held, spread over {@link HELD_STOCK_HOURS}. An input with no
+ * measured volume bounds nothing, as an unmeasured output does.
+ * @param {Object} market - The liquidity module
+ * @param {Array<Object>} buys - From {@link buyList}
+ * @param {Array<Object|null>} volumes - One per entry, null where the stock covers it
+ * @returns {{pace: number, binding: Object|null, unmeasured: Array<Object>}} `pace` is 1 where nothing binds
+ */
+function boundBuys(market, buys, volumes) {
+    let pace = 1;
+    let binding = null;
+    const unmeasured = [];
+    buys.forEach((bought, index) => {
+        if (heldCoversBuy(bought)) return;
+        const volume = volumes[index];
+        if (!volume?.known) {
+            unmeasured.push({ ...bought, bought: true });
+            return;
+        }
+        const allowed = market.absorbablePerHour(volume) + (Number(bought.held) || 0) / HELD_STOCK_HOURS;
+        const share = Math.min(1, allowed / bought.unitsPerHour);
+        if (share < pace) {
+            pace = share;
+            binding = { ...bought, volume, share };
+        }
+    });
+    return { pace, binding, unmeasured };
+}
+
+/**
+ * The share of each output the market takes, from what is already measured: an unmeasured one bounds nothing.
+ * @param {Object} market - The liquidity module
+ * @param {Array<Object>} list - Sells
+ * @returns {Array<{sold: Object, volume: Object|null, share: number}>}
+ */
+function cachedShares(market, list) {
+    return list.map((sold) => {
+        const volume = market.cachedDailyVolume(sold.itemHrid, sold.enhancementLevel || 0);
+        // Nothing cached yet contributes no limit, not a zero
+        const allowed = volume ? market.absorbablePerHour(volume) : Infinity;
+        return { sold, volume, share: Number.isFinite(allowed) ? Math.min(1, allowed / sold.unitsPerHour) : 1 };
+    });
+}
+
+/**
+ * The answer for a rate held by selling, buying or both. The tighter of the two is the one named.
+ * @param {number} raw - The unbounded rate
+ * @param {Object|null} sell - From `boundPace`/`sellThrottle`, already held to the buying pace
+ * @param {number} sellAlone - The throttle selling alone would give
+ * @param {ReturnType<typeof boundBuys>} buy
+ * @param {Object} market - The liquidity module
+ * @returns {{goldPerHour: number, capped: boolean, limit: Object|null, unmeasured?: Array<Object>}}
+ */
+function boundAnswer(raw, sell, sellAlone, buy, market) {
+    const throttle = sell ? sell.throttle : buy.pace;
+    const unmeasured = [...(sell?.unmeasured || []), ...buy.unmeasured];
+    if (!(throttle < 1)) return withUnmeasured({ goldPerHour: raw, capped: false, limit: null }, unmeasured);
+    // Where no output is slower than the buying pace, buying is what holds it, however selling alone would price
+    if (buy.binding && (buy.pace < sellAlone || !sell?.binding)) {
+        const { binding } = buy;
+        const velocity = market.describeVelocity(binding.volume);
+        const name = market.soldName(binding);
+        const held = Number(binding.held) || 0;
+        const level = binding.enhancementLevel > 0 ? ` +${binding.enhancementLevel}` : '';
+        const detail =
+            `${name}${level} trades ${velocity}, and you are not the only buyer; this uses about ` +
+            `${formatKMB(Math.round(binding.unitsPerHour))} an hour` +
+            (held > 0 ? ` (your ${formatKMB(held)} held are counted over a day of running)` : '') +
+            '.' +
+            (sell?.binding ? ` ${market.describeBound(sell)}` : '');
+        return withUnmeasured(
+            {
+                goldPerHour: raw * throttle,
+                capped: true,
+                limit: {
+                    kind: 'buying',
+                    note: `limited by buying (${velocity})`,
+                    detail,
+                    itemHrid: binding.itemHrid,
+                    itemName: name,
+                    velocity,
+                    throttle,
+                },
+            },
+            unmeasured
+        );
+    }
+    if (!sell?.binding) return withUnmeasured({ goldPerHour: raw, capped: false, limit: null }, unmeasured);
+    return withUnmeasured(boundedRate(raw, sell, market), unmeasured);
+}
+
+/**
  * Bound one displayed rate by how fast its outputs actually sell.
  *
  * The uncapped answer comes back for: a rate that earns nothing (there is
@@ -344,28 +449,44 @@ function withUnmeasured(answer, unmeasured) {
  * be a different bug), a liquid market, an unmeasurable one, or the setting
  * being off.
  *
- * @param {Object} rate - `{goldPerHour, sells: [{itemHrid, unitsPerHour, revenuePerHour?}]}`
+ * A rate that names what it buys (`buys`) is held to that too: see {@link boundBuys}.
+ *
+ * @param {Object} rate - `{goldPerHour, sells: [{itemHrid, unitsPerHour, revenuePerHour?}],
+ *   buys?: [{itemHrid, unitsPerHour, held?, enhancementLevel?}]}`
  * @returns {Promise<{goldPerHour: number, capped: boolean, limit: Object|null, unmeasured?: Array<Object>}>}
  *   The pace the market will pay, whether it was cut, and — when it was — a
  *   marker payload in the planner's wording: `note` for the visible text,
  *   `detail` for the tooltip naming the limiting item and its traded volume.
  *   `unmeasured` (only when there are any) is the sells entries whose volume
- *   could not be measured, which bounded nothing.
+ *   could not be measured, which bounded nothing. A bought one carries `bought: true`.
  */
-export async function capProfitRate({ goldPerHour, sells } = {}) {
+export async function capProfitRate({ goldPerHour, sells, buys } = {}) {
     const raw = Number(goldPerHour) || 0;
     const uncapped = { goldPerHour: raw, capped: false, limit: null };
 
     if (raw <= 0 || !liquidityCapEnabled()) return uncapped;
 
     const list = (Array.isArray(sells) ? sells : []).filter((sold) => sold?.itemHrid && Number(sold.unitsPerHour) > 0);
-    if (!list.length) return uncapped;
+    const bought = buyList(buys);
+    if (!list.length && !bought.length) return uncapped;
 
     try {
         const market = liquidity();
-        const bound = await market.sellThrottle(list, raw);
-        const answer = !(bound.throttle < 1) || !bound.binding ? uncapped : boundedRate(raw, bound, market);
-        return withUnmeasured(answer, bound.unmeasured);
+        const volumes = new Array(bought.length).fill(null);
+        await runPool(
+            bought.map((item, index) => ({ item, index })),
+            PREFETCH_CONCURRENCY,
+            async ({ item, index }) => {
+                if (heldCoversBuy(item)) return;
+                volumes[index] = await itemDailyVolume(item.itemHrid, item.enhancementLevel || 0);
+            }
+        );
+        const buy = boundBuys(market, bought, volumes);
+        if (!list.length) return boundAnswer(raw, null, 1, buy, market);
+        const sell = await market.sellThrottle(list, raw, buy.pace);
+        // Selling alone, from what was just measured: a second lookup would ask again for every unmeasured item
+        const sellAlone = buy.binding ? market.boundPace(raw, cachedShares(market, list)).throttle : 1;
+        return boundAnswer(raw, sell, sellAlone, buy, market);
     } catch (error) {
         console.error('[LiquidityCap] Bounding a displayed rate failed:', error);
         return uncapped;
@@ -395,7 +516,7 @@ export async function capProfitRate({ goldPerHour, sells } = {}) {
  * @returns {{goldPerHour: number, capped: boolean, limit: Object|null}} Same
  *   shape as {@link capProfitRate}'s resolved value
  */
-export function capProfitRateCached({ goldPerHour, sells } = {}) {
+export function capProfitRateCached({ goldPerHour, sells, buys } = {}) {
     const raw = Number(goldPerHour) || 0;
     const uncapped = { goldPerHour: raw, capped: false, limit: null };
 
@@ -404,20 +525,22 @@ export function capProfitRateCached({ goldPerHour, sells } = {}) {
     const list = (Array.isArray(sells) ? sells : []).filter(
         (sold) => sold?.itemHrid && sold.itemHrid !== COIN_HRID && Number(sold.unitsPerHour) > 0
     );
-    if (!list.length) return uncapped;
+    const bought = buyList(buys);
+    if (!list.length && !bought.length) return uncapped;
 
     try {
         const market = liquidity();
-        const shares = list.map((sold) => {
-            const volume = market.cachedDailyVolume(sold.itemHrid, sold.enhancementLevel || 0);
-            // Nothing cached yet contributes no limit, not a zero
-            const allowed = volume ? market.absorbablePerHour(volume) : Infinity;
-            return { sold, volume, share: Number.isFinite(allowed) ? Math.min(1, allowed / sold.unitsPerHour) : 1 };
-        });
-        const bound = market.boundPace(raw, shares);
-        const answer = !(bound.throttle < 1) || !bound.binding ? uncapped : boundedRate(raw, bound, market);
+        const volumes = bought.map((item) =>
+            heldCoversBuy(item) ? null : market.cachedDailyVolume(item.itemHrid, item.enhancementLevel || 0)
+        );
+        const buy = boundBuys(market, bought, volumes);
+        if (!list.length) return boundAnswer(raw, null, 1, buy, market);
+        const shares = cachedShares(market, list);
+        const bound = market.boundPace(raw, shares, buy.pace);
         const unmeasured = shares.filter(({ volume }) => !volume?.known).map(({ sold }) => sold);
-        return withUnmeasured(answer, unmeasured);
+        const sell = unmeasured.length ? { ...bound, unmeasured } : bound;
+        const sellAlone = buy.binding ? market.boundPace(raw, shares).throttle : 1;
+        return boundAnswer(raw, sell, sellAlone, buy, market);
     } catch (error) {
         console.error('[LiquidityCap] Bounding a displayed rate from cache failed:', error);
         return uncapped;
@@ -470,7 +593,7 @@ function escapeHtml(text) {
  * The visible marker a capped figure carries — never render one without it.
  *
  * Full form prints the planner's note (`limited by market volume (~1/week)`);
- * the compact form, for tight table cells, prints `vol-capped`. Both carry the
+ * the compact form, for tight table cells, prints `vol-capped` (`buy-capped` where buying holds it). Both carry the
  * note and the item-naming detail in the tooltip.
  *
  * @param {Object|null} limit - The `limit` payload from {@link capProfitRate}
@@ -481,7 +604,8 @@ function escapeHtml(text) {
 export function liquidityMarkerHtml(limit, { compact = false } = {}) {
     if (!limit) return '';
     const title = escapeHtml(`${limit.note} — ${limit.detail}`);
-    const text = compact ? 'vol-capped' : escapeHtml(limit.note);
+    const short = limit.kind === 'buying' ? 'buy-capped' : 'vol-capped';
+    const text = compact ? short : escapeHtml(limit.note);
     return (
         `<span title="${title}" style="font-size:0.85em; margin-left:4px; padding:0 3px; border-radius:2px; ` +
         `background:rgba(255,183,77,0.14); color:#ffb74d; cursor:help; white-space:nowrap;">${text}</span>`
