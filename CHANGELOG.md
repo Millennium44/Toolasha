@@ -205,6 +205,7 @@ The watchlist, treasure tracker, transmute walk and Combat Sim key costs show â‰
 - Dragging a player color saves once, when you finish.
 - The game's Refresh button is hidden during a listing walk in any language.
 - The My Listings Refresh button works when listing prices are switched off.
+- Craft lines under "Instead of selling" match the size and indent of the alchemy lines above them.
 
 ### Profits no longer lean on guessed or missing prices
 
