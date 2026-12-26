@@ -140,9 +140,23 @@ const HOUSE_VENDOR_NOTE =
 const TAB_CLASS = 'toolasha-skilling-opt-tab';
 const PANEL_CLASS = 'toolasha-skilling-opt-panel';
 const HIDE_CLASS = 'toolasha-opt-hide-content';
+const RESULT_ROW_CLASS = 'toolasha-opt-result-row';
+const RESULT_FIGURES_CLASS = 'toolasha-opt-result-figures';
 
 const STYLE_EL = document.createElement('style');
-STYLE_EL.textContent = `.${HIDE_CLASS} [class*="TabsComponent_tabPanelsContainer"] { display: none !important; }`;
+// On a phone an Optimize row stacks: the item, then its gain, then its cost and payback, each wrapping. On one
+// line they ran past the panel. `!important` outranks the rows' own inline styles
+STYLE_EL.textContent = `.${HIDE_CLASS} [class*="TabsComponent_tabPanelsContainer"] { display: none !important; }
+@media (max-width: 480px) {
+    .${RESULT_ROW_CLASS} { flex-wrap: wrap !important; row-gap: 1px !important; }
+    .${RESULT_FIGURES_CLASS} {
+        display: block !important;
+        flex: 1 0 100% !important;
+        min-width: 0 !important;
+        margin-left: 0 !important;
+        white-space: normal !important;
+    }
+}`;
 
 class SkillingSimulatorUI {
     constructor() {
@@ -2229,6 +2243,7 @@ class SkillingSimulatorUI {
      */
     _makeHouseRow(row, spriteUrl) {
         const el = document.createElement('div');
+        el.className = RESULT_ROW_CLASS;
         el.style.cssText = 'display: flex; align-items: center; gap: 8px; margin-bottom: 6px;';
 
         const name = document.createElement('span');
@@ -2250,6 +2265,7 @@ class SkillingSimulatorUI {
 
         if (gains.length) {
             const gainEl = document.createElement('span');
+            gainEl.className = RESULT_FIGURES_CLASS;
             gainEl.style.cssText = 'font-size: 10px; color: rgba(140,210,140,0.65); flex-shrink: 0;';
             gainEl.textContent = gains.join(' · ');
             if (row.hasMissingPrices) gainEl.title = UNPRICED_WARNING_TITLE;
@@ -2573,6 +2589,7 @@ class SkillingSimulatorUI {
                 anyVisible = true;
 
                 const entryRow = document.createElement('div');
+                entryRow.className = RESULT_ROW_CLASS;
                 entryRow.style.cssText = 'display: flex; align-items: baseline; gap: 8px; padding: 1px 0 1px 6px;';
 
                 const bpSpan = document.createElement('span');
@@ -2641,6 +2658,7 @@ class SkillingSimulatorUI {
             for (let i = 0; i < tiers.length; i++) {
                 const tier = tiers[i];
                 const tierRow = document.createElement('div');
+                tierRow.className = RESULT_ROW_CLASS;
                 tierRow.style.cssText = 'display: flex; align-items: baseline; gap: 8px; padding: 1px 0 1px 6px;';
 
                 const range = document.createElement('span');
@@ -2749,6 +2767,7 @@ class SkillingSimulatorUI {
         if (!gainParts.length) return null;
 
         const wrapper = document.createElement('span');
+        wrapper.className = RESULT_FIGURES_CLASS;
         wrapper.style.cssText =
             'font-size: 10px; color: rgba(140,210,140,0.65); margin-left: auto; flex-shrink: 0; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;';
         for (let i = 0; i < gainParts.length; i++) {
@@ -2825,6 +2844,7 @@ class SkillingSimulatorUI {
         }
 
         const wrapper = document.createElement('span');
+        wrapper.className = RESULT_FIGURES_CLASS;
         wrapper.style.cssText =
             'font-size: 10px; color: rgba(255,255,255,0.4); margin-left: auto; flex-shrink: 0; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;';
         for (let i = 0; i < parts.length; i++) {
