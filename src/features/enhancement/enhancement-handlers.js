@@ -340,23 +340,15 @@ async function reconcileReloadGap(session, active) {
 /**
  * The connection dropped and came back in the same open page: the login that follows carries what was done
  * meanwhile as a page load's does, and nothing sets these handlers up again. The first attempt after it
- * arrives later than this (the socket holds messages back until the login is in place). A character switch
- * sets the handlers up afresh and is left to that; so is a run that ended while disconnected, which the
- * next run's first attempt closes at its last recorded one.
+ * arrives later than this (the socket holds messages back until the login is in place). So the same steps are
+ * taken: a run still going has its gap reconciled, and one that ended meanwhile is closed at its last
+ * recorded attempt. Left open, the next run's first queue update closed it at that later moment, and its
+ * figures were spread over the days between. A character switch sets the handlers up afresh and is left to that.
  * @param {Object} login - The character data
  */
 function handleReconnect(login) {
     if (login?._isCharacterSwitch) return;
-    if (!config.getSetting('enhancementTracker') || !enhancementTracker.isInitialized) return;
-    const active = runningAction(
-        dataManager.getCurrentActions(),
-        (action) => action.actionHrid === ENHANCE_ACTION_HRID
-    );
-    const session = enhancementTracker.getCurrentSession();
-    if (session?.state !== SessionState.TRACKING || !isSameRun(session, active)) return;
-    trackedEnhanceActionId = active.id;
-    pendingBaseline = baselineFrom(active);
-    void reconcileReloadGap(session, active);
+    bootstrapFromCurrentEnhancingAction();
 }
 
 /**

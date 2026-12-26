@@ -24,6 +24,7 @@ const state = vi.hoisted(() => ({
     useActualMissing: false,
     openMaterialsList: vi.fn(async () => true),
     openBillOwner: null,
+    billListeners: new Set(),
     settings: {},
     settingListeners: {},
 }));
@@ -106,6 +107,10 @@ vi.mock('./crafting-plan-calculator.js', async () => {
 vi.mock('../actions/missing-materials-button.js', () => ({
     openMaterialsList: (...args) => state.openMaterialsList(...args),
     openBillOwner: () => state.openBillOwner,
+    onBillClosed: (listener) => {
+        state.billListeners.add(listener);
+        return () => state.billListeners.delete(listener);
+    },
 }));
 const panels = vi.hoisted(() => ({
     subscriber: null,
@@ -217,6 +222,7 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
         if (ledger.reserveGate) return ledger.reserveGate;
         return true;
     },
+    restate: () => false,
     release: async (ownerId) => {
         ledger.releaseCalls.push(ownerId);
         ledger.owners.delete(ownerId);
@@ -248,7 +254,7 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
  * steps, and the `onStepAboutToRun` hook it wires for shrinking the claim.
  */
 const walk = vi.hoisted(() => ({
-    instance: { start: vi.fn(() => true), stop: vi.fn(), onStepAboutToRun: null, active: false },
+    instance: { start: vi.fn(() => true), stop: vi.fn(), onStepAboutToRun: null, active: false, onEnd: () => () => {} },
     steps: [],
     useActualBuilder: false,
 }));
@@ -394,6 +400,7 @@ describe('the Buy Missing Materials button', () => {
         expect(state.openMaterialsList).toHaveBeenCalledTimes(1);
         expect(state.openMaterialsList).toHaveBeenCalledWith([{ itemHrid: '/items/wood', count: 200 }], {
             ownerId: 'craftingPlan:/items/wooden_bow',
+            forAction: '/actions/crafting/wooden_bow',
         });
     });
 
@@ -410,6 +417,7 @@ describe('the Buy Missing Materials button', () => {
         expect(ledger.reserveCalls[0].lines).toEqual([{ itemHrid: '/items/wood', count: 100 }]);
         expect(state.openMaterialsList).toHaveBeenCalledWith([{ itemHrid: '/items/wood', count: 100 }], {
             ownerId: 'craftingPlan:/items/wooden_bow',
+            forAction: '/actions/crafting/wooden_bow',
         });
     });
 
@@ -427,6 +435,7 @@ describe('the Buy Missing Materials button', () => {
 
         expect(state.openMaterialsList).toHaveBeenCalledWith([{ itemHrid: '/items/wood', count: 10 }], {
             ownerId: 'craftingPlan:/items/wooden_bow',
+            forAction: '/actions/crafting/wooden_bow',
         });
     });
 
@@ -466,8 +475,8 @@ describe('the crafting plan and the reservation ledger', () => {
         await Promise.resolve();
 
         expect(ledger.rowsCalls).toEqual([
-            { excludeOwner: 'craftingPlan:/items/wooden_bow' },
-            { excludeOwner: 'craftingPlan:/items/wooden_bow' },
+            { excludeOwner: 'craftingPlan:/items/wooden_bow', forAction: '/actions/crafting/wooden_bow' },
+            { excludeOwner: 'craftingPlan:/items/wooden_bow', forAction: '/actions/crafting/wooden_bow' },
         ]);
     });
 
@@ -526,6 +535,47 @@ describe('the crafting plan and the reservation ledger', () => {
         const section = buildPlanUI('/actions/crafting/wooden_bow');
         const headings = [...section.querySelectorAll('div')].map((d) => d.textContent);
         expect(headings).toContain('Shopping List (count unreadable — showing 1 wooden_bow)');
+    });
+});
+
+describe('a plan claims what the bag already holds for it, not only what it is short', () => {
+    const twoMaterials = () => ({
+        ...craftPlanBuying('/items/wood', 'Wood', 100),
+        children: ['wood', 'glue', 'string'].map((name) => ({
+            strategy: 'buy',
+            itemHrid: `/items/${name}`,
+            itemName: name,
+            quantity: 100,
+            unitCost: 2,
+            totalCost: 200,
+            children: [],
+        })),
+    });
+    const bag = (counts) =>
+        Object.entries(counts).map(([name, count]) => ({
+            itemHrid: `/items/${name}`,
+            count,
+            itemLocationHrid: '/item_locations/inventory',
+        }));
+
+    test('buying: a material held in full is claimed too, and gets no marketplace tab', async () => {
+        state.useActualMissing = true;
+        state.plan = twoMaterials();
+        // Wood held in two rows and more than needed, glue one short, no string
+        state.inventory = [...bag({ wood: 60, glue: 99 }), ...bag({ wood: 80 })];
+        const section = buildPlanUI('/actions/crafting/wooden_bow');
+        findBuyButton(section).click();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(ledger.reserveCalls.at(-1).lines).toEqual([
+            { itemHrid: '/items/glue', count: 100 },
+            { itemHrid: '/items/string', count: 100 },
+            { itemHrid: '/items/wood', count: 100 },
+        ]);
+        expect(state.openMaterialsList.mock.calls.at(-1)[0]).toEqual([
+            { itemHrid: '/items/glue', count: 100 },
+            { itemHrid: '/items/string', count: 100 },
+        ]);
     });
 });
 
@@ -966,6 +1016,7 @@ describe('the panel is sized to the run, not one unit', () => {
         expect(calls).toEqual([4]);
         expect(state.openMaterialsList).toHaveBeenCalledWith([{ itemHrid: '/items/wood', count: 4 }], {
             ownerId: 'craftingPlan:/items/wooden_bow',
+            forAction: '/actions/crafting/wooden_bow',
         });
     });
 });
@@ -1120,7 +1171,7 @@ describe('starting the guided walk and the reservation ledger', () => {
                 { itemHrid: '/items/crushed_amber', count: 6 },
                 { itemHrid: '/items/amber', count: 1 },
             ],
-            { ownerId: 'craftingPlan:/items/advanced_tea_crate' }
+            { ownerId: 'craftingPlan:/items/advanced_tea_crate', forAction: '/actions/brewing/advanced_tea_crate' }
         );
         expect(ledger.reserveCalls[0].lines).toEqual([
             { itemHrid: '/items/crushed_amber', count: 6 },
@@ -1197,7 +1248,7 @@ describe('starting the guided walk and the reservation ledger', () => {
                 { itemHrid: '/items/amber', count: 1 },
                 { itemHrid: '/items/crushed_amber', count: 1 },
             ],
-            { ownerId: 'craftingPlan:/items/advanced_tea_crate' }
+            { ownerId: 'craftingPlan:/items/advanced_tea_crate', forAction: '/actions/brewing/advanced_tea_crate' }
         );
         expect(ledger.reserveCalls[0].lines).toEqual([
             { itemHrid: '/items/amber', count: 1 },
@@ -1559,6 +1610,43 @@ describe('the lifetime of a plan’s claim', () => {
         walk.instance.active = false;
         panels.subscriber({ panel: mountPanel(), actionHrid: '/actions/crafting/oak_bow' });
         expect([...ledger.owners]).toEqual([]);
+    });
+
+    test('a walk that ends with its Buy trip open lets the claim go when the trip closes', async () => {
+        state.settings.craftingPlan_guidedWalk = true;
+        state.plan = craftPlanWithWalk('/items/wood', 'Wood', 100);
+        walk.steps = [{ key: 'craft:x', kind: 'craft', actionHrid: '/actions/crafting/wooden_bow' }];
+        const ends = new Set();
+        const { onEnd } = walk.instance;
+        walk.instance.onEnd = (listener) => {
+            ends.add(listener);
+            return () => ends.delete(listener);
+        };
+        try {
+            craftingPlanDisplay.initialize();
+            const panel = mountPanel();
+            panels.subscriber({ panel, actionHrid: '/actions/crafting/wooden_bow' });
+            findWalkButton(panel.querySelector('#mwi-crafting-plan')).click();
+            await Promise.resolve();
+            await Promise.resolve();
+            walk.instance.active = true;
+            ledger.owners = new Set(['craftingPlan:/items/wooden_bow']);
+            state.openBillOwner = 'craftingPlan:/items/wooden_bow';
+            panel.remove();
+            await settle();
+
+            walk.instance.active = false;
+            for (const listener of ends) listener();
+            expect([...ledger.owners]).toEqual(['craftingPlan:/items/wooden_bow']);
+
+            state.openBillOwner = null;
+            for (const listener of state.billListeners) listener();
+            await settle();
+            expect([...ledger.owners]).toEqual([]);
+        } finally {
+            walk.instance.onEnd = onEnd;
+            state.openBillOwner = null;
+        }
     });
 
     test('an open marketplace bill keeps the plan’s claim while the trip lasts', async () => {

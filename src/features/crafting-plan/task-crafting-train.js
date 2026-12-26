@@ -25,7 +25,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import { computeBestCraftingPlan, collectMissingMaterials } from './crafting-plan-calculator.js';
-import craftingPlanWalk, { buildWalkSteps, walkStepFor } from './crafting-plan-walk.js';
+import craftingPlanWalk, { buildWalkSteps, planCraftActions, walkStepFor } from './crafting-plan-walk.js';
 import { normalizePlannedSurplus, producersFirst } from './crafting-plan-surplus.js';
 import { questForTaskCard } from '../tasks/task-card-quest.js';
 import {
@@ -34,6 +34,7 @@ import {
     release,
     releaseMissing,
     reserve,
+    restate,
 } from '../../utils/inventory-reservations.js';
 import { formatWithSeparator } from '../../utils/formatters.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
@@ -143,6 +144,8 @@ export function mergeWalkSteps(plans) {
     const validPlans = (plans || []).filter(Boolean);
     const inventory = effectiveInventoryRows(dataManager.getInventory() || [], {
         excludeOwner: mergedWalkOwner(validPlans.map((plan) => plan.itemHrid)),
+        // A plan one of these tasks was already being bought for is this same work
+        forAction: validPlans.map((plan) => plan.actionHrid),
     });
     const combinedPlan = normalizePlannedSurplus({ strategy: 'group', children: validPlans }, { inventory });
     for (const plan of validPlans) separateStepCount += buildWalkSteps(plan, { inventory }).length;
@@ -386,7 +389,7 @@ function landedSince(start, plans) {
 }
 
 /**
- * The reservation lines one merged walk claims.
+ * The reservation lines one merged walk claims: what it is still short and what the bag already covers for it.
  * @param {Array<Object>} plans - Root plan nodes
  * @param {string} ownerId - The walk's own owner, whose claim it never counts against itself
  * @param {Map<string, number>} [heldAtStart] - Task items held when the walk started, for a claim made while it
@@ -395,10 +398,13 @@ function landedSince(start, plans) {
  */
 export function mergedMissingLines(plans, ownerId, heldAtStart = null) {
     const landed = heldAtStart ? landedSince(heldAtStart, plans) : new Map();
-    const inventory = effectiveInventoryRows(dataManager.getInventory() || [], { excludeOwner: ownerId });
-    return collectMissingMaterials(mergedMissingRoot(plans, landed), inventory)
-        .filter((material) => material.isTradeable)
-        .map((material) => ({ itemHrid: material.itemHrid, count: material.required }));
+    const inventory = effectiveInventoryRows(dataManager.getInventory() || [], {
+        excludeOwner: ownerId,
+        forAction: (plans || []).map((plan) => plan.actionHrid),
+    });
+    return collectMissingMaterials(mergedMissingRoot(plans, landed), inventory, { includeHeld: true }).map(
+        (material) => ({ itemHrid: material.itemHrid, count: material.required })
+    );
 }
 
 /** How many of a task's actions are still owed, read off the card. */
@@ -471,6 +477,10 @@ class TaskCraftingTrain {
          * below decides whether to keep.
          */
         this.currentOwnerId = null;
+        /** Restates that claim from the bag as it is now */
+        this.restateClaim = null;
+        /** Drops the bag and walk-end subscriptions */
+        this.unsubscribeWalk = null;
         this.timerRegistry = createTimerRegistry();
     }
 
@@ -496,6 +506,17 @@ class TaskCraftingTrain {
         this.unregisterObserver = domObserver.onClass('TaskCraftingTrain', 'TasksPanel_taskSlotCount', (header) =>
             this._addButton(header)
         );
+
+        // A step is queued before its output lands, so the step hook alone leaves the claim on the old bag
+        const onBagMoved = () => {
+            if (this._walkIsLive()) this.restateClaim?.();
+        };
+        dataManager.on?.('items_updated', onBagMoved);
+        const offEnd = craftingPlanWalk.onEnd(() => this._checkWalkLive());
+        this.unsubscribeWalk = () => {
+            dataManager.off?.('items_updated', onBagMoved);
+            offEnd();
+        };
 
         this.timerRegistry.registerInterval(
             setInterval(() => this._checkWalkLive(), LIVE_CHECK_INTERVAL_MS),
@@ -693,7 +714,11 @@ class TaskCraftingTrain {
         const ownerId = mergedWalkOwner(plans.map((plan) => plan.itemHrid));
         const label = `Task walk: ${group.tasks.map((task) => task.target.label).join(', ')}`;
         const heldAtStart = heldTaskItems(plans);
-        const claim = () => reserve(ownerId, mergedMissingLines(plans, ownerId, heldAtStart), { label });
+        const claim = () =>
+            reserve(ownerId, mergedMissingLines(plans, ownerId, heldAtStart), {
+                label,
+                actions: planCraftActions(plans),
+            });
 
         // The walk is a singleton, so only one merged campaign ever runs at
         // once: whatever this module was tracking before is finished — its own
@@ -714,6 +739,11 @@ class TaskCraftingTrain {
         // The claim just landed under this owner; tracked from here so the
         // liveness check and a future switch or teardown know to let it go.
         this.currentOwnerId = ownerId;
+        this.restateClaim = () =>
+            restate(ownerId, mergedMissingLines(plans, ownerId, heldAtStart), {
+                label,
+                actions: planCraftActions(plans),
+            });
 
         let previousStep = null;
         this.stepHook = (step) => {
@@ -732,6 +762,9 @@ class TaskCraftingTrain {
         this.unregisterObserver?.();
         this.unregisterObserver = null;
         this.timerRegistry.clearAll();
+        this.unsubscribeWalk?.();
+        this.unsubscribeWalk = null;
+        this.restateClaim = null;
         // The walk is shared and outlives this feature, so leaving the hook on
         // it would go on re-reserving under a merged walk that is gone.
         if (this.stepHook && craftingPlanWalk.onStepAboutToRun === this.stepHook) {

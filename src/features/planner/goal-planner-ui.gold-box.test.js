@@ -21,6 +21,7 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
     reservationsEnabled: () => ledger.enabled,
     effectiveInventory: (_hrid, _level, { held = 0 } = {}) => held,
     shortfallNote: () => '',
+    release: async () => {},
     releaseMissing: async (prefix, live) => {
         ledger.swept.push({ prefix, live: [...live] });
         await ledger.onSweep?.();

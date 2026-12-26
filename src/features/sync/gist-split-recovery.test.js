@@ -263,6 +263,9 @@ const manifestFor = (text, extra = {}) => ({
     ...extra,
 });
 
+// Large payloads: under a second alone, has passed the 5 s default on a loaded machine
+const SLOW_CASE = { timeout: 30_000 };
+
 describe('a split write that replaced a push this device cannot read', () => {
     test('repairs the parts that push deleted, and the restore then puts that push back', async () => {
         // The gist this device last saw: its own split write
@@ -1679,7 +1682,7 @@ describe('a device that never chose a layout follows the gist', () => {
             expect(await headPayload()).toContain('"actionSortMode_mine again"');
         });
 
-        test('a payload past the split file ceiling stays in the chunks it fits in', async () => {
+        test('a payload past the split file ceiling stays in the chunks it fits in', SLOW_CASE, async () => {
             await settledGist();
             joinHead();
             // A store per part, more than a gist lists

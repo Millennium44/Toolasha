@@ -2440,6 +2440,7 @@ function mirrorBuildRouteBody(itemHrid, level, { worn = null, noSell = false } =
     const coins = bought + mirror.price;
     const credit = noSell ? 0 : wornTradeIn(worn);
     return {
+        itemHrid,
         inputs,
         mirrorPrice: mirror.price,
         // No ask on the book: the price is the shared resolver's estimate, and the card says so
@@ -3838,7 +3839,7 @@ function mirrorBillButton(build) {
         }
         button.textContent = 'Opening…';
         try {
-            const opened = await open(build.bill, { ownedInputs: build.ownedInputs });
+            const opened = await open(build.bill, { ownedInputs: build.ownedInputs, enhancing: build.itemHrid });
             if (opened === false) button.textContent = 'Could not open the marketplace';
         } catch (error) {
             console.error('[EquipmentSavings] Opening the missing materials failed:', error);
