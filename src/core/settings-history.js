@@ -3,8 +3,9 @@
  *
  * `config` hands over the settings it has just loaded, before anything in the page can change them. The first load
  * of a local calendar day keeps a copy; the seven newest days that differ are kept, and a day whose settings are
- * the same as the newest copy only moves that copy's "still held" date. A copy taken right before a settings
- * import, Reset to Defaults and a return to an older copy is kept beside the seven, one for each.
+ * the same as the newest copy only moves that copy's "still held" date. The settings right before an import, Reset
+ * to Defaults, a restored backup, a copy from another character, a pressed sync pull and a return to an older copy
+ * are kept beside the seven, the last five of them.
  *
  * Only a load that read everything makes a copy (`storedIds`, see `settingsStorage.readabilityOf`): schema defaults
  * standing in for settings that could not be read, or for a character with nothing stored, never become one.
@@ -19,10 +20,13 @@
  * ## The record
  *
  * `toolasha_local_settingsHistory_<character>` in the settings store:
- * `{v, days: [copy], before: {import?, reset?, restore?: copy}, loss?, replaced?}`, `days` in the order they were
+ * `{v, days: [copy], before: [copy], loss?, guard?, replaced?}`, `guard` being the moments of the copies a notice
+ * points at, which are not dropped until the player returned to them or closed it. `days` are in the order they were
  * taken (never sorted by date: a clock that was wrong for a day must not make every later copy the oldest). A copy
  * is `{at, day, heldAt?, heldDay?, values: {id: value}, unset: [id]}`, `unset` being the ids the stored map did
- * not hold then, whose value was the default. The prefix keeps the record out of sync, settings exports and
+ * not hold then, whose value was the default. A `before` copy also has its `kind`, `after` (a fingerprint of the
+ * settings the change left; `settle` until the next load finds them) and `left` when it holds what an earlier change
+ * left, untouched: those go first when there are too many. The prefix keeps the record out of sync, settings exports and
  * imports, and backups, in every earlier release too; none of them reads it.
  */
 
@@ -33,8 +37,14 @@ const KEY_PREFIX = 'toolasha_local_settingsHistory_';
 const STORE = 'settings';
 const VERSION = 1;
 
-/** Days kept */
+/** Days kept, besides one or two a notice points at (`guard`) */
 export const MAX_DAYS = 7;
+
+/** Copies from before a change kept, of every kind together */
+export const MAX_BEFORE = 5;
+
+/** How many more may wait for the change they were kept for to run */
+const PROVISIONAL_BEFORE = 2;
 
 /**
  * How many ids a kept copy had stored must be gone from the stored map before another script is taken to have
@@ -144,9 +154,44 @@ function isCopy(copy) {
 function normalize(raw) {
     const record = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
     if (Number(record.v) > VERSION) return null;
-    const before = {};
-    for (const [kind, copy] of Object.entries(record.before || {})) if (isCopy(copy)) before[kind] = copy;
-    return { ...record, v: VERSION, days: Array.isArray(record.days) ? record.days.filter(isCopy) : [], before };
+    const copies = (list) => (Array.isArray(list) ? list.filter(isCopy) : []);
+    return { ...record, v: VERSION, days: copies(record.days), before: copies(record.before) };
+}
+
+/**
+ * The newest days, and the older ones a notice points at.
+ * @param {Object[]} days - Oldest first
+ * @param {number[]} [guard] - Moments of copies that stay
+ * @returns {Object[]}
+ */
+function trimDays(days, guard = []) {
+    return days.filter((copy, index) => index >= days.length - MAX_DAYS || guard.includes(copy.at));
+}
+
+/**
+ * Drop copies from before a change until few enough are left: first those that hold only what an earlier change left,
+ * then the oldest. The copy such a one came from takes over what followed it, so it is still known what was untouched.
+ * @param {Object[]} before - Oldest first
+ * @param {number} most
+ * @returns {Object[]}
+ */
+function trimBefore(before, most) {
+    const kept = before.map((copy) => ({ ...copy }));
+    while (kept.length > most) {
+        const [dropped] = kept.splice(
+            Math.max(
+                kept.findIndex((copy) => copy.left),
+                0
+            ),
+            1
+        );
+        const parent = dropped.left && kept.find((copy) => copy.after === fingerprint(dropped.values));
+        if (!parent) continue;
+        delete parent.after;
+        if (dropped.after) parent.after = dropped.after;
+        if (dropped.settle) parent.settle = true;
+    }
+    return kept;
 }
 
 /**
@@ -221,41 +266,54 @@ class SettingsHistory {
      * @returns {void}
      */
     noteLoad(characterId, settingsMap, storedIds) {
-        this._note(characterId, settingsMap, storedIds, true);
+        this._note(characterId, async (keep) => keep(settingsMap, storedIds, true));
     }
 
     /**
-     * The first change of a new day is about to be made in a page left open past midnight: keep what is in hand.
+     * The first change of a new day is about to be made in a page left open past midnight: keep what is stored, which
+     * another tab may have changed since this one loaded.
      * @param {string|number} characterId
-     * @param {Object} settingsMap - config's map, not yet changed
-     * @param {string[]} storedIds - The ids the stored map held when it was loaded
+     * @param {Promise<{map: Object, storedIds: string[]|null}|null>} reading - The stored settings, asked for before
+     *   the change; null when they could not be read, and then nothing is kept
      * @returns {void}
      */
-    noteNewDay(characterId, settingsMap, storedIds) {
-        this._note(characterId, settingsMap, storedIds, false);
+    noteNewDay(characterId, reading) {
+        this._note(characterId, async (keep) => {
+            const now = await reading;
+            if (now?.storedIds) return keep(now.map, now.storedIds, false);
+            this._notedDay.delete(String(characterId));
+            return null;
+        });
     }
 
     /**
      * @param {string|number} characterId
-     * @param {Object} settingsMap
-     * @param {string[]} storedIds
-     * @param {boolean} loaded - Whether `storedIds` is what is stored now
+     * @param {(keep: (settingsMap: Object, storedIds: string[], loaded: boolean) => Promise<Object|null>) =>
+     *   Promise<Object|null>} work - Calls `keep` with the settings, `loaded` when a page load read them
      * @returns {void}
      * @private
      */
-    _note(characterId, settingsMap, storedIds, loaded) {
+    _note(characterId, work) {
         if (!characterId || typeof storage.update !== 'function') return;
-        try {
-            const at = Date.now();
-            const day = localDay(at);
+        const at = Date.now();
+        const day = localDay(at);
+        this._notedDay.set(String(characterId), day);
+        const keep = (settingsMap, storedIds, loaded) => {
             const values = valuesOf((id) => settingsMap[id]);
             const stored = new Set(storedIds);
             const unset = Object.keys(values).filter((id) => !stored.has(id));
-            this._notedDay.set(String(characterId), day);
-            this._pending = this._keepDay(characterId, { at, day, values, unset }, loaded ? storedIds : null);
-        } catch (error) {
-            console.error('[SettingsHistory] Copying the settings failed:', error);
-        }
+            return this._keepDay(characterId, { at, day, values, unset }, loaded ? storedIds : null);
+        };
+        const run = async () => {
+            try {
+                return await work(keep);
+            } catch (error) {
+                this._notedDay.delete(String(characterId));
+                console.error('[SettingsHistory] Copying the settings failed:', error);
+                return null;
+            }
+        };
+        this._pending = run();
     }
 
     /**
@@ -286,6 +344,8 @@ class SettingsHistory {
                         // Told only when something reads differently now, and never for a map this script put there
                         const shown = record.replaced === true || changed === 0;
                         record.loss = { open: true, at: copy.at, count: changed, copyAt: full.at, shown };
+                        // The first one not dealt with yet may hold more than this one, so both stay
+                        if (!shown) record.guard = [...new Set([...(record.guard ?? []).slice(0, 1), full.at])];
                         dirty = true;
                     } else if (!reduced && storedIds && record.loss?.open) {
                         record.loss = { ...record.loss, open: false };
@@ -293,6 +353,12 @@ class SettingsHistory {
                     }
                     if (storedIds && record.replaced) {
                         delete record.replaced;
+                        dirty = true;
+                    }
+                    for (const held of storedIds ? record.before : []) {
+                        if (!held.settle) continue;
+                        delete held.settle;
+                        held.after = fingerprint(copy.values);
                         dirty = true;
                     }
                     if (!record.days.some((held) => held.day === copy.day || held.heldDay === copy.day)) {
@@ -305,7 +371,7 @@ class SettingsHistory {
                                 unset: copy.unset,
                             };
                         } else {
-                            record.days = [...record.days, copy].slice(-MAX_DAYS);
+                            record.days = trimDays([...record.days, copy], record.guard);
                         }
                         dirty = true;
                     }
@@ -401,66 +467,122 @@ class SettingsHistory {
     }
 
     /**
-     * This script is about to replace the stored map whole from elsewhere (a file, a backup, another character), so
-     * settings that map lacks were not removed by another script. Counts for the next load only.
+     * The player closed the notice of a loss: the copy it pointed at is kept no longer than any other.
      * @param {string|number} characterId
+     * @param {{copyAt: number}} loss
      * @returns {Promise<void>}
      */
-    async noteReplaced(characterId) {
-        if (!characterId || typeof storage.update !== 'function') return;
-        try {
-            await storage.update(
-                this.keyFor(characterId),
-                (raw) => {
-                    const record = normalize(raw);
-                    return record?.days.length ? { ...record, replaced: true } : undefined;
-                },
-                STORE
-            );
-        } catch (error) {
-            console.error('[SettingsHistory] Noting a replaced settings map failed:', error);
-        }
+    async dismissLoss(characterId, loss) {
+        await this._change(characterId, (record) => {
+            if (!record.guard?.includes(loss.copyAt)) return false;
+            record.guard = record.guard.filter((at) => at !== loss.copyAt);
+            return true;
+        });
     }
 
     /**
-     * Keep the settings as they are right before something replaces them. One is kept for each kind.
-     *
-     * A return to a copy, made on top of one nothing was changed after, keeps the older one: trying three days in a
-     * row must still lead back to where the player started.
+     * Change a record in one transaction.
      * @param {string|number} characterId
-     * @param {'import'|'reset'|'restore'} kind
-     * @param {Object} values - From {@link valuesOf}
-     * @param {{after?: Object}} [options] - `after`: the values the restore will leave
-     * @returns {Promise<boolean>} Whether a way back is stored; the caller must not go on without one unasked
+     * @param {(record: Object) => boolean} change - Changes the record in place; false writes nothing
+     * @returns {Promise<boolean>} Whether the record is as asked; false when it could not be read or written, or a
+     *   newer build wrote it
+     * @private
      */
-    async saveBefore(characterId, kind, values, { after } = {}) {
+    async _change(characterId, change) {
         if (!characterId || typeof storage.update !== 'function') return false;
-        const now = fingerprint(values);
-        const at = Date.now();
         const key = this.keyFor(characterId);
+        let usable = false;
         try {
             const outcome = await storage.update(
                 key,
                 (raw) => {
                     const record = normalize(storage.parseJSON(raw ?? null, key, null));
-                    if (!record) throw new Error('the history was written by a newer version');
-                    const held = record.before[kind];
-                    const keep = kind === 'restore' && held?.after && held.after === now;
-                    const copy = keep ? { ...held } : { at, day: localDay(at), values, unset: [] };
-                    if (after) copy.after = fingerprint(after);
-                    record.before = { ...record.before, [kind]: copy };
-                    if (kind === 'import') record.replaced = true;
-                    // The settings another script removed are being dealt with; a later removal is a new event
-                    if (kind === 'restore' && record.loss) record.loss = { ...record.loss, open: false, shown: true };
-                    return record;
+                    usable = record !== null;
+                    return record && change(record) ? record : undefined;
                 },
                 STORE
             );
-            return outcome?.written === true;
+            return Boolean(outcome) && usable;
         } catch (error) {
-            console.error('[SettingsHistory] Keeping the settings before a change failed:', error);
+            console.error('[SettingsHistory] Changing the history failed:', error);
             return false;
         }
+    }
+
+    /**
+     * Keep the settings as they are right before something replaces them.
+     *
+     * The copy is provisional until {@link commitBefore}: it takes no other copy's place yet, and one whose change
+     * never ran is taken out again with {@link dropBefore}. Settings some kept copy already holds are not kept twice.
+     * @param {string|number} characterId
+     * @param {'import'|'reset'|'restore'|'backup'|'copy'|'pull'} kind
+     * @param {Object} values - From {@link valuesOf}
+     * @returns {Promise<{at: number, reused: boolean}|null>} The copy, for the two calls above; null when no way back
+     *   is stored, and the caller must not go on without one unasked
+     */
+    async saveBefore(characterId, kind, values) {
+        const now = fingerprint(values);
+        let token = null;
+        const kept = await this._change(characterId, (record) => {
+            const same = record.before.find((copy) => fingerprint(copy.values) === now);
+            if (same) {
+                token = { at: same.at, reused: true };
+                return false;
+            }
+            // The moment names the copy, so two made in one millisecond must not share it
+            const at = Math.max(Date.now(), ...record.before.map((copy) => copy.at + 1));
+            const copy = { kind, at, day: localDay(at), values, unset: [] };
+            if (record.before.some((held) => held.after === now)) copy.left = true;
+            token = { at, reused: false };
+            record.before = trimBefore(record.before, MAX_BEFORE + PROVISIONAL_BEFORE - 1).concat(copy);
+            return true;
+        });
+        return kept ? token : null;
+    }
+
+    /**
+     * The change a before-copy was kept for has run.
+     * @param {string|number} characterId
+     * @param {{at: number}|null} token - From {@link saveBefore}; null when none was kept
+     * @param {Object} [options]
+     * @param {Object} [options.after] - The values it left; without it, those the next load finds
+     * @param {boolean} [options.replaced] - The stored map was replaced whole from elsewhere (a file, a backup,
+     *   another character): settings it lacks were not removed by another script. Counts for the next load only
+     * @param {number} [options.returnedTo] - The moment of the copy the player went back to
+     * @returns {Promise<boolean>}
+     */
+    commitBefore(characterId, token, { after, replaced = false, returnedTo } = {}) {
+        return this._change(characterId, (record) => {
+            const copy = token && record.before.find((held) => held.at === token.at);
+            if (copy) {
+                delete copy.after;
+                delete copy.settle;
+                if (after) copy.after = fingerprint(after);
+                else copy.settle = true;
+            }
+            record.before = trimBefore(record.before, MAX_BEFORE);
+            if (replaced && record.days.length > 0) record.replaced = true;
+            if (returnedTo !== undefined) {
+                record.guard = (record.guard ?? []).filter((at) => at !== returnedTo);
+                // What another script removed has been dealt with; a later removal is a new event
+                if (record.loss) record.loss = { ...record.loss, open: false, shown: true };
+            }
+            return true;
+        });
+    }
+
+    /**
+     * The change a before-copy was kept for did not run.
+     * @param {string|number} characterId
+     * @param {{at: number, reused: boolean}|null} token - From {@link saveBefore}
+     * @returns {Promise<void>}
+     */
+    async dropBefore(characterId, token) {
+        if (!token || token.reused) return;
+        await this._change(characterId, (record) => {
+            record.before = record.before.filter((copy) => copy.at !== token.at);
+            return true;
+        });
     }
 
     /**
@@ -476,9 +598,7 @@ class SettingsHistory {
         if (!probed) return none;
         const record = normalize(probed.found ? storage.parseJSON(probed.value, key, null) : null);
         if (!record) return none;
-        const before = Object.entries(record.before)
-            .map(([kind, copy]) => ({ kind, copy }))
-            .sort((a, b) => b.copy.at - a.copy.at);
+        const before = record.before.map((copy) => ({ kind: copy.kind, copy })).reverse();
         return { readable: true, days: [...record.days].reverse(), before };
     }
 }

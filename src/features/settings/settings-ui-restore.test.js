@@ -32,6 +32,13 @@ vi.mock('../../core/storage.js', () => {
             get,
             getJSON: get,
             set: async (key, value, store) => Boolean(rows(store).set(key, value)),
+            parseJSON: (raw, _key, fallback = null) => (typeof raw === 'string' ? JSON.parse(raw) : (raw ?? fallback)),
+            update: async (key, mutate, store) => {
+                if (fake.refuse.has(key)) return null;
+                const next = mutate(structuredClone(rows(store).get(key)), rows(store).has(key));
+                if (next !== undefined) rows(store).set(key, structuredClone(next));
+                return { written: next !== undefined, value: rows(store).get(key) };
+            },
             FOLD_DELETE: 'fold-delete',
             putAll: async (store, entries, options) => {
                 await fake.before?.('put', store, entries);
@@ -56,7 +63,9 @@ vi.mock('../../core/storage.js', () => {
         },
     };
 });
-vi.mock('../../utils/choice-dialog.js', () => ({ askChoice: async () => 'restore' }));
+vi.mock('../../utils/choice-dialog.js', () => ({
+    askChoice: async ({ choices }) => (fake.answers?.shift() ?? choices[0].value) || 'restore',
+}));
 
 const { default: settingsUI } = await import('./settings-ui.js');
 const { exportEverythingJSON } = await import('../../utils/full-backup.js');
@@ -97,7 +106,7 @@ async function pressRestore(json) {
 }
 
 beforeEach(() => {
-    Object.assign(fake, { db: new Map(), damaged: new Set(), refuse: new Set(), before: null });
+    Object.assign(fake, { db: new Map(), damaged: new Set(), refuse: new Set(), before: null, answers: null });
     for (const level of ['warn', 'error', 'info']) vi.spyOn(console, level).mockImplementation(() => {});
     vi.stubGlobal('navigator', {});
     vi.stubGlobal('alert', vi.fn());
@@ -166,6 +175,64 @@ describe('a backup restored while syncs run', () => {
         vi.stubGlobal('alert', () => (atAlert ??= locks.held.has('toolasha-sync')));
         await pressRestore(json);
         await vi.waitFor(() => expect(atAlert).toBe(false));
+    });
+});
+
+describe('settings history around a restored backup', () => {
+    const NAME = 'actionBar_showProfit';
+    const map = (isTrue) => ({ [NAME]: { id: NAME, type: 'checkbox', isTrue } });
+    const historyOf = (id) => settings().get(`toolasha_local_settingsHistory_${id}`);
+    const withHistory = (id) => ({
+        [`toolasha_local_settingsHistory_${id}`]: {
+            v: 1,
+            days: [{ at: 1, day: '2026-12-01', values: { [NAME]: false }, unset: [] }],
+            before: [],
+        },
+    });
+
+    test('every character it writes gets a copy from before it, and is not told another script did it', async () => {
+        const json = await backupOf({
+            settings: { [MAP]: map(true), script_settingsMap_c2: map(true), script_settingsMap_shared: {} },
+        });
+        device({
+            settings: {
+                [MAP]: map(false),
+                script_settingsMap_c2: map(false),
+                script_settingsMap_c3: map(false),
+                ...withHistory('c1'),
+                ...withHistory('c2'),
+                ...withHistory('c3'),
+            },
+        });
+        await pressRestore(json);
+        for (const id of ['c1', 'c2']) {
+            expect(historyOf(id).before).toHaveLength(1);
+            expect(historyOf(id).before[0]).toMatchObject({ kind: 'backup', values: { [NAME]: false } });
+            expect(historyOf(id).replaced).toBe(true);
+        }
+        expect(historyOf('c3')).toEqual(withHistory('c3').toolasha_local_settingsHistory_c3);
+    });
+
+    test('one that did not land leaves no copy and no mark behind to hide a later loss', async () => {
+        const json = await backupOf({ settings: { [MAP]: map(true) } });
+        device({ settings: { [MAP]: map(false), ...withHistory('c1') } });
+        fake.refuse.add('settings');
+        await pressRestore(json);
+        expect(settings().get(MAP)).toEqual(map(false));
+        expect(historyOf('c1')).not.toHaveProperty('replaced');
+        expect(historyOf('c1').before).toEqual([]);
+    });
+
+    test('a copy that cannot be kept is asked about, and Cancel restores nothing', async () => {
+        const json = await backupOf({ settings: { [MAP]: map(true) } });
+        device({ settings: { [MAP]: map(false) } });
+        fake.refuse.add('toolasha_local_settingsHistory_c1');
+        fake.answers = ['restore', 'no'];
+        await pressRestore(json);
+        expect(settings().get(MAP)).toEqual(map(false));
+        fake.answers = ['restore', 'go'];
+        await pressRestore(json);
+        expect(settings().get(MAP)).toEqual(map(true));
     });
 });
 

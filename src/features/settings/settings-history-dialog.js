@@ -29,10 +29,26 @@ const NEVER_WRITTEN = new Set([IRON_COW_ENABLED_SETTING, BY_HAND_ONLY]);
 /** Settings kept once for the whole device outside the shared settings map */
 const DEVICE_WIDE = ['pricing_useLivePrices'];
 
+/** Switches a return may turn off but never on: what leaves this device is the player's own choice each time */
+const SYNC_SWITCHES = new Set(['sync_enabled', 'sync_auto', 'sync_onSwitch']);
+
+/**
+ * Whether taking this value would send more to the sync gist than now.
+ * @param {string} id - Setting id
+ * @param {*} value - The value in the copy
+ * @returns {boolean}
+ */
+function widensSync(id, value) {
+    return (SYNC_SWITCHES.has(id) && value === true) || (id === 'sync_scope' && value === 'everything');
+}
+
 const BEFORE_LABELS = {
     import: 'Before importing settings',
     reset: 'Before Reset to Defaults',
     restore: 'Before going back to a copy',
+    backup: 'Before restoring a backup',
+    copy: 'Before copying from another character',
+    pull: 'Before a sync pull',
 };
 
 /** The dialog on screen, if any: `{close}` */
@@ -164,22 +180,36 @@ export function currentValues() {
 }
 
 /**
+ * The settings as stored now with this page's unsaved changes, without credentials: what a copy made before a change
+ * holds, since another tab may have changed settings this page still shows as they were.
+ * @returns {Promise<Object|null>} Setting id → value; null when they could not be read
+ */
+export async function storedValues() {
+    const now = await config.readStoredSettings();
+    return now && settingsHistory.valuesOf((id) => now.map[id]);
+}
+
+/**
  * What going back to a copy would change.
  *
  * A setting the copy does not hold, or that no longer exists, is left out; so is one whose copied value the setting
  * no longer takes. The settings Iron Cow Mode locks are left out while it is on, and when it was on in the copy:
- * the values in it are then the mode's, not the player's.
+ * the values in it are then the mode's, not the player's. `byHand` names those that differ and are only ever set by
+ * the player: the split gist layout, and anything that would turn sync on or have it send more.
  * @param {{values: Object}} copy
  * @returns {{changes: Array<{id: string, label: string, now: string, then: string, nowValue: *, value: *, shared: boolean,
- *   definition: Object}>, locked: number, unusable: number, byHand: boolean, modeThen: boolean, modeNow: boolean}}
+ *   definition: Object}>, locked: number, unusable: number, byHand: string[], modeThen: boolean, modeNow: boolean}}
  */
 export function planReturn(copy) {
     const modeNow = config.getSetting(IRON_COW_ENABLED_SETTING) === true;
     const modeThen = copy.values[IRON_COW_ENABLED_SETTING] === true;
     const shared = new Set([...(settingsStorage.sharedSettingIds?.() ?? []), ...DEVICE_WIDE]);
     const now = currentValues();
-    const byHand = Object.hasOwn(copy.values, BY_HAND_ONLY) && copy.values[BY_HAND_ONLY] !== now[BY_HAND_ONLY];
-    const plan = { changes: [], locked: 0, unusable: 0, byHand, modeThen, modeNow };
+    const plan = { changes: [], locked: 0, unusable: 0, byHand: [], modeThen, modeNow };
+    const splitGist = settingsGroups.sync?.settings[BY_HAND_ONLY];
+    if (splitGist && Object.hasOwn(copy.values, BY_HAND_ONLY) && copy.values[BY_HAND_ONLY] !== now[BY_HAND_ONLY]) {
+        plan.byHand.push(splitGist.label);
+    }
     for (const group of Object.values(settingsGroups)) {
         for (const [id, definition] of Object.entries(group.settings)) {
             if (NEVER_WRITTEN.has(id) || definition.type === 'password') continue;
@@ -187,6 +217,10 @@ export function planReturn(copy) {
             if (comparable(definition, copy.values[id]) === comparable(definition, now[id])) continue;
             if ((modeNow || modeThen) && IRON_COW_SETTINGS.has(id)) {
                 plan.locked += 1;
+                continue;
+            }
+            if (widensSync(id, copy.values[id])) {
+                plan.byHand.push(definition.label);
                 continue;
             }
             const usable = usableValue(definition, copy.values[id]);
@@ -252,14 +286,14 @@ function settingCount(count) {
 }
 
 /**
- * Go back to a copy: keep the settings as they are now, then write what the copy changes through config's ordinary
- * setters, so listeners, live start and stop, the device mirrors and sync see edits made by this player now.
+ * Go back to a copy: keep the settings as they are now, then set what the copy changes as one change made by this
+ * player now, so listeners, live start and stop, the device mirrors and sync see ordinary edits.
  * @param {string|number} characterId - The character the dialog was opened for
  * @param {Object} copy
  * @param {string} shownKey - `planKey` of the plan the player saw
  * @param {() => boolean} isClosed - Whether the player closed the dialog, which is a no up to the first write
- * @returns {Promise<{status: 'done'|'switched'|'changed'|'busy'|'unsaved', changes?: Array<Object>}>} Only `done`
- *   changed anything
+ * @returns {Promise<{status: 'done'|'switched'|'changed'|'busy'|'unsaved', changes?: Array<Object>,
+ *   stored?: boolean}>} Only `done` changed anything; `stored` false when not all of it reached storage
  */
 async function returnTo(characterId, copy, shownKey, isClosed) {
     const isCurrent = () => !isClosed() && String(dataManager.getCurrentCharacterId?.() ?? '') === String(characterId);
@@ -270,28 +304,38 @@ async function returnTo(characterId, copy, shownKey, isClosed) {
         [settingsStorage.getCharacterStorageKey(), settingsStorage.SHARED_SETTINGS_KEY].some((key) =>
             storage.isRestorePending?.('settings', key)
         );
+    const same = (a, b) => settingsHistory.canonicalValue(a) === settingsHistory.canonicalValue(b);
     if (!isCurrent()) return { status: 'switched' };
     if (isBusy()) return { status: 'busy' };
     const plan = planReturn(copy);
     if (planKey(plan) !== shownKey) return { status: 'changed' };
 
-    const before = currentValues();
-    const after = { ...before };
-    for (const { id, value } of plan.changes) after[id] = value;
-    const saved = await settingsHistory.saveBefore(characterId, 'restore', before, { after });
+    const inHand = currentValues();
+    const before = await storedValues();
     if (!isCurrent()) return { status: 'switched' };
-    if (!saved) return { status: 'unsaved' };
-    if (isBusy()) return { status: 'busy' };
+    if (!before) return { status: 'unsaved' };
+    // Another tab changed settings since this page read them: the list on screen is not what would change
+    if (!same(before, inHand) && (await config.adoptPulledSettings()).length > 0) return { status: 'changed' };
+    if (!isCurrent()) return { status: 'switched' };
+
+    const token = await settingsHistory.saveBefore(characterId, 'restore', before);
+    const stop = async (status) => {
+        await settingsHistory.dropBefore(characterId, token);
+        return { status };
+    };
+    if (!isCurrent()) return stop('switched');
+    if (!token) return { status: 'unsaved' };
+    if (isBusy()) return stop('busy');
     // A setting changed while the copy saved (a sync, a click) is in neither the copy nor the list on screen
-    if (settingsHistory.canonicalValue(currentValues()) !== settingsHistory.canonicalValue(before)) {
-        return { status: 'changed' };
+    if (!same(currentValues(), inHand)) return stop('changed');
+    // No await from the checks above to the last write
+    const stored = await config.setSettings(plan.changes.map(({ id, value }) => [id, value]));
+    if (stored) {
+        const after = { ...before };
+        for (const { id, value } of plan.changes) after[id] = value;
+        await settingsHistory.commitBefore(characterId, token, { after, returnedTo: copy.at });
     }
-    // No await from here to the last write
-    for (const { id, definition, value } of plan.changes) {
-        if (isSwitch(definition)) config.setSetting(id, value);
-        else config.setSettingValue(id, value);
-    }
-    return { status: 'done', changes: plan.changes };
+    return { status: 'done', changes: plan.changes, stored };
 }
 
 const FAILURES = {
@@ -339,7 +383,7 @@ export function closeSettingsHistory() {
  * Open Settings history for the character in session.
  * @param {Object} [options]
  * @param {number} [options.copyAt] - Go straight to the day's copy taken at this moment
- * @param {(result: {changes: Array<Object>, moment: string, wasAutoDetect: boolean}) => void} [options.onReturned] -
+ * @param {(result: {changes: Array<Object>, stored: boolean, moment: string, wasAutoDetect: boolean}) => void} [options.onReturned] -
  *   Called once settings were put back
  * @returns {Promise<void>} Resolves once the first step is drawn
  */
@@ -503,7 +547,7 @@ export async function openSettingsHistory({ copyAt, onReturned } = {}) {
         draw(
             'Settings history',
             'Copies of this character’s settings, kept on this device: one for each of the last days they ' +
-                'differed. Pick one to see what going back would change.',
+                'differed. Pick one to see what going back would change. Custom prices are not part of a copy.',
             rows,
             [closeButton]
         );
@@ -534,9 +578,12 @@ export async function openSettingsHistory({ copyAt, onReturned } = {}) {
                 `Iron Cow Mode was ${plan.modeThen ? 'on' : 'off'} then. Going back does not change it; use its button.`
             );
         }
-        if (plan.byHand) {
-            const { label } = settingsGroups.sync.settings[BY_HAND_ONLY];
-            notes.push(`"${label}" also differs. Going back does not change it; use its own switch.`);
+        if (plan.byHand.length > 0) {
+            const one = plan.byHand.length === 1;
+            notes.push(
+                `${plan.byHand.map((label) => `"${label}"`).join(', ')} also ${one ? 'differs' : 'differ'}. Going back ` +
+                    `does not change ${one ? 'it' : 'them'}; use ${one ? 'its own setting' : 'their own settings'}.`
+            );
         }
         if (plan.unusable > 0) {
             notes.push(
@@ -581,6 +628,7 @@ export async function openSettingsHistory({ copyAt, onReturned } = {}) {
                     close();
                     onReturned?.({
                         changes: result.changes,
+                        stored: result.stored,
                         moment: entry.note && !entry.copy.heldAt ? entry.note : entry.title,
                         wasAutoDetect: autoDetect,
                     });

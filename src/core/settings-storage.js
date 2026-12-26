@@ -2373,6 +2373,42 @@ class SettingsStorage {
     }
 
     /**
+     * A character's settings as stored now, whichever tab wrote them, after every save this tab asked for before.
+     * Read only: no migration runs.
+     * @param {string} characterId
+     * @param {Object|null} [inHand] - The map this page holds for that character: it answers what is not stored.
+     *   Without it, only what is stored is in the map
+     * @param {Set<string>} [unsaved] - Ids whose value in hand is newer than the stored one
+     * @returns {Promise<{map: Object, storedIds: string[]|null}|null>} The settings, and the ids the character's own
+     *   map holds (null when it has none); null when they could not be read
+     */
+    readStoredSettings(characterId, inHand = null, unsaved = new Set()) {
+        const mapKey = `${this.storageKey}_${characterId}`;
+        // Copied before anything is awaited: the page's map is changed in place
+        const map = {};
+        for (const [id, entry] of Object.entries(inHand || this.buildDefaults())) map[id] = { ...entry };
+        return this._serializeWrite(async () => {
+            const own = await this._readMap(mapKey);
+            const shared = await this._readSharedSettings();
+            if (!own.readable || !shared.readable || shared.damaged) return null;
+            const held = new Set();
+            const lay = (id, stored) => {
+                if (!map[id] || !stored || typeof stored !== 'object') return;
+                held.add(id);
+                if (unsaved.has(id)) return;
+                mergeStoredEntry(map[id], stored);
+                if (BOOLEAN_TO_SELECT[id] && Object.hasOwn(stored, 'isTrue') && !Object.hasOwn(stored, 'value')) {
+                    map[id].value = BOOLEAN_TO_SELECT[id](stored.isTrue);
+                }
+            };
+            for (const [id, stored] of Object.entries(own.map || {})) lay(id, stored);
+            for (const id of this.sharedSettingIds()) lay(id, shared.map?.[id]);
+            if (!inHand) for (const id of Object.keys(map)) if (!held.has(id)) delete map[id];
+            return { map, storedIds: own.map && Object.keys(own.map).length > 0 ? Object.keys(own.map) : null };
+        });
+    }
+
+    /**
      * The map to copy onto a character, with Iron Cow mode left as that character has it. The mode is never
      * carried: off would unlock an iron cow's market features, on would lock a market character with no
      * snapshot to go back to. Where either side has it on, the settings it holds off stay the target's too.
