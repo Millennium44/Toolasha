@@ -6,6 +6,14 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Upgrade analysis can suggest a talisman belt
+
+With no belt on, ticking Talismans in the Combat Sim's Upgrade tab now adds two rows for a belt with new talismans: average rolls, and the best set to aim for. Each shows its cost, payback and gain. The talisman lines ranking they need runs by itself first.
+
+### A second upgrade basket appears only when you ask for it
+
+An empty Basket B no longer shows up by itself. Press "+ Compare a second basket" to open one, and × to remove it. A Basket B with items in it stays.
+
 ### Trial records and cleared notices sync properly
 
 - A sync no longer drops guild trials this device recorded, and a trial two devices could not name alike is counted once.
