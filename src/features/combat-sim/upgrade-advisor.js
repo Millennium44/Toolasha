@@ -68,7 +68,7 @@ import {
     rankReading,
     stageHours,
 } from './early-stop.js';
-import { createFightShare, fightKey } from './same-fight.js';
+import { createFightShare, fightKey, otherExperience } from './same-fight.js';
 import { bestGearForSkill, describeSkillingUpgrade } from './skilling-gear-candidates.js';
 import { deriveSeed, randomSeed } from './engine/rng.js';
 import bundledLabyrinthClearRate from '../combat/labyrinth-clear-rate.js';
@@ -6966,14 +6966,21 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     /** A candidate's fight, as `fightKey` writes it (null: never shared), for grouping and the time plan */
     const candidateKey = (candidate) => sharedKeyOf.get(candidate) ?? fightKey(candidateFight(candidate));
 
+    /** Whether a candidate's result at these hours takes no simulation: it has run, or the baseline's run gives it */
+    const heldAlready = (candidate, simHours) =>
+        experienceOnly.has(candidate) || fights.holds(candidateKey(candidate), simHours);
+
     /**
      * One candidate's sim at `simHours`, paired with a baseline of the same length and seed. Stop rejects the
      * sim in flight; that comes back as null here, anything else throws.
      * @param {Object} candidate - The candidate
      * @param {number} simHours - Hours to simulate
+     * @param {Object} [base] - The baseline's SimResult at those hours, the full one when omitted
      * @returns {Promise<Object|null>} SimResult, or null when stopped
      */
-    const simulateCandidate = async (candidate, simHours) => {
+    const simulateCandidate = async (candidate, simHours, base = baselineResult) => {
+        const derive = experienceOnly.get(candidate);
+        if (derive) return derive(base);
         try {
             // One worker each: the queue is what keeps the cores busy here.
             // Preempting would have each candidate cancel the one before it.
@@ -7130,7 +7137,7 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
      * @returns {Object|null} Token for `work.finish`, null when nothing is simulated
      */
     const startSim = (candidate, kind, units, simHours, planned) => {
-        if (fights.holds(candidateKey(candidate), simHours)) {
+        if (heldAlready(candidate, simHours)) {
             if (planned) work.cancel(kind, units);
             reusedSims += units;
             return null;
@@ -7142,7 +7149,7 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
     const evaluateCandidateRow = async (candidate, planned) => {
         const kind = candidateWorkKind(candidate);
         const quick = Boolean(shortBase) && canStopEarly(candidate);
-        if (quick && fights.holds(candidateKey(candidate), hours)) {
+        if (quick && heldAlready(candidate, hours)) {
             // Its full figures are there already: a quick run could only rule out what they show. Counted as a quick
             // run that took no time
             if (planned) work.cancel(`short:${kind}`, shortUnits);
@@ -7206,11 +7213,13 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                 seed: simSeed,
             };
             const xpKey = fightKey(xpFight);
-            if (fights.holds(xpKey, hours)) reusedSims += 1 / 3;
+            // Another charm changes experience alone, unless its stats reach the fight
+            const deriveXp = precision ? null : otherExperience(baselineFight, xpFight);
+            if (deriveXp || fights.holds(xpKey, hours)) reusedSims += 1 / 3;
             // A combat-level row without its leveling time is half a row; Stop here drops the whole row
             let xpSimResult;
             try {
-                xpSimResult = await fights.run(xpFight);
+                xpSimResult = deriveXp ? deriveXp(baselineResult) : await fights.run(xpFight);
             } catch (error) {
                 if (stoppedHere()) return null;
                 throw error;
@@ -7321,6 +7330,11 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
         return row;
     };
 
+    // Options that change only experience: the baseline's run says what they earn, so nothing is simulated for them. Not
+    // with a precision target, whose baseline ends where it likes
+    const baselineFight = { gameData, playerDTOs, zoneHrid, difficultyTier, communityBuffs, seed: simSeed };
+    /** From a baseline's result to an option's, by candidate; only the ones that change nothing else */
+    const experienceOnly = new Map();
     // Candidates that are the same fight, by place in the list: each group is one lane's work, so nobody waits on a
     // fight another lane is running, and the rest of a group is done as soon as its first is. A combat level's row
     // takes sims of its own, so it stays alone
@@ -7338,6 +7352,10 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                 if (stoppedHere()) break;
                 sliceStart = now();
             }
+            if (!precision && candidate.type !== 'combat_level') {
+                const derive = otherExperience(baselineFight, { ...candidateFight(candidate), hours });
+                if (derive) experienceOnly.set(candidate, derive);
+            }
             const key = candidate.type === 'combat_level' ? null : candidateKey(candidate);
             const known = key === null ? undefined : groupByKey.get(key);
             if (known) {
@@ -7352,7 +7370,7 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             if (key === null) continue;
             groupByKey.set(key, { key, group });
             // Only the baselines have run by now
-            if (fights.holds(key, hours)) baselineGroups.add(group);
+            if (fights.holds(key, hours) || experienceOnly.has(candidate)) baselineGroups.add(group);
         }
     }
     // A search of enough different fights runs them in stages (see early-stop.js); decided on the whole list, so a
@@ -7697,12 +7715,12 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
                     orFailSearch(async (row) => {
                         if (abortSignal?.()) return null;
                         const kind = candidateWorkKind(row.candidate);
-                        const held = fights.holds(candidateKey(row.candidate), simHours);
+                        const held = heldAlready(row.candidate, simHours);
                         if (held) work.cancel(kind, multiplier);
                         const job = held ? null : work.start(kind, multiplier);
                         let simResult;
                         try {
-                            simResult = await simulateCandidate(row.candidate, simHours);
+                            simResult = await simulateCandidate(row.candidate, simHours, longBaseline);
                         } finally {
                             work.finish(job, !abortSignal?.());
                         }

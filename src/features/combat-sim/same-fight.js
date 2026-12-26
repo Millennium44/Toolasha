@@ -13,12 +13,18 @@
  * Every other field, one added later included, is compared as it is. Whatever cannot be read or written out exactly
  * gives no key, and a fight without a key is always simulated.
  *
+ * A build that differs from the baseline's in experience bonuses alone fights the baseline's fight too, and earns
+ * another amount from it: {@link otherExperience} works that amount out from the baseline's own result.
+ *
  * @module same-fight
  */
 
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import { getGameData, setGameData } from './engine/game-data.js';
+import { buildExtraBuffs } from './combat-sim-runner.js';
+import { buildPlayerExtraBuffs } from './engine/extra-buffs.js';
 import Player from './engine/player.js';
+import { combatExperienceShares } from './engine/sim-result.js';
 import { TASK_DAMAGE_OFF, normalizeTaskDamageMode } from './engine/task-damage-mode.js';
 
 const TWO_HAND = '/equipment_types/two_hand';
@@ -110,6 +116,113 @@ export function fightKey(params) {
     } finally {
         setGameData(held);
     }
+}
+
+const WISDOM = '/buff_types/wisdom';
+const SKILLS = ['stamina', 'intelligence', 'attack', 'melee', 'defense', 'ranged', 'magic'];
+/** Gear stats the engine reads only when it hands out experience (`SimResult.addExperienceGain`) */
+const EXPERIENCE_STATS = ['combatExperience', 'focusTraining', ...SKILLS.map((skill) => `${skill}Experience`)];
+/** What a DTO grants as buffs besides its rooms; compared as the buffs it comes to */
+const BUFF_FIELDS = ['guildCombatBuffs', 'achievementCombatBuffs', 'achievementBuffsOff', 'scrollBuffs', 'mooPass'];
+
+/** Per game data, whether any ability grants wisdom, and per params object, its {@link withoutExperience} */
+const wisdomAbilities = new WeakMap();
+const takenApart = new WeakMap();
+function abilitiesGrantWisdom(gameData) {
+    if (!wisdomAbilities.has(gameData)) {
+        wisdomAbilities.set(gameData, exactText(gameData.abilityDetailMap ?? null).includes(WISDOM));
+    }
+    return wisdomAbilities.get(gameData);
+}
+
+/**
+ * A fight with its experience bonuses taken out, and those bonuses apart.
+ *
+ * Wisdom that comes and goes during the fight (a coffee) makes the bonus differ from kill to kill, which a finished
+ * run no longer tells, so a fight with any gives null.
+ * @param {Object} params - `runSimulation` params
+ * @returns {{text: string, shares: Map<string, Map<string, number>>}|null} The rest of the fight as text, and per
+ *   player what a skill gets of each point of experience
+ */
+function withoutExperience(params) {
+    const { gameData, playerDTOs, hours: _hours, taskDamageMode, isTaskFight, communityBuffs, ...rest } = params;
+    if (!Number.isFinite(rest.seed) || !gameData || !Array.isArray(playerDTOs)) return null;
+    const mode = normalizeTaskDamageMode(taskDamageMode ?? isTaskFight);
+    const notWisdom = (buffs) => buffs.filter((buff) => buff.typeHrid !== WISDOM);
+    const held = getGameData();
+    try {
+        setGameData(gameData);
+        if (abilitiesGrantWisdom(gameData)) return null;
+        const shared = buildExtraBuffs(communityBuffs);
+        const zoneBuffs = gameData.actionDetailMap[rest.zoneHrid].buffs || [];
+        const shares = new Map();
+        const players = playerDTOs.map((dto) => {
+            const { equipment: _equipment, houseRooms: _houseRooms, talismans: _talismans, ...own } = dto;
+            const eaten = [...(dto.food || []), ...(dto.drinks || [])].filter(Boolean);
+            if (eaten.some((item) => exactText(gameData.itemDetailMap[item.hrid]).includes(WISDOM))) {
+                throw new TypeError('Wisdom that comes and goes');
+            }
+            for (const field of BUFF_FIELDS) delete own[field];
+            const { gear, rooms } = resolvedBuild(dto, mode);
+            const extra = buildPlayerExtraBuffs(shared, dto);
+            const wisdom = [...Object.values(rooms), ...zoneBuffs, ...extra]
+                .filter((buff) => buff.typeHrid === WISDOM)
+                .reduce((sum, buff) => sum + buff.flatBoost, 0);
+            const bonus = 1 + gear.stats.combatExperience + wisdom;
+            const perPoint = new Map();
+            for (const { type, bonusKey, rate } of combatExperienceShares(gear.stats)) {
+                const share = bonus * rate * (1 + gear.stats[bonusKey]);
+                if (!Number.isFinite(share)) throw new TypeError('An experience bonus that cannot be read');
+                perPoint.set(type, share);
+            }
+            shares.set(dto.hrid, perPoint);
+            for (const stat of EXPERIENCE_STATS) delete gear.stats[stat];
+            const { [WISDOM]: _wisdom, ...otherRooms } = rooms;
+            return exactText([own, gear, otherRooms, notWisdom(extra)]);
+        });
+        return { text: `${exactText(rest)}|${mode}|${players.join('|')}`, shares };
+    } catch {
+        return null;
+    } finally {
+        setGameData(held);
+    }
+}
+
+/**
+ * The run a fight would give, worked out from another run of it that earned a different amount of experience: a charm,
+ * a wisdom buff, a community EXP level. Every hit, drop and death is the known run's; only experience is rescaled.
+ *
+ * With the shared seed this is the result the simulation itself would give, to float rounding.
+ * @param {Object} known - Params of the run there is; read once, so never change the object after
+ * @param {Object} wanted - Params of the run asked for, at the same hours
+ * @returns {((result: Object) => Object)|null} From the known run's SimResult to the wanted one's; null when the two
+ *   are not the same fight, or it cannot be told
+ */
+export function otherExperience(known, wanted) {
+    // One baseline is asked about once per option
+    if (!takenApart.has(known)) takenApart.set(known, withoutExperience(known));
+    const a = takenApart.get(known);
+    const b = a && withoutExperience(wanted);
+    if (!b || a.text !== b.text) return null;
+    return (result) => {
+        const own = structuredClone(result);
+        const ratios = new Map();
+        for (const [hrid, gained] of Object.entries(own.experienceGained || {})) {
+            const was = a.shares.get(hrid);
+            const now = b.shares.get(hrid);
+            if (!was || !now) continue;
+            const total = Object.values(gained).reduce((sum, value) => sum + value, 0);
+            // Every point of experience goes to the skills by fixed shares, so one skill's total tells the points
+            const points = total / [...was.values()].reduce((sum, value) => sum + value, 0);
+            for (const type of Object.keys(gained)) gained[type] = points * (now.get(type) ?? 0);
+            const after = Object.values(gained).reduce((sum, value) => sum + value, 0);
+            ratios.set(hrid, total > 0 ? after / total : 1);
+        }
+        for (const chunk of own.timeChunks || []) {
+            for (const [hrid, ratio] of ratios) if (chunk.xp?.[hrid]) chunk.xp[hrid] *= ratio;
+        }
+        return own;
+    };
 }
 
 /**

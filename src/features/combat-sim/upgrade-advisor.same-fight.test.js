@@ -15,11 +15,16 @@ import {
     runEngine,
 } from './same-fight.fixture.js';
 
-const sharing = vi.hoisted(() => ({ on: true }));
+const sharing = vi.hoisted(() => ({ on: true, experience: false }));
 vi.mock('./same-fight.js', async (importOriginal) => {
     const real = await importOriginal();
     // Off: no fight has a key, which is what a search did before fights were shared
-    return { ...real, fightKey: (params) => (sharing.on ? real.fightKey(params) : null) };
+    return {
+        ...real,
+        fightKey: (params) => (sharing.on ? real.fightKey(params) : null),
+        // Off but for its own tests: this fixture's rooms change only experience, and the others count their sims
+        otherExperience: (...args) => (sharing.experience ? real.otherExperience(...args) : null),
+    };
 });
 vi.mock('./combat-sim-runner.js', async (importOriginal) => ({
     ...(await importOriginal()),
@@ -39,6 +44,7 @@ let pace = () => 1;
 
 beforeEach(() => {
     sharing.on = true;
+    sharing.experience = false;
     settings = { combatSim_maxConcurrentSims: 3, combatSim_resimMaxMinutes: 100_000 };
     clock = 0;
     pace = () => 1;
@@ -423,5 +429,83 @@ describe('failure, Stop and resume', () => {
         });
         expect(again.resim.budgetMs).toBeCloseTo(first.resim.budgetMs, 3);
         expect(again.results).toEqual(first.results);
+    });
+});
+
+describe('options that change only experience', () => {
+    const rooms = ['Kitchen Lv1 → Lv2', 'Garden Lv1 → Lv2', 'Cellar Lv1 → Lv2'];
+    /** Every number of two rows, to float rounding */
+    function expectClose(a, b) {
+        for (const part of ['metrics', 'deltas', 'goldPer', 'noise']) {
+            for (const [key, value] of Object.entries(b[part])) {
+                if (typeof value !== 'number') continue;
+                if (Number.isFinite(value)) expect(a[part][key]).toBeCloseTo(value, 6);
+                else expect(a[part][key]).toBe(value);
+            }
+        }
+        expect(a.significantBy).toEqual(b.significantBy);
+    }
+
+    test('are not simulated, and read as the simulation has them', async () => {
+        const simulated = byName(await search(setup({ hours: 5 })));
+        const without = hoursRun().length;
+        runSimulation.mockClear();
+        sharing.experience = true;
+        const rows = byName(await search(setup({ hours: 5 })));
+        // The three rooms were one sim
+        expect(hoursRun()).toHaveLength(without - 1);
+        for (const name of rooms) {
+            expectClose(rows[name], simulated[name]);
+            expect(rows[name].deltas.xp).toBeGreaterThan(0);
+            expect(rows[name].deltas.dps).toBe(0);
+            expect(rows[name].significantBy).toMatchObject({ xp: true, dps: false, profit: false });
+        }
+        expect(rows['Gym Lv1 → Lv2']).toEqual(simulated['Gym Lv1 → Lv2']);
+    });
+
+    test('the leveling sim of a combat level in another charm is worked out too', async () => {
+        const params = () =>
+            setup({ hours: 2, upgradeModes: ['combat_level'], extraCandidates: [], combatLevelBoost: 1 });
+        const charmed = structuredClone(gameData);
+        for (const skill of ['attack', 'melee', 'stamina', 'defense']) {
+            charmed.itemDetailMap[`/items/advanced_${skill}_charm`] = {
+                name: `Advanced ${skill} Charm`,
+                equipmentDetail: {
+                    type: '/equipment_types/charm',
+                    combatStats: { focusTraining: `/skills/${skill}`, [`${skill}Experience`]: 0.05 },
+                    combatEnhancementBonuses: {},
+                },
+            };
+        }
+        const run = (extra) => search(params(), { gameData: charmed, ...extra });
+        const simulated = byName(await run());
+        const without = hoursRun().length;
+        runSimulation.mockClear();
+        sharing.experience = true;
+        const rows = byName(await run());
+        expect(hoursRun().length).toBeLessThan(without);
+        for (const [name, row] of Object.entries(simulated)) {
+            expectClose(rows[name], row);
+            expect(rows[name].levelTimeHours).toEqual(row.levelTimeHours);
+        }
+    });
+
+    test('a precision target simulates them, since its baseline ends where it likes', async () => {
+        sharing.experience = true;
+        await search(setup({ precision: { target: 1 } }));
+        const asked = runSimulation.mock.calls.map(
+            ([params]) => params.playerDTOs[0].houseRooms['/house_rooms/kitchen']
+        );
+        expect(asked).toContain(2);
+    });
+
+    test('progress still counts each, and no time is planned for them', async () => {
+        sharing.experience = true;
+        settings.combatSim_maxConcurrentSims = 1;
+        const seen = [];
+        await search(setup(), {}, (progress) => seen.push(progress));
+        const last = seen[seen.length - 1];
+        expect(last.current).toBe(last.total);
+        expect(last.remainingMs).toBe(0);
     });
 });

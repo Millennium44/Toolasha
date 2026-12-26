@@ -4,6 +4,7 @@
  * Not a test file: shared by `same-fight.test.js` and `upgrade-advisor.same-fight.test.js`.
  */
 
+import { buildExtraBuffs } from './combat-sim-runner.js';
 import CombatSimulator from './engine/combat-simulator.js';
 import { gameData as dragonGameData, ZONE_HRID } from './engine/dragon-planet.fixture.js';
 import { buildPlayerExtraBuffs } from './engine/extra-buffs.js';
@@ -126,7 +127,7 @@ export function fighter(hrid = 'player1') {
 
 /**
  * One worker's run of a `runSimulation` call, as the worker entry builds it.
- * @param {Object} params - `runSimulation` params (community buffs left out)
+ * @param {Object} params - `runSimulation` params
  * @returns {Object} SimResult, its wipe timestamps (wall clock) cleared
  */
 export function runEngine(params) {
@@ -139,7 +140,7 @@ export function runEngine(params) {
             const own = structuredClone(dto);
             const player = Player.createFromDTO(own);
             player.zoneBuffs = zone.buffs;
-            player.extraBuffs = buildPlayerExtraBuffs([], own);
+            player.extraBuffs = buildPlayerExtraBuffs(buildExtraBuffs(params.communityBuffs), own);
             return player;
         });
         const simulator = new CombatSimulator(players, zone, () => {}, null, params.taskDamageMode);
