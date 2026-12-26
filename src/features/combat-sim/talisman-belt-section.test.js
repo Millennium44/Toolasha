@@ -259,7 +259,7 @@ describe('the belt advisor in the Combat Sim', () => {
         const editor = host._editor;
         host._editor = null;
         await belts();
-        expect(results()).toContain('none is worn');
+        expect(results()).toContain('wears no Talisman Belt');
         host._editor = editor;
         dto.equipment = worn;
         section.onShow();
