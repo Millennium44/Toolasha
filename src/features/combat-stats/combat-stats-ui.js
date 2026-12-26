@@ -203,6 +203,8 @@ export function combatSessionText(
 const GEOMETRY_KEY = 'combatStats';
 /** How often the open window redraws the live run */
 const LIVE_REDRAW_MS = 2000;
+/** How long after the last wheel or scroll movement the redraw keeps waiting */
+const SCROLL_SETTLE_MS = 1000;
 const MIN_SIZE = { width: 320, height: 200 };
 /** The window's size before it has been resized by hand */
 const OPENING_SIZE = { width: 'max-content', height: '', maxWidth: '90vw', maxHeight: '90vh' };
@@ -242,6 +244,8 @@ class CombatStatsUI {
         this.liveTimer = null;
         /** The element with a hover note the pointer is resting on, if any */
         this.hoveredNote = null;
+        /** When something in the window last scrolled */
+        this.scrolledAt = 0;
         /** A press inside the window is in progress: a redraw now would eat its click */
         this.pointerHeld = false;
         /** Undoes what opening the window attached */
@@ -945,11 +949,17 @@ class CombatStatsUI {
         const release = () => (this.pointerHeld = false);
         popup.addEventListener('pointerdown', press);
         // A redraw would take the row a `title` note is showing for. Every card has its own title, so not those
-        popup.addEventListener('mouseover', (event) => {
-            const noted = event.target.closest?.('[title]');
+        // Pointer events, not mouse: a tap fakes a mouseover, which would hold the redraw until the next tap
+        popup.addEventListener('pointerover', (event) => {
+            const noted = event.pointerType === 'mouse' ? event.target.closest?.('[title]') : null;
             this.hoveredNote = noted && !noted.dataset.card && body.contains(noted) ? noted : null;
         });
-        popup.addEventListener('mouseleave', () => (this.hoveredNote = null));
+        popup.addEventListener('pointerleave', () => (this.hoveredNote = null));
+        // A wheel or a flung touch scroll moves with nothing held down; `scroll` does not bubble, hence capture
+        const scrolled = () => (this.scrolledAt = Date.now());
+        for (const type of ['wheel', 'touchmove', 'scroll']) {
+            popup.addEventListener(type, scrolled, { capture: true, passive: true });
+        }
         document.addEventListener('pointerup', release, true);
         document.addEventListener('pointercancel', release, true);
         this.frameCleanups.push(() => {
@@ -1189,6 +1199,10 @@ class CombatStatsUI {
         const { body, scroller } = this.frame;
         const scrollTop = scroller.scrollTop;
         const open = [...body.querySelectorAll('[data-section][data-open="1"]')].map((el) => el.dataset.section);
+        // Each card's drop list scrolls by itself
+        const listTops = new Map(
+            [...body.querySelectorAll('[data-drop-list]')].map((el) => [el.dataset.dropList, el.scrollTop])
+        );
         this.playerStats = playerStats;
         // Its row is about to go, and a removed row never says the pointer left it
         this.hideChestTooltip();
@@ -1265,6 +1279,9 @@ class CombatStatsUI {
             const row = [...body.querySelectorAll('[data-section]')].find((el) => el.dataset.section === key);
             if (row && row.dataset.open !== '1') row.click();
         }
+        for (const list of body.querySelectorAll('[data-drop-list]')) {
+            list.scrollTop = listTops.get(list.dataset.dropList) || 0;
+        }
         scroller.scrollTop = scrollTop;
     }
 
@@ -1309,6 +1326,7 @@ class CombatStatsUI {
     redrawWouldDisturb() {
         if (document.hidden || this.pointerHeld || this.chatPopover || this.chestTooltip) return true;
         if (this.hoveredNote?.isConnected) return true;
+        if (Date.now() - this.scrolledAt < SCROLL_SETTLE_MS) return true;
         const { panel, toolbar } = this.frame;
         if (document.activeElement?.tagName === 'SELECT' && toolbar.contains(document.activeElement)) return true;
         const selection = window.getSelection?.();
@@ -2147,6 +2165,7 @@ class CombatStatsUI {
             `;
 
             const dropList = document.createElement('div');
+            dropList.dataset.dropList = stats.name;
             dropList.style.cssText = `
                 font-size: 13px;
                 max-height: 200px;
@@ -2387,6 +2406,7 @@ class CombatStatsUI {
         this.frame = null;
         this.pointerHeld = false;
         this.hoveredNote = null;
+        this.scrolledAt = 0;
         this.playerStats = [];
         for (const unwatch of this.pricingUnwatchers || []) unwatch?.();
         this.pricingUnwatchers = null;

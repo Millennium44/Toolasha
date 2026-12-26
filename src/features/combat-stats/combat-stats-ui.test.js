@@ -1533,7 +1533,7 @@ describe('the window updates live', () => {
 
     test('holds off while the pointer rests on a row with a note, not on a card', async () => {
         await open();
-        const over = (el) => el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+        const over = (el) => el.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
         const row = drawn().querySelector('[data-section="LiveGuy|Consumable Costs"]');
         row.title = 'a note';
         over(row);
@@ -1542,6 +1542,49 @@ describe('the window updates live', () => {
         expect(drawn()).toBe(before);
 
         over(drawn().querySelector('[data-card]'));
+        await tick();
+        expect(drawn()).not.toBe(before);
+    });
+
+    test('a tap on a row with a note does not hold the redraw', async () => {
+        await open();
+        const row = drawn().querySelector('[data-section="LiveGuy|Consumable Costs"]');
+        row.title = 'a note';
+        row.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'touch' }));
+        row.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+        const before = drawn();
+
+        await tick();
+
+        expect(drawn()).not.toBe(before);
+    });
+
+    test('each drop list keeps its own scroll through a redraw', async () => {
+        const loot = { 1: { itemHrid: '/items/coin', count: 5 } };
+        mocks.live.players = [player('LiveGuy', 5, true), player('Other', 7)].map((p) => ({ ...p, loot }));
+        await open();
+        const list = (name) => popup().querySelector(`[data-drop-list="${name}"]`);
+        list('LiveGuy').scrollTop = 30;
+        list('Other').scrollTop = 70;
+        // Setting it may itself count as scrolling
+        await tick();
+        const before = drawn();
+
+        await tick();
+
+        expect(drawn()).not.toBe(before);
+        expect([list('LiveGuy').scrollTop, list('Other').scrollTop]).toEqual([30, 70]);
+    });
+
+    test.each(['wheel', 'touchmove', 'scroll'])('holds off just after a %s in a drop list', async (type) => {
+        await open();
+        const before = drawn();
+        await vi.advanceTimersByTimeAsync(1500);
+        popup().querySelector('[data-drop-list]').dispatchEvent(new Event(type));
+
+        await vi.advanceTimersByTimeAsync(500);
+        expect(drawn()).toBe(before);
+
         await tick();
         expect(drawn()).not.toBe(before);
     });
