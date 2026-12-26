@@ -1027,6 +1027,9 @@ class MarketHistoryPanel {
 
     renderChips() {
         if (!this.chipRow) return;
+        // A target being typed is left alone: a price tick that rebuilt the row took the box off the page, which
+        // lost what was typed or, where removal fires `blur`, saved half of it. Closing the box draws the row.
+        if (this.chipRow.querySelector('input')) return;
         // Redrawn on every price tick, not on anything the player did, and the
         // row scrolls once a watchlist outgrows its two rows. Emptying it
         // clamps scrollTop to 0, so it is carried across; a row short enough

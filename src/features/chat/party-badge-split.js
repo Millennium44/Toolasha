@@ -117,6 +117,53 @@ function isLiveChatComponent(instance) {
     }
 }
 
+/**
+ * The channel of each tab button, from the React key the game gives it
+ * (`.$/chat_channel_types/party`), which holds in every language. Walks the
+ * whole tree, so callers keep what it answers.
+ * @param {HTMLElement[]} buttons - Tab buttons
+ * @returns {Map<HTMLElement, string|null>|null} Null when the tree cannot be read yet
+ */
+export function tabChannelsByFiber(buttons) {
+    const found = new Map(buttons.map((button) => [button, null]));
+    const pending = new Set(buttons);
+    const rootFiber = getRootFiber();
+    if (!rootFiber) return null;
+    const stack = [rootFiber];
+    while (stack.length && pending.size) {
+        const fiber = stack.pop();
+        if (fiber.sibling) stack.push(fiber.sibling);
+        if (fiber.child) stack.push(fiber.child);
+        const node = fiber.stateNode;
+        if (!node || !pending.has(node)) continue;
+        pending.delete(node);
+        let up = fiber;
+        for (let i = 0; up && i < 8; i++, up = up.return) {
+            if (typeof up.key === 'string' && up.key.startsWith(CHANNEL_KEY_PREFIX)) {
+                found.set(node, up.key.slice(2));
+                break;
+            }
+        }
+    }
+    return found;
+}
+
+/**
+ * The game's chat component, which holds every channel's lines (`state.chatHistoryByChannelDict`).
+ * @returns {Object|null}
+ */
+export function findChatComponent() {
+    const rootFiber = getRootFiber();
+    const stack = rootFiber ? [rootFiber] : [];
+    while (stack.length) {
+        const fiber = stack.pop();
+        if (fiber.sibling) stack.push(fiber.sibling);
+        if (fiber.child) stack.push(fiber.child);
+        if (isLiveChatComponent(fiber.stateNode)) return fiber.stateNode;
+    }
+    return null;
+}
+
 class PartyBadgeSplit {
     constructor() {
         this.initialized = false;
@@ -208,30 +255,14 @@ class PartyBadgeSplit {
      * @param {HTMLElement[]} buttons - Tab buttons not yet named
      */
     resolveByFiber(buttons) {
-        const pending = new Set(buttons);
         for (const button of buttons) this.fiberChannels.set(button, null);
         try {
-            const rootFiber = getRootFiber();
-            if (!rootFiber) {
+            const found = tabChannelsByFiber(buttons);
+            if (!found) {
                 for (const button of buttons) this.fiberChannels.delete(button);
                 return;
             }
-            const stack = [rootFiber];
-            while (stack.length && pending.size) {
-                const fiber = stack.pop();
-                if (fiber.sibling) stack.push(fiber.sibling);
-                if (fiber.child) stack.push(fiber.child);
-                const node = fiber.stateNode;
-                if (!node || !pending.has(node)) continue;
-                pending.delete(node);
-                let up = fiber;
-                for (let i = 0; up && i < 8; i++, up = up.return) {
-                    if (typeof up.key === 'string' && up.key.startsWith(CHANNEL_KEY_PREFIX)) {
-                        this.fiberChannels.set(node, up.key.slice(2));
-                        break;
-                    }
-                }
-            }
+            for (const [button, channel] of found) this.fiberChannels.set(button, channel);
         } catch (error) {
             console.error('[PartyBadgeSplit] Tab lookup failed:', error);
         }
@@ -246,17 +277,7 @@ class PartyBadgeSplit {
         if (!isLiveChatComponent(this.chatComponent)) {
             this.chatComponent = null;
             try {
-                const rootFiber = getRootFiber();
-                const stack = rootFiber ? [rootFiber] : [];
-                while (stack.length) {
-                    const fiber = stack.pop();
-                    if (fiber.sibling) stack.push(fiber.sibling);
-                    if (fiber.child) stack.push(fiber.child);
-                    if (isLiveChatComponent(fiber.stateNode)) {
-                        this.chatComponent = fiber.stateNode;
-                        break;
-                    }
-                }
+                this.chatComponent = findChatComponent();
             } catch (error) {
                 console.error('[PartyBadgeSplit] Chat lookup failed:', error);
             }

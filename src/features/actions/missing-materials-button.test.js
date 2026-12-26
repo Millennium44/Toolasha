@@ -1831,6 +1831,25 @@ describe('the Alchemy panel button', () => {
         expect(button().title).toContain('Holy Milk ×5');
     });
 
+    test("another plan's claim made or let go while the panel is open redraws the bill", async () => {
+        mountAlchemyPanel();
+        missingMaterials.initialize();
+        // Past the redraw that drawing the button itself schedules
+        await vi.advanceTimersByTimeAsync(300);
+        expect(button().title).toContain('Holy Milk ×15');
+
+        // The ledger emits no items_updated: 3 of the 5 held are spoken for
+        ledger.claims['goal:x'] = { [`${MILK}|0`]: 3 };
+        for (const listener of ledger.listeners) listener();
+        await vi.advanceTimersByTimeAsync(150);
+        expect(button().title).toContain('Holy Milk ×18');
+
+        ledger.claims = {};
+        for (const listener of ledger.listeners) listener();
+        await vi.advanceTimersByTimeAsync(150);
+        expect(button().title).toContain('Holy Milk ×15');
+    });
+
     test('ignoring the queue counts the whole bag', () => {
         state.inventory[0].count = 25;
         state.ignoreQueue = true;

@@ -1643,7 +1643,9 @@ function registerFeatures() {
             category: 'Alchemy',
             module: Actions.alchemyCatalystCheck,
             async: false,
-            // It holds button presses, so clearing the setting must take its listener off at once
+            // One module holds the press for both; either setting alone starts it
+            setting: ['alchemyCatalystCheck', 'alchemyLossCheck'],
+            // It holds button presses, so clearing both settings must take its listener off at once
             liveStop: true,
         },
         {
@@ -2564,6 +2566,16 @@ function registerFeatures() {
             async: true,
             // initialize() bails on this setting, so the gate follows it; disable() removes every node, style and listener
             setting: 'chat_partyBadgeSplit',
+            liveStop: true,
+        },
+        {
+            key: 'whisperBack',
+            name: 'Whisper Back',
+            category: 'Chat',
+            module: Guild.whisperBack,
+            async: false,
+            // initialize() bails on this setting, so the gate follows it; disable() removes every listener and fill
+            setting: 'chat_whisperBack',
             liveStop: true,
         },
         {

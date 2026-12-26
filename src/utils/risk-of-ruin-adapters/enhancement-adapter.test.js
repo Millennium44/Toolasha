@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, test, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import * as mathJs from 'mathjs';
 
 beforeAll(() => {
@@ -40,6 +40,12 @@ vi.mock('../../features/enhancement/tooltip-enhancement.js', () => ({
         itemHrid: protectionHrid,
         partial: protectionPartial,
     }),
+}));
+
+const teaPrices = {};
+vi.mock('../market-data.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    getItemPrice: (itemHrid) => teaPrices[itemHrid] ?? null,
 }));
 
 const { buildEnhancementModel } = await import('./enhancement-adapter.js');
@@ -110,6 +116,57 @@ describe('buildEnhancementModel', () => {
 
         expect(model.protectionCostOnFailure).toBe(5000);
         expect(model.maxSinglePossibleLoss).toBe(6000);
+    });
+
+    describe('the teas the bench assumes', () => {
+        const NO_TEAS = { enhancing: false, superEnhancing: false, ultraEnhancing: false, blessed: false };
+        const withTeas = (teas, extra = {}) =>
+            buildEnhancementModel('/items/widget', {
+                ...NEUTRAL_PARAMS,
+                targetLevel: 3,
+                protectFrom: 2,
+                blessedTea: teas.blessed === true,
+                teas: { ...NO_TEAS, ...teas },
+                ...extra,
+            });
+
+        beforeEach(() => {
+            protectionPrice = 5000;
+            for (const hrid of Object.keys(teaPrices)) delete teaPrices[hrid];
+        });
+
+        test('are charged on every attempt, in every figure the panel reads', () => {
+            teaPrices['/items/ultra_enhancing_tea'] = 9000;
+            teaPrices['/items/blessed_tea'] = 6000;
+            // 12 s base at +20% speed is 10 s an attempt, 360 an hour; concentration 10% drinks 13.2 of each an hour
+            const model = withTeas({ ultraEnhancing: true, blessed: true }, { speedBonus: 20, guzzlingBonus: 1.1 });
+            const tea = (13.2 * (9000 + 6000)) / 360; // 550
+
+            expect(model.teaCostPerAttempt).toBeCloseTo(tea, 9);
+            expect(model.costPerAttempt).toBeCloseTo(1000 + tea, 9);
+            expect(model.maxSinglePossibleLoss).toBeCloseTo(6000 + tea, 9);
+            expect(model.expectedTotalCost).toBeCloseTo(
+                model.expectedAttempts * (1000 + tea) + model.expectedProtectionCount * 5000,
+                6
+            );
+            model.perLevelOutcomeDistributions.forEach((outcomes, level) => {
+                outcomes.forEach((outcome) => {
+                    const protection = level === 2 && outcome.nextLevel < level ? 5000 : 0;
+                    expect(outcome.net).toBeCloseTo(-(1000 + tea + protection), 9);
+                });
+            });
+            expect(model.stepFn({ balance: 10_000, level: 0 }, () => 0).balance).toBeCloseTo(9000 - tea, 9);
+        });
+
+        test('cost nothing when the bench drinks none, whatever teas sell for', () => {
+            teaPrices['/items/ultra_enhancing_tea'] = 9000;
+            expect(withTeas({})).toMatchObject({ teaCostPerAttempt: 0, costPerAttempt: 1000 });
+        });
+
+        test('are refused when one has no price, as an unpriced material is', () => {
+            teaPrices['/items/ultra_enhancing_tea'] = 9000;
+            expect(withTeas({ ultraEnhancing: true, blessed: true })).toEqual({ error: 'incomplete-prices' });
+        });
     });
 
     describe('a worn Conservation talisman', () => {

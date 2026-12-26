@@ -6,6 +6,37 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Go back to yesterday's settings
+
+Toollennium keeps a copy of each character's settings for every day you play. Press Settings history in Settings to see what differs from any copy and put it back. A copy is also kept right before a reset, an import, a restore, a pull or copying from another character.
+
+### Reply to the last person who whispered you
+
+A new setting, off by default, fills an empty chat box with "/w Name " for the last player who whispered you when you open the Whisper tab. Nothing is sent, and text you typed is never replaced.
+
+### Damage taken is filed under the right attack after a parry
+
+- Sim Accuracy and the lab stat check no longer put a hit under another attack or monster once you have parried.
+- Sim Accuracy says so instead of comparing damage taken in one build, zone or tier against a simulation of another.
+- The performance report names slow handlers instead of listing them all as `<id>`.
+
+### Risk of Ruin counts rare drops and tea correctly
+
+- A dungeon chest now plays at its true average payout. Rare drops came up too often or too rarely, which skewed the ruin chance and the suggested share.
+- Enhancing now includes the cost of the teas your success rate assumes, and says so when a tea has no price.
+
+### Smaller fixes to tasks, price targets and exports
+
+- A task claimed or rerolled just before switching characters is no longer counted for the character you switched to.
+- Typing a price target on a watchlist chip is no longer interrupted by a price update.
+- The shrine upgrade cost by bid uses the items that are cheapest to bid for.
+- The Alchemy panel's Missing Mats button updates when another plan reserves or releases materials.
+- Exporting another player to Milkonomy leaves out gear with no skilling stats, matching your own export.
+
+### Ask again before an alchemy action that loses coins
+
+A new setting, off by default, stops the first press of Start or Queue on an alchemy action that loses 10K coins an hour or more and says how much it loses. One more press goes ahead, so decomposing something you meant to transmute no longer slips through.
+
 ### Merged enhancing sessions keep every attempt across devices
 
 - Sessions you merged on one device no longer lose attempts, or count them twice, when another device kept enhancing.
@@ -189,6 +220,7 @@ The watchlist, treasure tracker, transmute walk and Combat Sim key costs show �
 
 ### Smaller fixes on screen
 
+- The net worth chart hover box wraps long lines and stays inside the chart.
 - Combat Sim equipment names are no longer cut to a few letters on a phone.
 - The dungeon tracker's wave average and time left are right after a missed wave.
 - Opening another channel's mentions clears the first channel's badge.
@@ -270,6 +302,7 @@ Task cards and statistics show ⚠ when the sale price behind a profit is a gues
 ### Panels stay where you can reach them
 
 - Panels are no longer lost off screen or moved by a saved layout, and reopen inside the window.
+- The Bulk Sell, reroll and Buy-all strips come back on screen when the window shrinks or a phone is turned, and the first two reopen where you last dragged them.
 - Resetting the Dungeon Tracker's size works again, and clicking a sim's resize grip no longer overwrites its saved place.
 - Equipment Watch no longer calls a list with missing prices affordable, and the overlay's Total Profit marks unpriced figures.
 - The Consumables tile counts drinks you bought but have not collected.

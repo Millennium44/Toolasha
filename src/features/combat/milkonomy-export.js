@@ -244,6 +244,15 @@ function getActiveTeas(actionType) {
 }
 
 /**
+ * Whether an item has any noncombat (skilling) stats
+ * @param {Object} [itemDetail] - Item detail from game data
+ * @returns {boolean} False for combat-only gear and for an item the game data does not know
+ */
+function hasSkillingStats(itemDetail) {
+    return Object.keys(itemDetail?.equipmentDetail?.noncombatStats || {}).length > 0;
+}
+
+/**
  * Get equipment from profile's wearableItemMap for a specific slot type
  * @param {Object} wearableItemMap - Profile's equipped items
  * @param {Object} gameData - Game data
@@ -383,14 +392,8 @@ function getEquippedItem(equipmentMap, gameData, slotType) {
         if (itemSlotType === slotType) {
             // Check if item has any noncombat (skilling) stats
             const itemDetail = gameData.itemDetailMap[item.itemHrid];
-            if (!itemDetail || !itemDetail.equipmentDetail) {
-                // Skip items we can't look up
-                continue;
-            }
-
-            const noncombatStats = itemDetail.equipmentDetail.noncombatStats;
-            if (!noncombatStats || Object.keys(noncombatStats).length === 0) {
-                // Item has no skilling stats (combat-only like Cheese Buckler) - skip it
+            if (!hasSkillingStats(itemDetail)) {
+                // Item we can't look up, or one with no skilling stats (combat-only like Cheese Buckler) - skip it
                 continue;
             }
 
@@ -556,7 +559,9 @@ export async function constructMilkonomyExport(externalProfileId = null) {
             for (const slotType of specialSlots) {
                 const slotName = mapSlotType(slotType);
                 const equipment = getProfileEquipment(wearableItemMap, gameData, slotType);
-                specialEquipmentMap[slotName] = equipment.hrid ? equipment : { type: slotName };
+                // Combat-only gear is left out, as it is from the player's own export
+                const sent = hasSkillingStats(gameData.itemDetailMap?.[equipment.hrid]);
+                specialEquipmentMap[slotName] = sent ? equipment : { type: slotName };
             }
 
             // Community buffs are global, use current values

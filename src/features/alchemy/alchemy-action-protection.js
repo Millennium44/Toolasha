@@ -58,6 +58,7 @@ class AlchemyActionProtection {
         this.confirmTimer = null;
         this.lockdownTimer = null;
         this._pendingConfirmation = null;
+        this._warningNote = null; // Another check's words for this guard's warning, see setWarningNote
         this._updatingGold = false;
         this._inventoryTotals = null; // Coin balance and per-item counts, rebuilt on items_updated
         this._listUnreadable = false; // The stored list could not be read, so nothing may be written over it
@@ -156,7 +157,11 @@ class AlchemyActionProtection {
             alchemyPanel.dataset.mwiAlchemyLocked = '1';
             alchemyPanel.dataset.mwiAlchemyConfirmed = '';
             const categoryName = this._getCategoryDisplayName(categoryHrid);
-            this._showWarning(alchemyPanel, `Protected category (${categoryName})! Unlocks in 3s...`);
+            this._showWarning(
+                alchemyPanel,
+                `Protected category (${categoryName})! Unlocks in 3s...`,
+                this._noteFor(btn)
+            );
 
             this.lockdownTimer = setTimeout(() => {
                 if (this._pendingConfirmation !== pending) return;
@@ -171,7 +176,7 @@ class AlchemyActionProtection {
                 pending.confirmed = true;
                 alchemyPanel.dataset.mwiAlchemyLocked = '';
                 alchemyPanel.dataset.mwiAlchemyConfirmed = '1';
-                this._showWarning(alchemyPanel, 'Click again to confirm.');
+                this._showWarning(alchemyPanel, 'Click again to confirm.', this._noteFor(btn));
                 this.confirmTimer = setTimeout(() => {
                     if (this._pendingConfirmation === pending) this._clearConfirmation();
                 }, CONFIRM_WINDOW_MS);
@@ -247,6 +252,28 @@ class AlchemyActionProtection {
     protectedCategoryFor(btn) {
         if (!config.getSetting('alchemy_actionProtection')) return null;
         return this._protectedPress(btn)?.categoryHrid ?? null;
+    }
+
+    /**
+     * Let a check that stands aside for this guard still say something in its warning. Kept across `disable()`: it is
+     * the other check's to take back.
+     * @param {((btn: Element) => string)|null} note - Text for a press of this button, '' for none; null to remove
+     */
+    setWarningNote(note) {
+        this._warningNote = note;
+    }
+
+    /**
+     * @param {Element} btn - The button pressed
+     * @returns {string} The other check's words; '' when it has none or fails, since the guard itself must hold
+     */
+    _noteFor(btn) {
+        try {
+            return this._warningNote?.(btn) || '';
+        } catch (error) {
+            console.error('[AlchemyActionProtection] Could not read the note for the warning:', error);
+            return '';
+        }
     }
 
     _setupShieldButton() {
@@ -617,7 +644,7 @@ class AlchemyActionProtection {
         return name.charAt(0).toUpperCase() + name.slice(1);
     }
 
-    _showWarning(container, message) {
+    _showWarning(container, message, note = '') {
         this._clearWarning(container);
 
         const warning = document.createElement('div');
@@ -633,6 +660,13 @@ class AlchemyActionProtection {
             margin-top: 6px;
         `;
         warning.textContent = message;
+        if (note) {
+            const noteLine = document.createElement('div');
+            noteLine.className = 'mwi-alchemy-protection-note';
+            noteLine.style.marginTop = '4px';
+            noteLine.textContent = note;
+            warning.appendChild(noteLine);
+        }
 
         const actionBtn = container.querySelector('button.Button_success__6d6kU');
         if (actionBtn) {
@@ -919,6 +953,7 @@ export default {
     // On this record, not only the instance: this is what `Toolasha.Actions.alchemyActionProtection` publishes, and so
     // what the catalyst check in the actions bundle reaches
     protectedCategoryFor: (btn) => alchemyActionProtection.protectedCategoryFor(btn),
+    setWarningNote: (note) => alchemyActionProtection.setWarningNote(note),
     cleanup: () => {
         alchemyActionProtection.disable();
     },

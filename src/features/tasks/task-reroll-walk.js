@@ -2793,6 +2793,10 @@ class TaskRerollWalk {
             accent: GAME_COLORS.text,
             positionKey: PANEL_POSITION_KEY,
             position: null,
+            // Leaving the board takes the strip down; `_mountFloating` puts the next one where this one was dragged
+            onMove: (position) => {
+                this.panelPosition = position;
+            },
             zIndex: CHIP_Z_INDEX,
             mainClass: 'mwi-task-reroll-walk-advance',
             closeClass: 'mwi-task-reroll-walk-stop',

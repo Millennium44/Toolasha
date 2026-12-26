@@ -232,6 +232,9 @@ if (mode === 'trial') {
                 `    ${name.padEnd(24)} ${dmg(row.reportedDamage)} ${dmg(row.measuredOurs)} ${pct.padStart(7)}`
             );
         }
+        if (stats.unmatched.length) {
+            console.log(`    Not compared, no roster named them: ${stats.unmatched.join(', ')}`);
+        }
         const headline = stats.meanAbsPercentOurs === null ? '—' : `${stats.meanAbsPercentOurs.toFixed(2)}%`;
         console.log(`    Mean absolute per-player damage error (our engine): ${headline}`);
         if (stats.meanAbsPercentPresence !== null) {

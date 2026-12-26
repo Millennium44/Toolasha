@@ -5,7 +5,7 @@
  * model as calculateEnhancement()'s exact Markov chain (src/utils/enhancement-calculator.js),
  * but as a step-by-step Monte Carlo walk against a gold balance instead of a closed-form
  * expectation. Every attempt costs materials (calculatePerAttemptMaterialCost, same value at
- * every level) regardless of outcome, plus a protection-item cost specifically when a
+ * every level) and its share of the hourly tea cost regardless of outcome, plus a protection-item cost specifically when a
  * protected attempt fails.
  *
  * Unlike chests/alchemy, enhancing has no monetary payout branch at all — every outcome is a
@@ -23,6 +23,9 @@ import {
     calculatePerAttemptMaterialCost,
     getCheapestProtectionPrice,
 } from '../../features/enhancement/tooltip-enhancement.js';
+import { enhancingTeaSlots } from '../enhancement-gear-detector.js';
+import { getItemPrice } from '../market-data.js';
+import { calculateTeaCostsPerHour } from '../profit-helpers.js';
 import { drawFromDistribution } from '../risk-of-ruin-engine.js';
 
 /**
@@ -76,9 +79,11 @@ function buildLevelOutcomes({
  * @param {string} itemHrid - Item being enhanced.
  * @param {Object} params - Same shape as calculateEnhancement()'s params (enhancingLevel,
  *   toolBonus, itemLevel, targetLevel, startLevel, protectFrom, blessedTea, guzzlingBonus, ...), where
- *   `conservation` is the worn talisman's chance as a decimal (0 or missing: none).
+ *   `conservation` is the worn talisman's chance as a decimal (0 or missing: none), plus `teas`, the tea
+ *   flags the bench was built with (getEnhancingParams().teas): each one is charged by the clock.
  * @returns {{
  *   costPerAttempt: number,
+ *   teaCostPerAttempt: number,
  *   protectionCostOnFailure: number,
  *   maxSinglePossibleLoss: number,
  *   expectedAttempts: number,
@@ -89,7 +94,8 @@ function buildLevelOutcomes({
  *   isTargetReached: function(state: Object): boolean,
  *   initialState: {level: number},
  * }|{error: 'incomplete-prices'}|null} null if the item/params are invalid; a tagged error
- *   means a material or reachable protection cost has no known price. expectedTotalCost is
+ *   means a material, a tea or a reachable protection cost has no known price. costPerAttempt is
+ *   materials plus teaCostPerAttempt. expectedTotalCost is
  *   the closed-form expected gold spend from startLevel to targetLevel (attempts * costPerAttempt
  *   + protectionCount * protectionCostOnFailure) — the natural costPerAction for a depth-cap
  *   check against the resulting item, since exactly one item at targetLevel is produced per
@@ -110,7 +116,15 @@ export function buildEnhancementModel(itemHrid, params) {
 
     const perAttemptMaterial = calculatePerAttemptMaterialCost(itemDetails);
     if (perAttemptMaterial.costPartial) return { error: 'incomplete-prices' };
-    const costPerAttempt = perAttemptMaterial.cost;
+
+    // The teas the success rate and speed already assume, at the same drink concentration (`guzzlingBonus` is 1 + it).
+    // Priced as the transmute model's are. An unpriced one is refused like a partial material, never free
+    const teaCosts = calculateTeaCostsPerHour({
+        drinkSlots: enhancingTeaSlots(params.teas),
+        drinkConcentration: guzzlingBonus - 1,
+        getItemPrice,
+    });
+    if (teaCosts.hasMissingPrices) return { error: 'incomplete-prices' };
 
     let protectionCostOnFailure = 0;
     // Conservation (the talisman's chance, a decimal) keeps the protection item some of the time; never a Mirror
@@ -132,6 +146,9 @@ export function buildEnhancementModel(itemHrid, params) {
     }
     if (!calc?.successRates?.length) return null;
 
+    const teaCostPerAttempt = (teaCosts.totalCostPerHour * calc.perActionTime) / 3600;
+    const costPerAttempt = perAttemptMaterial.cost + teaCostPerAttempt;
+
     // Same double-jump ratio buildEnhancementMarkov() applies: the item's own blessed-tea
     // flatBoost when the caller read one, otherwise the 1% base, scaled by guzzling.
     const skipRatio = blessedTea ? Math.max(0, Math.min(1, blessedTeaBonus * guzzlingBonus)) : 0;
@@ -152,6 +169,7 @@ export function buildEnhancementModel(itemHrid, params) {
 
     return {
         costPerAttempt,
+        teaCostPerAttempt,
         protectionCostOnFailure,
         protectionKeepChance: keepChance,
         maxSinglePossibleLoss: costPerAttempt + protectionCostOnFailure,

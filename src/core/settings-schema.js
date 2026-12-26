@@ -88,6 +88,13 @@ export const settingsGroups = {
                 default: true,
                 help: 'The Party tab badge counts only player messages. Game notices (like the key counts at every dungeon run) show as a small dim number under the tab name instead.',
             },
+            chat_whisperBack: {
+                id: 'chat_whisperBack',
+                label: 'Whisper tab: reply to the last person who whispered you',
+                type: 'checkbox',
+                default: false,
+                help: 'Opening the Whisper chat tab puts "/w Name " in an empty chat box for the last player who whispered you. Nothing is sent, and typed text is never replaced.',
+            },
             chat_profileLink: {
                 id: 'chat_profileLink',
                 label: 'Chat: Clickable names in announcements',
@@ -764,6 +771,17 @@ export const settingsGroups = {
                     "and the gap is at least 5% of the best option's hourly figure, gain or loss. Stays quiet when " +
                     'figures are missing or unpriced, a catalyst has an empty order book, options tie, or an Iron Cow ' +
                     'does not own the best catalyst. Never picks a catalyst or starts anything for you.',
+            },
+            alchemyLossCheck: {
+                id: 'alchemyLossCheck',
+                label: 'Alchemy panel: Ask again before an action that loses coins',
+                type: 'checkbox',
+                default: false,
+                needsPrices: true,
+                help:
+                    'Off by default because it holds a button press. When the Profitability figure loses 10K coins ' +
+                    'an hour or more, the first Start or Queue press says so and does nothing; press again within 15 ' +
+                    'seconds to go ahead. Notes unpriced outputs and estimated prices. Quiet without a figure.',
             },
             alchemyItemSort: {
                 id: 'alchemyItemSort',

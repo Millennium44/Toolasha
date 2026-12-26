@@ -634,6 +634,26 @@ describe('the session totals in the report', () => {
         expect(reportData({})).not.toHaveProperty('sessionTotals');
     });
 
+    test('names a slow handler whose name is long, and still masks an id in one', () => {
+        const row = (totalMs) => ({ calls: 1, totalMs, maxMs: totalMs, kind: 'blocking' });
+        const totals = new Map([
+            ['dom:InventoryBadgeManager', row(900)],
+            ['dom:EquipmentMismatchWarning', row(800)],
+            ['ws:aa5a315d61ae9438b18d19a5e2c4b7f0', row(700)],
+            ['ws:ghp_abcdefghijklmnopqrstuvwx', row(600)],
+            ['ws:Foo@12345678', row(500)],
+        ]);
+
+        expect(reportData({ sessionTotals: totals }).sessionTotals.map(({ name }) => name)).toEqual([
+            'dom:InventoryBadgeManager',
+            'dom:EquipmentMismatchWarning',
+            'ws:<id>',
+            'ws:<id>',
+            'ws:Foo@#',
+        ]);
+        expect(formatReport({ sessionTotals: totals })).toContain('dom:EquipmentMismatchWarning');
+    });
+
     test('shows the largest 15 in text and every row in the JSON', () => {
         const many = new Map(
             Array.from({ length: 20 }, (_, i) => [`row${i}`, { calls: 1, totalMs: i, maxMs: i, kind: 'blocking' }])

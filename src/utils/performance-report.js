@@ -162,6 +162,22 @@ export function redactName(name) {
 }
 
 /**
+ * A timing row's name, made safe to paste.
+ *
+ * These are handler names written in the code, often longer than 20 letters, so a
+ * long word is only taken for an id when it holds a digit. Masking every long word
+ * printed most of the DOM handlers as the same `dom:<id>`.
+ * @param {string} name - Metric name
+ * @returns {string} Masked name
+ */
+function redactMetricName(name) {
+    return String(name ?? '')
+        .replace(/[?#].*$/, '')
+        .replace(/gh[a-z]_[A-Za-z0-9]{20,}|(?=[A-Za-z]*\d)[A-Za-z0-9]{20,}/g, '<id>')
+        .replace(/\d{5,}/g, '#');
+}
+
+/**
  * Merge rows that mask to the same name, so masking never lists one key twice.
  * @param {Array<Object>} rows - Counter rows with `name`
  * @returns {Array<Object>} Masked rows, largest bytes first
@@ -474,7 +490,7 @@ function totalsRows(totals) {
     if (!totals) return null;
     return [...totals]
         .map(([name, total]) => ({
-            name: redactName(name),
+            name: redactMetricName(name),
             calls: total.calls,
             totalMs: total.totalMs,
             avgMs: total.calls ? total.totalMs / total.calls : 0,

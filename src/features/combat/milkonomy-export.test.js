@@ -513,6 +513,24 @@ describe('exporting somebody else', () => {
         expect(result.actionConfigMap.milking.legs).toEqual({ type: 'legs' });
     });
 
+    test('their combat-only gear is left out of the special slots, as ours is', async () => {
+        const details = game.clientData.itemDetailMap;
+        details['/items/cheese_buckler'] = equipmentDetail('/equipment_types/off_hand', {});
+        details['/items/gathering_pouch'] = equipmentDetail('/equipment_types/pouch', { gatheringQuantity: 0.1 });
+        const wearableItemMap = {
+            '/item_locations/off_hand': { itemHrid: '/items/cheese_buckler', enhancementLevel: 9 },
+            '/item_locations/head': { itemHrid: '/items/mystery_hat', enhancementLevel: 1 },
+            '/item_locations/pouch': { itemHrid: '/items/gathering_pouch', enhancementLevel: 6 },
+        };
+        game.profileList = [{ ...stranger, profile: { ...stranger.profile, wearableItemMap } }];
+
+        const special = (await constructMilkonomyExport('stranger')).specialEquimentMap;
+
+        expect(special.off_hand).toEqual({ type: 'off_hand' });
+        expect(special.head).toEqual({ type: 'head' });
+        expect(special.pouch).toEqual({ type: 'pouch', hrid: '/items/gathering_pouch', enhanceLevel: 6 });
+    });
+
     test('a profile carries no scrolls and no teas, and ours are not lent to it', async () => {
         game.personalBuffs = { '/action_types/milking': [{ typeHrid: '/buff_types/efficiency' }] };
         game.drinkSlots = { '/action_types/brewing': [{ itemHrid: '/items/brewing_tea' }] };

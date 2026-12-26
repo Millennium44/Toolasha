@@ -265,6 +265,26 @@ describe('the editor', () => {
         expect(panel.watchlist[0].target).toEqual({ side: 'ask', price: 4_200_000 });
     });
 
+    test('a price tick while a target is being typed leaves the box and its text alone', () => {
+        const input = open();
+        input.value = '4';
+
+        // What the price store's change listener calls on every order book
+        store.prices['/items/cheese:0'] = { ask: 5_100_000, bid: 4_100_000, at: NOW };
+        panel.renderChips();
+
+        expect(chip().querySelector('input')).toBe(input);
+        expect(input.value).toBe('4');
+        expect(panel.watchlist[0]).not.toHaveProperty('target');
+
+        input.value = '4.2m';
+        input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        expect(panel.watchlist[0].target).toEqual({ side: 'ask', price: 4_200_000 });
+        // Closing the box draws the row again, on the price that arrived meanwhile
+        expect(chip().querySelector('input')).toBe(null);
+        expect(chip().textContent).toContain('5.1M');
+    });
+
     test('it opens once, however many times the button is pressed', () => {
         panel.renderChips();
         editButton().dispatchEvent(new window.MouseEvent('click', { bubbles: true }));

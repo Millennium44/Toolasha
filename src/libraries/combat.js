@@ -313,11 +313,12 @@ toolashaRoot.Debug = {
             return null;
         }
 
-        const zoneHrid = replayCheck.observed()?.zoneHrid || null;
+        const zoneHrid = replayCheck.simulated?.zoneHrid || null;
         const mismatches = zoneUptimeMismatches(real, {
-            zoneHrid,
+            ...replayCheck.simulated,
             gameData,
             segmentLoadouts: segments.map((entry) => entry.loadout ?? null),
+            segmentZones: segments.map((entry) => entry.combatZone ?? null),
         });
         if (mismatches.length) {
             console.warn(

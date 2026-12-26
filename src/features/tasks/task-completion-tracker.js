@@ -456,7 +456,9 @@ class TaskCompletionTracker {
      * @private
      */
     async _wire() {
-        const questsHandler = (data) => {
+        const questsHandler = (data, context) => {
+            // A late claim from the departing character's socket is not the arriving character's income
+            if (dataManager.isFromInitializedCharacter?.(context) === false) return;
             if (Array.isArray(data?.endCharacterQuests)) this.ingest(data.endCharacterQuests);
         };
         webSocketHook.on('quests_updated', questsHandler);
