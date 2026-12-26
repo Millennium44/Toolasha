@@ -192,6 +192,11 @@ An empty Basket B no longer shows up by itself. Press "+ Compare a second basket
 - A cowbell with no price is no longer treated as free, and a payment that went unanswered no longer sets the price of a later reroll.
 - It moves on when you cannot afford a task's reroll, instead of opening and closing its menu forever.
 
+### Upgrade searches stop sooner and lucky runs no longer win
+
+- With 15 or more options, ones clearly outside the top 5 stop early and are marked, and options that only change EXP need no simulation. Your build and every contender still run the full hours.
+- Close calls now add new random hours instead of repeating the first run. Rows still too close to call are marked "close".
+
 ### Combat Sim runs faster
 
 Simulations take less time with the same results, most of all for parties, dungeons and guild trials.
