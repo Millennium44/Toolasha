@@ -58,7 +58,7 @@ A new setting, off by default, fills an empty chat box with "/w Name " for the l
 
 ### Ask again before an alchemy action that loses coins
 
-A new setting, off by default, stops the first press of Start or Queue on an alchemy action that loses 10K coins an hour or more and says how much it loses. One more press goes ahead, so decomposing something you meant to transmute no longer slips through.
+A new setting, on by default, stops the first press of Start or Queue on an alchemy action that loses 10K coins an hour or more and says how much it loses. One more press goes ahead. Protected categories work the same way now: a second press or a double-click confirms, with no 3-second wait.
 
 ### Merged enhancing sessions keep every attempt across devices
 

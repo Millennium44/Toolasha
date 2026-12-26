@@ -776,12 +776,12 @@ export const settingsGroups = {
                 id: 'alchemyLossCheck',
                 label: 'Alchemy panel: Ask again before an action that loses coins',
                 type: 'checkbox',
-                default: false,
+                default: true,
                 needsPrices: true,
                 help:
-                    'Off by default because it holds a button press. When the Profitability figure loses 10K coins ' +
+                    'When the Profitability figure loses 10K coins ' +
                     'an hour or more, the first Start or Queue press says so and does nothing; press again within 15 ' +
-                    'seconds to go ahead. Notes unpriced outputs and estimated prices. Quiet without a figure.',
+                    'seconds, or double-click, to go ahead. Notes unpriced outputs and estimated prices. Quiet without a figure.',
             },
             alchemyItemSort: {
                 id: 'alchemyItemSort',
@@ -821,7 +821,7 @@ export const settingsGroups = {
                 label: 'Alchemy panel: Protect categories from accidental alchemy actions',
                 type: 'checkbox',
                 default: true,
-                help: 'Blocks alchemy action buttons for 3 seconds when the selected item belongs to a protected category. A shield icon appears in the alchemy panel to configure protected categories.',
+                help: 'Holds the first press of an alchemy action button when the selected item belongs to a protected category; a second press goes ahead. A shield icon appears in the alchemy panel to configure protected categories.',
                 requiresRefresh: true,
             },
             alchemyItemDimming: {
