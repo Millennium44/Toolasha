@@ -451,6 +451,58 @@ describe('compareRecording in trial mode', () => {
         expect(report.trialStats.reported).toEqual({ 'Character 999': { damage: 10, healing: 0, taken: 0 } });
     });
 
+    it('a rostered member neither engine credited counts as fully missed, not as no error', () => {
+        const report = compareRecording(
+            [
+                newGuildBattle(),
+                guildWarmup(0),
+                // Tib is measured exactly; Moo's 100 was never seen landing
+                guildTick({ 0: { cHP: 1000, cMP: 500, atkCounter: 1 } }, { 0: { cHP: 9900, dmgCounter: 1 } }, 100),
+                trialStatsMessage(
+                    [
+                        { trialHrid: '/guild_combat/badger', characterId: 101, damageDealt: 100 },
+                        { trialHrid: '/guild_combat/badger', characterId: 102, damageDealt: 100 },
+                    ],
+                    200
+                ),
+            ],
+            { mode: 'trial' }
+        );
+
+        expect(report.trialStats.errors.Moo).toMatchObject({
+            reportedDamage: 100,
+            measuredOurs: 0,
+            measuredPresence: 0,
+            relErrorOurs: 1,
+        });
+        expect(report.trialStats.meanAbsPercentOurs).toBeCloseTo(50, 5);
+        expect(report.trialStats.meanAbsPercentPresence).toBeCloseTo(50, 5);
+        expect(report.trialStats.unmatched).toEqual([]);
+    });
+
+    it('a member no roster named is left out of both sides of the headline, and listed', () => {
+        const report = compareRecording(
+            [
+                newGuildBattle(),
+                guildWarmup(0),
+                guildTick({ 0: { cHP: 1000, cMP: 500, atkCounter: 1 } }, { 0: { cHP: 9900, dmgCounter: 1 } }, 100),
+                trialStatsMessage(
+                    [
+                        { trialHrid: '/guild_combat/badger', characterId: 101, damageDealt: 80 },
+                        { trialHrid: '/guild_combat/badger', characterId: 999, damageDealt: 920 },
+                    ],
+                    200
+                ),
+            ],
+            { mode: 'trial' }
+        );
+
+        // 20 off on the 80 that can be compared, not 20 off on 1,000
+        expect(report.trialStats.meanAbsPercentOurs).toBeCloseTo(25, 5);
+        expect(report.trialStats.errors['Character 999']).toBeUndefined();
+        expect(report.trialStats.unmatched).toEqual(['Character 999']);
+    });
+
     it('opening Stats twice does not double what the game reported', () => {
         const stats = (damageDealt, at) =>
             trialStatsMessage([{ trialHrid: '/guild_combat/badger', characterId: 101, damageDealt }], at);
@@ -583,6 +635,39 @@ describe('compareRecording in trial mode', () => {
 
         // Tier 1's 100 is Tib's alone; tier 2's 100 is unresolved and split
         expect(report.players.Tib.ours).toBe(150);
+        expect(report.players.Moo.ours).toBe(50);
+    });
+
+    it('a reflect cast does not carry across a tier rollover to the slot’s new occupant', () => {
+        // Moo casts Spike Shell from slot 1, then tier 2 deals slot 1 to Tib well inside the
+        // 33 s window. Tib is hurt in a tick nothing else can place: no reflect is his, so the
+        // two present share it
+        const report = compareRecording(
+            [
+                newGuildBattle(), // tier 1: index 0 = Tib, index 1 = Moo
+                guildWarmup(0),
+                guildTick({ 1: { cHP: 900, cMP: 800, abilityHrid: '/abilities/spike_shell' } }, {}, 50),
+                newGuildBattle({
+                    players: [
+                        { character: { id: 102, name: 'Moo' }, currentHitpoints: 900, currentManapoints: 800 },
+                        { character: { id: 101, name: 'Tib' }, currentHitpoints: 1000, currentManapoints: 500 },
+                    ],
+                }),
+                guildTick(
+                    { 0: { cHP: 900, cMP: 800, atkCounter: 0 }, 1: { cHP: 1000, cMP: 500, atkCounter: 0 } },
+                    {},
+                    200
+                ),
+                guildTick(
+                    { 0: { cHP: 900, cMP: 800, atkCounter: 0 }, 1: { cHP: 950, cMP: 500, atkCounter: 0 } },
+                    { 0: { cHP: 9900, dmgCounter: 1 } },
+                    300
+                ),
+            ],
+            { mode: 'trial' }
+        );
+
+        expect(report.players.Tib.ours).toBe(50);
         expect(report.players.Moo.ours).toBe(50);
     });
 

@@ -1712,6 +1712,68 @@ describe('what the check simulates', () => {
         });
     });
 
+    describe('the recording in memory beside a sim of the largest saved sample', () => {
+        const spear = captureLoadoutSnapshot(loadout({ weapon: '/items/spear' }));
+        const sword = captureLoadoutSnapshot(loadout({ weapon: '/items/sword' }));
+        const FLY = { zoneHrid: '/actions/combat/fly', difficultyTier: 0 };
+        const unit = { combatDetails: { currentHitpoints: 100, attackAttemptCounter: 0, damageSplatCounter: 0 } };
+        const ticks = [
+            {
+                at: 0,
+                type: 'new_battle',
+                payload: { players: [unit], monsters: [{ ...unit, hrid: '/monsters/fly' }] },
+            },
+            {
+                at: 1000,
+                type: 'battle_updated',
+                payload: { mMap: { 0: { atkCounter: 1, isAutoAtk: true } }, pMap: { 0: { cHP: 90, dmgCounter: 1 } } },
+            },
+        ];
+
+        /** Check six saved spear fights in Fly T0 with one segment in the recorder */
+        async function uptimeWith(segment) {
+            const held = vi.spyOn(combatRecorder, 'sessionFile').mockReturnValue({
+                segments: [{ ticksIncluded: true, ticks, loadout: spear, combatZone: FLY, ...segment }],
+            });
+            game.simResult = simResult;
+            replayCheck.observations = [
+                evenObservation({
+                    fights: 6,
+                    loadout: structuredClone(spear),
+                    zoneHrid: FLY.zoneHrid,
+                    difficultyTier: 0,
+                }),
+            ];
+            try {
+                await replayCheck.check();
+                return replayCheck.uptime;
+            } finally {
+                held.mockRestore();
+            }
+        }
+
+        test('the same zone, tier and kit is decomposed', async () => {
+            const uptime = await uptimeWith({});
+            expect(uptime.mismatches).toBeUndefined();
+            expect(uptime.real.fights).toBe(1);
+        });
+
+        test('a segment that says neither where nor in what is still decomposed', async () => {
+            expect((await uptimeWith({ loadout: null, combatZone: null })).mismatches).toBeUndefined();
+        });
+
+        test('another kit than the one simulated is refused', async () => {
+            expect((await uptimeWith({ loadout: sword })).mismatches).toEqual(['kit']);
+        });
+
+        test('another tier or zone than the one simulated is refused', async () => {
+            expect((await uptimeWith({ combatZone: { ...FLY, difficultyTier: 2 } })).mismatches).toEqual(['place']);
+            expect((await uptimeWith({ combatZone: { ...FLY, zoneHrid: '/actions/combat/rat' } })).mismatches).toEqual([
+                'place',
+            ]);
+        });
+    });
+
     test('on the test server, the sim respawns a dead player in 15 s, as the recorded fights did', () => {
         // The engine keeps the live 150 s for modelling live characters; against test-server fights that
         // counted ~135 s of extra dead time per death and read as the real run hitting 7% harder (live, 12-05)

@@ -104,11 +104,16 @@ const SYNTHETIC_TICK_MS = 100;
  * are the two facts actually worth sharing, and are imported rather than
  * retyped.
  *
- * @returns {{note: function(Object, number): void, at: function(string, number): (string|null)}}
+ * @returns {{note: function(Object, number): void, at: function(string, number): (string|null),
+ *   clear: function(): void}}
  */
 function newReflectTracker() {
-    const casts = {};
+    let casts = {};
     return {
+        /** Forget every cast: a new wave deals the slots to other people */
+        clear() {
+            casts = {};
+        },
         /** @param {Object} pMap - This tick's players @param {number} now - Replay clock */
         note(pMap, now) {
             for (const [index, unit] of Object.entries(pMap || {})) {
@@ -384,17 +389,22 @@ function bankWave(bankedByName, players, names) {
 /**
  * A trial's per-player error against the game's own end-of-trial totals.
  *
+ * A member the roster named but neither engine credited measured nothing: a full miss, not an absent
+ * one. A reported name no roster ever stated cannot be compared at all and gets no row.
+ *
  * @param {Object} players - `report.players` in trial mode, name → `{name, ours, presence}`
  * @param {Object} reported - Name → `{damage, healing, taken}`, from `guild_trial_stats_updated`
+ * @param {Set<string>} rostered - Every name a `new_guild_battle` stated
  * @returns {Object} Name → `{reportedDamage, measuredOurs, measuredPresence, absErrorOurs,
  *   absErrorPresence, relErrorOurs, relErrorPresence}`; the two `rel*` fields are null when the
  *   game itself reported no damage for that name — a relative error against zero says nothing
  */
-function playerErrors(players, reported) {
+function playerErrors(players, reported, rostered) {
     const errors = {};
-    for (const row of Object.values(players)) {
-        const name = row.name;
-        if (!name || !(name in reported)) continue;
+    const measured = new Map(Object.values(players).map((row) => [row.name, row]));
+    for (const name of Object.keys(reported)) {
+        const row = measured.get(name) || (rostered.has(name) ? { ours: 0, presence: 0 } : null);
+        if (!row) continue;
         const reportedDamage = Number(reported[name]?.damage) || 0;
         const absErrorOurs = Math.abs(row.ours - reportedDamage);
         const absErrorPresence = Math.abs(row.presence - reportedDamage);
@@ -440,15 +450,16 @@ function median(values) {
  * @param {Object} players - `report.players`
  * @param {Object<string, Object>} reportedGroups - Trial key → name → `{damage, healing, taken}`
  * @param {string|null} encounter - The trial key this replay's own monsters resolved to
+ * @param {Set<string>} rostered - Every name a `new_guild_battle` stated
  * @returns {Object|null} The trial-stats report, or null when nothing was reported at all
  */
-function buildTrialStats(players, reportedGroups, encounter) {
+function buildTrialStats(players, reportedGroups, encounter, rostered) {
     const keys = Object.keys(reportedGroups);
     if (!keys.length) return null;
 
     const ownKey = encounter && reportedGroups[encounter] ? encounter : keys.length === 1 ? keys[0] : null;
     const reported = ownKey ? reportedGroups[ownKey] : null;
-    const errors = reported ? playerErrors(players, reported) : {};
+    const errors = reported ? playerErrors(players, reported, rostered) : {};
 
     const relOurs = Object.values(errors)
         .map((row) => row.relErrorOurs)
@@ -458,7 +469,8 @@ function buildTrialStats(players, reportedGroups, encounter) {
         .filter((value) => value !== null);
     const sumAbsOurs = Object.values(errors).reduce((total, row) => total + row.absErrorOurs, 0);
     const sumAbsPresence = Object.values(errors).reduce((total, row) => total + row.absErrorPresence, 0);
-    const sumReported = reported ? Object.values(reported).reduce((total, row) => total + (row.damage || 0), 0) : 0;
+    // Over the same members the errors cover: an unmatched one's damage here would read as measured exactly
+    const sumReported = Object.values(errors).reduce((total, row) => total + row.reportedDamage, 0);
 
     return {
         encounter: ownKey,
@@ -468,8 +480,10 @@ function buildTrialStats(players, reportedGroups, encounter) {
         otherEncounters: keys.filter((key) => key !== ownKey),
         reported,
         errors,
+        // Reported names no roster stated, so nothing here can be compared with them
+        unmatched: Object.keys(reported || {}).filter((name) => !Object.hasOwn(errors, name)),
         // The headline figure: total absolute error over the total the game
-        // itself reported — not an average of per-player percentages, which a
+        // itself reported for the members compared — not an average of per-player percentages, which a
         // handful of tiny-damage players can swing wildly on their own
         meanAbsPercentOurs: sumReported > 0 ? (sumAbsOurs / sumReported) * 100 : null,
         meanAbsPercentPresence: sumReported > 0 ? (sumAbsPresence / sumReported) * 100 : null,
@@ -583,6 +597,7 @@ export function compareRecording(ticks, { maxSamples = MAX_SAMPLES, mode = 'pers
                 obs.dmg = {};
                 obs.hp = {};
                 obs.lastSwingTick = {};
+                reflectTracker.clear();
             }
             battles += 1;
             sawBattle = true;
@@ -753,6 +768,8 @@ export function compareRecording(ticks, { maxSamples = MAX_SAMPLES, mode = 'pers
         adjudication,
         grouping,
         samples,
-        trialStats: trial ? buildTrialStats(finalPlayers, reportedGroups, encounter) : null,
+        trialStats: trial
+            ? buildTrialStats(finalPlayers, reportedGroups, encounter, new Set(Object.values(namesByCharacterId)))
+            : null,
     };
 }
