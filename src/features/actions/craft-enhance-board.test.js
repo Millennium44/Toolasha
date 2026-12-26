@@ -14,6 +14,7 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { resetSpriteSheetCache } from '../../utils/overlay-format.js';
 
 const state = vi.hoisted(() => ({
+    listeners: new Map(),
     rows: [],
     rankCalls: [],
     cleared: 0,
@@ -34,6 +35,10 @@ vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (key) => state.settings[key],
         getSettingValue: (key, fallback) => (key in state.settings ? state.settings[key] : fallback),
+        onSettingChange: (key, callback) => {
+            state.listeners.set(key, callback);
+            return () => state.listeners.delete(key);
+        },
         setSettingValue: (key, value) => {
             state.setCalls.push([key, value]);
             state.settings[key] = value;
@@ -181,7 +186,8 @@ beforeEach(() => {
     state.rankCalls = [];
     state.cleared = 0;
     state.setCalls = [];
-    state.settings = { actions_craftEnhance: true };
+    // The capping cases are written against the whole traded volume, so their arithmetic reads plainly
+    state.settings = { actions_craftEnhance: true, profitCalc_liquidityShare: 100 };
     state.ironCow = false;
     state.volume = {};
     state.volumeCalls = [];
@@ -1127,6 +1133,34 @@ describe('the best level column', () => {
     });
 });
 
+describe("the player's share of the traded volume", () => {
+    const hourCell = () => state.panel.panel.querySelectorAll('[data-ce-row$="/sword"] td')[7];
+
+    test('is a quarter by default, said in the hover, and a change redraws from the volumes already held', async () => {
+        delete state.settings.profitCalc_liquidityShare;
+        state.volume = { '/items/sword': { unitsPerDay: 96, known: true } };
+        openBoard();
+        await flush();
+        await flush();
+
+        // A quarter of 96 a day is 1 an hour, at 5170 each
+        expect(hourCell().textContent).toBe('5.2K');
+        expect(hourCell().title).toContain('your 25% share is 1 an hour');
+        const looked = state.volumeCalls.length;
+
+        state.settings.profitCalc_liquidityShare = 50;
+        state.listeners.get('profitCalc_liquidityShare')();
+        await flush();
+
+        expect(hourCell().textContent).toBe('10.3K');
+        expect(hourCell().title).toContain('your 50% share is 2 an hour');
+        expect(state.volumeCalls).toHaveLength(looked);
+
+        board.disable();
+        expect(state.listeners.has('profitCalc_liquidityShare')).toBe(false);
+    });
+});
+
 describe('the best level column and the volume cap', () => {
     const cellOf = (name, attr) => state.panel.panel.querySelector(`[data-ce-row$="/${name}"] [${attr}]`);
     const sweepRow = (bestLevel) => {
@@ -1150,7 +1184,7 @@ describe('the best level column and the volume cap', () => {
         expect(best.getAttribute('data-ce-capped')).toBe('true');
         expect(best.textContent).toBe('+5 5.2K');
         expect(best.textContent.split(' ')[1]).toBe(hour.textContent);
-        expect(best.title).toContain('+5: 5.2K an hour, held to about 24 traded a day (uncapped 193.9K)');
+        expect(best.title).toContain('+5: 5.2K an hour, held to 100% of about 24 traded a day (uncapped 193.9K)');
     });
 
     test('a best level below +N stays uncapped, and the hover says why', async () => {
@@ -1162,7 +1196,7 @@ describe('the best level column and the volume cap', () => {
         const best = cellOf('sword', 'data-ce-best');
         expect(best.hasAttribute('data-ce-capped')).toBe(false);
         expect(best.textContent).toBe('+1 193.9K');
-        expect(best.title).toContain('+5: 0 an hour, held to about 0 traded a day (uncapped 1.0K)');
+        expect(best.title).toContain('+5: 0 an hour, held to 100% of about 0 traded a day (uncapped 1.0K)');
     });
 
     test('an unknown or pending volume leaves a best +N uncapped', async () => {
@@ -1223,7 +1257,7 @@ describe('the best level looks at the usual sale levels and each one volume', ()
         await flush();
         await flush();
         expect(bestCell().getAttribute('data-ce-capped')).toBe('true');
-        expect(bestCell().title).toContain('held to about 24 traded a day');
+        expect(bestCell().title).toContain('held to 100% of about 24 traded a day');
         expect(bestCell().title).not.toContain('+1:');
     });
 

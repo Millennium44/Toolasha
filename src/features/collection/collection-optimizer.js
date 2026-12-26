@@ -126,7 +126,7 @@ export function realizedSalePrice(hrid, isContainer = () => false) {
 
 /**
  * How many units of an item the market takes from one character in a week:
- * the shared liquidity bound ({@link capProfitRateCached}: a quarter of the
+ * the shared liquidity bound ({@link capProfitRateCached}: the player's share of the
  * measured daily volume) over the planner's horizon. Only volumes already
  * measured count, so nothing here starts a lookup; an unmeasured item, the
  * liquidity cap switched off, or an Iron Cow (which sells to the vendor) is
@@ -257,8 +257,8 @@ function isPatientBuy(hrid) {
 /**
  * What buying a quantity of a route's source costs ({@link buyCost}): up the
  * cached book from the route's quote, and no more than a week's traded volume
- * ({@link weeklySellable} — the same measured bound as selling, either way a
- * quarter of what trades). A quote below the best listed ask is a patient buy
+ * ({@link weeklySellable} — the same measured bound as selling, either way the
+ * player's share of what trades). A quote below the best listed ask is a patient buy
  * (a bid, a tick above it): it waits in the queue instead of taking listings, so
  * the cached asks do not price it and the week's volume is its bound.
  * @param {{hrid: string, ask: number}} purchase - The source and the quote the route was priced at (`ask` is
@@ -1394,6 +1394,13 @@ class CollectionOptimizer {
         for (const key of ['profitCalc_pricingMode', ...PATIENT_TICK_SETTING_KEYS]) {
             this.unregisterHandlers.push(config.onSettingChange(key, repriceRoutes));
         }
+        // The market share bounds what the ranking and a plan sell and buy, read as they are drawn
+        this.unregisterHandlers.push(
+            config.onSettingChange('profitCalc_liquidityShare', () => {
+                const panel = document.querySelector(`.${PANEL_CLASS}`);
+                if (panel) this.render(panel);
+            })
+        );
 
         const open = this.findVisiblePanel();
         if (open) this.mount(open);

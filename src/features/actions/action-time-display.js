@@ -2184,6 +2184,7 @@ class ActionTimeDisplay {
                 ...PATIENT_TICK_SETTING_KEYS,
                 IRONCOW_VALUATION_SETTING,
                 'profitCalc_excludeSellTax',
+                'profitCalc_liquidityShare',
             ];
             for (const key of actionBarSettings) {
                 config.onSettingChange(key, (newValue) => {

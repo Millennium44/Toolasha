@@ -119,6 +119,7 @@ export function stateFingerprint(
         // "Direct recipe only" overrides the crafted upgrade item in the calculator
         config.getSetting('itemTooltip_detailedProfitFlat') ? 'flat' : '',
         liquidityCapEnabled() ? 'cap' : 'nocap',
+        config.getSettingValue('profitCalc_liquidityShare', 25),
         testerShopEnabled() ? 'tester' : 'market',
         // The patient tick moves every profit-context price a row is built from
         isPatientTickOn('buy') ? 'tick-buy' : '',

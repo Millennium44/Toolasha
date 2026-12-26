@@ -1135,6 +1135,7 @@ describe('hints on the game achievement cards', () => {
             'market_historyVolumeFromMooket2',
             'market_pooledHistory',
             'profitCalc_liquidityCap',
+            'profitCalc_liquidityShare',
             'profitCalc_patientTickBuy',
             'profitCalc_patientTickSell',
             'profitCalc_pricingMode',

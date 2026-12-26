@@ -30,6 +30,8 @@ vi.mock('../core/config.js', () => ({
     default: {
         getSetting: (key, defaultValue = false) =>
             Object.hasOwn(settings.map, key) ? settings.map[key] : defaultValue,
+        getSettingValue: (key, defaultValue = null) =>
+            Object.hasOwn(settings.map, key) ? settings.map[key] : defaultValue,
     },
 }));
 
@@ -64,7 +66,7 @@ vi.mock('../features/market/mooket/market-history-api.js', () => ({
     },
 }));
 
-const { resetLiquidityCache, LIQUIDITY_SHARE } = await import('../features/planner/market-liquidity.js');
+const { resetLiquidityCache } = await import('../features/planner/market-liquidity.js');
 const {
     LIQUIDITY_CAP_SETTING,
     liquidityCapEnabled,
@@ -188,7 +190,7 @@ describe('capProfitRate', () => {
         });
 
         // 0.25 of 1/7 a day, over 24 hours, against 500/hr wanted
-        const allowedPerHour = (LIQUIDITY_SHARE * (1 / 7)) / 24;
+        const allowedPerHour = (0.25 * (1 / 7)) / 24;
         expect(bounded.capped).toBe(true);
         expect(bounded.goldPerHour).toBeCloseTo(134_300_000_000 * (allowedPerHour / 500), 3);
         expect(bounded.goldPerHour).toBeLessThan(1_000_000);
@@ -769,5 +771,22 @@ describe('liquidityMarkerHtml', () => {
 
         expect(html).not.toContain('"><img');
         expect(html).toContain('&quot;&gt;&lt;img');
+    });
+});
+
+describe("the player's share of the traded volume", () => {
+    const rate = { goldPerHour: 1000, sells: [{ itemHrid: '/items/log', unitsPerHour: 100 }] };
+
+    test('bounds the fetched and the cached rate alike, and follows the setting without a new lookup', async () => {
+        history.rows = { '/items/log': tradedAt(240) };
+
+        // 240 a day is 10 an hour; a quarter of that against 100 an hour made
+        expect((await capProfitRate(rate)).goldPerHour).toBeCloseTo(25, 6);
+        const looked = history.calls.length;
+
+        settings.map.profitCalc_liquidityShare = 50;
+        expect((await capProfitRate(rate)).goldPerHour).toBeCloseTo(50, 6);
+        expect(capProfitRateCached(rate).goldPerHour).toBeCloseTo(50, 6);
+        expect(history.calls).toHaveLength(looked);
     });
 });

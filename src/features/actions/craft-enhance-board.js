@@ -33,6 +33,7 @@ import { createPanel } from '../../utils/simple-panel.js';
 import { GAME_COLORS, styleGameButton } from '../../utils/game-look.js';
 import { navigateToAction, navigateToItem } from '../../utils/item-navigation.js';
 import { itemDailyVolume } from '../../utils/liquidity-cap.js';
+import { liquidityShare } from '../planner/market-liquidity.js';
 import { itemLabel } from '../../utils/overlay-format.js';
 import { getIconHref, getSkillHridFromIconHref } from '../../utils/game-lookups.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
@@ -73,6 +74,9 @@ const VOLUME_ROWS = 40;
 const NOT_LOOKED_UP_NOTE =
     `Traded volume is looked up for the first ${VOLUME_ROWS} rows only, so this row's hourly figures are not held to ` +
     'what the market trades. Filter or sort the table to bring it up.';
+
+/** The share of an item's traded volume the hourly figures assume you sell, as the hovers say it */
+const shareText = () => `${Math.round(liquidityShare() * 10000) / 100}%`;
 
 /** The skills whose pages carry the button: the ones that make gear */
 const BUTTON_SKILLS = PRODUCTION_SKILLS.filter((skill) =>
@@ -195,11 +199,11 @@ function profitPerHourCell(level, volume, atLevel, sweepEntry = null) {
  */
 function cappedNote(level, volume, cap, atLevel, bestUncapped) {
     const head = cap.capped
-        ? `Capped by the market: about ${Math.round(volume.unitsPerDay)} traded a day at +${atLevel} ` +
-          `(${Math.round(cap.unitsPerHourCap * 100) / 100} an hour), fewer than the ` +
+        ? `Capped by the market: about ${Math.round(volume.unitsPerDay)} traded a day at +${atLevel}, and your ` +
+          `${shareText()} share is ${Math.round(cap.unitsPerHourCap * 100) / 100} an hour, fewer than the ` +
           `${Math.round(level.unitsPerHour * 100) / 100} an hour you could make.\n`
-        : `Held to the market: about ${Math.round(volume.unitsPerDay)} traded a day at +${atLevel}; ` +
-          'another route earns more an hour once the volume is counted.\n';
+        : `Held to your ${shareText()} share of about ${Math.round(volume.unitsPerDay)} traded a day at ` +
+          `+${atLevel}; another route earns more an hour once the volume is counted.\n`;
     return `${head}Uncapped: ${formatKMB(Math.round(bestUncapped ?? cap.uncappedPerHour))} an hour. Sorting uses the uncapped figure.`;
 }
 
@@ -228,14 +232,15 @@ function bestLevelCell(row, volumeOf) {
         else if (item.volumeState === 'unknown') volumeNote = ' (volume unknown)';
         const volume = volumeOf(item.level);
         const figure = cap.capped
-            ? `${formatKMB(Math.round(cap.profitPerHour))} an hour, held to about ${Math.round(volume.unitsPerDay)} ` +
-              `traded a day (uncapped ${formatKMB(Math.round(cap.uncappedPerHour))})`
+            ? `${formatKMB(Math.round(cap.profitPerHour))} an hour, held to ${shareText()} of about ` +
+              `${Math.round(volume.unitsPerDay)} traded a day (uncapped ${formatKMB(Math.round(cap.uncappedPerHour))})`
             : `${formatKMB(Math.round(entry.profitPerHour))} an hour`;
         return `+${item.level}: ${figure}${route}${volumeNote}${mark}`;
     });
     const note =
         'Each level is crafted, enhanced from +0 and sold at that level, on the route with the best hour. Only +0, the ' +
-        'usual breakpoints and the target are considered, each held to the volume the market trades at that level.';
+        `usual breakpoints and the target are considered, each held to your ${shareText()} share of the volume ` +
+        'traded at that level.';
     if (!best) {
         const td = cell('—', { textAlign: 'right', color: MUTED });
         td.setAttribute('data-ce-missing', 'true');
@@ -410,6 +415,9 @@ class CraftEnhanceBoard {
         if (!craftEnhanceAvailable()) return;
         this.initialized = true;
 
+        // Volumes are cached uncapped and capped as they are drawn, so a new share only needs a redraw
+        this.offShareChange = config.onSettingChange?.('profitCalc_liquidityShare', () => this.panel?.render());
+
         this.panel = createPanel({
             id: PANEL_ID,
             title: 'Craft & Enhance',
@@ -442,6 +450,8 @@ class CraftEnhanceBoard {
             unregisterCommand(COMMAND_NAME);
             this.unregisterTitleObserver?.();
             this.unregisterTitleObserver = null;
+            this.offShareChange?.();
+            this.offShareChange = null;
             document.querySelectorAll(`.${OPEN_BUTTON_CLASS}`).forEach((button) => button.remove());
             this.panel?.destroy();
         } catch (error) {
@@ -1140,7 +1150,8 @@ class CraftEnhanceBoard {
                 ? NOT_LOOKED_UP_NOTE
                 : 'Looking up traded volume'
             : volume.known
-              ? `About ${Math.round(volume.unitsPerDay)} traded a day at +${target}`
+              ? `About ${Math.round(volume.unitsPerDay)} traded a day at +${target}; hourly figures assume you ` +
+                `sell ${shareText()} of it`
               : 'Traded volume could not be measured (not a measured 0)';
         tr.appendChild(volumeCell);
 

@@ -6,7 +6,8 @@
  * and a sunk input (a deliberate 0) is a different thing from an unpriced one.
  */
 
-import { describe, test, expect } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach } from 'vitest';
+import config from '../../core/config.js';
 import {
     OWNED_MODES,
     arrangeCraftEnhanceRows,
@@ -85,6 +86,16 @@ const gameData = {
 };
 
 const index = buildDungeonInputIndex(gameData);
+
+/** The share of traded volume one seller takes, as the setting stores it */
+const setShare = (value) => {
+    config.settingsMap.profitCalc_liquidityShare = { id: 'profitCalc_liquidityShare', type: 'number', value };
+};
+// The capping cases below are written against the whole traded volume, so their arithmetic reads plainly
+beforeEach(() => setShare(100));
+afterEach(() => {
+    delete config.settingsMap.profitCalc_liquidityShare;
+});
 
 describe('buildDungeonInputIndex', () => {
     test('a dungeon reward chest, its contents and the chests inside it are drops; coins and ordinary zones are not', () => {
@@ -1514,6 +1525,28 @@ describe('capProfitByVolume', () => {
         );
         expect(unpriced).toEqual(expect.objectContaining({ capped: false, profitPerHour: null }));
         expect(capProfitByVolume(null, volume).profitPerHour).toBeNull();
+    });
+});
+
+describe("capProfitByVolume and the player's share of the volume", () => {
+    const level = { status: 'ok', profitPerUnit: 200, unitsPerHour: 50, profitPerHour: 10000 };
+    const volume = { known: true, unitsPerDay: 240 };
+
+    test('a quarter by default, not the whole day', () => {
+        delete config.settingsMap.profitCalc_liquidityShare;
+        expect(capProfitByVolume(level, volume)).toEqual({
+            capped: true,
+            profitPerHour: 500,
+            uncappedPerHour: 10000,
+            unitsPerHourCap: 2.5,
+        });
+    });
+
+    test('follows the setting, and a measured 0 is still 0', () => {
+        setShare(50);
+        expect(capProfitByVolume(level, volume).profitPerHour).toBe(1000);
+        expect(capProfitByVolume(level, { known: true, unitsPerDay: 0 }).profitPerHour).toBe(0);
+        expect(capProfitByVolume(level, { known: false, unitsPerDay: 0 }).capped).toBe(false);
     });
 });
 

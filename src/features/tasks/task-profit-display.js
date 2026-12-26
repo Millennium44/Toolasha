@@ -709,6 +709,10 @@ class TaskProfitDisplay {
 
         // Which tier an estimate uses changed: redo the open ones at the tier it now picks
         config.onSettingChange('taskCombatGoTier', () => this._retierOpenCombatEstimates({ all: true }));
+        // Best tier scores each tier's volume-capped profit; the other modes do not read it
+        config.onSettingChange('profitCalc_liquidityShare', () => {
+            if (goTierMode() === GO_TIER_BEST) this._retierOpenCombatEstimates({ all: true });
+        });
 
         // An open zone result's summary quotes this coverage; redraw it from
         // the cached sim, the same way a progress change does

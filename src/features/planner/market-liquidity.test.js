@@ -12,7 +12,8 @@
  * so a change to either shows up here as a changed verdict.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import config from '../../core/config.js';
 
 const history = vi.hoisted(() => ({
     rows: {},
@@ -82,7 +83,7 @@ const {
     applyInputNote,
     applyLiquidityLimits,
     resetLiquidityCache,
-    LIQUIDITY_SHARE,
+    liquidityShare,
     LIQUIDITY_HORIZON_DAYS,
     volumeCooldownMs,
 } = await import('./market-liquidity.js');
@@ -240,8 +241,8 @@ describe('measuring how fast an item sells', () => {
         history.rows['/items/log'] = tradedAt(240);
         const volume = await dailyVolume('/items/log');
 
-        expect(absorbablePerHour(volume)).toBeCloseTo((LIQUIDITY_SHARE * 240) / 24, 9);
-        expect(LIQUIDITY_SHARE).toBeLessThan(1);
+        expect(absorbablePerHour(volume)).toBeCloseTo((0.25 * 240) / 24, 9);
+        expect(liquidityShare()).toBe(0.25);
     });
 });
 
@@ -285,7 +286,7 @@ describe('bounding a rate by its slowest-selling output', () => {
         const bounded = await applySellLimit(charm());
 
         // 0.25 of 1/7 a day, spread over 24 hours, against 500 an hour wanted
-        const allowedPerHour = (LIQUIDITY_SHARE * (1 / 7)) / 24;
+        const allowedPerHour = (0.25 * (1 / 7)) / 24;
         expect(bounded.goldPerHour).toBeCloseTo(134_300_000_000 * (allowedPerHour / 500), 3);
         expect(bounded.goldPerHour).toBeLessThan(1_000_000);
     });
@@ -544,7 +545,7 @@ describe('measuring several outputs without serializing the network', () => {
         // the broken one reads as "no volume known" (Infinity allowed), so it
         // never competes to bind and never rejects the pool it shares with others.
         expect(binding.itemHrid).toBe('/items/log');
-        expect(throttle).toBeCloseTo((LIQUIDITY_SHARE * (1 / 7)) / 24 / 500, 9);
+        expect(throttle).toBeCloseTo((0.25 * (1 / 7)) / 24 / 500, 9);
 
         const broken = await dailyVolume('/items/broken');
         expect(broken.known).toBe(false);
@@ -988,5 +989,37 @@ describe("mooket I with mooket II's volume merged in", () => {
         history.variant = undefined;
         history.pending.forEach((request) => request.resolve());
         expect((await started).known).toBe(false);
+    });
+});
+
+describe('liquidityShare', () => {
+    const withSetting = (value) => {
+        config.settingsMap.profitCalc_liquidityShare = { id: 'profitCalc_liquidityShare', type: 'number', value };
+    };
+    afterEach(() => {
+        delete config.settingsMap.profitCalc_liquidityShare;
+    });
+
+    test('is a quarter when the setting is missing or unusable', () => {
+        expect(liquidityShare()).toBe(0.25);
+        for (const value of [undefined, null, NaN, 0, -5, 0.5, 101, '', 'half', Infinity]) {
+            withSetting(value);
+            expect(liquidityShare()).toBe(0.25);
+        }
+    });
+
+    test('takes a percent from 1 to 100, as a number or as typed text', () => {
+        for (const [value, share] of [
+            [1, 0.01],
+            [50, 0.5],
+            ['40', 0.4],
+            [100, 1],
+        ]) {
+            withSetting(value);
+            expect(liquidityShare()).toBe(share);
+            expect(absorbablePerHour({ known: true, unitsPerDay: 2400 })).toBeCloseTo(100 * share, 9);
+        }
+        expect(absorbablePerHour({ known: true, unitsPerDay: 0 })).toBe(0);
+        expect(absorbablePerHour({ known: false, unitsPerDay: 0 })).toBe(Infinity);
     });
 });

@@ -30,13 +30,13 @@
  *
  * ## The two judgement calls, and why
  *
- * **You are not the only seller.** {@link LIQUIDITY_SHARE} is the fraction of
- * observed trade this character is assumed to be able to capture. A quarter is
- * already aggressive — it says one in every four units traded market-wide is
- * yours — and anything higher is not a share of the market, it is a claim to
- * *be* the market. It is deliberately a single constant rather than something
- * clever about spreads: the point is a sanity bound, and a bound nobody can
- * explain is worse than a blunt one.
+ * **You are not the only seller.** {@link liquidityShare} is the fraction of
+ * observed trade this character is assumed to be able to capture: the player's
+ * {@link LIQUIDITY_SHARE_SETTING}, a quarter unless changed. A quarter is already
+ * aggressive — it says one in every four units traded market-wide is yours. It is
+ * deliberately one number for every profit/hr rather than something clever about
+ * spreads: the point is a sanity bound, and a bound nobody can explain is worse
+ * than a blunt one.
  *
  * **A week is the horizon.** {@link LIQUIDITY_HORIZON_DAYS} is how far ahead a
  * total is allowed to count. A windfall you can only unwind over eight months
@@ -58,6 +58,7 @@
  *   way to zero if the pool watched the item for a month and saw nothing.
  */
 
+import config from '../../core/config.js';
 import { marketHistoryAPI as liveMarketHistoryAPI } from '../../utils/bundle-bridge.js';
 import { buildHistorySeries, hasVolumeReading, sourceId as sourceIdOf } from '../market/mooket/market-history-data.js';
 import { runPool } from '../../utils/async-pool.js';
@@ -99,11 +100,21 @@ export function volumeCooldownMs() {
 /** How much history to average over. Long enough that a quiet week is not a verdict. */
 export const LIQUIDITY_WINDOW_DAYS = 30;
 
+/** The setting holding the share of an item's observed trade one character can take, in percent */
+export const LIQUIDITY_SHARE_SETTING = 'profitCalc_liquidityShare';
+
+/** That share when the setting is missing or unusable, in percent */
+const DEFAULT_SHARE_PERCENT = 25;
+
 /**
  * The share of an item's observed trade one character is assumed to be able to take.
- * See the module doc: a quarter is already a strong claim.
+ * Read from the setting on every call: every bundle carrying this module must answer alike.
+ * @returns {number} A fraction from 0.01 to 1; a quarter when the setting is missing or out of range
  */
-export const LIQUIDITY_SHARE = 0.25;
+export function liquidityShare() {
+    const percent = Number(config.getSettingValue(LIQUIDITY_SHARE_SETTING, DEFAULT_SHARE_PERCENT));
+    return (percent >= 1 && percent <= 100 ? percent : DEFAULT_SHARE_PERCENT) / 100;
+}
 
 /** How far ahead a total is allowed to count as realizable */
 export const LIQUIDITY_HORIZON_DAYS = 7;
@@ -275,7 +286,7 @@ export async function dailyVolume(itemHrid, enhancementLevel = 0) {
  */
 export function absorbablePerHour(volume) {
     if (!volume?.known) return Number.POSITIVE_INFINITY;
-    return (LIQUIDITY_SHARE * Math.max(0, volume.unitsPerDay)) / 24;
+    return (liquidityShare() * Math.max(0, volume.unitsPerDay)) / 24;
 }
 
 /**
@@ -746,7 +757,7 @@ export async function applyLiquidityLimits(rates, { onProgress } = {}) {
 }
 
 export default {
-    LIQUIDITY_SHARE,
+    liquidityShare,
     LIQUIDITY_HORIZON_DAYS,
     LIQUIDITY_WINDOW_DAYS,
     dailyVolume,

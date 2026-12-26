@@ -2816,6 +2816,19 @@ export const settingsGroups = {
                     '"vol-capped" marker. Needs Market price history data. Iron Cow is never capped. Turn off to see ' +
                     'raw rates.',
             },
+            profitCalc_liquidityShare: {
+                id: 'profitCalc_liquidityShare',
+                label: "Profit/hr: share of an item's daily volume you can sell (%)",
+                type: 'number',
+                default: 25,
+                min: 1,
+                max: 100,
+                step: 1,
+                help:
+                    "The percent of each item's daily market volume that volume-capped profit/hr, the Goal Planner " +
+                    'and Craft & Enhance assume you can sell. Lower caps harder. The Dungeon shop planner has its ' +
+                    'own setting.',
+            },
             profitCalc_customPriceOverrides: {
                 id: 'profitCalc_customPriceOverrides',
                 label: 'Custom price overrides',
