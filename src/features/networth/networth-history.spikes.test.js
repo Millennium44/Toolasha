@@ -93,3 +93,40 @@ describe('a real balance is never left out', () => {
         expect(networthHistory.hiddenReadings()).toBe(0);
     });
 });
+
+describe('a reading priced before the value map arrived', () => {
+    const reading = (total, marketValuesMissing) => ({
+        totalNetworth: total,
+        marketValuesMissing,
+        coins: 0,
+        currentAssets: {
+            inventory: { value: total, breakdown: [] },
+            equipped: { value: 0, breakdown: [] },
+            listings: { value: 0, breakdown: [] },
+        },
+        fixedAssets: {
+            houses: { totalCost: 0, breakdown: [] },
+            abilities: { totalCost: 0, breakdown: [] },
+            abilityBooks: { totalCost: 0, breakdown: [] },
+        },
+    });
+    const take = (data, hourly = true) => {
+        networthHistory.networthFeature = { currentData: data };
+        return networthHistory.takeSnapshot(false, hourly);
+    };
+
+    test('is not recorded; the next one with the map is', async () => {
+        await take(reading(SPIKE, true), false);
+        await take(reading(SPIKE, true));
+        expect(networthHistory.history).toEqual([]);
+        await take(reading(REAL, false));
+        expect(networthHistory.history.map((point) => point.total)).toEqual([REAL]);
+    });
+
+    test('is not recorded however many hours the map takes', async () => {
+        for (let hour = 0; hour < 6; hour += 1) await take(reading(SPIKE, true));
+        expect(networthHistory.history).toEqual([]);
+        await take(reading(REAL, false));
+        expect(networthHistory.history).toHaveLength(1);
+    });
+});

@@ -748,6 +748,10 @@ class NetworthHistory {
         // here would draw a cliff on the chart and a day's loss of everything
         // on the calendar, and the next reading would book it all back as gain
         if (data.unavailable) return;
+        // Priced before the game's value map arrived: listings far outside their tradable range were taken at face
+        // value, and the point can come out thousands of times too high. Never forced, unlike unpriced chests, which
+        // only read low. The map's arrival reprices by itself, and the next hourly reading takes the point
+        if (data.marketValuesMissing) return;
         // Priced while the exclusion list was still unread: excluded items are counted, so the point would be
         // inflated. Priced while the chest calculator was rebuilding: held chests are 0, and a setting-change
         // marker measured from that would be wrong for good. Wait, reprice, and take the point then. A list

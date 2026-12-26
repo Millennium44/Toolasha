@@ -7,7 +7,7 @@
  * worker, and which items get priced at all.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { buildPlacedListing, buildFilledBuyUncollected, buildCollectedBuy } from '../../__fixtures__/wire/market.js';
 
 const mocks = vi.hoisted(() => ({
@@ -3169,5 +3169,32 @@ describe('a tradable chest valued on its contents owes no second market fee', ()
 
         expect(result.marketTax).toBeGreaterThan(0);
         expect(result.currentAssets.listings.breakdown[0].value).toBeLessThan(10000);
+    });
+});
+
+describe('a run made before the game value map arrived says so', () => {
+    beforeEach(() => {
+        mocks.combinedData = { characterItems: [], itemDetailMap: {} };
+        mocks.marketValues = null;
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    test('missing while the game offers a map and has sent none, not once it lands', async () => {
+        vi.stubGlobal('localStorageUtil', { getMarketItemValues: () => mocks.marketValues });
+        expect((await calculateNetworth()).marketValuesMissing).toBe(true);
+
+        mocks.marketValues = { marketValuesVersion: 1, marketItemValues: { '/items/wood': { 0: 1000 } } };
+        _resetMarketValues();
+        expect((await calculateNetworth()).marketValuesMissing).toBe(false);
+    });
+
+    test('a map in a shape this build cannot read is not waited for', async () => {
+        vi.stubGlobal('localStorageUtil', { getMarketItemValues: () => mocks.marketValues });
+        mocks.marketValues = { renamed: {} };
+        expect((await calculateNetworth()).marketValuesMissing).toBe(false);
+    });
+
+    test('a game that offers no map is not waited for', async () => {
+        expect((await calculateNetworth()).marketValuesMissing).toBe(false);
     });
 });
