@@ -724,12 +724,16 @@ const pendingDisplacedDeletes = new Map();
  * Retry the displaced-key deletes an earlier pull could not land, for a pull that settles without applying
  * anything (same content, not newer, in step), which would otherwise never reach the retry in `applyPayload`.
  * @returns {Promise<number>} How many deletes are still outstanding
+ * @param {Array<{store: string, key: string}>} [deletedOut] - Takes the records whose delete landed now
  */
-export async function retryPendingDisplacedDeletes() {
+export async function retryPendingDisplacedDeletes(deletedOut) {
     for (const [id, { store, key }] of [...pendingDisplacedDeletes.entries()]) {
         try {
             const deleted = await storage.delete(key, store, { bypassRestoreLatch: true });
-            if (deleted !== false) pendingDisplacedDeletes.delete(id);
+            if (deleted !== false) {
+                pendingDisplacedDeletes.delete(id);
+                deletedOut?.push({ store, key });
+            }
         } catch (error) {
             console.warn('[Sync] Retrying a displaced-key delete failed:', error);
         }
@@ -1839,6 +1843,7 @@ export async function applyPayload(
             writtenWholeKeys,
             latched,
             latchedKeys,
+            deleted: deletedKeys,
             exportedAt: payload?.exportedAt ?? null,
             applied,
         };

@@ -6,6 +6,53 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Trial records and cleared notices sync properly
+
+- A sync no longer drops guild trials this device recorded, and a trial two devices could not name alike is counted once.
+- Notices you cleared stay cleared after several clears and in every open tab, and a clear no longer drops ones you have not seen.
+- Trial records and cleared notices stop uploading once your devices agree. Update all your devices together: one still on an older version can lose an old trial.
+
+### Best Items says why there is no catalyst and when volume is unknown
+
+- Hover the dash in the Catalyst column to see why none is picked, such as success already being 100%.
+- With the volume cap on, a row whose sales have no market volume to check against is marked "volume unknown", since its profit may not be reachable.
+
+### The reroll walk spends only what you meant
+
+- A double click on the trash step no longer also confirms the discard.
+- It uses a task's free MooPass reroll before offering to discard the task, and counts one that brings the same task back.
+- A cowbell with no price is no longer treated as free, and a payment that went unanswered no longer sets the price of a later reroll.
+- It moves on when you cannot afford a task's reroll, instead of opening and closing its menu forever.
+
+### Labyrinth supplies count the tier you picked
+
+- Between runs, the Path planner and restock list count only the torch, shroud and beacon picked for your next run, up to what an entry carries. They say so when none is picked.
+- The price of missing supplies stops at what the next entry can carry.
+- A supply your recent runs never used no longer reads "0 runs".
+
+### Upgrade costs no longer lean on a lone bid
+
+- Upgrade rows and the enhancing panel, tracker and tooltip no longer price a +N copy nobody sells at a single low bid.
+- A +0 cape is priced from the token shop that sells it, and a worn one the market does not take no longer counts as gold back.
+- Lab upgrade costs name the piece being sold, include its resale, and say when that was capped.
+- A guild shrine with no price sorts last by cost instead of first, and the ROI of a partly priced one that loses profit reads ≥.
+
+### Goal Planner, Iron Bell and Gold Sources figures
+
+- The Goal Planner no longer counts the market twice for an alchemy output listed twice, such as the lower charm from a decomposed charm. Those gold rates can be lower.
+- The market volume table no longer subtracts hours that had no volume reading.
+- Iron Bell's Max counts the decompose row behind queued foraging, and its tooltips allow for the fruit and essence you hold.
+- Gold Sources counts every entry key a dungeon clear takes.
+
+### Smaller fixes to lists, clicks and marks
+
+- Shift+right-click queues the item you clicked, not the one you last hovered.
+- The Item Finder and Seek list only the difficulty tiers where an item can drop.
+- The guild credit table marks a price nobody is bidding with ~ and no longer calls it the best bid.
+- The Build Score tile shows ≥ as soon as an unpriced piece is worn.
+- Alchemy sort choices made in two tabs no longer undo each other.
+- A sync pull says how many older records it deleted and which ones it held back.
+
 ### Guided walks and goals keep their materials reserved
 
 - A crafting walk's reservation follows your bag as crafts land, lasts through long crafts and ends when the walk does.

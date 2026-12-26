@@ -448,6 +448,16 @@ describe('the Build Score tile summarises its own inputs', () => {
         buildScore.score = { total: 42.5, equipment: 15, ability: 15, house: 5, skillerTotal: 7.5 };
         expect(version()).not.toBe(before);
     });
+
+    test('a total that stops being complete redraws, so the tile gets its "at least" mark', () => {
+        // An unpriced piece worn in an empty slot leaves every number where it was
+        const figures = { total: 42.5, equipment: 20, ability: 10, house: 5, skillerTotal: 7.5 };
+        buildScore.score = { ...figures, incomplete: false };
+        const before = version();
+
+        buildScore.score = { ...figures, incomplete: true };
+        expect(version()).not.toBe(before);
+    });
 });
 
 describe('ensureOwnScore', () => {
@@ -551,5 +561,37 @@ describe('ensureOwnScore', () => {
         game.scoreResult = { total: 99 };
         expect(await ensureOwnScore({ stamp: scorePricingStamp() })).toEqual({ total: 99 });
         expect(buildScore.stamp).toBe('b|1|market|13|100,5,0,false,1,0,0');
+    });
+});
+
+describe('the Build Score tooltip marks every figure that is a floor', () => {
+    const score = {
+        total: 42.5,
+        equipment: 20,
+        ability: 10,
+        house: 5,
+        skillerTotal: 7.5,
+        guildShrine: 3,
+        guildShrineCombat: 1,
+        guildShrineTokens: 4,
+    };
+    const hover = () => {
+        const element = () => ({ style: {}, textContent: '' });
+        vi.stubGlobal('document', { createElement: element });
+        const container = { style: {}, replaceChildren: () => {}, append: () => {}, title: '' };
+        game.rows.buildScore.render(container);
+        vi.unstubAllGlobals();
+        return container.title;
+    };
+
+    test('an unpriced skilling piece or shrine credit marks its own line, not a whole figure', () => {
+        buildScore.score = { ...score, skillerIncomplete: true, guildShrineUnpricedCredits: 2 };
+        expect(hover()).toContain('Skiller \u2265 7.5');
+        expect(hover()).toContain('Guild shrines \u2265 3.0');
+    });
+
+    test('a complete score carries no mark', () => {
+        buildScore.score = { ...score, skillerIncomplete: false, guildShrineUnpricedCredits: 0 };
+        expect(hover()).not.toContain('\u2265');
     });
 });

@@ -1878,7 +1878,10 @@ function basePrice(itemHrid) {
  * @returns {{cost: number|null, ask: number, crafted: boolean, recipe: Object|null}}
  */
 function conventionalCost(itemHrid, enhancementLevel) {
-    const ask = buyPrice(itemHrid, enhancementLevel);
+    const listed = buyPrice(itemHrid, enhancementLevel);
+    // A +0 nobody lists may still be a shop line (a cape for its tokens): the base price a +1 is built on
+    const ask = listed > 0 || enhancementLevel > 0 ? listed : basePrice(itemHrid);
+    const fromShop = ask > 0 && !(listed > 0);
     const worn = wornRivalOf(itemHrid);
     const wornBid = wornTradeIn(worn);
     const noSell = targetNoSell(itemHrid, enhancementLevel);
@@ -1940,6 +1943,7 @@ function conventionalCost(itemHrid, enhancementLevel) {
         return {
             cost: upgradeCost({ targetAsk: ask, equippedBid: wornBid, noSell }),
             ask,
+            fromShop,
             crafted: false,
             recipe: null,
         };
@@ -2721,6 +2725,7 @@ function costEveryTarget() {
             pin,
             pinNote,
             ask,
+            fromShop,
             crafted,
             recipe,
             enhancing,
@@ -2760,6 +2765,8 @@ function costEveryTarget() {
             name: nameOf(itemHrid),
             enhancementLevel,
             ask,
+            // The price is a shop line's, not the book's
+            fromShop: Boolean(fromShop),
             crafted,
             enhancing: Boolean(enhancing),
             // Whose enhancing stats the derived figure was run on, for the card
@@ -3017,7 +3024,7 @@ function costPreview(itemHrid, enhancementLevel) {
     // purchase — a +7 cape previewed as "nobody is selling this one" and then
     // watched perfectly well, which is a preview saying the opposite of what
     // the panel was about to do.
-    const { cost, ask, crafted, enhancing, fromLevel, ladder } = costOf(itemHrid, enhancementLevel);
+    const { cost, ask, fromShop, crafted, enhancing, fromLevel, ladder } = costOf(itemHrid, enhancementLevel);
     const progress = savingsProgress(cost, spendable());
     const seconds = timeToAffordSeconds(progress.needed, incomePerDay());
 
@@ -3047,7 +3054,13 @@ function costPreview(itemHrid, enhancementLevel) {
     } else {
         wrap.appendChild(
             priceLine(
-                crafted ? 'Materials:' : buySide() === 'ask' ? 'Lowest Ask:' : 'Highest Bid:',
+                crafted
+                    ? 'Materials:'
+                    : fromShop
+                      ? 'Shop Price:'
+                      : buySide() === 'ask'
+                        ? 'Lowest Ask:'
+                        : 'Highest Bid:',
                 formatWithSeparator(Math.round(ask)),
                 ROW_COLORS.gold
             )
@@ -3481,7 +3494,13 @@ function targetCard(target) {
                 missingMatsButton(target.recipe.actionHrid, target.upgradeBaseLevel || 0, target.upgradeBaseAcquisition)
             );
     } else if (target.ask > 0) {
-        card.appendChild(priceLine(buyLabel(), formatWithSeparator(Math.round(target.ask)), ROW_COLORS.gold));
+        card.appendChild(
+            priceLine(
+                target.fromShop ? 'Shop Price:' : buyLabel(),
+                formatWithSeparator(Math.round(target.ask)),
+                ROW_COLORS.gold
+            )
+        );
         // What it costs after the trade-in, which is the figure the bar fills
         // against — the ask alone is not what you have to find
         card.appendChild(

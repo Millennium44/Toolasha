@@ -579,9 +579,21 @@ async function trackMaterialCosts(itemHrid, live = () => true) {
 }
 
 /**
+ * What a copy at an enhancement level costs to buy. A level nobody lists is 0 when the mode buys at the ask,
+ * even with a bid on it: that bid is what somebody offers, not a price a copy can be had for.
+ * @param {string} itemHrid - Item HRID
+ * @param {number} level - Enhancement level
+ * @returns {number} Unit price, 0 when unpriced
+ */
+function copyPriceAt(itemHrid, level) {
+    const priced = priceAtLevel(itemHrid, level);
+    return priced.bidOnly ? 0 : priced.price || 0;
+}
+
+/**
  * Price of one unit of an item at an enhancement level, through the shared enhancement input rule
  * (the same figures the panel, the tooltip and the advisor quote): the Philosopher's Mirror and the
- * +0 base item at their guarded profit-mode price, an enhanced copy at what that level sells for.
+ * +0 base item at their guarded profit-mode price, an enhanced copy at what that level costs to buy.
  * No quote is 0 (unpriced), never the vendor price: the tracker flags the session rather than
  * booking a figure far below what the item costs to buy.
  * @param {string} itemHrid - Item HRID
@@ -590,13 +602,13 @@ async function trackMaterialCosts(itemHrid, live = () => true) {
  */
 function unitPrice(itemHrid, level = 0) {
     if (itemHrid === PHILOSOPHERS_MIRROR_HRID) return priceMirror().price || 0;
-    return priceAtLevel(itemHrid, level).price || 0;
+    return copyPriceAt(itemHrid, level);
 }
 
 /**
  * Price of the protection item one protected failure consumed. A spare loaded at an enhancement
- * level (the last segment of its item hash) is that stack, and is worth what that level sells
- * for, not the +0 price. A level the market has no quote for falls back to the +0 price. An item
+ * level (the last segment of its item hash) is that stack, and is charged what that level costs
+ * to buy, not the +0 price. A level nobody lists (or only a bid stands on) falls back to the +0 price. An item
  * with no market quote at all is 0 (unpriced), never the vendor price.
  * @param {Object} action - Enhance action
  * @param {string} protectionItemHrid - The protection item consumed
@@ -605,7 +617,7 @@ function unitPrice(itemHrid, level = 0) {
 function protectionUnitPrice(action, protectionItemHrid) {
     const loaded = parseItemHash(action?.secondaryItemHash);
     if (loaded.itemHrid === protectionItemHrid && loaded.level > 0) {
-        const price = priceAtLevel(protectionItemHrid, loaded.level).price || 0;
+        const price = copyPriceAt(protectionItemHrid, loaded.level);
         if (price > 0) return price;
     }
     // The +0 price is the shared guarded protection price: the figure the panel's table and the

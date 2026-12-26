@@ -3,7 +3,7 @@
  * enhance from the copy the ladder picks, never at a market ask.
  */
 
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // The advisor's mirror and base prices go through the shared enhancement input rule; here they read the
 // same mocked resolver every other price in this file does, so each test keeps saying what they cost
@@ -147,6 +147,7 @@ const {
     buildOtherLoadoutClaims,
     withLoadoutClaims,
 } = await import('./upgrade-advisor.js');
+const { resolveItemPrice } = await import('../../utils/profit-helpers.js');
 const { buildGameDataPayload } = await import('./combat-sim-adapter.js');
 const { runLabyrinthSimulation } = await import('./combat-sim-runner.js');
 
@@ -271,6 +272,49 @@ describe('self-enhanced upgrade pricing', () => {
             const detail = explainUpgradeCost(tier(CAPE, 5), gameData);
             // Falls through to the craft estimate, never a zero base
             expect(detail.ladder.baseCost).toBe(5_000_000);
+        });
+    });
+
+    describe('a worn +0 cape the market does not take', () => {
+        const REFINED = '/items/sinister_cape_refined';
+        const swapFrom = (hrid) => ({
+            type: 'tier',
+            slot: '/equipment_types/back',
+            currentHrid: hrid,
+            currentLevel: 0,
+            upgradeHrid: CAPE,
+            upgradeLevel: 5,
+        });
+        const usual = resolveItemPrice.getMockImplementation();
+        /** The sell side's answer for the worn piece; every buy as usual */
+        const worn = (resolved) =>
+            resolveItemPrice.mockImplementation((hrid, opts) => (opts?.side === 'sell' ? resolved : usual(hrid)));
+
+        beforeEach(() => {
+            ITEM_DETAIL_MAP[REFINED] = {
+                hrid: REFINED,
+                name: 'Sinister Cape (R)',
+                equipmentDetail: { type: '/equipment_types/back' },
+            };
+        });
+        afterEach(() => {
+            delete ITEM_DETAIL_MAP[REFINED];
+            resolveItemPrice.mockImplementation(usual);
+        });
+
+        test('is not credited its craft cost: nobody can pay it', () => {
+            worn({ price: 90_000_000, estimated: true, production: true });
+            expect(calculateUpgradeCost(swapFrom(REFINED), gameData)).toBe(10_000_000);
+            const detail = explainUpgradeCost(swapFrom(REFINED), gameData);
+            expect(detail.net).toBe(10_000_000);
+            expect(detail.credits[0]).toMatchObject({ hrid: REFINED, price: 0, noSalePrice: true });
+        });
+
+        test('keeps a custom sell price, and tradable gear keeps the craft-cost credit', () => {
+            worn({ price: 4_000_000, custom: true });
+            expect(calculateUpgradeCost(swapFrom(REFINED), gameData)).toBe(6_000_000);
+            worn({ price: 4_000_000, estimated: true, production: true });
+            expect(calculateUpgradeCost(swapFrom(SWORD), gameData)).toBe(6_000_000);
         });
     });
 

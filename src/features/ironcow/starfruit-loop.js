@@ -442,7 +442,8 @@ export function balanceBatch(loop, hours) {
  * @param {Object|null} state - From `readCharacterState` (`starfruitHeld`, `essenceHeld`,
  *   `holdingsCredited`)
  * @returns {Object|null} The batch, `forageActions`/`decomposeActions` reduced, `hours`/`gold`/`bells`
- *   read back off the reduced counts when anything was credited (`requestedHours` keeps the ask), and a
+ *   read back off the reduced counts when anything was credited (`requestedHours` keeps the ask), `fruit`
+ *   and `essence` then being what the bag (`held`) plus the legs ahead supply, and a
  *   `credits` array of `{item, name, amount, actionsSaved}` describing what was credited; a `holdingsNote`
  *   instead when holdings were explicitly not resolvable; or `batch` unchanged when there is
  *   nothing to credit against
@@ -518,7 +519,25 @@ export function applyHoldings(batch, loop, state) {
     const bellPrice = loop.bellPrice;
     const bells = Number.isFinite(bellPrice) && bellPrice > 0 ? gold / bellPrice : null;
 
-    return { ...batch, forageActions, decomposeActions, hours, gold, bells, credits, holdingsNote: '' };
+    // What feeds the two alchemy legs now, for the lines that quote it. Essence too little to save a
+    // decompose is not part of the sizing, so it is not counted
+    const held = { fruit: starfruitHeld, essence: decomposeSaved > 0 ? essenceHeld : 0 };
+    const fruit = held.fruit + forageActions * fruitPerForageAction;
+    const essence = decomposeActions * essencePerDecomposeAction + held.essence;
+
+    return {
+        ...batch,
+        forageActions,
+        decomposeActions,
+        fruit,
+        essence,
+        held,
+        hours,
+        gold,
+        bells,
+        credits,
+        holdingsNote: '',
+    };
 }
 
 /**

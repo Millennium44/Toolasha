@@ -3546,6 +3546,7 @@ function enhancementMirrorRoute(candidate, gameData, isSelf = true) {
         mirrorPrice: mirror.mirrorPrice,
         heldLevels: mirror.heldLevels,
         mirrorCount: mirror.mirrorCount,
+        claimedForfeit: mirror.claimedForfeit,
         consumed: mirror.consumed,
     };
 }
@@ -3776,6 +3777,8 @@ function enhancementMarketTrade(candidate) {
     const bought = priceAtLevel(candidate.currentHrid, candidate.upgradeLevel);
     // A cape's assumed value is what it is worth owned, not an offer to sell it: no trade to open
     if (bought.assumed || bought.partial) return null;
+    // Only a bid at the target, in a mode that buys at the ask: there is no copy to buy
+    if (bought.bidOnly) return null;
     const buy = bought.price;
     if (!(buy > 0)) return null;
     // The profit context, as `priceAtLevel` reads the buy: with no context the resolver reads the ask whatever the
@@ -4073,6 +4076,7 @@ function resolveRefineRoute(itemHrid, targetLevel, gameData, { isSelf = true, ca
                         // The levels of `heldLevels` that are worn pieces this row takes off
                         heldWornLevels: mirror.consumed.map((piece) => piece.level),
                         mirrorCount: mirror.mirrorCount,
+                        ...(mirror.claimedForfeit > 0 ? { claimedForfeit: mirror.claimedForfeit } : {}),
                         // The base copies the route buys outright, for the row's Market bill
                         boughtCopies: mirror.boughtCopies,
                     },
@@ -4097,6 +4101,8 @@ function resolveRefineRoute(itemHrid, targetLevel, gameData, { isSelf = true, ca
             fromEquipped: best.copy.equipped,
             isSelf: true,
             baseCost: 0,
+            // Inside the price already; named so the materials and the total can be told apart
+            ...(best.copy.claimed ? { claimed: true, claimedForfeit: sellValue(baseHrid, best.copy.level) } : {}),
             refine: {
                 baseHrid,
                 materialCost: materials.cost,
@@ -4553,6 +4559,21 @@ function withSaleTaxOf(candidate, read) {
 }
 
 /**
+ * The sell-side price of a piece, null when it cannot be sold at all.
+ *
+ * With no quote the resolver answers a +0 with what it costs to craft. For gear the market does not take (a
+ * refined cape) that is no sale: nobody can pay it, so the piece is worth nothing as a trade-in, as it already
+ * is at every other level. A custom price still stands, as the player's own answer.
+ * @param {string} hrid - Item HRID
+ * @param {number} level - Enhancement level
+ * @returns {Object} As `resolveItemPrice`
+ */
+function resolveSale(hrid, level) {
+    const resolved = resolveItemPrice(hrid, { context: 'profit', side: 'sell', enhancementLevel: level });
+    return resolved?.production && isSelfEnhancedItem(hrid) ? { ...resolved, price: null, missing: true } : resolved;
+}
+
+/**
  * What a piece sells for after tax, for weighing a route that gives that sale up.
  *
  * On the profit pricing mode's sell side (the bid when conservative or patient buy, the ask in hybrid or
@@ -4563,7 +4584,7 @@ function withSaleTaxOf(candidate, read) {
  * @returns {number} After-tax sale value, 0 when unpriced
  */
 function sellValue(hrid, level) {
-    return saleProceeds(resolveItemPrice(hrid, { context: 'profit', side: 'sell', enhancementLevel: level }));
+    return saleProceeds(resolveSale(hrid, level));
 }
 
 /**
@@ -4572,10 +4593,11 @@ function sellValue(hrid, level) {
  * `noSalePrice`; the row is still charged the full buy, the conservative reading.
  * @param {string} hrid - Item HRID
  * @param {number} level - Enhancement level
- * @returns {boolean} True when a sell price exists (a quote, a custom price or a production cost)
+ * @returns {boolean} True when a sell price exists (a quote, a custom price or, for gear the
+ *   market takes, a production cost)
  */
 function hasSalePrice(hrid, level) {
-    const resolved = resolveItemPrice(hrid, { context: 'profit', side: 'sell', enhancementLevel: level });
+    const resolved = resolveSale(hrid, level);
     return resolved?.price > 0 && !resolved.partial;
 }
 
@@ -4723,6 +4745,7 @@ function resolveUpgradeBuyPrice(itemHrid, enhancementLevel, gameData, options = 
                     mirrorPrice: mirror.mirrorPrice,
                     heldLevels: mirror.heldLevels,
                     mirrorCount: mirror.mirrorCount,
+                    ...(mirror.claimedForfeit > 0 ? { claimedForfeit: mirror.claimedForfeit } : {}),
                 },
             },
         };
@@ -4807,7 +4830,8 @@ function resolveUpgradeBuyPriceDirect(itemHrid, enhancementLevel, gameData, { is
         // The same side as the base-plus-enhance alternative below: the profit mode's buy price at this
         // level, not the raw ask, so the two rungs of the ladder cannot disagree about the rule
         const listed = priceAtLevel(itemHrid, enhancementLevel);
-        if (listed.price > 0) {
+        // A lone bid is not a listing: nobody sells one at it, however low it is
+        if (listed.price > 0 && !listed.bidOnly) {
             return { price: listed.price, source: 'market' };
         }
 
@@ -5326,11 +5350,11 @@ function advisorRouteComparison(candidate, gameData, isSelf) {
             patientTickPrice
         );
     // A Buy is priced by the advisor's own buy rule, so both models read one book the same way: the
-    // ask-inflation guard and shop floor at +0, the mode's side with its cross-fill above it. A
+    // ask-inflation guard and shop floor at +0, the mode's side above it (a lone bid is not an ask). A
     // production-cost figure with no quote behind it is the craft route's business, not a purchase
     const buy = (hrid, atLevel) => {
         const priced = atLevel > 0 ? priceAtLevel(hrid, atLevel) : priceBase(hrid, { useCraftingCost: false });
-        if (!(priced?.price > 0) || priced.partial || priced.assumed) return null;
+        if (!(priced?.price > 0) || priced.partial || priced.assumed || priced.bidOnly) return null;
         const book = getItemPrices(hrid, atLevel);
         const quoted = (book?.ask > 0 && !book.askEstimated) || (book?.bid > 0 && !book.bidEstimated);
         return quoted || !priced.estimated ? priced.price : null;
@@ -5717,6 +5741,7 @@ function explainUpgradeCostRoutes(candidate, gameData, isSelf) {
                 mirrorPrice: mirror.mirrorPrice,
                 heldLevels: mirror.heldLevels,
                 mirrorCount: mirror.mirrorCount,
+                ...(mirror.claimedForfeit > 0 ? { claimedForfeit: mirror.claimedForfeit } : {}),
             },
         },
     };
@@ -8943,11 +8968,7 @@ function explainLabCandidateCostAtTax(candidate, gameData, isSelf, route = true)
 
     const nameOf = (hrid) => gameData?.itemDetailMap?.[hrid]?.name || hrid.split('/').pop().replace(/_/g, ' ');
     detail.kept = candidate.keptItems.map((item) => {
-        const resolved = resolveItemPrice(item.hrid, {
-            context: 'profit',
-            side: 'sell',
-            enhancementLevel: item.enhancementLevel || 0,
-        });
+        const resolved = resolveSale(item.hrid, item.enhancementLevel || 0);
         const { price } = resolved;
         return {
             hrid: item.hrid,

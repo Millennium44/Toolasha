@@ -268,6 +268,13 @@ describe('refined target priced from a held base', () => {
         expect(calculateUpgradeCost(row, gameData)).toBe(SHARDS + 2_000_000 + state.baseSell);
         // The same row without the claims is the old free refine
         expect(calculateUpgradeCost(tier(7), gameData)).toBe(SHARDS + 2_000_000);
+        // The account adds up to the price: materials, the enhance and the resale the other loadout gives up
+        const detail = explainUpgradeCost(row, gameData);
+        expect(detail.ladder).toMatchObject({ claimed: true, claimedForfeit: state.baseSell });
+        const [line] = compactCostLines(detail, {});
+        expect(line.text).toContain('+ 300.0K resale of a copy another loadout wears = 202.3M');
+        const [plain] = compactCostLines(explainUpgradeCost(tier(7), gameData), {});
+        expect(plain.text).not.toContain('another loadout');
     });
 
     test('two saved loadouts that share a name are told apart by id', () => {
@@ -1002,6 +1009,10 @@ describe('refined target priced from a held base', () => {
                     // Cheap enough that using the claimed copy wins
                     state.swordSell = 1_000;
                     const detail = explainUpgradeCost(claimedBy(sword(12), fights), gameData);
+                    expect(detail.ladder.mirror.claimedForfeit).toBe(1_000);
+                    expect(compactCostLines(detail, {})[0].text).toContain(
+                        ' + 1.0K resale of a copy another loadout wears = '
+                    );
                     expect(detail.ladder.mirror.heldLevels).toEqual([10]);
                     expect(detail.forgone).toBeUndefined();
                 });
@@ -1056,6 +1067,7 @@ describe('refined target priced from a held base', () => {
                         },
                     ];
                     const detail = explainUpgradeCost(claimedBy(sword(12), fights), gameData);
+                    expect(detail.ladder.mirror.claimedForfeit).toBeUndefined();
                     expect(detail.buys[0].price).toBeCloseTo(ladder.best[12], 0);
                     expect(detail.ladder.mirror.heldLevels).toEqual([]);
                 });

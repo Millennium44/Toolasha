@@ -210,6 +210,19 @@ describe('trials from before per-trial figures', () => {
         for (const copy of [mixed, other, third]) expect(merge(orders[0], copy)).toEqual(orders[0]);
     });
 
+    test('an old trial with no name takes the one the other copy knows, and keeps its tallies', () => {
+        const players = [player('Alice', 900), player('Bob', 100)];
+        const unnamed = old(fight(WEEK + HOUR, null, players));
+        const named = chaos();
+        for (const merged of [merge(unnamed, cycleOf(named)), merge(cycleOf(named), unnamed)]) {
+            expect(merged.trials).toHaveLength(1);
+            expect(merged.trials[0].encounter).toBe('Chaos Lord');
+            expect(totals(merged)).toEqual(totals(unnamed));
+            expect(merge(merged, unnamed)).toEqual(merged);
+            expect(merge(merged, cycleOf(named))).toEqual(merged);
+        }
+    });
+
     test('where the old trials cross, a pull keeps the local share and no total is raised', () => {
         const a = old(chaos(), badger());
         const b = old(chaos(), fight(WEEK + 20 * HOUR, 'X', [player('Zed', 1)]));

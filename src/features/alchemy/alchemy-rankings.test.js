@@ -767,6 +767,41 @@ describe('alchemyGoldRates', () => {
         expect(sold).not.toContain('/items/ore');
     });
 
+    test('an item a decompose lists twice, or also drops as a bonus, is one line to sell', () => {
+        // The shape of a real charm (8 of the tier below, then 1 more), with the bonus essence as a main output too
+        mocks.initClientData = gameData({
+            '/items/charm': {
+                name: 'Charm',
+                itemLevel: 40,
+                sellPrice: 500,
+                alchemyDetail: {
+                    decomposeItems: [
+                        { itemHrid: '/items/whey', count: 8 },
+                        { itemHrid: '/items/whey', count: 1 },
+                        { itemHrid: '/items/alchemy_essence', count: 1 },
+                    ],
+                    bulkMultiplier: 1,
+                },
+            },
+            '/items/alchemy_essence': { name: 'Alchemy Essence', itemLevel: 1, sellPrice: 1 },
+        });
+        mocks.itemPrices['/items/alchemy_essence'] = 300;
+        mocks.inventory = [{ itemHrid: '/items/charm', itemLocationHrid: INVENTORY, count: 5, enhancementLevel: 0 }];
+        const charm = alchemyGoldRates().find(
+            (rate) => rate.itemHrid === '/items/charm' && rate.action === 'decompose'
+        );
+
+        const whey = charm.sells.filter((sold) => sold.itemHrid === '/items/whey');
+        expect(whey).toHaveLength(1);
+        expect(whey[0].unitsPerHour).toBeCloseTo(9 * 0.6 * ACTIONS_PER_HOUR, 6);
+        expect(whey[0].revenuePerHour).toBeCloseTo(9 * 0.6 * ACTIONS_PER_HOUR * calculatePriceAfterTax(200), 6);
+
+        const essence = charm.sells.filter((sold) => sold.itemHrid === '/items/alchemy_essence');
+        expect(essence).toHaveLength(1);
+        // The main output at 60%, plus the bonus roll at (100 + item level) / 1800
+        expect(essence[0].unitsPerHour).toBeCloseTo((0.6 + 140 / 1800) * ACTIONS_PER_HOUR, 6);
+    });
+
     test('a bulk item spends its bulk per action, so the ceiling is per copy, not per action', () => {
         // Three copies go into every coinify, and come out as three times the coins
         mocks.initClientData = gameData({

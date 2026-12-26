@@ -399,8 +399,9 @@ export function describeBound({ binding, short, pace }) {
  *
  * @param {Array<{itemHrid: string, unitsPerHour: number, revenuePerHour?: number}>} sells - What one hour produces
  * @param {number} [goldPerHour] - The rate being bounded; without it the slowest output sets the pace
- * @returns {Promise<{throttle: number, binding: Object|null, short: Array<Object>, pace: number}>} A multiplier in
- *   [0, 1], and the output that set it
+ * @returns {Promise<{throttle: number, binding: Object|null, short: Array<Object>, pace: number,
+ *   unmeasured?: Array<Object>}>} A multiplier in [0, 1], the output that set it, and (only when there are any)
+ *   the outputs whose volume could not be measured, which bound nothing
  */
 export async function sellThrottle(sells, goldPerHour) {
     const wanted = (sells || [])
@@ -427,7 +428,9 @@ export async function sellThrottle(sells, goldPerHour) {
         shares.push({ sold, volume, share: Number.isFinite(allowed) ? Math.min(1, allowed / wantedRate) : 1 });
     }
 
-    return boundPace(goldPerHour, shares);
+    const bound = boundPace(goldPerHour, shares);
+    const unmeasured = shares.filter(({ volume }) => !volume?.known).map(({ sold }) => sold);
+    return unmeasured.length ? { ...bound, unmeasured } : bound;
 }
 
 /**

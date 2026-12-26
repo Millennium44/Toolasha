@@ -1809,6 +1809,20 @@ describe('the labyrinth buy all', () => {
         expect(shopping.calls[0].items.every((i) => typeof i.name === 'string' && i.name)).toBe(true);
     });
 
+    test('a supply recent runs never spent does not read as lasting 0 runs', async () => {
+        consumablesPanel.show();
+        await settled();
+        settings.values.consumables_labPerRunBasis = 'measured';
+        consumablesPanel._ledgerRuns = [{ id: 1, startTrusted: true, spent: { torch: 40, shroud: 0, beacon: 1 } }];
+        const need = consumablesPanel._labNeedsPerRun().find((n) => n.kind === 'shroud');
+        expect(need.perRun).toBe(0);
+
+        const row = consumablesPanel._labRow(need.itemHrid, need.perRun, consumablesPanel.labRuns, [], need);
+
+        expect(row.children[5].textContent).toBe('✓');
+        expect(row.children[6].textContent).toBe('—');
+    });
+
     test('the lab total marks supplies it could not price instead of reading as free', async () => {
         consumablesPanel.show();
         await settled();
@@ -1826,6 +1840,34 @@ describe('the labyrinth buy all', () => {
         consumablesPanel._render();
         expect(consumablesPanel.bodyEl.textContent).toContain('Buy all 545 · 8K');
         expect(consumablesPanel.bodyEl.textContent).not.toContain('unpriced');
+    });
+
+    test('a supply is named by the tier picked for the next run, not the last run’s', () => {
+        game.clientData.itemDetailMap['/items/expert_torch'] = {};
+        game.characterData.labyrinth = { isActive: false, torchItemHrid: '/items/basic_torch' };
+        game.characterData.characterSetting = { labyrinthTorchHrid: '/items/expert_torch' };
+        game.inventory = [
+            { itemHrid: '/items/basic_torch', itemLocationHrid: '/item_locations/inventory', count: 5000 },
+        ];
+
+        const names = consumablesPanel._labNeedsPerRun().map((need) => need.itemHrid);
+
+        expect(names).toContain('/items/expert_torch');
+        expect(names).not.toContain('/items/basic_torch');
+    });
+
+    test('a supply with an empty pick is said not to go into the next run', async () => {
+        game.characterData.characterSetting = {
+            labyrinthTorchHrid: '/items/basic_torch',
+            labyrinthShroudHrid: '',
+            labyrinthBeaconHrid: '/items/basic_beacon',
+        };
+        consumablesPanel.show();
+        await settled();
+        consumablesPanel._render();
+
+        expect(consumablesPanel.bodyEl.textContent).toContain('shroud: none picked for the next run');
+        expect(consumablesPanel.bodyEl.textContent).not.toContain('torch: none picked');
     });
 
     describe('the crates a restock is sized for', () => {

@@ -394,7 +394,8 @@ export function priceBase(itemHrid, options = {}) {
  * @param {string} itemHrid - The item
  * @param {number} level - Enhancement level
  * @param {Object} [options] - Same as {@link priceMaterial}
- * @returns {{price: number|null, unpriced: boolean, estimated: boolean}}
+ * @returns {{price: number|null, unpriced: boolean, estimated: boolean, bidOnly?: true}} `bidOnly` when
+ *   the ask was wanted and the book holds only a bid: the figure is that bid, which nobody sells at
  */
 export function priceAtLevel(itemHrid, level = 0, options = {}) {
     if (!itemHrid) return result(0);
@@ -404,7 +405,10 @@ export function priceAtLevel(itemHrid, level = 0, options = {}) {
     try {
         const { context = 'profit', mode } = options;
         const resolved = resolve(itemHrid, { context, mode, level });
-        return result(resolved.price, resolved.estimated, Boolean(resolved.custom));
+        const priced = result(resolved.price, resolved.estimated, Boolean(resolved.custom));
+        // The ask side is empty and the figure is what somebody bids: nobody sells one at it
+        if (resolved.crossFilled && buySide({ context, mode }) === 'ask') priced.bidOnly = true;
+        return priced;
     } catch {
         return result(0);
     }

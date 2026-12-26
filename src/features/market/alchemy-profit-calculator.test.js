@@ -281,6 +281,16 @@ describe('_bestCatalystCombo', () => {
         expect(best.catalystBonus).toBe(0);
     });
 
+    test('the result lists the catalysts it could not price', () => {
+        expect(alchemyProfitCalculator._bestCatalystCombo(baseParams()).unpricedCatalysts).toEqual([]);
+
+        mocks.itemPrice = null;
+        expect(alchemyProfitCalculator._bestCatalystCombo(baseParams()).unpricedCatalysts).toEqual([
+            '/items/catalyst_of_coinification',
+            '/items/prime_catalyst',
+        ]);
+    });
+
     test('picks among exactly six combinations and returns the best profitPerHour', () => {
         const best = alchemyProfitCalculator._bestCatalystCombo(baseParams());
         // Recompute the best of all 6 manually and confirm they agree
@@ -1665,6 +1675,10 @@ describe('official alchemy rules', () => {
             };
             const candidates = alchemyProfitCalculator.calculateCandidateResults('decompose', '/items/cheese_hat');
             expect(candidates.map((r) => r.winningCatalystHrid)).toEqual([null, null]);
+            expect(candidates[0].unpricedCatalysts).toEqual([
+                '/items/catalyst_of_decomposition',
+                '/items/prime_catalyst',
+            ]);
         });
 
         test('an action that does not apply has no candidates', () => {

@@ -945,11 +945,16 @@ export function mergeLedgerCycles(local, incoming, keepLocal = false) {
         .flatMap((cycle) => cycle.trials || [])
         .filter((trial) => trial?.trialId && Array.isArray(trial.memberFigures))
         .sort((a, b) => compareReadings(b, a));
-    const trials = [...share.trials];
+    // Whichever share stands, its trials take the name the other copy has for them, or a later merge would drop it
+    const known = [local, incoming].flatMap((cycle) => cycle.trials || []);
+    const trials = share.trials.map((trial) =>
+        known.filter((other) => other?.trialId === trial.trialId).reduce(withName, trial)
+    );
     for (const reading of readings) {
         const at = heldTrialIndex(trials, reading, perCycle);
         if (at === -1) trials.push(reading);
-        else if (Array.isArray(trials[at].memberFigures)) trials[at] = withName(trials[at], reading);
+        // An old trial keeps its tallies, but takes the name: unnamed, its fight would count again beside its roster
+        else trials[at] = withName(trials[at], reading);
     }
 
     const members = {};

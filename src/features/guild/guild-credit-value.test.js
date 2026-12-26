@@ -405,6 +405,26 @@ describe('guild credit value — exchange ranking table', () => {
         expect(texts[2]).toContain('Steel Bar');
     });
 
+    test('a bid nobody has placed is marked and does not take the best row on the bid sort', () => {
+        game.prices['/items/steel_bar'] = { ask: 50, bid: 40 };
+        game.estimated = { '/items/steel_bar': { bid: true } };
+        try {
+            const modal = buildExchangeModal('Trade Credit');
+            game.observers['GuildPanel_exchangeModalContent'](modal);
+            Array.from(modal.querySelectorAll('th'))
+                .find((th) => th.textContent === 'Bid/credit')
+                .click();
+            const rows = [...modal.querySelectorAll('.mwi-guild-credit-value tbody tr')];
+            expect(rows[0].textContent).toContain('Steel Bar');
+            expect([...rows[0].querySelectorAll('td')][5].textContent).toBe(`~${formatKMB(40)}`);
+            expect(rows[0].style.color).not.toBe('#4ade80');
+            expect(rows[1].textContent).toContain('Bronze Bar');
+            expect(rows[1].style.color).toBe('#4ade80');
+        } finally {
+            game.estimated = {};
+        }
+    });
+
     test('an item priced on only one side still appears, with a dash on the unpriced side', () => {
         const modal = buildExchangeModal('Trade Credit');
         game.observers['GuildPanel_exchangeModalContent'](modal);

@@ -27,9 +27,13 @@ const storageMock = vi.hoisted(() => {
                 ? { found: true, value: structuredClone(map.get(key)) }
                 : { found: false, value: null };
         }),
-        set: vi.fn(async (key, value, store = 'settings') => {
+        // As Storage does: the fold sees what is stored, and the writer is told when the write lands
+        set: vi.fn(async (key, value, store = 'settings', immediate = false, options = {}) => {
             if (storageMock.unavailable) return false;
-            storeFor(store).set(key, structuredClone(value));
+            const map = storeFor(store);
+            const next = options.fold ? options.fold(structuredClone(map.get(key)), value) : value;
+            map.set(key, structuredClone(next));
+            options.onLanded?.();
             return true;
         }),
         delete: vi.fn(async (key, store = 'settings') => {
@@ -703,16 +707,15 @@ describe('alchemy item sort', () => {
             await held;
             return realSet(...args);
         });
-        // The debounce queue: a flush lands the held write
-        storageMock.flushAll.mockImplementation(async () => release());
         alchemyItemSort.order = { coinify: 'profit' };
         const first = alchemyItemSort.saveOrder();
         await new Promise((r) => setTimeout(r, 0));
         alchemyItemSort.order = { ...alchemyItemSort.order, decompose: 'xp' };
         const second = alchemyItemSort.saveOrder();
-        // The switch away and back: the load lands the departing copy, then reads it
+        // The switch away and back: the load reads before the held write lands, and folds what is still owed
         await alchemyItemSort.loadOrder();
         expect(alchemyItemSort.order).toEqual({ coinify: 'profit', decompose: 'xp' });
+        release();
         await Promise.all([first, second]);
         await alchemyItemSort.flushOrderWrites();
         // A choice made after all of that is written beside the others
@@ -720,6 +723,5 @@ describe('alchemy item sort', () => {
         await alchemyItemSort.saveOrder();
         await alchemyItemSort.flushOrderWrites();
         expect(stored()).toEqual({ coinify: 'profit', decompose: 'xp', unrefine: 'profit' });
-        storageMock.flushAll.mockImplementation(async () => {});
     });
 });

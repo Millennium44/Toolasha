@@ -189,13 +189,23 @@ function draw(body) {
                     : 'Records the payload wrote over this device’s copy, folds excluded.'
             )
         );
+        if (store.deleted) {
+            card.appendChild(
+                panelLine(
+                    'Deleted',
+                    String(store.deleted),
+                    undefined,
+                    'Older records removed here because the downloaded ones pushed them out of what is kept.'
+                )
+            );
+        }
         card.appendChild(
             panelLine(
                 'Held',
                 String(store.held),
                 store.held ? ROW_COLORS.bad : undefined,
-                'Kept this device’s copy because it could not be read. The downloaded entries are still ' +
-                    'waiting on the next pull.'
+                'Kept this device’s copy because it could not be read or combined. The downloaded entries are ' +
+                    'still waiting on the next pull.'
             )
         );
         if (store.overwritten) {

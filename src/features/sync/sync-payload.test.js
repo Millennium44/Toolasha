@@ -1,4 +1,5 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { buildPullSummary, formatPullSummaryLine } from './pull-summary.js';
 
 const storeState = vi.hoisted(() => ({ stores: {} }));
 
@@ -2761,6 +2762,31 @@ describe('keys a retention rule drops are neither uploaded nor written back', ()
         // Hours 0-4 fall out; with the five newest imported, the store holds 25
         expect(Object.keys(storeState.stores[DAY])).toHaveLength(20);
         expect(Object.keys(importedPayloads[0].stores[DAY])).toHaveLength(5);
+    });
+
+    test('the result names the displaced keys it deleted, so the pull can say how many', async () => {
+        storeState.stores[DAY] = { ...snapshots('32030', T0, 25) };
+        const result = await applyPayload(payloadOf({ [DAY]: snapshots('32030', T0 + 20 * 3_600_000, 10) }), {
+            mode: 'merge',
+            baseline: {},
+        });
+
+        expect(result.deleted[DAY]).toHaveLength(5);
+    });
+
+    test('a re-pull that only lands owed deletes reads as deletions, not as no change', async () => {
+        const download = payloadOf({ [DAY]: snapshots('32030', T0 + 20 * 3_600_000, 10) });
+        storeState.stores[DAY] = { ...snapshots('32030', T0, 25) };
+        storeState.deleteFails = true;
+        try {
+            await applyPayload(download, { mode: 'merge', baseline: {} });
+        } finally {
+            storeState.deleteFails = false;
+        }
+
+        const result = await applyPayload(download, { mode: 'merge', baseline: {} });
+
+        expect(formatPullSummaryLine(buildPullSummary(result))).toContain('5 deleted');
     });
 
     test('the pull announcement names the displaced keys it deleted, so live records can drop them', async () => {

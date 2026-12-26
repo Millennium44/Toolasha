@@ -1928,6 +1928,96 @@ describe('planning against the supplies actually held', () => {
         expect(labyrinthClearRate.getSupplyCounts()).toMatchObject({ torch: 43, shroud: 2, beacon: 3, known: true });
     });
 
+    describe('between runs', () => {
+        const over = () => ({
+            labyrinth: { isActive: false },
+            characterInfo: { labyrinthShroudCap: 4 },
+            characterSetting: { labyrinthShroudHrid: '/items/expert_shroud' },
+        });
+
+        beforeEach(() => {
+            bag.items = [supplyItem('/items/basic_shroud', 9), supplyItem('/items/expert_shroud', 2)];
+            dataManagerMock.characterData = over();
+        });
+
+        afterEach(() => {
+            dataManagerMock.characterData = null;
+        });
+
+        test('only the picked tier counts', () => {
+            const supplies = labyrinthClearRate.getSupplyCounts();
+
+            expect(supplies.shroud).toBe(2);
+            expect(labyrinthClearRate.preferredSupplyTier(supplies, 'shroud')).toBe('/items/expert_shroud');
+        });
+
+        test('and at most what an entry can carry', () => {
+            dataManagerMock.characterData.characterSetting.labyrinthShroudHrid = '/items/basic_shroud';
+
+            expect(labyrinthClearRate.getSupplyCounts().shroud).toBe(4);
+        });
+
+        test('prices no more shrouds than the next entry has room for', () => {
+            const priced = vi.spyOn(labyrinthClearRate, 'restockNote').mockReturnValue('priced');
+            try {
+                const note = (short) =>
+                    labyrinthClearRate.shortfallRestockNote(labyrinthClearRate.getSupplyCounts(), 'shroud', short);
+                expect(note(5)).toBe('priced');
+                expect(priced.mock.calls[0][0]).toBe(2);
+
+                dataManagerMock.characterData.characterSetting.labyrinthShroudHrid = '/items/basic_shroud';
+                expect(note(2)).toBe('');
+            } finally {
+                priced.mockRestore();
+            }
+        });
+
+        test('prices no purchase for a supply the bag holds but nobody picked', () => {
+            const priced = vi.spyOn(labyrinthClearRate, 'restockNote').mockReturnValue('priced');
+            try {
+                const note = () =>
+                    labyrinthClearRate.shortfallRestockNote(labyrinthClearRate.getSupplyCounts(), 'shroud', 2);
+                dataManagerMock.characterData.characterSetting.labyrinthShroudHrid = '';
+                expect(note()).toBe('');
+
+                bag.items = [];
+                expect(note()).toBe('priced');
+            } finally {
+                priced.mockRestore();
+            }
+        });
+
+        test('with the setting unread the tiers are added, and said to be', () => {
+            delete dataManagerMock.characterData.characterSetting;
+
+            const supplies = labyrinthClearRate.getSupplyCounts();
+
+            expect(supplies.shroud).toBe(11);
+            expect(labyrinthClearRate.supplyPickNote(supplies, ['shroud'])).toContain('all tiers');
+        });
+
+        test('an empty pick counts none, and says so', async () => {
+            dataManagerMock.characterData.characterSetting.labyrinthShroudHrid = '';
+            const status = buildGrid(4);
+            dataManagerMock.characterData.labyrinth.isActive = false;
+
+            expect(labyrinthClearRate.getSupplyCounts().shroud).toBe(0);
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(status.textContent).toContain('shroud: none picked for the next run');
+        });
+
+        test('the path line says so too', async () => {
+            delete dataManagerMock.characterData.characterSetting;
+            const status = buildGrid(4);
+            dataManagerMock.characterData.labyrinth.isActive = false;
+
+            await labyrinthClearRate.runPathCalculation();
+
+            expect(status.textContent).toContain('shroud count is all tiers (pick not read)');
+        });
+    });
+
     // Path calculation only ever runs against a grid on screen — which is a
     // run going, by the same test the supply reader uses (`roomData` present).
     // So every one of these already exercises the mid-run case the bug report
