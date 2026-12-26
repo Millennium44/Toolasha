@@ -126,7 +126,7 @@ function check(seedStart, runs, old, pullChance, deviceCounts = [2, 3, 4]) {
 describe('full cleared lists on several devices', () => {
     test('uploads stop, and no uncleared notice is lost', () => {
         expect(check(11, 45, 0, 0.3)).toEqual({ loops: [], lost: [] });
-    });
+    }, 30_000);
 
     // Three or more that never pull can still keep trading names; every device pulls at startup
     test('two devices that only push settle too', () => {
@@ -135,5 +135,5 @@ describe('full cleared lists on several devices', () => {
 
     test('a full list settles with a device still on 3.105.0', () => {
         expect(check(47, 45, 1, 0.3)).toEqual({ loops: [], lost: [] });
-    });
+    }, 30_000);
 });

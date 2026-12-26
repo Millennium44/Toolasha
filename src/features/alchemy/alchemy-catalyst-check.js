@@ -58,6 +58,7 @@ import { isIronCowCharacter, getIronCowValuationMode } from '../../utils/ironcow
 import { getItemPriceInfo } from '../../utils/market-data.js';
 import { formatKMB, formatLargeNumber } from '../../utils/formatters.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
+import { isHeldKey } from './held-key.js';
 
 const SETTING = 'alchemyCatalystCheck';
 const LOSS_SETTING = 'alchemyLossCheck';
@@ -80,13 +81,8 @@ export const MARGIN_RATIO = 0.05;
 export const LOSS_MIN_COINS = 10_000;
 /** How long the second press stays armed; long enough to read the message on a phone */
 const CONFIRM_WINDOW_MS = 15_000;
-/** A press this soon after the held one is the same double-click or double-tap, not a decision */
+/** A tap on the message's own controls this soon after the held press is the double-tap's second half, not a choice */
 const SAME_GESTURE_MS = 350;
-/**
- * A keyboard click this soon after the last held press is the key still down: auto-repeat fires its first click about
- * 500 ms in, past the double-click window, and keeps firing for as long as Enter is held
- */
-const KEY_REPEAT_MS = 1000;
 /** How long a setup the player went ahead with stays agreed to: queueing several runs is one decision */
 const ACKNOWLEDGED_MS = 60_000;
 
@@ -500,18 +496,14 @@ class AlchemyCatalystCheck {
     }
 
     /**
-     * Whether a press belongs to the gesture that was held, and so says nothing about the player's decision.
+     * Whether a press is the held one's key still down, and so says nothing about the player's decision. A second
+     * click or tap is a decision however fast it comes: a double-click goes ahead.
      * @param {Object} pending - The held press
      * @param {MouseEvent} event - The press; a keyboard's click has `detail` 0, a mouse's or a tap's its click count
      * @returns {boolean} True when it should be held too
      */
     isSameGesture(pending, event) {
-        const now = Date.now();
-        const sameGesture =
-            now - pending.at < SAME_GESTURE_MS || (event.detail === 0 && now - pending.lastHeldAt < KEY_REPEAT_MS);
-        // Measured from the last repeat, not the first: the key can stay down for as long as it likes
-        if (sameGesture) pending.lastHeldAt = now;
-        return sameGesture;
+        return isHeldKey(pending, event);
     }
 
     /**

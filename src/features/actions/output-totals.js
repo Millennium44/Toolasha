@@ -22,10 +22,24 @@ import {
 } from '../../utils/action-panel-helper.js';
 import { calculateExperienceMultiplier } from '../../utils/experience-parser.js';
 import { parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
+import { itemHridFromIcon } from '../../utils/item-icon.js';
 
 /** Data whose change moves the totals with the input left alone (gear, teas, house and buffs) */
 const DATA_EVENTS = ['items_updated', 'consumables_updated', 'buffs_updated'];
 const DATA_DEBOUNCE_MS = 300;
+
+/** @returns {string} A total to one decimal, as outputs, essences and XP read */
+const formatTotal = (value) => value.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+/** @returns {string} A rare total: two significant digits below 1, so a tiny chance does not read 0.0 */
+const formatRareTotal = (value) =>
+    value >= 1 || value === 0 ? formatTotal(value) : value.toLocaleString(undefined, { maximumSignificantDigits: 2 });
+
+/** @returns {string[]} The item hrid of every item icon in an element */
+const iconHrids = (element) =>
+    Array.from(element.querySelectorAll('use'), (use) => itemHridFromIcon(use.closest('svg').parentElement)).filter(
+        Boolean
+    );
 
 class OutputTotals {
     constructor() {
@@ -194,6 +208,11 @@ class OutputTotals {
         // Process Essences and Rares - find all dropTable containers
         // Note: essences and rares are NOT affected by success rate (drop on every action)
         const allDropTables = detailPanel.querySelectorAll('[class*="SkillActionDetail_dropTable"]');
+        const actionHrid = this.getActionHridFromPanel(detailPanel);
+        const rareHrids = new Set(
+            (dataManager.getActionDetails(actionHrid)?.rareDropTable || []).map((drop) => drop.itemHrid)
+        );
+        const rareContainers = [];
 
         allDropTables.forEach((container) => {
             if (processedContainers.has(container)) {
@@ -208,20 +227,53 @@ class OutputTotals {
                 return;
             }
 
-            // Check for rares (< 5% drop rate, not essences)
-            if (container.innerText.includes('%')) {
+            // Rares: a table holding only the action's rare drops (the level-100 actions open above 5%), or,
+            // where the action cannot be told, one whose first chance is under 5%
+            const hrids = iconHrids(container);
+            let isRare =
+                !container.contains(dropTable) && hrids.length > 0 && hrids.every((hrid) => rareHrids.has(hrid));
+            if (!isRare && container.innerText.includes('%')) {
                 const percentageMatch = container.innerText.match(
                     new RegExp(`(${gameDigitsSource({ grouping: false })})%`)
                 );
-                if (percentageMatch && parseGameNumber(percentageMatch[1]) < 5) {
-                    this.processDropContainer(container, amount, isIndeterminate, placeholderLabel);
-                    processedContainers.add(container);
-                }
+                isRare = Boolean(percentageMatch && parseGameNumber(percentageMatch[1]) < 5);
+            }
+            if (isRare) {
+                this.processDropContainer(container, amount, isIndeterminate, placeholderLabel, 1, formatRareTotal);
+                processedContainers.add(container);
+                rareContainers.push(container);
             }
         });
 
+        if (!isIndeterminate) this.addRareToOutputTotals(dropTable, rareContainers);
+
         // Process XP element
         this.processXpElement(detailPanel, amount, isIndeterminate, placeholderLabel);
+    }
+
+    /**
+     * Where one item is both an output and a rare drop (Eternal Milk from Eternal Holy Cow), add the rare total
+     * to the output's: "150.0" then "+ 5.8 (155.8)" on a second line, so the narrow column does not widen.
+     * @param {HTMLElement} outputContainer - Main output container
+     * @param {HTMLElement[]} rareContainers - Rare drop containers
+     */
+    addRareToOutputTotals(outputContainer, rareContainers) {
+        const rareTotals = new Map();
+        for (const container of rareContainers) {
+            for (const clone of container.querySelectorAll('.mwi-output-total[data-item-hrid]')) {
+                const { itemHrid, total } = clone.dataset;
+                rareTotals.set(itemHrid, (rareTotals.get(itemHrid) || 0) + Number(total));
+            }
+        }
+
+        for (const clone of outputContainer.querySelectorAll('.mwi-output-total[data-item-hrid]')) {
+            const rare = rareTotals.get(clone.dataset.itemHrid);
+            if (!rare) continue;
+            const sum = Number(clone.dataset.total) + rare;
+            clone.style.whiteSpace = 'pre-line';
+            clone.title = 'Output total, then + rare drop total (both together)';
+            clone.textContent = `${clone.textContent}\n+ ${formatRareTotal(rare)} (${formatTotal(sum)})`;
+        }
     }
 
     /**
@@ -242,8 +294,9 @@ class OutputTotals {
      * @param {boolean} isIndeterminate - Whether the amount is indeterminate
      * @param {string} placeholderLabel - Placeholder text for indeterminate
      * @param {number} [successRate=1] - Success rate multiplier for main outputs
+     * @param {(value: number) => string} [format] - How a total reads
      */
-    processDropContainer(container, amount, isIndeterminate, placeholderLabel, successRate = 1) {
+    processDropContainer(container, amount, isIndeterminate, placeholderLabel, successRate = 1, format = formatTotal) {
         if (!container) return;
 
         const children = Array.from(container.children);
@@ -271,7 +324,8 @@ class OutputTotals {
                         amount,
                         isIndeterminate,
                         placeholderLabel,
-                        successRate
+                        successRate,
+                        format
                     );
                     if (clone) {
                         dropEl.after(clone);
@@ -279,7 +333,14 @@ class OutputTotals {
                 });
             } else {
                 // Process single element
-                const clone = this.processChildElement(child, amount, isIndeterminate, placeholderLabel, successRate);
+                const clone = this.processChildElement(
+                    child,
+                    amount,
+                    isIndeterminate,
+                    placeholderLabel,
+                    successRate,
+                    format
+                );
                 if (clone) {
                     child.parentNode.insertBefore(clone, child.nextSibling);
                 }
@@ -294,9 +355,10 @@ class OutputTotals {
      * @param {boolean} isIndeterminate - Whether the amount is indeterminate
      * @param {string} placeholderLabel - Placeholder text for indeterminate
      * @param {number} [successRate=1] - Success rate multiplier
+     * @param {(value: number) => string} [format] - How a total reads
      * @returns {HTMLElement|null} Clone element or null
      */
-    processChildElement(child, amount, isIndeterminate, placeholderLabel, successRate = 1) {
+    processChildElement(child, amount, isIndeterminate, placeholderLabel, successRate = 1, format = formatTotal) {
         // Look for output element (first child with numbers or ranges)
         const hasRange = child.children[0]?.innerText?.includes('-');
         const hasNumbers = child.children[0]?.innerText?.match(/[\d.]+/);
@@ -327,38 +389,19 @@ class OutputTotals {
             return clone;
         }
 
-        // Parse output values
-        const output = outputElement.innerText.split('-');
+        // Parse output values: one value, or a range such as "1.3 - 4"
+        const [min, max] = outputElement.innerText.split('-').map((part) => parseGameNumber(part.trim()));
+        const scale = amount * dropRate * successRate;
+        const total = (max === undefined ? min : (min + max) / 2) * scale;
 
-        // Calculate and set the expected output
-        if (output.length > 1) {
-            // Range output (e.g., "1.3 - 4")
-            const minOutput = parseGameNumber(output[0].trim());
-            const maxOutput = parseGameNumber(output[1].trim());
-            const expectedMin = (minOutput * amount * dropRate * successRate).toLocaleString(undefined, {
-                minimumFractionDigits: 1,
-                maximumFractionDigits: 1,
-            });
-            const expectedMax = (maxOutput * amount * dropRate * successRate).toLocaleString(undefined, {
-                minimumFractionDigits: 1,
-                maximumFractionDigits: 1,
-            });
-            const expectedAvg = (((minOutput + maxOutput) / 2) * amount * dropRate * successRate).toLocaleString(
-                undefined,
-                {
-                    minimumFractionDigits: 1,
-                    maximumFractionDigits: 1,
-                }
-            );
-            clone.innerText = `${expectedMin} - ${expectedMax} (${expectedAvg})`;
-        } else {
-            // Single value output
-            const value = parseGameNumber(output[0].trim());
-            const expectedValue = (value * amount * dropRate * successRate).toLocaleString(undefined, {
-                minimumFractionDigits: 1,
-                maximumFractionDigits: 1,
-            });
-            clone.innerText = `${expectedValue}`;
+        clone.innerText =
+            max === undefined ? format(total) : `${format(min * scale)} - ${format(max * scale)} (${format(total)})`;
+
+        // What `addRareToOutputTotals` adds up: the item and its expected (average) total
+        const itemHrid = itemHridFromIcon(child);
+        if (itemHrid) {
+            clone.dataset.itemHrid = itemHrid;
+            clone.dataset.total = String(total);
         }
 
         return clone;

@@ -421,6 +421,17 @@ describe('the Alchemy item', () => {
         expect(world.prefetched).toHaveLength(1);
     });
 
+    test('says which catalyst its figure assumed where the first pick cannot be bought', async () => {
+        const figures = { goldPerHour: 10, signedGoldPerHour: 10, alchemyProfitData: {} };
+        world.figures = { ...figures, assumedCatalyst: { itemHrid: '/items/prime', instead: '/items/scarce' } };
+        await open('Alchemy');
+        await press('Simulate');
+        expect(text()).toMatch(/Assumes .*prime.*: not enough .*scarce.* can be bought\./);
+        world.figures = { ...figures, assumedCatalyst: { itemHrid: null, instead: '/items/scarce' } };
+        await press('Simulate');
+        expect(text()).toContain('Assumes no catalyst: not enough');
+    });
+
     test('open to every action from the skill page when none of them runs', async () => {
         ui._tryInjectTabButton();
         const tab = ui.tabBtn;

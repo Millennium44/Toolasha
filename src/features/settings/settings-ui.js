@@ -2261,6 +2261,8 @@ class SettingsUI {
                         'Restoring this file needs this version of Toollennium or a newer one.'
                 );
             }
+            const secrets = await settingsStorage.backupSecretsNotice();
+            if (secrets) showToast(secrets, { kind: 'warn', duration: 0 });
         } catch (error) {
             console.error('[SettingsUI] Full backup failed:', error);
             button.textContent = 'Failed';
@@ -2374,9 +2376,13 @@ class SettingsUI {
                             .join(', ');
                         alert(
                             `The restore did not finish. These stores did not take their data: ${detail}. ` +
-                                `${total} entries were written elsewhere. The console has the detail; freeing disk ` +
-                                'space and restoring again is the usual fix.' +
-                                (landed.length > 0
+                                `${total} entries were written elsewhere. ` +
+                                (failed.some((entry) => entry.unsettled)
+                                    ? 'At least one took too long to answer and may still be saving. Wait a minute, ' +
+                                      'reload this page, then restore the same file again.'
+                                    : 'The console has the detail; freeing disk space and restoring again is the ' +
+                                      'usual fix.') +
+                                (landed.length > 0 || failed.some((entry) => entry.unsettled)
                                     ? ' Until you reload this page, changes to what was restored are not kept and ' +
                                       'sync waits.'
                                     : '') +
@@ -2763,6 +2769,9 @@ class SettingsUI {
         const backupBtn = document.createElement('button');
         backupBtn.textContent = '💾 Back Up Everything';
         backupBtn.className = 'toolasha-utility-button';
+        backupBtn.title =
+            'Saves your settings and all tracked history to a file. With sync set up, the file holds your GitHub ' +
+            'token and sync passphrase too: keep it to yourself.';
         backupBtn.addEventListener('click', () => this.handleFullBackup(backupBtn));
 
         const restoreBackupBtn = document.createElement('button');

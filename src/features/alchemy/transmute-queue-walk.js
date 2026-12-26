@@ -31,6 +31,7 @@ import dataManager from '../../core/data-manager.js';
 import webSocketHook from '../../core/websocket.js';
 import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
 import alchemyActionProtection from './alchemy-action-protection.js';
+import { isHeldKey } from './held-key.js';
 import {
     computeCatalystAnswer,
     rankCatalystOptions,
@@ -100,11 +101,10 @@ const UNSURE_TEXT = (step) =>
 const DID_NOT_OPEN = 'Alchemy did not open — press Open Alchemy again.';
 const WARN_COLOR = '#f5c542';
 /**
- * A protected item's Queue it is two presses, timed as the alchemy action protection times its own: the first arms
- * and locks for this long, the second (within the confirm window after that) queues.
+ * A protected item's Queue it is two presses, as in the alchemy action protection: the first arms, the second, at any
+ * speed within this long, queues.
  */
-export const PROTECT_LOCK_MS = 3000;
-export const PROTECT_CONFIRM_MS = 3000;
+export const PROTECT_CONFIRM_MS = 6000;
 /** The status line's reserved height: two lines at the panel's line height */
 const STATUS_MIN_HEIGHT = '2.8em';
 
@@ -848,9 +848,10 @@ class TransmuteQueueWalk {
     /**
      * The player's Queue it: one press of the game's Add Queue for the current step. Between steps the same button is
      * Next, which opens the next item and sends nothing.
+     * @param {MouseEvent} [event] - The press, to tell a held Enter key from a second press
      * @returns {boolean} Whether a press was sent
      */
-    queueIt() {
+    queueIt(event) {
         if (this.active && this.buy) {
             if (this.buy.phase === 'buying') this._leaveBuy();
             else this._pressBuy();
@@ -910,7 +911,7 @@ class TransmuteQueueWalk {
         } catch (error) {
             console.error('[TransmuteQueueWalk] Protection check failed:', error);
         }
-        if (category && !this._confirmedProtected(step, category)) return false;
+        if (category && !this._confirmedProtected(step, category, event)) return false;
         this.armed = null;
 
         // A row of this action and item that nobody here asked for (another tab, or the player's own hand) is in the
@@ -1019,34 +1020,29 @@ class TransmuteQueueWalk {
     }
 
     /**
-     * The protected-category gate on Queue it: the first press arms and locks, a press while locked does nothing, and
-     * a press in the confirm window that follows passes. Never a skip.
+     * The protected-category gate on Queue it: the first press arms, and a press in the confirm window that follows
+     * passes. Never a skip.
      * @param {Object} step
      * @param {string} categoryHrid
+     * @param {MouseEvent} [event] - The press, to tell a held Enter key from a second press
      * @returns {boolean} True when this press is the confirming one
      * @private
      */
-    _confirmedProtected(step, categoryHrid) {
+    _confirmedProtected(step, categoryHrid, event) {
         const armed = this.armed;
-        if (armed && armed.hrid === step.hrid && armed.confirmable) return true;
-        if (armed && armed.hrid === step.hrid) return false;
+        if (armed && armed.hrid === step.hrid) return !isHeldKey(armed, event);
         const name =
             dataManager.getItemDetails?.(categoryHrid)?.name ||
             String(categoryHrid)
                 .replace('/item_categories/', '')
                 .replace(/_/g, ' ')
                 .replace(/^./, (c) => c.toUpperCase());
-        const token = { hrid: step.hrid, confirmable: false };
+        const token = { hrid: step.hrid, lastHeldAt: Date.now() };
         this.armed = token;
-        this._say(`Protected category (${name})! Unlocks in 3s...`);
+        this._say(`Protected category (${name})! Press Queue it again to confirm.`);
         this.timers.scheduleTimeout(() => {
-            if (this.armed !== token || this.currentStep() !== step) return;
-            token.confirmable = true;
-            this._say('Protected category — press Queue it again to confirm.');
-            this.timers.scheduleTimeout(() => {
-                if (this.armed === token) this._disarm('Confirm window passed — press Queue it again');
-            }, PROTECT_CONFIRM_MS);
-        }, PROTECT_LOCK_MS);
+            if (this.armed === token) this._disarm('Confirm window passed — press Queue it again');
+        }, PROTECT_CONFIRM_MS);
         return false;
     }
 
@@ -1508,7 +1504,7 @@ class TransmuteQueueWalk {
             button.addEventListener('click', onClick);
             buttons.appendChild(button);
         };
-        add('Queue it', 'queue', 'primary', () => this.queueIt());
+        add('Queue it', 'queue', 'primary', (event) => this.queueIt(event));
         add('Skip', 'skip', 'quiet', () => this.skip());
         add('Stop', 'stop', 'quiet', () => this.stop());
         panel.appendChild(buttons);

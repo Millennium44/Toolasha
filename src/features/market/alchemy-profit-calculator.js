@@ -536,6 +536,22 @@ class AlchemyProfitCalculator {
     }
 
     /**
+     * Work one calculation out with only one catalyst (or none) to choose from, the teas still picked as usual.
+     * @param {string|null} catalystHrid - The catalyst, or null for none
+     * @param {() => Object|null} compute - A synchronous calculator call
+     * @returns {Object|null} Its answer; null where that catalyst has no price
+     */
+    restrictedToCatalyst(catalystHrid, compute) {
+        const previous = this._comboFilter;
+        this._comboFilter = (combo) => combo.catalystHrid === catalystHrid;
+        try {
+            return compute();
+        } finally {
+            this._comboFilter = previous;
+        }
+    }
+
+    /**
      * The price of the item an alchemy action consumes, at the buy side.
      * The market price, unless `inputBuyOverride` offers a cheaper one (or the market has none).
      * Base items only: the shop sells nothing enhanced.
@@ -2519,6 +2535,9 @@ class AlchemyProfitCalculator {
             successRate: result.successRate,
             actionsPerHour: result.actionsPerHour,
             catalystCostPerAttempt: result.catalystCost?.costPerAttempt || 0,
+            // Catalysts an attempt uses up, for the volume cap's buying side
+            catalystUnitsPerAttempt:
+                result.catalystCost?.price > 0 ? result.catalystCost.costPerAttempt / result.catalystCost.price : 0,
             coinCost: coin?.costPerAction || 0,
             // Drinks run on every attempt, and buy the success bonus the terms already carry
             teaCostPerAttempt: (result.totalTeaCostPerHour || 0) / result.actionsPerHour,

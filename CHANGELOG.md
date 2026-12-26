@@ -6,6 +6,30 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Alchemy profit counts what you can actually buy
+
+- Best Items and the Skilling Optimizer lower an alchemy figure when the market cannot supply the input, catalyst or teas fast enough. Stock you hold counts in full, and what the market lacks is bought from the shop when it sells it.
+- When a catalyst can't be bought fast enough, they use the next best one or none, and say which.
+- The Skilling Optimizer picks teas with these limits applied.
+
+### Labyrinth beacons start at your usual count
+
+- The Beacons count starts each floor at the number you usually place there, once three of your runs recorded it. You can still change it, and the hover says where it came from.
+- Autofill on the skip-level Edit button works in the Chinese client.
+
+### Rare drop totals, enhanced-only alchemy protection and a movable stats window
+
+- Rare drops show expected totals on high-level actions too, with a combined figure when an item is both an output and a rare drop.
+- Alchemy protection can cover only the enhanced copies of a category, leaving +0 free.
+- The combat statistics window can be moved and resized, and updates while it is open.
+- Buy Missing Materials says when there is nothing to buy, and why.
+
+### Restoring a backup is safer
+
+- A large backup restored on a slow device is no longer overwritten by older data.
+- Restoring an old backup no longer deletes dungeon runs saved with a wrong date; they are corrected instead.
+- Back Up Everything now says when the file holds your GitHub token or sync passphrase.
+
 ### Go back to yesterday's settings
 
 Toollennium keeps a copy of each character's settings for every day you play. Press Settings history in Settings to see what differs from any copy and put it back. A copy is also kept right before a reset, an import, a restore, a pull or copying from another character.

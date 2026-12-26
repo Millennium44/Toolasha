@@ -333,6 +333,7 @@ const MARKET_EXTRAS = [
     'alchemy_coinifyHistory',
     'alchemy_decomposeHistory',
     'alchemy_actionProtection',
+    'alchemyLossCheck',
     'actions_missingMaterialsButton',
     'enhanceSim_planBestProtection',
     'actions_budgetCalculator',
