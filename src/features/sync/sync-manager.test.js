@@ -151,7 +151,8 @@ const withSlicedPayload = vi.hoisted(() => (mod) => ({
 vi.mock('./sync-payload.js', () => {
     const mod = {
         resetLeftOutLogForTests: () => {},
-        retryPendingDisplacedDeletes: async () => {
+        retryPendingDisplacedDeletes: async (deletedOut) => {
+            deletedOut?.push(...(payload.retryDeletes || []));
             payload.retries = (payload.retries || 0) + 1;
             return payload.outstandingDeletes || 0;
         },
@@ -178,6 +179,7 @@ vi.mock('./sync-payload.js', () => {
                 // Undefined unless a test sets it: a result without counts is taken as having written
                 expected: payload.expected,
                 unchanged: payload.unchanged,
+                deleted: payload.deleted,
                 // Undefined unless a test sets it: a result without the count is taken as having latched
                 latched: payload.latched,
                 latchedKeys: payload.latchedKeys,
@@ -389,6 +391,8 @@ beforeEach(() => {
     payload.expected = undefined;
     payload.unchanged = undefined;
     payload.latched = undefined;
+    payload.deleted = undefined;
+    payload.retryDeletes = undefined;
     payload.latchedKeys = undefined;
     payload.complete = true;
     payload.failed = [];
@@ -2827,13 +2831,82 @@ describe('what a pull says it reconciled', () => {
         payload.expected = { guildHistory: 2 };
     };
 
+    test('a pull that only deleted records says how many, not that nothing changed', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-01-01T00:00:00.000Z';
+        gist.read = remote('2026-02-01T00:00:00.000Z');
+        payload.expected = { networthHistory: 0 };
+        payload.deleted = { networthHistory: ['a', 'b'] };
+        payload.latched = 0;
+
+        await syncManager.pull();
+
+        expect(toasts.at(-1).message).toContain('Pull applied: 2 deleted.');
+        expect(lastPullSummary().deleted).toBe(2);
+    });
+
+    test('a settled pull that lands an owed delete says how many', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-02-01T00:00:00.000Z';
+        gist.read = remote('2026-02-01T00:00:00.000Z');
+        payload.retryDeletes = ['a'];
+
+        await syncManager.pull();
+
+        expect(toasts.at(-1).message).toContain('1 older record was deleted.');
+    });
+
+    test('a pull of its own last push says how many owed deletes it landed', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-01-01T00:00:00.000Z';
+        gist.read = remote('2026-02-01T00:00:00.000Z', payload.text);
+        stored.map.toolasha_sync_lastHash = `h:${payload.text}`;
+        payload.retryDeletes = [
+            { store: 'networthHistory', key: 'a' },
+            { store: 'networthHistory', key: 'b' },
+        ];
+
+        await syncManager.pull();
+
+        expect(toasts.at(-1).message).toContain('2 older records were deleted.');
+    });
+
+    test('a same-content pull that lands an owed delete says how many', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-01-01T00:00:00.000Z';
+        gist.read = remote('2026-02-01T00:00:00.000Z', payload.text);
+        stored.map.toolasha_sync_lastHash = 'h:{"other":1}';
+        payload.addsToRemote = () => false;
+        payload.retryDeletes = [{ store: 'networthHistory', key: 'a' }];
+
+        await syncManager.pull();
+
+        expect(toasts.at(-1).message).toBe('Already up to date with GitHub. 1 older record was deleted.');
+    });
+
+    test('an apply counts the owed deletes landed just before it', async () => {
+        stored.map.toolasha_sync_gistId = 'abc';
+        stored.map.toolasha_sync_lastSyncedAt = '2026-01-01T00:00:00.000Z';
+        gist.read = remote('2026-02-01T00:00:00.000Z', payload.text);
+        stored.map.toolasha_sync_lastHash = 'h:{"other":1}';
+        payload.addsToRemote = () => false;
+        payload.retryDeletes = [{ store: 'networthHistory', key: 'a' }];
+        payload.outstandingDeletes = 1;
+        payload.expected = { networthHistory: 0 };
+        payload.deleted = { networthHistory: ['b'] };
+
+        await syncManager.pull({ silent: true, startup: true });
+
+        expect(lastPullSummary().deleted).toBe(2);
+    });
+
     test('the toast carries one line of counts, and an action that opens the panel', async () => {
         oneOfEach();
 
         await syncManager.pull();
 
         const toast = toasts.at(-1);
-        expect(toast.message).toContain('Pull applied: 1 record combined, 1 written whole, 1 held unreadable.');
+        expect(toast.message).toContain('Pull applied: 1 record combined, 1 written whole, 1 held back.');
         // The count is in that line, so the held fragment only names the record
         // and says what to do — it must not count them a second time
         expect(toast.message).toContain('The records kept from this device (chest tallies)');

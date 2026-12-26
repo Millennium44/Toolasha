@@ -635,6 +635,25 @@ describe('dungeon keys', () => {
         expect(spent()).toBe(0);
     });
 
+    test('a solo clear that takes a key per chest counts every one, from its own completion', async () => {
+        running(DUNGEON);
+        items({
+            endCharacterAction: { id: 1, characterID: 'me', actionHrid: DUNGEON, isDone: false, wave: 0 },
+            endCharacterItems: [row('/items/pirate_chest', 7), row(KEY, 3)],
+        });
+        await wait();
+        expect(spent()).toBe(7);
+    });
+
+    test('the last clear of a queued run still counts after the queue has moved on', async () => {
+        items({
+            endCharacterAction: { id: 1, characterID: 'me', actionHrid: DUNGEON, isDone: true, wave: 0 },
+            endCharacterItems: [row(KEY, 8)],
+        });
+        await wait();
+        expect(spent()).toBe(2);
+    });
+
     test('two keys gone at once is not one run', async () => {
         running(DUNGEON);
         keyCount(KEY, 8);

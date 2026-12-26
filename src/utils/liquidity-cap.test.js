@@ -162,6 +162,23 @@ describe('an Iron Cow', () => {
 });
 
 describe('capProfitRate', () => {
+    test('names the sales it could not measure, and only those, from the fetch and from the cache', async () => {
+        history.rows['/items/milk'] = tradedAt(1_000_000);
+        history.rows['/items/essence'] = tradedAt(0);
+        const sells = ['milk', 'essence', 'belt', 'coin'].map((name) => ({
+            itemHrid: `/items/${name}`,
+            unitsPerHour: 1,
+            revenuePerHour: 100,
+        }));
+
+        const bounded = await capProfitRate({ goldPerHour: 300, sells });
+
+        // The zero-traded essence is a measurement; coins are never sold
+        expect(bounded.capped).toBe(true);
+        expect(bounded.unmeasured.map((sold) => sold.itemHrid)).toEqual(['/items/belt']);
+        expect(capProfitRateCached({ goldPerHour: 300, sells })).toEqual(bounded);
+    });
+
     test('an output that sells once a week crushes the rate, in proportion', async () => {
         history.rows['/items/essence'] = tradedAt(1 / 7);
 

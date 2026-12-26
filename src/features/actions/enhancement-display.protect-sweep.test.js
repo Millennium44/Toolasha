@@ -34,7 +34,13 @@ vi.mock('../../utils/enhancement-input-pricing.js', async () => {
         priceMirror: () => via('/items/philosophers_mirror'),
         // A base the shared rule prices apart from the market (the crafting-cost choice)
         // An enhanced copy is quoted under its own `hrid+level` key
-        priceAtLevel: (hrid, level = 0) => answer(level > 0 ? state.prices[`${hrid}+${level}`] : via(hrid).price),
+        // and one with only a bid (`state.bids`) is that bid, flagged, as the real rule answers in an ask mode
+        priceAtLevel: (hrid, level = 0) => {
+            if (!(level > 0)) return via(hrid);
+            const key = `${hrid}+${level}`;
+            if (!state.prices[key] && state.bids[key] > 0) return { ...answer(state.bids[key]), bidOnly: true };
+            return answer(state.prices[key]);
+        },
         priceProtection: (hrid) => {
             const listed = state.items[hrid]?.protectionItemHrids || [];
             const options = [hrid, '/items/mirror_of_protection', ...listed].map((h) => ({ h, q: via(h) }));
@@ -765,6 +771,14 @@ describe("Philosopher's Mirror beside the protect-from sweep", () => {
             const headers = Array.from(table.querySelectorAll('th')).map((th) => th.textContent);
             expect(headers).toContain('Cheese Sword Protector +2');
             expect(cellsOf(table, 12).join('|')).toContain('× 9,000 →');
+        });
+
+        test('an enhanced copy only somebody bids for is unpriced, not priced at the bid', async () => {
+            state.bids['/items/cheese_sword_protector+2'] = 7;
+            const table = await tableOf({ protection: 'cheese_sword_protector', protectionLevel: 2, protectFrom: 3 });
+            const row = cellsOf(table, 12).join('|');
+            expect(row).toContain('no price');
+            expect(row).not.toContain('× 7 →');
         });
 
         test('an enhanced copy with no quote at its level is unpriced, not the +0 price', async () => {

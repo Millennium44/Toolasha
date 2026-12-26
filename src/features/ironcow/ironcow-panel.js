@@ -226,6 +226,45 @@ function line(label, value, color = COLORS.text, title = '') {
 }
 
 /**
+ * What feeds the decompose leg, in the counts the batch queues.
+ * @param {Object} batch - From `batchForSpec`
+ * @param {Object|null} loop - From `calculateStarfruitLoop`
+ * @param {string} fruit - The fruit's name
+ * @returns {string} The leg's tooltip
+ */
+function decomposeSource(batch, loop, fruit) {
+    const used = batch.decomposeActions * (loop?.decomposeBulk || 1);
+    if (batch.max) return `Uses ${formatWithSeparator(used)} of the ${fruit} you hold.`;
+    if (used <= 0) return 'No decompose in this plan.';
+    if (batch.forageActions <= 0) return `Uses ${formatWithSeparator(used)} of the ${fruit} you hold.`;
+    const held = batch.fill?.fruitHeld ?? batch.held?.fruit ?? 0;
+    const total = formatWithSeparator(Math.floor(batch.fruit));
+    return held > 0
+        ? `Sized to the ${total} ${fruit}: the ${formatWithSeparator(held)} you hold plus what the forage leg yields.`
+        : `Sized to the ${total} ${fruit} the forage leg yields.`;
+}
+
+/**
+ * What feeds the coinify leg, held essence included.
+ * @param {Object} batch - From `batchForSpec`
+ * @param {Object|null} loop - From `calculateStarfruitLoop`
+ * @param {string} essence - The essence's name
+ * @returns {string} The leg's tooltip
+ */
+function coinifySource(batch, loop, essence) {
+    const bulk = loop?.coinifyBulk || 1;
+    const held = batch.fill?.essenceHeld ?? batch.max?.essenceHeld ?? batch.held?.essence ?? 0;
+    const total = formatWithSeparator(Math.floor(batch.essence));
+    if (held > 0 && batch.decomposeActions <= 0) {
+        const used = formatWithSeparator(batch.coinifyActions * bulk);
+        return `Uses ${used} of the ${essence} you hold, ${bulk} to an action.`;
+    }
+    return held > 0
+        ? `Sized to the ${total} ${essence}: the ${formatWithSeparator(held)} you hold plus what the decompose leg yields, ${bulk} to an action.`
+        : `Sized to the ${total} ${essence} the decompose leg yields, ${bulk} to an action.`;
+}
+
+/**
  * Coins, said the way this panel says them.
  * @param {number|null|undefined} value - Coins
  * @returns {string} e.g. "1.2M", or "—"
@@ -1516,26 +1555,25 @@ class IronCowFarmPanel {
         const fruit = loop?.items?.starfruitName || 'Star Fruit';
         const essence = loop?.items?.essenceName || 'essence';
 
+        // Only what the game queue does not already hold is walked, and its row shapes are the ones described
+        const plan = refs.walk ? this._walkPlan(batch) : null;
+        const shown = plan?.missing.batch.max ? { ...batch, max: plan.missing.batch.max } : batch;
+
         refs.counts.replaceChildren(
             line('Forage', formatWithSeparator(batch.forageActions), COLORS.good, `Grows the ${fruit}.`),
             line(
                 'Decompose',
                 formatWithSeparator(batch.decomposeActions),
                 COLORS.good,
-                batch.max
-                    ? `Uses ${formatWithSeparator(Math.floor(batch.fruit))} of the ${fruit} you hold.`
-                    : batch.fill
-                      ? `Sized to the ${formatWithSeparator(Math.floor(batch.fruit))} ${fruit}: the ${formatWithSeparator(batch.fill.fruitHeld)} you hold plus what the forage leg yields.`
-                      : `Sized to the ${formatWithSeparator(Math.floor(batch.fruit))} ${fruit} the forage leg yields.`
+                decomposeSource(batch, loop, fruit)
             ),
             line(
                 'Coinify',
                 formatWithSeparator(batch.coinifyActions),
                 COLORS.good,
-                `Sized to the ${formatWithSeparator(Math.floor(batch.essence))} ${essence} the decompose leg yields, ` +
-                    `${loop?.coinifyBulk || 1} to an action.`
+                coinifySource(batch, loop, essence)
             ),
-            ...this._creditLines(batch)
+            ...this._creditLines(shown)
         );
 
         const earns = batch.bells === null ? '' : ` · about ${bells(batch.bells)} bells`;
@@ -1559,12 +1597,11 @@ class IronCowFarmPanel {
         refs.summary.textContent = `Keeps the queue busy about ${round1(batch.hours)}h${shortened}${earns}.`;
 
         if (refs.walk) {
-            // Only what the game queue does not already hold is walked, and the button says what it leaves out
-            const plan = this._walkPlan(batch);
+            // The button says what the walk leaves out
             const walkSteps = buildQueueSteps(loop, plan.missing.batch);
             const walkPresses = walkSteps.length === 1 ? '1 press' : `${formatWithSeparator(walkSteps.length)} presses`;
             const notes = [
-                ...(batch.max?.unlimited?.decompose || batch.max?.unlimited?.coinify
+                ...(shown.max?.unlimited?.decompose || shown.max?.unlimited?.coinify
                     ? ['Repeat ∞ rows: leave the count']
                     : []),
                 ...(plan.missing.skipped.length ? [`${plan.missing.skipped.join(', ')} already queued`] : []),
@@ -1625,15 +1662,17 @@ class IronCowFarmPanel {
         }
         lines.push(...this._goldLines(batch));
         if (batch.max) {
-            const { fruitName, fruitHeld, leftoverFruit, essenceHeld, unlimited } = batch.max;
+            const { fruitName, fruitHeld, leftoverFruit, essenceHeld, unlimited, queuedFruit } = batch.max;
             const rowShape =
                 unlimited?.decompose && unlimited?.coinify
                     ? 'Decompose and coinify go in as Repeat ∞.'
                     : !unlimited?.decompose && !unlimited?.coinify
                       ? 'Decompose and coinify go in as counted rows: part of the stock is capped or kept for another plan, which a Repeat ∞ row would spend.'
-                      : unlimited.decompose
-                        ? 'Decompose goes in as Repeat ∞ and coinify as a counted row (some essence is kept for another plan).'
-                        : 'Decompose goes in as a counted row (some fruit is capped or kept for another plan) and coinify as Repeat ∞.';
+                      : queuedFruit
+                        ? 'Decompose goes in as a counted row (the queue ahead brings more fruit, which Repeat ∞ would spend too).'
+                        : unlimited.decompose
+                          ? 'Decompose goes in as Repeat ∞ and coinify as a counted row (some essence is kept for another plan).'
+                          : 'Decompose goes in as a counted row (some fruit is capped or kept for another plan) and coinify as Repeat ∞.';
             const left =
                 leftoverFruit > 0 ? `, ${formatWithSeparator(leftoverFruit)} left over (under one decompose)` : '';
             const essence = essenceHeld > 0 ? ` plus ${formatWithSeparator(essenceHeld)} essence held` : '';

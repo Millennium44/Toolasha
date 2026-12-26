@@ -139,6 +139,9 @@ function session(snapshots, overrides = {}) {
     };
 }
 
+/** A second fight of the same week: a member is in one fight at a time, so it cannot overlap the first */
+const LATER = { startedAt: WEEK + 5_000_000, endedAt: WEEK + 8_600_000 };
+
 beforeEach(() => {
     disk.store = {};
     disk.failNextRead = false;
@@ -398,7 +401,7 @@ describe('accrueTrial', () => {
 
     test('two trials accumulate rather than replace', () => {
         const one = sessionContribution(session([[player('Alice', { damage: 900 })]]));
-        const two = sessionContribution(session([[player('Alice', { damage: 300 })]], { startedAt: WEEK + 5_000_000 }));
+        const two = sessionContribution(session([[player('Alice', { damage: 300 })]], LATER));
 
         let cycle = accrueTrial(emptyLedgerCycle(WEEK, 'g'), one);
         cycle = accrueTrial(cycle, two);
@@ -437,7 +440,7 @@ describe('accrueTrial', () => {
 
     test('a later roster replaces an earlier one for the same trial', () => {
         const one = sessionContribution(session([[player('Alice')]]));
-        const two = sessionContribution(session([[player('Alice')]], { startedAt: WEEK + 5_000_000 }));
+        const two = sessionContribution(session([[player('Alice')]], LATER));
         let cycle = accrueTrial(emptyLedgerCycle(WEEK, 'g'), one, {
             participation: { badger: { names: ['Alice'], source: 'signup', at: WEEK } },
         });
@@ -450,7 +453,7 @@ describe('accrueTrial', () => {
 
     test('the freshest spelling of a name wins', () => {
         const one = sessionContribution(session([[player('alice', { damage: 1 })]]));
-        const two = sessionContribution(session([[player('Alice', { damage: 1 })]], { startedAt: WEEK + 9 }));
+        const two = sessionContribution(session([[player('Alice', { damage: 1 })]], LATER));
         const cycle = accrueTrial(accrueTrial(emptyLedgerCycle(WEEK, 'g'), one), two);
         expect(cycle.members.alice.name).toBe('Alice');
     });
@@ -565,7 +568,13 @@ describe('foldLedgerCycles', () => {
         trials.forEach((players, index) => {
             cycle = accrueTrial(
                 cycle,
-                sessionContribution(session([players], { weekStart, startedAt: weekStart + index }))
+                sessionContribution(
+                    session([players], {
+                        weekStart,
+                        startedAt: weekStart + index,
+                        endedAt: weekStart + (index + 1) * 7_200_000,
+                    })
+                )
             );
         });
         return cycle;

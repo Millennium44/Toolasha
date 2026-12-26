@@ -420,6 +420,28 @@ let lastCharacterId = null;
  */
 const LEADER_LOCK = 'toolasha-sync-leader';
 
+/**
+ * The apply's deleted keys with the ones this pull landed before it.
+ * @param {Record<string, string[]>|undefined} deleted - Keys per store from the apply
+ * @param {Array<{store: string, key: string}>} landed - Records deleted before the apply
+ * @returns {Record<string, string[]>}
+ */
+function withDeleted(deleted, landed) {
+    const all = { ...deleted };
+    for (const { store, key } of landed) all[store] = [...(all[store] || []), key];
+    return all;
+}
+
+/**
+ * What a pull that applied nothing still has to say when it landed deletes an earlier pull owed.
+ * @param {Array<unknown>} keys - The records deleted now
+ * @returns {string} A sentence to append, or ''
+ */
+function deletedNote(keys) {
+    if (!keys.length) return '';
+    return ` ${keys.length} older record${keys.length === 1 ? ' was' : 's were'} deleted.`;
+}
+
 /** A sync busy longer than this is wedged, and a new one may take over. */
 const BUSY_STUCK_MS = 5 * 60 * 1000;
 
@@ -2627,7 +2649,8 @@ class SyncManager {
         ) {
             // Settled: nothing in this version is news to this device. Deletes an earlier pull could not
             // land are still owed, and this path never reaches the retry in the apply
-            await retryPendingDisplacedDeletes();
+            const landed = [];
+            await retryPendingDisplacedDeletes(landed);
             // A held-back marker for a download older than this device's stamp has been overtaken: a later pull
             // took the gist since (a pull stopped mid-import can write one that late). Nothing will retry it, as
             // that download is gone from the gist, and left here it would refuse every push until another device
@@ -2639,7 +2662,8 @@ class SyncManager {
             if (Object.keys(settled).length) await rememberLocal(settled);
             if (!silent)
                 showToast(
-                    await phase('up-to-date-check', () => this._upToDateMessage(payload, this._scopeFor(opToken)))
+                    (await phase('up-to-date-check', () => this._upToDateMessage(payload, this._scopeFor(opToken)))) +
+                        deletedNote(landed)
                 );
             return { ok: true, skipped: true, reason: 'not-newer' };
         }
@@ -2649,7 +2673,8 @@ class SyncManager {
         // to apply, whatever its counter says. Settled the way a merge that adds
         // nothing settles: the counter taken, nothing imported, no reload asked
         if (!retryHeld && !takeUnapplied && Boolean(lastHash) && (await remoteContentHash()) === lastHash) {
-            await retryPendingDisplacedDeletes();
+            const landed = [];
+            await retryPendingDisplacedDeletes(landed);
             await this._remember({
                 gistId,
                 exportedAt: remoteAt,
@@ -2660,7 +2685,8 @@ class SyncManager {
             });
             if (!silent)
                 showToast(
-                    await phase('up-to-date-check', () => this._upToDateMessage(payload, this._scopeFor(opToken)))
+                    (await phase('up-to-date-check', () => this._upToDateMessage(payload, this._scopeFor(opToken)))) +
+                        deletedNote(landed)
                 );
             return { ok: true, skipped: true, reason: 'in-step' };
         }
@@ -2692,11 +2718,13 @@ class SyncManager {
             (await phase('compare', async () =>
                 this._sameContent(payload, localText, localHash, await remoteContentHash())
             ));
+        // Owed deletes this pull lands before it goes on, which its notice still has to count
+        const landed = [];
         if (standDown) {
             // `addsToRemote` ignores a stale out-of-window key, so this shortcut would otherwise settle
             // over a displaced delete that is still owed. One that still fails is not settled over: the
             // pull takes the normal path, whose apply retries it, and no hash is recorded as seen
-            const stillOwed = await retryPendingDisplacedDeletes();
+            const stillOwed = await retryPendingDisplacedDeletes(landed);
             if (stillOwed > 0) standDown = false;
         }
         if (standDown) {
@@ -2716,7 +2744,7 @@ class SyncManager {
                 mergeHeld: null,
                 extra: { [KEY_BASELINE]: settledBaseline, [KEY_UNAPPLIED]: null },
             });
-            if (!silent) showToast('Already up to date with GitHub.');
+            if (!silent) showToast(`Already up to date with GitHub.${deletedNote(landed)}`);
             return { ok: true, skipped: true, reason: 'same-content' };
         }
 
@@ -2854,6 +2882,7 @@ class SyncManager {
             writtenWholeKeys,
             latched,
             latchedKeys,
+            deleted,
         } = appliedResult;
         const pendingHeld = mergeHeld?.length
             ? {
@@ -3055,6 +3084,7 @@ class SyncManager {
             latched,
             expected,
             unchanged,
+            deleted: withDeleted(deleted, landed),
             at: new Date().toISOString(),
             timing: this._pullTiming(timingStart),
         });
@@ -3066,6 +3096,7 @@ class SyncManager {
         const wroteNothing =
             Boolean(expected) &&
             !mergeHeld?.length &&
+            !summary.deleted &&
             Object.values(expected).every((count) => !Number.isFinite(count) || count === 0);
         if (wroteNothing) {
             console.debug('[Sync] Pull matched this device; nothing written.', summary);

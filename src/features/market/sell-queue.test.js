@@ -144,10 +144,13 @@ function popper(innerHTML) {
  * item was being tracked
  * @returns {boolean} The event's defaultPrevented
  */
-function shiftRightClickInventory() {
+function shiftRightClickInventory(icon = null) {
     const inventory = document.createElement('div');
     inventory.className = 'Inventory_items__1';
     const slot = document.createElement('div');
+    // A tile as the game draws it; with no icon here the queue goes by the tooltip
+    slot.className = 'Item_itemContainer__x7kH1';
+    if (icon) slot.innerHTML = `<svg><use href="/static/media/items_sprite.abc.svg#${icon}"></use></svg>`;
     inventory.appendChild(slot);
     document.body.appendChild(inventory);
     const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, shiftKey: true });
@@ -195,6 +198,30 @@ describe('hovered item tracking through the tooltip observer', () => {
         observerState.handler(popper('<a href="/items/cheese">Cheese</a>'));
         observerState.handler(popper('<div>Just text</div>'));
         expect(shiftRightClickInventory()).toBe(false);
+    });
+
+    test('the clicked tile decides, not the last tooltip', async () => {
+        dataManagerMock.inventory = [
+            { itemHrid: '/items/cheese', itemLocationHrid: '/item_locations/inventory', count: 5 },
+            { itemHrid: '/items/wine', itemLocationHrid: '/item_locations/inventory', count: 3 },
+        ];
+        tabsState.container = document.createElement('div');
+        tabsState.container.innerHTML = '<button>Market Listings</button><button>My Listings</button>';
+        observerState.handler(popper('<a href="/items/cheese">Cheese</a>'));
+        ledger.reserved.length = 0;
+        shiftRightClickInventory('wine');
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(ledger.reserved.at(-1).lines).toEqual([{ itemHrid: '/items/wine', enhancementLevel: 0, count: 3 }]);
+    });
+
+    test('a click in the inventory that is not on an item queues nothing', () => {
+        observerState.handler(popper('<a href="/items/cheese">Cheese</a>'));
+        const inventory = document.createElement('div');
+        inventory.className = 'Inventory_items__1';
+        document.body.appendChild(inventory);
+        const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, shiftKey: true });
+        inventory.dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(false);
     });
 
     test('cleanup unsubscribes', () => {

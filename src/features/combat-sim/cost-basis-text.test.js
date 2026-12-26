@@ -143,6 +143,89 @@ describe('refine and enhance rows name the resale credit that lands the Cost', (
     });
 });
 
+describe('a spare already held whose swap sells the piece it replaces', () => {
+    const held = { fromLevel: 7, toLevel: 7, fresh: false, alreadyHeld: true };
+    const sale = {
+        source: 'enhance',
+        buys: [],
+        credits: [{ hrid: '/items/old_cape', name: 'Old Cape', enhancementLevel: 5, price: 8_000_000 }],
+        credit: 8_000_000,
+    };
+    const free = { ...sale, ladder: held, gross: 0, net: -8_000_000 };
+    const worn = {
+        ...sale,
+        ladder: { ...held, claimed: true, claimedForfeit: 3_000_000 },
+        gross: 3_000_000,
+        net: -5_000_000,
+    };
+
+    test('both accounts name the sale behind the gold the Cost hands back', () => {
+        expect(ladderSentence(free.ladder, 0, free)).toBe(
+            'You already hold a spare at +7, which meets +7, less 8.0M for your +5 sold = -8.0M.'
+        );
+        expect(compactCostLines(free, {})[0].text).toContain('nothing to buy, less 8.0M for your +5 sold = -8.0M.');
+    });
+
+    test('a spare another loadout wears nets its own resale against the sale', () => {
+        expect(ladderSentence(worn.ladder, worn.gross, worn)).toContain(
+            'gives up its resale, 3.0M, less 8.0M for your +5 sold = -5.0M.'
+        );
+        expect(compactCostLines(worn, {})[0].text).toContain(
+            'gives up 3.0M of resale, less 8.0M for your +5 sold = -5.0M.'
+        );
+    });
+
+    test('nothing sold leaves the sentences as they were', () => {
+        const none = { ...free, credits: [], credit: 0, net: 0 };
+        expect(ladderSentence(held, 0, none)).toBe('You already hold a spare at +7, which meets +7.');
+        expect(compactCostLines(none, {})[0].text).toBe('You already hold a +7 spare that meets +7: nothing to buy.');
+    });
+});
+
+describe('an enhance whose freed piece has an outlier bid', () => {
+    // From explainUpgradeCost: a 50M enhance frees a piece bid at 300M, so the credit is held to the 50M
+    const detail = {
+        source: 'sim',
+        enhancementPath: true,
+        buys: [],
+        credits: [{ hrid: '/items/mace', name: 'Mace', enhancementLevel: 3, price: 300_000_000 }],
+        gross: 50_000_000,
+        credit: 50_000_000,
+        net: 0,
+        freedCreditCapped: true,
+        freedRawCredit: 300_000_000,
+    };
+
+    test('the line says the resale was cut to the cost, not that the upgrade is free', () => {
+        const [line] = compactCostLines(detail, { isEnhancement: true, fromLevel: 5, toLevel: 7 });
+        expect(line.text).toContain('less 50.0M for your +3 sold = 0 (resale capped at the purchase)');
+    });
+});
+
+describe('a swap that keeps one piece and sells another', () => {
+    const detail = {
+        source: 'market',
+        buys: [{ hrid: '/items/fire_top', name: 'Fire Top', enhancementLevel: 7, price: 10_000_000 }],
+        credits: [{ hrid: '/items/nature_top', name: 'Nature Top', enhancementLevel: 5, price: 3_000_000 }],
+        kept: [{ name: 'Water Top', enhancementLevel: 6, price: 2_000_000, priced: true }],
+        keptValue: 2_000_000,
+        gross: 10_000_000,
+        credit: 3_000_000,
+        net: 7_000_000,
+    };
+
+    test('the sale that lands the Cost is named beside the piece kept', () => {
+        const lines = compactCostLines(detail, { keptWhy: 'a loadout this swap does not reach still wears it' });
+        expect(lines[0].text).toBe('Market: buy Fire Top +7 for 10.0M, sell your +5 for 3.0M after tax = 7.0M.');
+        expect(lines[1].text).toContain('Keeps Water Top +6 (2.0M resale not credited');
+    });
+
+    test('a swap that only keeps pieces names no sale', () => {
+        const [line] = compactCostLines({ ...detail, credits: [], credit: 0, net: 10_000_000 }, {});
+        expect(line.text).toBe('Market: buy Fire Top +7 for 10.0M.');
+    });
+});
+
 describe('a price that leaves something out or guesses at it', () => {
     const floor = { partialCost: 'guild tokens not priced', partialCostKind: 'floor' };
     const assumed = {
