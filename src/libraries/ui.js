@@ -42,16 +42,7 @@ import tokenShopShortcuts from '../features/navigation/token-shop-shortcuts.js';
 import collectionNavigation from '../features/collection/collection-navigation.js';
 import collectionFilters from '../features/collection/collection-filters.js';
 
-// Chat features
-import chatCommands from '../features/chat/chat-commands.js';
-import partyBadgeSplit from '../features/chat/party-badge-split.js';
-import chatProfileLink from '../features/chat/chat-profile-link.js';
-import mentionTracker from '../features/chat/mention-tracker.js';
-import popOutChat from '../features/chat/pop-out-chat.js';
-import chatBlockList from '../features/chat/chat-block-list.js';
-import chatHistoryExtender from '../features/chat/chat-history-extender.js';
-import chat24hrTimestamps from '../features/chat/chat-24hr-timestamps.js';
-import chatCalculator from '../features/chat/chat-calculator.js';
+// Shop features
 import shopMaxBuyButton from '../features/shop/shop-max-buy-button.js';
 import shopTokenValues from '../features/shop/shop-token-values.js';
 
@@ -229,15 +220,6 @@ toolashaRoot.UI = {
     tokenShopShortcuts,
     collectionNavigation,
     collectionFilters,
-    chatCommands,
-    chatProfileLink,
-    partyBadgeSplit,
-    mentionTracker,
-    popOutChat,
-    chatBlockList,
-    chatHistoryExtender,
-    chat24hrTimestamps,
-    chatCalculator,
     shopMaxBuyButton,
     shopTokenValues,
     taskProfitDisplay,
