@@ -407,21 +407,57 @@ describe('a press that loses coins', () => {
         expectThrough();
     });
 
-    test('a protected category belongs to the guard alone', async () => {
-        state.settings.alchemy_actionProtection = true;
-        state.categories[CHARM] = '/item_categories/equipment';
-        state.protectedList = {
-            coinify: [],
-            decompose: ['/item_categories/equipment'],
-            transmute: [],
-            unrefine: [],
-        };
-        await protection.initialize();
+    describe('in a protected category', () => {
+        const warning = () => document.querySelector('.mwi-alchemy-protection-warning')?.textContent;
 
-        press();
+        beforeEach(async () => {
+            state.settings.alchemy_actionProtection = true;
+            state.categories[CHARM] = '/item_categories/equipment';
+            state.protectedList = {
+                coinify: [],
+                decompose: ['/item_categories/equipment'],
+                transmute: [],
+                unrefine: [],
+            };
+            await protection.initialize();
+        });
 
-        expect(document.querySelector('.mwi-alchemy-protection-warning')).not.toBeNull();
-        expect(message()).toBeNull();
+        test("the guard's own warning says the loss through both of its steps, with no press more", () => {
+            press();
+            expect(warning()).toMatch(/Unlocks in 3s.*Decompose grandmaster magic charm loses .*per action\./);
+            expect(message()).toBeNull();
+
+            vi.advanceTimersByTime(3100);
+            expect(warning()).toMatch(/Click again to confirm\..*loses /);
+
+            press();
+            expect(game).toHaveBeenCalledTimes(1);
+            expect(message()).toBeNull();
+        });
+
+        test('says what the figure leaves out', () => {
+            live('decompose', data(-52_000_000, { unpricedOutputs: [SHARD], dropRevenues: [] }));
+            press();
+            expect(warning()).toContain('Not counting magic essence, which has no price.');
+        });
+
+        test.each([
+            ['the action makes coins', () => live('decompose', data(5_000_000))],
+            ['the loss check is off', () => (state.settings.alchemyLossCheck = false)],
+            ['the loss check is skipped', () => check.skipped.add('alchemyLossCheck')],
+            ['the module is stopped', () => check.disable()],
+        ])('says only its own words when %s', (_name, change) => {
+            change();
+            press();
+            expect(warning()).toBe('Protected category (Equipment)! Unlocks in 3s...');
+        });
+
+        test('still holds the press when the figure cannot be worked out', () => {
+            live('decompose', new Error('no figure'));
+            press();
+            expect(game).not.toHaveBeenCalled();
+            expect(warning()).toBe('Protected category (Equipment)! Unlocks in 3s...');
+        });
     });
 
     test.each([

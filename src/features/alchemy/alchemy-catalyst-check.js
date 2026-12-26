@@ -20,7 +20,8 @@
  * An item in a protected category belongs to that guard alone: this check holds nothing and draws nothing for it, in
  * either state of the guard's double-confirm. Taking turns would swallow presses in a loop: its confirming press would
  * be this check's first press, whose second press would be the guard's new first press. The answer comes from
- * asking the guard, so it does not depend on which of the two capture listeners was registered first.
+ * asking the guard, so it does not depend on which of the two capture listeners was registered first. A loss is still
+ * said there: the guard puts `lossNoteFor` in its own warning, so it costs no press of its own.
  *
  * ## The loss check
  *
@@ -282,6 +283,8 @@ function hasEstimates(data) {
     return pricedTerms(data).some((entry) => priceOf(entry).estimated);
 }
 
+const coinAmount = (value) => formatLargeNumber(Math.abs(Math.round(value)));
+
 const itemName = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid;
 
 /**
@@ -332,6 +335,7 @@ class AlchemyCatalystCheck {
 
         this.clickHandler = (event) => this.onClick(event);
         document.addEventListener('click', this.clickHandler, true);
+        alchemyActionProtection.setWarningNote?.((button) => this.lossNoteFor(button));
         // Either switch changing makes a held press and its message stale: the next press is judged afresh
         this.settingUnsubscribers = SETTINGS.map((key) =>
             config.onSettingChange(key, (value) => {
@@ -348,6 +352,7 @@ class AlchemyCatalystCheck {
         try {
             if (this.clickHandler) document.removeEventListener('click', this.clickHandler, true);
             this.clickHandler = null;
+            alchemyActionProtection.setWarningNote?.(null);
             for (const unsubscribe of this.settingUnsubscribers) unsubscribe?.();
             this.settingUnsubscribers = [];
             this.clearPending();
@@ -455,6 +460,19 @@ class AlchemyCatalystCheck {
         const data = panelProfit(action, selection);
         if (!data || !Number.isFinite(data.profitPerHour) || data.profitPerHour > -LOSS_MIN_COINS) return null;
         return ironCow && restsOnMarket(data) ? null : data;
+    }
+
+    /**
+     * The loss, for the protected-category guard's own warning.
+     * @param {Element} button - The action button pressed
+     * @returns {string} The loss in words, '' when there is none to speak of or the loss check is off or skipped
+     */
+    lossNoteFor(button) {
+        if (!config.getSetting(LOSS_SETTING) || this.skipped.has(LOSS_SETTING) || !isActionButton(button)) return '';
+        const panel = button.closest(ALCHEMY_PANEL_SELECTOR);
+        const context = panel && this.readContext(panel);
+        const loss = context && this.judgeLoss(context);
+        return loss ? [this.lossSentence(context, loss), ...lossNotes(loss)].join(' ') : '';
     }
 
     /**
@@ -650,27 +668,32 @@ class AlchemyCatalystCheck {
      */
     buildLossMessage({ action, selection }, { loss, catalyst }) {
         const { node, line } = this.messageShell();
-        const coins = (value) => formatLargeNumber(Math.abs(Math.round(value)));
-        const tab = getAlchemyTabElements()
-            .find((el) => el.getAttribute('aria-selected') === 'true')
-            ?.textContent?.trim();
-        const level = selection.enhancementLevel ? ` +${selection.enhancementLevel}` : '';
-        const what = `${tab || action[0].toUpperCase() + action.slice(1)} ${itemName(selection.itemHrid)}${level}`;
-        line(
-            `${what} loses ${coins(loss.profitPerHour)}/hr, ${coins(loss.profitPerAction)} per action.`,
-            GAME_COLORS.bad
-        );
+        line(this.lossSentence({ action, selection }, loss), GAME_COLORS.bad);
 
         const settings = [LOSS_SETTING];
         const better = catalyst && forcedProfit(action, selection, catalyst.best.key)?.profitPerHour;
         if (Number.isFinite(better) && better > loss.profitPerHour) {
             const verb = Math.round(better) < 0 ? 'loses' : 'makes';
-            line(`With ${catalystName(catalyst.best)} instead it ${verb} ${coins(better)}/hr.`, GAME_COLORS.good);
+            line(`With ${catalystName(catalyst.best)} instead it ${verb} ${coinAmount(better)}/hr.`, GAME_COLORS.good);
             this.noneOwnedLine(line, catalyst.best);
             settings.push(SETTING);
         }
         for (const note of lossNotes(loss)) line(note, GAME_COLORS.textDim);
         return this.finishMessage(node, line, settings);
+    }
+
+    /**
+     * @param {{action: string, selection: Object}} context - The panel
+     * @param {Object} loss - From {@link judgeLoss}
+     * @returns {string} What the press does and what it loses, naming the tab as the game does
+     */
+    lossSentence({ action, selection }, loss) {
+        const tab = getAlchemyTabElements()
+            .find((el) => el.getAttribute('aria-selected') === 'true')
+            ?.textContent?.trim();
+        const level = selection.enhancementLevel ? ` +${selection.enhancementLevel}` : '';
+        const what = `${tab || action[0].toUpperCase() + action.slice(1)} ${itemName(selection.itemHrid)}${level}`;
+        return `${what} loses ${coinAmount(loss.profitPerHour)}/hr, ${coinAmount(loss.profitPerAction)} per action.`;
     }
 
     /**
