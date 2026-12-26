@@ -43,6 +43,9 @@ function isFastOpener(hrid) {
  */
 export const EXPOSED_BUFF_TYPE = '/buff_types/toolasha_exposed';
 
+/** What a Provoke caster carries: whoever attacks it is exposed. It moves no stat of the holder's own. */
+const EXPOSE_BUFF_TYPE = '/buff_types/expose';
+
 /** Every buff type a stat rebuild reads, each with a fixed slot in the total arrays below */
 const FOLDED_BUFFS = [
     'stamina_level',
@@ -88,15 +91,17 @@ const FOLDED_BUFFS = [
 ];
 const SLOT = Object.fromEntries(FOLDED_BUFFS.map((name, index) => [name, index]));
 const EXPOSED_SLOT = FOLDED_BUFFS.length;
+const EXPOSE_SLOT = EXPOSED_SLOT + 1;
 const SLOT_OF = new Map([
     ...FOLDED_BUFFS.map((name, index) => [`/buff_types/${name}`, index]),
     [EXPOSED_BUFF_TYPE, EXPOSED_SLOT],
+    [EXPOSE_BUFF_TYPE, EXPOSE_SLOT],
 ]);
 
 // Totals per slot for the unit being rebuilt. Shared by every unit: a rebuild fills and reads them in one go.
-const ratioTotal = new Float64Array(EXPOSED_SLOT + 1);
-const flatTotal = new Float64Array(EXPOSED_SLOT + 1);
-const buffCount = new Uint8Array(EXPOSED_SLOT + 1);
+const ratioTotal = new Float64Array(EXPOSE_SLOT + 1);
+const flatTotal = new Float64Array(EXPOSE_SLOT + 1);
+const buffCount = new Uint8Array(EXPOSE_SLOT + 1);
 
 /**
  * Put the stats a rebuild adds buffs onto back to their unbuffed values; the rest never move during a run.
@@ -428,6 +433,14 @@ class CombatUnit {
         const keys = this._foldedKeys;
         for (let i = this._foldedCount - 1; i >= 0; i--) if (keys[i] === key) return i;
         return -1;
+    }
+
+    /**
+     * Whether this unit surely holds no expose buff, asked on every attack against it. False when unsure.
+     * @returns {boolean}
+     */
+    lacksExpose() {
+        return this._foldedMap === this.combatBuffs && !this._foldedSlots.includes(EXPOSE_SLOT);
     }
 
     /**
