@@ -23,6 +23,12 @@ import { createOwedScopes } from '../../utils/owed-edits.js';
 import { readAlchemyTabType } from './alchemy-tabs.js';
 
 const STORAGE_KEY_PREFIX = 'alchemyProtectedCategories';
+/**
+ * Categories whose +0 copies are left unguarded, `{type: [categoryHrid]}`. A record of its own: an older build
+ * reads every entry of the protected record as a category list, and one that does not know this key guards all
+ * levels. Nothing but a positive entry here ever unguards anything.
+ */
+const ENHANCED_ONLY_KEY_PREFIX = 'alchemyEnhancedOnlyProtection';
 const LOCKDOWN_MS = 3000;
 const CONFIRM_WINDOW_MS = 3000;
 
@@ -42,6 +48,39 @@ function getStorageKey(owner = currentOwner()) {
     return `${STORAGE_KEY_PREFIX}_${owner}`;
 }
 
+/**
+ * @param {string} [owner] - Whose list, defaulting to whoever is logged in now
+ * @returns {string} The storage key of the enhanced-only choices
+ */
+function getEnhancedOnlyKey(owner = currentOwner()) {
+    return `${ENHANCED_ONLY_KEY_PREFIX}_${owner}`;
+}
+
+/**
+ * @param {Map<string, Set<string>>} map - type → categories
+ * @returns {Object<string, string[]>} The record as stored
+ */
+function toRecord(map) {
+    return Object.fromEntries([...map].map(([type, set]) => [type, [...set]]));
+}
+
+/**
+ * @param {Object} held - The stored record
+ * @param {Map<string, boolean>} edits - `type|category` → ticked
+ * @returns {Object} The record with the ticks folded in
+ */
+function foldTicks(held, edits) {
+    const next = { ...held };
+    for (const [tick, checked] of edits) {
+        const [type, hrid] = tick.split('|');
+        const set = new Set(Array.isArray(next[type]) ? next[type] : []);
+        if (checked) set.add(hrid);
+        else set.delete(hrid);
+        next[type] = [...set];
+    }
+    return next;
+}
+
 const DEFAULT_PROTECTION = {
     coinify: [],
     decompose: [],
@@ -53,6 +92,7 @@ class AlchemyActionProtection {
     constructor() {
         this.isInitialized = false;
         this.protectedMap = new Map();
+        this.enhancedOnlyMap = new Map(); // type → categories guarded only when enhanced
         this.unregisterHandlers = [];
         this._panelCleanup = null; // Releases observers/listeners bound to the current alchemy panel
         this.confirmTimer = null;
@@ -117,6 +157,24 @@ class AlchemyActionProtection {
 
         this._setupClickInterceptor();
         this._setupShieldButton();
+        // After the guard is up: until this is read every level is guarded, so a slow or failed read costs a warning
+        await this._loadEnhancedOnly(owner);
+    }
+
+    /**
+     * Read the enhanced-only choices. Absent or unreadable leaves none, and nothing is written.
+     * @param {string} owner - Whose choices were asked for
+     * @private
+     */
+    async _loadEnhancedOnly(owner) {
+        const key = getEnhancedOnlyKey(owner);
+        const read = await storage.tryGet(key, 'settings');
+        if (!read || currentOwner() !== owner || !this.isInitialized) return;
+        const saved = read.found ? storage.parseJSON(read.value, key, null) : null;
+        for (const [type, categories] of Object.entries(saved || {})) {
+            if (Array.isArray(categories)) this.enhancedOnlyMap.set(type, new Set(categories));
+        }
+        this._applyOwedTicks(key, this.enhancedOnlyMap);
     }
 
     _setupClickInterceptor() {
@@ -232,6 +290,10 @@ class AlchemyActionProtection {
 
         const categoryHrid = itemDetails.categoryHrid;
         if (!protectedCategories.has(categoryHrid)) return null;
+
+        if (this.enhancedOnlyMap.get(alchemyType)?.has(categoryHrid) && this._isPlainCopy(alchemyPanel, itemHrid)) {
+            return null;
+        }
 
         const signature = JSON.stringify([
             currentOwner(),
@@ -517,6 +579,30 @@ class AlchemyActionProtection {
     }
 
     /**
+     * Whether the panel is positively set to an unenhanced copy. A level that cannot be read is not: the tile must
+     * show no level (the game badges none on +0), and the bag must hold a +0 copy to be working on.
+     * @param {ParentNode} alchemyPanel - The panel pressed
+     * @param {string} itemHrid - The item it is set to
+     * @returns {boolean}
+     * @private
+     */
+    _isPlainCopy(alchemyPanel, itemHrid) {
+        const tile = alchemyPanel.querySelector(
+            '[class*="SkillActionDetail_itemRequirements"] [class*="Item_itemContainer"]'
+        );
+        if (!tile || /\+\s*[1-9]/.test(tile.textContent)) return false;
+        const badge = tile.querySelector('[class*="Item_enhancementLevel"]')?.textContent.trim();
+        if (badge && badge !== '+0') return false;
+        return (dataManager.getInventory() || []).some(
+            (item) =>
+                item.itemHrid === itemHrid &&
+                item.itemLocationHrid === '/item_locations/inventory' &&
+                !Number(item.enhancementLevel) &&
+                item.count > 0
+        );
+    }
+
+    /**
      * Inventory-location counts by stack (`hrid|enhancementLevel`), plus the coin balance, tallied
      * once and kept until the next `items_updated`. A stack is one level of one item: the panel's
      * action consumes the selected level only, so the other levels held are not its stock.
@@ -761,7 +847,15 @@ class AlchemyActionProtection {
                 checkbox.dataset.alchemyType = type;
                 checkbox.dataset.categoryHrid = cat.hrid;
                 checkbox.style.cssText = 'cursor:pointer;';
+                let enhancedOnly = null;
                 checkbox.addEventListener('change', async () => {
+                    // A category ticked or unticked starts guarding every level: an old choice must not come back
+                    if (enhancedOnly) {
+                        enhancedOnly.checked = false;
+                        enhancedOnly.disabled = !checkbox.checked;
+                    }
+                    // Sent even when this tab knows of no choice: another tab may have saved one since it loaded
+                    const clearing = cat.enhanceable ? this._setEnhancedOnly(type, cat.hrid, false) : null;
                     // Looked up at each press: a save that recovers an unread list changes it under an open popup
                     const current = this.protectedMap.get(type) || new Set();
                     if (checkbox.checked) {
@@ -770,7 +864,10 @@ class AlchemyActionProtection {
                         current.delete(cat.hrid);
                     }
                     this.protectedMap.set(type, current);
-                    await this._saveProtection(undefined, { type, hrid: cat.hrid, checked: checkbox.checked });
+                    await Promise.all([
+                        clearing,
+                        this._saveProtection(undefined, { type, hrid: cat.hrid, checked: checkbox.checked }),
+                    ]);
                 });
 
                 const label = document.createElement('span');
@@ -779,6 +876,24 @@ class AlchemyActionProtection {
                 row.appendChild(checkbox);
                 row.appendChild(label);
                 section.appendChild(row);
+
+                if (cat.enhanceable) {
+                    const subRow = document.createElement('label');
+                    subRow.style.cssText = `display:flex; align-items:center; gap:8px; padding:0 0 4px 24px;
+                        cursor:pointer; color:${GAME_COLORS.textDim}; font-size:12px;`;
+                    enhancedOnly = document.createElement('input');
+                    enhancedOnly.type = 'checkbox';
+                    enhancedOnly.checked = !!this.enhancedOnlyMap.get(type)?.has(cat.hrid);
+                    enhancedOnly.disabled = !checkbox.checked;
+                    enhancedOnly.dataset.enhancedOnly = `${type}|${cat.hrid}`;
+                    enhancedOnly.addEventListener('change', (event) =>
+                        this._setEnhancedOnly(type, cat.hrid, event.target.checked)
+                    );
+                    const subLabel = document.createElement('span');
+                    subLabel.textContent = 'Only enhanced copies (+1 and up)';
+                    subRow.append(enhancedOnly, subLabel);
+                    section.appendChild(subRow);
+                }
             }
 
             popup.appendChild(section);
@@ -824,12 +939,19 @@ class AlchemyActionProtection {
             }
         }
 
+        const enhanceable = new Set(
+            Object.values(gameData.itemDetailMap)
+                .filter((item) => item.enhancementCosts?.length)
+                .map((item) => item.categoryHrid)
+        );
+
         const format = (catMap) =>
             Object.entries(catMap)
                 .map(([hrid, count]) => ({
                     hrid,
                     name: this._getCategoryDisplayName(hrid),
                     count,
+                    enhanceable: enhanceable.has(hrid),
                 }))
                 .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -845,16 +967,42 @@ class AlchemyActionProtection {
      * Put the ticks made here that no write has landed back on a list just read, so a tick still queued or
      * refused when the feature was switched off (or the character left) is not undone by the list read back.
      * @param {string} key - The list's storage key
+     * @param {Map<string, Set<string>>} [map] - The list read under that key
      * @private
      */
-    _applyOwedTicks(key) {
+    _applyOwedTicks(key, map = this.protectedMap) {
         for (const [tick, checked] of this._owedTicks.for(key).entries()) {
             const [type, hrid] = tick.split('|');
-            const set = this.protectedMap.get(type) || new Set();
+            const set = map.get(type) || new Set();
             if (checked) set.add(hrid);
             else set.delete(hrid);
-            this.protectedMap.set(type, set);
+            map.set(type, set);
         }
+    }
+
+    /**
+     * Keep one enhanced-only choice, folded into whatever is stored by the time the write lands.
+     * @param {string} type - Alchemy type
+     * @param {string} hrid - Category
+     * @param {boolean} checked - Whether only enhanced copies are guarded
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _setEnhancedOnly(type, hrid, checked) {
+        const key = getEnhancedOnlyKey();
+        const owed = this._owedTicks.for(key);
+        owed.note(`${type}|${hrid}`, checked);
+        this._applyOwedTicks(key, this.enhancedOnlyMap);
+        const save = owed.take({
+            shape: 'object',
+            whole: toRecord(this.enhancedOnlyMap),
+            apply: foldTicks,
+        });
+        await storage.setJSON(key, toRecord(this.enhancedOnlyMap), 'settings', false, {
+            fold: save.fold,
+            onLanded: save.onLanded,
+            retry: true,
+        });
     }
 
     /**
@@ -890,29 +1038,12 @@ class AlchemyActionProtection {
                 }
             }
         }
-        const obj = {};
-        for (const [type, set] of this.protectedMap) {
-            obj[type] = [...set];
-        }
+        const obj = toRecord(this.protectedMap);
         // A tick is folded into whatever the list holds by the time the write lands, inside the write's own
         // transaction: this tab's copy was read at start, and another tab (or a sync pull) may have ticked a
         // category since. Writing the whole copy would untick it, and the double-confirm would stop firing for it.
         // Nothing readable to fold into: this tab's whole list goes out, never its last tick alone
-        const save = owed.take({
-            shape: 'object',
-            whole: obj,
-            apply: (held, edits) => {
-                const next = { ...held };
-                for (const [tick, checked] of edits) {
-                    const [type, hrid] = tick.split('|');
-                    const set = new Set(Array.isArray(next[type]) ? next[type] : []);
-                    if (checked) set.add(hrid);
-                    else set.delete(hrid);
-                    next[type] = [...set];
-                }
-                return next;
-            },
-        });
+        const save = owed.take({ shape: 'object', whole: obj, apply: foldTicks });
         await storage.setJSON(key, obj, 'settings', false, {
             fold: save.fold,
             onLanded: save.onLanded,
@@ -930,6 +1061,7 @@ class AlchemyActionProtection {
         this.isInitialized = false;
         this._listUnreadable = false;
         this.protectedMap.clear();
+        this.enhancedOnlyMap.clear();
 
         const warning = document.querySelector('.mwi-alchemy-protection-warning');
         if (warning) warning.remove();
