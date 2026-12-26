@@ -94,6 +94,16 @@ describe('deletion marks', () => {
         expect(marksAfterRestore(dead('s', 50, 3), {}, { s: session(3) }, 20)).toEqual({ 'restored:s': 50 });
     });
 
+    test('a restore puts back what a session only names as merged into it', () => {
+        const map = marksAfterRestore(
+            { ...dead('s', 5, 3), ...dead('x', 5, 2) },
+            {},
+            { s: { ...session(5), mergedFrom: ['x'] } },
+            20
+        );
+        expect(map).toEqual({ 'restored:s': 20, 'restored:x': 20 });
+    });
+
     test('replacing a mark takes off every entry of its id and no other', () => {
         const map = { ...dead('s', 5, 3), 'through:9:s': 4, 'restored:s': 2, ...dead('s2', 6, 1), other: 1 };
         putMark(map, 's', null);

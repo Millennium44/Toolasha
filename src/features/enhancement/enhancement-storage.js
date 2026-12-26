@@ -70,10 +70,11 @@ import {
     withoutOldParts,
     writeMarks,
     mergedAway,
+    unrecordedRuns,
 } from '../../utils/session-marks.js';
 import { stableStringify } from '../../utils/stable-stringify.js';
 import { registerSyncMerge } from '../../utils/sync-merge-registry.js';
-import { getActiveSpans, setMergedRuns } from './enhancement-session.js';
+import { estimatedRun, getActiveSpans, setMergedRuns, takeOutRun } from './enhancement-session.js';
 
 const STORAGE_KEY = 'enhancementTracker_sessions';
 const TOMBSTONE_KEY = 'enhancementTracker_sessionTombstones';
@@ -105,11 +106,11 @@ function reopenedOf(session) {
 }
 
 /** What tells copies of one run apart, whatever was merged into them */
-const OWN_RUN = ['own', 'reopened', 'active', 'finished'];
+const OWN_RUN = ['own', 'recorded', 'reopened', 'active', 'finished'];
 
 /**
- * Whether one copy of a session's own run should replace the other: the one that got further, then the one reopened
- * since, then the later active one, then the finished one: a run closed at its last attempt carries that attempt's
+ * Whether one copy of a session's own run should replace the other: the one that got further, then one recorded over
+ * one made up from the session it was merged into (see {@link withRecords}), then the one reopened since, then the later active one, then the finished one: a run closed at its last attempt carries that attempt's
  * time, and an open copy of it says less. What was merged into either decides last; {@link planCopies} settles that
  * apart. Never both ways round, unless nothing here tells them apart.
  * @param {Object} stored
@@ -122,6 +123,7 @@ function storedIsNewer(stored, held, fields = undefined) {
         const merged = [...mergedInto(copy).keys()];
         return {
             own: ownAttemptsOf(copy),
+            recorded: copy?.estimated !== true,
             reopened: reopenedOf(copy),
             active: activityOf(copy),
             finished: copy?.state === 'completed',
@@ -155,24 +157,99 @@ function newerAnywhere(a, b) {
 
 const isRecord = (session) => session !== null && typeof session === 'object';
 
+/** What {@link withRecords} made up nothing but estimates for -> the session itself, which is stored as it is */
+const unsplit = new WeakMap();
+
+/** Every run of a session with the attempts it made: its own, and those merged into it */
+function attemptsByRun(session) {
+    const runs = new Map([[session.id, ownAttemptsOf(session)]]);
+    for (const part of partsOf(session)) for (const [id, n] of attemptsByRun(part)) runs.set(id, n);
+    for (const [id, { attempts }] of unrecordedRuns(session)) runs.set(id, attempts);
+    return runs;
+}
+
+/** Whether a session's counters hold at least those of a run */
+function covers(session, run) {
+    const count = (record, level) => {
+        const { success = 0, fail = 0 } = record.attemptsPerLevel?.[level] || {};
+        return [success, fail];
+    };
+    return (
+        attemptsOf(session) >= attemptsOf(run) &&
+        (session.totalCost || 0) + 1e-3 >= (run.totalCost || 0) &&
+        Object.keys(run.attemptsPerLevel || {}).every((level) => {
+            const [had, has] = [session, run].map((record) => count(record, level));
+            return had[0] >= has[0] && had[1] >= has[1];
+        })
+    );
+}
+
 /**
- * A copy with a record of every run merged into it that some copy is left of, for a merge made by a build that kept
- * none. Its totals hold them already.
+ * A copy with a record of every run merged into it, for a merge made by a build that kept none (up to 3.105.0). Its
+ * totals hold them already, as they were when merged. A copy of such a run elsewhere is that record only if the session
+ * shows it had made as many attempts: one that went on since would take attempts out of the session that it never held.
+ * Where there is none, the record is an estimate (`estimatedRun` in enhancement-session.js) of the run as merged.
  * @param {Object} session
- * @param {Map<string, Object>} known - The furthest copy of each run either side has
+ * @param {(id: string) => Object[]} [copiesOf] - The copies of a run anywhere
+ * @param {typeof storedIsNewer} [isNewer]
  * @returns {Object} `session` itself when nothing is missing
  */
-function withRecords(session, known) {
+function withRecords(session, copiesOf = () => [], isNewer = storedIsNewer) {
     const parts = partsOf(session);
-    const recordedParts = parts.map((part) => withRecords(part, known));
-    const recorded = new Set(recordedParts.flatMap((part) => [part.id, ...mergedInto(part).keys()]));
-    const missing = (Array.isArray(session.mergedFrom) ? session.mergedFrom : [])
-        .filter((id) => !recorded.has(id) && id !== session.id)
-        .map((id) => known.get(id))
-        .filter((row) => row && !mergedInto(row).has(session.id));
-    const found = missing.filter((row) => !missing.some((other) => other !== row && mergedInto(other).has(row.id)));
-    if (found.length === 0 && recordedParts.every((part, at) => part === parts[at])) return session;
-    return { ...session, mergedParts: [...recordedParts, ...new Set(found)] };
+    const recordedParts = parts.map((part) => withRecords(part, copiesOf, isNewer));
+    const kept = recordedParts.every((part, at) => part === parts[at] || unsplit.has(part));
+    const missing = unrecordedRuns(session);
+    if (missing.size === 0) {
+        if (recordedParts.every((part, at) => part === parts[at])) return session;
+        const whole = { ...session, mergedParts: recordedParts };
+        if (kept) unsplit.set(whole, session);
+        return whole;
+    }
+    // What the session is without the runs that are recorded: the rest come out of this, one by one
+    const left = structuredClone(session);
+    const takeOut = (run) => {
+        left.mergedParts = [...partsOf(left), run];
+        takeOutRun(left, run);
+    };
+    for (const part of partsOf(left)) takeOutRun(left, part);
+
+    const asMerged = (copy) => {
+        const runs = attemptsByRun(copy);
+        if (![...runs].every(([id, n]) => missing.get(id)?.attempts === n)) {
+            // The attempts are an estimate: its stretches of time tell the copy as well
+            const { exact, spans } = missing.get(copy.id);
+            if (exact || spans.length === 0 || runs.size > 1) return false;
+            const own = getActiveSpans(copy);
+            const alike = (a, b) =>
+                a.start === b.start && a.end === b.end && Math.abs((a.cost || 0) - (b.cost || 0)) < 1;
+            if (own.length !== spans.length || !own.every((span, at) => alike(span, spans[at]))) return false;
+        }
+        return covers(left, copy);
+    };
+    const found = [];
+    const placed = new Set();
+    const candidates = [...missing.keys()]
+        .flatMap((id) => copiesOf(id).filter((copy) => copy.estimated !== true && asMerged(copy)))
+        .sort((a, b) => mergedInto(b).size - mergedInto(a).size || (isNewer(a, b) ? -1 : isNewer(b, a) ? 1 : 0));
+    for (const copy of candidates) {
+        const ids = [copy.id, ...mergedInto(copy).keys()];
+        if (ids.some((id) => placed.has(id)) || !covers(left, copy)) continue;
+        for (const id of ids) placed.add(id);
+        const { mergedAt: _merged, ...plain } = copy;
+        const run = withRecords(plain, copiesOf, isNewer);
+        found.push(run);
+        takeOut(run);
+    }
+    const recorded = found.length > 0;
+    for (const [id, run] of missing) {
+        if (placed.has(id)) continue;
+        const made = estimatedRun(left, id, run);
+        found.push(made);
+        takeOut(made);
+    }
+    const whole = { ...session, mergedParts: [...recordedParts, ...found] };
+    if (!recorded && kept) unsplit.set(whole, session);
+    return whole;
 }
 
 /**
@@ -201,10 +278,10 @@ function planCopies(maps, marks, isNewer = storedIsNewer) {
             else rows.set(id, [...(rows.get(id) || []), { side, session }]);
         }
     });
-    /** The furthest copy of each run anywhere, for one merged in without a record */
+    /** Every copy of each run anywhere, for one merged in without a record */
     const known = new Map();
     const note = (id, copy) => {
-        if (copy && !(ownAttemptsOf(known.get(id)) >= ownAttemptsOf(copy) && known.has(id))) known.set(id, copy);
+        if (copy) known.set(id, [...(known.get(id) || []), copy]);
     };
     for (const [id, held] of rows) {
         for (const { session } of held) {
@@ -232,7 +309,13 @@ function planCopies(maps, marks, isNewer = storedIsNewer) {
         }
     };
     for (const [id, held] of rows)
-        for (const { side, session } of held) collect(id, withRecords(session, known), side, true);
+        for (const { side, session } of held)
+            collect(
+                id,
+                withRecords(session, (run) => known.get(run) || [], isNewer),
+                side,
+                true
+            );
     const copiesOf = (id) => [...runs.get(id).inside, ...runs.get(id).listed];
     const bests = new Map([...runs.keys()].map((id) => [id, copiesOf(id).reduce((a, b) => (isNewer(a, b) ? a : b))]));
 
@@ -241,15 +324,19 @@ function planCopies(maps, marks, isNewer = storedIsNewer) {
      * is told by its stamp, which `bury` puts alike on a session and on everything merged into it.
      */
     const deletedToo = ({ child, into, part, holder, side }) => {
-        const known = marks.map((map) => map.get(child)).filter(Boolean);
+        const cuts = marks.map((map) => map.get(child)).filter(Boolean);
+        // A merge of the run, or of the session with it in, deletes neither
+        const merges = (at) => [child, into].some((id) => mergeTimes.get(id)?.has(at));
         // One that came back out of a further merge has parts from before it, whose deletions that merge moved up
         const since = Math.max(part.mergedAt || 0, holder.keptOver || 0);
         if (part.mergedAt) {
-            const merged = mergeTimes.get(child);
-            return known.some((mark) => deletionsOf(mark, part).some((at) => at > since && !merged.has(at)));
+            return cuts.some((mark) => deletionsOf(mark, part).some((at) => at > since && !merges(at)));
         }
-        const at = deletionsOf(marks[side].get(into), holder);
-        return known.some((mark) => [...mark.cuts.values()].some((when) => at.includes(when)));
+        const at = deletionsOf(marks[side].get(into), holder).filter((when) => !merges(when));
+        // An older build deletes a session with all in it and marks that session alone. A run no one has a copy of was
+        // in no list of its own
+        if (part.estimated && at.includes(marks[side].get(into)?.cuts.get(Infinity))) return true;
+        return cuts.some((mark) => [...mark.cuts.values()].some((when) => at.includes(when)));
     };
     const stands = (merge) =>
         partsOf(bests.get(merge.into)).some((part) => part.id === merge.child) || !deletedToo(merge);
@@ -300,7 +387,9 @@ function planCopies(maps, marks, isNewer = storedIsNewer) {
         inside.set(merge.into, [...(inside.get(merge.into) || []), merge.child]);
     }
 
-    const same = (a, b) => stableStringify(a) === stableStringify(b);
+    // When a run was merged is no part of an estimate: a side that has dropped the deletion does not know
+    const plain = (run) => (run.estimated ? { ...run, mergedAt: undefined } : (unsplit.get(run) ?? run));
+    const same = (a, b) => stableStringify(plain(a)) === stableStringify(plain(b));
     const compose = (id) => {
         const copies = copiesOf(id);
         const best = bests.get(id);
@@ -318,11 +407,15 @@ function planCopies(maps, marks, isNewer = storedIsNewer) {
         // Of copies as far as the best, one that is that session already: building it anew from another would
         // come out in another order, and two devices would each send the other theirs
         const ready = copies.filter((copy) => !storedIsNewer(best, copy, OWN_RUN) && holdsThem(copy));
-        if (ready.length > 0)
-            return withJoined(
-                ready.reduce((a, b) => (isNewer(a, b) ? a : b)),
-                copies
-            );
+        if (ready.length > 0) {
+            const pick = ready.reduce((a, b) => (isNewer(a, b) ? a : b));
+            const joined = withJoined(pick, copies);
+            const whole = unsplit.get(pick);
+            if (!whole) return joined;
+            if (joined === pick) return whole;
+            const { mergedParts: _made, ...rest } = joined;
+            return whole.mergedParts ? { ...rest, mergedParts: whole.mergedParts } : rest;
+        }
         const session = structuredClone(withJoined(best, copies));
         setMergedRuns(session, structuredClone(wanted), same);
         return session;
@@ -565,7 +658,7 @@ function removalTime(id, session, now) {
  */
 function bury(id, session, at, listed = {}, graves = tombstoneRecord.get()) {
     const marks = readMarks(graves);
-    for (const [key, copy] of [[id, session], ...mergedInto(session)]) {
+    for (const [key, copy] of [[id, session], ...mergedInto(withRecords(session))]) {
         if (key !== id && Object.hasOwn(listed, key)) continue;
         putMark(graves, key, withDeletion(marks.get(key), copy, at) ?? null);
     }

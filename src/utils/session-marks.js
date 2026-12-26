@@ -42,15 +42,74 @@ export function attemptsOf(record) {
     return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+/** When a session began, as its id says: a merge moves its start time. NaN for an id that does not say */
+const startedAt = (id) => Number(/^session_(\d+)$/.exec(id)?.[1] ?? NaN);
+
+/**
+ * The runs merged into a record that it only names (`mergedFrom`): builds up to 3.105.0 kept no record of them, just
+ * their sum in its totals. What such a merge does leave of each is its forecast legs, with the attempts it had then,
+ * and its stretches of time, with what they cost. A copy of the run elsewhere says nothing of that: it may have gone
+ * on since.
+ *
+ * The attempts are exact when the legs cover every attempt the merges added. They do not where a run went on without a
+ * forecast; the attempts are then estimated, from what the run cost.
+ * @param {Object} record
+ * @returns {Map<string, {attempts: number, exact: boolean, legs: Array<Object>, spans: Array<Object>}>} By id, in the
+ *   order named
+ */
+export function unrecordedRuns(record) {
+    const runs = new Map();
+    if (!Array.isArray(record?.mergedFrom) || record.mergedFrom.length === 0) return runs;
+    const recorded = new Set();
+    const note = (part) => {
+        for (const id of [part.id, ...(Array.isArray(part.mergedFrom) ? part.mergedFrom : [])]) recorded.add(id);
+        partsOf(part).forEach(note);
+    };
+    partsOf(record).forEach(note);
+    const names = [...new Set(record.mergedFrom)].filter((id) => id && id !== record.id && !recorded.has(id));
+    if (names.length === 0) return runs;
+
+    const legs = Array.isArray(record.legPredictions) ? record.legPredictions.filter(Boolean) : [];
+    const sum = (list) => list.reduce((all, leg) => all + (Number(leg.attempts) || 0), 0);
+    const total = attemptsOf(record);
+    // A session merged into while it ran without a forecast has a leg up to then, and went on in none
+    const ran = legs.filter((leg) => leg.sessionId === record.id).pop();
+    const exact =
+        [total, record.extensionBaseline?.totalAttempts].includes(sum(legs)) ||
+        (Boolean(ran) && !ran.predictions && sum(legs) < total);
+    // Runs are merged in the order they ran, so one's stretches are those up to when the next began
+    const starts = [...new Set([record.id, ...record.mergedFrom])].map(startedAt);
+    const told = starts.every(Number.isFinite);
+    const past = Array.isArray(record.pastActiveSpans) ? record.pastActiveSpans : [];
+    let left = partsOf(record).reduce((rest, part) => rest - attemptsOf(part), total);
+    for (const id of names) {
+        const own = legs.filter((leg) => leg.sessionId === id);
+        const from = startedAt(id);
+        const until = Math.min(...starts.filter((at) => at > from));
+        const spans = told ? past.filter((span) => span?.start >= from && span.start < until) : [];
+        let attempts = sum(own);
+        if (!exact) {
+            const cost = spans.reduce((all, span) => all + (span.cost || 0), 0);
+            const share = cost > 0 && record.totalCost > 0 ? cost / record.totalCost : 1 / starts.length;
+            attempts = Math.max(attempts, Math.round(total * Math.min(1, share)));
+        }
+        attempts = Math.max(0, Math.min(left, attempts));
+        left -= attempts;
+        runs.set(id, { attempts, exact, legs: own, spans });
+    }
+    return runs;
+}
+
 /**
  * Attempts of the record's own run. Two copies of one record compare by these: the total of a copy others were merged
  * into says nothing of how far its own run got.
  * @returns {number}
  */
 export function ownAttemptsOf(record) {
+    const recorded = partsOf(record).reduce((left, part) => left - attemptsOf(part), attemptsOf(record));
     return Math.max(
         0,
-        partsOf(record).reduce((left, part) => left - attemptsOf(part), attemptsOf(record))
+        [...unrecordedRuns(record).values()].reduce((left, { attempts }) => left - attempts, recorded)
     );
 }
 
@@ -308,7 +367,10 @@ export function withoutOldParts(mark, theirs, before) {
 export function marksAfterRestore(carried, held, restored, now) {
     const marks = readMarks(carried);
     const own = readMarks(held);
-    const inside = (record) => partsOf(record).flatMap((part) => [part.id, ...inside(part)]);
+    const inside = (record) => [
+        ...(Array.isArray(record?.mergedFrom) ? record.mergedFrom : []),
+        ...partsOf(record).flatMap((part) => [part.id, ...inside(part)]),
+    ];
     // What was merged into one put back is put back with it, or it would count as deleted should its session be
     // replaced by another device's copy
     for (const id of new Set([...Object.keys(restored), ...Object.values(restored).flatMap(inside)])) {
