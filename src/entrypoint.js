@@ -177,6 +177,7 @@ const {
     errorLog,
     dualInstallGuard,
     settingsMirror,
+    settingsHistory,
     reloadLog,
 } = Core;
 
@@ -3756,7 +3757,16 @@ if (combatSimulatorSite === 'metz') {
                             Utils.scriptVersion.scriptVersion() || 'unknown',
                             Core.getAllSettingIds()
                         );
-                        if (dualInstallClaimed || dualInstallGuard.claimLost() || missing.length > 0) warnDualInstall();
+                        // Settings the history can bring back get its own notice (settings-ui.js), which offers
+                        // that; saying the same event twice would bury it
+                        const recoverable = missing.length > 0 && Boolean(await settingsHistory?.settled?.());
+                        if (
+                            dualInstallClaimed ||
+                            dualInstallGuard.claimLost() ||
+                            (missing.length > 0 && !recoverable)
+                        ) {
+                            warnDualInstall();
+                        }
                     } catch (error) {
                         console.error('[Toolasha] Dual-install check failed:', error);
                     }

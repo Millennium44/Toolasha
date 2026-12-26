@@ -36,6 +36,11 @@ vi.mock('../../core/storage.js', () => ({
             if (mocks.unreadable === key) return null;
             return mocks.store.has(key) ? { found: true, value: mocks.store.get(key) } : { found: false, value: null };
         },
+        update: async (key, mutate) => {
+            const next = mutate(mocks.store.get(key), mocks.store.has(key));
+            if (next !== undefined) mocks.store.set(key, next);
+            return { written: next !== undefined, value: mocks.store.get(key) };
+        },
         tryGetAllKeys: async () => [...mocks.store.keys()],
         getAll: async () => Object.fromEntries(mocks.store),
         delete: async (key) => {
@@ -48,6 +53,7 @@ vi.mock('../../core/data-manager.js', () => ({
     default: { getCurrentCharacterId: () => 'alice', getCurrentCharacterName: () => 'Alice', on: vi.fn() },
 }));
 
+import config from '../../core/config.js';
 import settingsStorage from '../../core/settings-storage.js';
 import settingsUI from './settings-ui.js';
 
@@ -100,6 +106,8 @@ beforeEach(() => {
     mocks.unreadable = null;
     mocks.onWrite = null;
     settingsStorage.setCharacterId('alice', 'Alice');
+    // Settings in hand, so an import keeps its copy without asking
+    vi.spyOn(config, 'isSettingsReloading').mockReturnValue(false);
     vi.spyOn(window.location, 'reload').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -226,6 +234,12 @@ describe('a file whose settings map is not a map', () => {
         expect(message).toContain('Failed to import');
         expect(Object.fromEntries(mocks.store)).toEqual(before);
     });
+});
+
+test('an import that goes ahead keeps the settings from just before it', async () => {
+    mocks.store.set(OWN, choice());
+    await importFile(JSON.stringify({ [OWN]: choice() }));
+    expect(mocks.store.get('toolasha_local_settingsHistory_alice').before).toHaveProperty('import');
 });
 
 describe('a map the import cannot read', () => {

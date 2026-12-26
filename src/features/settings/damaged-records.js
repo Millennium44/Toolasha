@@ -125,6 +125,12 @@ function describeContents(record) {
             loses: "this device's record of where it is with the gist.",
         };
     }
+    if (store === 'settings' && key.startsWith('toolasha_local_settingsHistory_')) {
+        return {
+            what: "Settings history (a character's daily copies of its settings)",
+            loses: 'those copies. The settings themselves are not touched, and a new copy is made at the next load.',
+        };
+    }
     if (store === 'settings' && key.startsWith('toolasha_local_')) {
         return {
             what: `device-local record "${key}"`,

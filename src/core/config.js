@@ -4,6 +4,7 @@
  */
 
 import settingsStorage from './settings-storage.js';
+import settingsHistory from './settings-history.js';
 import { settingsGroups } from './settings-schema.js';
 import dataManager from './data-manager.js';
 import storage from './storage.js';
@@ -113,6 +114,8 @@ class Config {
         this.settingsMap = {};
         /** Whose settings `settingsMap` holds — see loadSettings() */
         this.settingsOwner = null;
+        /** The ids that map's stored copy held, null unless every part of it was read — see _noteNewDay() */
+        this._historyStoredIds = null;
 
         // Map of setting keys to callback functions
         this.settingChangeCallbacks = {};
@@ -704,6 +707,7 @@ class Config {
                 this.settingsMap = loadedMap;
                 this.settingsOwner = characterId;
                 this.characterSettingsLoaded = false;
+                this._historyStoredIds = null;
             }
         } else {
             if (keep) {
@@ -722,6 +726,9 @@ class Config {
             // stop.
             this._mirrorReloadRecoverySetting(this.getSetting(RELOAD_RECOVERY_SETTING_KEY));
             this._adoptDeviceLivePrices(deviceLivePrices);
+            // Before the replayed writes and the listeners below, which may change settings
+            this._historyStoredIds = readability.storedIds ?? null;
+            if (this._historyStoredIds) settingsHistory.noteLoad(characterId, this.settingsMap, this._historyStoredIds);
         }
 
         this._anySettingChangeHeld += 1;
@@ -779,7 +786,22 @@ class Config {
         // when the load replays it through the setters.
         this._dirtyKeys = new Set();
         this.characterSettingsLoaded = false;
+        this._historyStoredIds = null;
         this._armReloadWatchdog();
+    }
+
+    /**
+     * Keep a settings-history copy before the first change made on a new day in a page left open past midnight:
+     * no load comes then, and a copy taken at the next one would already hold the change.
+     * Only from a map that was read whole for the character in session.
+     * @returns {void}
+     * @private
+     */
+    _noteNewDay() {
+        if (!this._historyStoredIds || !this.characterSettingsLoaded || this._heldSharedSettings) return;
+        const characterId = dataManager.getCurrentCharacterId();
+        if (!characterId || this.settingsOwner !== characterId || settingsHistory.isDayNoted(characterId)) return;
+        settingsHistory.noteNewDay(characterId, this.settingsMap, this._historyStoredIds);
     }
 
     /**
@@ -994,6 +1016,7 @@ class Config {
     async _adoptPulledSettings() {
         const characterId = dataManager.getCurrentCharacterId();
         if (!characterId || !this.characterSettingsLoaded || this.settingsOwner !== characterId) return [];
+        this._noteNewDay();
         // Every id this client changed and has not seen stored yet is the player's newer value: the ones not yet
         // saved, and the ones in a save that is out now. Edits made from here on join the set as they happen
         const edits = new Set(this._dirtyKeys);
@@ -1310,6 +1333,7 @@ class Config {
         if (this._deferWriteDuringReload('setSetting', key, value)) return;
         const setting = this.settingsMap[key];
         if (setting) {
+            this._noteNewDay();
             this._writeSettingField(setting, value);
             if (this._heldSharedSettings) delete this._heldSharedSettings[key];
             this._markDirty(key);
@@ -1340,6 +1364,7 @@ class Config {
     setSettingValue(key, value) {
         if (this._deferWriteDuringReload('setSettingValue', key, value)) return;
         if (this.settingsMap[key]) {
+            this._noteNewDay();
             this._writeSettingField(this.settingsMap[key], value);
             if (this._heldSharedSettings) delete this._heldSharedSettings[key];
             this._markDirty(key);
@@ -1673,6 +1698,9 @@ class Config {
                 return { success: false, error: 'No character ID available' };
             }
             settingsStorage.setCharacterId(characterId, dataManager.getCurrentCharacterName());
+            this._noteNewDay();
+            // The other character's map may lack settings this one had; that is this copy's doing, not another script's
+            settingsHistory.noteReplaced(characterId);
             const copied = await settingsStorage.copySettingsFromCharacter(sourceId, modeManagedIds);
             if (copied) {
                 await this.loadSettings();
