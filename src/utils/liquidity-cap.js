@@ -482,11 +482,11 @@ export async function capProfitRate({ goldPerHour, sells, buys } = {}) {
             }
         );
         const buy = boundBuys(market, bought, volumes);
-        if (!list.length) return boundAnswer(raw, null, 1, buy, market);
+        if (!list.length) return withShopRest(boundAnswer(raw, null, 1, buy, market), raw, list, bought);
         const sell = await market.sellThrottle(list, raw, buy.pace);
         // Selling alone, from what was just measured: a second lookup would ask again for every unmeasured item
         const sellAlone = buy.binding ? market.boundPace(raw, cachedShares(market, list)).throttle : 1;
-        return boundAnswer(raw, sell, sellAlone, buy, market);
+        return withShopRest(boundAnswer(raw, sell, sellAlone, buy, market), raw, list, bought);
     } catch (error) {
         console.error('[LiquidityCap] Bounding a displayed rate failed:', error);
         return uncapped;
@@ -517,6 +517,51 @@ export async function capProfitRate({ goldPerHour, sells, buys } = {}) {
  *   shape as {@link capProfitRate}'s resolved value
  */
 export function capProfitRateCached({ goldPerHour, sells, buys } = {}) {
+    const answer = boundCached({ goldPerHour, sells, buys });
+    return answer.capped ? withShopRest(answer, Number(goldPerHour) || 0, sells, buys) : answer;
+}
+
+/**
+ * Where an item the shop also sells is what cannot be bought fast enough, the run need not slow down for it: the rest
+ * comes from the shop, at what the shop asks over the price the rate was worked out with. The better of the two is the
+ * answer.
+ * @param {Object} limited - The answer held to the market
+ * @param {number} raw - The unbounded rate
+ * @param {Array<Object>} sells
+ * @param {Array<Object>} buys - A shop-sold one carries `shopExtraPerHour`
+ * @returns {Object} `limited`, or the faster one: its limit notes `rest from the shop` and lists `shopItems`
+ */
+function withShopRest(limited, raw, sells, buys) {
+    let best = limited;
+    let current = limited;
+    let rest = buyList(buys);
+    let cost = 0;
+    const fromShop = [];
+    while (current.limit?.kind === 'buying') {
+        const { itemHrid } = current.limit;
+        const shopSold = rest.filter((bought) => bought.itemHrid === itemHrid && bought.shopExtraPerHour > 0);
+        if (!shopSold.length) break;
+        rest = rest.filter((bought) => !shopSold.includes(bought));
+        cost += shopSold.reduce((sum, bought) => sum + bought.shopExtraPerHour, 0);
+        fromShop.push(shopSold[0]);
+        current = boundCached({ goldPerHour: raw - cost, sells, buys: rest });
+        if (current.goldPerHour <= best.goldPerHour) continue;
+        const names = fromShop.map((bought) => bought.name || bought.itemHrid).join(', ');
+        const detail = `The market is too thin for ${names}, so the rest is bought at the shop.`;
+        const limit = current.limit
+            ? {
+                  ...current.limit,
+                  note: `${current.limit.note}, rest from the shop`,
+                  detail: `${current.limit.detail} ${detail}`,
+              }
+            : { kind: 'shop', itemHrid: fromShop[0].itemHrid, note: 'rest from the shop', detail };
+        best = { ...current, capped: true, limit: { ...limit, shopItems: fromShop.map((bought) => bought.itemHrid) } };
+    }
+    return best;
+}
+
+/** {@link capProfitRateCached}, held to the market alone */
+function boundCached({ goldPerHour, sells, buys }) {
     const raw = Number(goldPerHour) || 0;
     const uncapped = { goldPerHour: raw, capped: false, limit: null };
 
@@ -604,7 +649,7 @@ function escapeHtml(text) {
 export function liquidityMarkerHtml(limit, { compact = false } = {}) {
     if (!limit) return '';
     const title = escapeHtml(`${limit.note} — ${limit.detail}`);
-    const short = limit.kind === 'buying' ? 'buy-capped' : 'vol-capped';
+    const short = limit.kind === 'buying' || limit.kind === 'shop' ? 'buy-capped' : 'vol-capped';
     const text = compact ? short : escapeHtml(limit.note);
     return (
         `<span title="${title}" style="font-size:0.85em; margin-left:4px; padding:0 3px; border-radius:2px; ` +

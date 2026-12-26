@@ -7,6 +7,7 @@
  * (there is no market to measure, as for an untradable output).
  */
 
+import config from '../core/config.js';
 import dataManager from '../core/data-manager.js';
 import { effectiveInventory } from './inventory-reservations.js';
 import { HELD_STOCK_HOURS } from './held-stock.js';
@@ -68,6 +69,9 @@ function heldTenths(held, perDay) {
     return Math.min(10, Math.floor(((Number(held) || 0) / perDay) * 10));
 }
 
+/** Best Items' "Include shop prices" box */
+export const SHOP_PRICES_SETTING = 'alchemy_bestItems_shopPrices';
+
 /** Every catalyst and Alchemy tea a calculation can pick, so their volumes can be looked up ahead of one */
 export const ALCHEMY_PICKS = [
     '/items/catalyst_of_coinification',
@@ -125,7 +129,11 @@ export function buysFromProfitData(profitData, plan = null) {
         // Bought at the shop, which never runs out. One priced from a cheaper market is bought there, and limited
         const shop = level ? null : getShopCoinOnlyCost(itemHrid);
         if (shop?.coins > 0 && price === shop.coins / (shop.units || 1)) continue;
+        // Cheaper on the market than at the shop, which can still make up what the market cannot
+        const shopExtra = shop?.coins > 0 ? (shop.coins / (shop.units || 1) - price) * units : 0;
+        const shopBuys = shopExtra > 0 && config.getSettingValue(SHOP_PRICES_SETTING, true) !== false;
         buys.push({
+            ...(shopBuys ? { shopExtraPerHour: shopExtra } : {}),
             itemHrid,
             name: details?.name || null,
             ...(level ? { enhancementLevel: level } : {}),

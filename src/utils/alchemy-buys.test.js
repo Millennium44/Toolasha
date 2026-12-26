@@ -150,6 +150,32 @@ describe('an item the shop sells', () => {
     });
 });
 
+describe('a shop item the market is too thin for', () => {
+    /** 100 orbs an hour at 40 on the market, 50 at the shop, the market good for 10 */
+    const thin = (profitPerHour) => {
+        state.shop[ORB] = 50;
+        state.volumes[`${ORB}:0`] = 960;
+        const data = { ...coinify(), profitPerHour };
+        data.requirementCosts[0].price = 40;
+        return data;
+    };
+
+    it('has the rest bought at the shop where that beats slowing down', async () => {
+        const data = thin(5000);
+        const answer = await cap(data);
+        expect(answer.goldPerHour).toBeCloseTo(4000);
+        expect(answer.limit).toMatchObject({ note: 'rest from the shop', shopItems: [ORB] });
+        const cached = capProfitRateCached({ goldPerHour: 5000, sells: [], buys: buysFromProfitData(data) });
+        expect(cached.goldPerHour).toBeCloseTo(4000);
+    });
+
+    it('keeps the limited figure where the shop costs more than it saves', async () => {
+        const answer = await cap(thin(1050));
+        expect(answer.goldPerHour).toBeCloseTo(105);
+        expect(answer.limit.kind).toBe('buying');
+    });
+});
+
 describe('the buying side of the volume cap', () => {
     it('holds a coinify, whose coins are not sold, to the input', async () => {
         state.volumes[`${ORB}:0`] = 960; // a quarter of it over a day is 10 an hour

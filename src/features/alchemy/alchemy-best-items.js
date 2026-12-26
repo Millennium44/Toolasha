@@ -13,7 +13,13 @@
 import config from '../../core/config.js';
 import { resolveActionContext } from '../../utils/action-context.js';
 import dataManager from '../../core/data-manager.js';
-import { buysFromProfitData, catalystBound, otherCatalysts, watchBuys } from '../../utils/alchemy-buys.js';
+import {
+    buysFromProfitData,
+    catalystBound,
+    otherCatalysts,
+    SHOP_PRICES_SETTING,
+    watchBuys,
+} from '../../utils/alchemy-buys.js';
 import { heldCoversBuy, HELD_STOCK_HOURS } from '../../utils/held-stock.js';
 import storage from '../../core/storage.js';
 import marketAPI from '../../api/marketplace.js';
@@ -98,7 +104,7 @@ import { attachMinimize, foldModalBackdrop } from '../../utils/panel-minimize.js
 const SORT_MODE_SETTING = 'alchemy_bestItems_sortMode';
 
 /** The setting for buying the input at the NPC shop's coin price when that beats the market (default on) */
-export const SHOP_PRICES_SETTING = 'alchemy_bestItems_shopPrices';
+export { SHOP_PRICES_SETTING };
 
 /** The setting for hiding every Decompose row whose item is not gear (default off) */
 export const GEAR_ONLY_SETTING = 'alchemy_bestItems_gearOnly';
@@ -1313,6 +1319,7 @@ class AlchemyBestItems {
             (b) =>
                 b.held > 0 ||
                 b.itemHrid === row.catalystInstead ||
+                row.liquidityLimit?.shopItems?.includes(b.itemHrid) ||
                 (row.liquidityLimit?.kind === 'buying' && b.itemHrid === row.liquidityLimit.itemHrid)
         );
     }
