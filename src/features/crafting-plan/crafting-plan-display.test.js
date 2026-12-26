@@ -1631,6 +1631,65 @@ describe('the lifetime of a plan’s claim', () => {
         expect(panels.attachCalls.map((call) => call.panel)).toContain(panel);
     });
 
+    describe('what Buy Missing Materials said, once the press redraws the panel', () => {
+        const unsold = (missing = 3) => [
+            { itemHrid: '/items/badge', itemName: 'Expert Task Badge', missing, required: missing, isTradeable: false },
+        ];
+        const says = (panel) => panel.querySelector('.mwi-crafting-plan-buy-note')?.textContent ?? '';
+        const buy = (panel) =>
+            [...panel.querySelectorAll('button')].find((b) => b.textContent === 'Buy Missing Materials');
+        const redraw = () => craftingPlanDisplay._scheduleRebuildAll();
+        const NOTE = "Nothing to buy: what's missing isn't sold on the market";
+
+        async function pressed() {
+            craftingPlanDisplay.initialize();
+            const panel = mountPanel();
+            state.missing = unsold();
+            panels.resolvedActionHrid = '/actions/crafting/wooden_bow';
+            panels.subscriber({ panel, actionHrid: '/actions/crafting/wooden_bow' });
+            const button = buy(panel);
+            button.click();
+            await redraw();
+            expect(buy(panel)).not.toBe(button);
+            return panel;
+        }
+
+        test('stays through every redraw while it is still true, once', async () => {
+            const panel = await pressed();
+            expect(says(panel)).toBe(NOTE);
+            await redraw();
+            await redraw();
+            expect(says(panel)).toBe(NOTE);
+            expect(panel.querySelectorAll('.mwi-crafting-plan-buy-note')).toHaveLength(1);
+        });
+
+        test('goes for good when what is missing changes', async () => {
+            const panel = await pressed();
+            state.missing = unsold(5);
+            await redraw();
+            expect(says(panel)).toBe('');
+            state.missing = unsold();
+            await redraw();
+            expect(says(panel)).toBe('');
+        });
+
+        test('is not said of another item the game puts in the same panel', async () => {
+            const panel = await pressed();
+            panels.resolvedActionHrid = '/actions/crafting/oak_bow';
+            await redraw();
+            expect(says(panel)).toBe('');
+        });
+
+        test('does not outlive the feature being switched off and on', async () => {
+            const panel = await pressed();
+            craftingPlanDisplay.disable();
+            craftingPlanDisplay.initialize();
+            await redraw();
+            expect(buy(panel)).toBeTruthy();
+            expect(says(panel)).toBe('');
+        });
+    });
+
     test('moving to another item’s plan leaves no claim behind for the first', async () => {
         craftingPlanDisplay.initialize();
         const first = mountPanel();
