@@ -412,6 +412,8 @@ describe('the walk', () => {
             started: false,
             message: 'Stop the Open loot walk first.',
         });
+        other.dataset.kind = 'books';
+        expect(walk.start({ tabName: 'Transmute', entries: [] }).message).toBe('Stop the Read books walk first.');
         other.dataset.active = 'false';
         expect(walk.start({ tabName: 'Transmute', entries: [] }).message).not.toContain('Open loot');
         other.remove();

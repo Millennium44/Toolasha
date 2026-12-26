@@ -231,6 +231,22 @@ function showBuyNote(button, text) {
 }
 
 /**
+ * What the last press of Buy Missing Materials said in each panel, and what it was said of. The press itself makes
+ * the panel redraw (its claim changes the ledger), and the redrawn button would come without the line.
+ */
+const buyNotes = new WeakMap();
+
+/**
+ * Why a press would open no shopping trip, or '' when it would.
+ * @param {{short: Array<Object>, unsold: boolean}} lines - From {@link planMaterialLines}
+ * @returns {string}
+ */
+function nothingToBuy({ short, unsold }) {
+    if (short.length > 0) return '';
+    return unsold ? "Nothing to buy: what's missing isn't sold on the market" : 'Nothing to buy: you have it all';
+}
+
+/**
  * One line naming who took the stock the plan would otherwise have spent.
  *
  * Deliberately silent when the bag holds none of the item anyway: a player who
@@ -940,17 +956,19 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
             border: 1px solid #60a5fa; border-radius: 4px;
             color: white; cursor: pointer; font-size: 0.85em;
         `;
+        const noteKey = ({ claim }) => JSON.stringify([session, characterId, actionHrid, claim]);
         buyButton.addEventListener('click', async () => {
             if (!isCurrentPlan()) return;
             // The plan this button buys for is exactly the one the section
             // above is rendering — no separate re-plan at click time, or the
             // two could disagree about what "this run" means the moment a
             // market price moved between render and click.
-            const { claim, short: lines, unsold } = planMaterialLines(plan, output.itemHrid, actionHrid);
-            const why = unsold
-                ? "Nothing to buy: what's missing isn't sold on the market"
-                : 'Nothing to buy: you have it all';
-            showBuyNote(buyButton, lines.length === 0 ? why : '');
+            const materials = planMaterialLines(plan, output.itemHrid, actionHrid);
+            const { claim, short: lines } = materials;
+            const why = nothingToBuy(materials);
+            showBuyNote(buyButton, why);
+            if (panel && why) buyNotes.set(panel, { why, of: noteKey(materials) });
+            else if (panel) buyNotes.delete(panel);
             if (claim.length === 0) return;
 
             // The click is the commitment: from here the plan holds what it
@@ -979,6 +997,14 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
             );
         });
         content.appendChild(buyButton);
+        // Still true of the plan as it is now: said again. Anything else about the plan takes it away for good
+        const said = panel && buyNotes.get(panel);
+        if (said) {
+            const materials = planMaterialLines(plan, output.itemHrid, actionHrid);
+            if (said.of === noteKey(materials) && said.why === nothingToBuy(materials))
+                showBuyNote(buyButton, said.why);
+            else buyNotes.delete(panel);
+        }
 
         // A shopping list that is longer than the bag explains is a mystery
         // unless the panel says who took the stock

@@ -14,7 +14,7 @@ export const ADVISOR_ROUTES = ['buy', 'craft', 'mirror', 'enhance'];
  * @param {Array<Object>} options - Priced alternatives, some marked `ambiguous`
  * @returns {{pick: Object|null, over: Array<Object>}} `over` holds the ambiguous ones that would have been cheaper
  */
-function pickAlternative(options) {
+export function pickAlternative(options) {
     const clear = chooseCraftAcquisition(options.filter((option) => !option.ambiguous));
     const pick = Number.isFinite(clear?.real) ? clear : chooseCraftAcquisition(options);
     const over = options.filter(

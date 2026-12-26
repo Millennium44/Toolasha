@@ -1090,7 +1090,7 @@ export const settingsGroups = {
                 default: true,
                 help:
                     "The Combat and Lab advisors price a supported upgrade by Equipment Watch's preferred route " +
-                    '(Buy, Craft or Mirror, or Auto for the cheapest of these or enhancing a lower copy). Supported means one tradable item of ' +
+                    '(Buy, Craft, Mirror or enhancing a lower copy, or Auto for the cheapest). Supported means one tradable item of ' +
                     "your own. Others keep the advisor's own quote. Rerun the analysis after changing this.",
             },
             equipmentWatch_routePreference: {
@@ -1103,8 +1103,12 @@ export const settingsGroups = {
                     { value: 'buy', label: 'Prefer buying' },
                     { value: 'craft', label: 'Prefer crafting' },
                     { value: 'mirror', label: 'Prefer mirror' },
+                    { value: 'enhance', label: 'Prefer enhancing a lower copy' },
                 ],
-                help: 'Applies to Equipment Watch cards whose route chip is on Auto: the preferred route is used whenever it is priced and applicable, otherwise the card falls back to Auto (lowest real cost, counting the sale value of any copy of yours the route uses up). A card pinned to a route ignores this.',
+                help:
+                    'For Equipment Watch cards on Auto. The preferred route is used when it has a price. Auto takes the lowest real cost ' +
+                    'of buying, crafting (also from an enhanced base), mirroring or enhancing a lower copy, counting the sale value of ' +
+                    'any copy used up. Enhancing is an average.',
             },
             combatText_floating: {
                 id: 'combatText_floating',
@@ -3145,7 +3149,7 @@ export const settingsGroups = {
                 label: 'Custom Inventory Tabs: Enable',
                 type: 'checkbox',
                 default: true,
-                help: 'Adds a Toollennium tab to the character panel where you can organize inventory items into personal tabs. + Tab adds one; Queue alchemy walks a tab through alchemy, Open loot walks its chests, Bulk sell opens Bulk Sell on it.',
+                help: 'Adds a Toollennium tab to the character panel where you can organize inventory items into personal tabs. + Tab adds one; Queue alchemy walks a tab through alchemy, Open loot walks its chests, Read books its ability books, Bulk sell opens Bulk Sell on it.',
                 requiresRefresh: true,
             },
             inventoryTabs_alchemyQueueOrder: {

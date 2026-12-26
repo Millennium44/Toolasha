@@ -351,6 +351,15 @@ export function openLootWalk() {
 }
 
 /**
+ * The Read books walk, for a custom inventory tab's "Read books" button. It lives in the actions bundle beside the
+ * Open loot walk, whose code it shares.
+ * @returns {Object|null} The walk, or null when the actions bundle is absent
+ */
+export function readBooksWalk() {
+    return toolashaRoot()?.Actions?.readBooksWalk || null;
+}
+
+/**
  * The Bulk Sell Assistant, for a custom inventory tab's "Bulk sell" button. It is in the same (market) bundle as
  * the tabs panel; it is reached here so the panel does not import the whole assistant.
  * @returns {Object|null} The assistant, or null when the market bundle is absent
@@ -585,6 +594,14 @@ export function enhancementSessionStore() {
  */
 export function combatSimUI() {
     return toolashaRoot()?.Sim?.combatSimUI || null;
+}
+
+/**
+ * The upgrade advisor's module, for a card in an earlier bundle that prices a route as the upgrade tables do.
+ * @returns {Object|null} The module, or null when the sim bundle is absent
+ */
+export function upgradeAdvisorModule() {
+    return toolashaRoot()?.Sim?.upgradeAdvisor || null;
 }
 
 // ---------------------------------------------------------------------------

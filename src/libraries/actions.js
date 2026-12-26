@@ -66,6 +66,7 @@ import alchemyActionProtection from '../features/alchemy/alchemy-action-protecti
 // Started from a custom inventory tab's header (market bundle), which reaches it through the bundle bridge
 import transmuteQueueWalk from '../features/alchemy/transmute-queue-walk.js';
 import openLootWalk from '../features/inventory/open-loot-walk.js';
+import readBooksWalk from '../features/inventory/read-books-walk.js';
 
 // Skilling optimizer
 import skillingOptimizer from '../features/skilling-optimizer/skilling-optimizer-ui.js';
@@ -138,6 +139,7 @@ toolashaRoot.Actions = {
     alchemyActionProtection,
     transmuteQueueWalk,
     openLootWalk,
+    readBooksWalk,
     teaRecommendation,
     skillingBuySupplies,
     inventoryCountDisplay,
