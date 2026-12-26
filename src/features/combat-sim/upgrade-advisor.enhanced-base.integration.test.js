@@ -624,6 +624,22 @@ describe('a lower copy bought or held, and enhanced', () => {
         );
     });
 
+    test.each([
+        [250, 'Craft from Chrono Gloves +10, always +7: 240.0M, cheaper but not used'],
+        [230, 'Craft from Chrono Gloves +10, always +7: 240.0M not used'],
+        [null, 'Craft from Chrono Gloves +10, always +7: 240.0M not used'],
+    ])('a kept quote of %sM calls the route cheaper only when it is', (own, route) => {
+        const sharedRoute = {
+            applied: false,
+            route: 'craft',
+            real: 240 * M,
+            advisorNet: own === null ? null : own * M,
+            craftBase: { name: 'Chrono Gloves', level: 10, owned: false, odds: 'always +7' },
+            reason: 'Why.',
+        };
+        expect(sharedRouteText({ sharedRoute }, { showKept: true })).toBe(`Advisor's own quote (${route}): Why.`);
+    });
+
     test('a stamp saved without its pieces names the route and quotes no part', () => {
         const { detail } = replaceWorn();
         delete detail.sharedRoute.pieces;

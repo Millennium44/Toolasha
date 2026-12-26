@@ -149,7 +149,7 @@ const STYLE_EL = document.createElement('style');
 STYLE_EL.textContent = `.${HIDE_CLASS} [class*="TabsComponent_tabPanelsContainer"] { display: none !important; }
 @media (max-width: 480px) {
     .${RESULT_ROW_CLASS} { flex-wrap: wrap !important; row-gap: 1px !important; }
-    .${RESULT_FIGURES_CLASS} {
+    .${RESULT_ROW_CLASS} > .${RESULT_FIGURES_CLASS} {
         display: block !important;
         flex: 1 0 100% !important;
         min-width: 0 !important;
