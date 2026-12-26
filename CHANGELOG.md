@@ -216,6 +216,7 @@ The watchlist, treasure tracker, transmute walk and Combat Sim key costs show â‰
 
 ### Smaller fixes on screen
 
+- The net worth chart hover box wraps long lines and stays inside the chart.
 - Combat Sim equipment names are no longer cut to a few letters on a phone.
 - The dungeon tracker's wave average and time left are right after a missed wave.
 - Opening another channel's mentions clears the first channel's badge.

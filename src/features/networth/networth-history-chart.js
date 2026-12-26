@@ -81,6 +81,9 @@ export function isDataGap(previous, next) {
     return !unchanged;
 }
 
+/** Widest the hover box gets, in px; a chart narrower than this caps it further */
+const TOOLTIP_MAX_WIDTH = 380;
+
 class NetworthHistoryChart {
     constructor() {
         this.chartInstance = null;
@@ -1678,6 +1681,8 @@ class NetworthHistoryChart {
                 font-size: 12px;
                 font-family: monospace;
                 color: #ccc;
+                box-sizing: border-box;
+                width: max-content;
                 white-space: nowrap;
                 z-index: 10;
                 transition: opacity 0.15s;
@@ -1746,7 +1751,8 @@ class NetworthHistoryChart {
 
         if (raw.marker) {
             const shares = countedShares(networthHistory.getHistory());
-            html += this._markerTooltipHtml(raw.marker, shares.get(raw.t) ?? null);
+            // Sentences, unlike the figures above, so they wrap
+            html += `<div style="white-space:normal;">${this._markerTooltipHtml(raw.marker, shares.get(raw.t) ?? null)}</div>`;
         }
 
         tooltipEl.innerHTML = html;
@@ -1754,6 +1760,7 @@ class NetworthHistoryChart {
 
         // Position tooltip
         const containerRect = context.chart.canvas.parentElement.getBoundingClientRect();
+        tooltipEl.style.maxWidth = `${Math.min(TOOLTIP_MAX_WIDTH, containerRect.width)}px`;
         const offsetX = tooltip.caretX;
         const offsetY = tooltip.caretY;
 
@@ -1769,8 +1776,9 @@ class NetworthHistoryChart {
         if (left + tooltipWidth > containerWidth) {
             left = offsetX - tooltipWidth - 12;
         }
-        if (top < 0) top = 0;
-        if (top + tooltipHeight > containerHeight) top = containerHeight - tooltipHeight;
+        // Neither side has room on a narrow chart: overlap the point rather than leave the chart
+        left = Math.max(0, Math.min(left, containerWidth - tooltipWidth));
+        top = Math.max(0, Math.min(top, containerHeight - tooltipHeight));
 
         tooltipEl.style.left = `${left}px`;
         tooltipEl.style.top = `${top}px`;
