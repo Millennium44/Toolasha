@@ -63,6 +63,8 @@ import {
     isBulkOwnerCurrent,
     writeCheckboxValues,
 } from './setting-presets.js';
+import settingsHistory from '../../core/settings-history.js';
+import { closeSettingsHistory, describeMoment, openSettingsHistory, storedValues } from './settings-history-dialog.js';
 import { isSettingRowChanged, refreshRequiredIds } from './settings-inspection.js';
 import { startSettingsPullAdoption } from './settings-pull-adopt.js';
 import {
@@ -258,6 +260,12 @@ class SettingsUI {
         if (!this._stopWatchingDamagedRecords) {
             this._stopWatchingDamagedRecords = watchDamagedRecords();
         }
+
+        // Settings another script removed from the stored map are said once, with the way back
+        this._stopWatchingSettingsLoss ??= settingsHistory.onLoss(
+            (characterId, loss) => this._announceSettingsLoss(characterId, loss),
+            dataManager.getCurrentCharacterId?.()
+        );
 
         // Inject CSS styles (check if already injected)
         if (!document.getElementById('toolasha-settings-styles')) {
@@ -2306,10 +2314,16 @@ class SettingsUI {
                 });
                 if (hold && !hold.ok) throw new Error(hold.message);
                 releaseSync = hold?.release ?? null;
+                const copies = await this._keepBeforeBackup(payload);
+                if (!copies) {
+                    await releaseSync?.();
+                    return;
+                }
                 // A restore is a choice made now: its settings must not lose to
                 // the sync gist's newer stamps, nor its other keys to the gist's
                 // copies, at the next automatic merge
                 syncManager.prepareFullRestore?.(payload);
+                const timeouts = storage.writeTimeoutCount?.();
                 let landed = [];
                 let restoredMessage = '';
                 // Run while the restore still counts as unfinished: a page closed before the sync note is written, or
@@ -2327,6 +2341,7 @@ class SettingsUI {
                     // A restored settings map whose record of applied upgrades did not come with it must not keep this
                     // device's: the upgrades it names would never run on the restored map
                     await settingsStorage.reconcileKeyMigrationState(writtenKeys?.settings ?? []);
+                    await this._noteBackupLanded(copies, writtenKeys?.settings, timeouts);
                     await releaseSync?.();
                     const syncWarning =
                         landed.length > 0 && recorded === false
@@ -2469,7 +2484,7 @@ class SettingsUI {
         };
 
         row.appendChild(makeButton('⬆ Push to GitHub', 'Pushing…', () => syncManager.push()));
-        row.appendChild(makeButton('⬇ Pull from GitHub', 'Pulling…', () => syncManager.pull()));
+        row.appendChild(makeButton('⬇ Pull from GitHub', 'Pulling…', () => syncManager.pullKeepingSettings()));
         row.appendChild(
             makeButton('Unlink gist', 'Unlinking…', async () => {
                 const answer = await askChoice({
@@ -2785,6 +2800,15 @@ class SettingsUI {
         buttonsDiv.appendChild(fetchPricesBtn);
         buttonsDiv.appendChild(allOffBtn);
         buttonsDiv.appendChild(restoreBtn);
+
+        // Always here, unlike Restore, which only undoes the last preset or All Off
+        const historyBtn = document.createElement('button');
+        historyBtn.textContent = 'Settings history';
+        historyBtn.className = 'toolasha-utility-button';
+        historyBtn.title =
+            'Go back to your settings from an earlier day. A copy is kept on this device each day your settings differ';
+        historyBtn.addEventListener('click', () => this.openHistory());
+        buttonsDiv.appendChild(historyBtn);
         buttonsDiv.appendChild(resetBtn);
         buttonsDiv.appendChild(exportBtn);
         buttonsDiv.appendChild(importBtn);
@@ -3637,7 +3661,15 @@ class SettingsUI {
                 return;
             }
             close();
-            const result = await this.config.syncSettingsToAllCharacters(selected, IRON_COW_SETTINGS);
+            const names = new Map(characters.map((char) => [String(char.id), characterLabel(char)]));
+            const result = await this.config.syncSettingsToAllCharacters(selected, IRON_COW_SETTINGS, {
+                goOnWithout: (ids) =>
+                    this._goOnWithoutCopy(
+                        'Copy anyway',
+                        ids.map((id) => names.get(id) ?? id)
+                    ),
+            });
+            if (result.cancelled) return;
             if (result.success) {
                 alert(describe(result.count));
             } else {
@@ -3741,6 +3773,7 @@ class SettingsUI {
             changedColors === 0
                 ? 'the shared colors'
                 : `the ${changedColors} color${changedColors === 1 ? '' : 's'} you have customized`;
+        const owner = this._settingsOwner();
         const answer = await askChoice({
             title: 'Reset all settings',
             message:
@@ -3749,16 +3782,20 @@ class SettingsUI {
                 `of them: your cross-device sync setup (GitHub token and passphrase), ${colorPhrase}, the ` +
                 'number format, your quiet hours, the simulator thread limit, the update check, and the activity ' +
                 'status on character select. Your other characters keep their own settings for everything else.\n\n' +
-                'None of this can be undone.',
+                'Settings history keeps a copy from just before, without the token and passphrase, which cannot be ' +
+                'brought back.',
             choices: [
                 { value: 'reset', label: 'Reset everything', tone: 'danger' },
                 { value: null, label: 'Cancel' },
             ],
         });
         if (answer !== 'reset') return;
+        const before = await this._keepBefore('reset', 'Reset anyway', owner);
+        if (!before) return;
 
         await settingsStorage.resetToDefaults();
         await this.config.resetToDefaults();
+        await settingsHistory.commitBefore(owner, before.token);
 
         alert('Settings reset to defaults. Please refresh the page.');
         window.location.reload();
@@ -3793,8 +3830,22 @@ class SettingsUI {
             if (!file) return;
 
             try {
+                const owner = this._settingsOwner();
                 const text = await file.text();
-                const result = await settingsStorage.importSettings(text);
+                if (!this._isSettingsOwner(owner)) return;
+                let before = null;
+                const result = await settingsStorage.importSettings(text, {
+                    // Only for a file that will be imported: a refused one must not replace the last copy kept here
+                    beforeWrite: async () => {
+                        before = await this._keepBefore('import', 'Import anyway', owner);
+                        return before !== null;
+                    },
+                });
+                if (result?.cancelled) return;
+                // Settings a file from an older version lacks were not removed by another script
+                if (result && !result.unreadable) {
+                    await settingsHistory.commitBefore(owner, before?.token ?? null, { replaced: true });
+                }
 
                 if (result?.unreadable) {
                     alert(
@@ -3889,6 +3940,201 @@ class SettingsUI {
         this._setRestoreVisible(false, restoreBtn);
     }
 
+    /**
+     * Open Settings history.
+     * @param {number} [copyAt] - Go straight to the copy taken at this moment
+     * @returns {Promise<void>}
+     */
+    openHistory(copyAt) {
+        return openSettingsHistory({ copyAt, onReturned: (result) => this._afterHistoryReturn(result) });
+    }
+
+    /**
+     * Settings were put back from a copy: re-force the modes, bring an open panel in step, and say what needs a reload.
+     * @param {{changes: Array<{id: string, label: string}>, stored: boolean, moment: string, wasAutoDetect: boolean}} result
+     */
+    _afterHistoryReturn({ changes, stored, moment, wasAutoDetect }) {
+        this._reapplyModes();
+        this.config.applyColorSettings?.();
+        this.currentSettings = this.snapshotSettings();
+        this._refreshModeChips();
+        this._followEnhanceSimAutoDetect(wasAutoDetect, () => {
+            for (const { id } of changes) this._redrawSettingInput(id);
+        });
+        this.applyDisabledByState();
+        this.applySettingsFilter();
+
+        if (!stored) {
+            showToast(
+                `Not all of the settings from ${moment} could be saved. They are on now, but a reload may bring back ` +
+                    'the ones from before. The copy is still in Settings history; free some disk space and try again.',
+                { kind: 'error', duration: 0 }
+            );
+            return;
+        }
+        const refresh = new Set(refreshRequiredIds());
+        const waiting = changes.filter(({ id }) => refresh.has(id)).map(({ label }) => label);
+        const said = `Put back ${changes.length} setting${changes.length === 1 ? '' : 's'} from ${moment}.`;
+        if (waiting.length === 0) {
+            showToast(said);
+            return;
+        }
+        const more = waiting.length > 3 ? ` and ${waiting.length - 3} more` : '';
+        const names = `${waiting.slice(0, 3).join(', ')}${more}`;
+        showToast(`${said} Reload the page for all of them to take effect: ${names}.`, {
+            duration: 0,
+            action: { label: 'Reload', onClick: () => window.location.reload() },
+        });
+    }
+
+    /**
+     * Draw one row's input again from the panel's working copy, if the panel is open.
+     * @param {string} settingId
+     */
+    _redrawSettingInput(settingId) {
+        const definition = this.findSettingDef(settingId);
+        const holder = document.querySelector(
+            `.toolasha-setting[data-setting-id="${settingId}"] .toolasha-setting-input`
+        );
+        if (holder && definition) holder.innerHTML = this.generateSettingInput(settingId, definition);
+    }
+
+    /**
+     * Say, once, that another script removed settings from the stored map, and offer the copy that still has them.
+     * @param {string|number} characterId
+     * @param {{count: number, copyAt: number, at: number}} loss
+     * @returns {Promise<void>}
+     */
+    async _announceSettingsLoss(characterId, loss) {
+        const isCurrent = () => String(dataManager.getCurrentCharacterId?.() ?? '') === String(characterId);
+        try {
+            if (!isCurrent() || !(await settingsHistory.claimLoss(characterId, loss))) return;
+            const name = isCurrent() ? dataManager.getCurrentCharacterName?.() : null;
+            showToast(
+                `Another version of this script ran in this browser and removed ${loss.count} of your settings` +
+                    `${name ? ` on ${name}` : ''}, so they are back at their defaults. The copy from ` +
+                    `${describeMoment(loss.copyAt)} still has them. Keep only one version turned on in your ` +
+                    'userscript manager.',
+                {
+                    kind: 'warn',
+                    duration: 0,
+                    onClose: (reason) => {
+                        if (reason === 'dismiss') settingsHistory.dismissLoss(characterId, loss);
+                    },
+                    action: {
+                        label: 'Open Settings history',
+                        onClick: () => {
+                            if (isCurrent()) this.openHistory(loss.copyAt);
+                            else showToast('Those settings belong to another character. Play it to open its history.');
+                        },
+                    },
+                }
+            );
+        } catch (error) {
+            console.error('[SettingsUI] Saying that settings were removed failed:', error);
+        }
+    }
+
+    /**
+     * Keep a copy of the settings before something replaces them all; when it cannot be kept, ask whether to go on.
+     * @param {'import'|'reset'} kind
+     * @param {string} label - The button that goes on without one
+     * @param {string|null} owner - The character the player pressed the button for (see `_settingsOwner`)
+     * @returns {Promise<{token: Object|null}|null>} The copy, for `settingsHistory.commitBefore`; null to stop
+     */
+    async _keepBefore(kind, label, owner) {
+        if (!this._isSettingsOwner(owner)) return null;
+        const values = await storedValues();
+        const token =
+            values && this._isSettingsOwner(owner) ? await settingsHistory.saveBefore(owner, kind, values) : null;
+        if (!this._isSettingsOwner(owner)) {
+            await config.settleBefore(owner, token);
+            return null;
+        }
+        if (token) return { token };
+        return (await this._goOnWithoutCopy(label)) && this._isSettingsOwner(owner) ? { token: null } : null;
+    }
+
+    /**
+     * @param {string} label - The button that goes on
+     * @param {string[]} [names] - The other characters whose settings are meant, instead of the player's own
+     * @returns {Promise<boolean>} Whether to go on
+     */
+    async _goOnWithoutCopy(label, names) {
+        const whose = names ? `the current settings of ${names.join(', ')}` : 'your current settings';
+        const answer = await askChoice({
+            title: names ? 'No copy of their current settings' : 'No copy of your current settings',
+            message:
+                `Settings history could not keep a copy of ${whose}, so there would be no way back to them. ` +
+                'Go on without one?',
+            choices: [
+                { value: null, label: 'Cancel' },
+                { value: 'go', label, tone: 'danger' },
+            ],
+        });
+        return answer === 'go';
+    }
+
+    /**
+     * The characters whose settings a set of stored keys changes. The device-wide map changes the one in session too.
+     * @param {string[]} keys - Keys of the settings store
+     * @returns {Set<string>}
+     */
+    _charactersOfMaps(keys) {
+        const ids = new Set();
+        const own = this._settingsOwner();
+        for (const key of keys) {
+            if (key === settingsStorage.SHARED_SETTINGS_KEY) {
+                if (own) ids.add(String(own));
+            } else if (key.startsWith('script_settingsMap_')) ids.add(key.slice('script_settingsMap_'.length));
+        }
+        return ids;
+    }
+
+    /**
+     * Keep a copy of the settings of every character a backup would overwrite.
+     * @param {Object} payload - The backup
+     * @returns {Promise<Map<string, Object|null>|null>} Character → its copy (null when there was nothing to keep), for
+     *   {@link _noteBackupLanded}; null to stop
+     */
+    async _keepBeforeBackup(payload) {
+        const copies = new Map();
+        let kept = true;
+        for (const id of this._charactersOfMaps(Object.keys(payload?.stores?.settings || {}))) {
+            // Another character's map is in no page's hand but its own
+            const own = id === String(this._settingsOwner() ?? '');
+            const now = own ? await config.readStoredSettings() : await settingsStorage.readStoredSettings(id);
+            const token = now?.storedIds
+                ? await settingsHistory.saveBefore(
+                      id,
+                      'backup',
+                      settingsHistory.valuesOf((setting) => now.map[setting])
+                  )
+                : null;
+            if (!now || (now.storedIds && !token)) kept = false;
+            copies.set(id, token);
+        }
+        if (kept || (await this._goOnWithoutCopy('Restore anyway'))) return copies;
+        for (const [id, token] of copies) await config.settleBefore(id, token);
+        return null;
+    }
+
+    /**
+     * A backup was restored: for each character whose settings it wrote, what they lack now was not removed by
+     * another script. A copy kept for a character it did not write is taken out again once that is certain.
+     * @param {Map<string, Object|null>} copies - From {@link _keepBeforeBackup}
+     * @param {string[]} [writtenKeys] - The settings keys the restore wrote
+     * @param {number} [timeouts] - See `config.settleBefore`
+     * @returns {Promise<void>}
+     */
+    async _noteBackupLanded(copies, writtenKeys = [], timeouts) {
+        const written = this._charactersOfMaps(writtenKeys);
+        for (const [id, token] of copies) {
+            if (written.has(id)) await settingsHistory.commitBefore(id, token, { replaced: true });
+            else await config.settleBefore(id, token, { timeouts, replaced: true });
+        }
+    }
+
     /** @returns {boolean} Whether the enhancement simulator is showing detected gear */
     _enhanceSimAutoDetectOn() {
         return Boolean(this.config.settingsMap.enhanceSim_autoDetect?.isTrue);
@@ -3899,10 +4145,12 @@ class SettingsUI {
      * values go back first, so the redraw lands on them, and detection is laid over the result: the other order
      * showed a detected tick while the setting was stored off.
      * @param {boolean} wasOn - Auto-detect before the write
+     * @param {() => void} [redraw] - Draws the other inputs the write changed, over the stored values
      */
-    _followEnhanceSimAutoDetect(wasOn) {
+    _followEnhanceSimAutoDetect(wasOn, redraw) {
         const on = this._enhanceSimAutoDetectOn();
         if (wasOn) this.restoreEnhanceSimSavedValues();
+        redraw?.();
         this._syncAllCheckboxInputs();
         if (on) this.populateEnhanceSimFromDetection();
         if (on || wasOn) this.updateEnhanceSimSummary();
@@ -5282,6 +5530,9 @@ class SettingsUI {
 
         this._stopWatchingDamagedRecords?.();
         this._stopWatchingDamagedRecords = null;
+        this._stopWatchingSettingsLoss?.();
+        this._stopWatchingSettingsLoss = null;
+        closeSettingsHistory();
 
         this.timerRegistry.clearAll();
     }

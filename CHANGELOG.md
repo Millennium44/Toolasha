@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Go back to yesterday's settings
+
+Toollennium keeps a copy of each character's settings for every day you play. Press Settings history in Settings to see what differs from any copy and put it back. A copy is also kept right before a reset, an import, a restore, a pull or copying from another character.
+
 ### Open loot button on custom inventory tabs
 
 Tick "Show an Open loot button" in a tab's editor and its header gets a button that goes through the tab's chests, crates and caches. Each stack takes two presses at the same spot: one brings up the game's popup with the full amount, one opens it. Skip leaves a stack out, and the end shows how much you opened and what it was worth.
