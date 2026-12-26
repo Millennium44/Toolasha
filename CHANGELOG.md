@@ -6,6 +6,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Trial records and cleared notices sync properly
+
+- A sync no longer drops guild trials this device recorded, and a trial two devices could not name alike is counted once.
+- Notices you cleared stay cleared after several clears and in every open tab, and a clear no longer drops ones you have not seen.
+- Trial records and cleared notices stop uploading once your devices agree. Update all your devices together: one still on an older version can lose an old trial.
+
 ### Guided walks and goals keep their materials reserved
 
 - A crafting walk's reservation follows your bag as crafts land, lasts through long crafts and ends when the walk does.
