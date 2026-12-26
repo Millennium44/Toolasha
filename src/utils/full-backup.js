@@ -1295,9 +1295,12 @@ async function importStores(payload, options, mark = { id: null }) {
                 if (companion) latch.add(companion);
             }
             touched = true;
+            // Before the store is written, so a page that hears nothing learns of it even if this one dies meanwhile
+            if (latch.size > 0) await others?.writing(storeName, latch);
             // A player's restore only: a save that lands during a sync pull is a newer edit, not one to refuse
             const letGo = options.markUnfinished ? storage.holdWrites?.(new Map([[storeName, latch]])) : null;
             let count = 0;
+            let noted;
             try {
                 count = await storage.putAll(storeName, entries, {
                     bypassRestoreLatch: true,
@@ -1308,11 +1311,12 @@ async function importStores(payload, options, mark = { id: null }) {
                 // land over what was just restored
                 if (options.markUnfinished && count === want && latch.size > 0) {
                     storage.finishRestore?.(new Map([[storeName, latch]]));
-                    others?.landed(storeName, latch);
+                    noted = others?.landed(storeName, latch);
                 }
             } finally {
                 letGo?.();
             }
+            await noted;
             restored[storeName] = count;
             expected[storeName] = want;
             writtenKeys[storeName] = count === want ? Object.keys(entries) : [];

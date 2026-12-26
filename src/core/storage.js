@@ -4613,6 +4613,8 @@ class Storage {
         }
         this._closingForTeardown = true;
         this._deafSince ??= Date.now();
+        // A catch-up still out was for before this close: it must not say the page has heard everything
+        this._catchUps += 1;
         // A save still waiting for a connection joins the queue now: answered only once the page is back, it would
         // land over newer ones made in between
         const waiting = this._connectionWaiters;

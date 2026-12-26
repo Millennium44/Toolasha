@@ -13,7 +13,12 @@
 
 const CHANNEL = 'toolasha-restore-tabs';
 
-/** What the last restore on this device wrote, `{at, keys: [[store, [key]]]}`. Its prefix keeps it on this device */
+/**
+ * When a restore on this device last wrote each key, `{keys: {store: {key: at}}}`. Its prefix keeps it on this device.
+ *
+ * No entry is ever dropped: a page that has heard nothing can stay open for any length of time, so no age says that
+ * nobody still holds the old copy. It grows to one entry per key any restore here has written.
+ */
 export const LAST_RESTORE_KEY = 'toolasha_local_lastRestore';
 
 /** Held for the length of a restore (`utils/full-backup.js`), so a tab can tell that a restoring one is gone */
@@ -27,6 +32,34 @@ const LAST_WORDS_MS = 500;
 
 /** A restore not heard of for this long is over: each of its stores is given up on well before */
 const SILENCE_MS = 60 * 1000;
+
+/** How often a record that cannot be read is asked for */
+const READ_ATTEMPTS = 3;
+
+/**
+ * @param {*} record - What is stored at {@link LAST_RESTORE_KEY}, `{at, keys: [[store, [key]]]}` in an earlier shape
+ * @returns {Array<[string, Array<[string, number]>]>} Each store with its keys and when they were written
+ */
+function restoredKeys(record) {
+    const keys = record?.keys;
+    if (Array.isArray(keys)) return keys.map(([store, list]) => [store, list.map((key) => [key, record.at])]);
+    return Object.entries(keys ?? {}).map(([store, times]) => [store, Object.entries(times)]);
+}
+
+/**
+ * @param {*} stored - The record on disk
+ * @param {Object} added - Keys to note, as a record
+ * @returns {Object} Both, each key at its later time
+ */
+function mergeRecords(stored, added) {
+    const stores = new Map();
+    for (const [store, entries] of [...restoredKeys(stored), ...restoredKeys(added)]) {
+        const times = stores.get(store) ?? new Map();
+        stores.set(store, times);
+        for (const [key, at] of entries) times.set(key, Math.max(at, times.get(key) ?? at));
+    }
+    return { keys: Object.fromEntries([...stores].map(([store, times]) => [store, Object.fromEntries(times)])) };
+}
 
 /** One tab's side of a restore: telling the others about its own, and heeding theirs. */
 export class RestoreTabs {
@@ -94,16 +127,36 @@ export class RestoreTabs {
      *
      * In that order: a restore that ends after the question was asked is heard, and one that ended before it has
      * left its record. One is running if its lock is held; with no locks to ask, the answer is waited for.
+     *
+     * A record that cannot be read may name any key, so then nothing more is saved until a reload, and the page says so.
      * @param {number} since - From when it heard nothing, epoch ms
      * @returns {Promise<void>}
      */
     async catchUp(since) {
+        const stores = Array.from(this._storage.db?.objectStoreNames ?? []);
+        const mine = this._storage._catchUps;
         this.listen();
         if (this._channel && (await this._mayBeRunning())) await new Promise((r) => setTimeout(r, this.hearMs));
-        const probed = await this._storage.tryGet(LAST_RESTORE_KEY, 'settings');
-        const last = probed?.found ? probed.value : null;
-        if (last?.at >= Math.min(since, this._cutOffSince ?? since) && Array.isArray(last.keys))
-            for (const [store, keys] of last.keys) this._latch(store, keys);
+        let probed = null;
+        for (let attempt = 0; attempt < READ_ATTEMPTS && !probed; attempt += 1) {
+            if (attempt > 0) await new Promise((r) => setTimeout(r, this.hearMs));
+            probed = await this._storage.tryGet(LAST_RESTORE_KEY, 'settings');
+            // Closed again since, or a later catch-up has begun: that one finds out, and nothing is wrong to report
+            if (this._storage._closingForTeardown || this._storage._catchUps !== mine) return;
+        }
+        if (!probed) {
+            console.warn(
+                '[RestoreTabs] Cannot tell what was restored without this page; it saves nothing until reload'
+            );
+            this._storage.finishRestore(stores);
+            this._reload = true;
+            this._elsewhere = true;
+        }
+        const from = Math.min(since, this._cutOffSince ?? since);
+        for (const [store, entries] of restoredKeys(probed?.value)) {
+            const keys = entries.filter(([, at]) => at >= from).map(([key]) => key);
+            if (keys.length > 0) this._latch(store, keys);
+        }
         this._tell();
     }
 
@@ -126,36 +179,69 @@ export class RestoreTabs {
      * Tell the other tabs a restore is about to write, and give them {@link HEAR_MS} to hear it. One too busy to
      * hear in time holds its saves from when it does.
      * @param {Array<string>} stores - The stores it may write
-     * @returns {Promise<{landed: (store: string, keys: Iterable<string>) => void, end: () => Promise<void>}>} To say
-     *   that a store was written, and that the restore is over (always, however it ended)
+     * @returns {Promise<{writing: (store: string, keys: Iterable<string>) => Promise<void>,
+     *   landed: (store: string, keys: Iterable<string>) => Promise<void>, end: () => Promise<void>}>} To say that a
+     *   store is about to be written, that it was, and that the restore is over (always, however it ended). Each
+     *   resolves once the record for frozen pages is written, or could not be; none rejects
      */
     async announce(stores) {
         const own = { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, stores, landed: [] };
+        /** store -> keys this restore has written or is about to */
+        const touched = new Map();
+        const add = (store, keys) => touched.set(store, new Set([...(touched.get(store) ?? []), ...keys]));
         this._own = own;
         if (this._open()) {
             this._post({ type: 'begin', id: own.id, stores });
             await new Promise((resolve) => setTimeout(resolve, this.hearMs));
         }
         return {
+            writing: (store, keys) => {
+                add(store, keys);
+                return this._note(touched);
+            },
             landed: (store, keys) => {
                 const list = [...keys];
                 this._reload = true;
                 own.landed.push([store, list]);
+                add(store, list);
                 this._post({ type: 'landed', id: own.id, store, keys: list });
+                return this._note(touched);
             },
             end: async () => {
                 if (this._own === own) this._own = null;
                 this._post({ type: 'end', id: own.id });
-                if (own.landed.length === 0) return;
-                const last = { at: Date.now(), keys: own.landed };
-                try {
-                    await this._storage.putAll('settings', { [LAST_RESTORE_KEY]: last }, { bypassRestoreLatch: true });
-                } catch (error) {
-                    // For a frozen page only; the restore itself has landed
-                    console.warn('[RestoreTabs] Could not note the restore for a frozen page:', error);
-                }
+                await this._note(touched);
             },
         };
+    }
+
+    /**
+     * Note for frozen pages what a restore has written. Every key is stamped anew each time, before a store is written
+     * as well as after it: a restoring tab may die between the two, and a page that heard nothing from some moment on
+     * must find a time no earlier than the one the data landed at. A time that is too late only costs a reload.
+     * @param {Map<string, Set<string>>} touched - store -> keys
+     * @returns {Promise<void>} Never rejects; the restore does not depend on it
+     * @private
+     */
+    async _note(touched) {
+        if (touched.size === 0) return;
+        const at = Date.now();
+        const added = {
+            keys: Object.fromEntries(
+                [...touched].map(([store, keys]) => [store, Object.fromEntries([...keys].map((key) => [key, at]))])
+            ),
+        };
+        try {
+            const written = await this._storage.putAll(
+                'settings',
+                { [LAST_RESTORE_KEY]: added },
+                // Merged in the writing transaction: an earlier restore's keys stay
+                { bypassRestoreLatch: true, folds: { [LAST_RESTORE_KEY]: mergeRecords } }
+            );
+            if (written !== 1) console.warn('[RestoreTabs] Could not note the restore for a frozen page');
+        } catch (error) {
+            console.warn('[RestoreTabs] Could not note the restore for a frozen page:', error);
+        }
     }
 
     /**

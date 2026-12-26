@@ -4,7 +4,7 @@
  * A backup restored in one tab while others are open: real storage and importer per tab, over one shared database.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { createFakeDb } from '../__fixtures__/fake-idb.js';
+import { createFakeBrowser, createFakeDb } from '../__fixtures__/fake-idb.js';
 
 /** Channels that pass a message to every other open one up to 3 ms later, copied and in order */
 let channels;
@@ -64,7 +64,7 @@ async function openTab() {
     storage.db = fake.db;
     storage.restoreTabs.hearMs = 30;
     storage.restoreTabs.listen();
-    const tab = { storage, restore: () => importEverything(backup, { markUnfinished: true }) };
+    const tab = { storage, restore: (payload = backup) => importEverything(payload, { markUnfinished: true }) };
     tabs.push(tab);
     return tab;
 }
@@ -445,5 +445,121 @@ describe('a backup restored in one tab, with another open', () => {
         });
         await next.storage.reopenAfterRestore();
         expect(await next.storage.set('k', 'edit', 'settings', true)).toBe(true);
+    });
+
+    /** A connection of one tab's own, with its own holds, adopted when it next opens the database */
+    function ownConnection(storage) {
+        const own = createFakeDb({}, { data: fake.data });
+        vi.spyOn(storage, 'openDatabase').mockImplementation(async () => {
+            storage._adoptConnection({ ...own.db, close() {} });
+        });
+        return own;
+    }
+
+    test('a page frozen through two restores knows of both', async () => {
+        const frozen = await openTab();
+        await frozen.storage.closeForTeardown();
+        await wait(5);
+        await (await openTab()).restore();
+        await (await openTab()).restore({ ...backup, stores: { settings: { other: 'backup' } } });
+        ownConnection(frozen.storage);
+        await frozen.storage.reopenAfterRestore();
+        expect(await frozen.storage.set('k', 'memory', 'settings', true)).toBe(false);
+        expect(await frozen.storage.set('other', 'memory', 'settings', true)).toBe(false);
+        expect(Object.fromEntries(fake.data)).toMatchObject({ k: 'backup', other: 'backup' });
+    });
+
+    test.each(['as its first store lands', 'before its next store is noted'])(
+        'a restoring tab that dies %s has left word of it for a page that was deaf',
+        async (when) => {
+            const atOnce = when === 'as its first store lands';
+            const browser = createFakeBrowser(['settings', 'xpHistory']);
+            browser.stores.get('settings').set('k', 'old');
+            const open = async () => {
+                const tab = await openTab();
+                tab.storage.db = browser.connect().db;
+                return tab;
+            };
+            const frozen = await open();
+            // It hears nothing of this restore
+            channels.delete(frozen.storage.restoreTabs._channel);
+            if (atOnce) await frozen.storage.closeForTeardown();
+            await wait(5);
+            const mine = await open();
+            const real = mine.storage.putAll.bind(mine.storage);
+            let land;
+            let reached;
+            const atData = new Promise((resolve) => (reached = resolve));
+            let landed = false;
+            let dead = false;
+            vi.spyOn(mine.storage, 'putAll').mockImplementation(async (store, entries, options) => {
+                const noted = entries.toolasha_local_lastRestore?.keys;
+                dead ||= Boolean(noted && (atOnce ? landed : noted.xpHistory));
+                if (dead) return new Promise(() => {});
+                if ('k' in entries) {
+                    reached();
+                    await new Promise((resolve) => (land = resolve));
+                    landed = true;
+                }
+                return real(store, entries, options);
+            });
+            void mine.restore({ ...backup, stores: { settings: { k: 'backup' }, xpHistory: { x: 'backup' } } });
+            await atData;
+            await wait(5);
+            // Deaf from after the store was announced, and before its data landed
+            if (!atOnce) await frozen.storage.closeForTeardown();
+            await wait(5);
+            land();
+            await vi.waitFor(() => expect(dead).toBe(true));
+            channels.delete(mine.storage.restoreTabs._channel);
+            vi.spyOn(frozen.storage, 'openDatabase').mockImplementation(async () => {
+                frozen.storage._adoptConnection(browser.connect().db);
+            });
+            await frozen.storage.reopenAfterRestore();
+            expect(await frozen.storage.set('k', 'memory', 'settings', true)).toBe(false);
+            expect(browser.stores.get('settings').get('k')).toBe('backup');
+        }
+    );
+
+    test('a catch-up that answers after the page closed again does not say the page has heard it all', async () => {
+        const { storage } = await openTab();
+        await storage.closeForTeardown();
+        const own = ownConnection(storage);
+        let answer;
+        own.holds.start = new Promise((resolve) => (answer = resolve));
+        void storage.reopenAfterRestore();
+        // Its read of the record is out
+        await wait(60);
+        await storage.closeForTeardown();
+        let connects;
+        storage.openDatabase.mockImplementation(async () => {
+            await new Promise((resolve) => (connects = resolve));
+            storage._adoptConnection({ ...own.db, close() {} });
+        });
+        const back = storage.reopenAfterRestore();
+        own.holds.start = null;
+        answer();
+        await wait(20);
+        await (await openTab()).restore();
+        connects();
+        await back;
+        expect(await storage.set('k', 'memory', 'settings', true)).toBe(false);
+        expect(fake.data.get('k')).toBe('backup');
+    });
+
+    test('a page that cannot read what was restored saves nothing more, and says to reload', async () => {
+        const frozen = await openTab();
+        const told = vi.fn();
+        frozen.storage.restoreTabs.onRestored(told);
+        await frozen.storage.closeForTeardown();
+        await wait(5);
+        await (await openTab()).restore();
+        const own = ownConnection(frozen.storage);
+        own.holds.refuseReads = true;
+        await frozen.storage.reopenAfterRestore();
+        expect(await frozen.storage.set('k', 'memory', 'settings', true)).toBe(false);
+        expect(fake.data.get('k')).toBe('backup');
+        expect(told).toHaveBeenCalledTimes(1);
+        expect(frozen.storage.restoreTabs.needsReload()).toBe(true);
     });
 });
