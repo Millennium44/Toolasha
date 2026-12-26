@@ -194,7 +194,28 @@ const fight = (recordId, at, monsterHrid) => ({
  * holding something the other lacks. Stamps run to a far-future one where the fold has a clock to read.
  * @type {Record<string, {store: string, key: string, a: *, b: *}>}
  */
+const enhancementSession = (n, at) => ({
+    [`session_${at}`]: { id: `session_${at}`, startTime: at, lastUpdateTime: at + HOUR, totalAttempts: 10 * n },
+});
 const FIXTURES = {
+    'Enhancement sessions': {
+        store: 'settings',
+        key: `enhancementTracker_sessions_${CHAR}`,
+        a: enhancementSession(1, EARLIER),
+        b: enhancementSession(2, LATER),
+    },
+    'Deleted enhancement sessions': {
+        store: 'settings',
+        key: `enhancementTracker_sessionTombstones_${CHAR}`,
+        a: { session_1: EARLIER, 'through:10:session_1': EARLIER },
+        b: { session_2: LATER },
+    },
+    'Running enhancement session': {
+        store: 'settings',
+        key: `enhancementTracker_currentSession_${CHAR}`,
+        a: 'session_1',
+        b: 'session_2',
+    },
     ...chunked('abilityCheckpointRec', 'abilityCheckpoints', 'AbilityCheckpoints', 'xpHistory', checkpoint),
     ...chunked('skillCheckpointRec', 'skillCheckpoints', 'SkillCheckpoints', 'xpHistory', checkpoint),
     ...chunked('lootLogRec', 'lootLog', 'LootLogHistory', 'lootLogHistory', lootSession),
@@ -853,10 +874,11 @@ describe('who asks for the context', () => {
      * Set apart so nobody widens it by accident: every fold that reads `forUpload`. The last group reads it for the
      * clock rather than a device setting: a pull ages only the incoming side's expiring markers (ageing this
      * device's own by the clock made a fold of its own upload read as a change), an upload ages both, so the gist's
-     * markers still expire.
+     * markers still expire. The enhancement sessions, their deletions and the running one are judged by each other,
+     * so their merges read both sides' copies of all three (`context.sides`).
      */
     const ASKING =
-        /^(.+ (records|legacy key)|[A-Za-z0-9]+ deletions|Labyrinth room logs|Market listing log|Saved meter sessions|Combat Sim (saved parties|saved rosters|party finder roster))$/;
+        /^(.+ (records|legacy key)|[A-Za-z0-9]+ deletions|Labyrinth room logs|Market listing log|Saved meter sessions|(Deleted e|E)nhancement sessions|Running enhancement session|Combat Sim (saved parties|saved rosters|party finder roster))$/;
 
     test('a merge reads the context exactly when it asked for it', () => {
         const wrong = registered()
@@ -903,7 +925,14 @@ describe('who asks for the context', () => {
                 .filter((options) => !chunked.test(options.label))
                 .map((options) => options.label)
                 .sort()
-        ).toEqual(['Dungeon run history', 'Dungeon runs removed', 'Trade ledger fills (daily)']);
+        ).toEqual([
+            'Deleted enhancement sessions',
+            'Dungeon run history',
+            'Dungeon runs removed',
+            'Enhancement sessions',
+            'Running enhancement session',
+            'Trade ledger fills (daily)',
+        ]);
         expect(third.every((options) => paramsOf(options.pull)[2].startsWith('context'))).toBe(true);
     });
 });

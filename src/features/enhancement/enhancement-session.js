@@ -1064,7 +1064,248 @@ export function foldSessions(ordered) {
         ...(newest.mergedFrom || []),
         ...older.flatMap((session) => [...(session.mergedFrom || []), session.id]),
     ];
+    // Each run as it was, for a sync that keeps another device's copy of this one: the runs would be in no session
+    // then (see planCopies in enhancement-storage.js)
+    newest.mergedParts = [...(newest.mergedParts || []), ...older.map((session) => structuredClone(session))];
     return newest;
+}
+
+/** Counters a merge adds up, that a run taken out again takes with it */
+const MERGED_COUNTERS = [
+    'totalAttempts',
+    'totalSuccesses',
+    'totalFailures',
+    'totalBlessed',
+    'totalXP',
+    'coinCost',
+    'coinCount',
+    'protectionCost',
+    'protectionCount',
+    'protectionsKept',
+    'mirrorCost',
+    'mirrorCount',
+    'gapAttempts',
+];
+
+/** `from` less `n`, never below 0, without the last digits a sum of fractions leaves behind */
+const less = (from, n) => Math.max(0, Math.round(((from || 0) - (n || 0)) * 1e4) / 1e4);
+
+/** Ids of a run and of everything merged into it */
+function runIds(run) {
+    const parts = Array.isArray(run.mergedParts) ? run.mergedParts : [];
+    return [run.id, ...(run.mergedFrom || []), ...parts.flatMap(runIds)];
+}
+
+/**
+ * Take a run merged into a session (one of its `mergedParts`) out of it again: what {@link foldSessions} added for it.
+ * The best streaks, the milestones and the unpriced flag stay, since the session's own are not known apart.
+ * @param {Object} session - Mutated
+ * @param {Object} run - The part, as it was merged
+ */
+export function takeOutRun(session, run) {
+    const usage = getProtectionUsage(run);
+    const breakdown = session.protectionBreakdown && structuredClone(session.protectionBreakdown);
+    const spans = getActiveSpans(run);
+    session.mergedParts = session.mergedParts.filter((part) => part !== run);
+    const inside = new Set(session.mergedParts.flatMap(runIds));
+    const gone = new Set(runIds(run).filter((id) => !inside.has(id)));
+    for (const field of MERGED_COUNTERS) if (run[field]) session[field] = less(session[field], run[field]);
+    for (const [level, tally] of Object.entries(run.attemptsPerLevel || {})) {
+        const left = session.attemptsPerLevel?.[level];
+        if (!left) continue;
+        for (const key of ['success', 'fail', 'blessed']) left[key] = less(left[key], tally[key]);
+        if (left.success + left.fail > 0) updateSuccessRate(session, level);
+        else delete session.attemptsPerLevel[level];
+    }
+    for (const [amounts, taken] of [
+        [session.materialCosts, run.materialCosts],
+        [breakdown, breakdown && getProtectionBreakdown(run)],
+    ]) {
+        for (const [hrid, entry] of Object.entries(taken || {})) {
+            const left = amounts?.[hrid];
+            if (!left) continue;
+            left.count = less(left.count, entry.count);
+            left.totalCost = less(left.totalCost, entry.totalCost);
+            if (!left.count && !left.totalCost) delete amounts[hrid];
+        }
+    }
+    if (breakdown) session.protectionBreakdown = breakdown;
+    session.materialCosts ||= {};
+    recalculateTotalCost(session);
+
+    if (Array.isArray(session.offlineGaps)) {
+        const logins = new Set(getOfflineGaps(run).map((gap) => `${gap?.from}|${gap?.to}`));
+        session.offlineGaps = session.offlineGaps.filter((gap) => !logins.has(`${gap?.from}|${gap?.to}`));
+    }
+    if (Array.isArray(session.legPredictions)) {
+        session.legPredictions = session.legPredictions.filter((leg) => !gone.has(leg.sessionId));
+    }
+    session.mergedFrom = (session.mergedFrom || []).filter((id) => !gone.has(id));
+    if (session.extensionBaseline) {
+        const { totalAttempts, protectionCount } = session.extensionBaseline;
+        session.extensionBaseline = {
+            ...session.extensionBaseline,
+            totalAttempts: less(totalAttempts, run.totalAttempts),
+            protectionCount: less(protectionCount, usage.count),
+        };
+    }
+    if (session.segmentStartCost) session.segmentStartCost = less(session.segmentStartCost, run.totalCost);
+    if (Array.isArray(session.pastActiveSpans)) {
+        session.pastActiveSpans = [...session.pastActiveSpans];
+        for (const span of spans) {
+            const at = session.pastActiveSpans.findIndex((own) => own.start === span.start && own.end === span.end);
+            if (at >= 0) session.pastActiveSpans.splice(at, 1);
+        }
+    }
+    // The chain began with this run: it begins now with the first of what is left
+    if (run.startTime === session.startTime) {
+        const own = getActiveSpans(session)
+            .filter((span) => Number.isFinite(span.start))
+            .sort((a, b) => a.start - b.start)[0];
+        const first = [
+            ...session.mergedParts,
+            ...(own ? [{ startTime: own.start, startLevel: own.startLevel ?? run.currentLevel }] : []),
+        ].reduce((best, next) => (best && !(next.startTime < best.startTime) ? best : next), null);
+        if (first) Object.assign(session, { startTime: first.startTime, startLevel: first.startLevel });
+    }
+    if (session.mergedParts.length === 0) delete session.mergedParts;
+    if (session.mergedFrom.length === 0) {
+        delete session.mergedFrom;
+        delete session.mergedLiveLeg;
+    }
+}
+
+/**
+ * Share a whole number out over amounts, by how large each is and never more than it.
+ * @param {Object<string, number>} amounts - Whole numbers
+ * @param {number} n - At most their sum
+ * @returns {Object<string, number>}
+ */
+function apportion(amounts, n) {
+    const total = Object.values(amounts).reduce((sum, amount) => sum + amount, 0);
+    const out = {};
+    let seen = 0;
+    let given = 0;
+    for (const [key, amount] of Object.entries(amounts)) {
+        seen += amount;
+        const upTo = total > 0 ? Math.round((n * seen) / total) : 0;
+        out[key] = upTo - given;
+        given = upTo;
+    }
+    return out;
+}
+
+/**
+ * A run that a session only names as merged into it, made up from what the session kept of it (see `unrecordedRuns` in
+ * utils/session-marks.js). Its attempts, the levels they were made at and what it cost in all are its own where the
+ * session says them. How that divides over successes, materials, coins and protection is not kept: it is the run's
+ * share of the session's, so that a session it is taken out of or put into still adds up.
+ * @param {Object} session - What is left of the session once every run known better was taken out; not changed
+ * @param {string} id
+ * @param {{attempts: number, legs: Array<Object>, spans: Array<Object>}} kept
+ * @returns {Object} The run, marked `estimated`
+ */
+export function estimatedRun(session, id, { attempts, legs, spans }) {
+    const [last] = spans.slice(-1);
+    const [firstLeg, lastLeg] = [legs[0], legs[legs.length - 1]];
+    const startTime = spans[0]?.start ?? session.startTime;
+    const end = last?.end ?? startTime;
+    const startLevel = spans[0]?.startLevel ?? firstLeg?.startLevel ?? session.startLevel;
+    const run = {
+        ...createSession(
+            session.itemHrid,
+            session.itemName,
+            startLevel,
+            lastLeg?.targetLevel ?? session.targetLevel,
+            lastLeg?.protectFrom ?? session.protectFrom ?? 0
+        ),
+        id,
+        estimated: true,
+        state: SessionState.COMPLETED,
+        currentLevel: last?.endLevel ?? startLevel,
+        startTime,
+        lastUpdateTime: end,
+        endTime: end,
+        lastAttempt: null,
+        totalAttempts: attempts,
+        hasUnpricedInput: deriveUnpricedInput(session),
+        protectionItemHrid: session.protectionItemHrid ?? null,
+    };
+    if (legs.length > 0) run.legPredictions = structuredClone(legs);
+
+    const levels = session.attemptsPerLevel || {};
+    const made = {};
+    for (const [level, tally] of Object.entries(levels)) made[level] = (tally.success || 0) + (tally.fail || 0);
+    const known = {};
+    for (const leg of legs) {
+        for (const [level, n] of Object.entries(leg.levelAttempts || {})) known[level] = (known[level] || 0) + n;
+    }
+    const all = (amounts) => Object.values(amounts).reduce((sum, n) => sum + n, 0);
+    const told = all(known) === attempts && Object.entries(known).every(([level, n]) => n <= (made[level] || 0));
+    const at = told ? known : apportion(made, Math.min(attempts, all(made)));
+    for (const [level, n] of Object.entries(at)) {
+        if (!(n > 0)) continue;
+        const { success = 0, fail = 0, blessed = 0 } = levels[level];
+        const { success: won } = apportion({ success, fail }, n);
+        run.attemptsPerLevel[level] = {
+            success: won,
+            fail: n - won,
+            blessed: success > 0 ? Math.round((blessed * won) / success) : 0,
+            successRate: won / n,
+        };
+        run.totalSuccesses += won;
+        run.totalFailures += n - won;
+        run.totalBlessed += run.attemptsPerLevel[level].blessed;
+    }
+
+    const share = session.totalAttempts > 0 ? Math.min(1, attempts / session.totalAttempts) : 0;
+    const cost = spans.reduce((sum, span) => sum + (span.cost || 0), 0);
+    const priced = cost > 0 && session.totalCost > 0 ? Math.min(1, cost / session.totalCost) : share;
+    for (const field of ['coinCount', 'protectionCount', 'protectionsKept', 'mirrorCount', 'gapAttempts']) {
+        if (session[field]) run[field] = Math.round(session[field] * share);
+    }
+    for (const field of ['coinCost', 'protectionCost', 'mirrorCost']) run[field] = (session[field] || 0) * priced;
+    run.totalXP = (session.totalXP || 0) * share;
+    const portion = (entries) =>
+        Object.fromEntries(
+            Object.entries(entries).map(([hrid, entry]) => [
+                hrid,
+                { count: Math.round((entry.count || 0) * share), totalCost: (entry.totalCost || 0) * priced },
+            ])
+        );
+    run.materialCosts = portion(session.materialCosts || {});
+    if (session.protectionBreakdown) run.protectionBreakdown = portion(session.protectionBreakdown);
+    recalculateTotalCost(run);
+    if (last) {
+        run.pastActiveSpans = structuredClone(spans.slice(0, -1));
+        run.segmentStartTime = last.start;
+        run.segmentStartLevel = last.startLevel ?? startLevel;
+        run.segmentStartCost = Math.max(0, run.totalCost - (last.cost || 0));
+    }
+    return run;
+}
+
+/**
+ * Make exactly these runs the ones merged into a session: one it holds at another length is replaced, one it lacks is
+ * folded in, one not named is taken out. Every counter and cost follows, so the session reads as if these had been the
+ * runs merged.
+ * @param {Object} session - Mutated
+ * @param {Array<Object>} runs - Each as it is to stand in `mergedParts`
+ * @param {(a: Object, b: Object) => boolean} same - Whether two records of a run are alike
+ */
+export function setMergedRuns(session, runs, same) {
+    const held = Array.isArray(session.mergedParts) ? session.mergedParts : [];
+    const added = runs.filter((run) => !held.some((part) => same(part, run)));
+    // An extension after the merge is a leg of its own, which calibration records
+    const ownLeg = held.length > 0 && Boolean(session.extensionBaseline) && !session.mergedLiveLeg;
+    for (const part of held) if (!runs.some((run) => same(part, run))) takeOutRun(session, part);
+    if (added.length === 0) return;
+    const { startTime, startLevel } = session;
+    added.sort((a, b) => lastActivityTime(a) - lastActivityTime(b) || (a.id < b.id ? -1 : 1));
+    foldSessions([...added, session]);
+    const first = added.reduce((best, run) => (run.startTime < best.startTime ? run : best));
+    session.startLevel = first.startTime < startTime || startTime == null ? first.startLevel : startLevel;
+    if (ownLeg && session.extensionBaseline) delete session.mergedLiveLeg;
 }
 
 /**

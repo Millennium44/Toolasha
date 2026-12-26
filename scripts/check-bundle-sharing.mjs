@@ -120,6 +120,11 @@ const ALLOWLIST = new Map([
         'Constants, pure functions and a factory; each reader makes its own state, so no module state to share.',
     ],
     [
+        'src/utils/session-marks.js',
+        // The enhancement session store reads and writes the marks; a backup restore and the legacy claim stamp them
+        'Pure functions over the marks map handed in; no module state to share.',
+    ],
+    [
         'src/core/device-local-settings.js',
         // Settings import (core) and the sync payload (ui) both skip these ids
         'A constant list of setting ids; no module state to share.',

@@ -150,7 +150,8 @@ describe('moveScopedData', () => {
             heal();
             expect((await claimLegacyData('marketChar')).failed).toEqual([]);
             expect(settings().get(`${SESSIONS}_marketChar`)).toEqual({ s1: {} });
-            expect(settings().get(`${GRAVES}_marketChar`)).toEqual({ s0: 5 });
+            // s1, deleted here before, is marked as put back so no other device deletes it again
+            expect(settings().get(`${GRAVES}_marketChar`)).toEqual({ s0: 5, 'restored:s1': expect.any(Number) });
             expect(settings().has(GRAVES)).toBe(false);
         });
     });
@@ -213,7 +214,12 @@ describe('moveScopedData', () => {
 
         await claimLegacyData('marketChar');
 
-        expect(settings.get('enhancementTracker_sessionTombstones_marketChar')).toEqual({ s0: 5 });
+        // Another device may hold a deletion of s1 this one never heard of: the claim comes after it
+        const { 'restored:s1': restoredAt, ...graves } = settings.get(
+            'enhancementTracker_sessionTombstones_marketChar'
+        );
+        expect(graves).toEqual({ s0: 5 });
+        expect(Math.abs(restoredAt - Date.now())).toBeLessThan(60_000);
         expect(settings.has('enhancementTracker_sessionTombstones')).toBe(false);
     });
 
@@ -224,7 +230,11 @@ describe('moveScopedData', () => {
 
         await claimLegacyData('marketChar');
 
-        expect(settings.get('enhancementTracker_sessionTombstones_marketChar')).toEqual({ s7: 4 });
+        expect(settings.get('enhancementTracker_sessionTombstones_marketChar')).toEqual({
+            s7: 4,
+            'restored:s1': expect.any(Number),
+            'restored:s2': expect.any(Number),
+        });
     });
 
     it('claimLegacyData overwrites a stale scoped copy with the bare value', async () => {

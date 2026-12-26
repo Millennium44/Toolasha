@@ -1103,7 +1103,10 @@ describe('a restore re-reads the tombstones it writes (#1248)', () => {
 
             await importEverything({ formatVersion: 1, stores: { settings: { [RECORD]: { s1: { id: 's1' } } } } });
 
-            expect(db.get('settings').get(GRAVES)).toEqual({ old: 100, b: 200 });
+            const { 'restored:s1': restoredAt, ...graves } = db.get('settings').get(GRAVES);
+            expect(graves).toEqual({ old: 100, b: 200 });
+            // Says to every other device that s1 was put back, whatever deletion of it they hold
+            expect(Math.abs(restoredAt - Date.now())).toBeLessThan(60_000);
         } finally {
             delete storageMock.tryGet;
         }
@@ -1331,10 +1334,10 @@ describe('a record damaged on disk is left out of a backup and named', () => {
         await importEverything(payload);
         expect(db.get('settings').get(stones)).toEqual({ s2: 5 });
         damaged = {};
-        // Its own deletion of a restored session goes, or the session stays hidden; the rest stands
+        // Its own deletion of a restored session is marked undone, or the session stays hidden; the rest stands
         db.get('settings').set(stones, { s1: 7, s2: 5 });
         await importEverything(payload);
-        expect(db.get('settings').get(stones)).toEqual({ s2: 5 });
+        expect(db.get('settings').get(stones)).toEqual({ 'restored:s1': expect.any(Number), s2: 5 });
     });
 
     test('a chunked history whose deletions were left out gets marks over the ones made here since', async () => {
