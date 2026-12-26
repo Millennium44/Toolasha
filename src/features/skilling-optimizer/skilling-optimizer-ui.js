@@ -42,6 +42,8 @@ import {
     talismanBonusesOf,
 } from '../../utils/talisman-bonuses.js';
 import { liquidityMarkerHtml, prefetchLiquidity, sellsFromProfitData } from '../../utils/liquidity-cap.js';
+import { ALCHEMY_PICKS, buysFromProfitData } from '../../utils/alchemy-buys.js';
+import { heldCoversBuy } from '../../utils/held-stock.js';
 import { gearAbovePlannedLevel, gearRemovedNote } from './skilling-gear-level.js';
 import {
     WORN_GEAR,
@@ -760,7 +762,7 @@ class SkillingSimulatorUI {
 
     /**
      * Get ready to price Alchemy: work out the best item when it is needed, and look up the market volume of what the
-     * item sells, so the figure can be held to it.
+     * item sells and of what it buys, so the figure can be held to it.
      * @param {{equipment: Map, teas: Array<string|null>}} setup
      * @param {function(): boolean} isCurrent
      */
@@ -776,7 +778,13 @@ class SkillingSimulatorUI {
         const { alchemyProfitData } = evaluateSetup('Alchemy', setup, this.currentLevel, this.selectedActionHrids, {
             alchemyContext: context,
         });
-        await prefetchLiquidity(sellsFromProfitData(alchemyProfitData));
+        // A searched tea or a changed gear can pick another catalyst or tea than this setup does
+        const extras = ALCHEMY_PICKS.map((itemHrid) => ({ itemHrid }));
+        await prefetchLiquidity([
+            ...sellsFromProfitData(alchemyProfitData),
+            ...buysFromProfitData(alchemyProfitData).filter((bought) => !heldCoversBuy(bought)),
+            ...extras,
+        ]);
     }
 
     /**
@@ -1988,14 +1996,14 @@ class SkillingSimulatorUI {
         if (figures.liquidityLimit) {
             const line = document.createElement('div');
             line.style.cssText = 'font-size: 11px; margin-top: 4px; color: rgba(255,255,255,0.5);';
-            line.innerHTML = `${formatKMB(figures.uncappedGoldPerHour)}/hr if all of it sold, ${liquidityMarkerHtml(figures.liquidityLimit)}`;
+            line.innerHTML = `${formatKMB(figures.uncappedGoldPerHour)}/hr if ${figures.liquidityLimit.kind === 'buying' ? 'there were no buying limit' : 'all of it sold'}, ${liquidityMarkerHtml(figures.liquidityLimit)}`;
             container.appendChild(line);
         }
         const unknown = figures.unmeasured?.length ? unknownVolumeItems(profitData, figures.unmeasured) : '';
         if (unknown) {
             container.appendChild(
                 this._makeWarning(
-                    `No market volume for ${unknown}, so this Gold/hr was not checked against what sells.`
+                    `No market volume for ${unknown}, so this Gold/hr was not checked against what trades.`
                 )
             );
         }

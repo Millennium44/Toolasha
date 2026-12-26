@@ -12,6 +12,8 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
+import { buysFromProfitData } from '../../utils/alchemy-buys.js';
+import { heldCoversBuy, HELD_STOCK_HOURS } from '../../utils/held-stock.js';
 import storage from '../../core/storage.js';
 import marketAPI from '../../api/marketplace.js';
 import { netUnitPrice } from './alchemy-drop-price.js';
@@ -120,14 +122,17 @@ const UNKNOWN_VOLUME_NAMED = 3;
 
 /**
  * What a capped row's sweep learned about the volume behind its figure. Coins are not sold, and an untradable
- * output (an assumed cape, a shop-valued token) has no market volume to know.
+ * output (an assumed cape, a shop-valued token) has no market volume to know. Bought items count as well: an
+ * unmeasured one bounds nothing, and marks the row however little it earns.
  * @param {Object} profitData - The row's calculator result
  * @param {Array<{itemHrid: string, revenuePerHour?: number}>} sells - What the cap was asked about
  * @param {Array<{itemHrid: string, enhancementLevel?: number}>} [unmeasured] - From capProfitRate
- * @returns {{items: string[], unknown: string[], marked: boolean}|null} Null when the row sells nothing on the
- *   market. `items`: the hrids it sells there. `unknown`: those with no measured volume, biggest first.
+ * @param {Array<{itemHrid: string}>} [buys] - What the cap was asked about on the buying side
+ * @returns {{items: string[], unknown: string[], marked: boolean}|null} Null when the row trades nothing on the
+ *   market. `items`: the hrids it trades there. `unknown`: those with no measured volume, bought ones first, then
+ *   sold ones biggest first.
  */
-function volumeCheckOf(profitData, sells, unmeasured = []) {
+function volumeCheckOf(profitData, sells, unmeasured = [], buys = []) {
     const untradable = new Set([
         ...(profitData?.assumedCapes || []).map((cape) => cape?.itemHrid),
         ...(profitData?.shopValuedOutputs || []).map((output) => output?.itemHrid),
@@ -138,10 +143,11 @@ function volumeCheckOf(profitData, sells, unmeasured = []) {
             !untradable.has(sold.itemHrid) &&
             dataManager.getItemDetails(sold.itemHrid)?.isTradable === true
     );
-    if (!marketSales.length) return null;
+    if (!marketSales.length && !buys.length) return null;
 
     const keyOf = (sold) => `${sold.itemHrid}:${sold.enhancementLevel || 0}`;
-    const missing = new Set(unmeasured.map(keyOf));
+    const unbought = unmeasured.filter((entry) => entry.bought);
+    const missing = new Set(unmeasured.filter((entry) => !entry.bought).map(keyOf));
     const unknown = marketSales
         .filter((sold) => missing.has(keyOf(sold)))
         .sort((a, b) => (b.revenuePerHour || 0) - (a.revenuePerHour || 0));
@@ -149,11 +155,12 @@ function volumeCheckOf(profitData, sells, unmeasured = []) {
     const unknownRevenue = unknown.reduce((sum, sold) => sum + (sold.revenuePerHour || 0), 0);
     // An item whose earnings are not stated cannot be shown to be small
     const marked =
+        unbought.length > 0 ||
         unknown.some((sold) => sold.revenuePerHour === undefined) ||
         (total > 0 && unknownRevenue / total >= UNKNOWN_VOLUME_SHARE);
     return {
-        items: marketSales.map((sold) => sold.itemHrid),
-        unknown: [...new Set(unknown.map((sold) => sold.itemHrid))],
+        items: [...new Set([...buys, ...marketSales].map((entry) => entry.itemHrid))],
+        unknown: [...new Set([...unbought, ...unknown].map((entry) => entry.itemHrid))],
         marked,
     };
 }
@@ -177,7 +184,12 @@ function unknownVolumeNames(hrids) {
  * @returns {string} Names of the items whose volume is unknown, or '' when they barely matter to the figure
  */
 export function unknownVolumeItems(profitData, unmeasured) {
-    const check = volumeCheckOf(profitData, sellsFromProfitData(profitData), unmeasured);
+    const check = volumeCheckOf(
+        profitData,
+        sellsFromProfitData(profitData),
+        unmeasured,
+        buysFromProfitData(profitData)
+    );
     return check?.marked ? unknownVolumeNames(check.unknown) : '';
 }
 
@@ -343,6 +355,8 @@ class AlchemyBestItems {
         this.alchemyTab = null;
         this.tabWatcher = null;
         this.cachedRankings = {}; // { coinify: [...], decompose: [...], transmute: [...] }
+        /** What the buying limit read of the held stock at the last ranking (see heldSignature) */
+        this.heldAtRanking = '';
         // Per type, the eligible items the last ranking left out for want of a price
         this.unpricedEligible = {};
         // The item hrids each type's last ranking read a price of: `{hrids: Set, wide: boolean}` or null
@@ -685,11 +699,17 @@ class AlchemyBestItems {
             }, INVENTORY_REDRAW_MS);
             return;
         }
-        if (!this.isOwnStockMode()) return;
+        if (!this.isOwnStockMode() && !this.volumeCapOn()) return;
         clearTimeout(this.inventoryTimer);
         this.inventoryTimer = setTimeout(() => {
             this.inventoryTimer = null;
-            if (this.modal && this.modal.style.display !== 'none' && this.isOwnStockMode()) this.renderTable();
+            if (!this.modal || this.modal.style.display === 'none' || this.panel) return;
+            const rows = this.cachedRankings[this.currentType];
+            // Held stock lifts the buying limit, so stock bought or used up moves the figures themselves
+            if (rows && this.volumeCapOn() && this.heldSignature(rows) !== this.heldAtRanking) {
+                this.invalidateCache();
+                this.loadRankings(this.currentType);
+            } else if (this.isOwnStockMode()) this.renderTable();
         }, INVENTORY_REDRAW_MS);
     }
 
@@ -1026,14 +1046,43 @@ class AlchemyBestItems {
     }
 
     /**
+     * What a row has to buy per hour, for the volume cap. A retransmute plan's extra attempts take time of their own,
+     * so the same first attempts are spread over more of it.
+     * @param {Object} entry - A ranking row
+     * @returns {ReturnType<typeof buysFromProfitData>}
+     */
+    rowBuys(entry) {
+        return buysFromProfitData(entry.profitData, 1 + (entry.retransmute?.extraHours || 0));
+    }
+
+    /**
+     * How far held stock reaches into a day of each bought item's use, in tenths: what an inventory change has to
+     * move before the figures are worth working out again.
+     * @param {Array<Object>} rows
+     * @returns {string}
+     */
+    heldSignature(rows) {
+        const parts = new Set();
+        for (const row of rows || []) {
+            for (const bought of this.rowBuys(row)) {
+                const tenths = Math.floor((bought.held / (bought.unitsPerHour * HELD_STOCK_HOURS)) * 10);
+                if (tenths > 0) parts.add(`${bought.itemHrid}:${bought.enhancementLevel || 0}:${Math.min(10, tenths)}`);
+            }
+        }
+        return [...parts].sort().join(',');
+    }
+
+    /**
      * One row bounded by market volume. Retransmuting is the player's choice, so where the volume left it worth less than
      * selling every output, the row goes back to that.
      * @param {Object} entry - A ranking row
      * @returns {Promise<Object>}
      */
     async capRow(entry) {
-        const sells = this.rowSells(entry);
-        const capped = await capProfitRate({ goldPerHour: entry.profitPerHour, sells });
+        // Kept outputs are not sold, but what goes in still has to be bought
+        const sells = entry.selfUse ? [] : this.rowSells(entry);
+        const buys = this.rowBuys(entry);
+        const capped = await capProfitRate({ goldPerHour: entry.profitPerHour, sells, buys });
         const limited = capped.capped
             ? {
                   ...entry,
@@ -1043,7 +1092,8 @@ class AlchemyBestItems {
               }
             : entry;
         // A rate that earns nothing is never checked
-        const volumeCheck = entry.profitPerHour > 0 ? volumeCheckOf(entry.profitData, sells, capped.unmeasured) : null;
+        const volumeCheck =
+            entry.profitPerHour > 0 ? volumeCheckOf(entry.profitData, sells, capped.unmeasured, buys) : null;
         const bounded = volumeCheck ? { ...limited, volumeCheck } : limited;
         if (!entry.retransmute) return bounded;
         const { retransmute: _retransmute, plainProfitPerHour, ...row } = entry;
@@ -1107,24 +1157,21 @@ class AlchemyBestItems {
 
         const items = [];
         for (const entry of list) {
-            // Nothing is sold when the outputs are kept, so there is no market volume to bound them by
-            if (entry.selfUse) continue;
-            const sells = [
-                ...this.rowSells(entry),
-                ...(entry.retransmute ? sellsFromProfitData(entry.profitData) : []),
-            ];
-            for (const sold of sells) {
-                items.push({ itemHrid: sold.itemHrid, enhancementLevel: sold.enhancementLevel || 0 });
+            // Kept outputs are not sold. A row that earns nothing is never bounded, so it asks nothing about buying
+            const traded = entry.selfUse
+                ? []
+                : [...this.rowSells(entry), ...(entry.retransmute ? sellsFromProfitData(entry.profitData) : [])];
+            if (entry.profitPerHour > 0) {
+                traded.push(...this.rowBuys(entry).filter((bought) => !heldCoversBuy(bought)));
+            }
+            for (const item of traded) {
+                items.push({ itemHrid: item.itemHrid, enhancementLevel: item.enhancementLevel || 0 });
             }
         }
         await prefetchLiquidity(items, onProgress);
 
         await Promise.all(
             list.map(async (entry, index) => {
-                if (entry.selfUse) {
-                    bounded[index] = entry;
-                    return;
-                }
                 try {
                     bounded[index] = await this.capRow(entry);
                 } catch (error) {
@@ -1148,6 +1195,7 @@ class AlchemyBestItems {
             this.shopPricesOn(),
             this.volumeCapOn(),
             this.gearOnlyOn(),
+            config.getSettingValue('profitCalc_liquidityShare', 25),
             this.prefsOwner,
             ...hidden,
         ].join('|');
@@ -1205,11 +1253,11 @@ class AlchemyBestItems {
             // With nothing measured after two rounds the source is not answering, and asking on would find nothing
             const searching = next < (anyMeasured ? PICK_SEARCH_ROWS : 2 * count) && !beatsRest(pick);
             if (beatsRest(best[count - 1]) && !searching) break;
-            const checked = (await this.withLiquidityCaps(rows.slice(next, next + count))).filter(
-                (row) => row.profitPerHour > 0
-            );
+            const bounded = await this.withLiquidityCaps(rows.slice(next, next + count));
             if (!isCurrent()) return null;
-            anyMeasured ||= checked.some(({ volumeCheck: v }) => v && v.unknown.length < v.items.length);
+            // Counted before the losers go: a row nothing can be bought or sold for is measured too
+            anyMeasured ||= bounded.some(({ volumeCheck: v }) => v && v.unknown.length < v.items.length);
+            const checked = bounded.filter((row) => row.profitPerHour > 0);
             best = [...best, ...checked].sort(byProfit).slice(0, count);
             pick = [pick, ...checked].filter((row) => row && !row.volumeCheck?.marked).sort(byProfit)[0] ?? null;
         }
@@ -1304,7 +1352,9 @@ class AlchemyBestItems {
         this.rankingReads[alchemyType] = recorder
             ? { hrids: new Set([...recorder.keys].map((key) => String(key).split(':')[0])), wide: recorder.wide }
             : null;
-        const pending = raw.map((entry) => (entry.selfUse ? entry : { ...entry, capPending: true }));
+        // What the buying limit is about to read, to tell a later inventory change that matters from one that does not
+        this.heldAtRanking = this.volumeCapOn() ? this.heldSignature(raw) : '';
+        const pending = raw.map((entry) => ({ ...entry, capPending: true }));
         this.cachedRankings[alchemyType] = pending;
         this.renderTable();
         this.refreshOwnStock();
@@ -2189,7 +2239,7 @@ class AlchemyBestItems {
         const actionsPerHour = Number(item.profitData?.actionsPerHour);
         if (!(actionsPerHour > 0)) return 'No actions per hour for this row.';
         const rate = formatWithSeparator(Math.round(actionsPerHour * 10) / 10);
-        return `Profit/hr ÷ ${rate} actions/hr${item.liquidityLimit ? ' (before the volume cap: each action earns this however many the market takes)' : ''}`;
+        return `Profit/hr ÷ ${rate} actions/hr${item.liquidityLimit ? ' (before the volume cap: each action earns this however much the market trades)' : ''}`;
     }
 
     /**
@@ -2469,8 +2519,8 @@ class AlchemyBestItems {
         const volumeLabel = document.createElement('label');
         volumeLabel.setAttribute('data-mwi-volume-cap-label', 'true');
         volumeLabel.title =
-            'Count only the copies of each output the market takes in a day, so Profit/hr is what you could really ' +
-            'sell. Off shows the full figure, however slowly the outputs trade.';
+            'Count only what the market takes of each output and can supply of each bought input in a day (held ' +
+            'stock counts in full), so Profit/hr is what you could really earn. Off shows the full figure.';
         volumeLabel.style.cssText = shopLabel.style.cssText;
         const volumeBox = document.createElement('input');
         volumeBox.type = 'checkbox';
@@ -2505,7 +2555,7 @@ class AlchemyBestItems {
         selfUseLabel.title =
             'Value every output as a material you keep: what it would cost you to buy (the buy side of your pricing, ' +
             'no market tax). The input, catalyst and teas are priced as before. Nothing is sold, so the Volume cap ' +
-            'does not apply, and Include retransmuting is off. The chain sorts stay at market prices.';
+            'applies only to what is bought, and Include retransmuting is off. The chain sorts stay at market prices.';
         selfUseLabel.style.cssText = shopLabel.style.cssText;
         const selfUseBox = document.createElement('input');
         selfUseBox.type = 'checkbox';
@@ -3208,7 +3258,7 @@ class AlchemyBestItems {
                     : '';
                 const limit = { ...item.liquidityLimit, detail: `${item.liquidityLimit.detail}${unchecked}` };
                 profitTd.insertAdjacentHTML('beforeend', liquidityMarkerHtml(limit, { compact: true }));
-            } else if (volumeReadable && !item.selfUse && item.volumeCheck?.marked) {
+            } else if (volumeReadable && item.volumeCheck?.marked) {
                 const marker = document.createElement('span');
                 marker.setAttribute('data-mwi-volume-unknown', 'true');
                 marker.title =
@@ -3287,7 +3337,7 @@ class AlchemyBestItems {
                 unread.setAttribute('data-mwi-volume-unread', 'true');
                 unread.style.cssText = 'color: #fbbf24; padding: 4px 8px; font-size: 0.75rem;';
                 unread.textContent = config.getSetting('market_pooledHistory')
-                    ? 'Market volume could not be read for most of what this table sells, so Profit/hr here may not be ' +
+                    ? 'Market volume could not be read for most of what this table trades, so Profit/hr here may not be ' +
                       'checked against how much the market trades.'
                     : 'These Profit/hr figures are not volume-capped: the cap needs market history. Turn on ' +
                       '"Market: Price history panel" in settings to use it.';

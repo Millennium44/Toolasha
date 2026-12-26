@@ -333,16 +333,18 @@ const VOLUME_CONCURRENCY = 4;
  * @param {number} goldPerHour - The unbounded rate
  * @param {Array<{sold: Object, volume: Object, share: number}>} shares - Every output with the share of it
  *   the market takes, in [0, 1]
+ * @param {number} [maxPace=1] - The fastest the method can run at all, for a method something else holds back (what
+ *   can be bought for it). Below 1, `throttle` is already cut by it and `binding` is null when no output costs more
  * @returns {{throttle: number, binding: Object|null, short: Array<Object>, pace: number}} `throttle` is what is
  *   left of the rate, `binding` the output that costs the most of it, `short` every output that costs any
  *   (worst first) and `pace` the pace that figure is earned at
  */
-export function boundPace(goldPerHour, shares) {
+export function boundPace(goldPerHour, shares, maxPace = 1) {
     const entries = shares.map(({ sold, volume, share }) => ({ ...sold, volume, share }));
     const gold = Number(goldPerHour);
     const perOutput = gold > 0 && entries.every((entry) => Number.isFinite(entry.revenuePerHour));
     if (!perOutput) {
-        let throttle = 1;
+        let throttle = maxPace;
         let binding = null;
         for (const entry of entries) {
             if (entry.share < throttle) {
@@ -355,11 +357,11 @@ export function boundPace(goldPerHour, shares) {
 
     const unsold = (entry) => entry.revenuePerHour * (1 - entry.share);
     const short = entries.filter((entry) => unsold(entry) > 0).sort((a, b) => unsold(b) - unsold(a));
-    if (!short.length) return { throttle: 1, binding: null, short: [], pace: 1 };
+    if (!short.length) return { throttle: maxPace, binding: null, short: [], pace: maxPace };
     const earnedAt = (pace) =>
         gold * pace - short.reduce((sum, entry) => sum + entry.revenuePerHour * Math.max(0, pace - entry.share), 0);
-    let pace = 1;
-    for (const { share } of short) if (earnedAt(share) > earnedAt(pace)) pace = share;
+    let pace = maxPace;
+    for (const { share } of short) if (share < maxPace && earnedAt(share) > earnedAt(pace)) pace = share;
     return { throttle: Math.max(0, Math.min(1, earnedAt(pace) / gold)), binding: short[0], short, pace };
 }
 
@@ -410,11 +412,12 @@ export function describeBound({ binding, short, pace }) {
  *
  * @param {Array<{itemHrid: string, unitsPerHour: number, revenuePerHour?: number}>} sells - What one hour produces
  * @param {number} [goldPerHour] - The rate being bounded; without it the slowest output sets the pace
+ * @param {number} [maxPace=1] - See {@link boundPace}
  * @returns {Promise<{throttle: number, binding: Object|null, short: Array<Object>, pace: number,
  *   unmeasured?: Array<Object>}>} A multiplier in [0, 1], the output that set it, and (only when there are any)
  *   the outputs whose volume could not be measured, which bound nothing
  */
-export async function sellThrottle(sells, goldPerHour) {
+export async function sellThrottle(sells, goldPerHour, maxPace = 1) {
     const wanted = (sells || [])
         .map((sold, index) => ({ sold, index }))
         .filter(({ sold }) => sold?.itemHrid && sold.itemHrid !== COIN_HRID && (Number(sold?.unitsPerHour) || 0) > 0);
@@ -439,7 +442,7 @@ export async function sellThrottle(sells, goldPerHour) {
         shares.push({ sold, volume, share: Number.isFinite(allowed) ? Math.min(1, allowed / wantedRate) : 1 });
     }
 
-    const bound = boundPace(goldPerHour, shares);
+    const bound = boundPace(goldPerHour, shares, maxPace);
     const unmeasured = shares.filter(({ volume }) => !volume?.known).map(({ sold }) => sold);
     return unmeasured.length ? { ...bound, unmeasured } : bound;
 }

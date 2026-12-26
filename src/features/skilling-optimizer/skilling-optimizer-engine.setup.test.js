@@ -8,13 +8,15 @@ import { calculateSkillPerformance, findOptimalTeas, scoreEquipmentSetup } from 
 import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
 import { rankAlchemyType } from '../alchemy/alchemy-rankings.js';
 
-const volume = vi.hoisted(() => ({ cap: null, unmeasured: [] }));
+const volume = vi.hoisted(() => ({ cap: null, unmeasured: [], buys: null }));
 vi.mock('../../utils/liquidity-cap.js', async (importOriginal) => ({
     ...(await importOriginal()),
-    capProfitRateCached: ({ goldPerHour }) =>
-        volume.cap !== null && goldPerHour > volume.cap
+    capProfitRateCached: ({ goldPerHour, buys }) => {
+        volume.buys = buys;
+        return volume.cap !== null && goldPerHour > volume.cap
             ? { goldPerHour: volume.cap, capped: true, limit: { note: 'thin' }, unmeasured: volume.unmeasured }
-            : { goldPerHour, capped: false, limit: null, unmeasured: volume.unmeasured },
+            : { goldPerHour, capped: false, limit: null, unmeasured: volume.unmeasured };
+    },
 }));
 
 const { evaluateSetup, helpsSkill, optimizeSkill } = await import('./skilling-optimizer-engine.js');
@@ -295,6 +297,12 @@ describe('what a setup earns', () => {
         volume.cap = 10;
         const held = evaluateSetup('Alchemy', setup(), 70, null, { alchemyContext: GEM, volumeCap: true });
         expect(held).toMatchObject({ goldPerHour: 10, uncappedGoldPerHour: free, liquidityLimit: { note: 'thin' } });
+    });
+
+    test('names what it buys to the volume cap, the input among it', () => {
+        const figures = evaluateSetup('Alchemy', setup(), 70, null, { alchemyContext: GEM, volumeCap: true });
+        const gem = volume.buys.find((bought) => bought.itemHrid === '/items/gem');
+        expect(gem.unitsPerHour).toBeCloseTo(figures.alchemyProfitData.actionsPerHour);
     });
 
     test('a loss is 0 with its size beside it, and shrinking it is never a gain', () => {

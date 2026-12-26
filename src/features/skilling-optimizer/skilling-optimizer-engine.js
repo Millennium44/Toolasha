@@ -21,6 +21,7 @@ import { getItemPrice } from '../../utils/market-data.js';
 import { calculateDirectEnhancementCost } from '../combat-sim/direct-enhancement-cost.js';
 import { breakpointsFor } from '../../utils/enhancement-breakpoints.js';
 import { capProfitRateCached, sellsFromProfitData } from '../../utils/liquidity-cap.js';
+import { buysFromProfitData } from '../../utils/alchemy-buys.js';
 import { attachTalismanBonuses, talismanBonusesOf } from '../../utils/talisman-bonuses.js';
 
 export { getSkillActionsForDisplay, calculateSkillPerformance, findOptimalTeas, resolveActiveAlchemyItemContext };
@@ -486,7 +487,7 @@ export function calculateSlotUpgradeCost(itemHrid, enhancementLevel, currentEqui
  * @param {Object} [options]
  * @param {Object|null} [options.alchemyContext] - The Alchemy item to price. Null prices none: no gold, and XP from a
  *   representative item
- * @param {boolean} [options.volumeCap] - Hold Alchemy gold to the measured market volume (what is already looked up)
+ * @param {boolean} [options.volumeCap] - Hold Alchemy gold to the measured market volume, selling and buying (what is already looked up)
  * @param {'xp'|'gold'|null} [options.only] - See {@link calculateSkillPerformance}
  * @param {Object|null} [options.sharedPrices] - See {@link calculateSkillPerformance}
  * @returns {Object} Its figures, plus `teasNotDrunk` (HRIDs), and for Alchemy `uncappedGoldPerHour`, `liquidityLimit`
@@ -521,6 +522,7 @@ export function evaluateSetup(
         const capped = capProfitRateCached({
             goldPerHour: result.goldPerHour,
             sells: sellsFromProfitData(result.alchemyProfitData),
+            buys: buysFromProfitData(result.alchemyProfitData),
         });
         result.goldPerHour = capped.goldPerHour;
         result.liquidityLimit = capped.capped ? capped.limit : null;
