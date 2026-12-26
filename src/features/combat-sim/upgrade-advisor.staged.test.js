@@ -19,7 +19,7 @@ vi.mock('./combat-sim-adapter.js', async (importOriginal) => ({
     }),
 }));
 
-const { runUpgradeAnalysis, RANK_PLACES } = await import('./upgrade-advisor.js');
+const { runUpgradeAnalysis, markCloseCalls, RANK_PLACES } = await import('./upgrade-advisor.js');
 const { runSimulation } = await import('./combat-sim-runner.js');
 const { OUT_OF_PLACES } = await import('./early-stop.js');
 const { default: config } = await import('../../core/config.js');
@@ -34,7 +34,7 @@ let clock = 0;
 let gainOf = () => 0;
 /** Ring level → deaths in every run of it */
 let deathsOf = () => 0;
-/** Size of each window's own luck */
+/** Size of an hour's own luck; a longer window's averages out */
 let wobble = 0.05;
 
 /** A small generator, so a run is a function of its seed and fight */
@@ -56,7 +56,8 @@ function simOf(params) {
     const luck = luckOf(seed, level);
     const share = 1 + (level === 2 ? 0 : gainOf(level)) / 100;
     const timeChunks = Array.from({ length: count }, () => {
-        const amount = (hours / count) * 100 * (share + (level === 2 ? 0 : wobble * luck()));
+        const amount =
+            (hours / count) * 100 * (share + (level === 2 ? 0 : (wobble * luck()) / Math.sqrt(hours / count)));
         return {
             t: (hours * NS) / count,
             encounters: amount,
@@ -78,7 +79,7 @@ function simOf(params) {
 }
 
 beforeEach(() => {
-    settings = { combatSim_maxConcurrentSims: 3 };
+    settings = { combatSim_maxConcurrentSims: 3, combatSim_resimMaxMinutes: 0 };
     clock = 0;
     gainOf = () => 0;
     deathsOf = () => 0;
@@ -189,10 +190,10 @@ describe('a search in stages', () => {
         expect(row.metrics.dps).toBeCloseTo(dps, 6);
         expect(row.deltas.dps).toBeCloseTo((dps / result.baseline.dps - 1) * 100, 6);
         expect(row.noise.pairedBy).toMatchObject({ dps: true, xp: true, profit: true, encounters: true });
-        // About the spread of 150 windows of even luck, never the smaller error of more hours than were run
-        const windowSd = (wobble * 100) / Math.sqrt(12);
-        expect(row.noise.dps).toBeGreaterThan((0.75 * windowSd) / Math.sqrt(150));
-        expect(row.noise.dps).toBeLessThan((2 * windowSd) / Math.sqrt(150));
+        // The error of 96 hours of that luck, never the smaller one of more hours than were run
+        const expected = (wobble * 100) / Math.sqrt(12 * 96);
+        expect(row.noise.dps).toBeGreaterThan(0.75 * expected);
+        expect(row.noise.dps).toBeLessThan(1.6 * expected);
     });
 
     test('a stopped row keeps the wider error of the hours it ran', async () => {
@@ -296,5 +297,118 @@ describe('a search in stages', () => {
 
     test('the places it judges are the ones the score pays', () => {
         expect(OUT_OF_PLACES).toBe(RANK_PLACES);
+    });
+});
+
+describe('close calls', () => {
+    /** Two rings near each other at the top, the rest nowhere */
+    const two = (level) => (level === 3 ? 10 : level === 4 ? 10.02 : level < 12 ? 1 : 0);
+    const seedsOf = () => runSimulation.mock.calls.map(([params]) => params.seed);
+
+    test('are run on, on seeds the first pass did not use, and no hour twice', async () => {
+        gainOf = two;
+        wobble = 0.5;
+        const result = await search(setup(16, { resimCloseCalls: true }));
+        const first = hoursOf(4).slice(0, 4);
+        expect(first).toEqual([6, 18, 24, 48]);
+        // To 192 h in all, then to 384 h
+        expect(hoursOf(4).slice(4)).toEqual([96, 192]);
+        const seedsBefore = new Set(seedsOf().slice(0, runSimulation.mock.calls.length - 1));
+        expect(seedsBefore.size).toBeGreaterThan(5);
+        const at = (hours, stage) =>
+            runSimulation.mock.calls.filter(([p]) => p.hours === hours && ringOf(p) === stage).map(([p]) => p.seed);
+        // The full baseline and the 2x round's are both 96 h, on different seeds; the round's own rows share its seed
+        const [table, round] = at(96, 2);
+        expect(round).not.toBe(table);
+        expect(at(96, 4)).toEqual([round]);
+        const row = byLevel(result)[4];
+        expect(row.resim).toMatchObject({ hours: 384, multiplier: 4, rounds: 2 });
+        // Its figures are all 384 hours, on the table's baseline
+        const all = runSimulation.mock.calls.map(([p]) => p).filter((p) => ringOf(p) === 4);
+        const dps = all.reduce((sum, p) => sum + simOf(p).totalDamageDealt[ME], 0) / (384 * 3600);
+        expect(row.metrics.dps).toBeCloseTo(dps, 6);
+        expect(row.noise.dps).toBeLessThan(row.resim.noiseBefore.dps);
+    });
+
+    test('in a small search too: the whole first run is not repeated', async () => {
+        gainOf = two;
+        wobble = 0.5;
+        await search(setup(4, { resimCloseCalls: true, hours: 40 }));
+        expect(hoursOf(4)).toEqual([40, 40, 80]);
+        const seeds = runSimulation.mock.calls.filter(([p]) => ringOf(p) === 4).map(([p]) => p.seed);
+        expect(new Set(seeds).size).toBe(3);
+    });
+
+    test('a row that led on a lucky first run loses the lead', async () => {
+        gainOf = (level) => (level === 4 ? 10 : level === 3 ? 8.5 : 0);
+        wobble = 0.2;
+        const lucky = { first: null };
+        runSimulation.mockImplementation(async (params) => {
+            lucky.first ??= params.seed;
+            const result = simOf(params);
+            // Ring +3 draws 3.5% too much on the first pass's seed
+            if (ringOf(params) === 3 && params.seed === lucky.first) {
+                result.totalDamageDealt[ME] *= 1.035;
+                for (const chunk of result.timeChunks) chunk.damage[ME] *= 1.035;
+            }
+            return result;
+        });
+        const lead = async (resimCloseCalls) => {
+            lucky.first = null;
+            const result = await search(setup(4, { resimCloseCalls, hours: 40 }));
+            return result.results[0].candidate.upgradeLevel;
+        };
+        expect(await lead(false)).toBe(3);
+        expect(await lead(true)).toBe(4);
+    });
+
+    test('still inside each other’s error are marked; a clear leader is not', async () => {
+        gainOf = two;
+        wobble = 0.5;
+        const rows = byLevel(await search());
+        expect(rows[3].closeCall).toContain('dps');
+        expect(rows[4].closeCall).toContain('dps');
+        expect(rows[5].closeCall).toBeUndefined();
+        wobble = 0.0001;
+        const clear = await search();
+        expect(clear.results.some((row) => row.closeCall)).toBe(false);
+    });
+
+    const plain = (dps, error, extra = {}) => ({
+        candidate: { type: 'enhancement' },
+        cost: 100,
+        metrics: {},
+        deltas: { dps },
+        goldPer: { dps: 1 / dps },
+        noise: { dps: error },
+        ...extra,
+    });
+
+    test('only the first places are marked, never a row stopped early, free, unpriced or a combat level', () => {
+        const rows = [10, 9.9, 9.8, 9.7, 9.6, 9.5].map((dps) => plain(dps, 1));
+        const left = [
+            plain(9.99, 1, { stoppedEarly: { hours: 6, reason: 'places' } }),
+            plain(9.99, 1, { cost: 0 }),
+            plain(9.99, 1, { costUnpriced: ['tea'] }),
+            plain(9.99, 1, { candidate: { type: 'combat_level' } }),
+        ];
+        // A mark from before is not kept
+        left[1].closeCall = ['dps'];
+        markCloseCalls([...rows, ...left]);
+        expect(rows.map((row) => row.closeCall)).toEqual([...new Array(5).fill(['dps']), undefined]);
+        expect(left.every((row) => row.closeCall === undefined)).toBe(true);
+    });
+
+    test('one cut short by Stop still counts: its range is its own', () => {
+        const rows = [plain(10, 0.1), plain(9, 3, { stoppedEarly: { hours: 6, reason: 'stop' } })];
+        markCloseCalls(rows);
+        expect(rows.map((row) => row.closeCall)).toEqual([['dps'], ['dps']]);
+    });
+
+    test('a single row, or none, is nothing to compare', () => {
+        const one = [plain(10, 5)];
+        markCloseCalls(one);
+        expect(one[0].closeCall).toBeUndefined();
+        expect(() => markCloseCalls([])).not.toThrow();
     });
 });

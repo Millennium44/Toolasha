@@ -6541,6 +6541,8 @@ const KEY_SLICE_MS = 30;
 
 /** Where a staged search's seeds start among the ones derived from its own (the food search's start at 1000) */
 const STAGE_SEED_INDEX = 2000;
+/** ...and the close-call rounds' */
+const RESIM_SEED_INDEX = 3000;
 
 /**
  * Run the full upgrade analysis: baseline sim + one sim per candidate.
@@ -6975,12 +6977,11 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
      * sim in flight; that comes back as null here, anything else throws.
      * @param {Object} candidate - The candidate
      * @param {number} simHours - Hours to simulate
-     * @param {Object} [base] - The baseline's SimResult at those hours, the full one when omitted
      * @returns {Promise<Object|null>} SimResult, or null when stopped
      */
-    const simulateCandidate = async (candidate, simHours, base = baselineResult) => {
+    const simulateCandidate = async (candidate, simHours) => {
         const derive = experienceOnly.get(candidate);
-        if (derive) return derive(base);
+        if (derive) return derive(baselineResult);
         try {
             // One worker each: the queue is what keeps the cores busy here.
             // Preempting would have each candidate cancel the one before it.
@@ -7651,6 +7652,53 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             : candidatesWithCost.length + 1 + (shortSims + savedShortSims) * shortUnits - stoppedCount;
         // ...less the ones that took another option's result: they took no time, and shorten no re-sim either
         const firstPassSims = separateSims - reusedSims - savedReusedSims;
+        // The rounds add to what a row has, on seeds the first pass did not use: a row picked for a lucky first run
+        // draws its luck anew, and no hour is simulated twice. Step k takes a row from RESIM_MULTIPLIERS[k - 1] (or
+        // its first pass) to RESIM_MULTIPLIERS[k]
+        const bases = [];
+        const extraRuns = new Map();
+        const added = (step) => RESIM_MULTIPLIERS[step] - (RESIM_MULTIPLIERS[step - 1] ?? 1);
+        const seedOf = (step) => deriveSeed(simSeed, RESIM_SEED_INDEX + step);
+        const resimmedTo = (row) => row.resim?.multiplier ?? 1;
+        const stepsTo = (rows, multiplier) => {
+            const from = Math.min(...rows.map(resimmedTo));
+            return [...RESIM_MULTIPLIERS.keys()].filter(
+                (step) => RESIM_MULTIPLIERS[step] > from && RESIM_MULTIPLIERS[step] <= multiplier
+            );
+        };
+        /** What a row was measured at so far, as one stretch; its metrics are on the table's baseline */
+        const measurementOf = (row) => {
+            const ran = hours * resimmedTo(row);
+            const deaths = (metrics) => Math.round((Number(metrics.deathsPerHour) || 0) * ran);
+            return {
+                hours: ran,
+                metrics: row.metrics,
+                base: baselineMetrics,
+                noise: row.noise,
+                deaths: { baseline: deaths(baselineMetrics), upgraded: deaths(row.metrics) },
+            };
+        };
+        /** One option's run of a step, once for all the options that are its fight */
+        const extraRun = (candidate, step) => {
+            const derive = experienceOnly.get(candidate);
+            if (derive) return { held: true, run: async () => derive(bases[step].result) };
+            const run = () =>
+                fights.run(
+                    { ...candidateFight(candidate), seed: seedOf(step), hours: hours * added(step) },
+                    { keep: () => false }
+                );
+            const key = sharedKeyOf.get(candidate);
+            if (!key) return { held: false, run };
+            const id = `${step}|${key}`;
+            const held = extraRuns.has(id);
+            return {
+                held,
+                run: () => {
+                    if (!extraRuns.has(id)) extraRuns.set(id, run());
+                    return extraRuns.get(id);
+                },
+            };
+        };
         resim = await resimCloseCallRows(results, {
             firstPassMs: priorFirstPassMs + Math.max(0, now() - firstPassStartedAt),
             firstPassSims,
@@ -7664,77 +7712,87 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             now,
             abortSignal,
             lanes,
+            addedMultiplier: (rows, multiplier) => Math.max(...rows.map((row) => multiplier - resimmedTo(row))),
             onRoundStart: (rows, multiplier) => {
                 total += rows.length + 1;
-                // The round's own baseline and rows, each `multiplier` units of its kind
-                work.add('baseline', multiplier);
-                for (const row of rows) work.add(candidateWorkKind(row.candidate), multiplier);
+                // The round's own baselines, and the hours each row is short of `multiplier`
+                for (const step of stepsTo(rows, multiplier)) if (!bases[step]) work.add('baseline', added(step));
+                for (const row of rows) work.add(candidateWorkKind(row.candidate), multiplier - resimmedTo(row));
                 reportProgress({
                     current,
                     total,
                     phase: 'resim',
-                    description: `Close calls: ${rows.length} rows again at ${multiplier}× hours`,
+                    description: `Close calls: ${rows.length} rows on to ${multiplier}× hours`,
                 });
             },
             runRound: async (rows, multiplier) => {
-                const simHours = hours * multiplier;
-                let longBaseline;
-                const longBaselineJob = work.start('baseline', multiplier);
-                try {
-                    longBaseline = await fights.run({
-                        gameData,
-                        playerDTOs,
-                        zoneHrid,
-                        difficultyTier,
-                        hours: simHours,
-                        communityBuffs,
-                        seed: simSeed,
-                        taskDamageMode: TASK_DAMAGE_OFF,
-                    });
-                } catch (error) {
-                    if (stoppedHere()) return null;
-                    throw error;
-                } finally {
-                    work.finish(longBaselineJob, !abortSignal?.());
-                }
+                await mapConcurrent(
+                    stepsTo(rows, multiplier).filter((step) => !bases[step]),
+                    orFailSearch(async (step) => {
+                        const simHours = hours * added(step);
+                        const job = work.start('baseline', added(step));
+                        try {
+                            const result = await fights.run(
+                                {
+                                    ...baselineFight,
+                                    seed: seedOf(step),
+                                    hours: simHours,
+                                    taskDamageMode: TASK_DAMAGE_OFF,
+                                },
+                                { keep: () => false }
+                            );
+                            const metrics = computeMetrics(result, gameData, playerHrid, simHours, {
+                                priceCache,
+                                saleTaxRate,
+                            });
+                            bases[step] = { metrics, result, hours: simHours };
+                        } catch (error) {
+                            if (!stoppedHere()) throw error;
+                        } finally {
+                            work.finish(job, !abortSignal?.());
+                        }
+                    }),
+                    lanes
+                );
+                if (abortSignal?.()) return null;
                 current++;
                 reportProgress({
                     current,
                     total,
                     phase: 'resim',
-                    description: `Close calls: baseline at ${simHours}h`,
+                    description: `Close calls: baseline to ${hours * multiplier}h`,
                 });
-                if (abortSignal?.()) return null;
-                const base = {
-                    metrics: computeMetrics(longBaseline, gameData, playerHrid, simHours, { priceCache, saleTaxRate }),
-                    result: longBaseline,
-                    hours: simHours,
-                };
                 const measured = await mapConcurrent(
                     rows,
                     orFailSearch(async (row) => {
-                        if (abortSignal?.()) return null;
-                        const kind = candidateWorkKind(row.candidate);
-                        const held = heldAlready(row.candidate, simHours);
-                        if (held) work.cancel(kind, multiplier);
-                        const job = held ? null : work.start(kind, multiplier);
-                        let simResult;
-                        try {
-                            simResult = await simulateCandidate(row.candidate, simHours, longBaseline);
-                        } finally {
-                            work.finish(job, !abortSignal?.());
+                        const { candidate } = row;
+                        const parts = [measurementOf(row)];
+                        for (const step of stepsTo([row], multiplier)) {
+                            if (abortSignal?.()) return null;
+                            const kind = candidateWorkKind(candidate);
+                            const { held, run } = extraRun(candidate, step);
+                            if (held) work.cancel(kind, added(step));
+                            const job = held ? null : work.start(kind, added(step));
+                            try {
+                                parts.push(measureRun(await run(), bases[step]));
+                            } catch (error) {
+                                if (stoppedHere()) return null;
+                                throw error;
+                            } finally {
+                                work.finish(job, !abortSignal?.());
+                            }
                         }
-                        if (!simResult || abortSignal?.()) return null;
+                        if (abortSignal?.()) return null;
                         current++;
                         reportProgress({
                             current,
                             total,
                             phase: 'resim',
-                            description: `Close call at ${simHours}h: ${row.candidate.description}`,
+                            description: `Close call to ${hours * multiplier}h: ${candidate.description}`,
                         });
-                        const measuredRow = measureRow(row.candidate, simResult, base);
-                        // The repayment and ROI keep the paired gain this run measured
-                        return onTableBaseline(measuredRow, base.metrics);
+                        const pooled = poolStretches(parts);
+                        // The repayment and ROI keep the paired gain measured over all of it
+                        return onTableBaseline(rowOf(candidate, pooled), pooled.base);
                     }),
                     lanes
                 );
@@ -7744,6 +7802,7 @@ export async function runUpgradeAnalysis(params, onProgress, options = {}) {
             },
         });
     }
+    markCloseCalls(results);
 
     // Score only what can actually be bought — combat levels have no gold cost,
     // so ranking them alongside gear would seed the ladders with non-purchases
@@ -7926,11 +7985,36 @@ function rowErrorPct(row, key) {
  * @returns {Array<Object>} The close-call rows (the leaders included), an empty array when every leader is clear
  */
 export function closeCallRows(rows) {
+    const picked = new Map();
+    for (const { leader, close } of closeLadders(rows)) {
+        for (const entry of [leader, ...close]) {
+            const closeness = entry.value / leader.value;
+            const was = picked.get(entry.row);
+            if (was === undefined || closeness < was) picked.set(entry.row, closeness);
+        }
+    }
+    return [...picked.entries()]
+        .sort((a, b) => a[1] - b[1])
+        .slice(0, RESIM_MAX_ROWS)
+        .map(([row]) => row);
+}
+
+/**
+ * Per value metric with a close call, its leader and the rows whose range overlaps the leader's, best first. A row
+ * settled out of the top places early is not close, whatever its wider range says.
+ * @param {Array<Object>} rows - Result rows
+ * @returns {Array<{key: string, leader: Object, close: Array<Object>}>} Entries are `{row, value, place, ...}`
+ */
+function closeLadders(rows) {
     const eligible = rows.filter(
         (row) =>
-            row?.candidate?.type !== 'combat_level' && Number.isFinite(row?.cost) && row.cost > 0 && !row.costUnpriced
+            row?.candidate?.type !== 'combat_level' &&
+            Number.isFinite(row?.cost) &&
+            row.cost > 0 &&
+            !row.costUnpriced &&
+            (!row.stoppedEarly || row.stoppedEarly.reason === STOPPED_BY_PLAYER)
     );
-    const picked = new Map();
+    const ladders = [];
     for (const key of RESIM_METRICS) {
         const ranged = eligible
             .filter((row) => row.deltas?.[key] > 0 && Number.isFinite(row.goldPer?.[key]))
@@ -7946,27 +8030,35 @@ export function closeCallRows(rows) {
                 };
             })
             .sort((a, b) => a.value - b.value);
-        if (ranged.length < 2) continue;
+        ranged.forEach((entry, i) => (entry.place = i + 1));
         const [leader, ...rest] = ranged;
         const close = rest.filter((entry) => entry.best <= leader.worst);
-        if (!close.length) continue;
-        for (const entry of [leader, ...close]) {
-            const closeness = entry.value / leader.value;
-            const was = picked.get(entry.row);
-            if (was === undefined || closeness < was) picked.set(entry.row, closeness);
-        }
+        if (close.length) ladders.push({ key, leader, close });
     }
-    return [...picked.entries()]
-        .sort((a, b) => a[1] - b[1])
-        .slice(0, RESIM_MAX_ROWS)
-        .map(([row]) => row);
+    return ladders;
+}
+
+/**
+ * Say on the rows at the top which of them cannot be told apart: `closeCall` lists the value metrics on which a row
+ * leads, or is within the first {@link RANK_PLACES}, with its range overlapping the leader's (or a runner-up's
+ * overlapping its own). Judged as {@link closeCallRows} does, on the figures the table ends up with.
+ * @param {Array<Object>} rows - Result rows, stamped in place
+ */
+export function markCloseCalls(rows) {
+    for (const row of rows) delete row.closeCall;
+    for (const { key, leader, close } of closeLadders(rows)) {
+        const top = close.filter((entry) => entry.place <= RANK_PLACES);
+        if (!top.length) continue;
+        for (const { row } of [leader, ...top]) (row.closeCall ??= []).push(key);
+    }
 }
 
 /**
  * Re-simulate the close calls for longer until they separate.
  *
- * Rounds at 2× then 4× the hours ({@link RESIM_MULTIPLIERS}). Each round runs a baseline of its own length (the
- * shared seed only cancels noise between runs of the same length) and every close row against it, then picks the
+ * Rounds at 2× then 4× the hours ({@link RESIM_MULTIPLIERS}). Each round measures every close row at that many hours
+ * against a baseline of the same (the upgrade search adds fresh hours to what each row has, see its `runRound`; the
+ * talisman ranking runs them whole), then picks the
  * close calls again from the updated figures, so a row that separated drops out. It stops when nothing is close any
  * more (`separated`), after the last multiplier (`max-hours`), when the next round would not fit the time budget
  * (`time-cap`: as long as the first pass took (or would have in full, see `fullPassSims`), at least {@link RESIM_MIN_BUDGET_MS}, at most the
@@ -7985,6 +8077,8 @@ export function closeCallRows(rows) {
  * @param {number} [context.lanes=1] - Sims run at once
  * @param {number} [context.maxBudgetMs] - Ceiling on the phase (Infinity = none); the setting when omitted
  * @param {Function} [context.onRoundStart] - (rows, multiplier) before a round runs
+ * @param {Function} [context.addedMultiplier] - (rows, multiplier) => how many times the first pass's hours each row of
+ *   the round still has to run, when a round adds to what a row has; `multiplier` when omitted
  * @param {Function} context.runRound - (rows, multiplier) => Promise<rows|null>: the re-measured rows in order, null
  *   when stopped
  * @param {Function} [context.pickClose] - (rows) => the close calls; {@link closeCallRows} when omitted. The talisman
@@ -8013,9 +8107,10 @@ export async function resimCloseCallRows(results, context) {
             break;
         }
         // One sim took about `perSimMs × lanes` with `lanes` running at once; a round is its baseline alone, then
-        // the rows a lane-full at a time, each `multiplier` times as long
+        // the rows a lane-full at a time, each `multiplier` times as long (or what a row is short of that)
         const width = Math.max(1, lanes);
-        const estimateMs = perSimMs * width * multiplier * (1 + Math.ceil(close.length / width));
+        const each = context.addedMultiplier?.(close, multiplier) ?? multiplier;
+        const estimateMs = perSimMs * width * each * (1 + Math.ceil(close.length / width));
         if (now() - startedAt + estimateMs > budgetMs) {
             reason = 'time-cap';
             break;

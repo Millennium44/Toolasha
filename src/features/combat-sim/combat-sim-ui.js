@@ -2012,6 +2012,32 @@ export function stoppedEarlyChipHtml(result) {
     return `<span data-stopped-early title="${escapeAttribute(title)}" style="${ROW_NOTE_STYLE} background:${GAME_COLORS.raisedMore}; color:#8ab4f8;">${label}</span>`;
 }
 
+/** What a close call is judged on, as the hover and the CSV name it */
+const CLOSE_CALL_NAMES = { dps: 'DPS', xp: 'EXP', profit: 'profit', encounters: 'encounters' };
+
+/**
+ * The metrics on which a row is too close to call with the others at the top, in words; empty for a clear one.
+ * @param {Object} result - A result row
+ * @returns {string}
+ */
+function closeCallText(result) {
+    return (result?.closeCall || []).map((key) => CLOSE_CALL_NAMES[key] || key).join(', ');
+}
+
+/**
+ * The "close" chip of a row at the top that cannot be told apart from the others there; empty for every other row.
+ * @param {Object} result - A result row
+ * @returns {string} HTML
+ */
+export function closeCallChipHtml(result) {
+    const on = closeCallText(result);
+    if (!on) return '';
+    const title =
+        `Too close to call on gold per ${on}: the gap between this row and the others at the top is inside the ` +
+        'sampling error, so any of them could be the better buy. More hours may separate them.';
+    return `<span data-close-call title="${escapeAttribute(title)}" style="${ROW_NOTE_STYLE} background:${GAME_COLORS.raisedMore}; color:#8ab4f8;">close</span>`;
+}
+
 /**
  * The qualifiers a row cannot be read correctly without.
  *
@@ -2097,6 +2123,7 @@ export function upgradeRowNotesHtml(result) {
 
     notes.push(cheaperSwapChipHtml(result));
     notes.push(stoppedEarlyChipHtml(result));
+    notes.push(closeCallChipHtml(result));
 
     // A close call simulated again for longer: its figures come from that run, against a baseline of the same length
     if (result?.resim) {
@@ -2107,8 +2134,8 @@ export function upgradeRowNotesHtml(result) {
                 ? ` The DPS error (95% range) went from ${formatRangePct(SIGNIFICANCE_Z * before)} to ${formatRangePct(SIGNIFICANCE_Z * after)}.`
                 : '';
         const title =
-            `A close call with the leader, so it was simulated again at ${result.resim.hours}h ` +
-            `(${result.resim.multiplier}× the hours) against a baseline of the same length.${tightened}`;
+            `A close call with the leader, so it was simulated further, to ${result.resim.hours}h in all ` +
+            `(${result.resim.multiplier}× the hours), on new random draws. Its figures are all of those hours.${tightened}`;
         notes.push(
             `<span data-resim title="${escapeAttribute(title)}" style="${ROW_NOTE_STYLE} background:${GAME_COLORS.raisedMore}; color:#8ab4f8;">re-simmed ${result.resim.multiplier}×</span>`
         );
@@ -5377,7 +5404,7 @@ class CombatSimUI {
             ${UPGRADE_MODES.map(modeChipHtml).join('')}
             <label style="color:#888; font-size:12px;" title="${escapeAttribute(UPGRADE_HOURS_TITLE)}">Hours</label>
             <input id="mwi-csim-upgrade-hours" type="number" min="1" max="10000" value="${config.getSettingValue('combatSim_defaultHours', 100)}" title="${escapeAttribute(UPGRADE_HOURS_TITLE)}" style="width:60px; background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder}; border-radius:4px; padding:3px 6px; font-size:12px; text-align:center;">
-            <label id="mwi-csim-upgrade-resim-label" title="After the first pass, rows within noise of the leader are simulated again at 2×, then 4× the hours (each against a baseline of the same length) until they separate. Capped at as long as a full first pass takes (at least 30 s, at most the re-sim time cap in Sim settings, 10 min by default; 0 there removes the cap); Stop ends it and keeps every finished figure. Rows that were not close are left as measured." style="display:flex; align-items:center; gap:4px; color:#888; font-size:12px; cursor:pointer;">
+            <label id="mwi-csim-upgrade-resim-label" title="After the first pass, rows within noise of the leader are simulated further, to 2× and then 4× the hours, until they separate. The added hours use new random draws, so a row that led on luck does not keep its lead. Capped at as long as a full first pass takes (at least 30 s, at most the re-sim time cap in Sim settings, 10 min by default; 0 there removes the cap); Stop ends it and keeps every finished figure. Rows that were not close are left as measured. Rows still too close to call are marked close, with this on or off." style="display:flex; align-items:center; gap:4px; color:#888; font-size:12px; cursor:pointer;">
                 <input type="checkbox" id="mwi-csim-upgrade-resim" checked style="margin:0; cursor:pointer;">
                 Re-sim close calls
             </label>
@@ -23196,8 +23223,8 @@ class CombatSimUI {
         if (resimText) {
             html =
                 `<div data-upgrade-resim style="margin:0 0 8px; font-size:11px; color:${GAME_COLORS.textDim};" ` +
-                `title="Rows within noise of the leader are simulated again at 2×, then 4× the hours, each round against ` +
-                `a baseline of the same length, until they separate, the time limit (as long as a full first pass takes, ` +
+                `title="Rows within noise of the leader are simulated further, to 2× and then 4× the hours, on new random ` +
+                `draws, until they separate, the time limit (as long as a full first pass takes, ` +
                 `at least 30 s, at most the re-sim time cap in Sim settings; none if that is 0) is reached, or Stop.">${escapeAttribute(resimText)}</div>` +
                 html;
         }
@@ -23375,6 +23402,7 @@ class CombatSimUI {
                     { key: 'tradeNote', label: 'Cheaper swap' },
                     { key: 'folded', label: 'Folded on screen' },
                     { key: 'stoppedEarlyHours', label: 'Stopped early after (hours)' },
+                    { key: 'closeCall', label: 'Too close to call on' },
                     { key: 'rules', label: 'Rules' },
                 ],
                 // Infinity is not a number a spreadsheet can hold; blank says the
@@ -23429,6 +23457,7 @@ class CombatSimUI {
                         // Every row is exported; this says which the screen folded behind "+N more"
                         folded: this._foldedRows?.has(r) || this._orderFolded?.has(r) ? 'yes' : '',
                         stoppedEarlyHours: finite(r.stoppedEarly?.hours),
+                        closeCall: closeCallText(r) || null,
                     };
                 }),
             }),

@@ -151,19 +151,18 @@ describe('options that are the same fight', () => {
         // The kitchen and the cellar are never told apart, so both rounds measure both, in one sim
         const again = on.results.filter((row) => row.resim).map((row) => row.candidate.description);
         expect(again).toEqual(expect.arrayContaining(['Kitchen Lv1 → Lv2', 'Cellar Lv1 → Lv2']));
-        for (const hours of [96, 192]) {
-            expect(shared.filter((ran) => ran === hours).length).toBeLessThan(
-                separate.filter((ran) => ran === hours).length
-            );
-        }
+        // The 4× round adds 96 h to the 96 h each has by then
+        expect(shared.filter((ran) => ran === 96).length).toBeLessThan(separate.filter((ran) => ran === 96).length);
         expect(on).toEqual(off);
         // Both dull jewels are ruled out by one quick run, and nothing of theirs is run in full
         expect(byName(on)['Dull ring'].stoppedEarly).toEqual({ hours: 6 });
         expect(byName(on)['Dull earrings'].stoppedEarly).toEqual({ hours: 6 });
         // Baseline and ten options: six fights with the baseline's, one of them ruled out
         const count = (list, hours) => list.filter((ran) => ran === hours).length;
-        expect([count(separate, 6), count(separate, 48)]).toEqual([11, 9]);
-        expect([count(shared, 6), count(shared, 48)]).toEqual([6, 5]);
+        // ...and at 48 h the 2× round's own: its baseline and every close row, or every close fight
+        expect([count(separate, 6), count(separate, 48)]).toEqual([11, 9 + 1 + again.length]);
+        expect(count(shared, 6)).toBe(6);
+        expect(count(shared, 48)).toBeLessThan(5 + 1 + again.length);
     }, 20_000);
 
     test('combat levels: the leveling sim is shared between the steps of a skill', async () => {
