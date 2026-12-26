@@ -510,6 +510,16 @@ export function coresNote() {
 }
 
 /**
+ * Words joined as a sentence says them: "a", "a and b", "a, b, and c".
+ * @param {string[]} words
+ * @returns {string}
+ */
+export function listText(words) {
+    if (words.length < 3) return words.join(' and ');
+    return `${words.slice(0, -1).join(', ')}, and ${words[words.length - 1]}`;
+}
+
+/**
  * The base of both talisman sections.
  */
 export class TalismanRankingSectionBase {
@@ -1035,7 +1045,11 @@ export class TalismanRankingSectionBase {
         if (progress) progress.style.display = running ? 'block' : 'none';
         // However a run ends, its last progress text goes with it
         if (progress && !running) progress.textContent = '';
-        if (running) this._notice('');
+        if (running) {
+            this._notice('');
+            // A note about the figures being replaced ("Rank again") does not stay up through the run
+            this._refreshStale?.();
+        }
         if (!running) {
             this._updateEstimate();
             this._updateBeltEstimate();
@@ -1068,12 +1082,13 @@ export class TalismanRankingSectionBase {
      * @param {Function} body - `(current) => Promise`
      * @param {Object} [options]
      * @param {Function} [options.refuse] - `(text)`: where a refused press or a failure says why (default: the ranking's)
+     * @param {boolean} [options.skipBlocked] - The host's own run asks for this one, so its busy state does not refuse it
      */
     async _guardedRun(body, options = {}) {
         if (this._running) return;
         // A refused press says why without wiping a ranking already drawn
         const refuse = options.refuse || ((text) => (this._result ? this._notice(text) : this._renderMessage(text)));
-        const blocked = this._blocked();
+        const blocked = options.skipBlocked ? null : this._blocked();
         if (blocked) {
             refuse(blocked);
             return;
@@ -1104,7 +1119,7 @@ export class TalismanRankingSectionBase {
         }
     }
 
-    _onRun() {
+    _onRun(options) {
         // A Budget set needs a readable budget: refused here, with the reason, rather than run on a guess
         const typed = this._readControls();
         if (typed.setMode === 'budget' && typed.budgetError) {
@@ -1136,7 +1151,7 @@ export class TalismanRankingSectionBase {
             this._result = result;
             this._render(result);
             this._keepRanking(result);
-        });
+        }, options);
     }
 
     /** What a kept ranking says it was measured for (`{kind, ...}`); a subclass names it, null keeps nothing */
@@ -1708,7 +1723,7 @@ export class TalismanRankingSectionBase {
         }
         note.style.display = changed.length ? 'block' : 'none';
         note.textContent = changed.length
-            ? `The belt figures are out of date: the ${changed.join(', ')} changed since the check ran. Check belts again.`
+            ? `The belt figures are out of date: the ${listText(changed)} changed since the check ran. Check belts again.`
             : '';
     }
 
@@ -1939,7 +1954,7 @@ export class TalismanRankingSectionBase {
         }
         note.style.display = changed.length ? 'block' : 'none';
         note.textContent = changed.length
-            ? `The core figures are out of date: the ${changed.join(', ')} changed since the check ran. Check cores again.`
+            ? `The core figures are out of date: the ${listText(changed)} changed since the check ran. Check cores again.`
             : '';
     }
 

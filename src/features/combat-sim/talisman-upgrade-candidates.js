@@ -83,7 +83,12 @@ export function lineSignature(modifiers) {
 function copyLines(modifiers) {
     return (Array.isArray(modifiers) ? modifiers : [])
         .filter((m) => m && typeof m.hrid === 'string')
-        .map((m) => ({ hrid: m.hrid, grade: Number(m.grade) || 0 }));
+        .map((m) => ({
+            hrid: m.hrid,
+            grade: Number(m.grade) || 0,
+            // A fraction of a copy (the average-rolls row); a real line has none
+            ...(Number.isFinite(m.share) ? { share: m.share } : {}),
+        }));
 }
 
 /** @returns {boolean} Whether a line is a combat one in the game data */
@@ -248,6 +253,66 @@ export function generateTriedBeltRows(playerDTO, gameData, inputs) {
 }
 
 /**
+ * The two rows of new talismans for a build with no belt whose owned combat talismans do not fill the tried one
+ * (`talisman-new-talismans.js` works out what they wear and cost).
+ *
+ * @param {Object} playerDTO
+ * @param {Object} gameData
+ * @param {Object|null} inputs - `params.talismanInputs`
+ * @returns {Array<Object>}
+ */
+export function generateNewTalismanRows(playerDTO, gameData, inputs) {
+    const belt = inputs?.triedBelt;
+    const planned = inputs?.newTalismans;
+    if (!belt?.hrid || !planned || !wearsNoBelt(playerDTO)) return [];
+    const slots = getBeltSlotCount({ itemHrid: belt.hrid }, gameData?.itemDetailMap);
+    if (!(slots >= 1) || (inputs.owned?.length || 0) >= slots) return [];
+    const map = gameData?.talismanModifierDetailMap;
+    const row = (kind, data, key, description) => ({
+        type: TALISMAN_BELT,
+        slot: 'talisman_belt',
+        upgradeHrid: `talisman_belt:${belt.hrid}@${belt.level}:${key}`,
+        upgradeLevel: 0,
+        description,
+        cost: Number.isFinite(data.cost) ? data.cost : null,
+        noPurchase: true,
+        isSelf: true,
+        talismanBelt: {
+            hrid: belt.hrid,
+            level: belt.level,
+            label: belt.label,
+            kind: belt.cost?.kind || 'unpriced',
+            costText: belt.costText || '',
+            needs: belt.needs || '',
+        },
+        talismanSet: data.talismans,
+        newTalismans: {
+            kind,
+            unpriced: data.unpriced || [],
+            coreText: data.coreText || '',
+            coreHrids: Object.keys(data.cores || {}),
+            orbs: data.orbs ?? null,
+            upperBound: Boolean(data.upperBound),
+            referenceName: data.referenceName || null,
+            ironCow: Boolean(data.ironCow),
+        },
+        talismanAppearance: { talismanTypeHrid: COMBAT_TYPE, iconHrid: null, marker: null },
+    });
+    const out = [];
+    if (planned.average?.talismans?.length) {
+        out.push(row('average', planned.average, 'new-average', `${belt.label} + new talismans, average rolls`));
+    }
+    if (planned.aim?.talismans?.length) {
+        const sets = planned.aim.talismans.map((t) => linesText(t.modifiers, map));
+        const sigs = planned.aim.talismans.map((t) => lineSignature(t.modifiers)).join('/');
+        out.push(
+            row('aim', planned.aim, `new-aim:${sigs}`, `${belt.label} + best set to aim for: ${sets.join(' / ')}`)
+        );
+    }
+    return out;
+}
+
+/**
  * Candidate swaps: each spare combat talisman in each belt slot of the build.
  *
  * A spare is an owned combat talisman the build does not use: per distinct line set, the copies owned minus the
@@ -379,6 +444,7 @@ export function generateTalismanCandidates(playerDTO, gameData, inputs, { isSelf
         ...generateTalismanSwaps(playerDTO, gameData, inputs),
         ...generateTalismanRerolls(playerDTO, gameData, inputs),
         ...generateTriedBeltRows(playerDTO, gameData, inputs),
+        ...generateNewTalismanRows(playerDTO, gameData, inputs),
     ];
 }
 
@@ -389,6 +455,13 @@ export function generateTalismanCandidates(playerDTO, gameData, inputs, { isSelf
  * @returns {number}
  */
 export function pendingRerollEstimate(inputs) {
+    // New-talisman rows not worked out yet (a pre-run count): the two rows, and the ranking's sims when it must run
+    const fresh = inputs && !inputs.newTalismans ? Number(inputs.newTalismanSims) || 0 : 0;
+    return fresh + rerollsPending(inputs);
+}
+
+/** @returns {number} The rerolls a count should expect before they are prepared */
+function rerollsPending(inputs) {
     if (!inputs || Array.isArray(inputs.rerolls)) return 0;
     return Math.max(0, Math.floor(Number(inputs.rerollEstimate) || 0));
 }
@@ -472,6 +545,17 @@ export function talismanCostDetail(candidate) {
     if (candidate.type === TALISMAN_SWAP) {
         return { talisman: { kind: 'swap' }, note: 'A talisman you already own: nothing to buy.' };
     }
+    if (candidate.type === TALISMAN_BELT && candidate.newTalismans) {
+        const unpriced = candidate.newTalismans.unpriced;
+        return {
+            talisman: { kind: 'belt' },
+            note: talismanCostSentence(candidate, candidate.cost ?? null),
+            // Priced when the row was made and refused since (test-server rules): the total is not known
+            ...(candidate.cost == null
+                ? { unpriced: unpriced.length ? [...unpriced] : [`${candidate.talismanBelt.label} and its cores`] }
+                : {}),
+        };
+    }
     if (candidate.type === TALISMAN_BELT) {
         const { label, level, kind } = candidate.talismanBelt;
         const why = kind === 'ironcow' ? 'an Iron Cow cannot buy it' : `none for sale at +${level}`;
@@ -503,6 +587,7 @@ export function talismanCostDetail(candidate) {
  */
 export function talismanCostSentence(candidate, cost) {
     if (candidate?.type === TALISMAN_SWAP) return 'A talisman you already own: nothing to buy.';
+    if (candidate?.type === TALISMAN_BELT && candidate.newTalismans) return newTalismanSentence(candidate, cost);
     if (candidate?.type === TALISMAN_BELT) {
         const { label, kind, costText } = candidate.talismanBelt;
         // Priced when the row was made, refused since: the run's test-server rules have no live price for it
@@ -510,6 +595,30 @@ export function talismanCostSentence(candidate, cost) {
         return `${label}: ${text}. The talismans are yours already.`;
     }
     return talismanDetailSentence(candidate?.talismanOrbs, cost);
+}
+
+/** The cost sentence of a new-talismans row: the belt, the cores, the orbs and what has no price */
+function newTalismanSentence(candidate, cost) {
+    const { label, costText } = candidate.talismanBelt;
+    const made = candidate.newTalismans;
+    const parts = [`${label}: ${costText}.`, `Making the talismans takes ${made.coreText || 'talisman cores'}.`];
+    if (made.kind === 'aim') {
+        const name = made.referenceName || 'Reforging Orbs';
+        parts.push(
+            Number.isFinite(made.orbs)
+                ? `${made.upperBound ? 'At most about' : 'About'} ${Math.round(made.orbs).toLocaleString('en-US')} ${name} expected to roll the set.`
+                : 'The orbs to roll the set could not be counted.'
+        );
+    }
+    if (made.ironCow) {
+        parts.push('An Iron Cow cannot buy the parts, so there is no coin total.');
+    } else if (cost == null) {
+        const missing = made.unpriced.length ? made.unpriced.join(', ') : 'a current price';
+        parts.push(`No total: not priced for ${missing}.`);
+    } else {
+        parts.push('The total is every part at market prices.');
+    }
+    return parts.join(' ');
 }
 
 /**
@@ -539,6 +648,19 @@ export function talismanRowNote(candidate) {
         return {
             text: 'owned',
             title: `A talisman you already own, put in slot ${candidate.talismanSlot}. It replaces ${candidate.replacesText || 'what is there'}. Free: nothing to buy.`,
+        };
+    }
+    if (candidate?.type === TALISMAN_BELT && candidate.newTalismans) {
+        const { label, costText, needs } = candidate.talismanBelt;
+        const average = candidate.newTalismans.kind === 'average';
+        return {
+            text: average ? 'average of rolls' : 'target set',
+            title:
+                (average
+                    ? 'An average, not a talisman you will get: every line weighted by how often a freshly made talisman ' +
+                      'rolls it, at G1-G3. Your own rolls can be much better or worse. '
+                    : 'The set the Talisman lines ranking planned. You have to make and reroll the talismans to get it. ') +
+                `Tried with ${label} (${costText})${needs ? `; it ${needs}` : ''}; the gain is over wearing no belt.`,
         };
     }
     if (candidate?.type === TALISMAN_BELT) {
@@ -606,7 +728,25 @@ function triedBeltRunNote(inputs) {
             ? 'You wear no Talisman Belt and none is picked. Pick one at "Try a belt" below to get rows with it.'
             : 'You wear no Talisman Belt, and your level allows none to try.';
     }
-    if (!inputs.owned?.length) {
+    const held = inputs.owned?.length || 0;
+    const planned = inputs.newTalismans;
+    // Rows of new talismans come when the ones held do not fill the belt
+    const adding = Boolean(planned?.average || inputs.newTalismanSims) && held < (belt.slots || 0);
+    if (adding) {
+        const tried = `new talismans in ${belt.label} (${belt.costText}${belt.needs ? `; it ${belt.needs}` : ''})`;
+        const averageOnly = planned ? !planned.aim : inputs.newTalismanRows === 1;
+        const which = averageOnly ? 'at average rolls' : 'at average rolls and as the best set to aim for';
+        return (
+            `You wear no Talisman Belt, so ${tried} are tried ${which}. ` +
+            'Gains are over wearing no belt.' +
+            (planned?.why ? ` No best-set row: ${planned.why}` : '') +
+            (held ? ' Your own talismans are tried with the belt too.' : '') +
+            (picker ? ' Pick another belt at "Try a belt" below.' : '') +
+            ' Reroll rows need a belt you wear.'
+        );
+    }
+    if (planned?.why) return `You wear no Talisman Belt. No rows for new talismans: ${planned.why}`;
+    if (!held) {
         return (
             `You wear no Talisman Belt and hold no combat talisman to put in one, and a belt with no talisman does nothing.` +
             (picker ? ' "Talisman lines" below ranks the lines to aim for.' : '')
@@ -640,6 +780,12 @@ export function talismanResultNote({ inputs, isSelf, candidates }) {
     const parts = [];
     const missing = talismanRunNote(inputs, swaps, rerolls.length);
     if (missing) parts.push(missing);
+    const fresh = candidates.filter((c) => c.newTalismans);
+    if (fresh.some((c) => c.newTalismans.kind === 'average')) {
+        parts.push(
+            'The "average rolls" row is the average of freshly made talismans: your own rolls can be much better or worse.'
+        );
+    }
     if (rerolls.some((c) => c.cost == null)) {
         parts.push(
             'Reroll rows show orb counts, not coins: the orb scale has no market price, so they have no cost to rank by.'
@@ -785,7 +931,19 @@ export function talismanInputsSignature(inputs) {
             ? inputs.rerolls.map((r) => `${r.slot}:${r.fromSig}>${lineSignature(r.to)}`).sort()
             : null,
         ...(inputs.triedBelt ? { triedBelt: `${inputs.triedBelt.hrid}@${inputs.triedBelt.level}` } : {}),
+        ...(inputs.newTalismans ? { newTalismans: newTalismansSignature(inputs.newTalismans) } : {}),
     };
+}
+
+/** The lines of the new-talisman rows, never their prices */
+function newTalismansSignature(planned) {
+    const lines = (row) =>
+        (row?.talismans || []).map((t) =>
+            t.modifiers
+                .map((m) => `${m.hrid}@${m.grade}x${Number.isFinite(m.share) ? m.share.toFixed(6) : 1}`)
+                .join('|')
+        );
+    return { average: lines(planned.average), aim: lines(planned.aim) };
 }
 
 /**
@@ -801,6 +959,7 @@ export function rerollTargetsToSave(inputs) {
         limited: Boolean(inputs.rerollLimited),
         ...(inputs.triedBelt ? { triedBelt: inputs.triedBelt } : {}),
         ...(inputs.beltPicker === false ? { beltPicker: false } : {}),
+        ...(inputs.newTalismans ? { newTalismans: inputs.newTalismans } : {}),
     };
 }
 
