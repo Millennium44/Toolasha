@@ -168,9 +168,18 @@ async function finish(promise, limitMs = 120_000) {
  * How each history is used, through the calls its feature makes. `list` is what the tab shows; `rows` are
  * `{id, rev}` for the model.
  */
-const runsIn = (session) => [session, ...(session.mergedParts || []).flatMap(runsIn)];
+const runsIn = (session) => [session, ...mergedRuns(session).flatMap(runsIn)];
 const ownRun = (session) =>
-    (session.mergedParts || []).reduce((left, part) => left - part.totalAttempts, session.totalAttempts);
+    mergedRuns(session).reduce((left, part) => left - part.totalAttempts, session.totalAttempts);
+/** The runs merged as a build up to 3.105.0 did it, which kept no record of them, as they were then */
+const oldRuns = new Map();
+function mergedRuns(session) {
+    const parts = session.mergedParts || [];
+    const names = (part) => [part.id, ...(part.mergedFrom || []), ...(part.mergedParts || []).flatMap(names)];
+    const recorded = new Set(parts.flatMap(names));
+    const named = (session.mergedFrom || []).filter((id) => !recorded.has(id));
+    return [...parts, ...named.map((id) => oldRuns.get(id))];
+}
 
 const HISTORIES = {
     alchemy: {
@@ -332,12 +341,33 @@ const HISTORIES = {
         resave: async (store) => store.api.saveSessions(await store.api.loadSessions()),
         // As the tracker does: the later one takes the other in
         merge: async (store, _tab, rows) => {
-            store.live = await store.api.loadSessions();
             const [from, into] = rows.map((row) => store.live[row.id]);
             store.sessions.foldSessions([from, into]);
             delete store.live[from.id];
             if ((await store.api.loadCurrentSessionId()) === from.id) await store.api.saveCurrentSessionId(into.id);
             await store.api.saveSessions(store.live);
+        },
+        // The same by a build that kept no record: once per run, or what each held of it could not be told
+        // It leaves on the disk the sum, the names, and one plain time for the one session it took off the list
+        mergeOld: async (store, tab, rows) => {
+            const [sessions, graves] = ['sessions', 'sessionTombstones'].map(
+                (name) => `enhancementTracker_${name}_${tab.char}`
+            );
+            const stored = await tab.storage.get(sessions, 'settings', {});
+            const [from, into] = rows.map((row) => stored[row.id]);
+            if (!from || !into) return false;
+            for (const run of runsIn(from)) {
+                oldRuns.set(run.id, { id: run.id, state: 'completed', totalAttempts: ownRun(run) });
+            }
+            const before = into.mergedParts;
+            store.sessions.foldSessions([from, into]);
+            if (before) into.mergedParts = before;
+            else delete into.mergedParts;
+            delete stored[from.id];
+            await tab.storage.setJSON(sessions, stored, 'settings', true);
+            const marks = await tab.storage.get(graves, 'settings', {});
+            await tab.storage.setJSON(graves, { ...marks, [from.id]: Date.now() }, 'settings', true);
+            return true;
         },
         // A backup from before the deletion: the sessions stored now, and the deleted one
         restore: async (store, tab, row) => {
@@ -547,6 +577,7 @@ class World {
         gist.state = null;
         gist.etag = 0;
         gist.revisions = [];
+        oldRuns.clear();
         this.kinds = kinds;
         this.sync = sync;
         this.lastFirst = lastFirst;
@@ -720,12 +751,20 @@ class World {
                 await finish(history.finish(store, tab, row));
                 return `${kind} ${tab.char} ${id} at ${rev}`;
             }
+            case 'mergeOld':
             case 'merge': {
                 const shown = history.merge ? await finish(history.list(store, tab)) : [];
                 if (shown.length < 2) return null;
                 const from = shown[op.pick % shown.length];
                 const rest = shown.filter((row) => row !== from);
                 const into = rest[(op.pick >> 3) % rest.length];
+                const old = op.t === 'mergeOld';
+                if (old && history.holds(from).some((run) => oldRuns.has(run.id))) return null;
+                const before = this.tabs.filter((entry) => entry.device === device);
+                if (old) {
+                    if (before.some(({ holds }) => holds.refuse || holds.refuseReads || holds.start)) return null;
+                    for (const other of before) await this.land(other);
+                }
                 const [taken, taker] = [from, into].map((row) => this.model.get(this.key(kind, tab, row.id)));
                 for (const run of history.holds(from)) {
                     const entry = this.model.get(this.key(kind, tab, run.id));
@@ -735,8 +774,11 @@ class World {
                     entry.merges = (entry.merges || 0) + 1;
                 }
                 taken.deleted = { at: this.now, device };
-                const label = `${kind} ${tab.char} ${from.id} (${taken.state}) into ${into.id} (${taker.state})`;
-                await finish(history.merge(store, tab, [from, into]));
+                const label = `${old ? 'as 3.105.0 ' : ''}${kind} ${tab.char} ${from.id} (${taken.state}) into ${into.id} (${taker.state})`;
+                if ((await finish(history[op.t](store, tab, [from, into]))) === false) taken.state = 'either';
+                // The page that did it closes, and this build opens
+                if (old) for (const other of before) await this.reload(other, false, false);
+
                 return label;
             }
             case 'restore': {
@@ -1032,6 +1074,7 @@ const WEIGHTS = {
     pull: 3,
     restore: 0,
     merge: 0,
+    mergeOld: 0,
     finish: 0,
     leave: 0,
 };
@@ -1145,6 +1188,7 @@ afterAll(() => {
 /** Disk faults off: chat has a known loss when a failed write meets a takeover of the same character */
 const NO_FAULTS = { failWrites: 0, failReads: 0, block: 0 };
 const CLOSING = { ...NO_FAULTS, restore: 3, merge: 3, finish: 2, leave: 1.5 };
+const MERGED_OLD = { ...CLOSING, merge: 2, mergeOld: 4 };
 const skewOf = (seed) => [0, 0, 90_000, -90_000, 3 * HOUR, -3 * HOUR][seed % 6];
 const caseOf = (kinds, seed, sync, weights, devices = 2) => ({
     // Which device syncs first once all are done
@@ -1182,6 +1226,12 @@ describe('random orders end where the model says', () => {
         ['enhancement', 3, true, CLOSING, 2],
         ['enhancement', 5, true, CLOSING, 2],
         ['enhancement', 2, true, CLOSING, 3],
+        // ...and these hold sessions merged by a build that kept no record of the runs: one lost, one short, two
+        // counted twice
+        ['enhancement', 14, true, MERGED_OLD, 2],
+        ['enhancement', 19, true, MERGED_OLD, 2],
+        ['enhancement', 60, true, MERGED_OLD, 2],
+        ['enhancement', 20, true, MERGED_OLD, 3],
     ])('%s, seed %i', async (kind, seed, sync, weights, devices) => {
         const { ops, options } = caseOf([kind], seed, sync, weights, devices);
         const { wrong, world } = await play(ops, options);

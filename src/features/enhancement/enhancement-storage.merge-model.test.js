@@ -25,7 +25,15 @@ const RUNNING = 'enhancementTracker_currentSession_c1';
 const NOW = Date.UTC(2026, 11, 24);
 const text = (settings) => JSON.stringify({ formatVersion: 1, syncScope: 'everything', stores: { settings } });
 
-const partsOf = (session) => session.mergedParts || [];
+/** The runs a build up to 3.105.0 merged without a record, as they were then: what such a session holds of them */
+let oldRuns = {};
+/** What is merged into a session: the records it keeps, and the runs it only names */
+const partsOf = (session) => {
+    const parts = session.mergedParts || [];
+    const names = (part) => [part.id, ...(part.mergedFrom || []), ...(part.mergedParts || []).flatMap(names)];
+    const recorded = new Set(parts.flatMap(names));
+    return [...parts, ...(session.mergedFrom || []).filter((id) => !recorded.has(id)).map((id) => oldRuns[id])];
+};
 const ownOf = (session) => partsOf(session).reduce((left, part) => left - part.totalAttempts, session.totalAttempts);
 const runsIn = (session) => [session, ...partsOf(session).flatMap(runsIn)];
 
@@ -94,9 +102,9 @@ const act = {
         foldSessions([...from, session]);
         const stamp = (part) => {
             part.mergedAt = at;
-            partsOf(part).forEach(stamp);
+            (part.mergedParts || []).forEach(stamp);
         };
-        partsOf(session).slice(-from.length).forEach(stamp);
+        session.mergedParts.slice(-from.length).forEach(stamp);
         const lost = random(4) === 0;
         for (const gone of from) {
             delete device[SESSIONS][gone.id];
@@ -109,14 +117,16 @@ const act = {
 };
 
 /** What each device holds before it syncs, and what must be there once they have */
-function devicesOf(seed, { deletions, circles = false }) {
+function devicesOf(seed, { deletions, circles = false, old = false }) {
     const random = randomOf(seed);
     clock = 0;
     const base = { [SESSIONS]: {}, [GRAVES]: {}, [RUNNING]: null };
     for (let n = 1; n <= 4; n += 1) {
         tick();
         const session = createSession('/items/sword', 'Sword', 2, 9);
-        session.id = `s${n}`;
+        if (!old) session.id = `s${n}`;
+        // Its forecast covers it whole, as the merge of that build leaves it to be read
+        session.predictions = { expectedAttempts: 9, expectedProtections: 0 };
         attempt(session, 1 + random(6));
         if (n < 4 || random(2)) act.finish(base, session);
         else base[RUNNING] = session.id;
@@ -124,10 +134,27 @@ function devicesOf(seed, { deletions, circles = false }) {
     }
     const names = ['advance', 'advance', 'finish', 'reopen', 'merge', 'merge', ...(deletions ? ['remove'] : [])];
     const deleted = new Set();
-    const devices = Array.from({ length: 2 + (seed % 3) }, () => {
+    const ids = Object.keys(base[SESSIONS]);
+    oldRuns = old ? structuredClone(base[SESSIONS]) : {};
+    /** A merge, or two, one into another, by the build that kept no record */
+    const mergedOld = (count) => {
         const device = structuredClone(base);
+        for (let at = 0; at < count; at += 1) {
+            const [from, into] = [ids[at], ids[at + 1]];
+            foldSessions([device[SESSIONS][from], device[SESSIONS][into]]);
+            delete device[SESSIONS][into].mergedParts;
+            delete device[SESSIONS][from];
+            tick();
+            // ...its deletion dropped since, on some
+            if (random(3)) device[GRAVES][from] = Date.now();
+        }
+        return device;
+    };
+    const devices = Array.from({ length: 2 + (seed % 3) }, (_, at) => {
+        const device = old && (at === 0 || random(3) === 0) ? mergedOld(1 + random(3)) : structuredClone(base);
         // One that has not heard of them all
-        if (random(4) === 0) delete device[SESSIONS][`s${1 + random(3)}`];
+        const gone = ids[random(4) === 0 ? random(3) : -1];
+        if (gone) delete device[SESSIONS][gone];
         return device;
     });
     for (let step = 0; step < devices.length * 3; step += 1) {
@@ -207,10 +234,19 @@ const shapeOf = (state) => {
     return JSON.stringify(Object.values(state[SESSIONS]).map(tree).sort());
 };
 
+/** The sessions listed with what each adds up to, whatever is in it */
+const listOf = (state) =>
+    JSON.stringify(
+        Object.values(state[SESSIONS])
+            .map(({ id, totalAttempts, totalCost }) => [id, totalAttempts, Math.round(totalCost)])
+            .sort()
+    );
+
 async function play(seed, { most = 6, ...options }) {
     const made = devicesOf(seed, options);
     const problems = new Set();
     const shapes = new Set();
+    const ends = new Set();
 
     const orders = ordersOf(made.devices.length);
     for (const order of orders.filter((_, at) => at % Math.ceil(orders.length / most) === 0)) {
@@ -235,8 +271,9 @@ async function play(seed, { most = 6, ...options }) {
         if (addsToRemote(text(after), text(await fold(after, after)))) problems.add('late UNSETTLED');
 
         shapes.add(shapeOf(gist));
+        ends.add(listOf(gist));
     }
-    return { problems: [...problems], shapes: shapes.size };
+    return { problems: [...problems], shapes: shapes.size, ends: ends.size };
 }
 
 beforeEach(() => {
@@ -250,6 +287,8 @@ describe('every order of syncing keeps each run once, at its furthest', () => {
         ['merges into the later session', {}],
         ['with deletions', { deletions: true }],
         ['two devices merging in a circle', { deletions: true, circles: true }],
+        ['starting with merges of a build that kept no record', { old: true }],
+        ['starting with such merges, with deletions', { old: true, deletions: true }],
     ])('%s', async (_name, options) => {
         for (const seed of [1, 2, 5]) {
             expect((await play(seed, { ...options, most: 2 })).problems, `seed ${seed}`).toEqual([]);
@@ -260,23 +299,28 @@ describe('every order of syncing keeps each run once, at its furthest', () => {
 describe.runIf(process.env.MERGE_MODEL)('many (MERGE_MODEL=first:count)', () => {
     test('counted', async () => {
         const [first, count] = process.env.MERGE_MODEL.split(':').map(Number);
-        for (const [deletions, circles] of [
-            [false, false],
-            [true, false],
-            [true, true],
+        for (const [deletions, circles, old] of [
+            [false, false, false],
+            [true, false, false],
+            [true, true, false],
+            [false, false, true],
+            [true, false, true],
         ]) {
             const found = {};
             for (let seed = first; seed < first + count; seed += 1) {
-                const { problems, shapes } = await play(seed, { deletions, circles });
-                const kinds = new Set(problems.map((line) => line.replace(/s\d |[\d,.]+/g, '')));
+                const { problems, shapes, ends } = await play(seed, { deletions, circles, old });
+                const kinds = new Set(problems.map((line) => line.replace(/s(ession_)?\d+ |[\d,.]+/g, '')));
                 // Which session a run ends in may differ with the order, where merges contradict each other
                 if (shapes > 1) kinds.add('ORDER matters');
+                if (ends > 1) kinds.add('ORDER changes a total listed');
                 for (const kind of kinds) (found[kind] ||= []).push(seed);
             }
             const lines = Object.entries(found).map(
                 ([kind, seeds]) => `  ${kind}: ${seeds.length} (${seeds.slice(0, 5)})`
             );
-            process.stdout.write(`\ndeletions ${deletions} circles ${circles}, ${count} seeds\n${lines.join('\n')}\n`);
+            process.stdout.write(
+                `\ndeletions ${deletions} circles ${circles} old ${old}, ${count} seeds\n${lines.join('\n')}\n`
+            );
         }
     }, 600_000);
 });
