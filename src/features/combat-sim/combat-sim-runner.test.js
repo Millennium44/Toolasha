@@ -585,6 +585,21 @@ describe('merging the time chunks of a split run', () => {
         expect(firsts[0].map((c) => c.encounters)).toEqual([1, 2]);
     });
 
+    test('time hurt and dead is summed over the workers, and dropped when one has none', async () => {
+        const times = (n) => ({ player1: { fight: 10 * n, under50: 4 * n, under25: n, dead: 2 * n } });
+        const merge = (resultOf) => {
+            workersAnswering(resultOf);
+            return runSimulation({ zoneHrid: '/actions/combat/fly', difficultyTier: 0, hours: 3 }, null, {
+                workers: 3,
+            });
+        };
+
+        const merged = await merge((index) => ({ lowHealthTime: times(index + 1) }));
+        expect(merged.lowHealthTime).toEqual(times(6));
+        const partial = await merge((index) => (index === 1 ? {} : { lowHealthTime: times(1) }));
+        expect(partial.lowHealthTime).toBeNull();
+    });
+
     test('a worker without chunks (a result from before them) leaves the merged run without any', async () => {
         workersAnswering((index) => (index === 1 ? {} : { timeChunks: chunksOf(index) }));
 

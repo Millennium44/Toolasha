@@ -284,6 +284,7 @@ import { neverFiringWarnings } from './trigger-checks.js';
 import { abilityCastsHtml, abilityCastRows } from './ability-casts-view.js';
 import { buildConditionEditorChanges } from './lab-condition-search.js';
 import { playerColumnLabels } from './all-players-view.js';
+import { DEAD_TIME_HOVER, LOW_HEALTH_HOVER, lowHealthShares, sharePercent } from './party-figures.js';
 import {
     buildEditorChanges,
     collectTunables,
@@ -10733,6 +10734,11 @@ class CombatSimUI {
         html += `<span style="${valueStyle}">${this._formatDeathsPerHour(deathsPerHr)}${this._formatDelta(deathsPerHr, prevDeathsPerHr, false, false, DEATHS_DECIMALS)}</span>`;
         html += '</div>';
 
+        for (const row of this._lowHealthRows(simResult, [activeTab], baselineHasActive ? compResult : null)) {
+            html += `<div style="${rowStyle}" title="${escapeAttribute(row.title)}">`;
+            html += `<span style="${labelStyle}">${row.label}</span>${row.cells[0]}</div>`;
+        }
+
         // Mana Run Out
         const ranOutOfMana = simResult.playerRanOutOfMana?.[activeTab] ?? false;
         const oomColor = ranOutOfMana ? '#ff6b6b' : '#4ade80';
@@ -10854,6 +10860,8 @@ class CombatSimUI {
         const drawRunCharts = () =>
             renderRunCharts(simResult.hpMpSeries, runChartNamer, {
                 overlay: this._runChartOverlay,
+                // The rows above say it for the whole run, dead time apart; the chart's own line is one worker's
+                lowHpLine: !simResult.lowHealthTime,
                 hidden: this._runChartHidden,
             });
         html += runChartsSection(drawRunCharts());
@@ -11489,7 +11497,10 @@ class CombatSimUI {
                 { key: 'unpricedDrops', label: 'Unpriced drops (revenue and profit are a floor)' },
                 { key: 'costEstimated', label: 'Running costs priced from the game market value (estimates)' },
                 { key: 'unpricedCosts', label: 'Unpriced running costs (counted as free)' },
-                { key: 'player', label: 'Profit and XP are for' },
+                { key: 'under50', label: 'Fight time under 50% HP (%)' },
+                { key: 'under25', label: 'Fight time under 25% HP (%)' },
+                { key: 'dead', label: 'Run time dead (%)' },
+                { key: 'player', label: 'Player figures are for' },
                 { key: 'successRate', label: 'Dungeon success rate' },
                 { key: 'ranAt', label: 'Run at' },
             ],
@@ -11497,6 +11508,8 @@ class CombatSimUI {
                 const m = entry.metrics || {};
                 // The per-player figures of a run that did not have the player they were read for are left blank
                 const own = this._playerMetricsOf(entry) || {};
+                const hurt = lowHealthShares(entry.simResult, entry.metricsTab);
+                const percent = (share) => (share === undefined ? null : Math.round(share * 1e4) / 100);
                 const isBase = idx === (this._comparisonBaseline ?? 0);
                 const baseEntry = this._simHistory[this._comparisonBaseline ?? 0];
                 const compared = this._comparisonSlots.includes(idx)
@@ -11521,6 +11534,9 @@ class CombatSimUI {
                     unpricedDrops: (own.unpricedDrops || []).join('; '),
                     costEstimated: (own.estimatedConsumables || []).join('; '),
                     unpricedCosts: (own.unpricedCosts || []).join('; '),
+                    under50: percent(hurt?.under50),
+                    under25: percent(hurt?.under25),
+                    dead: percent(hurt?.dead),
                     player: this._metricsOwnerLabel(entry),
                     successRate: m.successRate ?? null,
                     ranAt: entry.timestamp ? new Date(entry.timestamp).toISOString() : '',
@@ -11880,6 +11896,7 @@ class CombatSimUI {
                 }),
             });
         }
+        overview.push(...this._lowHealthRows(simResult, hrids, compResult, inBaseline));
         const ranOut = (hrid) => simResult.playerRanOutOfMana?.[hrid] ?? false;
         overview.push({
             label: 'Mana Run Out',
@@ -12140,10 +12157,45 @@ class CombatSimUI {
         html += runChartsSection(
             renderRunCharts(simResult.hpMpSeries, createWipeNamer({ playerInfo, gameData }).player, {
                 overlay: this._runChartOverlay,
+                // The rows above say it for the whole run, dead time apart; the chart's own line is one worker's
+                lowHpLine: !simResult.lowHealthTime,
                 hidden: this._runChartHidden,
             })
         );
         return html;
+    }
+
+    /**
+     * The low-health and dead-time rows, one cell per player: time under 50% and 25% HP, and time dead when any of
+     * them died. No rows on a result recorded before the engine counted it.
+     * @param {Object} simResult - The run shown
+     * @param {string[]} hrids - The players, in column order
+     * @param {Object|null} compResult - The baseline run
+     * @param {function(string): boolean} [inBaseline] - Whether a player was in it
+     * @returns {Array<{label: string, title: string, cells: string[]}>}
+     * @private
+     */
+    _lowHealthRows(simResult, hrids, compResult, inBaseline = () => true) {
+        const now = hrids.map((hrid) => lowHealthShares(simResult, hrid));
+        if (!now.some(Boolean)) return [];
+        const before = hrids.map((hrid) => (compResult && inBaseline(hrid) ? lowHealthShares(compResult, hrid) : null));
+        const row = (label, key, title) => ({
+            label,
+            title,
+            cells: now.map((shares, i) => {
+                if (!shares) return '<span style="color:#555;">—</span>';
+                const prev = before[i] ? before[i][key] * 100 : null;
+                const color = shares[key] > 0 ? '#e8c66c' : '#4ade80';
+                return `<span style="color:${color}; font-weight:600;">${sharePercent(shares[key]).replace('<', '&lt;')}${this._formatDelta(shares[key] * 100, prev, false, false, 1)}</span>`;
+            }),
+        });
+        const rows = [
+            row('Under 50% HP', 'under50', LOW_HEALTH_HOVER),
+            row('Under 25% HP', 'under25', LOW_HEALTH_HOVER),
+        ];
+        if ([...now, ...before].some((shares) => shares?.dead > 0))
+            rows.push(row('Time dead', 'dead', DEAD_TIME_HOVER));
+        return rows;
     }
 
     /**

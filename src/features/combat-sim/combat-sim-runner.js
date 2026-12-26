@@ -737,6 +737,17 @@ function mergeSimResults(results) {
             }
         }
 
+        // Time hurt and dead per player: raw sim-ns, so the shares read off them are of the whole run. A chunk
+        // without them would leave a sum short of the run it is divided by, so the merge then carries none
+        if (merged.lowHealthTime && r.lowHealthTime) {
+            for (const [playerHrid, times] of Object.entries(r.lowHealthTime)) {
+                const into = (merged.lowHealthTime[playerHrid] ??= {});
+                for (const [key, ns] of Object.entries(times)) into[key] = (into[key] || 0) + ns;
+            }
+        } else {
+            merged.lowHealthTime = null;
+        }
+
         // Time spent alive
         if (r.timeSpentAlive) {
             if (!merged.timeSpentAlive) merged.timeSpentAlive = [];

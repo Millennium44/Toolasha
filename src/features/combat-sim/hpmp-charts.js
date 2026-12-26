@@ -306,7 +306,7 @@ function shareLine(attr, label, order, shares, series, playerName) {
  * @param {Iterable<string>} [options.hidden] - Player hrids switched off in the legend
  * @returns {string} HTML; a short note when the run has no series
  */
-export function renderRunCharts(series, playerName, { overlay = false, hidden = [] } = {}) {
+export function renderRunCharts(series, playerName, { overlay = false, hidden = [], lowHpLine = true } = {}) {
     const wrapStyle = 'margin:8px 0 4px; font-family:sans-serif;';
     const usable = series && Array.isArray(series.playerHrids) && series.playerHrids.length > 0;
     if (!usable) {
@@ -368,7 +368,9 @@ export function renderRunCharts(series, playerName, { overlay = false, hidden = 
         `<div style="display:flex; flex-wrap:wrap; gap:8px;">${charts}</div>` +
         toggleLegend(entries) +
         (hasStarts ? `<div style="font-size:10px; color:${LABEL};">ticks: dungeon run starts</div>` : '') +
-        shareLine('data-hpmp-low-hp', 'Time under 25% HP', shown, series.lowHpShare, series, playerName) +
+        (lowHpLine
+            ? shareLine('data-hpmp-low-hp', 'Time under 25% HP', shown, series.lowHpShare, series, playerName)
+            : '') +
         shareLine('data-hpmp-low', 'Time under 10% MP', withMp, series.lowMpShare, series, playerName) +
         `</div>`
     );

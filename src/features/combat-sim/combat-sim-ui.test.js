@@ -10023,6 +10023,44 @@ describe('the All pill: every player side by side', () => {
         expect(ui.panel.querySelector('[data-all-players]')).toBeNull();
     });
 
+    test('time under half and a quarter health and time dead, in the table, a pill and against a baseline', () => {
+        const run = 3600e9;
+        const hurt = (under50, under25, dead) => ({ fight: run / 2, under50, under25, dead });
+        const fight = partyFight({
+            simulatedTime: run,
+            lowHealthTime: {
+                player1: hurt(run / 8, run / 20, 0),
+                player2: hurt(0, 0, run / 4),
+                player3: hurt(1, 0, 0),
+            },
+        });
+        const cells = (results, label) => [...row(results, label)].slice(1).map((cell) => cell.textContent);
+        const all = show(fight);
+        expect(cells(all, 'Under 50% HP')).toEqual(['25.0%', '0%', '<0.1%']);
+        expect(cells(all, 'Under 25% HP')).toEqual(['10.0%', '0%', '0%']);
+        expect(cells(all, 'Time dead')).toEqual(['0%', '25.0%', '0%']);
+        expect(row(all, 'Under 25% HP')[0].title).toContain('time spent dead');
+        const single = show(fight, { all: false, tab: 'player2' });
+        expect(singleValue(single, 'Under 50% HP')).toBe('0%');
+        expect(singleValue(single, 'Time dead')).toBe('25.0%');
+
+        // A run from before the counters shows no rows, and is no baseline for one that has them
+        const old = partyFight();
+        expect(row(show(old), 'Under 50% HP')).toBeUndefined();
+        const baseline = (simResult) => {
+            ui._simHistory = [{ label: 'b', playerInfo: ROSTER, simResult, hours: 1, gameData: {}, metrics: null }];
+            ui._comparisonBaseline = 0;
+            ui._comparisonIndex = 0;
+            return show(fight);
+        };
+        expect(cells(baseline(old), 'Under 50% HP')).toEqual(['25.0%', '0%', '<0.1%']);
+        const better = partyFight({
+            simulatedTime: run,
+            lowHealthTime: { player1: hurt(run / 10, 0, 0), player2: hurt(0, 0, 0), player3: hurt(0, 0, 0) },
+        });
+        expect(cells(baseline(better), 'Under 50% HP')[0]).toBe('25.0% (+5.0)');
+    });
+
     test('an ability a player lacks shows a dash; one equipped that never fired says so', () => {
         const results = show(partyFight());
         const fireball = results.querySelector('tr[data-ability-cast="/abilities/fireball"]').cells;

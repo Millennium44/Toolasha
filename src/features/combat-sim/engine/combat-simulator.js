@@ -29,6 +29,7 @@ import EnrageTickEvent from './events/enrage-tick-event.js';
 import SimResult from './sim-result.js';
 import HpMpRecorder from './hpmp-recorder.js';
 import { getSimWarnings, recordUnknown, resetSimWarnings } from './sim-warnings.js';
+import { LowHealthClock } from './low-health-clock.js';
 import { recorderFor } from './time-chunks.js';
 import AbilityCastEndEvent from './events/ability-cast-end-event.js';
 import AwaitCooldownEvent from './events/await-cooldown-event.js';
@@ -672,12 +673,18 @@ class CombatSimulator {
         // labyrinth run stops on precision rather than time, so its chunks would not line up with another run's
         const chunks = this.labyrinth ? null : recorderFor(this, simulationTimeLimit);
         let chunkAt = chunks ? chunks.nextBoundary() : Infinity;
+        // Nobody reads a labyrinth room's, so it does not pay for it
+        const lowHealth = this.labyrinth ? null : new LowHealthClock(this.players);
 
         while (this.simulationTime < simulationTimeLimit && !this.converged) {
             const nextEvent = this.eventQueue.getNextEvent();
             // The cap bounds simulated time, not just the start of an event.
             // Count the quiet interval, but never award a hit/kill beyond it.
             // Events exactly on the boundary retain their existing behavior.
+            const eventAt = Math.min(nextEvent.time, simulationTimeLimit);
+            if (lowHealth !== null && eventAt > this.simulationTime) {
+                lowHealth.add(eventAt - this.simulationTime, this.enemies !== null);
+            }
             if (nextEvent.time > simulationTimeLimit) {
                 this.simulationTime = simulationTimeLimit;
                 break;
@@ -705,6 +712,7 @@ class CombatSimulator {
         }
 
         if (chunks) this.simResult.timeChunks = chunks.finish(this.simulationTime);
+        if (lowHealth !== null) this.simResult.lowHealthTime = lowHealth.toResult();
 
         this.simResult.isDungeon = this.zone.isDungeon;
         if (this.simResult.isDungeon) {
