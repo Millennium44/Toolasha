@@ -423,9 +423,11 @@ Items from the new patch such as Ancient Lumber, Ethereal Fabric and Dragon Scal
 
 With no belt on, the combat and skilling talisman tools and the Combat Sim's Upgrade tab now let you pick a belt to try, starting with one you hold or the cheapest you can use. Results compare it with wearing no belt and include what the belt costs.
 
-### Lab Sim skilling rooms count your house and experience gear
+### Labyrinth skilling rooms match the game's speed
 
-The Lab Sim left your house rooms out of skilling rooms, so clear chances read too low, and left the experience on your necklace, charms and tools out of XP per attempt. Both now match the odds on the labyrinth panel.
+- Enhancing rooms count the 1% speed the game gives for each level you are above the room, so clear chances there rise.
+- A slot your room loadout leaves empty counts the item you are wearing, as the game does.
+- The Lab Sim counts your house rooms, and the experience on your necklace, charms and tools.
 
 ### Queue alchemy starts with the most profitable items
 
