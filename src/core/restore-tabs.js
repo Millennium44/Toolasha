@@ -113,7 +113,7 @@ export class RestoreTabs {
      * come back.
      */
     close() {
-        if (this._own) this._post({ type: 'end', id: this._own.id });
+        if (this._own) this._post({ type: 'end', id: this._own.id, cutOff: true });
         // Its last words may be on their way still: it can have ended before this page closed
         for (const { since } of this._theirs.values()) this._cutOffSince = Math.min(this._cutOffSince ?? since, since);
         for (const id of [...this._theirs.keys()]) if (this._forget(id)) this._storage.dropHold();
@@ -139,15 +139,27 @@ export class RestoreTabs {
         this.listen();
         if (this._blind) return;
         if (this._channel && (await this._mayBeRunning())) await new Promise((r) => setTimeout(r, this.hearMs));
+        if (await this._latchRecorded(() => Math.min(since, this._cutOffSince ?? since), stores)) this._tell();
+    }
+
+    /**
+     * Latch every key the record says was restored from some moment on. Everything, if it cannot be read.
+     * @param {() => number} from - That moment, epoch ms; asked once the record is read
+     * @param {Array<string>} stores - Every store there is, as of before the read
+     * @returns {Promise<boolean>} False when the page was closed meanwhile, so that it is still to find out
+     * @private
+     */
+    async _latchRecorded(from, stores) {
+        if (this._blind) return true;
         let probed = null;
         for (let attempt = 0; attempt < READ_ATTEMPTS && !probed && !this._blind; attempt += 1) {
             if (attempt > 0) await new Promise((r) => setTimeout(r, this.hearMs));
             probed = await this._storage.tryGet(LAST_RESTORE_KEY, 'settings');
             // Closed again: the next one finds out. Not for a later catch-up having begun, as a read that never
             // answers begins one itself (the connection is reopened), and none would ever get as far as saying so
-            if (this._storage._closingForTeardown) return;
+            if (this._storage._closingForTeardown) return false;
         }
-        if (this._blind) return;
+        if (this._blind) return true;
         if (!probed) {
             this._blind = true;
             console.warn(
@@ -157,12 +169,12 @@ export class RestoreTabs {
             this._reload = true;
             this._elsewhere = true;
         }
-        const from = Math.min(since, this._cutOffSince ?? since);
+        const since = from();
         for (const [store, entries] of restoredKeys(probed?.value)) {
-            const keys = entries.filter(([, at]) => at >= from).map(([key]) => key);
+            const keys = entries.filter(([, at]) => at >= since).map(([key]) => key);
             if (keys.length > 0) this._latch(store, keys);
         }
-        this._tell();
+        return true;
     }
 
     /**
@@ -190,13 +202,14 @@ export class RestoreTabs {
      *   resolves once the record for frozen pages is written, or could not be; none rejects
      */
     async announce(stores) {
-        const own = { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, stores, landed: [] };
+        const at = Date.now();
+        const own = { id: `${at}-${Math.random().toString(36).slice(2)}`, at, stores, landed: [] };
         /** store -> keys this restore has written or is about to */
         const touched = new Map();
         const add = (store, keys) => touched.set(store, new Set([...(touched.get(store) ?? []), ...keys]));
         this._own = own;
         if (this._open()) {
-            this._post({ type: 'begin', id: own.id, stores });
+            this._post({ type: 'begin', id: own.id, at, stores });
             await new Promise((resolve) => setTimeout(resolve, this.hearMs));
         }
         return {
@@ -288,15 +301,17 @@ export class RestoreTabs {
         const own = this._own;
         if (message?.type === 'hello') {
             if (!own) return;
-            this._post({ type: 'begin', id: own.id, stores: own.stores });
+            this._post({ type: 'begin', id: own.id, at: own.at, stores: own.stores });
             for (const [store, keys] of own.landed) this._post({ type: 'landed', id: own.id, store, keys });
         } else if (message?.type === 'begin' && Array.isArray(message.stores)) {
-            this._hold(message.id, message.stores);
+            this._hold(message.id, message.stores, message.at);
         } else if (message?.type === 'landed' && Array.isArray(message.keys)) {
             this._latch(message.store, message.keys);
             this._theirs.get(message.id)?.heard();
         } else if (message?.type === 'end') {
-            this._release(message.id);
+            // Closed in the middle of it, that tab may have written a store it never told of
+            if (message.cutOff && this._theirs.has(message.id)) void this._giveUpOn(message.id);
+            else this._release(message.id);
             // One given up on as silent has nothing left to release, and may have written since
             this._tell();
         }
@@ -309,17 +324,18 @@ export class RestoreTabs {
      * would go over them. `_latch` drops what is queued for a restored key, and the rest is saved at the end.
      * @param {string} id - Its restore
      * @param {Array<string>} stores - The stores it may write
+     * @param {number} [at] - When it began, epoch ms: this can be heard long after
      * @private
      */
-    _hold(id, stores) {
+    _hold(id, stores, at) {
         if (this._theirs.has(id)) return;
         let timer = null;
         const theirs = {
-            since: Date.now(),
+            since: Math.min(Date.now(), Number.isFinite(at) ? at : Infinity),
             letGo: this._storage.holdWrites(new Map(stores.map((store) => [store, null]))),
             heard: () => {
                 clearTimeout(timer);
-                timer = setTimeout(() => this._release(id), SILENCE_MS);
+                timer = setTimeout(() => this._giveUpOn(id), SILENCE_MS);
             },
             stop: () => clearTimeout(timer),
         };
@@ -341,8 +357,29 @@ export class RestoreTabs {
         (async () => {
             await locks.request(RESTORE_LOCK, { mode: 'shared' }, () => {});
             // Its last words can still be on their way
-            setTimeout(() => this._release(id), LAST_WORDS_MS);
+            setTimeout(() => this._giveUpOn(id), LAST_WORDS_MS);
         })().catch(() => {});
+    }
+
+    /**
+     * Another tab's restore stopped without saying it was over. It may have written a store and died before telling,
+     * so the record says what it wrote, and this page's saves wait until that is read.
+     * @param {string} id - Its restore
+     * @returns {Promise<void>} Never rejects
+     * @private
+     */
+    async _giveUpOn(id) {
+        const theirs = this._theirs.get(id);
+        if (!theirs || theirs.asking) return;
+        theirs.asking = true;
+        try {
+            const stores = Array.from(this._storage.db?.objectStoreNames ?? []);
+            // Closed meanwhile, it is no longer held for, and a page that comes back asks from when it began
+            await this._latchRecorded(() => theirs.since, stores);
+        } catch (error) {
+            console.error('[RestoreTabs] Looking for what a silent tab restored failed:', error);
+        }
+        this._release(id);
     }
 
     /**

@@ -210,6 +210,56 @@ describe('a backup restored in one tab, with another open', () => {
         await session.end();
     });
 
+    test.each([
+        ['dying, its lock let go of', 'lock'],
+        ['closing, with word of its end', 'close'],
+        ['falling silent', 'silence'],
+    ])('a store written but never told of is not saved over, the restoring tab %s', async (_name, how) => {
+        if (how !== 'lock') vi.stubGlobal('navigator', {});
+        const other = await openTab();
+        const told = vi.fn();
+        other.storage.restoreTabs.onRestored(told);
+        const mine = await openTab();
+        let dies;
+        const dead = new Promise((resolve) => (dies = resolve));
+        if (how === 'lock') void navigator.locks.request('toolasha-full-restore', {}, () => dead);
+        const session = await mine.storage.restoreTabs.announce(['settings']);
+        await wait(10);
+        const [id] = other.storage.restoreTabs._theirs.keys();
+        await session.writing('settings', ['k']);
+        fake.data.set('k', 'backup');
+        const held = other.storage.set('k', 'memory', 'settings', true);
+        void other.storage.set('other', 'memory', 'settings');
+        if (how === 'lock') dies();
+        else if (how === 'close') mine.storage.restoreTabs.close();
+        // What its timer runs; a minute is too long to wait
+        else void other.storage.restoreTabs._giveUpOn(id);
+        expect(await held).toBe(false);
+        await vi.waitFor(() => expect(told).toHaveBeenCalledTimes(1));
+        await vi.waitFor(() => expect(fake.data.get('other')).toBe('memory'));
+        expect(fake.data.get('k')).toBe('backup');
+        expect(other.storage.restoreTabs.needsReload()).toBe(true);
+        expect(other.storage.isRestoreInProgress()).toBe(false);
+    });
+
+    test('a store written before a busy tab heard the restore begin is not saved over either', async () => {
+        const other = await openTab();
+        const channel = [...channels].find((c) => c === other.storage.restoreTabs._channel);
+        const hear = channel.onmessage;
+        const unheard = [];
+        channel.onmessage = (event) => unheard.push(event);
+        const mine = await openTab();
+        const session = await mine.storage.restoreTabs.announce(['settings']);
+        await session.writing('settings', ['k']);
+        fake.data.set('k', 'backup');
+        await wait(20);
+        mine.storage.restoreTabs.close();
+        await wait(10);
+        for (const event of unheard) hear(event);
+        expect(await other.storage.set('k', 'memory', 'settings', true)).toBe(false);
+        expect(fake.data.get('k')).toBe('backup');
+    });
+
     test('the word to reload comes when the restore is over, not while stores are still being written', async () => {
         const other = await openTab();
         const told = vi.fn();
