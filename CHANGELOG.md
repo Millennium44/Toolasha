@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Ask again before an alchemy action that loses coins
+
+A new setting, off by default, stops the first press of Start or Queue on an alchemy action that loses 10K coins an hour or more and says how much it loses. One more press goes ahead, so decomposing something you meant to transmute no longer slips through.
+
 ### Upgrades no longer count gear nobody buys as gold back
 
 When the +0 piece you wear has no buy orders, an upgrade row now counts nothing back for it, and the Cost hover says so. Its crafting cost was credited before, which could make a real cost look like a gain.
