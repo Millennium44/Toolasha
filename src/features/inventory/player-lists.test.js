@@ -309,6 +309,12 @@ describe('the savings route', () => {
         expect(lists.read(ME).savings.rows).toEqual([target]);
     });
 
+    test('pins the route that enhances a lower copy, and puts it back', () => {
+        watchTarget(SWORD, 5);
+        expect(lists.setSavingsRoute(ME, SWORD, 5, 'lower').now).toEqual({ route: 'lower', ladder: false });
+        expect(lists.setSavingsRoute(ME, SWORD, 5, null).was).toEqual({ route: 'lower', ladder: false });
+    });
+
     test('says so when the target is not on the list or the route is none it knows', () => {
         expect(lists.setSavingsRoute(ME, SWORD, 5, 'buy')).toEqual({ ok: false, why: 'not on the list' });
         watchTarget(SWORD, 5);

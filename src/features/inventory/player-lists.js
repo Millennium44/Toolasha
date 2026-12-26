@@ -25,6 +25,7 @@ import {
     equipmentSavingsPanel,
     isLaddering,
     isTargeted,
+    PINNABLE_ROUTES,
     routePin,
     savingsLoadedFor,
     savingsTargets,
@@ -35,7 +36,7 @@ import { unwatchItem, watchItem, watchlistEntries, watchlistLoadedFor, watchlist
 
 const NOT_LOADED = 'not loaded';
 /** The routes a target can be pinned to; null is Auto */
-const ROUTES = [null, 'buy', 'craft', 'mirror'];
+const ROUTES = [null, ...PINNABLE_ROUTES];
 
 const no = (why) => ({ ok: false, why });
 
@@ -192,7 +193,7 @@ function removePriceTarget(characterId, itemHrid, level, unpin = false) {
  * @param {string} characterId - Whose list
  * @param {string} itemHrid - The target
  * @param {number} level - Its enhancement level
- * @param {string|null} route - `buy`, `craft`, `mirror`, or null for Auto
+ * @param {string|null} route - `buy`, `craft`, `mirror`, `lower` (enhance a lower copy), or null for Auto
  * @param {boolean} [ladder] - Whether enhancing is costed along the ladder
  * @returns {Object} `{ok, was, now}`, each `{route, ladder}`
  */

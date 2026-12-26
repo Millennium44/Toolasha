@@ -596,6 +596,14 @@ export function combatSimUI() {
     return toolashaRoot()?.Sim?.combatSimUI || null;
 }
 
+/**
+ * The upgrade advisor's module, for a card in an earlier bundle that prices a route as the upgrade tables do.
+ * @returns {Object|null} The module, or null when the sim bundle is absent
+ */
+export function upgradeAdvisorModule() {
+    return toolashaRoot()?.Sim?.upgradeAdvisor || null;
+}
+
 // ---------------------------------------------------------------------------
 // UI bundle singletons (the ui bundle loads last, so everything below is
 // reached at call time — usually a panel behind an overlay tile)
