@@ -3,6 +3,14 @@
  * worker chunks of a split run, so a share is only ever worked out here, never merged.
  */
 
+/** Hover for the effective DPS row */
+export const EFFECTIVE_DPS_HOVER =
+    'Damage by who caused it: each hit is shared between the player who dealt it and the teammates whose effects ' +
+    'raised it, each credited with what the hit would lose without them. The players add up to the party DPS. ' +
+    'Counted: Amplify, crit, attack speed (autos) and cast speed (spells with no cooldown) auras; damage taken, ' +
+    'armor, resistance and evasion debuffs, Provoke included. Not counted: healing, mana, threat and defensive ' +
+    'effects, or cooldowns.';
+
 /** Hover for the two low-health rows */
 export const LOW_HEALTH_HOVER =
     'Share of the time this player was alive with monsters up. Time under 25% is part of the time under 50%; time ' +
@@ -10,6 +18,36 @@ export const LOW_HEALTH_HOVER =
 
 /** Hover for the dead-time row */
 export const DEAD_TIME_HOVER = 'Share of the whole run this player was down, waits between waves included.';
+
+/**
+ * A player's DPS by who caused the damage, not who dealt it.
+ * @param {Object} simResult - A run's result
+ * @param {string} hrid - The player
+ * @returns {{effective: number, own: number, given: number, received: number}|null} All per second: `own` as dealt,
+ *   `given` the part of it credited to teammates, `received` what they dealt thanks to this player. Null for one
+ *   player alone and on a result without the counters
+ */
+export function effectiveDps(simResult, hrid) {
+    const dealt = simResult?.totalDamageDealt;
+    const helped = simResult?.damageHelped;
+    if (!dealt || !helped || !(simResult.simulatedTime > 0)) return null;
+    let given = 0;
+    let received = 0;
+    for (const dealer in helped) {
+        for (const helper in helped[dealer]) {
+            if (dealer === hrid) given += helped[dealer][helper];
+            else if (helper === hrid) received += helped[dealer][helper];
+        }
+    }
+    const seconds = simResult.simulatedTime / 1e9;
+    const own = dealt[hrid] || 0;
+    return {
+        effective: (own - given + received) / seconds,
+        own: own / seconds,
+        given: given / seconds,
+        received: received / seconds,
+    };
+}
 
 /**
  * How much of the run a player spent hurt or down.

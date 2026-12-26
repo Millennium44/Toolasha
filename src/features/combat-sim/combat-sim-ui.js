@@ -284,7 +284,14 @@ import { neverFiringWarnings } from './trigger-checks.js';
 import { abilityCastsHtml, abilityCastRows } from './ability-casts-view.js';
 import { buildConditionEditorChanges } from './lab-condition-search.js';
 import { playerColumnLabels } from './all-players-view.js';
-import { DEAD_TIME_HOVER, LOW_HEALTH_HOVER, lowHealthShares, sharePercent } from './party-figures.js';
+import {
+    DEAD_TIME_HOVER,
+    EFFECTIVE_DPS_HOVER,
+    LOW_HEALTH_HOVER,
+    effectiveDps,
+    lowHealthShares,
+    sharePercent,
+} from './party-figures.js';
 import {
     buildEditorChanges,
     collectTunables,
@@ -10849,6 +10856,11 @@ class CombatSimUI {
             }
         }
 
+        for (const row of this._effectiveDpsRows(simResult, [activeTab], baselineHasActive ? compResult : null)) {
+            html += `<div style="${rowStyle}" title="${escapeAttribute(row.title)}">`;
+            html += `<span style="${labelStyle}">${row.label}</span>${row.cells[0]}</div>`;
+        }
+
         // Dungeon stats if applicable
         html += this._dungeonStatsHtml(simResult, hours, { rowStyle, labelStyle, valueStyle });
         html += '</div>';
@@ -11497,6 +11509,7 @@ class CombatSimUI {
                 { key: 'unpricedDrops', label: 'Unpriced drops (revenue and profit are a floor)' },
                 { key: 'costEstimated', label: 'Running costs priced from the game market value (estimates)' },
                 { key: 'unpricedCosts', label: 'Unpriced running costs (counted as free)' },
+                { key: 'effectiveDps', label: 'Effective DPS' },
                 { key: 'under50', label: 'Fight time under 50% HP (%)' },
                 { key: 'under25', label: 'Fight time under 25% HP (%)' },
                 { key: 'dead', label: 'Run time dead (%)' },
@@ -11534,6 +11547,7 @@ class CombatSimUI {
                     unpricedDrops: (own.unpricedDrops || []).join('; '),
                     costEstimated: (own.estimatedConsumables || []).join('; '),
                     unpricedCosts: (own.unpricedCosts || []).join('; '),
+                    effectiveDps: effectiveDps(entry.simResult, entry.metricsTab)?.effective ?? null,
                     under50: percent(hurt?.under50),
                     under25: percent(hurt?.under25),
                     dead: percent(hurt?.dead),
@@ -11896,6 +11910,7 @@ class CombatSimUI {
                 }),
             });
         }
+        overview.push(...this._effectiveDpsRows(simResult, hrids, compResult, inBaseline));
         overview.push(...this._lowHealthRows(simResult, hrids, compResult, inBaseline));
         const ranOut = (hrid) => simResult.playerRanOutOfMana?.[hrid] ?? false;
         overview.push({
@@ -12163,6 +12178,29 @@ class CombatSimUI {
             })
         );
         return html;
+    }
+
+    /**
+     * The Overview row for damage by who caused it (see engine/damage-credit.js); none for one player alone or a run
+     * from before it was recorded.
+     * @param {Object} simResult - The run shown
+     * @param {Array<string>} hrids - The players to make cells for
+     * @param {Object|null} compResult - The baseline run
+     * @param {Function} [inBaseline] - Whether the baseline has a player
+     * @returns {Array<{label: string, title: string, cells: Array<string>}>}
+     * @private
+     */
+    _effectiveDpsRows(simResult, hrids, compResult, inBaseline = () => true) {
+        const now = hrids.map((hrid) => effectiveDps(simResult, hrid));
+        if (!now.some(Boolean)) return [];
+        const exact = (value) => formatWithSeparator(Math.round(value));
+        const cells = now.map((dps, i) => {
+            if (!dps) return '<span style="color:#555;">—</span>';
+            const prev = compResult && inBaseline(hrids[i]) ? effectiveDps(compResult, hrids[i]) : null;
+            const title = `${exact(dps.effective)}: dealt ${exact(dps.own)}, minus ${exact(dps.given)} credited to teammates, plus ${exact(dps.received)} of theirs`;
+            return `<span style="color:#e0e0e0; font-weight:600;" title="${title}">${shortCount(dps.effective)}${this._formatDelta(dps.effective, prev?.effective ?? null)}</span>`;
+        });
+        return [{ label: 'Effective DPS', title: EFFECTIVE_DPS_HOVER, cells }];
     }
 
     /**

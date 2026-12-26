@@ -1,5 +1,27 @@
 import { describe, expect, test } from 'vitest';
-import { lowHealthShares, sharePercent } from './party-figures.js';
+import { effectiveDps, lowHealthShares, sharePercent } from './party-figures.js';
+
+describe('effectiveDps', () => {
+    const result = {
+        simulatedTime: 10e9,
+        totalDamageDealt: { player1: 1000, player2: 500 },
+        damageHelped: { player1: { player2: 200, player3: 100 }, player2: { player3: 50 } },
+    };
+
+    test('damage dealt, less what teammates are credited with, plus what this player is', () => {
+        expect(effectiveDps(result, 'player1')).toEqual({ effective: 70, own: 100, given: 30, received: 0 });
+        expect(effectiveDps(result, 'player2')).toEqual({ effective: 65, own: 50, given: 5, received: 20 });
+        // Dealt nothing, and still caused some
+        expect(effectiveDps(result, 'player3')).toEqual({ effective: 15, own: 0, given: 0, received: 15 });
+    });
+
+    test('a result from before it, a lone player or no time has no figure', () => {
+        expect(effectiveDps({ ...result, damageHelped: undefined }, 'player1')).toBeNull();
+        expect(effectiveDps({ ...result, damageHelped: null }, 'player1')).toBeNull();
+        expect(effectiveDps({ ...result, simulatedTime: 0 }, 'player1')).toBeNull();
+        expect(effectiveDps(undefined, 'player1')).toBeNull();
+    });
+});
 
 describe('lowHealthShares', () => {
     const result = {

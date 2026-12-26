@@ -737,6 +737,16 @@ function mergeSimResults(results) {
             }
         }
 
+        // Damage credited to the teammates who raised it: raw sums, dropped like the times below when a chunk has none
+        if (merged.damageHelped && r.damageHelped) {
+            for (const [dealer, helpers] of Object.entries(r.damageHelped)) {
+                const into = (merged.damageHelped[dealer] ??= {});
+                for (const [helper, damage] of Object.entries(helpers)) into[helper] = (into[helper] || 0) + damage;
+            }
+        } else {
+            merged.damageHelped = null;
+        }
+
         // Time hurt and dead per player: raw sim-ns, so the shares read off them are of the whole run. A chunk
         // without them would leave a sum short of the run it is divided by, so the merge then carries none
         if (merged.lowHealthTime && r.lowHealthTime) {

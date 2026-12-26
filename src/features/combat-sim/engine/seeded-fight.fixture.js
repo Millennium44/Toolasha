@@ -225,7 +225,8 @@ export const FRAIL = dto('mayhem_flail', ['stunning_blow'], { scale: 0.6 });
 
 export const TALISMANS = { smite: 0.05, shatter: 0.1, overkill: 0.5, echo: 0.3, fortify: 0.08, consistency: 0.3 };
 
-function build(source, index, mechanics) {
+/** A Player from a DTO, in the slot of its index */
+export function build(source, index, mechanics) {
     const player = Player.createFromDTO({ ...structuredClone(source), hrid: `player${index + 1}` });
     player.extraBuffs = [buff('house', 'wisdom', 0, 0.05, 0), buff('shrine', 'damage', 0.03, 0, 0)];
     if (mechanics) {

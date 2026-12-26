@@ -136,6 +136,66 @@ export function resetBuffedStats(stats, base) {
 /** The unit that applied a buff instance (see `CombatUnit.addBuff`); null when the caller named none */
 const BUFF_APPLIER = Symbol('buffApplier');
 
+/** The buff types damage credit reads, by the name it knows them under (see damage-credit.js) */
+const creditedBuffs = (...names) => new Map(names.map((name) => [`/buff_types/${name}`, name]));
+/** On a player, who deals the damage */
+const CREDITED_ON_PLAYERS = creditedBuffs(
+    'physical_amplify',
+    'water_amplify',
+    'nature_amplify',
+    'fire_amplify',
+    'critical_rate',
+    'critical_damage',
+    'attack_speed',
+    'cast_speed'
+);
+/** On a monster, who takes it */
+const CREDITED_ON_MONSTERS = creditedBuffs(
+    'damage_taken',
+    'armor',
+    'water_resistance',
+    'nature_resistance',
+    'fire_resistance',
+    'evasion'
+).set(EXPOSED_BUFF_TYPE, 'exposed');
+
+/** A buff in force on a unit that another player put there */
+class PlayerBuff {
+    constructor(buff, kind, sources) {
+        this.buff = buff;
+        this.kind = kind;
+        this.owner = buff[BUFF_APPLIER];
+        this.sources = sources;
+    }
+
+    /** What `unit` applied of the same buff itself, which would be in force without this one */
+    _ownOf(unit) {
+        const sources = this.sources;
+        if (sources.length > 1) {
+            for (let i = 0; i < sources.length; i++) if (sources[i][BUFF_APPLIER] === unit) return sources[i];
+        }
+        return null;
+    }
+
+    /**
+     * The flat boost beyond what `unit` would have from its own application.
+     * @param {Object} unit
+     * @returns {number}
+     */
+    flatOver(unit) {
+        return this.buff.flatBoost - (this._ownOf(unit)?.flatBoost ?? 0);
+    }
+
+    /**
+     * The same for the ratio boost.
+     * @param {Object} unit
+     * @returns {number}
+     */
+    ratioOver(unit) {
+        return this.buff.ratioBoost - (this._ownOf(unit)?.ratioBoost ?? 0);
+    }
+}
+
 /** The buff types Fortify scales: armor and the three elemental resistances */
 const FORTIFY_BUFF_TYPES = ['armor', 'water_resistance', 'nature_resistance', 'fire_resistance'];
 
@@ -370,6 +430,13 @@ class CombatUnit {
     _foldFromArrays = false;
     /** Whether the stats still match those buffs; false forces a rebuild */
     _statsFresh = false;
+    /** See `buffsFromOtherPlayers`; null until asked for, and when it cannot be carried over */
+    _playerBuffs = null;
+    /** The `combatBuffs` object that list was read from */
+    _playerBuffsMap = null;
+    /** The attack interval before its floor of half a second, and the attack speed buffs in it */
+    unflooredAttackInterval = 0;
+    attackSpeedBuffs = 0;
     furyAmount = 0;
     furyExpireTime = 0;
     /** The expiry currently in the queue, so a refreshed timer need not rewrite it */
@@ -452,6 +519,7 @@ class CombatUnit {
      * @private
      */
     _writeBuff(key, buff) {
+        if (this._playerBuffs) this._notePlayerBuff(key, this.combatBuffs[key], buff);
         this.combatBuffs[key] = buff;
         if (this._foldedMap !== this.combatBuffs) return;
         const index = this._buffIndex(key);
@@ -476,6 +544,7 @@ class CombatUnit {
      * @private
      */
     _dropBuff(key) {
+        if (this._playerBuffs) this._notePlayerBuff(key, this.combatBuffs[key], undefined);
         delete this.combatBuffs[key];
         if (this._foldedMap !== this.combatBuffs) return;
         const index = this._buffIndex(key);
@@ -675,6 +744,8 @@ class CombatUnit {
         attackInterval /= 1 + ratioTotal[SLOT.attack_speed];
         // The game never lets an attack interval fall below half a second (2026-12-06 dev rule, all servers)
         stats.attackInterval = Math.max(attackInterval, MIN_ATTACK_INTERVAL);
+        this.unflooredAttackInterval = attackInterval;
+        this.attackSpeedBuffs = ratioTotal[SLOT.attack_speed];
 
         const defenseShare = 0.2 * details.defenseLevel;
         details.totalArmor = this._boosted(defenseShare + stats.armor, SLOT.armor);
@@ -804,6 +875,56 @@ class CombatUnit {
         }
 
         this._settleBuffs();
+    }
+
+    /**
+     * Carry one change of `combatBuffs` over to the list of other players' buffs, which costs less than building it
+     * anew: a monster in a dungeon has several put on it and dies within seconds.
+     * @param {string} key - The buff's `uniqueHrid`
+     * @param {Object|undefined} before - The buff in force so far
+     * @param {Object|undefined} after - The one replacing it; undefined when it ends
+     * @private
+     */
+    _notePlayerBuff(key, before, after) {
+        const list = this._playerBuffs;
+        const kind = this._creditedKind(after);
+        for (let i = 0; before !== undefined && i < list.length; i++) {
+            if (list[i].buff !== before) continue;
+            if (kind === undefined) {
+                list.splice(i, 1);
+            } else {
+                list[i].buff = after;
+                list[i].owner = after[BUFF_APPLIER];
+            }
+            return;
+        }
+        if (kind !== undefined) list.push(new PlayerBuff(after, kind, this.buffSources.get(key)));
+    }
+
+    /** The name damage credit knows a buff under, if a player other than this unit applied it and it reads the type */
+    _creditedKind(buff) {
+        const applier = buff?.[BUFF_APPLIER];
+        if (!applier || applier === this || !applier.isPlayer) return undefined;
+        return (this.isPlayer ? CREDITED_ON_PLAYERS : CREDITED_ON_MONSTERS).get(buff.typeHrid);
+    }
+
+    /**
+     * The buffs in force on this unit that a player other than itself applied and that damage credit reads. The
+     * list is kept until one changes.
+     * @returns {Array<PlayerBuff>}
+     */
+    buffsFromOtherPlayers() {
+        if (this._playerBuffs && this._playerBuffsMap === this.combatBuffs) return this._playerBuffs;
+        const list = [];
+        // Every buff with an applier has a source list, so the permanent ones need not be looked at
+        for (const [key, sources] of this.buffSources) {
+            const buff = this.combatBuffs[key];
+            const kind = this._creditedKind(buff);
+            if (kind !== undefined) list.push(new PlayerBuff(buff, kind, sources));
+        }
+        this._playerBuffs = list;
+        this._playerBuffsMap = this.combatBuffs;
+        return list;
     }
 
     /**
@@ -994,6 +1115,8 @@ class CombatUnit {
                 } else {
                     // Strongest source expired → fall back to the next strongest
                     this.buffSources.set(uniqueHrid, active);
+                    // It holds the list just replaced, even when the same instance still leads
+                    this._playerBuffs = null;
                     this._writeBuff(uniqueHrid, this.strongestBuff(active));
                 }
             }

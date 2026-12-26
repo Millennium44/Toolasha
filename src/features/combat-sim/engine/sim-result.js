@@ -183,6 +183,9 @@ class SimResult {
         // playerHrid → sim-ns alive in a fight, of those under 50% and under 25% HP, and spent dead (see
         // engine/low-health-clock.js). Null on a labyrinth run; absent on results recorded before this existed
         this.lowHealthTime = null;
+        // dealer hrid → teammate hrid → how much of the dealer's damage that teammate's buffs and debuffs are credited
+        // with (see engine/damage-credit.js). Null for one player and in a labyrinth; absent on older results
+        this.damageHelped = null;
         // Mechanics the engine met and skipped, filled in by CombatSimulator at
         // the end of the run. Non-empty means the numbers below understate.
         this.warnings = [];

@@ -106,6 +106,8 @@ export class GuildCombatSimulator extends CombatSimulator {
             { hrid: scenario.trialHrid, difficultyTier: 0, isDungeon: false, encountersKilled: 0 },
             onProgress
         );
+        // A trial's report shows neither figure, and its roster is large
+        this.keepsPartyFigures = false;
         this.scenario = scenario;
         this.monsterHrids = monsterHrids;
         this.tier = scenario.startTier;

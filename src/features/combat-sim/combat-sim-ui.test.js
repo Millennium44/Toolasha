@@ -10061,6 +10061,39 @@ describe('the All pill: every player side by side', () => {
         expect(cells(baseline(better), 'Under 50% HP')[0]).toBe('25.0% (+5.0)');
     });
 
+    test('effective DPS, in the table, a pill and against a baseline', () => {
+        const run = 3600e9;
+        const dps = (value) => 3600 * value;
+        const fight = partyFight({
+            simulatedTime: run,
+            damageHelped: { player1: { player2: dps(50), player3: dps(100) }, player2: { player3: dps(20) } },
+        });
+        const cells = (results, label) => [...row(results, label)].slice(1).map((cell) => cell.textContent);
+        const all = show(fight);
+        expect(cells(all, 'DPS')).toEqual(['500', '400', '100']);
+        expect(cells(all, 'Effective DPS')).toEqual(['350', '430', '220']);
+        const [label, first] = row(all, 'Effective DPS');
+        expect(label.title).toContain('add up to the party DPS');
+        expect(first.querySelector('span').title).toBe(
+            '350: dealt 500, minus 150 credited to teammates, plus 0 of theirs'
+        );
+        expect(singleValue(show(fight, { all: false, tab: 'player3' }), 'Effective DPS')).toBe('220');
+
+        // One player alone, or a run from before it was recorded, has no row and is no baseline
+        const old = partyFight({ simulatedTime: run });
+        expect(row(show(old), 'Effective DPS')).toBeUndefined();
+        expect(singleValue(show(old, { all: false }), 'Effective DPS')).toBeUndefined();
+        const baseline = (simResult) => {
+            ui._simHistory = [{ label: 'b', playerInfo: ROSTER, simResult, hours: 1, gameData: {}, metrics: null }];
+            ui._comparisonBaseline = 0;
+            ui._comparisonIndex = 0;
+            return cells(show(fight), 'Effective DPS')[2];
+        };
+        expect(baseline(old)).toBe('220');
+        const before = partyFight({ simulatedTime: run, damageHelped: { player1: { player3: dps(100) } } });
+        expect(baseline(before)).toMatch(/^220 \(\+/);
+    });
+
     test('an ability a player lacks shows a dash; one equipped that never fired says so', () => {
         const results = show(partyFight());
         const fireball = results.querySelector('tr[data-ability-cast="/abilities/fireball"]').cells;

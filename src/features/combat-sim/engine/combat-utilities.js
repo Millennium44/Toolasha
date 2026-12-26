@@ -668,6 +668,7 @@ class CombatUtilities {
             hpDrain,
             manaLeechMana,
             isCrit,
+            hitChance,
         };
     }
 

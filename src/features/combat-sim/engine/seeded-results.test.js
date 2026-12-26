@@ -36,6 +36,7 @@ import {
  */
 const WATCHERS = new Set([
     'lowHealthTime', // low-health-clock.test.js
+    'damageHelped', // damage-credit.test.js
 ]);
 
 /** Everything the run returned but the watchers and the wall clock, and the next draw of each stream, as one hash */

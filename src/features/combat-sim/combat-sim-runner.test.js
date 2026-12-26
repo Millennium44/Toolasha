@@ -600,6 +600,25 @@ describe('merging the time chunks of a split run', () => {
         expect(partial.lowHealthTime).toBeNull();
     });
 
+    test('damage credited to teammates is summed over the workers, and dropped when one has none', async () => {
+        const helped = [
+            { player1: { player2: 10.5 } },
+            { player1: { player2: 1, player3: 2 }, player2: { player1: 4 } },
+            {},
+        ];
+        const merge = (resultOf) => {
+            workersAnswering(resultOf);
+            return runSimulation({ zoneHrid: '/actions/combat/fly', difficultyTier: 0, hours: 3 }, null, {
+                workers: 3,
+            });
+        };
+
+        const merged = await merge((index) => ({ damageHelped: structuredClone(helped[index]) }));
+        expect(merged.damageHelped).toEqual({ player1: { player2: 11.5, player3: 2 }, player2: { player1: 4 } });
+        const partial = await merge((index) => (index === 1 ? {} : { damageHelped: structuredClone(helped[index]) }));
+        expect(partial.damageHelped).toBeNull();
+    });
+
     test('a worker without chunks (a result from before them) leaves the merged run without any', async () => {
         workersAnswering((index) => (index === 1 ? {} : { timeChunks: chunksOf(index) }));
 
