@@ -113,6 +113,10 @@ An empty Basket B no longer shows up by itself. Press "+ Compare a second basket
 - A cowbell with no price is no longer treated as free, and a payment that went unanswered no longer sets the price of a later reroll.
 - It moves on when you cannot afford a task's reroll, instead of opening and closing its menu forever.
 
+### Combat Sim runs faster
+
+Simulations take less time with the same results, most of all for parties, dungeons and guild trials.
+
 ### Labyrinth supplies count the tier you picked
 
 - Between runs, the Path planner and restock list count only the torch, shroud and beacon picked for your next run, up to what an entry carries. They say so when none is picked.
