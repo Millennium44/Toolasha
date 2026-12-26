@@ -117,8 +117,12 @@ vi.mock('../../utils/tester-shop.js', () => ({
 vi.mock('../../utils/react-input.js', () => ({
     setReactInputValue: (_input, value) => state.writes.push(value),
 }));
+const ledgerListeners = vi.hoisted(() => []);
 vi.mock('../../utils/inventory-reservations.js', () => ({
-    onReservationsChanged: () => () => {},
+    onReservationsChanged: (listener) => {
+        ledgerListeners.push(listener);
+        return () => {};
+    },
     INVENTORY_LOCATION: '/item_locations/inventory',
     reservedElsewhere: () => 0,
     effectiveInventory: (_h, _l, { held } = {}) => held,
@@ -287,4 +291,18 @@ describe('Repeat is set', () => {
         expect(r.attempts).toBe(250);
         expect(r.item).toBe('/items/mirror_of_protection');
     });
+});
+
+test('an enhancing panel’s bill is worked out again when the reservations change', async () => {
+    vi.useFakeTimers();
+    try {
+        ledgerListeners.length = 0;
+        await run();
+        const before = state.billCalls.length;
+        for (const listener of ledgerListeners) listener();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(state.billCalls.length).toBeGreaterThan(before);
+    } finally {
+        vi.useRealTimers();
+    }
 });

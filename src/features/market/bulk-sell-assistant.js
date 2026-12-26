@@ -346,6 +346,9 @@ function unlimitedRowInputs() {
  * (`calculateQueuedMaterialsForAction`, an enhanced upgrade input keyed `hrid@level`) and the reservation
  * ledger (every owner but the Sell Queue's, and nothing at all while the ledger setting is off).
  *
+ * The two are added. A queued craft does not say what it is for: it may be a plan's own step, or the same craft
+ * queued for something else, and then both lots are needed. Keeping a lot twice only leaves it unsold.
+ *
  * A source that cannot be read claims nothing: the stack is offered as it was before this check existed,
  * the way an unreadable hold provider is treated, rather than the sell queue stopping.
  *
@@ -356,11 +359,12 @@ function unlimitedRowInputs() {
  */
 export function unitsKeptForPlans(itemHrid, enhancementLevel = 0, queued = null) {
     const level = Math.max(0, Math.floor(Number(enhancementLevel) || 0));
+    const key = level > 0 ? `${itemHrid}@${level}` : itemHrid;
     let claim = 0;
-    if (unlimitedRowInputs().has(level > 0 ? `${itemHrid}@${level}` : itemHrid)) return Number.MAX_SAFE_INTEGER;
+    if (unlimitedRowInputs().has(key)) return Number.MAX_SAFE_INTEGER;
     try {
         const map = queued || calculateQueuedMaterialsForAction(null);
-        claim += map.get(level > 0 ? `${itemHrid}@${level}` : itemHrid) || 0;
+        claim += map.get(key) || 0;
     } catch (error) {
         console.error('[BulkSellAssistant] Reading the action queue failed; nothing held back for it:', error);
     }

@@ -67,7 +67,7 @@ function findActionInput(panel) {
  * @param {string} actionHrid
  * @param {number} budget
  * @param {number|null} [upgradeItemLevel=0] - Level of the stack the panel's upgrade slot shows (null: empty slot)
- * @returns {{n: number, materials: Array, unresolvedMaterials: Array<string>}|null} null if game data is unavailable
+ * @returns {{actionHrid: string, n: number, materials: Array, unresolvedMaterials: Array<string>}|null} null if game data is unavailable
  */
 function findMaxActions(actionHrid, budget, upgradeItemLevel = 0) {
     const gameData = dataManager.getInitClientData();
@@ -169,7 +169,7 @@ function findMaxActions(actionHrid, budget, upgradeItemLevel = 0) {
         n > 0
             ? null
             : calculateMaterialRequirements(actionHrid, 1, false, { ownerId: RESERVATION_OWNER, upgradeItemLevel });
-    return { n, materials, unitMaterials, unresolvedMaterials: unresolvedForN(n + 1) };
+    return { actionHrid, n, materials, unitMaterials, unresolvedMaterials: unresolvedForN(n + 1) };
 }
 
 /** Detaches the open breakdown's Escape listener; null while none is open */
@@ -178,7 +178,7 @@ let dropBreakdownEscape = null;
 /**
  * Show the breakdown modal for a budget calculation result.
  * @param {number} budget - The budget entered
- * @param {{n: number, materials: Array, unresolvedMaterials?: Array<string>}} result
+ * @param {{actionHrid: string, n: number, materials: Array, unresolvedMaterials?: Array<string>}} result
  */
 function showBreakdownModal(budget, result) {
     // Remove any existing modal
@@ -419,7 +419,7 @@ function showBreakdownModal(budget, result) {
                         count: mat.required,
                         ...(mat.enhancementLevel > 0 ? { enhancementLevel: mat.enhancementLevel } : {}),
                     })),
-                    { label: 'Budget calculator' }
+                    { label: 'Budget calculator', actions: [result.actionHrid] }
                 )
             ).catch((error) => {
                 console.error('[BudgetCalculator] Failed to claim materials:', error);

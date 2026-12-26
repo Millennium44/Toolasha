@@ -703,10 +703,14 @@ export function computeBestCraftingPlan(
  * @param {Array<Object>} inventory - Inventory rows ({itemHrid, count, enhancementLevel,
  *   itemLocationHrid}); a row naming a location other than `/item_locations/inventory` is
  *   not credited, since a recipe cannot spend an equipped or listed copy
+ * @param {Object} [options] - Options
+ * @param {boolean} [options.includeHeld=false] - Also list what the bag already covers (`missing: 0`, `required`
+ *   the units the plan spends), intermediates included: what a reservation claims, where a shopping list wants
+ *   only the lines still short
  * @returns {Array<{itemHrid: string, itemName: string, missing: number, required: number, isTradeable: boolean}>}
  *   One line per buy item still short, aggregated across branches
  */
-export function collectMissingMaterials(plan, inventory) {
+export function collectMissingMaterials(plan, inventory, { includeHeld = false } = {}) {
     const needed = new Map(); // itemHrid → { itemName, quantity }
     const rows = Array.isArray(inventory) ? inventory : [];
 
@@ -853,16 +857,15 @@ export function collectMissingMaterials(plan, inventory) {
         }
     })(plan, 1, true);
 
+    // The game omits `isTradable` on untradable items, so a known item is tradable only when it
+    // says so; an item with no details at all keeps counting as tradable.
+    const tradeable = (itemDetails) => !itemDetails || itemDetails.isTradable === true;
     const missing = [];
     for (const [itemHrid, line] of needed) {
         const required = Math.ceil(line.quantity);
         const owned = ownedStock.get(itemHrid) || 0;
         const short = Math.max(0, required - owned);
         if (short <= 0) continue;
-        // The game omits `isTradable` on untradable items, so a known item is tradable only when it
-        // says so; an item with no details at all keeps counting as tradable.
-        const itemDetails = dataManager.getItemDetails(itemHrid);
-        const isTradeable = !itemDetails || itemDetails.isTradable === true;
         // The caller re-subtracts the player's real inventory from `required`.
         // Count owned stock spent by craft nodes, but not output surplus already
         // deducted from this buy leg's shortfall.
@@ -871,8 +874,22 @@ export function collectMissingMaterials(plan, inventory) {
             itemName: line.itemName,
             missing: short,
             required: short + owned + (creditedOwnedStock.get(itemHrid) || 0),
-            isTradeable,
+            isTradeable: tradeable(dataManager.getItemDetails(itemHrid)),
         });
+    }
+    if (includeHeld) {
+        const listed = new Set(missing.map((line) => line.itemHrid));
+        for (const [itemHrid, credited] of creditedOwnedStock) {
+            if (listed.has(itemHrid) || !(credited > 0)) continue;
+            const itemDetails = dataManager.getItemDetails(itemHrid);
+            missing.push({
+                itemHrid,
+                itemName: itemDetails?.name || itemHrid,
+                missing: 0,
+                required: Math.ceil(credited),
+                isTradeable: tradeable(itemDetails),
+            });
+        }
     }
     return missing;
 }

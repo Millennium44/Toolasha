@@ -484,6 +484,21 @@ function allOf(writers, key) {
 }
 
 /**
+ * Commit a transaction whose requests are all issued. A page that closes throws away a write transaction left to
+ * commit by itself; one told to commit survives. Only for writes that wait on no read first.
+ * @param {IDBTransaction} transaction - The transaction
+ * @returns {void}
+ */
+function commitNow(transaction) {
+    try {
+        transaction.commit?.();
+    } catch (error) {
+        // Left to commit by itself, as before
+        console.warn('[Storage] Could not commit early:', error);
+    }
+}
+
+/**
  * The writes a queued write's fold takes in. Its landing puts them on disk, so none of them is written again.
  * @param {Object} entry - A `pendingWrites` entry
  * @returns {Array<{landed: boolean}>} Their commit records
@@ -2689,6 +2704,7 @@ class Storage {
                     };
                 } else {
                     put(value);
+                    commitNow(transaction);
                 }
 
                 // The commit, not the request, is what proves there was room
@@ -3823,6 +3839,7 @@ class Storage {
                 const transaction = this.db.transaction([storeName], 'readwrite');
                 const store = transaction.objectStore(storeName);
                 const request = store.delete(key);
+                commitNow(transaction);
 
                 // Settled at commit, as a save is: a delete request that succeeds
                 // can still be rolled back by a transaction that aborts, and a
@@ -4186,6 +4203,8 @@ class Storage {
                 const values = {};
                 /** Keys an earlier try already landed: counted as written, but nobody is told twice */
                 const skipped = new Set();
+                /** Whether any put waits on a read, so the transaction cannot be committed yet */
+                let reads = false;
 
                 const put = (key, value) => {
                     if (value !== FOLD_DELETE) this._noteLargeWrite(key, storeName, value);
@@ -4214,6 +4233,7 @@ class Storage {
                     }
                     // Read and written inside this same transaction, so nothing
                     // another tab commits can land between the two
+                    reads = true;
                     const read = store.get(key);
                     read.onsuccess = () => {
                         // A slow earlier try of this write committed it, perhaps folded into a newer value: folding
@@ -4259,6 +4279,8 @@ class Storage {
                         );
                     };
                 }
+
+                if (!reads) commitNow(transaction);
 
                 transaction.oncomplete = () => {
                     if (writeReport) writeReport.values = values;
@@ -4413,7 +4435,6 @@ class Storage {
             // transaction is opened in this tick, and they run concurrently.
             flushes.push(
                 (async () => {
-                    let writtenKeys;
                     // Whether the bulk transaction reported at all. A store that
                     // did not answer within the write timeout is a store
                     // something is holding, and the per-key retry below would
@@ -4426,20 +4447,28 @@ class Storage {
                     // refuses; with no connection nothing was refused, and every tab hide, unload and character
                     // switch flushes, so three of them in one outage dropped every queued value.
                     const bulkAttempt = {};
-                    try {
-                        writtenKeys = new Set(
-                            await this._putAllWritten(storeName, entries, {
-                                folds,
-                                listeners,
-                                commits,
-                                stillQueued,
-                                attempt: bulkAttempt,
-                            })
-                        );
-                    } catch (error) {
-                        console.error(`[Storage] Flush of store ${storeName} failed:`, error);
-                        writtenKeys = new Set();
-                    }
+                    // The values that need no read first go in a transaction of their own, opened first: it can be
+                    // committed here and now, which a closing page does not throw away (see `commitNow`)
+                    const needsRead = (key) => Boolean(folds?.[key]) || Boolean(commits[key]?.tried);
+                    const groups = [
+                        Object.keys(entries).filter((key) => !needsRead(key)),
+                        Object.keys(entries).filter(needsRead),
+                    ].filter((keys) => keys.length > 0);
+                    const written = await Promise.all(
+                        groups.map(async (keys) => {
+                            try {
+                                return await this._putAllWritten(
+                                    storeName,
+                                    Object.fromEntries(keys.map((key) => [key, entries[key]])),
+                                    { folds, listeners, commits, stillQueued, attempt: bulkAttempt }
+                                );
+                            } catch (error) {
+                                console.error(`[Storage] Flush of store ${storeName} failed:`, error);
+                                return [];
+                            }
+                        })
+                    );
+                    const writtenKeys = new Set(written.flat());
                     const wedged = this._writeTimeouts > timeoutsBefore;
                     /** Keys whose last try found no connection, and so were not tried */
                     const untried = new Set(bulkAttempt.offline ? items.map((item) => item.key) : []);

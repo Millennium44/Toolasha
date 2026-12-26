@@ -72,7 +72,8 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
                     (item.enhancementLevel || 0) === enhancementLevel
             )
             .reduce((sum, item) => sum + item.count, 0),
-    effectiveInventory: (itemHrid, enhancementLevel = 0, { held } = {}) => {
+    effectiveInventory: (itemHrid, enhancementLevel = 0, { held, excludeOwner } = {}) => {
+        inventoryState.askedAs = excludeOwner;
         // As the real one: a caller that passes no count of its own gets the bag's
         const owned =
             held ??
@@ -1008,5 +1009,19 @@ describe('a material counted at vendor price', () => {
         expect(container.textContent).toContain('@ ≥ 5 = ≥ 500');
         expect(container.textContent).toContain('Total Market Value: ≥ 500');
         expect([...container.querySelectorAll('[title]')].some((el) => el.title.startsWith('vendor: '))).toBe(true);
+    });
+});
+
+describe('a house goal’s own claim', () => {
+    afterEach(() => {
+        delete window.Toolasha;
+    });
+
+    test('is not counted against its room’s panel', async () => {
+        const houseClaimOwners = vi.fn(() => ['goal:study']);
+        window.Toolasha = { Actions: { goalPlanner: { houseClaimOwners } } };
+        await render();
+        expect(houseClaimOwners).toHaveBeenCalledWith('/house_rooms/mystical_study');
+        expect(inventoryState.askedAs).toEqual(['goal:study']);
     });
 });
