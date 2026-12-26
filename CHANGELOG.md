@@ -6,6 +6,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Damage taken is filed under the right attack after a parry
+
+- Sim Accuracy and the lab stat check no longer put a hit under another attack or monster once you have parried.
+- Sim Accuracy says so instead of comparing damage taken in one build, zone or tier against a simulation of another.
+- The performance report names slow handlers instead of listing them all as `<id>`.
+
 ### Ask again before an alchemy action that loses coins
 
 A new setting, off by default, stops the first press of Start or Queue on an alchemy action that loses 10K coins an hour or more and says how much it loses. One more press goes ahead, so decomposing something you meant to transmute no longer slips through.
