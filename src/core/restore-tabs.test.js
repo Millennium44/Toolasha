@@ -224,7 +224,7 @@ describe('a backup restored in one tab, with another open', () => {
         const dead = new Promise((resolve) => (dies = resolve));
         if (how === 'lock') void navigator.locks.request('toolasha-full-restore', {}, () => dead);
         const session = await mine.storage.restoreTabs.announce(['settings']);
-        await wait(10);
+        await vi.waitFor(() => expect(other.storage.restoreTabs._theirs.size).toBe(1));
         const [id] = other.storage.restoreTabs._theirs.keys();
         await session.writing('settings', ['k']);
         fake.data.set('k', 'backup');
@@ -254,7 +254,7 @@ describe('a backup restored in one tab, with another open', () => {
         fake.data.set('k', 'backup');
         await wait(20);
         mine.storage.restoreTabs.close();
-        await wait(10);
+        await vi.waitFor(() => expect(unheard.map(({ data }) => data.type)).toEqual(['begin', 'end']));
         for (const event of unheard) hear(event);
         expect(await other.storage.set('k', 'memory', 'settings', true)).toBe(false);
         expect(fake.data.get('k')).toBe('backup');
@@ -448,7 +448,8 @@ describe('a backup restored in one tab, with another open', () => {
         const session = await mine.storage.restoreTabs.announce(['settings']);
         session.landed('settings', ['k']);
         const late = await openTab();
-        await wait(20);
+        // The answer to its question, however late a busy machine passes it on
+        await vi.waitFor(() => expect(late.storage.restoreTabs.needsReload()).toBe(true));
         expect(await late.storage.set('k', 'memory', 'settings', true).then(() => fake.data.get('k'))).toBe('old');
         expect(late.storage.restoreTabs.needsReload()).toBe(true);
         await session.end();
