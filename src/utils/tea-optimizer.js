@@ -217,7 +217,7 @@ function generateCombinations(teaGroups, constraints = null, maxDrinkSlots = 3, 
  * @param {Object} itemDetailMap - Item details from init_client_data
  * @returns {number} Available drink slots, clamped to the game's 1–3 range
  */
-function getDrinkSlotCount(equipment, itemDetailMap) {
+export function getDrinkSlotCount(equipment, itemDetailMap) {
     const pouchHrid = equipment?.get?.('/item_locations/pouch')?.itemHrid;
     const rawBonus = itemDetailMap?.[pouchHrid]?.equipmentDetail?.combatStats?.drinkSlots;
     const slotBonus = Number.isFinite(rawBonus) ? rawBonus : 0;
@@ -1058,12 +1058,14 @@ function productionOutcome(actionDetails, buffs, playerLevel, otherEfficiency, c
 
 /**
  * Calculate Gold/hour for an alchemy action with a specific tea combination
- * @param {Object} alchemyContext - { actionType: 'coinify'|'decompose'|'transmute', itemHrid, enhancementLevel }
+ * @param {Object} alchemyContext - { actionType: 'coinify'|'decompose'|'transmute', itemHrid, enhancementLevel }, and
+ *   optionally `inputBuyOverride`: another price the item can be bought at (the NPC shop's), as Best Items passes one
  * @param {Object} buffs - Parsed tea buffs (includes alchemySuccess)
- * @returns {number} Gold per hour (profit after all costs)
+ * @returns {{profitPerHour: number, hasMissingPrice: boolean, catalystBonus?: number, profitData: Object|null}}
+ *   Signed profit after all costs; `profitData` is null when the action could not be priced at all
  */
 function calculateAlchemyGoldPerHour(alchemyContext, buffs, actionContext = null) {
-    const { actionType, itemHrid, enhancementLevel = 0 } = alchemyContext;
+    const { actionType, itemHrid, enhancementLevel = 0, inputBuyOverride = null } = alchemyContext;
     const teaBonusOverride = buffs.alchemySuccess || 0;
     // Every call from this optimizer is evaluating one explicit drink candidate.
     // The profit calculator may still choose the best catalyst, but it must not
@@ -1078,7 +1080,9 @@ function calculateAlchemyGoldPerHour(alchemyContext, buffs, actionContext = null
             enhancementLevel,
             false,
             teaBonusOverride,
-            fixedActionContext
+            fixedActionContext,
+            null,
+            inputBuyOverride
         );
     } else if (actionType === 'decompose') {
         profitData = alchemyProfitCalculator()?.calculateDecomposeProfit(
@@ -1086,7 +1090,9 @@ function calculateAlchemyGoldPerHour(alchemyContext, buffs, actionContext = null
             enhancementLevel,
             false,
             teaBonusOverride,
-            fixedActionContext
+            fixedActionContext,
+            null,
+            inputBuyOverride
         );
     } else if (actionType === 'transmute') {
         profitData = alchemyProfitCalculator()?.calculateTransmuteProfit(
@@ -1095,7 +1101,8 @@ function calculateAlchemyGoldPerHour(alchemyContext, buffs, actionContext = null
             teaBonusOverride,
             null,
             fixedActionContext,
-            enhancementLevel
+            enhancementLevel,
+            inputBuyOverride
         );
     } else if (actionType === 'unrefine') {
         profitData = alchemyProfitCalculator()?.calculateUnrefineProfit(
@@ -1107,17 +1114,20 @@ function calculateAlchemyGoldPerHour(alchemyContext, buffs, actionContext = null
         );
     }
 
-    if (!profitData) return { profitPerHour: 0, hasMissingPrice: true };
+    if (!profitData) return { profitPerHour: 0, hasMissingPrice: true, profitData: null };
     // unpricedOutputs/estimatedOutputs describe outputs only. The input item and the winning
     // catalyst can also be priced by the official-value fallback (or not at all), and the
     // calculator exposes no flag for that, so ask the price source the way it priced them
     const uncertainInput = (hrid, level = 0) => {
         if (!hrid) return false;
+        // The other price (the shop's) is a real one, and stands in where the market has none
+        if (hrid === itemHrid && !level && inputBuyOverride?.(hrid) > 0) return false;
         const info = getItemPriceInfo(hrid, { context: 'profit', side: 'buy', enhancementLevel: level });
         return info.price === null || info.estimated;
     };
     return {
         profitPerHour: profitData.profitPerHour || 0,
+        profitData,
         // The success bonus of the catalyst this gold figure was priced with
         catalystBonus: profitData.successRateBreakdown?.catalyst || 0,
         hasMissingPrice:
@@ -2589,6 +2599,11 @@ function formatBuffWithDC(scaledValue, dcBonus, suffix, isPercent) {
  *   before it is bought. Omitted, nothing about this call changes.
  * @param {Object|null} [options.alchemyContext] - Exact Alchemy action and item to score;
  *   otherwise the running action is used before the representative fallback.
+ * @param {boolean} [options.useRunningAlchemy] - False skips the running action: a caller that already ruled it out
+ * @param {'xp'|'gold'|null} [options.only] - Work out this figure alone (the other reads 0), for a caller scoring many
+ *   setups. Alchemy always gets both.
+ * @param {Object|null} [options.sharedPrices] - An empty object handed to every call of one run, so what no gear changes
+ *   (prices, upgrade chains, what is unpriced) is looked up once. Never keep one across a price or setting change.
  * @returns {{ xpPerHour: number, goldPerHour: number, teaCostPerHour: number }}
  */
 export function calculateSkillPerformance(
@@ -2597,7 +2612,7 @@ export function calculateSkillPerformance(
     teaHrids,
     playerLevel,
     selectedActionHrids = null,
-    { houseRoomLevels = null, alchemyContext = null } = {}
+    { houseRoomLevels = null, alchemyContext = null, useRunningAlchemy = true, only = null, sharedPrices = null } = {}
 ) {
     const normalizedSkill = skillName.toLowerCase();
     const isGathering = GATHERING_SKILLS.includes(normalizedSkill);
@@ -2638,6 +2653,14 @@ export function calculateSkillPerformance(
 
     const teaCost = calculateTeaCostPerHour(filteredTeas, drinkConcentration);
     const calcContext = { equipment, itemDetailMap: gameData.itemDetailMap };
+    if (sharedPrices) {
+        // Only the memos no gear reaches; the others are this setup's own
+        calcContext.memos = {};
+        for (const name of ['buyPrices', 'sellPrices', 'chains', 'dropsUnpriced']) {
+            calcContext.memos[name] = sharedPrices[name] ??= new Map();
+        }
+        sharedPrices.unpriced ??= new Map();
+    }
 
     // Alchemy XP and gold are both derived from a representative item rather
     // than from action data — see scoreEquipmentSetup's identical special
@@ -2647,12 +2670,12 @@ export function calculateSkillPerformance(
     // ignores buffs.alchemySuccess entirely, so this skill's XP/hr always read
     // as zero and its Gold/hr never reflected a catalytic tea's whole effect.
     if (normalizedSkill === 'alchemy') {
-        const repItemHrid = getRepresentativeAlchemyItemHrid(playerLevel, gameData.itemDetailMap);
-        const itemContext =
-            alchemyContext ||
-            resolveActiveAlchemyItemContext() ||
-            (repItemHrid ? { actionType: 'decompose', itemHrid: repItemHrid } : null);
-        if (!itemContext) return empty;
+        let itemContext = alchemyContext || (useRunningAlchemy ? resolveActiveAlchemyItemContext() : null);
+        if (!itemContext) {
+            const repItemHrid = getRepresentativeAlchemyItemHrid(playerLevel, gameData.itemDetailMap);
+            if (!repItemHrid) return empty;
+            itemContext = { actionType: 'decompose', itemHrid: repItemHrid };
+        }
         const actionContext = {
             equipment,
             drinks: filteredTeas.map((itemHrid) => ({ itemHrid })),
@@ -2674,6 +2697,10 @@ export function calculateSkillPerformance(
             goldPerHour: goldPerHour > 0 ? goldPerHour : 0,
             teaCostPerHour: teaCost.total,
             hasMissingPrices: goldResult.hasMissingPrice || teaCost.hasMissingPrices,
+            // Below 0 for an item that loses gold, which goldPerHour shows as 0
+            signedGoldPerHour: goldPerHour,
+            // The calculator's own result, for what it sells; null when the action could not be priced
+            alchemyProfitData: goldResult.profitData,
         };
     }
 
@@ -2700,10 +2727,13 @@ export function calculateSkillPerformance(
         }
 
         const gate = outcomeCanStart(action, playerLevel, normalizedSkill);
-        const xp = calculateXpPerHour(action, buffs, playerLevel, otherEfficiency, calcContext, gate);
-        if (xp > 0) {
-            totalXp += xp;
+        if (only !== 'gold') {
+            const xp = calculateXpPerHour(action, buffs, playerLevel, otherEfficiency, calcContext, gate);
+            if (xp > 0) {
+                totalXp += xp;
+            }
         }
+        if (only === 'xp') continue;
 
         const gold =
             (isGathering
@@ -2729,8 +2759,13 @@ export function calculateSkillPerformance(
         // Flagged whatever the sign, as findOptimalTeas does: an output nobody prices is what makes the action
         // read as a loss, and the 0 shown for it is then no answer
         const artisan = scoredArtisan(actionType, buffs);
-        if (actionHasUnpricedMaterials(action, isGathering, gameData, { artisan, context: calcContext }))
-            hasMissingPrices = true;
+        const known = sharedPrices?.unpriced;
+        const key = `${action.hrid}|${artisan.bonus}`;
+        const unpriced =
+            known?.get(key) ??
+            actionHasUnpricedMaterials(action, isGathering, gameData, { artisan, context: calcContext });
+        known?.set(key, unpriced);
+        if (unpriced) hasMissingPrices = true;
     }
 
     return {

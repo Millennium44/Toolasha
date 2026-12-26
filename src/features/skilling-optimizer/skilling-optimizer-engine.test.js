@@ -51,7 +51,13 @@ vi.mock('../../utils/tea-optimizer.js', () => ({
         return scoring.teaResults[goal];
     },
     getSkillActionsForDisplay: () => [],
-    calculateSkillPerformance: () => ({}),
+    // Alchemy, and any setup, is scored through this one: both goals at once
+    calculateSkillPerformance: (skillName, equipment, teaHrids, playerLevel, selectedActionHrids, options) => {
+        const { alchemyContext } = options;
+        scoring.calls.push({ skillName, equipment, playerLevel, selectedActionHrids, teaHrids, alchemyContext });
+        return { xpPerHour: scoring.baseline.xp, goldPerHour: scoring.baseline.gold };
+    },
+    getDrinkSlotCount: () => 1,
     skillGoldHasUnpricedMaterials: (_skill, _level, _selected, { inputsOnly = false } = {}) =>
         inputsOnly ? scoring.goldHasUnpricedInputs : scoring.goldHasMissingPrices,
     resolveActiveAlchemyItemContext: () => scoring.activeAlchemyContext,
@@ -210,7 +216,7 @@ describe('optimizeSkill Alchemy item basis', () => {
         scoring.activeAlchemyContext = context;
         const result = optimizeSkill('Alchemy', 60);
         expect(result.alchemyContext).toBe(context);
-        expect(result.alchemyContextIsManual).toBe(false);
+        expect(result.alchemySource).toBe('running');
     });
 
     test('rejects a manual item that cannot perform the selected action before scoring', () => {
@@ -220,16 +226,11 @@ describe('optimizeSkill Alchemy item basis', () => {
         expect(scoring.teaCalls).toHaveLength(0);
     });
 
-    test('skips the Gold tea search when no Alchemy item is running or chosen', () => {
+    test('no item running or chosen: gold is not priced, on a representative item or otherwise', () => {
         const result = optimizeSkill('Alchemy', 60);
-        expect(scoring.teaCalls.map((call) => call.goal)).toEqual(['xp']);
-        expect(result.goldTeaResult).toBeNull();
-    });
-
-    test('still searches Gold teas once an Alchemy item gives it something to price', () => {
-        scoring.activeAlchemyContext = context;
-        optimizeSkill('Alchemy', 60);
-        expect(scoring.teaCalls.map((call) => call.goal)).toEqual(['xp', 'gold']);
+        expect(result.alchemySource).toBeNull();
+        expect(result.goldBaseline).toBe(0);
+        expect(result.xpBaseline).toBe(100);
     });
 
     test('rejects an invalid running action item before displaying an automatic recommendation', () => {
@@ -256,10 +257,9 @@ describe('optimizeSkill Alchemy item basis', () => {
     });
 });
 
-test('the tea recommendations use the same planned level as equipment scoring', () => {
+test('no tea search runs here: the panel searches teas itself, on gear the player can wear', () => {
     optimizeSkill('Cheesesmithing', 42);
-    expect(scoring.teaCalls).toHaveLength(2);
-    expect(scoring.teaCalls.every((call) => call.playerLevel === 42)).toBe(true);
+    expect(scoring.teaCalls).toHaveLength(0);
 });
 
 describe('buildAchievableEquipment', () => {
@@ -540,34 +540,6 @@ describe('optimizeSkill', () => {
         expect(progression[1].itemHrid).toBeNull();
         expect(progression[1].xpScore).toBe(100);
         expect(progression[1].goldScore).toBe(1000);
-    });
-
-    test('hands the tea optimizer the best gear at +20 and runs it for both goals', () => {
-        scoring.scores.xp = {
-            [`${CHEESE_TOOL}@7`]: 150,
-            [`${VERDANT_TOOL}@20`]: 400,
-        };
-
-        const result = optimizeSkill('Cheesesmithing', 60, new Set(['/actions/cheesesmithing/cheese']));
-
-        expect(scoring.teaCalls.map((c) => c.goal)).toEqual(['xp', 'gold']);
-        const equipment = scoring.teaCalls[0].equipment;
-        expect(equipment.get('/item_locations/cheesesmithing_tool')).toEqual({
-            itemHrid: VERDANT_TOOL,
-            enhancementLevel: 20,
-        });
-        expect(scoring.teaCalls[0].selectedActionHrids).toEqual(new Set(['/actions/cheesesmithing/cheese']));
-        expect(result.xpTeaResult).toEqual({ teas: ['xp-tea'] });
-        expect(result.goldTeaResult).toEqual({ teas: ['gold-tea'] });
-    });
-
-    test('a failed tea optimization is reported as no result rather than an error object', () => {
-        scoring.teaResults = { xp: { error: 'no actions' }, gold: null };
-
-        const result = optimizeSkill('Cheesesmithing', 60);
-
-        expect(result.xpTeaResult).toBeNull();
-        expect(result.goldTeaResult).toBeNull();
     });
 
     test('a gold-goal skill forwards whether the equipment ranking leans on an unpriced material', () => {
