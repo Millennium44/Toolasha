@@ -1044,6 +1044,7 @@ class BulkSellAssistant {
         this._stopFitStatus?.();
         this._stopFitStatus = null;
         this._stopRuleWatch();
+        this.panelWidget?.remove();
         if (this.chip) {
             this.chip.remove();
             this.chip = null;
@@ -1061,9 +1062,10 @@ class BulkSellAssistant {
      */
     _buildPanel() {
         // A rebuild without a removal (the old strip was taken off the page by something else) must not
-        // leave the old strip's resize listener behind
+        // leave the old strip's resize listeners behind
         this._stopFitStatus?.();
         this._stopFitStatus = null;
+        this.panelWidget?.remove();
         const widget = createFloatingWidget({
             id: CHIP_ID,
             top: '70px',
