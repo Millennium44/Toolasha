@@ -915,14 +915,16 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
     _updateBeltEstimate() {
         if (this._running) return;
         this._noBeltKnown = false;
+        this._beltBuildRead = false;
         super._updateBeltEstimate();
         const button = this._q('belt-run');
         if (!button) return;
         button.disabled = this._noBeltKnown;
         button.style.opacity = this._noBeltKnown ? '0.5' : '';
         button.style.cursor = this._noBeltKnown ? 'default' : 'pointer';
-        // A refusal left from a press made before the build was loaded would say it a second time
-        if (this._noBeltKnown && this._belt?.reason === 'no_belt') {
+        // A refusal left from a press made before the build was loaded would say it a second time, or outlive the
+        // belt being put on
+        if (this._beltBuildRead && this._belt?.reason === 'no_belt') {
             this._belt = null;
             this._beltMessage('');
         }
@@ -933,6 +935,7 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         const dtos = this.host._editor?.getEditedDTOs?.();
         const dto = dtos ? Object.values(dtos)[this.host._upgradePlayerIndex()] : null;
         if (!dto) return 'Uses the build in Configure.';
+        this._beltBuildRead = true;
         const { zoneHrid } = this.host._readUpgradeInputs();
         const ready = combatRankingReadiness({ gameData, playerDTO: dto, zoneHrid });
         if (ready.reason === 'no_belt') {

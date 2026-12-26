@@ -253,6 +253,19 @@ describe('the belt advisor in the Combat Sim', () => {
         expect(mocks.sims).toHaveLength(0);
     });
 
+    test('a no-belt refusal goes once a belt is put on', async () => {
+        const worn = dto.equipment;
+        dto.equipment = {};
+        const editor = host._editor;
+        host._editor = null;
+        await belts();
+        expect(results()).toContain('none is worn');
+        host._editor = editor;
+        dto.equipment = worn;
+        section.onShow();
+        expect(results()).toBe('');
+    });
+
     test('no belt and no belt to try: the line says to put one on and names no picker', () => {
         dto.equipment = {};
         vi.spyOn(section, '_tryBeltNow').mockReturnValue(null);
