@@ -186,9 +186,8 @@ class CombatUtilities {
         if (!enemies) {
             return null;
         }
-        const target = enemies.find((enemy) => enemy.combatDetails.currentHitpoints > 0);
-
-        return target ?? null;
+        for (const enemy of enemies) if (enemy.combatDetails.currentHitpoints > 0) return enemy;
+        return null;
     }
 
     static randomInt(min, max) {
