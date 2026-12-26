@@ -1111,6 +1111,21 @@ describe('material requirements and the reservation ledger', () => {
     });
 });
 
+describe('a base bought at a level', () => {
+    test('is one line at that level, with no +0 line, and a held +0 does not stand in for it', () => {
+        const action = '/actions/crafting/table';
+        const base = '/items/protection_scroll';
+        state.gameData.actionDetailMap[action].upgradeItemHrid = base;
+        state.inventory = [{ itemHrid: base, enhancementLevel: 0, count: 5 }];
+        const lines = calculateMaterialRequirements(action, 1, false, {
+            upgradeItemLevel: 10,
+            upgradeBaseAcquisition: { kind: 'buy', itemHrid: base, startLevel: 10, targetLevel: 10 },
+        }).filter((line) => line.itemHrid === base);
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatchObject({ enhancementLevel: 10, required: 1, have: 0, missing: 1 });
+    });
+});
+
 describe('route-aware owned base preparation', () => {
     const action = '/actions/crafting/table';
     const base = '/items/table';

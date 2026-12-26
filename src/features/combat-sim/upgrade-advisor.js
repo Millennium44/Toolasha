@@ -7,7 +7,7 @@
 
 import config from '../../core/config.js';
 import { compareAdvisorAcquisition } from './upgrade-route-comparison.js';
-import { acquisitionBookPrice } from '../../utils/acquisition-route.js';
+import { acquisitionBookPrice, selectAcquisitionRoute } from '../../utils/acquisition-route.js';
 import { patientTickPrice } from '../../utils/patient-tick.js';
 import { yieldToBrowser } from '../../utils/yield-to-browser.js';
 import { calculateArtisanBonus } from '../../utils/material-calculator.js';
@@ -59,6 +59,8 @@ import { deriveSeed, randomSeed } from './engine/rng.js';
 import bundledLabyrinthClearRate from '../combat/labyrinth-clear-rate.js';
 import { labyrinthClearRate, craftingPlanCalculator } from '../../utils/bundle-bridge.js';
 import { outputTaxRate, resolveItemPrice } from '../../utils/profit-helpers.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
+import { reservedElsewhere } from '../../utils/inventory-reservations.js';
 import { getCustomPrice } from '../settings/custom-price-overrides.js';
 import { MARKET_TAX } from '../../utils/profit-constants.js';
 import { priceAtLevel, priceBase, priceMirror } from '../../utils/enhancement-input-pricing.js';
@@ -72,6 +74,7 @@ import { MIRROR_FIRST_LEVEL, MIRROR_ITEM_HRID, cheapestWithMirror, mirrorsToBuy 
 import { blessedMirrorChance } from '../../utils/enhancement-calculator.js';
 import { computeRefinementCraftCost, findRefinementAction } from '../../utils/refined-item-cost.js';
 import { findProducingAction } from '../../utils/production-index.js';
+import { upgradeLandingText } from '../../utils/upgrade-enhancement.js';
 import { copiesForPricing, heldCopies, isSelfEnhancedItem, planSelfEnhance } from './self-enhance-ladder.js';
 import { buildOverridesForSkill } from './skilling-sim-helpers.js';
 import { priceGuildCreditCosts } from '../../utils/guild-credit-pricing.js';
@@ -5235,12 +5238,16 @@ const SHARED_ROUTE_TOLERANCE = 0.5;
  * base-plus-enhance routes have no shared equivalent, so a dearer shared route never displaces them on
  * Auto. Everything else keeps the advisor's own figure, with the reason.
  *
+ * A craft for an enhanced target that the shopping cannot follow gives way to the next route that can be, and
+ * the row says what the craft would have cost and why it was passed over (`passed`).
+ *
  * @param {Object} detail - The advisor's own breakdown
  * @param {Object} comparison - From {@link advisorRouteComparison}
  * @param {Object} gameData - Game data payload
  * @returns {Object} The breakdown, with `acquisitionComparison` and `sharedRoute` stamped on
  */
 function withSharedRoute(detail, comparison, gameData) {
+    const nameOf = (hrid) => gameData?.itemDetailMap?.[hrid]?.name || hrid?.split('/').pop().replace(/_/g, ' ') || '?';
     const own = Number.isFinite(detail.net) ? detail.net : null;
     const keep = (reason, extra = {}) => ({
         ...detail,
@@ -5248,11 +5255,47 @@ function withSharedRoute(detail, comparison, gameData) {
         sharedRoute: { applied: false, reason, ...extra },
     });
     if (comparison.status === 'unsupported') return keep(comparison.reason);
-    const chosen = comparison.status === 'priced' ? comparison.routes?.find((r) => r.id === comparison.route) : null;
+    let chosen = comparison.status === 'priced' ? comparison.routes?.find((r) => r.id === comparison.route) : null;
     if (!chosen || !Number.isFinite(chosen.real) || !Number.isFinite(chosen.gross))
         return keep('No shared route is fully priced.');
+    const baseOf = (candidateRoute) =>
+        candidateRoute.landing
+            ? {
+                  craftBase: {
+                      name: nameOf(comparison.baseHrid),
+                      level: candidateRoute.upgradeBaseLevel,
+                      owned: candidateRoute.baseAcquisition === 'owned',
+                      odds: upgradeLandingText(candidateRoute.landing),
+                      finish: candidateRoute.landing.finish,
+                  },
+              }
+            : {};
+    let passed = null;
+    if (chosen.landing && !comparison.follow?.[chosen.id]) {
+        const next = selectAcquisitionRoute(
+            comparison.routes.filter((candidateRoute) => comparison.follow?.[candidateRoute.id]),
+            { preference: comparison.preference }
+        ).chosen;
+        if (next) {
+            passed = {
+                route: chosen.id,
+                real: chosen.real,
+                reason: comparison.followReason?.[chosen.id] || 'Its shopping is not supported here yet.',
+                ...baseOf(chosen),
+            };
+            chosen = next;
+        }
+    }
     const route = chosen.id;
-    const stamp = { route, real: chosen.real, cash: chosen.cash, advisorNet: own, preference: comparison.preference };
+    const stamp = {
+        route,
+        real: chosen.real,
+        cash: chosen.cash,
+        advisorNet: own,
+        preference: comparison.preference,
+        ...baseOf(chosen),
+        ...(passed ? { passed } : {}),
+    };
     if (chosen.warnings?.length) return keep(chosen.warnings[0], stamp);
     if (chosen.credit > chosen.gross) return keep('Its resale credit is more than it spends.', stamp);
     if (!comparison.follow?.[route])
@@ -5262,7 +5305,6 @@ function withSharedRoute(detail, comparison, gameData) {
     // Only ever downwards: a shared route that would raise the row's Cost leaves the advisor's quote in place
     if (own !== null && !(chosen.real < own)) return keep('The advisor quote is cheaper.', stamp);
 
-    const nameOf = (hrid) => gameData?.itemDetailMap?.[hrid]?.name || hrid?.split('/').pop().replace(/_/g, ' ') || '?';
     const { itemHrid, level } = comparison.target;
     const buys = [
         {
@@ -5271,6 +5313,10 @@ function withSharedRoute(detail, comparison, gameData) {
             enhancementLevel: level,
             price: chosen.gross,
             source: SOURCE_OF_SHARED_ROUTE[route],
+            // Named by item, so a run on test-server rules sees what the figure was built on
+            ...(chosen.landing
+                ? { craftBase: { hrid: comparison.baseHrid, enhancementLevel: chosen.upgradeBaseLevel } }
+                : {}),
         },
     ];
     // A held copy the route uses up is part of its real cost: the sale it gives up. Marked `forgone`, so
@@ -5305,7 +5351,8 @@ function withSharedRoute(detail, comparison, gameData) {
         unpriced: [],
         creditApplied: chosen.credit > 0,
         source: SOURCE_OF_SHARED_ROUTE[route],
-        enhanceSource: null,
+        // The enhance that finishes a craft landing short ran on a bench: say whose
+        enhanceSource: chosen.landing?.finish > 0 ? describeEnhancementSource(enhancementSweepParams(itemHrid)) : null,
         ladder: null,
         ...(detail.kept ? { kept: detail.kept, keptValue: detail.keptValue } : {}),
         ...(detail.ownershipNotes ? { ownershipNotes: detail.ownershipNotes } : {}),
@@ -5434,6 +5481,21 @@ function advisorRouteComparison(candidate, gameData, isSelf) {
             hrid,
             candidate
         );
+        // A copy marked Favorite or Lock, or spoken for by another plan, is not spent on an enhanced target
+        const bagAt = (at) =>
+            marked.reduce((sum, copy) => sum + (copy.level === at && !copy.equipped ? copy.weight || 1 : 0), 0);
+        const spokenFor = (copy) => {
+            if (copy.equipped || hrid !== recipe?.upgradeItemHrid) return false;
+            // Missing Materials, opened from this very row, claims the base it is about to use
+            const reserved = reservedElsewhere(hrid, copy.level, { excludeOwner: 'missingMats' });
+            return reserved > 0 && bagAt(copy.level) <= reserved;
+        };
+        const isKept = (copy) =>
+            Boolean(
+                dataManager.isItemFavorite?.(hrid, copy.level) ||
+                dataManager.isItemLocked?.(hrid, copy.level) ||
+                spokenFor(copy)
+            );
         for (const [index, copy] of marked.entries()) {
             copies.push({
                 id: `${hrid}:${index}`,
@@ -5445,6 +5507,7 @@ function advisorRouteComparison(candidate, gameData, isSelf) {
                 location: copy.location,
                 // An equipped item not replaced by this candidate must stay equipped.
                 usable: !copy.equipped || copy.taken,
+                kept: isKept(copy),
             });
         }
     }
@@ -5460,7 +5523,8 @@ function advisorRouteComparison(candidate, gameData, isSelf) {
             {}
         );
     // The shared routes read the order book only. A custom price the advisor honors on anything the routes
-    // buy or sell would be silently dropped, so such a row keeps the advisor quote
+    // buy or sell would be silently dropped, so such a row keeps the advisor quote. An enhanced base of a
+    // craft that keeps part of the level is the exception: `buy` reads its price at the level, custom included
     const customed =
         // Every rung a Mirror build may buy, as well as the target itself
         Array.from({ length: level + 1 }, (_, at) => at).some((at) => getCustomPrice(itemHrid, at, 'buy') !== null) ||
@@ -5482,6 +5546,8 @@ function advisorRouteComparison(candidate, gameData, isSelf) {
         copies,
         sellIds: copies.filter((copy) => copy.taken).map((copy) => copy.id),
         eligibility: action ? actionStartEligibility(action) : { status: 'unknown' },
+        // No market: only a base already held can be crafted from
+        canBuyBase: !isIronCowCharacter(),
         preference: config.getSettingValue('equipmentWatch_routePreference', 'auto'),
         notes: itemHrid.endsWith('_refined')
             ? ['Refined Mirror paths remain in the existing advisor quote; this comparison covers Buy and Craft.']
@@ -5579,6 +5645,7 @@ function advisorRouteComparison(candidate, gameData, isSelf) {
     return {
         ...compared,
         target: { itemHrid, level },
+        baseHrid: recipe?.upgradeItemHrid || null,
         // The copies the routes were priced against: which the row sells (`taken`) and what each fetches
         held: copies.map(({ id, itemHrid: hrid, level: at, sale, taken }) => ({
             id,
@@ -5602,6 +5669,9 @@ function advisorRouteComparison(candidate, gameData, isSelf) {
  * the base the cost bought), or a held bag copy already at the recipe's level (the count takes it as the base,
  * as the route does; one needing an enhance first is refused). A Mirror build buys its listed fresh copies and the mirrors; the held copies
  * it uses stay owned.
+ *
+ * A craft for an enhanced target (`landing`) shops the same way, with the base at the level it was priced at.
+ * The enhance that may follow is not on the list: what it needs depends on where the craft lands.
  * @param {Object} compared - From `compareAdvisorAcquisition`
  * @param {Object} context - The comparison context (recipe, copies, target)
  * @returns {{follow: Object, followReason: Object}} Per route id: the shopping it maps to, or why none
@@ -5623,7 +5693,7 @@ function sharedRouteShopping(compared, context) {
         // A held copy the craft spends as its base. Shopping can follow it only when that bag copy already
         // stands at the level the recipe asks for: the missing-materials count then takes the held copy as
         // the base (so it is not bought) and there is no enhance run to cost
-        const needsLevel = recipe?.retainAllEnhancement ? target.level : 0;
+        const needsLevel = craft.landing ? craft.upgradeBaseLevel : recipe?.retainAllEnhancement ? target.level : 0;
         const ownedCopy =
             craft.baseAcquisition === 'owned'
                 ? copies.find((copy) => (craft.consumed || []).some((use) => use.id === copy.id))

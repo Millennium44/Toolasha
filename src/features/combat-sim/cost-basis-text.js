@@ -392,6 +392,15 @@ export function refineQuoteSentence(buy, named = false) {
     return `Refine instead${piece}: ${how}. ${verdict[0].toUpperCase()}${verdict.slice(1)}.`;
 }
 
+/**
+ * The base an enhanced target is crafted from, and where the craft lands.
+ * @param {Object|undefined} base - `sharedRoute.craftBase`
+ * @returns {string} Plain text without a full stop, e.g. "from Chrono Gloves +9, 30% +7, else enhance from +6"
+ */
+function craftBaseText(base) {
+    return `from ${base.owned ? 'your ' : ''}${base.name} +${base.level}, ${base.odds}`;
+}
+
 /** Route ids as the row names them */
 const ROUTE_NAMES = { buy: 'Buy', craft: 'Craft', mirror: 'Mirror' };
 
@@ -411,6 +420,12 @@ export function sharedRouteText(detail, { showKept = false } = {}) {
     const stamp = detail?.sharedRoute;
     if (!stamp) return '';
     const name = ROUTE_NAMES[stamp.route] || '';
+    const base = stamp.craftBase;
+    // A cheaper craft the row could not shop for: its cost, and why
+    const passed = stamp.passed
+        ? ` Craft${stamp.passed.craftBase ? ` ${craftBaseText(stamp.passed.craftBase)}` : ''}: ` +
+          `${money(stamp.passed.real)}, not used. ${stamp.passed.reason}`
+        : '';
     if (stamp.applied) {
         const why =
             stamp.preference && stamp.preference !== 'auto' && stamp.preference === stamp.route
@@ -421,12 +436,18 @@ export function sharedRouteText(detail, { showKept = false } = {}) {
             own === null
                 ? '; the advisor had no quote of its own'
                 : `, ${money(Math.abs(own))} ${own < 0 ? 'below' : 'above'} the advisor's own quote`;
-        return `Priced by ${name}, ${why}: ${money(stamp.real)}${versus}.`;
+        const from = base ? ` Craft ${craftBaseText(base)}.` : '';
+        const finish =
+            base?.finish > 0
+                ? ` ${money(base.finish)} of it is expected enhancing, which the shopping list leaves out.`
+                : '';
+        return `Priced by ${name}, ${why}: ${money(stamp.real)}${versus}.${from}${finish}${passed}`;
     }
     if (!showKept) return '';
-    if (stamp.agrees) return `${name} route, the same as the advisor's own quote.`;
-    const route = name && Number.isFinite(stamp.real) ? ` (${name} ${money(stamp.real)} not used)` : '';
-    return `Advisor's own quote${route}: ${stamp.reason}`;
+    if (stamp.agrees) return `${name} route, the same as the advisor's own quote.${passed}`;
+    const from = base ? ` ${craftBaseText(base)}:` : '';
+    const route = name && Number.isFinite(stamp.real) ? ` (${name}${from} ${money(stamp.real)} not used)` : '';
+    return `Advisor's own quote${route}: ${stamp.reason}${passed}`;
 }
 
 /**
