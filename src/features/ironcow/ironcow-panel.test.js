@@ -180,6 +180,7 @@ vi.mock('./coin-reserve.js', async (importOriginal) => {
 });
 
 const { ironCowFarmPanel } = await import('./ironcow-panel.js');
+const { bellBudget, withBatchStages } = await import('./coin-reserve.js');
 const { default: ironCowRuntime } = await import('./ironcow-runtime.js');
 
 const text = () => ironCowFarmPanel.panel?.textContent ?? '';
@@ -1586,38 +1587,76 @@ describe('the queue helper', () => {
             });
 
             test('short: says by how much and offers Largest I can run, which fits the gold', async () => {
-                loop.result = withHrids();
-                plan.state = character({ coins: 300_000 });
+                // 1,600 decomposes at 3,750 each = 6M against 5.7M held; 3M is kept back, so 2.7M pays for 720
+                loop.result = withHrids({ goldOutPerFruit: 3750 });
+                plan.state = character({ coins: 5_700_000 });
                 coinWalk.walked = { stages: [], stoppedAt: null };
                 await open();
                 expect(text()).toContain('short by 300.0K');
 
                 buttonNamed('Largest I can run').click();
 
-                // 300,000 / 375 = 800 decomposes
                 expect(text()).not.toContain('short by');
+                expect(ironCowFarmPanel.statusEl.textContent).toBe('Sized to your gold: 3.0M is kept back.');
                 buttonNamed('Walk it').click();
                 const batch = walk.started[0];
-                expect(batch.decomposeActions).toBeLessThanOrEqual(800);
-                expect(batch.decomposeActions).toBeGreaterThan(790);
-                expect(batch.decomposeActions * 375).toBeLessThanOrEqual(300_000);
+                expect(batch.decomposeActions).toBeLessThanOrEqual(720);
+                expect(batch.decomposeActions).toBeGreaterThan(710);
+            });
+
+            test('the bells line keeps the 3M once, not twice, after a Largest press', async () => {
+                loop.result = withHrids({ goldOutPerFruit: 3750 });
+                store.keepCash = true;
+                loop.pricing = { price: 1000, source: 'bag', bag: 1000, pricingMode: 'ask', quoted: true };
+                plan.state = character({ coins: 5_700_000 });
+                coinWalk.walked = { stages: [], stoppedAt: null };
+                await open();
+                await ironCowFarmPanel.load();
+                buttonNamed('Largest I can run').click();
+                ironCowFarmPanel._render();
+
+                // 720 x 3,750 = 2.7M for the batch plus one 3M buffer is the 5.7M held: nothing spare, nothing over
+                expect(text()).toContain('Kept for the next set2.7M');
+                const budget = bellBudget(
+                    withBatchStages(coinWalk.walked, [{ coinDelta: -2_700_000 }]),
+                    5_700_000,
+                    loop.pricing
+                );
+                expect(budget.can.spare).toBe(0);
             });
 
             test('Largest reads the gold as it is when pressed', async () => {
-                loop.result = withHrids();
+                loop.result = withHrids({ goldOutPerFruit: 3750 });
                 coinWalk.walked = { stages: [], stoppedAt: null };
-                plan.state = character({ coins: 300_000 });
+                plan.state = character({ coins: 5_700_000 });
                 await open();
-                plan.state = character({ coins: 150_000 });
+                plan.state = character({ coins: 4_500_000 });
                 buttonNamed('Largest I can run').click();
                 buttonNamed('Walk it').click();
                 expect(walk.started[0].decomposeActions).toBeLessThanOrEqual(400);
+                expect(walk.started[0].decomposeActions).toBeGreaterThan(390);
+            });
+
+            test('what the queue already needs is kept as well as the 3M', async () => {
+                loop.result = withHrids({ goldOutPerFruit: 3750 });
+                coinWalk.walked = { stages: [{ label: 'Decompose: Star Fruit', coinDelta: -1_000_000 }] };
+                plan.state = character({ coins: 5_500_000 });
+                await open();
+                buttonNamed('Largest I can run').click();
+                buttonNamed('Walk it').click();
+                // 5.5M - 1M - 3M = 1.5M = 400 decomposes
+                expect(walk.started[0].decomposeActions).toBeLessThanOrEqual(400);
+                expect(walk.started[0].decomposeActions).toBeGreaterThan(390);
             });
 
             test('with Max, Largest cuts the fruit to what the gold pays for', async () => {
-                loop.result = withHrids();
+                loop.result = withHrids({ goldOutPerFruit: 3750 });
                 coinWalk.walked = { stages: [], stoppedAt: null };
-                plan.state = character({ coins: 375 * 1200, starfruitHeld: 5000, holdingsCredited: true });
+                plan.state = character({
+                    coins: 3_000_000 + 3750 * 1200,
+                    starfruitHeld: 5000,
+                    holdingsCredited: true,
+                });
                 await open();
                 buttonNamed('Max').click();
                 expect(text()).toContain('short by');
@@ -1626,13 +1665,41 @@ describe('the queue helper', () => {
                 expect(walk.started[0]).toMatchObject({ forageActions: 0, decomposeActions: 1200 });
             });
 
-            test('gold too small for even one fee says why instead of a zero queue', async () => {
-                loop.result = withHrids();
+            test.each([
+                ['under 3M', 2_999_999],
+                ['exactly 3M', 3_000_000],
+                ['far under 3M', 100],
+            ])('%s of gold is a largest batch of 0 and says the 3M is kept', async (_name, coins) => {
+                loop.result = withHrids({ goldOutPerFruit: 3750 });
                 coinWalk.walked = { stages: [], stoppedAt: null };
-                plan.state = character({ coins: 100 });
+                plan.state = character({ coins });
                 await open();
                 buttonNamed('Largest I can run').click();
-                expect(ironCowFarmPanel.statusEl.textContent).toContain('does not cover even one decompose fee');
+                expect(ironCowFarmPanel.statusEl.textContent).toBe('Largest you can run is 0: 3.0M is kept back.');
+                expect(ironCowFarmPanel.batchHours).toBe(16);
+                expect(text()).not.toContain(FAILED);
+            });
+
+            test('gold under 3M is 0 even with decomposes already queued and paid for', async () => {
+                loop.result = withHrids({ goldOutPerFruit: 3750 });
+                queue.actions = [queued('/actions/alchemy/decompose', '/items/star_fruit', { maxCount: 500 })];
+                coinWalk.walked = { stages: [], stoppedAt: null };
+                plan.state = character({ coins: 2_000_000 });
+                await open();
+                buttonNamed('Largest I can run').click();
+                expect(ironCowFarmPanel.statusEl.textContent).toBe('Largest you can run is 0: 3.0M is kept back.');
+                expect(ironCowFarmPanel.batchHours).toBe(16);
+            });
+
+            test('spare gold short of one fee says why instead of a zero queue', async () => {
+                loop.result = withHrids({ goldOutPerFruit: 3750 });
+                coinWalk.walked = { stages: [], stoppedAt: null };
+                plan.state = character({ coins: 3_000_100 });
+                await open();
+                buttonNamed('Largest I can run').click();
+                expect(ironCowFarmPanel.statusEl.textContent).toBe(
+                    'The gold on hand does not cover even one decompose fee. 3.0M is kept back.'
+                );
                 expect(text()).not.toContain(FAILED);
             });
 
@@ -1970,13 +2037,13 @@ describe('the queue helper', () => {
 
         test('Max with the purse under one fee says gold is the limit', async () => {
             loop.result = withHrids();
-            plan.state = character({ coins: 100, starfruitHeld: 5000, holdingsCredited: true });
+            plan.state = character({ coins: 3_000_100, starfruitHeld: 40_000, holdingsCredited: true });
             coinWalk.walked = { stages: [], stoppedAt: null };
             await open();
             buttonNamed('Max').click();
             buttonNamed('Largest I can run').click();
             expect(ironCowFarmPanel.statusEl.textContent).toBe(
-                'The gold on hand does not cover even one decompose fee.'
+                'The gold on hand does not cover even one decompose fee. 3.0M is kept back.'
             );
         });
 
@@ -2139,8 +2206,8 @@ describe('the queue helper', () => {
         });
 
         test('Max capped by Largest I can run is counted rows, so the count enforces the cap', async () => {
-            plan.state = character({ coins: 375 * 1200, starfruitHeld: 5000, holdingsCredited: true });
-            loop.result = withHrids();
+            plan.state = character({ coins: 3_000_000 + 3750 * 1200, starfruitHeld: 5000, holdingsCredited: true });
+            loop.result = { ...withHrids(), goldOutPerFruit: 3750 };
             coinWalk.walked = { stages: [], stoppedAt: null };
             ironCowFarmPanel.show();
             await ironCowFarmPanel.refresh();
