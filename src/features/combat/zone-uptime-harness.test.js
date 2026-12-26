@@ -48,20 +48,63 @@ describe('extractWaveIncoming', () => {
         expect(real.reason).toMatch(/counter/);
     });
 
-    test('two monsters interleaved: FIFO pays the earlier swing first, casts stay per-monster', () => {
+    test('two monsters interleaved: late hits pay the earlier swing first, casts stay per-monster', () => {
         const ticks = [
             nb(0, [monsterUnit(A), monsterUnit(B)]),
             // A swings first...
             bu(1000, { 0: { atkCounter: 1, isAutoAtk: true } }),
-            // ...B swings while A's hit resolves for 10
-            bu(2000, { 1: { atkCounter: 1, isAutoAtk: true } }, { 0: { cHP: 990, dmgCounter: 1 } }),
-            // B's hit resolves for 15
+            // ...then B, and neither hit has arrived
+            bu(2000, { 1: { atkCounter: 1, isAutoAtk: true } }),
+            // A's hit resolves for 10, then B's for 15
+            bu(2500, {}, { 0: { cHP: 990, dmgCounter: 1 } }),
             bu(3000, {}, { 0: { cHP: 975, dmgCounter: 2 } }),
         ];
         const real = extractWaveIncoming(ticks);
         expect(real.usable).toBe(true);
         expect(real.byMonster[A].byAbility.autoAttack).toMatchObject({ casts: 1, hits: 1, damage: 10 });
         expect(real.byMonster[B].byAbility.autoAttack).toMatchObject({ casts: 1, hits: 1, damage: 15 });
+    });
+
+    test("a swing the player parried never takes another swing's hit", () => {
+        const ticks = [
+            nb(0, [monsterUnit(A, { preparing: '/abilities/smack', preparingAuto: false }), monsterUnit(B)]),
+            // A's smack is parried: the swing counter rises and no splat ever answers it
+            bu(1000, { 0: { atkCounter: 1, isAutoAtk: true } }),
+            // B hits for 15 on the tick of its own swing, as the game sends it
+            bu(2000, { 1: { atkCounter: 1, isAutoAtk: true } }, { 0: { cHP: 985, dmgCounter: 1 } }),
+            // A's next swing hits for 10, and then a bleed ticks for 3
+            bu(4000, { 0: { atkCounter: 2, isAutoAtk: true } }, { 0: { cHP: 975, dmgCounter: 2 } }),
+            bu(5000, {}, { 0: { cHP: 972, dmgCounter: 3 } }),
+        ];
+        const real = extractWaveIncoming(ticks);
+        expect(real.byMonster[A].byAbility['/abilities/smack']).toMatchObject({ casts: 1, hits: 0, damage: 0 });
+        expect(real.byMonster[A].byAbility.autoAttack).toMatchObject({ casts: 1, hits: 1, damage: 10 });
+        expect(real.byMonster[B].byAbility.autoAttack).toMatchObject({ casts: 1, hits: 1, damage: 15 });
+        expect(real.dot).toMatchObject({ hits: 1, damage: 3 });
+    });
+
+    test('a parried swing is dropped even when the next one resolves a tick late', () => {
+        const ticks = [
+            nb(0, [monsterUnit(A, { preparing: '/abilities/smack', preparingAuto: false })]),
+            bu(1000, { 0: { atkCounter: 1, isAutoAtk: true } }), // parried
+            bu(3000, { 0: { atkCounter: 2, isAutoAtk: true } }),
+            bu(3300, {}, { 0: { cHP: 990, dmgCounter: 1 } }),
+        ];
+        const real = extractWaveIncoming(ticks);
+        expect(real.byMonster[A].byAbility['/abilities/smack']).toMatchObject({ casts: 1, hits: 0 });
+        expect(real.byMonster[A].byAbility.autoAttack).toMatchObject({ casts: 1, hits: 1, damage: 10 });
+    });
+
+    test('a late hit merged with the next swing and its own hit still pays both', () => {
+        const ticks = [
+            nb(0, [monsterUnit(A, { preparing: '/abilities/smack', preparingAuto: false })]),
+            bu(1000, { 0: { atkCounter: 1, isAutoAtk: true } }),
+            bu(3000, { 0: { atkCounter: 2, isAutoAtk: true } }, { 0: { cHP: 980, dmgCounter: 2 } }),
+        ];
+        const real = extractWaveIncoming(ticks);
+        expect(real.byMonster[A].byAbility['/abilities/smack']).toMatchObject({ casts: 1, hits: 1, damage: 10 });
+        expect(real.byMonster[A].byAbility.autoAttack).toMatchObject({ casts: 1, hits: 1, damage: 10 });
+        expect(real.dot.hits).toBe(0);
     });
 
     test('the opening swing is counted, thanks to new_battle seeding the counters', () => {
