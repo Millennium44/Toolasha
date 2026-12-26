@@ -1,6 +1,6 @@
 /**
  * Guild Library
- * Guild XP, credits, roster, trials and the Guild Trial Simulator
+ * Guild XP, credits, roster, trials and the Guild Trial Simulator, and the chat features
  *
  * Loads after the combat library and before the ui library. It was split out of
  * the combat bundle (and the trial simulator out of the sim bundle) when both sat
@@ -11,9 +11,8 @@
 
 // Guild
 import guildXPTracker, { guildXPTracker as guildXPTrackerInstance } from '../features/guild/guild-xp-tracker.js';
-// Namespace-imported for the ui bundle's chat commands, which used to inline a
-// private copy of the whole guild graph through these five roots — the
-// externals map (rollup.config.js) now points its imports here instead
+// Namespace-imported so a ui bundle import of these five roots reads this copy instead of
+// inlining the whole guild graph (the externals map in rollup.config.js points here)
 import * as guildTokenValue from '../features/guild/guild-token-value.js';
 import * as guildTrialStore from '../features/guild/guild-trials-store.js';
 import * as guildTrialsModule from '../features/guild/guild-trials.js';
@@ -43,6 +42,18 @@ import leaderboardXPDisplay from '../features/leaderboard/leaderboard-xp-display
 import leaderboardRankBadges from '../features/leaderboard/leaderboard-rank-badges.js';
 import ironCowFarmPanel from '../features/ironcow/ironcow-panel.js';
 
+// Chat, moved out of the ui bundle for the same reason (the 2,097,152 byte @require ceiling). The entrypoint's
+// registry is the only reader; chat commands import the guild modules above, so they share this bundle's copies.
+import chatCommands from '../features/chat/chat-commands.js';
+import partyBadgeSplit from '../features/chat/party-badge-split.js';
+import chatProfileLink from '../features/chat/chat-profile-link.js';
+import mentionTracker from '../features/chat/mention-tracker.js';
+import popOutChat from '../features/chat/pop-out-chat.js';
+import chatBlockList from '../features/chat/chat-block-list.js';
+import chatHistoryExtender from '../features/chat/chat-history-extender.js';
+import chat24hrTimestamps from '../features/chat/chat-24hr-timestamps.js';
+import chatCalculator from '../features/chat/chat-calculator.js';
+
 // Export to global namespace
 const toolashaRoot = window.Toolasha || {};
 window.Toolasha = toolashaRoot;
@@ -61,8 +72,7 @@ toolashaRoot.Guild = {
     guildProfileBack,
     guildTrials,
     // The trials singleton (guildName + record) and the recorder's export
-    // builder, shared so the exportTrialData console helper in the ui bundle
-    // gathers from the live guild copies instead of empty duplicates
+    // builder, read through bundle-bridge by the exportTrialData console helper
     guildTrialsStore,
     guildTrialExport,
     guildTokenValue,
@@ -79,6 +89,15 @@ toolashaRoot.Guild = {
     leaderboardXPDisplay,
     leaderboardRankBadges,
     ironCowFarmPanel,
+    chatCommands,
+    chatProfileLink,
+    partyBadgeSplit,
+    mentionTracker,
+    popOutChat,
+    chatBlockList,
+    chatHistoryExtender,
+    chat24hrTimestamps,
+    chatCalculator,
 };
 
 // Console-driven debug tools, kept out of the feature namespaces because
