@@ -52,6 +52,7 @@ import { registerFloatingPanel, unregisterFloatingPanel, bringPanelToFront } fro
 import { applyTouchTarget } from '../../utils/touch-target.js';
 import { openSettings } from '../ui/command-palette.js';
 import { askChoice } from '../../utils/choice-dialog.js';
+import { showToast } from '../../utils/toast.js';
 import { scrollSimulator, toolashaRoot } from '../../utils/bundle-bridge.js';
 import { filterChangelogSince } from './changelog-markers.js';
 import {
@@ -920,6 +921,7 @@ class WhatsNew {
         }
         const result = await config.copySettingsFromCharacter(sourceId, IRON_COW_SETTINGS);
         if (!result?.success) {
+            if (result?.notKept) showToast(result.error, { kind: 'error', duration: 0 });
             return false;
         }
         const source = candidates.find((character) => String(character.id) === String(sourceId));

@@ -138,6 +138,7 @@ describe('the list and the changes', () => {
 
     test('a copy the same as now says so and offers nothing', async () => {
         await openHistory();
+        expect(dialog().textContent).toContain('Custom prices are not part of a copy.');
         expect(copies()[0].textContent).toContain('Same as now');
         copies()[0].click();
         expect(dialog().textContent).toContain('nothing to put back');
@@ -170,7 +171,7 @@ describe('the list and the changes', () => {
         expect(dialog()).toBeNull();
         expect(toasts.at(-1).message).toContain('Put back 2 settings');
         // The state just before is a copy of its own, and leads back
-        expect(data.get(HISTORY).before.restore.values[SWITCH]).toBe(!was[SWITCH]);
+        expect(data.get(HISTORY).before.at(-1).values[SWITCH]).toBe(!was[SWITCH]);
         // Stamped as an edit made now, which is what sync compares
         expect(data.get(`settings_changedAt_${MAP}`)[SWITCH].at).toBeGreaterThanOrEqual(
             new Date('2026-12-02T09:12:00').getTime()
@@ -237,23 +238,107 @@ describe('the copy before an import or a reset', () => {
         vi.spyOn(window.location, 'reload').mockImplementation(() => {});
         await ask('Reset everything', () => settingsUI.handleReset());
         vi.unstubAllGlobals();
-        expect(data.get(HISTORY).before.reset.values[SWITCH]).toBe(!was[SWITCH]);
+        expect(data.get(HISTORY).before.at(-1).values[SWITCH]).toBe(!was[SWITCH]);
         expect(config.getSetting(SWITCH)).toBe(getSettingDefinition(SWITCH).default);
+    });
+
+    test('of a second reset does not take the place of the one before the first', async () => {
+        const was = await changeTwo();
+        vi.stubGlobal('alert', () => {});
+        vi.spyOn(window.location, 'reload').mockImplementation(() => {});
+        for (let time = 0; time < 7; time++) {
+            await ask('Reset everything', () => settingsUI.handleReset());
+            await load();
+        }
+        vi.unstubAllGlobals();
+        expect(data.get(HISTORY).before[0].values[SWITCH]).toBe(!was[SWITCH]);
     });
 
     test('that cannot be kept is asked about, and Cancel changes nothing', async () => {
         await changeTwo();
         const untouched = stored();
-        vi.spyOn(settingsHistory, 'saveBefore').mockResolvedValue(false);
-        expect(await ask('Cancel', () => settingsUI._keepBefore('reset', 'Reset anyway', 'alice'))).toBe(false);
-        expect(await ask('Reset anyway', () => settingsUI._keepBefore('reset', 'Reset anyway', 'alice'))).toBe(true);
+        vi.spyOn(settingsHistory, 'saveBefore').mockResolvedValue(null);
+        expect(await ask('Cancel', () => settingsUI._keepBefore('reset', 'Reset anyway', 'alice'))).toBeNull();
+        expect(await ask('Reset anyway', () => settingsUI._keepBefore('reset', 'Reset anyway', 'alice'))).toEqual({
+            token: null,
+        });
         expect(stored()).toBe(untouched);
     });
 
     test('is not taken for another character', async () => {
-        expect(await run(settingsUI._keepBefore('import', 'Import anyway', 'bob'))).toBe(false);
-        expect(data.get(HISTORY).before).toEqual({});
+        expect(await run(settingsUI._keepBefore('import', 'Import anyway', 'bob'))).toBeNull();
+        expect(data.get(HISTORY).before).toEqual([]);
         expect(data.has('toolasha_local_settingsHistory_bob')).toBe(false);
+    });
+});
+
+test('settings that could not be saved are not said to be put back', async () => {
+    await changeTwo();
+    await openHistory();
+    copies()[0].click();
+    const saveBefore = settingsHistory.saveBefore.bind(settingsHistory);
+    vi.spyOn(settingsHistory, 'saveBefore').mockImplementation(async (...args) => {
+        const token = await saveBefore(...args);
+        holds.refuse = true;
+        return token;
+    });
+    press('Put these back').click();
+    await flush();
+    holds.refuse = false;
+    expect(toasts.map(({ message }) => message).join()).not.toContain('Put back');
+    expect(toasts.at(-1).message).toContain('Not all of the settings from');
+    expect(toasts.at(-1).options.kind).toBe('error');
+    expect(data.get(HISTORY).before.at(-1)).not.toHaveProperty('after');
+});
+
+test('a save refused for the settings alone does not mark the return as run', async () => {
+    await changeTwo();
+    await openHistory();
+    copies()[0].click();
+    vi.spyOn(config, 'saveSettings').mockResolvedValue(false);
+    press('Put these back').click();
+    await flush();
+    expect(data.get(HISTORY).before).toHaveLength(1);
+    expect(data.get(HISTORY).before[0]).not.toHaveProperty('after');
+});
+
+test('settings another tab changed since are read first, and the list drawn again', async () => {
+    const was = await changeTwo();
+    await openHistory();
+    copies()[0].click();
+    // The other tab puts one back itself
+    const map = data.get(MAP);
+    data.set(MAP, { ...map, [SWITCH]: { ...map[SWITCH], isTrue: was[SWITCH] } });
+    press('Put these back').click();
+    await flush();
+    expect(dialog().textContent).toContain('nothing was put back');
+    expect(changes().map((row) => row.dataset.settingId)).toEqual([NUMBER]);
+    expect(data.get(HISTORY).before).toEqual([]);
+});
+
+describe('a pressed sync pull', () => {
+    const pull = async (work) => {
+        const { default: syncManager } = await import('../sync/sync-manager.js');
+        vi.spyOn(syncManager, 'pull').mockImplementation(async () => {
+            work?.();
+            return { ok: true };
+        });
+        return run(settingsUI._pullKeepingSettings());
+    };
+
+    test('that changed settings leaves a copy from before it', async () => {
+        const was = config.getSetting(SWITCH);
+        await pull(() => {
+            const map = data.get(MAP);
+            data.set(MAP, { ...map, [SWITCH]: { ...map[SWITCH], isTrue: !was } });
+        });
+        expect(data.get(HISTORY).before).toHaveLength(1);
+        expect(data.get(HISTORY).before[0]).toMatchObject({ kind: 'pull', values: { [SWITCH]: was } });
+    });
+
+    test('that changed none leaves none', async () => {
+        await pull();
+        expect(data.get(HISTORY).before).toEqual([]);
     });
 });
 
@@ -297,6 +382,7 @@ describe('nothing is put back when', () => {
         session.id = 'alice';
         expect(stored()).toBe(untouched);
         expect(dialog()).toBeNull();
+        expect(data.get(HISTORY).before).toEqual([]);
     });
 
     test('the dialog is closed while the copy saves', async () => {
@@ -304,10 +390,17 @@ describe('nothing is put back when', () => {
         const untouched = stored();
         await openHistory();
         copies()[0].click();
+        // Closed once the copy is in, before the first write
+        const saveBefore = settingsHistory.saveBefore.bind(settingsHistory);
+        vi.spyOn(settingsHistory, 'saveBefore').mockImplementation(async (...args) => {
+            const token = await saveBefore(...args);
+            closeSettingsHistory();
+            return token;
+        });
         press('Put these back').click();
-        closeSettingsHistory();
         await flush();
         expect(stored()).toBe(untouched);
+        expect(data.get(HISTORY).before).toEqual([]);
     });
 
     test('a setting changed after the list was drawn: the list is drawn again', async () => {
@@ -339,7 +432,20 @@ describe('what a return leaves alone', () => {
     test('the split gist layout, which is named instead', () => {
         const plan = planReturn(copyWith({ sync_splitGist: !currentValues().sync_splitGist }));
         expect(ids(plan)).toEqual([]);
-        expect(plan.byHand).toBe(true);
+        expect(plan.byHand).toEqual([getSettingDefinition('sync_splitGist').label]);
+    });
+
+    test('sync turned on, or sending more: named, never done; turning it off is a change like any other', () => {
+        const label = (id) => getSettingDefinition(id).label;
+        const wider = planReturn(copyWith({ sync_enabled: true, sync_auto: true, sync_scope: 'everything' }));
+        expect(ids(wider)).toEqual([]);
+        expect(wider.byHand.sort()).toEqual([label('sync_enabled'), label('sync_auto'), label('sync_scope')].sort());
+
+        config.setSetting('sync_enabled', true);
+        config.setSettingValue('sync_scope', 'everything');
+        const narrower = planReturn(copyWith({ sync_enabled: false, sync_scope: 'settings' }));
+        expect(ids(narrower).sort()).toEqual(['sync_enabled', 'sync_scope']);
+        expect(narrower.byHand).toEqual([]);
     });
 
     test('credentials, even from a record that somehow holds one', () => {
@@ -389,6 +495,8 @@ test('after the original script dropped settings, one notice leads to a return t
     const reduced = Object.fromEntries(UPSTREAM_SETTING_IDS.filter((id) => map[id]).map((id) => [id, map[id]]));
     reduced.combatStatsChatMessage = { ...reduced.combatStatsChatMessage, frozenLocale: 'en' };
     data.set(MAP, reduced);
+    // Choices from before changes were stamped: only there would a value filled in by a save be stamped as a default
+    data.delete(`settings_changedAt_${MAP}`);
 
     const stop = settingsHistory.onLoss((id, loss) => settingsUI._announceSettingsLoss(id, loss));
     await load();
@@ -403,11 +511,33 @@ test('after the original script dropped settings, one notice leads to a return t
     expect(lost).toBeGreaterThan(200);
     expect(notices[0].message).toContain(`removed ${lost} of your settings`);
 
+    const good = data.get(HISTORY).loss.copyAt;
+    expect(data.get(HISTORY).guard).toEqual([good]);
+    notices[0].options.onClose('action');
+    await flush();
+    expect(data.get(HISTORY).guard).toEqual([good]);
+    const before = currentValues();
     notices[0].options.action.onClick();
     await flush();
     expect(changes().length).toBe(lost);
+    at('2026-12-02', '20:00');
+    const pressed = Date.now();
     press('Put these back').click();
     await flush();
     expect(currentValues()).toEqual(mine);
+    // Each stamped as the player's change made now; one stamped as a filled-in default would lose to any other device
+    const stamps = data.get(`settings_changedAt_${MAP}`);
+    const put = own.filter(([id]) => currentValues()[id] !== before[id]).map(([id]) => id);
+    expect(put.length).toBeGreaterThan(200);
+    expect(put.filter((id) => stamps[id]?.fill || !(stamps[id]?.at >= pressed))).toEqual([]);
     for (const [id] of own) expect(data.get(MAP)[id].isTrue).toBe(mine[id]);
+    expect(data.get(HISTORY).guard).toEqual([]);
+});
+
+test('closing the notice lets the copy it points at go like any other', async () => {
+    data.set(HISTORY, { ...data.get(HISTORY), guard: [5], loss: { at: 6, copyAt: 5, count: 30, open: true } });
+    await run(settingsUI._announceSettingsLoss('alice', { at: 6, copyAt: 5, count: 30 }));
+    toasts.at(-1).options.onClose('dismiss');
+    await flush();
+    expect(data.get(HISTORY).guard).toEqual([]);
 });

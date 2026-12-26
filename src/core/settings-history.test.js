@@ -19,7 +19,7 @@ vi.mock('./data-manager.js', () => ({
 const { default: storage } = await import('./storage.js');
 const { default: settingsStorage } = await import('./settings-storage.js');
 const { default: config } = await import('./config.js');
-const { default: settingsHistory, MAX_DAYS, valuesOf } = await import('./settings-history.js');
+const { default: settingsHistory, MAX_BEFORE, MAX_DAYS, valuesOf } = await import('./settings-history.js');
 const { getAllSettingIds } = await import('./settings-schema.js');
 const { payloadCarriesKey } = await import('../features/sync/sync-payload.js');
 const { exportEverythingJSON, importEverything } = await import('../utils/full-backup.js');
@@ -37,6 +37,11 @@ const flush = async (ms = 5000) => {
 const record = () => data.get(HISTORY);
 const days = () => (record()?.days ?? []).map((copy) => copy.day);
 const at = (day, time = '09:12') => vi.setSystemTime(new Date(`${day}T${time}:00`));
+
+const run = async (work) => {
+    await flush();
+    return work;
+};
 
 /** A page load: nothing in hand, then the settings are read */
 async function load() {
@@ -284,33 +289,71 @@ describe('the record', () => {
 
 describe('copies before a change', () => {
     const save = async (kind, values, options) => {
-        const saving = settingsHistory.saveBefore('alice', kind, values, options);
-        await flush();
-        return saving;
+        return run(settingsHistory.saveBefore('alice', kind, values, options));
     };
 
-    test('are kept beside the days, one for each kind, and never push a day out', async () => {
+    const commit = (token, options) => run(settingsHistory.commitBefore('alice', token, options));
+    const kinds = () => record().before.map((copy) => [copy.kind, copy.values.a]);
+
+    test('are kept beside the days and never push a day out', async () => {
         await load();
-        expect(await save('import', { a: 1 })).toBe(true);
-        expect(await save('reset', { a: 2 })).toBe(true);
-        expect(await save('import', { a: 3 })).toBe(true);
-        expect(record().before.import.values).toEqual({ a: 3 });
-        expect(record().before.reset.values).toEqual({ a: 2 });
+        for (let a = 1; a <= 7; a++) await commit(await save('import', { a }), { after: { a: a + 100 } });
+        expect(kinds().map(([, a]) => a)).toEqual([3, 4, 5, 6, 7]);
+        expect(record().before).toHaveLength(MAX_BEFORE);
         expect(days()).toEqual(['2026-12-01']);
     });
 
-    test('trying several days in a row still leads back to the start', async () => {
-        await save('restore', { a: 1 }, { after: { a: 2 } });
-        await save('restore', { a: 2 }, { after: { a: 3 } });
-        expect(record().before.restore.values).toEqual({ a: 1 });
-        // Changed by hand since: that state is the one to keep
-        await save('restore', { a: 9 }, { after: { a: 2 } });
-        expect(record().before.restore.values).toEqual({ a: 9 });
+    test('a second reset or import in a row does not take the place of the state before the first', async () => {
+        for (const kind of ['reset', 'import']) {
+            data.delete(HISTORY);
+            // Seven in a row, each from what the one before it left
+            for (let a = 0; a < 7; a++) await commit(await save(kind, { a }), { after: { a: a + 1 } });
+            expect(kinds()[0]).toEqual([kind, 0]);
+            expect(record().before).toHaveLength(MAX_BEFORE);
+        }
+    });
+
+    test('five states of the player’s own stay, however many times one is replaced again untouched', async () => {
+        for (let a = 1; a <= 5; a++) await commit(await save('reset', { a }), { after: { a: a + 100 } });
+        for (let a = 105; a < 109; a++) await commit(await save('import', { a }), { after: { a: a + 1 } });
+        expect(kinds().map(([, a]) => a)).toEqual([1, 2, 3, 4, 5]);
+    });
+
+    test('what a reset or an import left is learned from the load after it', async () => {
+        await load();
+        await commit(await save('reset', { a: 0 }));
+        expect(record().before[0]).toHaveProperty('settle', true);
+        await load();
+        const loaded = record().days[0].values;
+        await save('reset', loaded);
+        expect(record().before[0]).not.toHaveProperty('settle');
+        expect(record().before[1].left).toBe(true);
+    });
+
+    test('a change by hand between two returns is kept too', async () => {
+        await commit(await save('restore', { a: 1 }), { after: { a: 2 } });
+        await commit(await save('restore', { a: 9 }), { after: { a: 2 } });
+        expect(kinds()).toEqual([
+            ['restore', 1],
+            ['restore', 9],
+        ]);
+    });
+
+    test('one whose change never ran is taken out, and takes no other with it', async () => {
+        for (let a = 1; a <= 5; a++) await commit(await save('restore', { a }), { after: { a: a + 100 } });
+        const kept = structuredClone(record().before);
+        await run(settingsHistory.dropBefore('alice', await save('restore', { a: 50 })));
+        expect(record().before).toEqual(kept);
+        // Reused, so there is nothing of this change to take out
+        const again = await save('restore', { a: 3 });
+        expect(again.reused).toBe(true);
+        await run(settingsHistory.dropBefore('alice', again));
+        expect(record().before).toEqual(kept);
     });
 
     test('say so when they could not be kept', async () => {
         holds.refuse = true;
-        expect(await save('restore', { a: 1 })).toBe(false);
+        expect(await save('restore', { a: 1 })).toBeNull();
     });
 });
 
@@ -399,16 +442,122 @@ describe('the original script rewrote the stored settings', () => {
 
     test('a map this script replaced whole, such as an older file, is not blamed on another', async () => {
         await rewritten();
-        const noting = settingsHistory.noteReplaced('alice');
-        await flush();
-        await noting;
+        await run(settingsHistory.commitBefore('alice', null, { replaced: true }));
         const heard = [];
         const stop = settingsHistory.onLoss((...args) => heard.push(args));
         await load();
         stop();
         expect(heard).toEqual([]);
         expect(record()).not.toHaveProperty('replaced');
+        expect(record().guard).toBeUndefined();
     });
+
+    /** Ten more days that all differ, after the notice */
+    const tenDays = async () => {
+        for (let day = 2; day <= 11; day++) {
+            at(`2026-12-${String(day).padStart(2, '0')}`);
+            flip('actionBar_showRecycleTime');
+            await load();
+        }
+    };
+
+    test('the copy the notice points at stays past seven differing days, until the notice is closed', async () => {
+        const { full } = await rewritten();
+        await tenDays();
+        expect(record().days[0]).toEqual(full);
+        expect(days()).toHaveLength(MAX_DAYS + 1);
+        await run(settingsHistory.dismissLoss('alice', record().loss));
+        at('2026-12-12');
+        flip('actionBar_showRecycleTime');
+        await load();
+        expect(days()).toHaveLength(MAX_DAYS);
+        expect(days()[0]).toBe('2026-12-06');
+    });
+
+    test('or until the player went back to it', async () => {
+        const { full } = await rewritten();
+        await tenDays();
+        await run(settingsHistory.commitBefore('alice', null, { returnedTo: full.at }));
+        // A return stores every setting again
+        data.set(MAP, structuredClone(await run(settingsStorage.loadSettings())));
+        at('2026-12-12');
+        flip('actionBar_showRecycleTime');
+        await load();
+        expect(days()).toHaveLength(MAX_DAYS);
+    });
+
+    test('a copy from another character that did not run does not hide a later loss', async () => {
+        await rewritten();
+        const map = structuredClone(data.get(MAP));
+        await load();
+        await run(settingsHistory.claimLoss('alice', record().loss));
+        // Whole again, then a copy from a character with nothing stored
+        const whole = await run(settingsStorage.loadSettings());
+        data.set(MAP, structuredClone(whole));
+        await load();
+        expect((await run(config.copySettingsFromCharacter('nobody', []))).success).toBe(false);
+        expect(record()).not.toHaveProperty('replaced');
+        expect(record().before).toEqual([]);
+        data.set(MAP, map);
+        await load();
+        expect(record().loss).toMatchObject({ open: true });
+    });
+});
+
+describe('what another tab changed since this page loaded', () => {
+    const ID = 'actionBar_showRecycleTime';
+
+    test('is in the copy made at the first change after midnight', async () => {
+        await load();
+        const was = config.getSetting(ID);
+        flip(ID);
+        at('2026-12-02', '00:30');
+        config.setSetting('actionBar_showProfit', !config.getSetting('actionBar_showProfit'));
+        await flush();
+        expect(record().days.at(-1)).toMatchObject({ day: '2026-12-02', values: { [ID]: !was } });
+        // And this page's own first change is not
+        expect(record().days.at(-1).values.actionBar_showProfit).toBe(record().days[0].values.actionBar_showProfit);
+    });
+
+    test('is in what a before-copy is made from, with this page’s unsaved change over it', async () => {
+        await load();
+        const was = config.getSetting(ID);
+        flip(ID);
+        holds.refuse = true;
+        config.setSetting('actionBar_showProfit', !config.getSetting('actionBar_showProfit'));
+        const now = await run(config.readStoredSettings());
+        holds.refuse = false;
+        expect(now.map[ID].isTrue).toBe(!was);
+        expect(now.map.actionBar_showProfit.isTrue).toBe(config.getSetting('actionBar_showProfit'));
+    });
+
+    test('settings that cannot be read make no midnight copy', async () => {
+        await load();
+        at('2026-12-02', '00:30');
+        holds.refuseReads = true;
+        config.setSetting(ID, !config.getSetting(ID));
+        await flush();
+        holds.refuseReads = false;
+        expect(days()).toEqual(['2026-12-01']);
+        expect(record().days[0]).not.toHaveProperty('heldDay');
+    });
+});
+
+test('copying from another character keeps the settings it replaces, of the character receiving them', async () => {
+    await load();
+    const mine = valuesOf((id) => config.getSettingEntry(id));
+    const other = structuredClone(data.get(MAP));
+    other.actionBar_showRecycleTime.isTrue = !other.actionBar_showRecycleTime.isTrue;
+    data.set('script_settingsMap_bob', other);
+    expect((await run(config.copySettingsFromCharacter('bob', []))).success).toBe(true);
+    expect(record().before).toHaveLength(1);
+    expect(record().before[0]).toMatchObject({ kind: 'copy', values: mine });
+    expect(data.has('toolasha_local_settingsHistory_bob')).toBe(false);
+
+    vi.spyOn(settingsHistory, 'saveBefore').mockResolvedValue(null);
+    const untouched = structuredClone(data.get(MAP));
+    expect(await run(config.copySettingsFromCharacter('bob', []))).toMatchObject({ success: false, notKept: true });
+    expect(data.get(MAP)).toEqual(untouched);
 });
 
 test('valuesOf copies objects, so a later change to the map does not reach a copy', () => {

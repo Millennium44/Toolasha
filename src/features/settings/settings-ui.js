@@ -64,7 +64,7 @@ import {
     writeCheckboxValues,
 } from './setting-presets.js';
 import settingsHistory from '../../core/settings-history.js';
-import { closeSettingsHistory, currentValues, describeMoment, openSettingsHistory } from './settings-history-dialog.js';
+import { closeSettingsHistory, describeMoment, openSettingsHistory, storedValues } from './settings-history-dialog.js';
 import { isSettingRowChanged, refreshRequiredIds } from './settings-inspection.js';
 import { startSettingsPullAdoption } from './settings-pull-adopt.js';
 import {
@@ -2314,6 +2314,11 @@ class SettingsUI {
                 });
                 if (hold && !hold.ok) throw new Error(hold.message);
                 releaseSync = hold?.release ?? null;
+                const copies = await this._keepBeforeBackup(payload);
+                if (!copies) {
+                    await releaseSync?.();
+                    return;
+                }
                 // A restore is a choice made now: its settings must not lose to
                 // the sync gist's newer stamps, nor its other keys to the gist's
                 // copies, at the next automatic merge
@@ -2335,6 +2340,7 @@ class SettingsUI {
                     // A restored settings map whose record of applied upgrades did not come with it must not keep this
                     // device's: the upgrades it names would never run on the restored map
                     await settingsStorage.reconcileKeyMigrationState(writtenKeys?.settings ?? []);
+                    await this._noteBackupLanded(copies, writtenKeys?.settings);
                     await releaseSync?.();
                     const syncWarning =
                         landed.length > 0 && recorded === false
@@ -2382,8 +2388,6 @@ class SettingsUI {
                         'Reload now — changes made before reloading will not be kept.' +
                         warnings;
                 };
-                // Settings a backup from an older version lacks were not removed by another script
-                await settingsHistory.noteReplaced(this._settingsOwner());
                 const { complete } = await importEverything(payload, { markUnfinished: true, beforeDone });
                 await releaseSync?.();
                 if (!complete) return;
@@ -2479,7 +2483,7 @@ class SettingsUI {
         };
 
         row.appendChild(makeButton('⬆ Push to GitHub', 'Pushing…', () => syncManager.push()));
-        row.appendChild(makeButton('⬇ Pull from GitHub', 'Pulling…', () => syncManager.pull()));
+        row.appendChild(makeButton('⬇ Pull from GitHub', 'Pulling…', () => this._pullKeepingSettings()));
         row.appendChild(
             makeButton('Unlink gist', 'Unlinking…', async () => {
                 const answer = await askChoice({
@@ -3777,10 +3781,12 @@ class SettingsUI {
             ],
         });
         if (answer !== 'reset') return;
-        if (!(await this._keepBefore('reset', 'Reset anyway', owner))) return;
+        const before = await this._keepBefore('reset', 'Reset anyway', owner);
+        if (!before) return;
 
         await settingsStorage.resetToDefaults();
         await this.config.resetToDefaults();
+        await settingsHistory.commitBefore(owner, before.token);
 
         alert('Settings reset to defaults. Please refresh the page.');
         window.location.reload();
@@ -3818,11 +3824,19 @@ class SettingsUI {
                 const owner = this._settingsOwner();
                 const text = await file.text();
                 if (!this._isSettingsOwner(owner)) return;
+                let before = null;
                 const result = await settingsStorage.importSettings(text, {
                     // Only for a file that will be imported: a refused one must not replace the last copy kept here
-                    beforeWrite: () => this._keepBefore('import', 'Import anyway', owner),
+                    beforeWrite: async () => {
+                        before = await this._keepBefore('import', 'Import anyway', owner);
+                        return before !== null;
+                    },
                 });
                 if (result?.cancelled) return;
+                // Settings a file from an older version lacks were not removed by another script
+                if (result && !result.unreadable) {
+                    await settingsHistory.commitBefore(owner, before?.token ?? null, { replaced: true });
+                }
 
                 if (result?.unreadable) {
                     alert(
@@ -3928,9 +3942,9 @@ class SettingsUI {
 
     /**
      * Settings were put back from a copy: re-force the modes, bring an open panel in step, and say what needs a reload.
-     * @param {{changes: Array<{id: string, label: string}>, moment: string, wasAutoDetect: boolean}} result
+     * @param {{changes: Array<{id: string, label: string}>, stored: boolean, moment: string, wasAutoDetect: boolean}} result
      */
-    _afterHistoryReturn({ changes, moment, wasAutoDetect }) {
+    _afterHistoryReturn({ changes, stored, moment, wasAutoDetect }) {
         this._reapplyModes();
         this.config.applyColorSettings?.();
         this.currentSettings = this.snapshotSettings();
@@ -3941,6 +3955,14 @@ class SettingsUI {
         this.applyDisabledByState();
         this.applySettingsFilter();
 
+        if (!stored) {
+            showToast(
+                `Not all of the settings from ${moment} could be saved. They are on now, but a reload may bring back ` +
+                    'the ones from before. The copy is still in Settings history; free some disk space and try again.',
+                { kind: 'error', duration: 0 }
+            );
+            return;
+        }
         const refresh = new Set(refreshRequiredIds());
         const waiting = changes.filter(({ id }) => refresh.has(id)).map(({ label }) => label);
         const said = `Put back ${changes.length} setting${changes.length === 1 ? '' : 's'} from ${moment}.`;
@@ -3989,6 +4011,9 @@ class SettingsUI {
                 {
                     kind: 'warn',
                     duration: 0,
+                    onClose: (reason) => {
+                        if (reason === 'dismiss') settingsHistory.dismissLoss(characterId, loss);
+                    },
                     action: {
                         label: 'Open Settings history',
                         onClick: () => {
@@ -4008,16 +4033,26 @@ class SettingsUI {
      * @param {'import'|'reset'} kind
      * @param {string} label - The button that goes on without one
      * @param {string|null} owner - The character the player pressed the button for (see `_settingsOwner`)
-     * @returns {Promise<boolean>} Whether to go on
+     * @returns {Promise<{token: Object|null}|null>} The copy, for `settingsHistory.commitBefore`; null to stop
      */
     async _keepBefore(kind, label, owner) {
-        if (!this._isSettingsOwner(owner)) return false;
-        // Settings not in hand would be kept as their defaults
-        const readable = !config.isSettingsReloading?.() && !config.isHoldingSharedSettings?.();
-        if (readable && (await settingsHistory.saveBefore(owner, kind, currentValues()))) {
-            return this._isSettingsOwner(owner);
+        if (!this._isSettingsOwner(owner)) return null;
+        const values = await storedValues();
+        const token =
+            values && this._isSettingsOwner(owner) ? await settingsHistory.saveBefore(owner, kind, values) : null;
+        if (!this._isSettingsOwner(owner)) {
+            await settingsHistory.dropBefore(owner, token);
+            return null;
         }
-        if (!this._isSettingsOwner(owner)) return false;
+        if (token) return { token };
+        return (await this._goOnWithoutCopy(label)) && this._isSettingsOwner(owner) ? { token: null } : null;
+    }
+
+    /**
+     * @param {string} label - The button that goes on
+     * @returns {Promise<boolean>} Whether to go on
+     */
+    async _goOnWithoutCopy(label) {
         const answer = await askChoice({
             title: 'No copy of your current settings',
             message:
@@ -4028,7 +4063,90 @@ class SettingsUI {
                 { value: 'go', label, tone: 'danger' },
             ],
         });
-        return answer === 'go' && this._isSettingsOwner(owner);
+        return answer === 'go';
+    }
+
+    /**
+     * The characters whose settings a set of stored keys changes. The device-wide map changes the one in session too.
+     * @param {string[]} keys - Keys of the settings store
+     * @returns {Set<string>}
+     */
+    _charactersOfMaps(keys) {
+        const ids = new Set();
+        const own = this._settingsOwner();
+        for (const key of keys) {
+            if (key === settingsStorage.SHARED_SETTINGS_KEY) {
+                if (own) ids.add(String(own));
+            } else if (key.startsWith('script_settingsMap_')) ids.add(key.slice('script_settingsMap_'.length));
+        }
+        return ids;
+    }
+
+    /**
+     * Keep a copy of the settings of every character a backup would overwrite.
+     * @param {Object} payload - The backup
+     * @returns {Promise<Map<string, Object|null>|null>} Character → its copy (null when there was nothing to keep), for
+     *   {@link _noteBackupLanded}; null to stop
+     */
+    async _keepBeforeBackup(payload) {
+        const copies = new Map();
+        let kept = true;
+        for (const id of this._charactersOfMaps(Object.keys(payload?.stores?.settings || {}))) {
+            // Another character's map is in no page's hand but its own
+            const own = id === String(this._settingsOwner() ?? '');
+            const now = own ? await config.readStoredSettings() : await settingsStorage.readStoredSettings(id);
+            const token = now?.storedIds
+                ? await settingsHistory.saveBefore(
+                      id,
+                      'backup',
+                      settingsHistory.valuesOf((setting) => now.map[setting])
+                  )
+                : null;
+            if (!now || (now.storedIds && !token)) kept = false;
+            copies.set(id, token);
+        }
+        if (kept || (await this._goOnWithoutCopy('Restore anyway'))) return copies;
+        for (const [id, token] of copies) await settingsHistory.dropBefore(id, token);
+        return null;
+    }
+
+    /**
+     * A backup was restored: for each character whose settings it wrote, what they lack now was not removed by
+     * another script. A copy kept for a character it did not write is taken out again.
+     * @param {Map<string, Object|null>} copies - From {@link _keepBeforeBackup}
+     * @param {string[]} [writtenKeys] - The settings keys the restore wrote
+     * @returns {Promise<void>}
+     */
+    async _noteBackupLanded(copies, writtenKeys = []) {
+        const written = this._charactersOfMaps(writtenKeys);
+        for (const [id, token] of copies) {
+            if (written.has(id)) await settingsHistory.commitBefore(id, token, { replaced: true });
+            else await settingsHistory.dropBefore(id, token);
+        }
+    }
+
+    /**
+     * Pull from the sync gist, with a copy of the settings from before it when the pull changed them.
+     * @returns {Promise<Object>} The pull's outcome
+     */
+    async _pullKeepingSettings() {
+        const owner = this._settingsOwner();
+        const before = await storedValues();
+        const token =
+            before && this._isSettingsOwner(owner) ? await settingsHistory.saveBefore(owner, 'pull', before) : null;
+        let result = null;
+        try {
+            result = await syncManager.pull();
+            return result;
+        } finally {
+            if (token) {
+                // After a character switch the next load says what the pull left
+                const now = this._isSettingsOwner(owner) ? await storedValues() : null;
+                const unchanged = now && settingsHistory.canonicalValue(now) === settingsHistory.canonicalValue(before);
+                if (unchanged) await settingsHistory.dropBefore(owner, token);
+                else await settingsHistory.commitBefore(owner, token, { after: now || undefined });
+            }
+        }
     }
 
     /** @returns {boolean} Whether the enhancement simulator is showing detected gear */

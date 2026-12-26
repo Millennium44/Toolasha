@@ -348,6 +348,7 @@ vi.mock('../../core/config.js', () => ({
         },
         getSetting: (id) => mocks.settingsMap[id]?.isTrue ?? false,
         getSettingEntry: (id) => mocks.settingsMap[id],
+        readStoredSettings: async () => ({ map: mocks.settingsMap, storedIds: Object.keys(mocks.settingsMap) }),
         isSettingsReloading: () => false,
         isHoldingSharedSettings: () => false,
         saveSettings: async () => true,
