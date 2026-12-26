@@ -281,7 +281,8 @@ const HISTORIES = {
         make: (id, at) => ({ id, itemHrid: '/items/x', startTime: at, lastUpdateTime: at, totalAttempts: 1 }),
         rowOf: (row) => ({ id: row.id, rev: ownRun(row) }),
         // Every run a session holds: its own, and those merged into it
-        holds: (row) => runsIn(row).map((run) => ({ id: run.id, rev: ownRun(run) })),
+        holds: (row) =>
+            runsIn(row).map((run) => ({ id: run.id, rev: ownRun(run), finished: run.state === 'completed' })),
         list: async (store) => {
             store.live = await store.api.loadSessions();
             return Object.values(store.live);
@@ -294,7 +295,27 @@ const HISTORIES = {
             await store.api.saveCurrentSessionId(row.id);
             return readable;
         },
-        advance: (row, at) => ({ ...row, totalAttempts: row.totalAttempts + 1, lastUpdateTime: at }),
+        // A finished one goes on as the tracker resumes it
+        advance: (row, at) => ({
+            ...row,
+            ...(row.state === 'completed'
+                ? {
+                      state: 'tracking',
+                      endTime: null,
+                      pastActiveSpans: [...(row.pastActiveSpans || []), { start: row.startTime, end: row.endTime }],
+                  }
+                : {}),
+            totalAttempts: row.totalAttempts + 1,
+            lastUpdateTime: at,
+        }),
+        // Closed at its last attempt: nothing but the state says so
+        finish: async (store, _tab, row) => {
+            store.live = await store.api.loadSessions();
+            Object.assign(store.live[row.id], { state: 'completed', endTime: row.lastUpdateTime });
+            await store.api.saveSessions(store.live);
+            if ((await store.api.loadCurrentSessionId()) === row.id) await store.api.saveCurrentSessionId(null);
+        },
+
         remove: async (store, _tab, row) => {
             store.live = await store.api.loadSessions();
             await store.api.deleteSession(store.live, row.id);
@@ -418,6 +439,8 @@ class Tab {
         this.listeners = {};
         /** Model changes this tab made that have not been seen to land */
         this.unlanded = [];
+        /** Those among them that say a session was finished */
+        this.finishing = [];
         this.running = new Set();
     }
 
@@ -684,6 +707,19 @@ class World {
                 if ((await finish(history.remove(store, tab, row))) === false) entry.state = 'either';
                 return `${kind} ${tab.char} ${id} at ${rev}`;
             }
+            case 'finish': {
+                const shown = history.finish ? await finish(history.list(store, tab)) : [];
+                if (shown.length === 0) return null;
+                const row = shown[op.pick % shown.length];
+                const { id, rev } = history.rowOf(row);
+                const entry = this.model.get(this.key(kind, tab, id));
+                if (rev >= entry.rev) {
+                    entry.finishedAt = rev;
+                    tab.finishing.push(entry);
+                }
+                await finish(history.finish(store, tab, row));
+                return `${kind} ${tab.char} ${id} at ${rev}`;
+            }
             case 'merge': {
                 const shown = history.merge ? await finish(history.list(store, tab)) : [];
                 if (shown.length < 2) return null;
@@ -722,6 +758,8 @@ class World {
                         Object.assign(back, { state, rev, revSoft: false });
                     }
                     back.restored = { at: this.now, device };
+                    // The backup's copy may be from before it was finished, and the finished one deleted
+                    delete back.finishedAt;
                 }
                 await this.reload(tab, false);
                 return key;
@@ -760,6 +798,10 @@ class World {
             case 'reload':
             case 'crash':
                 await this.reload(tab, op.t === 'crash');
+                return '';
+            // The page closes on what it was still to write: only its teardown can land that
+            case 'leave':
+                await this.reload(tab, false, false);
                 return '';
             case 'failReads':
                 tab.holds.refuseReads = true;
@@ -822,13 +864,14 @@ class World {
         }
     }
 
-    async reload(tab, crash) {
+    async reload(tab, crash, wait = true) {
         const faulty = tab.holds.refuse || tab.holds.refuseReads || Boolean(tab.holds.start);
         const char = tab.char;
-        if (!crash && !faulty) await this.land(tab);
+        if (wait && !crash && !faulty) await this.land(tab);
         // Changes not known to have reached the disk may or may not have
         for (const entry of tab.unlanded) entry.state = 'either';
         tab.unlanded = [];
+        for (const entry of tab.finishing) delete entry.finishedAt;
         const closing = tab.close({ crash });
         this.heal(tab);
         await finish(closing);
@@ -848,6 +891,7 @@ class World {
             }
         }
         tab.unlanded = [];
+        tab.finishing = [];
     }
 
     /** Everything heals, every tab closes in order, and the devices sync until nothing moves */
@@ -936,11 +980,15 @@ class World {
                     if (!history.perCharacter && char !== CHARS[0]) continue;
                     const shown = new Map();
                     const inside = new Map();
+                    const finished = new Set();
+
                     for (const row of await finish(history.list(tab.histories[kind], tab))) {
                         const { id, rev } = history.rowOf(row);
                         if (shown.has(id)) wrong.push(`${name} ${kind} ${char} ${id} shown twice`);
                         shown.set(id, rev);
                         for (const run of history.holds?.(row) ?? []) {
+                            if (inside.has(run.id)) wrong.push(`${name} ${kind} ${char} ${run.id} DOUBLED`);
+                            if (run.finished) finished.add(run.id);
                             inside.set(run.id, Math.max(run.rev, inside.get(run.id) ?? 0));
                         }
                     }
@@ -958,6 +1006,8 @@ class World {
                         } else if (rev === undefined) wrong.push(`${name} ${kind} ${char} ${id} LOST`);
                         else if (rev < entry.rev && !entry.revSoft)
                             wrong.push(`${name} ${kind} ${char} ${id} OLD ${rev} of ${entry.rev}`);
+                        else if (entry.finishedAt === entry.rev && !entry.revSoft && !finished.has(id))
+                            wrong.push(`${name} ${kind} ${char} ${id} OPEN again`);
                     }
                 }
             }
@@ -982,6 +1032,8 @@ const WEIGHTS = {
     pull: 3,
     restore: 0,
     merge: 0,
+    finish: 0,
+    leave: 0,
 };
 
 /** The operations of one seed, as plain data */
@@ -1092,6 +1144,7 @@ afterAll(() => {
 
 /** Disk faults off: chat has a known loss when a failed write meets a takeover of the same character */
 const NO_FAULTS = { failWrites: 0, failReads: 0, block: 0 };
+const CLOSING = { ...NO_FAULTS, restore: 3, merge: 3, finish: 2, leave: 1.5 };
 const skewOf = (seed) => [0, 0, 90_000, -90_000, 3 * HOUR, -3 * HOUR][seed % 6];
 const caseOf = (kinds, seed, sync, weights, devices = 2) => ({
     // Which device syncs first once all are done
@@ -1124,6 +1177,11 @@ describe('random orders end where the model says', () => {
         // ...and these one merged by hand into another
         ['enhancement', 126, true, { ...NO_FAULTS, restore: 3, merge: 3 }, 2],
         ['enhancement', 213, true, { ...NO_FAULTS, restore: 3, merge: 3 }, 3],
+        // ...and these finished a session, or closed the page on what it was still to write: a finished one was open
+        // again, a merged one counted twice
+        ['enhancement', 3, true, CLOSING, 2],
+        ['enhancement', 5, true, CLOSING, 2],
+        ['enhancement', 2, true, CLOSING, 3],
     ])('%s, seed %i', async (kind, seed, sync, weights, devices) => {
         const { ops, options } = caseOf([kind], seed, sync, weights, devices);
         const { wrong, world } = await play(ops, options);
@@ -1178,7 +1236,7 @@ describe.runIf(FUZZ)('long run (SAVED_DATA_FUZZ=kind:first:count[:nosync|three|f
                 wrong = [`THROW ${error.stack.split('\n').slice(0, 4).join(' | ')}`];
             }
             if (wrong.length === 0) continue;
-            for (const name of ['LOST', 'BACK', 'OLD', 'running', 'THROW', 'NEVER']) {
+            for (const name of ['LOST', 'DOUBLED', 'OPEN', 'BACK', 'OLD', 'running', 'THROW', 'NEVER']) {
                 if (wrong.some((line) => line.includes(name))) rows[name] = (rows[name] || 0) + 1;
             }
             if (process.env.SAVED_DATA_COUNT) continue;
