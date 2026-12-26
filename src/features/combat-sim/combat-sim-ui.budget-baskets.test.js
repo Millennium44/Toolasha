@@ -936,7 +936,16 @@ describe('budget baskets A and B (#545)', () => {
         [...container().querySelectorAll(`[data-budget-act="${act}"]`)]
             .find((b) => b.getAttribute('data-budget-id') === id)
             .click();
-    const openTab = (slot) => tab(slot).click();
+    const addButton = () => container().querySelector('[data-budget-add-basket]');
+    const openTab = (slot) => {
+        if (!tab(slot)) addButton().click();
+        tab(slot).click();
+    };
+    /** The second basket opened through its button, with A open again beside it */
+    const secondBasket = () => {
+        openTab('B');
+        openTab('A');
+    };
     const confirmOpen = () => container().querySelector('#mwi-csim-budget-confirm').click();
     const settle = async () => {
         for (let i = 0; i < 12; i++) await Promise.resolve();
@@ -1050,6 +1059,7 @@ describe('budget baskets A and B (#545)', () => {
     test('renaming changes the label only: pins and saved figures stay, and the name is escaped', async () => {
         ui._renderUpgradeResults(analysis());
         click('pin', 'Cape');
+        secondBasket();
         const savedBefore = ui._basketMeta().saved.A;
         expect(savedBefore).toBeTruthy();
 
@@ -1103,6 +1113,7 @@ describe('budget baskets A and B (#545)', () => {
         let calls = 0;
         mocks.onConfirm = () => calls++;
         ui._renderUpgradeResults(analysis());
+        secondBasket();
         confirmOpen();
         expect(ui._budgetConfirmRunning()).toBe(true);
 
@@ -1230,6 +1241,7 @@ describe('budget baskets A and B (#545)', () => {
     test('on the Score axis the comparison invents no confirmed score', async () => {
         ui._upgradePlanMetric = 'score';
         ui._renderUpgradeResults(analysis());
+        secondBasket();
         confirmOpen();
         await settle();
         expect(compareRow('A').textContent).toContain('no confirmed score');
@@ -1250,6 +1262,7 @@ describe('budget baskets A and B (#545)', () => {
 
     test('a drink pick shows its upkeep apart from the one-time cost and the budget left', () => {
         ui._renderUpgradeResults(analysis({ withCoffee: true }));
+        secondBasket();
         expect(picks()).toContain('Super Stamina Coffee');
         const pickLine = [...container().querySelectorAll('[data-budget-upkeep]')].map((n) => n.textContent);
         expect(pickLine.join(' ')).toContain('upkeep +85.0K/hr');
@@ -1273,6 +1286,7 @@ describe('budget baskets A and B (#545)', () => {
             return r;
         };
         ui._renderUpgradeResults(analysis({ extra: [unpricedCoffee()] }));
+        secondBasket();
         expect(picks()).toContain('Super Stamina Coffee');
         const pickChip = container().querySelector('[data-budget-upkeep][data-budget-upkeep-partial]');
         expect(pickChip?.textContent).toContain('≥ +85.0K/hr');
@@ -1308,6 +1322,7 @@ describe('budget baskets A and B (#545)', () => {
         r.metrics.costPerHour = BASE.costPerHour;
         r.costUnpriced = ['Mystery Coffee'];
         ui._renderUpgradeResults(analysis({ extra: [r] }));
+        secondBasket();
         expect(picks()).toContain('Super Stamina Coffee');
         expect(container().querySelector('[data-budget-upkeep][data-budget-upkeep-partial]')?.textContent).toContain(
             '≥ +0/hr'
@@ -1324,6 +1339,7 @@ describe('budget baskets A and B (#545)', () => {
         r.costUnpriced = ['Old Tea'];
         r.costUnpricedBaseline = ['Old Tea'];
         ui._renderUpgradeResults(analysis({ extra: [r] }));
+        secondBasket();
         const cell = compareRow('A').querySelector('[data-budget-compare-upkeep-partial="A"]');
         expect(cell?.textContent).toBe('~+85.0K/hr');
         expect(cell.getAttribute('title')).toContain('Old Tea given up');
@@ -1454,7 +1470,7 @@ describe('budget baskets A and B (#545)', () => {
         expect(ui._activeBasket()).toBe('A');
         expect(picks()).toContain('Cape');
         expect(ui._budgetConstraints('B').pins.size).toBe(0);
-        expect(tab('A').textContent).toContain('Basket A');
+        expect(addButton()).toBeTruthy();
 
         mocks.store.set(KEY_B(), { v: 1, active: 'A', names: {}, B: { pins: [] }, laterField: 7 });
         await ui._restoreBudgetConstraints();
@@ -1525,8 +1541,8 @@ describe('budget baskets A and B (#545)', () => {
         await ui._restoreBudgetConstraints();
 
         const line = container().querySelector('[data-budget-provenance="B"]').textContent.replace(/\s+/g, ' ');
-        expect(line).toContain('[B: DPS push] saved');
-        expect(line).toContain('picks changed since (+Amulet, −Spiked Gloves)');
+        expect(line).toContain('[B: DPS push] picks changed since');
+        expect(line).toContain('(+Amulet, −Spiked Gloves)');
         expect(line).toContain('together (not current)');
         expect(line).not.toMatch(/greyed|grayed/);
         expect(line.match(/not current/g)).toHaveLength(1);
@@ -1538,7 +1554,7 @@ describe('budget baskets A and B (#545)', () => {
         // The same figures on another analysis are "older", never current
         ui._renderUpgradeResults(analysis({ id: 'an-other' }));
         const older = container().querySelector('[data-budget-provenance="B"]').textContent;
-        expect(older).toContain('on an older analysis');
+        expect(older).toContain('from an earlier analysis');
         expect(older.match(/not current/g)).toHaveLength(1);
     });
 
@@ -1554,6 +1570,7 @@ describe('budget baskets A and B (#545)', () => {
 
         await rebuild();
         ui._renderUpgradeResults(analysis());
+        secondBasket();
         expect(compareRow('A').querySelector('[data-budget-together="A"]')).toBeNull();
         expect(compareRow('A').querySelector('[data-budget-was]').textContent).toContain('was 80/hr profit together');
         expect(container().querySelector('#mwi-csim-budget-confirm')).toBeTruthy();
@@ -1616,7 +1633,7 @@ describe('budget baskets A and B (#545)', () => {
 
             // Tab 2, whose basket B is still empty in memory, pins into A, opens B and renames A
             otherClick('pin', 'Ring');
-            otherBox().querySelector('[data-budget-basket="B"]').click();
+            otherBox().querySelector('[data-budget-add-basket]').click();
             otherBox().querySelector('[data-budget-rename="A"]').click();
             const field = otherBox().querySelector('[data-budget-name-input="A"]');
             field.value = 'Safe';
@@ -1656,9 +1673,10 @@ describe('budget baskets A and B (#545)', () => {
         ui._upgradePlanMetric = 'profit';
         ui._upgradeBudget = 500;
         ui._upgradeBudgetText = '500';
-        // Before the read has landed: the tabs are not usable yet, the plan and the table buttons are
+        // Before the read has landed: no tabs and no second-basket button flash up, the plan and table buttons work
         ui._renderUpgradeResults(analysis());
-        expect(tab('B').disabled).toBe(true);
+        expect(tab('B')).toBeNull();
+        expect(addButton()).toBeNull();
         click('exclude', 'Ring');
         container().querySelector('#mwi-csim-budget-input').value = '600';
         container().querySelector('#mwi-csim-budget-plan').click();
@@ -1863,6 +1881,212 @@ describe('budget baskets A and B (#545)', () => {
         } finally {
             other.destroy();
         }
+    });
+
+    const tabsBox = () => container().querySelector('[data-budget-tabs]');
+    const removeB = () => container().querySelector('[data-budget-remove-basket]');
+    const replanTo = (amount) => {
+        container().querySelector('#mwi-csim-budget-input').value = amount;
+        container().querySelector('#mwi-csim-budget-plan').click();
+    };
+
+    test('a second basket nobody opened draws one button: no tabs, comparison, note or saved figures', async () => {
+        ui._renderUpgradeResults(analysis());
+        replanTo('600');
+        await settle();
+        expect(tab('A')).toBeNull();
+        expect(tab('B')).toBeNull();
+        expect(compare()).toBeNull();
+        expect(addButton().textContent).toContain('+ Compare a second basket');
+        expect(addButton().getAttribute('title')).toContain('Pin or exclude different upgrades');
+        expect(mocks.store.get(KEY_B()).saved.B ?? null).toBeNull();
+
+        // A replan's own snapshot of A is not something the player saved: a later analysis says nothing about it
+        ui._renderUpgradeResults(analysis({ id: 'an-2' }));
+        expect(budgetText()).not.toContain('earlier analysis');
+        secondBasket();
+        expect(tab('A').querySelector('[data-budget-tab-stale]')).toBeNull();
+    });
+
+    test('saved figures for B alone, as older builds wrote them, do not bring the tabs up', async () => {
+        ui.destroy();
+        const snap = { at: 1, analysis: 'old', budgetText: '500', metric: 'profit', picks: [] };
+        mocks.store.set(KEY_B(), { v: 1, active: 'A', names: {}, saved: { A: snap, B: snap } });
+        ui.buildPanel();
+        ui._upgradeBudget = 500;
+        ui._upgradeBudgetText = '500';
+        ui._upgradePlanMetric = 'profit';
+        await settle();
+        ui._renderUpgradeResults(analysis());
+        expect(tab('B')).toBeNull();
+        expect(addButton()).toBeTruthy();
+        expect(budgetText()).not.toContain('earlier analysis');
+    });
+
+    test('a basket with a pin says its figures are from an earlier analysis', async () => {
+        ui._renderUpgradeResults(analysis());
+        click('pin', 'Cape');
+        ui._renderUpgradeResults(analysis({ id: 'an-2' }));
+        expect(container().querySelector('[data-budget-provenance="A"]').textContent).toContain(
+            'from an earlier analysis'
+        );
+        secondBasket();
+        expect(tab('A').querySelector('[data-budget-tab-stale]').textContent).toContain(
+            'figures from an earlier analysis'
+        );
+    });
+
+    test('a named basket A alone keeps its name and rename button', async () => {
+        ui._renderUpgradeResults(analysis());
+        expect(container().querySelector('[data-budget-rename="A"]')).toBeNull();
+        secondBasket();
+        container().querySelector('[data-budget-rename="A"]').click();
+        const field = container().querySelector('[data-budget-name-input="A"]');
+        field.value = 'Safe';
+        field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+        removeB().click();
+        expect(tab('A')).toBeNull();
+        expect(tabsBox().textContent).toContain('Safe');
+        expect(container().querySelector('[data-budget-rename="A"]')).toBeTruthy();
+    });
+
+    test('× clears basket B for good, and a fold with an older copy does not bring it back', async () => {
+        const { mergeBudgetBaskets } = await import('./sim-sync-keys.js');
+        ui._renderUpgradeResults(analysis());
+        openTab('B');
+        click('pin', 'Cape');
+        click('exclude', 'Ring');
+        container().querySelector('[data-budget-rename="B"]').click();
+        const field = container().querySelector('[data-budget-name-input="B"]');
+        field.value = 'Push';
+        field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+        await settle();
+        const older = structuredClone(mocks.store.get(KEY_B()));
+        expect(older.saved.B).toBeTruthy();
+        // Another device's copy, holding a pin this tab never saw
+        const other = ui.constructor._mergeBasketsRecord(
+            older,
+            { B: [{ act: 'pin', id: 'elsewhere', label: 'Elsewhere' }] },
+            Date.now()
+        );
+
+        const asked = vi.fn(() => false);
+        vi.stubGlobal('confirm', asked);
+        removeB().click();
+        expect(asked).toHaveBeenCalledTimes(1);
+        expect(ui._budgetConstraints('B').pins.size).toBe(1);
+
+        vi.stubGlobal('confirm', () => true);
+        removeB().click();
+        await settle();
+        vi.unstubAllGlobals();
+        expect(ui._activeBasket()).toBe('A');
+        expect(tab('B')).toBeNull();
+        expect(addButton()).toBeTruthy();
+        const removed = mocks.store.get(KEY_B());
+        expect(removed.B).toEqual({ pins: [], excludes: [] });
+        expect(removed.names.B).toBe('');
+        expect(removed.saved.B).toBeNull();
+        expect(removed.active).toBe('A');
+
+        for (const out of [mergeBudgetBaskets(removed, older), mergeBudgetBaskets(older, removed)]) {
+            expect(out.B).toEqual({ pins: [], excludes: [] });
+            expect(out.names.B).toBe('');
+            expect(out.saved.B).toBeNull();
+            expect(out.active).toBe('A');
+        }
+        for (const out of [mergeBudgetBaskets(removed, other), mergeBudgetBaskets(other, removed)]) {
+            expect(out.B.pins.map(([id]) => id)).toEqual(['elsewhere']);
+        }
+    });
+
+    describe('a stored open tab for basket B', () => {
+        const storedB = (B = {}, names = {}) => ({
+            v: 1,
+            active: 'B',
+            names: { A: '', B: '', ...names },
+            B: { pins: [], excludes: [], ...B },
+            saved: { A: null, B: null },
+            at: {},
+        });
+        const reload = async (record) => {
+            mocks.store.set(KEY_B(), record);
+            await rebuild();
+            ui._renderUpgradeResults(analysis());
+        };
+
+        test('empty and unnamed, shows one basket, and a pin goes to A', async () => {
+            await reload(storedB());
+            expect(tab('B')).toBeNull();
+            expect(addButton()).not.toBeNull();
+            click('pin', 'Cape');
+            await settle();
+            expect(mocks.store.get(KEY_A()).pins).toEqual([[idOf('Cape'), 'Cape']]);
+            expect(mocks.store.get(KEY_B()).B.pins).toEqual([]);
+            expect(tab('B')).toBeNull();
+        });
+
+        test('with a pin or a name, opens B as saved', async () => {
+            await reload(storedB({ pins: [[idOf('Ring'), 'Ring']] }));
+            expect(ui._activeBasket()).toBe('B');
+            expect(tab('B')).not.toBeNull();
+            expect(picks()).toContain('Ring');
+            await reload(storedB({}, { B: 'Cheap' }));
+            expect(ui._activeBasket()).toBe('B');
+            expect(tab('B').textContent).toContain('Cheap');
+        });
+
+        test('unpinning its last item keeps the tabs and stays on B', async () => {
+            await reload(storedB({ pins: [[idOf('Ring'), 'Ring']] }));
+            click('unpin', 'Ring');
+            expect(ui._activeBasket()).toBe('B');
+            expect(tab('B')).not.toBeNull();
+        });
+
+        test('arriving mid-session: empty stays hidden, filled shows its tabs', async () => {
+            ui._renderUpgradeResults(analysis());
+            mocks.store.set(KEY_B(), storedB());
+            await ui._restoreBudgetConstraints();
+            ui._renderUpgradeResults(analysis());
+            expect(tab('B')).toBeNull();
+            expect(ui._activeBasket()).toBe('A');
+            mocks.store.set(KEY_B(), storedB({ pins: [[idOf('Ring'), 'Ring']] }));
+            await ui._restoreBudgetConstraints();
+            ui._renderUpgradeResults(analysis());
+            expect(tab('B')).not.toBeNull();
+            expect(picks()).toContain('Ring');
+        });
+    });
+
+    test('× is not offered while basket B is being confirmed', async () => {
+        let land;
+        mocks.confirmResult = new Promise((resolve) => (land = resolve));
+        ui._renderUpgradeResults(analysis());
+        openTab('B');
+        confirmOpen();
+        const remove = () => container().querySelector('[data-budget-remove-basket]');
+        expect(remove().disabled).toBe(true);
+        expect(remove().title).toContain('being confirmed');
+        ui._removeSecondBasket();
+        expect(tab('B')).not.toBeNull();
+        land(done());
+        await settle();
+        expect(remove().disabled).toBe(false);
+    });
+
+    test('× asks nothing for an empty second basket, and is not offered where it could not be written', async () => {
+        ui._renderUpgradeResults(analysis());
+        openTab('B');
+        const asked = vi.fn(() => true);
+        vi.stubGlobal('confirm', asked);
+        removeB().click();
+        vi.unstubAllGlobals();
+        expect(asked).not.toHaveBeenCalled();
+        expect(tab('B')).toBeNull();
+        openTab('B');
+        ui._budgetBasketsRead = 'newer';
+        ui._renderUpgradeResults(analysis());
+        expect(removeB()).toBeNull();
     });
 });
 

@@ -527,7 +527,7 @@ describe('what puts a tried result out of date', () => {
         choose('try-belt-pick', ORION);
         await press('run');
         dto.equipment = { [BELT]: { hrid: DRAGON, enhancementLevel: 0 } };
-        expect(stale()).toContain('the build, tried belt changed');
+        expect(stale()).toContain('the build and tried belt changed');
         expect(q('tried-belt').textContent).toContain("Tried with Orion's Belt +0");
         expect(q('try-belt').innerHTML).toBe('');
         dto.equipment = {};
@@ -566,15 +566,96 @@ describe('what puts a tried result out of date', () => {
     });
 });
 
+describe('the ranking Analyze asks for', () => {
+    const beltless = () => ({ ...dto, hrid: '/players/1' });
+
+    test('is run when there is none, even while the host is busy, then reused', async () => {
+        host.busy = true;
+        const first = await section.rankForAnalysis(beltless());
+        expect(first.set.talismans.length).toBeGreaterThan(0);
+        const sims = mocks.sims.length;
+        expect(sims).toBeGreaterThan(10);
+        await section.rankForAnalysis(beltless());
+        expect(mocks.sims).toHaveLength(sims);
+        expect(section.isAnalysisRun()).toBe(false);
+    });
+
+    test('is run again when the belt tried changed since', async () => {
+        await section.rankForAnalysis(beltless());
+        const sims = mocks.sims.length;
+        choose('try-belt-level', 1);
+        await section.rankForAnalysis(beltless());
+        expect(mocks.sims.length).toBeGreaterThan(sims);
+    });
+
+    test('a Budget it cannot read is the reason given, and no ranking starts', async () => {
+        choose('set-mode', 'budget');
+        const field = section.root.querySelector('[data-role="budget"]');
+        field.value = 'lots';
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        const out = await section.rankForAnalysis(beltless());
+        expect(mocks.sims).toHaveLength(0);
+        expect(out.why).toBe(section._budgetState().error);
+        expect(section.rankingBlocker(beltless())).toBe(out.why);
+    });
+
+    test('inputs changed while it ran are named as the reason', async () => {
+        mocks.onSim = () => {
+            mocks.onSim = null;
+            choose('grade', 3);
+        };
+        const out = await section.rankForAnalysis(beltless());
+        expect(out.set).toBeNull();
+        expect(out.why).toContain('inputs changed');
+    });
+
+    test('counts its sims before running', () => {
+        expect(section.rankingSimEstimate(beltless())).toBeGreaterThan(10);
+    });
+
+    test('Stop on the section stops the analysis, and the reason comes back with no set', async () => {
+        mocks.onSim = () => section.stop();
+        const out = await section.rankForAnalysis(beltless());
+        expect(host._upgradeAborted).toBe(true);
+        expect(out.set).toBeNull();
+        expect(out.why).toContain('stopped');
+    });
+});
+
 describe('the other tools with no belt worn', () => {
     test('the belt advisor compares against a worn belt, so it points at the picker', async () => {
         dto.talismans = [{ slotIndex: 1, modifiers: [crit(6)] }];
         section.onShow();
         expect(q('belt-estimate').textContent).toContain('none is worn. Use Try a belt above');
+        // Said once: nothing below repeats it, and no line tells the player to put a belt on beside the picker
+        expect(q('belt-run').disabled).toBe(true);
         await press('belt-run');
-        expect(q('belt-results').textContent).toContain('wears no Talisman Belt');
-        expect(q('belt-results').textContent).toContain('Use Try a belt above');
+        expect(q('belt-results').textContent).toBe('');
+        expect(container.textContent).not.toContain('Put one on');
+        expect(container.textContent.match(/none is worn/g)).toHaveLength(1);
         expect(mocks.sims).toHaveLength(0);
+    });
+
+    test('with no editor, a press says it once, naming the picker and never "put one on"', async () => {
+        dto.talismans = [{ slotIndex: 1, modifiers: [crit(6)] }];
+        host._editor = null;
+        mount();
+        await press('belt-run');
+        expect(q('belt-results').textContent).toContain('none is worn. Use Try a belt above');
+        expect(q('belt-results').textContent).not.toContain('Put one on');
+    });
+
+    test('no out-of-date note stays up while a new ranking runs', async () => {
+        await press('run');
+        choose('try-belt-level', 1);
+        expect(q('stale').textContent).toContain('Rank again');
+        const during = [];
+        mocks.onSim = () => {
+            during.push(q('stale').textContent);
+        };
+        await press('run');
+        expect(during.length).toBeGreaterThan(0);
+        expect(during.every((text) => text === '')).toBe(true);
     });
 
     test('the core advisor values slotted talismans on the tried belt, and goes stale with it', async () => {

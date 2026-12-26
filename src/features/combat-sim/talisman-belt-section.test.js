@@ -245,9 +245,42 @@ describe('the belt advisor in the Combat Sim', () => {
 
     test('no belt: says so and runs nothing', async () => {
         dto.equipment = {};
+        section.onShow();
+        expect(q('belt-estimate').textContent).toContain('none is worn. Use Try a belt above');
+        expect(q('belt-run').disabled).toBe(true);
+        await belts();
+        expect(results()).toBe('');
+        expect(mocks.sims).toHaveLength(0);
+    });
+
+    test('a no-belt refusal goes once a belt is put on', async () => {
+        const worn = dto.equipment;
+        dto.equipment = {};
+        const editor = host._editor;
+        host._editor = null;
         await belts();
         expect(results()).toContain('wears no Talisman Belt');
-        expect(mocks.sims).toHaveLength(0);
+        host._editor = editor;
+        dto.equipment = worn;
+        section.onShow();
+        expect(results()).toBe('');
+    });
+
+    test('no belt and no belt to try: the line says to put one on and names no picker', () => {
+        dto.equipment = {};
+        vi.spyOn(section, '_tryBeltNow').mockReturnValue(null);
+        section.onShow();
+        expect(q('belt-estimate').textContent).toContain('wears no Talisman Belt');
+        expect(q('belt-estimate').textContent).not.toContain('Try a belt');
+        expect(q('belt-run').disabled).toBe(true);
+    });
+
+    test('no belt and no editor: one press says so once', async () => {
+        dto.equipment = {};
+        host._editor = null;
+        await belts();
+        expect(results().match(/wears no Talisman Belt|none is worn/g)).toHaveLength(1);
+        expect(q('belt-estimate').textContent).toBe('Uses the build in Configure.');
     });
 
     test('no talisman slotted: says so and runs nothing', async () => {
