@@ -590,4 +590,3 @@ describe('a backup restored in one tab, with another open', () => {
         expect(await frozen.storage.set('other', 'memory', 'settings', true)).toBe(true);
     });
 });
-
