@@ -1120,6 +1120,13 @@ class NetworthHistoryChart {
             }
         }
 
+        const hidden = networthHistory.hiddenReadings?.() || 0;
+        if (hidden > 0) {
+            parts.push(
+                `<span style="font-size: 11px; color: #aaa;" title="Over 100 times the readings before and after, so a price fault. Still in your saved history.">(${hidden} bad reading${hidden === 1 ? '' : 's'} left out)</span>`
+            );
+        }
+
         // Non-Excluded stats (when visible and data exists)
         const hasNonExclStats = filtered.some((p) => p.nonExcluded != null && p.nonExcluded !== p.total);
         if (this.categoryVisibility.showNonExcluded && hasNonExclStats) {
