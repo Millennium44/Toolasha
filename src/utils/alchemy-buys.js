@@ -11,6 +11,35 @@ import dataManager from '../core/data-manager.js';
 import { effectiveInventory } from './inventory-reservations.js';
 import { getShopCoinOnlyCost } from './game-lookups.js';
 
+const TYPE_CATALYSTS = {
+    coinify: '/items/catalyst_of_coinification',
+    decompose: '/items/catalyst_of_decomposition',
+    transmute: '/items/catalyst_of_transmutation',
+};
+const PRIME_CATALYST = '/items/prime_catalyst';
+
+/**
+ * Whether it is the catalyst that cannot be bought fast enough, so another choice of catalyst may earn more.
+ * @param {Object|null} limit - A cap's `limit`
+ * @returns {boolean}
+ */
+export function catalystBound(limit) {
+    return (
+        limit?.kind === 'buying' &&
+        (limit.itemHrid === PRIME_CATALYST || Object.values(TYPE_CATALYSTS).includes(limit.itemHrid))
+    );
+}
+
+/**
+ * The choices to compare with the catalyst already assumed: the others this action takes, and none.
+ * @param {string} actionType - 'coinify' | 'decompose' | 'transmute' | 'unrefine'
+ * @param {string|null} used - The catalyst assumed, or null
+ * @returns {Array<string|null>}
+ */
+export function otherCatalysts(actionType, used) {
+    return [TYPE_CATALYSTS[actionType], PRIME_CATALYST, null].filter((hrid) => hrid !== undefined && hrid !== used);
+}
+
 /** Every catalyst and Alchemy tea a calculation can pick, so their volumes can be looked up ahead of one */
 export const ALCHEMY_PICKS = [
     '/items/catalyst_of_coinification',

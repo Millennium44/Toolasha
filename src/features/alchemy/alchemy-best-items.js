@@ -12,7 +12,7 @@
 
 import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
-import { buysFromProfitData } from '../../utils/alchemy-buys.js';
+import { buysFromProfitData, catalystBound, otherCatalysts } from '../../utils/alchemy-buys.js';
 import { heldCoversBuy, HELD_STOCK_HOURS } from '../../utils/held-stock.js';
 import storage from '../../core/storage.js';
 import marketAPI from '../../api/marketplace.js';
@@ -69,6 +69,7 @@ import {
     rankAlchemyTypeSliced,
     getAlchemyBaseXP,
     calcXpPerAction,
+    rowWithCatalyst,
 } from './alchemy-rankings.js';
 import { valueRowAsMaterials } from './alchemy-self-use-rows.js';
 import { lookupMarketPricing } from '../market/alchemy-instead-of-buying.js';
@@ -1070,7 +1071,8 @@ class AlchemyBestItems {
         const parts = new Set();
         for (const row of rows || []) {
             // The plain hourly use, so the same row reads alike whether it has been given a retransmute plan yet
-            for (const bought of buysFromProfitData(row.profitData)) {
+            const picks = [row.profitData, row.firstProfitData].filter(Boolean);
+            for (const bought of picks.flatMap((data) => buysFromProfitData(data))) {
                 const tenths = Math.floor((bought.held / (bought.unitsPerHour * HELD_STOCK_HOURS)) * 10);
                 if (tenths > 0) parts.add(`${bought.itemHrid}:${bought.enhancementLevel || 0}:${Math.min(10, tenths)}`);
             }
@@ -1085,6 +1087,42 @@ class AlchemyBestItems {
      * @returns {Promise<Object>}
      */
     async capRow(entry) {
+        const first = await this.capRowAsAssumed(entry);
+        if (!catalystBound(first.liquidityLimit)) return first;
+        // The catalyst was picked before any limit: another one, or none, may now earn more
+        let best = first;
+        for (const hrid of otherCatalysts(entry.action, entry.profitData?.winningCatalystHrid || null)) {
+            const other = this.rowOnCatalyst(entry, hrid);
+            if (!other) continue;
+            const held = await this.capRowAsAssumed(other);
+            if (held.profitPerHour > best.profitPerHour) {
+                // The first pick's figures stay, so stock of its catalyst still counts as a change
+                best = { ...held, catalystInstead: first.liquidityLimit.itemHrid, firstProfitData: entry.profitData };
+            }
+        }
+        return best;
+    }
+
+    /**
+     * A row worked out again on another catalyst, valued the way the row was.
+     * @param {Object} entry - A ranking row
+     * @param {string|null} catalystHrid
+     * @returns {Object|null}
+     */
+    rowOnCatalyst(entry, catalystHrid) {
+        const { retransmute, plainProfitPerHour: _plain, marketProfitPerHour: _market, selfUse, ...row } = entry;
+        let other = rowWithCatalyst(row, catalystHrid, { shopPrices: this.shopPricesOn() });
+        if (other && selfUse) other = this.valueAsMaterials([other], entry.action)[0] ?? null;
+        if (other && retransmute) other = this.withRetransmute(other);
+        return other;
+    }
+
+    /**
+     * {@link capRow} on the catalyst the row already assumes.
+     * @param {Object} entry - A ranking row
+     * @returns {Promise<Object>}
+     */
+    async capRowAsAssumed(entry) {
         // Kept outputs are not sold, but what goes in still has to be bought
         const sells = entry.selfUse ? [] : this.rowSells(entry);
         const buys = this.rowBuys(entry);
@@ -1103,7 +1141,7 @@ class AlchemyBestItems {
         const bounded = volumeCheck ? { ...limited, volumeCheck } : limited;
         if (!entry.retransmute) return bounded;
         const { retransmute: _retransmute, plainProfitPerHour, ...row } = entry;
-        const plain = await this.capRow({ ...row, profitPerHour: plainProfitPerHour });
+        const plain = await this.capRowAsAssumed({ ...row, profitPerHour: plainProfitPerHour });
         if (plain.profitPerHour >= bounded.profitPerHour) return { ...plain, retransmuteDeclined: true };
         return { ...bounded, plainProfitPerHour: plain.profitPerHour };
     }
@@ -1382,6 +1420,11 @@ class AlchemyBestItems {
                 // nothing current left to write into.
                 this.endCheckProgress(pending);
                 if (this.cachedRankings[alchemyType] !== pending) return;
+                // A row may now buy another catalyst than the ranking read. Stock that moved during the sweep is
+                // left as a difference, so the next inventory change ranks again
+                if (this.volumeCapOn() && this.heldSignature(raw) === this.heldAtRanking[alchemyType]) {
+                    this.heldAtRanking[alchemyType] = this.heldSignature(bounded);
+                }
                 this.cachedRankings[alchemyType] = bounded;
                 if (this.modal && this.modal.style.display !== 'none' && this.currentType === alchemyType) {
                     this.renderTable();
@@ -1942,6 +1985,7 @@ class AlchemyBestItems {
      * @returns {string} Empty when there is no success rate to speak of
      */
     noCatalystHover(item, setup) {
+        if (setup === item && item.catalystInstead) return this.catalystNote(item);
         const rate = setup.profitData?.successRate;
         if (!Number.isFinite(rate)) return '';
         // A catalyst only adds success, so this holds whatever the setup was chosen on. A retransmute row's
@@ -1965,6 +2009,18 @@ class AlchemyBestItems {
             Boolean(item.profitData?.winningCatalystHrid) ||
             Boolean(unpricedOutputNote(setup.profitData));
         return otherBasis ? 'No catalyst on this setup' : 'No catalyst: one would cost more than it adds';
+    }
+
+    /**
+     * Which catalyst a row assumes where the one that paid most cannot be bought fast enough.
+     * @param {Object} item - A ranking row
+     * @returns {string} Empty for a row on its first pick
+     */
+    catalystNote(item) {
+        if (!item.catalystInstead) return '';
+        const name = (hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop();
+        const used = item.catalyst ? name(item.catalyst) : 'no catalyst';
+        return `Assumes ${used}: not enough ${name(item.catalystInstead)} can be bought.`;
     }
 
     /**
@@ -3200,7 +3256,9 @@ class AlchemyBestItems {
                 use.setAttribute('href', `${this.itemsSpriteUrl}#${symbolId}`);
                 svg.appendChild(use);
                 catTd.appendChild(svg);
-                catTd.title = CATALYST_LABELS[setup.catalyst] || symbolId;
+                catTd.title = [CATALYST_LABELS[setup.catalyst] || symbolId, setup === item && this.catalystNote(item)]
+                    .filter(Boolean)
+                    .join('\n');
             } else {
                 catTd.textContent = '\u2014';
                 catTd.style.color = '#555';
@@ -3247,7 +3305,7 @@ class AlchemyBestItems {
             const chainStepShown = chainStep !== null;
             const profitVal = Math.round(chainStepShown ? chainStep.figure : item.profitPerHour);
             profitTd.textContent = `${item.retransmute?.partial ? '≥' : ''}${formatKMB(profitVal)}`;
-            profitTd.title = this.retransmuteHover(item);
+            profitTd.title = [this.retransmuteHover(item), this.catalystNote(item)].filter(Boolean).join('\n');
             profitTd.style.cssText = `padding: 4px 8px; text-align: right; color: ${profitVal >= 0 ? '#4ade80' : '#f87171'};`;
             if (chainStepShown) {
                 profitTd.title =

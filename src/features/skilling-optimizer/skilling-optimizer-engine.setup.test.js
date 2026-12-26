@@ -8,11 +8,19 @@ import { calculateSkillPerformance, findOptimalTeas, scoreEquipmentSetup } from 
 import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
 import { rankAlchemyType } from '../alchemy/alchemy-rankings.js';
 
-const volume = vi.hoisted(() => ({ cap: null, unmeasured: [], buys: null }));
+const volume = vi.hoisted(() => ({ cap: null, unmeasured: [], buys: null, scarce: null }));
 vi.mock('../../utils/liquidity-cap.js', async (importOriginal) => ({
     ...(await importOriginal()),
     capProfitRateCached: ({ goldPerHour, buys }) => {
         volume.buys = buys;
+        // One bought item the market hardly has: whatever uses it earns a tenth
+        if (volume.scarce && buys.some((bought) => bought.itemHrid === volume.scarce)) {
+            return {
+                goldPerHour: goldPerHour / 10,
+                capped: true,
+                limit: { kind: 'buying', itemHrid: volume.scarce, note: 'limited by buying' },
+            };
+        }
         return volume.cap !== null && goldPerHour > volume.cap
             ? { goldPerHour: volume.cap, capped: true, limit: { note: 'thin' }, unmeasured: volume.unmeasured }
             : { goldPerHour, capped: false, limit: null, unmeasured: volume.unmeasured };
@@ -81,6 +89,7 @@ function listAt(prices) {
 
 beforeEach(() => {
     volume.cap = null;
+    volume.scarce = null;
     volume.unmeasured = [];
     globalThis.window ??= globalThis;
     window.Toolasha = { Market: { alchemyProfitCalculator } };
@@ -297,6 +306,35 @@ describe('what a setup earns', () => {
         volume.cap = 10;
         const held = evaluateSetup('Alchemy', setup(), 70, null, { alchemyContext: GEM, volumeCap: true });
         expect(held).toMatchObject({ goldPerHour: 10, uncappedGoldPerHour: free, liquidityLimit: { note: 'thin' } });
+    });
+
+    test('leaves a catalyst that cannot be bought, in the figure and in the tea search alike', () => {
+        const scarce = '/items/catalyst_of_decomposition';
+        listAt({ gem: 1000, dust: 900, catalyst_of_decomposition: 1, catalytic_tea: 300 });
+        const options = { alchemyContext: GEM, volumeCap: true };
+        const free = evaluateSetup('Alchemy', setup(), 70, null, options);
+        expect(free.alchemyProfitData.catalystCost.itemHrid).toBe(scarce);
+        volume.scarce = scarce;
+
+        const held = evaluateSetup('Alchemy', setup(), 70, null, options);
+
+        expect(held.assumedCatalyst).toEqual({ itemHrid: null, instead: scarce });
+        expect(held.alchemyProfitData.catalystCost.itemHrid).toBeNull();
+        expect(held.goldPerHour).toBeGreaterThan(free.goldPerHour / 2);
+        const search = findOptimalTeas(
+            'Alchemy',
+            'gold',
+            null,
+            null,
+            null,
+            { ...GEM, volumeCap: true },
+            setup().equipment,
+            null,
+            70
+        );
+        const teas = search.optimal.teas.map((entry) => entry.hrid);
+        const best = evaluateSetup('Alchemy', { ...setup(), teas }, 70, null, options);
+        expect(search.optimal.avgScore).toBeCloseTo(best.goldPerHour, 6);
     });
 
     test('names what it buys to the volume cap, the input among it', () => {

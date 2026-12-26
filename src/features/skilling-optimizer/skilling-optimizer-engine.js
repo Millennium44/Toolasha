@@ -20,8 +20,6 @@ import { resolveItemPrice, outputTaxRate } from '../../utils/profit-helpers.js';
 import { getItemPrice } from '../../utils/market-data.js';
 import { calculateDirectEnhancementCost } from '../combat-sim/direct-enhancement-cost.js';
 import { breakpointsFor } from '../../utils/enhancement-breakpoints.js';
-import { capProfitRateCached, sellsFromProfitData } from '../../utils/liquidity-cap.js';
-import { buysFromProfitData } from '../../utils/alchemy-buys.js';
 import { attachTalismanBonuses, talismanBonusesOf } from '../../utils/talisman-bonuses.js';
 
 export { getSkillActionsForDisplay, calculateSkillPerformance, findOptimalTeas, resolveActiveAlchemyItemContext };
@@ -505,7 +503,12 @@ export function evaluateSetup(
     const drunk = chosen.slice(0, getDrinkSlotCount(equipment, itemDetailMap));
     const isAlchemy = skillName.toLowerCase() === 'alchemy';
     const performance = calculateSkillPerformance(skillName, equipment, drunk, playerLevel, selectedActionHrids, {
-        alchemyContext: isAlchemy ? alchemyContext : null,
+        // The volume cap is applied where the item is priced, so a tea search can compare on the same figure
+        alchemyContext: isAlchemy
+            ? volumeCap && alchemyContext
+                ? { ...alchemyContext, volumeCap }
+                : alchemyContext
+            : null,
         useRunningAlchemy: false,
         only,
         sharedPrices,
@@ -515,19 +518,9 @@ export function evaluateSetup(
     // The representative item stands in for XP only: its gold answers a question nobody asked
     if (!alchemyContext) return { ...result, goldPerHour: 0, signedGoldPerHour: null, hasMissingPrices: false };
 
-    result.uncappedGoldPerHour = result.goldPerHour;
-    result.liquidityLimit = null;
-    result.unmeasured = [];
-    if (volumeCap && result.goldPerHour > 0) {
-        const capped = capProfitRateCached({
-            goldPerHour: result.goldPerHour,
-            sells: sellsFromProfitData(result.alchemyProfitData),
-            buys: buysFromProfitData(result.alchemyProfitData),
-        });
-        result.goldPerHour = capped.goldPerHour;
-        result.liquidityLimit = capped.capped ? capped.limit : null;
-        result.unmeasured = capped.unmeasured || [];
-    }
+    result.uncappedGoldPerHour ??= result.goldPerHour;
+    result.liquidityLimit ??= null;
+    result.unmeasured ??= [];
     return result;
 }
 

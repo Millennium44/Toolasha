@@ -838,12 +838,22 @@ class SkillingSimulatorUI {
         // Only what the player owns: an unavailable recommendation must not replace the gear compared
         const equipment = result.achievableEquipment ?? buildAchievableEquipment(result.slots, owned, null);
         const search = (goal) =>
-            findOptimalTeas(skill, goal, null, null, null, result.alchemyContext, equipment, selected, level);
+            findOptimalTeas(
+                skill,
+                goal,
+                null,
+                null,
+                null,
+                // Teas are compared on the figure shown, held to the market where it is
+                result.alchemyContext && { ...result.alchemyContext, volumeCap },
+                equipment,
+                selected,
+                level
+            );
         // No Alchemy item to price means no gold answer; skip the search
         const goldResult = !isAlchemy || result.alchemyContext ? search('gold') : null;
         const stats = { xpResult: search('xp'), goldResult };
         if (isAlchemy && goldResult?.optimal) {
-            // The search ranks teas without the market volume; the figure shown is held to it like every row above
             const teas = goldResult.optimal.teas.map((tea) => tea.hrid);
             stats.goldFigures = evaluateSetup(skill, { equipment, teas }, level, selected, {
                 alchemyContext: result.alchemyContext,
@@ -1992,6 +2002,15 @@ class SkillingSimulatorUI {
                 )
             );
             return;
+        }
+        if (figures.assumedCatalyst) {
+            const { itemHrid, instead } = figures.assumedCatalyst;
+            const used = itemHrid ? this._getItemName(itemHrid) || itemHrid : 'no catalyst';
+            container.appendChild(
+                this._makeFaintNote(
+                    `Assumes ${used}: not enough ${this._getItemName(instead) || instead} can be bought.`
+                )
+            );
         }
         if (figures.liquidityLimit) {
             const line = document.createElement('div');
