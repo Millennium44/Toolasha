@@ -588,6 +588,27 @@ describe('the ranking Analyze asks for', () => {
         expect(mocks.sims.length).toBeGreaterThan(sims);
     });
 
+    test('a Budget it cannot read is the reason given, and no ranking starts', async () => {
+        choose('set-mode', 'budget');
+        const field = section.root.querySelector('[data-role="budget"]');
+        field.value = 'lots';
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        const out = await section.rankForAnalysis(beltless());
+        expect(mocks.sims).toHaveLength(0);
+        expect(out.why).toBe(section._budgetState().error);
+        expect(section.rankingBlocker(beltless())).toBe(out.why);
+    });
+
+    test('inputs changed while it ran are named as the reason', async () => {
+        mocks.onSim = () => {
+            mocks.onSim = null;
+            choose('grade', 3);
+        };
+        const out = await section.rankForAnalysis(beltless());
+        expect(out.set).toBeNull();
+        expect(out.why).toContain('inputs changed');
+    });
+
     test('counts its sims before running', () => {
         expect(section.rankingSimEstimate(beltless())).toBeGreaterThan(10);
     });

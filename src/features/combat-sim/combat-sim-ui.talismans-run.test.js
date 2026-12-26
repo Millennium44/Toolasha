@@ -702,6 +702,9 @@ vi.mock('./talisman-line-ranking-ui.js', () => ({
             return Boolean(mocks.ranking);
         }
         stop() {}
+        rankingBlocker() {
+            return mocks.rankBlocker ?? null;
+        }
         rankingSimEstimate() {
             return 50;
         }
@@ -1172,6 +1175,30 @@ describe('Analyze with the Talismans chip', () => {
             expect(seen[0].talismanInputs.newTalismans.aim.talismans).toHaveLength(1);
         });
 
+        test('nothing to resume, or a run saved without Talismans: nothing is ranked', async () => {
+            const { CURRENT_BELT_ITEMS } = await import('../../__fixtures__/talisman-bonuses.js');
+            mocks.gameData = {
+                talismansEnabled: true,
+                talismanInfo: {},
+                talismanModifierDetailMap: {},
+                itemDetailMap: CURRENT_BELT_ITEMS,
+            };
+            mocks.editedDTOs.player1.equipment = {};
+            mocks.triedBelt = { hrid: '/items/dragon_belt', level: 0, label: 'Dragon Belt', cost: {} };
+            await resume();
+            expect(mocks.rankCalls).toEqual([]);
+            expect(mocks.prepareCalls).toEqual([]);
+            expect(ui.panel.querySelector('#mwi-csim-status').textContent).toContain('no interrupted analysis');
+
+            await stopAfterOneRow();
+            const saved = mocks.store.get(CP_KEY);
+            saved.summary.upgradeModes = ['equipment'];
+            mocks.rankCalls = [];
+            await resume();
+            expect(mocks.rankCalls).toEqual([]);
+            expect(seen).toEqual([]);
+        });
+
         test('a spare talisman sold since still refuses the resume', async () => {
             await stopAfterOneRow();
             mocks.ownedTalismans = [];
@@ -1311,9 +1338,29 @@ describe('Analyze with the Talismans chip', () => {
             test('the note above the chips counts the ranking before the run', () => {
                 mocks.rerollProblem = 'no_ranking';
                 const note = ui._talismanNoteLines().join(' ');
-                // The held talisman's own row, plus the two new ones and the ranking's sims
-                expect(note).toContain('3 belt rows to try, 53 simulations');
-                expect(note).toContain('ranking runs first: up to 50');
+                // The held talisman's own row, plus the two new ones and the ranking's sims; re-sims are on top
+                expect(note).toContain('3 belt rows to try, about 53 simulations for them, plus close-call re-sims');
+                expect(note).toContain('ranking runs first: about 50');
+                expect(note).not.toContain('up to');
+                ui.panel.querySelector('#mwi-csim-upgrade-resim').checked = false;
+                expect(ui._talismanNoteLines().join(' ')).toContain('ranking runs first: up to 50');
+            });
+
+            test('the note promises no best-set row when only the average row will be made', () => {
+                mocks.rerollProblem = 'no_ranking';
+                const note = () => ui._talismanNoteLines().join(' ');
+                expect(note()).toContain('as the best set to aim for');
+                // A ranking that cannot start is not counted either
+                mocks.rankBlocker = 'Enter a budget.';
+                expect(note()).not.toContain('best set to aim for');
+                expect(note()).not.toContain('ranking runs first');
+                mocks.rankBlocker = null;
+                const box = ui.panel.querySelector('#mwi-csim-upgrade-zones-on');
+                box.checked = true;
+                expect(note()).toContain('are tried at average rolls.');
+                box.checked = false;
+                ui._talismanRanking = null;
+                expect(note()).toContain('are tried at average rolls.');
             });
         });
 

@@ -2000,6 +2000,80 @@ describe('budget baskets A and B (#545)', () => {
         }
     });
 
+    describe('a stored open tab for basket B', () => {
+        const storedB = (B = {}, names = {}) => ({
+            v: 1,
+            active: 'B',
+            names: { A: '', B: '', ...names },
+            B: { pins: [], excludes: [], ...B },
+            saved: { A: null, B: null },
+            at: {},
+        });
+        const reload = async (record) => {
+            mocks.store.set(KEY_B(), record);
+            await rebuild();
+            ui._renderUpgradeResults(analysis());
+        };
+
+        test('empty and unnamed, shows one basket, and a pin goes to A', async () => {
+            await reload(storedB());
+            expect(tab('B')).toBeNull();
+            expect(addButton()).not.toBeNull();
+            click('pin', 'Cape');
+            await settle();
+            expect(mocks.store.get(KEY_A()).pins).toEqual([[idOf('Cape'), 'Cape']]);
+            expect(mocks.store.get(KEY_B()).B.pins).toEqual([]);
+            expect(tab('B')).toBeNull();
+        });
+
+        test('with a pin or a name, opens B as saved', async () => {
+            await reload(storedB({ pins: [[idOf('Ring'), 'Ring']] }));
+            expect(ui._activeBasket()).toBe('B');
+            expect(tab('B')).not.toBeNull();
+            expect(picks()).toContain('Ring');
+            await reload(storedB({}, { B: 'Cheap' }));
+            expect(ui._activeBasket()).toBe('B');
+            expect(tab('B').textContent).toContain('Cheap');
+        });
+
+        test('unpinning its last item keeps the tabs and stays on B', async () => {
+            await reload(storedB({ pins: [[idOf('Ring'), 'Ring']] }));
+            click('unpin', 'Ring');
+            expect(ui._activeBasket()).toBe('B');
+            expect(tab('B')).not.toBeNull();
+        });
+
+        test('arriving mid-session: empty stays hidden, filled shows its tabs', async () => {
+            ui._renderUpgradeResults(analysis());
+            mocks.store.set(KEY_B(), storedB());
+            await ui._restoreBudgetConstraints();
+            ui._renderUpgradeResults(analysis());
+            expect(tab('B')).toBeNull();
+            expect(ui._activeBasket()).toBe('A');
+            mocks.store.set(KEY_B(), storedB({ pins: [[idOf('Ring'), 'Ring']] }));
+            await ui._restoreBudgetConstraints();
+            ui._renderUpgradeResults(analysis());
+            expect(tab('B')).not.toBeNull();
+            expect(picks()).toContain('Ring');
+        });
+    });
+
+    test('× is not offered while basket B is being confirmed', async () => {
+        let land;
+        mocks.confirmResult = new Promise((resolve) => (land = resolve));
+        ui._renderUpgradeResults(analysis());
+        openTab('B');
+        confirmOpen();
+        const remove = () => container().querySelector('[data-budget-remove-basket]');
+        expect(remove().disabled).toBe(true);
+        expect(remove().title).toContain('being confirmed');
+        ui._removeSecondBasket();
+        expect(tab('B')).not.toBeNull();
+        land(done());
+        await settle();
+        expect(remove().disabled).toBe(false);
+    });
+
     test('× asks nothing for an empty second basket, and is not offered where it could not be written', async () => {
         ui._renderUpgradeResults(analysis());
         openTab('B');

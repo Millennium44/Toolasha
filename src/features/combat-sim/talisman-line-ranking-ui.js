@@ -269,7 +269,10 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
      * @returns {Promise<{set: Object|null, why?: string}>}
      */
     async rankForAnalysis(playerDTO) {
+        const before = this._result;
         if (this.rerollProblem(playerDTO) !== null) {
+            const blocker = this.rankingBlocker(playerDTO);
+            if (blocker) return { set: null, why: blocker };
             this._forAnalysis = true;
             try {
                 await this._onRun({ skipBlocked: true });
@@ -283,13 +286,38 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
                 ? { set: result.set }
                 : { set: null, why: 'The ranking found no line worth a set to aim for.' };
         }
+        // A result this call did not replace says nothing about this run
+        const ran = result && result !== before ? result : null;
         const why =
-            result?.status === 'refused' && result.message
-                ? result.message
-                : result?.status === 'stopped'
+            ran?.status === 'refused' && ran.message
+                ? ran.message
+                : ran?.status === 'stopped'
                   ? 'The Talisman lines ranking stopped before it finished.'
-                  : 'The Talisman lines ranking did not finish.';
+                  : ran?.status === 'done'
+                    ? 'The inputs changed while the Talisman lines ranking ran, so its set no longer matches them.'
+                    : 'The Talisman lines ranking did not finish.';
         return { set: null, why };
+    }
+
+    /**
+     * Why a ranking of a build cannot start now, or null when it can.
+     * @param {Object} playerDTO
+     * @returns {string|null}
+     */
+    rankingBlocker(playerDTO) {
+        const { setMode, budgetError } = this._readControls();
+        if (setMode === 'budget' && budgetError) return budgetError;
+        const ready = this._rankingReadiness(playerDTO);
+        return ready.ok ? null : ready.message;
+    }
+
+    /** `combatRankingReadiness` for a build with the tried belt on it. @private */
+    _rankingReadiness(playerDTO) {
+        const gameData = this._payload();
+        const { zoneHrid } = this.host._readUpgradeInputs();
+        const tried = this._tryBeltNow()?.tried;
+        const dto = tried ? withTriedBelt(playerDTO, tried) : playerDTO;
+        return { ...combatRankingReadiness({ gameData, playerDTO: dto, zoneHrid }), dto, gameData };
     }
 
     /**
@@ -298,12 +326,9 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
      * @returns {number}
      */
     rankingSimEstimate(playerDTO) {
-        const gameData = this._payload();
-        const { zoneHrid } = this.host._readUpgradeInputs();
-        const tried = this._tryBeltNow()?.tried;
-        const dto = tried ? withTriedBelt(playerDTO, tried) : playerDTO;
-        const ready = combatRankingReadiness({ gameData, playerDTO: dto, zoneHrid });
+        const ready = this._rankingReadiness(playerDTO);
         if (!ready.ok) return 0;
+        const { dto, gameData } = ready;
         const { grade } = this._readControls();
         const lines = talismanLines(gameData.talismanModifierDetailMap, COMBAT_TALISMAN_TYPE);
         const { valued } = checkCombatLines(lines, ready.belt, gameData, grade || 6);

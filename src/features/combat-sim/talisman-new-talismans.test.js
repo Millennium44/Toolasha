@@ -171,6 +171,29 @@ describe('what the rows cost', () => {
     });
 });
 
+describe('an Iron Cow', () => {
+    test('gets the parts listed and no coin total, even with everything listed for sale', async () => {
+        const planned = await plan(2, { ironCow: true, belt: belt(2, null, 'ironcow') });
+        for (const row of [planned.average, planned.aim]) expect(row.cost).toBeNull();
+        expect(planned.average.unpriced[0]).toBe('Belt 2');
+        expect(planned.average.unpriced[1]).toContain('12 basic_talisman_core');
+        expect(planned.aim.unpriced.at(-1)).toBe('about 20 Reforging Orb');
+        const rows = generateNewTalismanRows(DTO, gameData, inputsFor(planned, 2));
+        const sentence = talismanCostSentence(rows[1], null);
+        expect(sentence).toContain('An Iron Cow cannot buy the parts');
+        expect(sentence).not.toMatch(/market price|not priced/);
+        expect(isFreeTalismanRow(rows[0])).toBe(false);
+    });
+});
+
+describe('orbs that cannot be counted', () => {
+    test('are not blamed on the market', async () => {
+        const planned = await plan(2, { solver: { ...solver(), freshCost: async () => null } });
+        expect(planned.aim.cost).toBeNull();
+        expect(planned.aim.unpriced).toEqual(['Reforging Orbs (their count could not be worked out)']);
+    });
+});
+
 describe('the rows', () => {
     test('two rows over wearing no belt, labeled, applied with their shares', async () => {
         const rows = generateNewTalismanRows(DTO, gameData, inputsFor(await plan(2), 2));

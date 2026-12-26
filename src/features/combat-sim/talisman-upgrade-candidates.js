@@ -294,6 +294,7 @@ export function generateNewTalismanRows(playerDTO, gameData, inputs) {
             orbs: data.orbs ?? null,
             upperBound: Boolean(data.upperBound),
             referenceName: data.referenceName || null,
+            ironCow: Boolean(data.ironCow),
         },
         talismanAppearance: { talismanTypeHrid: COMBAT_TYPE, iconHrid: null, marker: null },
     });
@@ -609,7 +610,9 @@ function newTalismanSentence(candidate, cost) {
                 : 'The orbs to roll the set could not be counted.'
         );
     }
-    if (cost == null) {
+    if (made.ironCow) {
+        parts.push('An Iron Cow cannot buy the parts, so there is no coin total.');
+    } else if (cost == null) {
         const missing = made.unpriced.length ? made.unpriced.join(', ') : 'a current price';
         parts.push(`No total: not priced for ${missing}.`);
     } else {
@@ -731,7 +734,8 @@ function triedBeltRunNote(inputs) {
     const adding = Boolean(planned?.average || inputs.newTalismanSims) && held < (belt.slots || 0);
     if (adding) {
         const tried = `new talismans in ${belt.label} (${belt.costText}${belt.needs ? `; it ${belt.needs}` : ''})`;
-        const which = planned && !planned.aim ? 'at average rolls' : 'at average rolls and as the best set to aim for';
+        const averageOnly = planned ? !planned.aim : inputs.newTalismanRows === 1;
+        const which = averageOnly ? 'at average rolls' : 'at average rolls and as the best set to aim for';
         return (
             `You wear no Talisman Belt, so ${tried} are tried ${which}. ` +
             'Gains are over wearing no belt.' +

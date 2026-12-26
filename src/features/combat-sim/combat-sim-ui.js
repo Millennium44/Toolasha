@@ -237,6 +237,7 @@ import {
     wearsNoBelt,
 } from './talisman-upgrade-candidates.js';
 import { planNewTalismans } from './talisman-new-talismans.js';
+import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { makeOrbSolver } from '../talismans/talisman-ranking-view.js';
 import { getBeltSlotCount } from '../../utils/talisman-bonuses.js';
 import {
@@ -9279,6 +9280,7 @@ class CombatSimUI {
                 set: ranked.set,
                 setWhy: ranked.why,
                 solver,
+                ironCow: isIronCowCharacter(),
             });
         } catch (error) {
             console.error('[CombatSimUI] Working out the new talisman rows failed:', error);
@@ -9298,8 +9300,10 @@ class CombatSimUI {
         const section = this._talismanRanking;
         const zones = this.panel?.querySelector('#mwi-csim-upgrade-zones-on')?.checked;
         if (!section || zones) return { rows: 1, rankSims: 0 };
-        const fresh = section.rerollProblem(playerDTO) === null;
-        return { rows: 2, rankSims: fresh ? 0 : section.rankingSimEstimate(playerDTO) };
+        if (section.rerollProblem(playerDTO) === null) return { rows: 2, rankSims: 0 };
+        // A ranking that cannot start leaves the average row alone
+        if (section.rankingBlocker(playerDTO)) return { rows: 1, rankSims: 0 };
+        return { rows: 2, rankSims: section.rankingSimEstimate(playerDTO) };
     }
 
     /**
@@ -15050,15 +15054,22 @@ class CombatSimUI {
             });
             if (beltless) {
                 const pending = this._newTalismanPending(inputs, dto, gameData);
-                if (pending) inputs.newTalismanSims = pending.rows + pending.rankSims;
+                if (pending) {
+                    inputs.newTalismanSims = pending.rows + pending.rankSims;
+                    inputs.newTalismanRows = pending.rows;
+                }
+                const resim = this.panel.querySelector('#mwi-csim-upgrade-resim')?.checked;
                 const rows = generateTriedBeltRows(dto, gameData, inputs).length + (pending?.rows || 0);
                 const sims = pendingRerollEstimate(inputs);
                 const count =
                     `${formatWithSeparator(rows)} belt row${rows === 1 ? '' : 's'} to try` +
                     (pending
-                        ? `, ${formatWithSeparator(rows - pending.rows + sims)} simulations for them` +
+                        ? `, ${resim ? 'about ' : ''}${formatWithSeparator(rows - pending.rows + sims)} simulations for them` +
+                          (resim ? ', plus close-call re-sims' : '') +
                           (pending.rankSims
-                              ? ` (the Talisman lines ranking runs first: up to ${formatWithSeparator(pending.rankSims)})`
+                              ? ` (the Talisman lines ranking runs first: ${
+                                    resim ? 'about' : 'up to'
+                                } ${formatWithSeparator(pending.rankSims)})`
                               : '')
                         : '');
                 return [`Talismans: ${count}. ${talismanRunNote(inputs, 0, 0)}`];
@@ -15719,6 +15730,7 @@ class CombatSimUI {
                     // Each zone also measures the average-rolls row
                     if (this._newTalismanSlots(base.talismanInputs, measured, this._panelGameData())) {
                         base.talismanInputs.newTalismanSims = 1;
+                        base.talismanInputs.newTalismanRows = 1;
                     }
                 }
                 let total = 0;
@@ -16783,15 +16795,27 @@ class CombatSimUI {
                 if (stop) stop.style.display = 'inline-block';
                 this._setStatus('Working out the talisman reroll targets… (Stop cancels)');
                 try {
-                    const saved = resume ? await loadCheckpoint(checkpointKey, { ownerId }) : null;
-                    const targets = savedRerollTargets(saved);
-                    params.talismanInputs = await this._talismanInputsFor(
-                        playerDTOs[playerIndex],
-                        selfHrid,
-                        gameData,
-                        targets
-                    );
-                    await this._addNewTalismans(params.talismanInputs, playerDTOs[playerIndex], gameData, targets);
+                    const saved =
+                        resume && selfHrid != null && checkpointsEnabled()
+                            ? await loadCheckpoint(checkpointKey, { ownerId })
+                            : null;
+                    // Nothing to resume with talisman rows: the refusal below says so, after no work here
+                    if (!resume || saved?.summary?.upgradeModes?.includes('talisman')) {
+                        const targets = savedRerollTargets(saved);
+                        params.talismanInputs = await this._talismanInputsFor(
+                            playerDTOs[playerIndex],
+                            selfHrid,
+                            gameData,
+                            targets
+                        );
+                        // A resumed run takes the talismans it saved and never ranks
+                        await this._addNewTalismans(
+                            params.talismanInputs,
+                            playerDTOs[playerIndex],
+                            gameData,
+                            resume ? targets || {} : null
+                        );
+                    }
                 } finally {
                     if (stop) stop.style.display = 'none';
                 }
@@ -19998,7 +20022,8 @@ class CombatSimUI {
      * @private
      */
     _activeBasket() {
-        return this._budgetBasketMeta?.active === 'B' ? 'B' : 'A';
+        // The stored open tab counts only while B is in use: pins must never go into a basket that has no tab
+        return this._budgetBasketMeta?.active === 'B' && this._basketBUsed() ? 'B' : 'A';
     }
 
     /**
@@ -20020,14 +20045,20 @@ class CombatSimUI {
 
     /**
      * Whether the second basket is in use, so the tabs and the A/B comparison are drawn: it holds a pin or an
-     * exclusion, was named, is the open basket, or was opened in this panel (so a look back at A does not take the
-     * tabs away). Saved figures alone do not count: a replan used to write them for a basket nobody opened.
+     * exclusion, was named, or was opened in this panel. Once true it stays true here, so unpinning its last item or
+     * a look back at A does not take the tabs away. Neither a stored open tab nor saved figures count: a stray press
+     * on a tab, or a replan, wrote them for a basket nobody filled.
      * @private
      */
     _basketBUsed() {
         const { pins, excludes } = this._budgetConstraints('B');
-        const meta = this._basketMeta();
-        return Boolean(pins.size || excludes.size || meta.names.B || meta.active === 'B' || this._basketBOpened);
+        if (pins.size || excludes.size || this._basketMeta().names.B) this._basketBOpened = true;
+        return Boolean(this._basketBOpened);
+    }
+
+    /** Whether basket B's "Confirm together" is simulating. @private */
+    _basketBConfirming() {
+        return Boolean(this._budgetConfirmInFlight) && this._budgetConfirmInFlight.slot === 'B';
     }
 
     /** Open the second basket. @private */
@@ -20046,7 +20077,7 @@ class CombatSimUI {
      * @private
      */
     _removeSecondBasket() {
-        if (this._budgetBasketsRead !== 'ok') return;
+        if (this._budgetBasketsRead !== 'ok' || this._basketBConfirming()) return;
         const { pins, excludes } = this._budgetConstraints('B');
         const held = pins.size > 0 || excludes.size > 0;
         if (held && !confirm('Remove the second basket? Its pins and exclusions are cleared.')) return;
@@ -20919,10 +20950,15 @@ class CombatSimUI {
                 : `${base} background:transparent; color:#aaa;`;
             const title = prov ? `${prov.text}${prov.was ? `; ${prov.was} (not current)` : ''}` : '';
             // Not offered where the removal could not be written: an unread or newer record would bring B back
+            // Not while B is being confirmed, which would leave a run going for a basket that is gone
+            const confirming = this._basketBConfirming();
             const remove =
                 slot === 'B' && this._budgetBasketsRead === 'ok'
-                    ? `<button data-budget-remove-basket title="Remove the second basket"
-                        style="${base} background:transparent; color:#aaa; padding:1px 4px;">×</button>`
+                    ? `<button data-budget-remove-basket ${confirming ? 'disabled' : ''}
+                        title="${confirming ? 'Basket B is being confirmed. Remove it when that run finishes.' : 'Remove the second basket'}"
+                        style="${base} background:transparent; color:#aaa; padding:1px 4px;${
+                            confirming ? ' opacity:0.5; cursor:default;' : ''
+                        }">×</button>`
                     : '';
             return `<span style="display:inline-flex; align-items:center; gap:2px;">
                 <button data-budget-basket="${slot}" style="${style}"
@@ -21333,7 +21369,7 @@ class CombatSimUI {
         }
         const priceCache = this._confirmPriceCache(context);
         slots[slot] = { key, status: 'running', result: null, error: null };
-        const token = {};
+        const token = { slot };
         this._budgetConfirmInFlight = token;
         this._renderUpgradeResults(this._upgradeResultsData);
         let outcome;

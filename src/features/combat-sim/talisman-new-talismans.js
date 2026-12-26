@@ -13,7 +13,8 @@
  *
  * Cost: the belt, the cores to make each talisman with all its lines (market Buy price, as the core advisor prices
  * them) and, for the set, the expected orbs when the orb scale is market priced. Any part without a price makes the
- * whole cost null and names the part: never a partial sum.
+ * whole cost null and names the part: never a partial sum. An Iron Cow buys nothing, so its rows list the parts
+ * needed and carry no total.
  */
 
 import { isSpecialModifierDetail } from '../../utils/talisman-bonuses.js';
@@ -174,9 +175,19 @@ function rowData(talismans, parts, extra) {
  * @param {string} [args.setWhy] - Why there is no set
  * @param {Object|null} [args.solver] - An orb solver (`makeOrbSolver`)
  * @param {Function} [args.priceInfo]
+ * @param {boolean} [args.ironCow] - The character cannot buy from the market
  * @returns {Promise<{average: Object|null, aim: Object|null, why: string|null}>}
  */
-export async function planNewTalismans({ gameData, belt, slots, set, setWhy, solver, priceInfo = getItemPriceInfo }) {
+export async function planNewTalismans({
+    gameData,
+    belt,
+    slots,
+    set,
+    setWhy,
+    solver,
+    ironCow = false,
+    priceInfo = getItemPriceInfo,
+}) {
     const info = gameData?.talismanInfo;
     const details = gameData?.talismanModifierDetailMap;
     const pool = talismanLines(details, COMBAT_TALISMAN_TYPE);
@@ -187,11 +198,17 @@ export async function planNewTalismans({ gameData, belt, slots, set, setWhy, sol
     const odds = gradeOdds(Math.min(maxGrade, MEASURED_ODDS.freshLineGrades.cap));
     const price = (count) => freshTalismanCores(info, gameData.itemDetailMap, count, linesPerTalisman, priceInfo);
 
+    // For an Iron Cow every part is one to gather: named, never priced
+    const held = belt?.cost?.kind === 'bag' || belt?.cost?.kind === 'worn';
+    const needed = (coreText, extra = []) => [
+        { coins: null, unpriced: [...(held ? [] : [belt?.label || 'the belt']), coreText, ...extra] },
+    ];
     const made = price(slots);
-    const average = rowData(averageTalismans({ pool, odds, lines: linesPerTalisman, slots }), [beltPart(belt), made], {
-        coreText: made.coreText,
-        cores: made.cores,
-    });
+    const average = rowData(
+        averageTalismans({ pool, odds, lines: linesPerTalisman, slots }),
+        ironCow ? needed(made.coreText) : [beltPart(belt), made],
+        { coreText: made.coreText, cores: made.cores, ironCow }
+    );
 
     const planned = (set?.talismans || []).filter((t) => t?.modifiers?.length).slice(0, slots);
     if (!planned.length) {
@@ -215,16 +232,21 @@ export async function planNewTalismans({ gameData, belt, slots, set, setWhy, sol
     const weight = solver?.reference?.weight;
     const priced = solver?.scale?.scale === 'market' && Number.isFinite(weight) && weight > 0;
     const orbPart =
-        priced && orbs !== null
-            ? { coins: orbs * weight, unpriced: [] }
-            : { coins: null, unpriced: ['Reforging Orbs (no market price)'] };
+        orbs === null
+            ? { coins: null, unpriced: ['Reforging Orbs (their count could not be worked out)'] }
+            : priced
+              ? { coins: orbs * weight, unpriced: [] }
+              : { coins: null, unpriced: ['Reforging Orbs (no market price)'] };
+    const orbName = solver?.reference?.name || 'Reforging Orbs';
+    const orbNeed = orbs === null ? orbName : `about ${Math.round(orbs).toLocaleString('en-US')} ${orbName}`;
     const aim = rowData(
         planned.map((t, i) => ({
             slotIndex: i + 1,
             modifiers: t.modifiers.map((m) => ({ hrid: m.hrid, grade: m.grade })),
         })),
-        [beltPart(belt), cores, orbPart],
+        ironCow ? needed(cores.coreText, [orbNeed]) : [beltPart(belt), cores, orbPart],
         {
+            ironCow,
             coreText: cores.coreText,
             cores: cores.cores,
             orbs,
