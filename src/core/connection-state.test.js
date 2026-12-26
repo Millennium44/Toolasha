@@ -152,6 +152,24 @@ describe('ConnectionState', () => {
         expect(onReconnected).toHaveBeenCalledTimes(2);
     });
 
+    test("with no open ever seen, the last character's socket closing after a switch does not disconnect", async () => {
+        const { default: connectionState } = await import('./connection-state.js');
+        const first = { label: 'first' };
+        const second = { label: 'second' };
+        const login = messageHandlers.get('init_character_data');
+        login({}, { socket: first });
+        connectionState.handleCharacterInitialized({});
+
+        login({}, { socket: second });
+        socketHandlers.get('close')({ code: 1005, wasClean: true }, first);
+        connectionState.handleCharacterInitialized({});
+        expect(connectionState.getState()).toBe('connected');
+
+        // The socket that is live now still counts
+        socketHandlers.get('close')({ code: 1005, wasClean: true }, second);
+        expect(connectionState.getState()).toBe('disconnected');
+    });
+
     test('a login whose message was never seen here still connects', async () => {
         const { default: connectionState } = await import('./connection-state.js');
         connectionState.handleCharacterInitialized({});

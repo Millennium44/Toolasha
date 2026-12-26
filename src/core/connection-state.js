@@ -107,7 +107,11 @@ class ConnectionState {
             this.setDisconnected('socket_error', event, socket);
         });
 
-        webSocketHook.on('init_character_data', () => {
+        webSocketHook.on('init_character_data', (_data, context) => {
+            // The socket that brought the login is the live one. Where another script replaced the page's WebSocket,
+            // sockets attach late and their 'open' is never seen, so without this the previous character's socket,
+            // closing after a switch, would count as this one going down
+            if (context?.socket) this.activeSocket = context.socket;
             this.setConnected('init_character_data');
         });
     }
