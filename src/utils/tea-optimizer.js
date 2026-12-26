@@ -29,6 +29,8 @@ import {
     calculateSaleTax,
     resolveItemPrice,
 } from './profit-helpers.js';
+import { capProfitRateCached, sellsFromProfitData } from './liquidity-cap.js';
+import { buysFromProfitData, catalystBound, otherCatalysts } from './alchemy-buys.js';
 import { getItemPrice, getItemPriceInfo, getPricingMode } from './market-data.js';
 import { getProductionCostDetailed } from './enhancement-pricing.js';
 import { findProducingAction } from './production-index.js';
@@ -1064,7 +1066,7 @@ function productionOutcome(actionDetails, buffs, playerLevel, otherEfficiency, c
  * @returns {{profitPerHour: number, hasMissingPrice: boolean, catalystBonus?: number, profitData: Object|null}}
  *   Signed profit after all costs; `profitData` is null when the action could not be priced at all
  */
-function calculateAlchemyGoldPerHour(alchemyContext, buffs, actionContext = null) {
+function priceAlchemy(alchemyContext, buffs, actionContext = null) {
     const { actionType, itemHrid, enhancementLevel = 0, inputBuyOverride = null } = alchemyContext;
     const teaBonusOverride = buffs.alchemySuccess || 0;
     // Every call from this optimizer is evaluating one explicit drink candidate.
@@ -1136,6 +1138,50 @@ function calculateAlchemyGoldPerHour(alchemyContext, buffs, actionContext = null
             uncertainInput(itemHrid, enhancementLevel) ||
             uncertainInput(profitData.winningCatalystHrid),
     };
+}
+
+/**
+ * {@link priceAlchemy}, held to what the market buys and sells where the context says so (`volumeCap`), from the
+ * volumes already looked up. Where the catalyst is what cannot be bought, the other catalysts and none are priced
+ * and held too, and the best one is the answer.
+ * @param {Object} alchemyContext
+ * @param {Object} buffs
+ * @param {Object|null} [actionContext]
+ * @returns {Object} As {@link priceAlchemy}; held, with `uncappedProfitPerHour`, `liquidityLimit`, `unmeasured`,
+ *   and `assumedCatalyst` (`{itemHrid, instead}`) where the catalyst was changed
+ */
+function calculateAlchemyGoldPerHour(alchemyContext, buffs, actionContext = null) {
+    const priced = priceAlchemy(alchemyContext, buffs, actionContext);
+    if (!alchemyContext.volumeCap) return priced;
+    const hold = (figure) => {
+        const capped = capProfitRateCached({
+            goldPerHour: figure.profitPerHour,
+            sells: sellsFromProfitData(figure.profitData),
+            buys: buysFromProfitData(figure.profitData),
+        });
+        return {
+            ...figure,
+            profitPerHour: capped.capped ? capped.goldPerHour : figure.profitPerHour,
+            uncappedProfitPerHour: figure.profitPerHour,
+            liquidityLimit: capped.capped ? capped.limit : null,
+            unmeasured: capped.unmeasured || [],
+        };
+    };
+    const first = hold(priced);
+    if (!catalystBound(first.liquidityLimit)) return first;
+    let best = first;
+    const used = priced.profitData?.winningCatalystHrid || null;
+    for (const itemHrid of otherCatalysts(alchemyContext.actionType, used)) {
+        const other = alchemyProfitCalculator().restrictedToCatalyst(itemHrid, () =>
+            priceAlchemy(alchemyContext, buffs, actionContext)
+        );
+        if (!other.profitData) continue;
+        const held = hold(other);
+        if (held.profitPerHour > best.profitPerHour) {
+            best = { ...held, assumedCatalyst: { itemHrid, instead: first.liquidityLimit.itemHrid } };
+        }
+    }
+    return best;
 }
 
 /**
@@ -2731,9 +2777,17 @@ export function calculateSkillPerformance(
             teaCostPerHour: teaCost.total,
             hasMissingPrices: goldResult.hasMissingPrice || teaCost.hasMissingPrices,
             // Below 0 for an item that loses gold, which goldPerHour shows as 0
-            signedGoldPerHour: goldPerHour,
+            signedGoldPerHour: goldResult.uncappedProfitPerHour ?? goldPerHour,
             // The calculator's own result, for what it sells; null when the action could not be priced
             alchemyProfitData: goldResult.profitData,
+            ...(itemContext.volumeCap
+                ? {
+                      uncappedGoldPerHour: Math.max(0, goldResult.uncappedProfitPerHour),
+                      liquidityLimit: goldResult.liquidityLimit,
+                      unmeasured: goldResult.unmeasured,
+                      assumedCatalyst: goldResult.assumedCatalyst ?? null,
+                  }
+                : {}),
         };
     }
 

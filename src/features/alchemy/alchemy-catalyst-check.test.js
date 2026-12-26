@@ -479,21 +479,20 @@ describe('holding a press', () => {
         expect(game).toHaveBeenCalledTimes(1);
     });
 
-    test('a double-click is one gesture, not a decision', async () => {
-        press();
-        await vi.advanceTimersByTimeAsync(100);
+    test('a double-click goes ahead, and sends one action', async () => {
         press();
         expect(game).not.toHaveBeenCalled();
         expect(message()).not.toBeNull();
-        await pause();
+        await vi.advanceTimersByTimeAsync(100);
         press();
         expect(game).toHaveBeenCalledTimes(1);
+        expect(message()).toBeNull();
     });
 
     test('held Enter: the auto-repeat is one gesture however long it runs', async () => {
         pressKey();
         expect(message()).not.toBeNull();
-        // The first repeat lands about 500 ms in, past the double-click window, then about every 33 ms
+        // The first repeat lands about 500 ms in, then about every 33 ms
         await vi.advanceTimersByTimeAsync(500);
         pressKey();
         expect(game).not.toHaveBeenCalled();
@@ -525,7 +524,7 @@ describe('holding a press', () => {
         expect(game).toHaveBeenCalledTimes(1);
     });
 
-    test('the keyboard window does not slow a mouse: a second click after the double-click window goes ahead', async () => {
+    test('the keyboard window does not slow a mouse: a click after a held key goes ahead', async () => {
         pressKey();
         await pause();
         press();
@@ -1310,21 +1309,15 @@ describe('with the protected-category guard', () => {
     };
     const warning = () => document.querySelector('.mwi-alchemy-protection-warning');
 
-    /** The guard's whole cycle: refused for three seconds, then one confirming press */
+    /** The guard's whole cycle: one press held, then one confirming press */
     const runGuardCycle = async () => {
         press();
         expect(game).not.toHaveBeenCalled();
         expect(warning().textContent).toContain('Protected category');
         expect(message()).toBeNull();
 
-        // Locked: another press is refused, and still says why
         await vi.advanceTimersByTimeAsync(1000);
-        press();
-        expect(game).not.toHaveBeenCalled();
-        expect(warning()).not.toBeNull();
-
-        await vi.advanceTimersByTimeAsync(2000);
-        expect(warning().textContent).toContain('Click again to confirm');
+        expect(warning().textContent).toContain('Press again to confirm');
         press();
         expect(game).toHaveBeenCalledTimes(1);
         expect(warning()).toBeNull();

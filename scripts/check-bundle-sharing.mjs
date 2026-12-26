@@ -110,6 +110,11 @@ const SINGLE_COPY_FEATURES = new Set([
 
 const ALLOWLIST = new Map([
     [
+        'src/utils/held-stock.js',
+        // The volume cap (utils) and the alchemy tables (actions) read the one rule
+        'stateless: a constant and a pure function',
+    ],
+    [
         'src/utils/touch-target.js',
         // applyTouchTarget only writes styles on the elements passed in; it reads mobile.js, which is shared
         'stateless: styles the elements it is handed',

@@ -397,8 +397,8 @@ vi.mock('../../utils/liquidity-cap.js', () => ({
     prefetchLiquidity: async (items, onProgress) => {
         if (liquidity.prefetchHook) await liquidity.prefetchHook(onProgress);
     },
-    capProfitRate: async ({ goldPerHour, sells }) => {
-        liquidity.calls.push({ goldPerHour, sells });
+    capProfitRate: async ({ goldPerHour, sells, buys }) => {
+        liquidity.calls.push({ goldPerHour, sells, buys });
         const itemHrid = sells?.[0]?.itemHrid;
         if (itemHrid && liquidity.failFor === itemHrid) throw new Error('the pool did not answer in time');
         if (liquidity.hang) {
@@ -1002,6 +1002,39 @@ describe('the market-volume cap on the ranking', () => {
         await bestItems.withLiquidityCaps(raw);
 
         expect(raw.find((row) => row.itemHrid === '/items/charm').profitPerHour).toBe(1_000_000_000);
+    });
+});
+
+describe('the volume cap’s buying side', () => {
+    beforeEach(() => {
+        game.initClientData = {
+            itemDetailMap: { '/items/orb': { name: 'Orb', itemLevel: 10, alchemyDetail: { isCoinifiable: true } } },
+        };
+        game.items = { '/items/orb': { name: 'Orb', isTradable: true } };
+        calculator.coinify.mockReturnValue(
+            profit({
+                profitPerHour: 5000,
+                requirementCosts: [{ itemHrid: '/items/orb', count: 1 }],
+                dropRevenues: [{ itemHrid: '/items/coin', dropsPerHour: 5000 }],
+            })
+        );
+    });
+
+    test('a coinify, which sells nothing, is still asked about what it buys', async () => {
+        const [row] = await bestItems.withLiquidityCaps(bestItems.calculateRankings('coinify'));
+
+        expect(liquidity.calls[0].buys).toEqual([
+            expect.objectContaining({ itemHrid: '/items/orb', unitsPerHour: 100, held: 0 }),
+        ]);
+        expect(row.volumeCheck.items).toEqual(['/items/orb']);
+    });
+
+    test('stock bought while the table is open moves what the last ranking read', () => {
+        const rows = bestItems.calculateRankings('coinify');
+        const before = bestItems.heldSignature(rows);
+        tooltip.held['/items/orb'] = 1200;
+        expect(bestItems.heldSignature(rows)).not.toBe(before);
+        delete tooltip.held['/items/orb'];
     });
 });
 
