@@ -9,6 +9,7 @@ import dataManager from '../../core/data-manager.js';
 import { calculateEnhancement } from '../../utils/enhancement-calculator.js';
 import { MIN_PROTECT_FROM } from '../../utils/enhancement-protect-sweep.js';
 import { calculateSuccessXP, calculateFailureXP } from './enhancement-xp.js';
+import { buildFromLevelHTML, calculateFromLevel, readFromLevelInputs } from './enhance-from-level.js';
 import { benchNote, enhancementParamsFor } from './enhancement-params-source.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
@@ -445,8 +446,14 @@ class XPHCalculator {
                     style="flex:1; min-width:140px; background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder};
                     border-radius:4px; padding:3px 8px; font-size:12px;">
                 <datalist id="mwi-xph-item-list"></datalist>
+                <label style="color:#888; font-size:12px;">from +</label>
+                <input id="mwi-xph-item-from" type="number" min="0" max="${ENHANCEMENT_SOLVER_MAX_LEVEL - 1}" value="0" style="${inputStyle}">
                 <label style="color:#888; font-size:12px;">to +</label>
                 <input id="mwi-xph-item-target" type="number" min="1" max="${ENHANCEMENT_SOLVER_MAX_LEVEL}" value="${defaultMax}" style="${inputStyle}">
+                <span id="mwi-xph-item-paid-wrap" style="display:none; align-items:center; gap:8px;">
+                    <label style="color:#888; font-size:12px;">paid</label>
+                    <input id="mwi-xph-item-paid" type="text" inputmode="decimal" placeholder="market" style="${inputStyle} width:72px;">
+                </span>
                 <button id="mwi-xph-item-route" style="
                     background: ${BUTTON_LOOK.primary.rest}; color: ${GAME_COLORS.text}; border: none;
                     border-radius: var(--radius-sm, 0.25rem); padding: 5px 12px; font-size: 12px; font-weight: 600; cursor: pointer;">Route</button>
@@ -549,6 +556,11 @@ class XPHCalculator {
         const itemInput = this.panel.querySelector('#mwi-xph-item');
         itemInput.addEventListener('focus', () => this._populateItemList());
         this.panel.querySelector('#mwi-xph-item-route').addEventListener('click', () => this._showItemRoute());
+        const fromInput = this.panel.querySelector('#mwi-xph-item-from');
+        fromInput.addEventListener('input', () => {
+            const wrap = this.panel.querySelector('#mwi-xph-item-paid-wrap');
+            wrap.style.display = Number(fromInput.value) > 0 ? 'inline-flex' : 'none';
+        });
         itemInput.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') this._showItemRoute();
         });
@@ -608,6 +620,20 @@ class XPHCalculator {
             return;
         }
 
+        const asked = readFromLevelInputs({
+            from: this.panel.querySelector('#mwi-xph-item-from')?.value,
+            to: this.panel.querySelector('#mwi-xph-item-target')?.value,
+            paid: this.panel.querySelector('#mwi-xph-item-paid')?.value,
+        });
+        if (asked.error) {
+            out.innerHTML = `<div style="color:#888;">${asked.error}</div>`;
+            return;
+        }
+        if (asked.from > 0) {
+            this._showRouteFromLevel(out, hrid, asked);
+            return;
+        }
+
         const target = Math.max(
             1,
             Math.min(
@@ -625,6 +651,19 @@ class XPHCalculator {
         }
         out.innerHTML = data
             ? buildEnhancementTooltipHTML(data)
+            : '<div style="color:#888;">No route available (item not enhanceable, or game data not loaded).</div>';
+    }
+
+    /** The route for a bought +N item; see enhance-from-level.js. */
+    _showRouteFromLevel(out, hrid, { from, to, paid }) {
+        let data = null;
+        try {
+            data = calculateFromLevel(hrid, from, to, enhancementParamsFor('lab:route', hrid), { paidPrice: paid });
+        } catch (error) {
+            console.error('[XPHCalculator] Route from a level failed:', error);
+        }
+        out.innerHTML = data
+            ? buildFromLevelHTML(data, { profit: config.COLOR_TOOLTIP_PROFIT, loss: config.COLOR_TOOLTIP_LOSS })
             : '<div style="color:#888;">No route available (item not enhanceable, or game data not loaded).</div>';
     }
 
