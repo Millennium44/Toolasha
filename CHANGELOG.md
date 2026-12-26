@@ -6,6 +6,18 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Upgrades no longer count gear nobody buys as gold back
+
+When the +0 piece you wear has no buy orders, an upgrade row now counts nothing back for it, and the Cost hover says so. Its crafting cost was credited before, which could make a real cost look like a gain.
+
+### The task reroll walk leaves nearly done tasks alone
+
+A task that is 75% done or more is no longer rerolled or discarded by the walk. The summary says how many it kept for that reason.
+
+### Iron Bell: "Largest I can run" keeps 3M gold back
+
+It now holds back the same 3M gold as "Bells you can buy now", so a run no longer leaves you with nothing.
+
 ### Choose how much of the market profit/hr counts on
 
 A new setting, "Profit/hr: share of an item's daily volume you can sell (%)", covers every volume-capped profit/hr and the Goal Planner. It starts at 25%, what they already used. Craft & Enhance now uses it too instead of the full day's volume, so its hourly profit drops on slow sellers.
