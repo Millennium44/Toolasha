@@ -1516,6 +1516,15 @@ class Storage {
     }
 
     /**
+     * How many writes of this page were given up on. One counted between two calls was reported as failed and may
+     * still land.
+     * @returns {number}
+     */
+    writeTimeoutCount() {
+        return this._writeTimeouts;
+    }
+
+    /**
      * The monotonic clock, where there is one.
      *
      * `performance.now()` because the measurement is of elapsed time and

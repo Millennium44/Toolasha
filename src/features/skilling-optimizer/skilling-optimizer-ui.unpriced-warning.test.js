@@ -41,7 +41,7 @@ describe('_makeStat unpriced-material warning', () => {
 describe('what a Gold/hr stat counts', () => {
     test('says it on hover; an XP stat does not', () => {
         expect(skillingSimulatorUI._makeStat('Gold / hr', 1234, '#22c55e').title).toBe(
-            'After sell tax, average over the profitable actions, less tea cost.'
+            'For the most profitable ticked action, after sell tax and tea cost.'
         );
         expect(skillingSimulatorUI._makeStat('XP / hr', 1234, '#22c55e').title).toBe('');
     });

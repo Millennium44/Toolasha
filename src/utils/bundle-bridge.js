@@ -342,6 +342,15 @@ export function transmuteQueueWalk() {
 }
 
 /**
+ * The Open loot walk, for a custom inventory tab's "Open loot" button. It lives in the actions bundle beside the
+ * alchemy queue walk; the tab header is in the market bundle.
+ * @returns {Object|null} The walk, or null when the actions bundle is absent
+ */
+export function openLootWalk() {
+    return toolashaRoot()?.Actions?.openLootWalk || null;
+}
+
+/**
  * The Bulk Sell Assistant, for a custom inventory tab's "Bulk sell" button. It is in the same (market) bundle as
  * the tabs panel; it is reached here so the panel does not import the whole assistant.
  * @returns {Object|null} The assistant, or null when the market bundle is absent

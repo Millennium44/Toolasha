@@ -56,8 +56,8 @@ describe('headlineValueText', () => {
 const floorTitle = () => buildXpFloorSection({ status: 'no-gold', floorPercent: 90 }).firstChild.title;
 
 describe('what the gold figure counts', () => {
-    test('a skill: after sell tax and tea cost, over the profitable actions', () => {
-        expect(goldDefinition(null)).toBe('After sell tax and tea cost, average over the profitable actions.');
+    test('a skill: for the most profitable action, after sell tax and tea cost', () => {
+        expect(goldDefinition(null)).toBe('For the most profitable action here, after sell tax and tea cost.');
         expect(goldDefinition(null, 'Milk')).toBe('For this action, after sell tax and tea cost.');
     });
 

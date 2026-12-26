@@ -1113,6 +1113,7 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
                 });
                 const steps = buildWalkSteps(plan, { inventory });
                 if (steps.length === 0) return;
+                if (craftingPlanWalk.refuseStart()) return;
 
                 // Starting the walk is at least as much a commitment to the
                 // plan as clicking Buy Missing Materials: claim the same

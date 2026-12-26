@@ -84,6 +84,7 @@ vi.mock('./crafting-plan-walk.js', async () => {
                 mocks.walkActive = true;
                 return true;
             },
+            refuseStart: () => mocks.walkRefused === true,
             onStepAboutToRun: null,
             onEnd: () => () => {},
             get active() {
@@ -569,6 +570,14 @@ describe('the merged walk claim', () => {
         expect(hide).toHaveLength(1);
         expect(hide[0].count).toBe(150); // 90 + 60, not either alone and not double
         expect(mocks.started).toEqual(group.steps);
+
+        // Turned down for another walk: nothing more is claimed
+        mocks.walkRefused = true;
+        mocks.started = null;
+        expect(await taskCraftingTrain.startMergedWalk(group)).toBe(false);
+        mocks.walkRefused = false;
+        expect(mocks.reserved).toHaveLength(1);
+        expect(mocks.started).toBeNull();
     });
 
     test('a claim made mid-walk does not count leather already crafted a second time', async () => {

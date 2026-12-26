@@ -282,6 +282,24 @@ export function rankAlchemyType(type, options = {}) {
 }
 
 /**
+ * {@link rankAlchemyType}, handing control back between items (a pass is a few hundred profit calculations).
+ * @param {string} type - 'coinify' | 'decompose' | 'transmute'
+ * @param {Object} options - As {@link rankAlchemyType}
+ * @param {() => (Promise<void>|void)} breathe - Awaited between items when it returns something; may throw to abandon
+ * @returns {Promise<Array<Object>>} The same entries
+ */
+export async function rankAlchemyTypeSliced(type, options, breathe) {
+    const steps = rankAlchemyTypeSteps(type, options);
+    let step = steps.next();
+    while (!step.done) {
+        const pause = breathe();
+        if (pause) await pause;
+        step = steps.next();
+    }
+    return step.value;
+}
+
+/**
  * {@link rankAlchemyType}, one item at a time, so a caller can hand the page a frame between items.
  * @param {string} type - 'coinify' | 'decompose' | 'transmute'
  * @param {Object} [options] - As {@link rankAlchemyType}
@@ -418,8 +436,6 @@ function* collectRankings(type, method, gameData, level, shopPrices, results, un
  * @returns {string} A cache key
  */
 function stateFingerprint(priceStamp) {
-    const level = alchemyLevel();
-
     const inventory = dataManager.getInventory() || [];
     const stock = `${inventory.length}:${inventory.reduce((sum, item) => sum + (item?.count || 0), 0)}`;
 
@@ -434,6 +450,37 @@ function stateFingerprint(priceStamp) {
               .sort()
               .join(',')
         : '';
+
+    return `${environmentFingerprint(priceStamp)}|${drinks}|${gear}|${stock}`;
+}
+
+/**
+ * What {@link rankAlchemyType}'s rows depend on: the gear and drinks it costs them with (the skill's own loadout,
+ * not only what is worn), the prices and the character. The bag is left out, since a row does not read it.
+ * @returns {string} A key that moves when a ranking made earlier no longer holds
+ */
+export function alchemyRankingKey() {
+    let context = null;
+    try {
+        context = resolveActionContext('/action_types/alchemy');
+    } catch {
+        // As in the sweep itself: each calculation resolves its own
+    }
+    const gear = [...(context?.equipment?.values?.() || [])]
+        .map((item) => `${item?.itemHrid || ''}+${item?.enhancementLevel || 0}`)
+        .sort()
+        .join(',');
+    const drinks = (context?.drinks || []).map((drink) => drink?.itemHrid || '').join(',');
+    return `${environmentFingerprint(marketAPI.lastFetchTimestamp || 0)}|${rateCacheClears}|${drinks}|${gear}`;
+}
+
+/**
+ * The part of a cache key that is neither gear, drinks nor stock.
+ * @param {number} priceStamp - When the caller's market data was fetched
+ * @returns {string}
+ */
+function environmentFingerprint(priceStamp) {
+    const level = alchemyLevel();
 
     const tick = `${isPatientTickOn('buy') ? '+buyTick' : ''}${isPatientTickOn('sell') ? '+sellTick' : ''}`;
     const pricingMode = `${config.getSettingValue('profitCalc_pricingMode', 'hybrid')}${tick}`;
@@ -456,7 +503,7 @@ function stateFingerprint(priceStamp) {
     // `priceVersion`, and both move a rate
     const priceVersion = marketAPI.priceVersion || 0;
 
-    return `${character}|${level}|${priceStamp}:${priceVersion}|${drinks}|${gear}|${stock}|${pricingMode}|${getCapeBaseValueMode()}|${house}|${community}|${talismanVersion}`;
+    return `${character}|${level}|${priceStamp}:${priceVersion}|${pricingMode}|${getCapeBaseValueMode()}|${house}|${community}|${talismanVersion}`;
 }
 
 /**
