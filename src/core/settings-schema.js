@@ -3719,7 +3719,7 @@ export const settingsGroups = {
                 min: 0,
                 max: 20,
                 step: 1,
-                help: 'Beacons the beacon planner places on the floor in view, sited to cover a revealed path to the exit first, a second independent route next, and the most rooms with what is left — 0 uses the fewest that cover a path, which every new floor resets to',
+                help: 'Beacons the beacon planner places on the floor in view, sited to cover a revealed path to the exit first. New floors start at your usual count there (needs the run ledger), else 0, the fewest that cover a path',
                 requires: 'labyrinthClearRate',
             },
             labyrinthBeaconPlanFor: {

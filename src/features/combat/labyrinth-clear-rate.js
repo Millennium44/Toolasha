@@ -138,6 +138,7 @@ import { labyrinthCratesInForce, labyrinthRunStamp } from '../../utils/labyrinth
 import { readScopedChecked } from '../../utils/character-key.js';
 import { getLiveFloor, isLedgerRecording } from './labyrinth-live-floor.js';
 import { judgeSkip, SKIP_BEACONS_MAX_DEFAULT } from './labyrinth-skip-beacons.js';
+import { usualBeacons } from './labyrinth-beacon-usual.js';
 
 /**
  * Re-exported from the modules they now live in, so importers that have always
@@ -248,8 +249,8 @@ const HEADER_NEXT_CLASS = 'mwi-labyrinth-header-next';
 /** Room kept between the board and whatever it was pulled up beside */
 const BOARD_LIFT_GAP_PX = 4;
 const BEACON_COUNT_TITLE =
-    'Beacons to place on this floor — 0 uses the fewest that cover a path to the exit, and every ' +
-    'new floor starts back there';
+    'Beacons to place on this floor. Each new floor starts at your usual count there, or automatic (the fewest ' +
+    'that cover a path to the exit) when too few runs are recorded. Type 0 for automatic on this floor.';
 /** Width of the step buttons, so a changing label never moves the controls beside them */
 const STEP_BUTTON_WIDTH_PX = 140; // longest: "Next ▸ shroud 12,12", "Use beacon ▸ 12,12", "Beacon room 12,12"
 /** Fixed widths of the toolbar's other buttons whose label changes, for the same reason (bold 11 px text) */
@@ -931,6 +932,7 @@ class LabyrinthClearRate {
             this._skipHistory = null;
             this._skipHistoryFailed = null;
             this._skipLatch = null;
+            this._beaconMinChosen = null;
             this.combatCache.clear();
             this._combatCacheMeta.clear();
             this._combatCacheLoaded = false;
@@ -3860,6 +3862,14 @@ class LabyrinthClearRate {
             const n = Math.min(20, Math.max(0, Math.floor(Number(beaconInput.value) || 0)));
             beaconInput.value = String(n);
             config.setSettingValue('labyrinthBeaconCount', n);
+            this._beaconMinChosen =
+                n === 0
+                    ? {
+                          floor: this.currentFloor,
+                          run: this.beaconRunStamp(),
+                          characterId: dataManager.getCurrentCharacterId() ?? null,
+                      }
+                    : null;
             this.markBeaconCountManual(beaconInput);
         });
         beaconInput.addEventListener('input', () => {
@@ -3875,13 +3885,15 @@ class LabyrinthClearRate {
         ) {
             this.showAutoBeaconCount(shown.value, shown.used, beaconInput);
         }
+        this.applyBeaconUsual({ input: beaconInput });
 
         // One click back to the automatic count, rather than spinning the field
         // down to zero a step at a time
         const beaconAutoButton = document.createElement('button');
         beaconAutoButton.className = `${TILE_CONTROLS_CLASS}-beacon-auto`;
         beaconAutoButton.textContent = '⟲';
-        beaconAutoButton.title = 'Back to the fewest beacons that cover a path to the exit (min)';
+        beaconAutoButton.title =
+            'Back to your usual count on this floor, or the fewest beacons that cover a path when none is recorded';
         beaconAutoButton.style.cssText =
             'width:20px; height:20px; padding:0; border:0; border-radius:5px; background:rgba(29,158,131,0.6); ' +
             'color:#fff; font-size:12px; font-weight:700; line-height:1; cursor:pointer;';
@@ -4945,6 +4957,7 @@ class LabyrinthClearRate {
                 // A read that failed is "could not be read", never an empty history; the next press tries once more
                 this._skipHistory = runs ? { characterId, run, runs } : null;
                 this._skipHistoryFailed = runs ? null : { characterId, run };
+                this.applyBeaconUsual({ replan: true });
                 this.refreshStepButtons();
             });
     }
@@ -7115,6 +7128,94 @@ class LabyrinthClearRate {
             '. Type a number to set your own; ⟲ goes back to automatic.';
     }
 
+    /** The run the beacon count belongs to */
+    beaconRunStamp() {
+        return this._runStamp || labyrinthRunStamp(findLabyrinthPanel()?.props?.characterLabyrinth?.startedAt);
+    }
+
+    /** Whether the player typed 0 on this floor: the fewest that cover a path, not their usual */
+    beaconMinChosen() {
+        const chosen = this._beaconMinChosen;
+        return (
+            !!chosen &&
+            chosen.floor === this.currentFloor &&
+            chosen.run === this.beaconRunStamp() &&
+            chosen.characterId === (dataManager.getCurrentCharacterId() ?? null)
+        );
+    }
+
+    /**
+     * The player's usual beacon count on the floor in view (see labyrinth-beacon-usual.js), from this character's
+     * run ledger. Starts the read when it has not been made for this run and returns null until it lands.
+     * @returns {{value: number, runs: number}|null}
+     */
+    beaconUsual() {
+        if (!config.getSetting('labyrinthRunLedger') || !this.currentFloor || !this.roomData?.length) return null;
+        const run = this.beaconRunStamp();
+        if (!run) return null;
+        const characterId = dataManager.getCurrentCharacterId() ?? null;
+        const history = this._skipHistory;
+        if (history && history.characterId === characterId && history.run === run) {
+            return usualBeacons(history.runs, this.currentFloor);
+        }
+        const failed = this._skipHistoryFailed;
+        if (!(failed && failed.characterId === characterId && failed.run === run)) {
+            this.loadSkipHistory(characterId, run);
+        }
+        return null;
+    }
+
+    /**
+     * Put the usual in the count field while the player has set nothing for this floor. The setting stays 0, so
+     * the number is never taken for one they typed.
+     * @param {Object} [options]
+     * @param {boolean} [options.replan] - Redraw a plan already on the map (the history arrived after it)
+     * @param {HTMLInputElement|null} [options.input] - The field; looked up in the page when omitted
+     */
+    applyBeaconUsual({ replan = false, input = document.querySelector(`.${TILE_CONTROLS_CLASS}-beacon-count`) } = {}) {
+        if (Math.floor(Number(config.getSettingValue('labyrinthBeaconCount', 0)) || 0) > 0) return;
+        if (this.beaconMinChosen()) return;
+        // A number being typed is not in the setting yet
+        if (input && !this.beaconCountIsAuto(input) && Number(input.value) !== 0) return;
+        const usual = this.beaconUsual();
+        if (!usual) return;
+        const held = this.planningSupplies(this.getSupplyCounts()).beacon;
+        if (held === 0) return;
+        const staged = this._stagedBeaconPlan;
+        const flat = this.roomData.flat();
+        const mine =
+            staged?.floor === this.currentFloor &&
+            staged.n === flat.length &&
+            staged.characterId === (dataManager.getCurrentCharacterId() ?? null);
+        // Counted as the planner counts it: beacons placed since the last draw are included
+        const revealed = flat.map((room, i) => i === 0 || isRoomRevealed(room));
+        const used = beaconsUsedOnFloor(revealed, mine ? staged : null).placedBefore;
+        const shown = Math.min(20, usual.value, held === null ? 20 : used + held);
+        this.showUsualBeaconCount(shown, usual, input);
+        if (replan) this.rerunBeaconPlanIfShown();
+    }
+
+    /**
+     * Show a count that comes from the player's usual, and say where it comes from.
+     * @param {number} value - The count shown
+     * @param {{value: number, runs: number}} usual
+     * @param {HTMLInputElement|null} input
+     */
+    showUsualBeaconCount(value, usual, input) {
+        if (!input) return;
+        input.value = String(value);
+        input.dataset.autoShown = String(value);
+        input.style.fontStyle = 'italic';
+        const source = `your usual on this floor: ${usual.value}, from ${usual.runs} runs`;
+        const why =
+            value > usual.value
+                ? `${value} here, the fewest that reach the exit (${source})`
+                : value < usual.value
+                  ? `${value} here, all you have (${source})`
+                  : `Your${source.slice(4)}`;
+        input.title = `${why}. Type a number to set your own; 0 uses the fewest that cover a path.`;
+    }
+
     /**
      * Compute and highlight beacon placements — the fewest beacons, or the
      * count set for this floor, put where they cover a path to the exit first,
@@ -7140,35 +7241,23 @@ class LabyrinthClearRate {
 
         const countInput = document.querySelector(`.${TILE_CONTROLS_CLASS}-beacon-count`);
         // The automatic count shown in the field is the planner's answer, not a request
-        const requested = this.beaconCountIsAuto(countInput)
+        const asked = this.beaconCountIsAuto(countInput)
             ? 0
             : Math.min(20, Math.max(0, Math.floor(Number(countInput?.value) || 0)));
         // The input keeps what was asked for — clamping the field itself would
         // lose the request the moment a beacon is spent, and it is the setting
         // the user chose, not a reading of the bag
-        if (countInput && requested > 0) {
-            countInput.value = String(requested);
+        if (countInput && asked > 0) {
+            countInput.value = String(asked);
             this.markBeaconCountManual(countInput);
         }
-        config.setSettingValue('labyrinthBeaconCount', requested);
+        config.setSettingValue('labyrinthBeaconCount', asked);
 
         // 0 means "the fewest that open a corridor", which is a question about
         // the floor rather than a number to be clamped; the answer is checked
         // against what is held once the plan comes back.
         const supplies = this.getSupplyCounts();
-        const budget = requested > 0 ? clampToOwned(requested, supplies.beacon, supplies.known) : null;
-        // What a set count was clamped against, so a later change in the beacons held can re-plan it
         const heldBeacons = this.planningSupplies(supplies).beacon;
-        this._beaconDrawBudget =
-            budget && heldBeacons !== null
-                ? {
-                      floor: this.currentFloor,
-                      characterId: dataManager.getCurrentCharacterId() ?? null,
-                      clamped: budget.clamped,
-                      owned: budget.owned,
-                  }
-                : null;
-        const count = budget ? budget.effective : 0;
 
         const revealed = flat.map((room, i) => i === 0 || isRoomRevealed(room));
 
@@ -7185,6 +7274,37 @@ class LabyrinthClearRate {
             priorStaged.characterId === characterId
                 ? priorStaged
                 : null;
+        const usedBefore = beaconsUsedOnFloor(revealed, prior).placedBefore;
+        const { options, pathFirst } = this.readBeaconPlanSettings();
+
+        // With nothing set for this floor the player's usual there is the count: never fewer than the way out
+        // needs, never more than is held. It is not a count they set, so nothing warns when it is cut.
+        const usual = asked === 0 && !this.beaconMinChosen() && heldBeacons !== 0 ? this.beaconUsual() : null;
+        let requested = asked;
+        let cut = false;
+        if (usual) {
+            const needed = computeBeaconPlan(revealed, cols, 0, options)?.minNeeded;
+            const wanted = Math.max(usual.value, Number.isFinite(needed) && needed > 0 ? usedBefore + needed : 0);
+            requested = Math.min(20, wanted, heldBeacons === null ? 20 : usedBefore + heldBeacons);
+            cut = requested < wanted;
+        }
+        const budget = usual
+            ? { requested, effective: requested, owned: heldBeacons, clamped: false }
+            : requested > 0
+              ? clampToOwned(requested, supplies.beacon, supplies.known)
+              : null;
+        // What a count was clamped against, so a later change in the beacons held can re-plan it
+        this._beaconDrawBudget =
+            budget && heldBeacons !== null
+                ? {
+                      floor: this.currentFloor,
+                      characterId: dataManager.getCurrentCharacterId() ?? null,
+                      clamped: budget.clamped || cut,
+                      owned: budget.owned,
+                  }
+                : null;
+        const count = budget ? budget.effective : 0;
+        if (usual) this.showUsualBeaconCount(requested, usual, countInput);
         this.clearBeaconOverlays();
         if (budget?.clamped && count === 0) {
             const word = remainingWord(supplies.runActive);
@@ -7192,12 +7312,10 @@ class LabyrinthClearRate {
             this.setTileStatus(`No beacons ${word} — ${requested} set / 0 ${word}${none ? ` · ${none}` : ''}`, true);
             return;
         }
-        const { options, pathFirst } = this.readBeaconPlanSettings();
         const optionsKey = beaconOptionsKey(options, pathFirst);
         // A set count is the floor's own total, so the beacons already used on this floor come off
         // it before anything is drawn (the staged path does the same in stageBeaconPlan). Zero is
         // the automatic minimum, so an exhausted count is handled apart from a count of zero.
-        const usedBefore = beaconsUsedOnFloor(revealed, prior).placedBefore;
         const exhausted = requested > 0 && usedBefore >= requested;
         const planCount = count > 0 && !exhausted ? Math.min(count, requested - usedBefore) : count;
         const plan = computeBeaconPlan(revealed, cols, planCount, options);
@@ -7234,7 +7352,8 @@ class LabyrinthClearRate {
             this.setTileStatus(
                 plan.feasible && plan.minNeeded === 0
                     ? 'Path to the exit is already revealed — no beacons needed'
-                    : `All ${requested} beacons set for this floor are used — raise the count to plan more`
+                    : `All ${requested} beacons ${usual ? 'you usually place on' : 'set for'} this floor are used — ` +
+                          'raise the count to plan more'
             );
         };
         if (!plan.feasible) {
@@ -7522,8 +7641,8 @@ class LabyrinthClearRate {
     }
 
     /**
-     * Put the beacon count back to the automatic "fewest that cover a path to
-     * the exit" mode.
+     * Put the beacon count back to the floor's default: the player's usual there,
+     * or else the automatic "fewest that cover a path to the exit" mode.
      *
      * A count answers a question about the floor in front of you — how many
      * beacons this map is worth — so it is a per-floor override rather than a
@@ -7535,18 +7654,25 @@ class LabyrinthClearRate {
      */
     resetBeaconCountToAuto(announce = false) {
         const current = Math.max(0, Math.floor(Number(config.getSettingValue('labyrinthBeaconCount', 0)) || 0));
+        const minChosen = this.beaconMinChosen();
         config.setSettingValue('labyrinthBeaconCount', 0);
         const countInput = document.querySelector(`.${TILE_CONTROLS_CLASS}-beacon-count`);
         this._beaconAutoShown = null;
+        this._beaconMinChosen = null;
         if (countInput) {
             countInput.value = '0';
             this.markBeaconCountManual(countInput);
         }
+        this.applyBeaconUsual({ input: countInput });
         if (announce) {
+            const usual = this.beaconUsual();
+            const changed = current > 0 || minChosen;
             this.setTileStatus(
-                current > 0
-                    ? 'Beacon count back to the fewest that cover a path (min)'
-                    : 'Already on the fewest that cover a path (min)'
+                usual
+                    ? `Beacon count ${changed ? 'back to' : 'already on'} your usual on this floor (${usual.value})`
+                    : changed
+                      ? 'Beacon count back to the fewest that cover a path (min)'
+                      : 'Already on the fewest that cover a path (min)'
             );
         }
         return current > 0;
