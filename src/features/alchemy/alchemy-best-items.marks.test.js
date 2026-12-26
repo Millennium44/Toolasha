@@ -608,7 +608,7 @@ describe('the "volume unknown" mark', () => {
         expect(bestItems.modal.querySelectorAll('[data-mwi-volume-unknown]')).toHaveLength(0);
         expect(bestItems.modal.querySelectorAll('[data-mwi-volume-unread]')).toHaveLength(1);
         expect(unread().textContent).toBe(
-            'Market volume could not be read for most of what this table sells, so Profit/hr here may not be ' +
+            'Market volume could not be read for most of what this table trades, so Profit/hr here may not be ' +
                 'checked against how much the market trades.'
         );
     });

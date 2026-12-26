@@ -10,6 +10,7 @@ import dataManager from '../../core/data-manager.js';
 import { isAlchemyContextApplicable, resolveActiveAlchemyItemContext } from '../../utils/tea-optimizer.js';
 import alchemyBestItems from '../alchemy/alchemy-best-items.js';
 import { shopUnitPrice } from '../alchemy/alchemy-rankings.js';
+import { watchedStockMoved } from '../../utils/alchemy-buys.js';
 
 export const ALCHEMY_ACTION_TYPES = ['decompose', 'coinify', 'transmute', 'unrefine'];
 /** What Best Items ranks; it has no Unrefine table */
@@ -80,7 +81,10 @@ export class AlchemyBasis {
     }
 
     _held(selectedActionHrids) {
-        return this.answer?.key === this._key(selectedActionHrids) ? this.answer : null;
+        const answer = this.answer;
+        // Stock bought or used up moves the buying limit, so an answer that leaned on it no longer holds
+        if (answer?.key !== this._key(selectedActionHrids) || watchedStockMoved(answer.watch)) return null;
+        return answer;
     }
 
     /** @returns {boolean} Whether the last ranking for these inputs threw */

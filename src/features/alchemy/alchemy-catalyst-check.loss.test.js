@@ -295,16 +295,14 @@ describe('a press that loses coins', () => {
         expect(lines()[0]).toContain(`${tab} grandmaster magic charm +7 loses 52.00M/hr`);
     });
 
-    test('a double-click and a held Enter key stay one press', async () => {
+    test('a double-click goes ahead', () => {
         press();
-        press();
-        await vi.advanceTimersByTimeAsync(500);
-        pressKey();
-        pressKey();
         expect(game).not.toHaveBeenCalled();
+        press();
+        expect(game).toHaveBeenCalledTimes(1);
+    });
 
-        game.mockClear();
-        await vi.advanceTimersByTimeAsync(61_000);
+    test('a held Enter key stays one press', async () => {
         pressKey();
         await vi.advanceTimersByTimeAsync(500);
         pressKey();
@@ -422,13 +420,12 @@ describe('a press that loses coins', () => {
             await protection.initialize();
         });
 
-        test("the guard's own warning says the loss through both of its steps, with no press more", () => {
+        test("the guard's own warning says the loss, with no press more", () => {
             press();
-            expect(warning()).toMatch(/Unlocks in 3s.*Decompose grandmaster magic charm loses .*per action\./);
+            expect(warning()).toMatch(
+                /Press again to confirm\..*Decompose grandmaster magic charm loses .*per action\./
+            );
             expect(message()).toBeNull();
-
-            vi.advanceTimersByTime(3100);
-            expect(warning()).toMatch(/Click again to confirm\..*loses /);
 
             press();
             expect(game).toHaveBeenCalledTimes(1);
@@ -449,14 +446,14 @@ describe('a press that loses coins', () => {
         ])('says only its own words when %s', (_name, change) => {
             change();
             press();
-            expect(warning()).toBe('Protected category (Equipment)! Unlocks in 3s...');
+            expect(warning()).toBe('Protected category (Equipment)! Press again to confirm.');
         });
 
         test('still holds the press when the figure cannot be worked out', () => {
             live('decompose', new Error('no figure'));
             press();
             expect(game).not.toHaveBeenCalled();
-            expect(warning()).toBe('Protected category (Equipment)! Unlocks in 3s...');
+            expect(warning()).toBe('Protected category (Equipment)! Press again to confirm.');
         });
     });
 
@@ -646,11 +643,11 @@ describe('the two settings', () => {
         expectThrough();
     });
 
-    test('the loss setting is off by default, declares prices, and its help states the threshold', () => {
+    test('the loss setting is on by default, declares prices, and its help states the threshold', () => {
         const definition = Object.values(settingsGroups).find((group) => group.settings.alchemyLossCheck).settings
             .alchemyLossCheck;
 
-        expect(definition.default).toBe(false);
+        expect(definition.default).toBe(true);
         expect(definition.needsPrices).toBe(true);
         expect(definition.help.length).toBeLessThanOrEqual(300);
         expect(definition.help).toContain('10K coins an hour or more');

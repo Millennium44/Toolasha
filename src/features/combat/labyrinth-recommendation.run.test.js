@@ -346,6 +346,38 @@ describe('Recommend run over skilling and combat rooms', () => {
         });
     });
 
+    describe('Fill on a client that is not in English', () => {
+        const press = async (label, { open = false, className = '' } = {}) => {
+            const cell = document.createElement('div');
+            cell.className = 'LabyrinthPanel_skipThreshold_abc';
+            const button = document.createElement('button');
+            button.textContent = label;
+            button.className = className;
+            const input = document.createElement('input');
+            input.value = 'x';
+            cell.append(button);
+            if (open) cell.append(input);
+            document.body.appendChild(cell);
+            vi.spyOn(panel, 'extractRoomHrid').mockReturnValue('/skills/milking');
+            vi.spyOn(panel, 'getCurrentRecommendation').mockReturnValue({ threshold: 4 });
+            panel.onSkipEditClick({ target: button });
+            if (!open) cell.append(input);
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            cell.remove();
+            return input.value;
+        };
+
+        test('fills from the Chinese label, or any game button while no input is open', async () => {
+            expect(await press('编辑', { open: true })).toBe('4');
+            expect(await press('Bearbeiten')).toBe('4');
+        });
+
+        test('leaves Save, Cancel and our own buttons alone', async () => {
+            expect(await press('保存', { open: true })).toBe('x');
+            expect(await press('Best', { className: 'mwi-labyrinth-best' })).toBe('x');
+        });
+    });
+
     describe('readers while a run has seen its inputs change', () => {
         const cellOf = (hrid) => document.querySelector(`[data-hrid="${hrid}"]`);
         const autofill = async (hrid) => {
