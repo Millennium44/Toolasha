@@ -43,6 +43,9 @@ function isFastOpener(hrid) {
  */
 export const EXPOSED_BUFF_TYPE = '/buff_types/toolasha_exposed';
 
+/** What a Provoke caster carries: whoever attacks it is exposed. It moves no stat of the holder's own. */
+const EXPOSE_BUFF_TYPE = '/buff_types/expose';
+
 /** Every buff type a stat rebuild reads, each with a fixed slot in the total arrays below */
 const FOLDED_BUFFS = [
     'stamina_level',
@@ -88,15 +91,17 @@ const FOLDED_BUFFS = [
 ];
 const SLOT = Object.fromEntries(FOLDED_BUFFS.map((name, index) => [name, index]));
 const EXPOSED_SLOT = FOLDED_BUFFS.length;
+const EXPOSE_SLOT = EXPOSED_SLOT + 1;
 const SLOT_OF = new Map([
     ...FOLDED_BUFFS.map((name, index) => [`/buff_types/${name}`, index]),
     [EXPOSED_BUFF_TYPE, EXPOSED_SLOT],
+    [EXPOSE_BUFF_TYPE, EXPOSE_SLOT],
 ]);
 
 // Totals per slot for the unit being rebuilt. Shared by every unit: a rebuild fills and reads them in one go.
-const ratioTotal = new Float64Array(EXPOSED_SLOT + 1);
-const flatTotal = new Float64Array(EXPOSED_SLOT + 1);
-const buffCount = new Uint8Array(EXPOSED_SLOT + 1);
+const ratioTotal = new Float64Array(EXPOSE_SLOT + 1);
+const flatTotal = new Float64Array(EXPOSE_SLOT + 1);
+const buffCount = new Uint8Array(EXPOSE_SLOT + 1);
 
 /**
  * Put the stats a rebuild adds buffs onto back to their unbuffed values; the rest never move during a run.
@@ -348,11 +353,21 @@ class CombatUnit {
     permanentBuffs = {};
     zoneBuffs = {};
     extraBuffs = {};
-    /** The buffs the stats were last built from (see `refreshCombatDetails`) */
+    /**
+     * `combatBuffs` as parallel arrays in the same order, so a rebuild need not walk the object. The engine's own
+     * writes keep them in step (`_writeBuff`, `_dropBuff`). A new map is noticed by itself; a buff written by hand into
+     * the same map is seen only by the next direct `updateCombatDetails` or `refreshCombatDetails`, so call one after.
+     */
+    _foldedKeys = [];
+    _foldedSlots = [];
     _foldedTypes = [];
     _foldedRatios = [];
     _foldedFlats = [];
     _foldedCount = 0;
+    /** The `combatBuffs` object the arrays were read from; another one means they have to be read again */
+    _foldedMap = null;
+    /** Set for the length of a rebuild whose buffs are already in the arrays */
+    _foldFromArrays = false;
     /** Whether the stats still match those buffs; false forces a rebuild */
     _statsFresh = false;
     furyAmount = 0;
@@ -363,34 +378,134 @@ class CombatUnit {
     constructor() {}
 
     /**
-     * Total every active buff by type into the shared scratch arrays, and note what was read.
+     * Total every active buff by type into the shared scratch arrays.
      *
-     * The note (`_foldedTypes`, `_foldedRatios`, `_foldedFlats`) is what `refreshCombatDetails` compares the buffs
-     * against. The totals are only good until the next unit's rebuild, so read them straight after.
+     * The buffs are read off `combatBuffs` into the unit's own arrays first, unless `_rebuild` vouches for those.
+     * The totals are only good until the next unit's rebuild, so read them straight after.
      * @private
      */
     _foldBuffs() {
+        if (!this._foldFromArrays) this._readBuffs();
         ratioTotal.fill(0);
         flatTotal.fill(0);
         buffCount.fill(0);
-        const types = this._foldedTypes;
+        const slots = this._foldedSlots;
         const ratios = this._foldedRatios;
         const flats = this._foldedFlats;
-        let count = 0;
-        for (const key in this.combatBuffs) {
-            const buff = this.combatBuffs[key];
-            types[count] = buff.typeHrid;
-            ratios[count] = buff.ratioBoost;
-            flats[count] = buff.flatBoost;
-            count++;
-            const slot = SLOT_OF.get(buff.typeHrid);
-            if (slot === undefined) continue;
-            ratioTotal[slot] += buff.ratioBoost;
-            flatTotal[slot] += buff.flatBoost;
+        const count = this._foldedCount;
+        for (let i = 0; i < count; i++) {
+            const slot = slots[i];
+            if (slot === -1) continue;
+            ratioTotal[slot] += ratios[i];
+            flatTotal[slot] += flats[i];
             buffCount[slot]++;
         }
-        this._foldedCount = count;
         this._statsFresh = true;
+    }
+
+    /**
+     * Read `combatBuffs` into the parallel arrays, in order.
+     * @private
+     */
+    _readBuffs() {
+        let count = 0;
+        for (const key in this.combatBuffs) this._noteBuff(count++, key, this.combatBuffs[key]);
+        this._foldedCount = count;
+        this._foldedMap = this.combatBuffs;
+    }
+
+    /** @private */
+    _noteBuff(index, key, buff) {
+        this._foldedKeys[index] = key;
+        this._foldedSlots[index] = SLOT_OF.get(buff.typeHrid) ?? -1;
+        this._foldedTypes[index] = buff.typeHrid;
+        this._foldedRatios[index] = buff.ratioBoost;
+        this._foldedFlats[index] = buff.flatBoost;
+    }
+
+    /**
+     * Where a buff sits in the arrays, or -1. Searched from the end: what comes and goes is added after the
+     * permanent buffs.
+     * @param {string} key - Its key in `combatBuffs`
+     * @returns {number}
+     * @private
+     */
+    _buffIndex(key) {
+        const keys = this._foldedKeys;
+        for (let i = this._foldedCount - 1; i >= 0; i--) if (keys[i] === key) return i;
+        return -1;
+    }
+
+    /**
+     * Whether this unit surely holds no expose buff, asked on every attack against it. False when unsure.
+     * @returns {boolean}
+     */
+    lacksExpose() {
+        return this._foldedMap === this.combatBuffs && !this._foldedSlots.includes(EXPOSE_SLOT);
+    }
+
+    /**
+     * Put a buff into `combatBuffs` and the arrays. The stats go stale only when what they read moved. Call
+     * `_settleBuffs` once every write of the change is in.
+     * @param {string} key - Its key in `combatBuffs`
+     * @param {Object} buff - The buff
+     * @private
+     */
+    _writeBuff(key, buff) {
+        this.combatBuffs[key] = buff;
+        if (this._foldedMap !== this.combatBuffs) return;
+        const index = this._buffIndex(key);
+        if (index === -1) {
+            this._noteBuff(this._foldedCount++, key, buff);
+        } else {
+            if (
+                this._foldedTypes[index] === buff.typeHrid &&
+                this._foldedRatios[index] === buff.ratioBoost &&
+                this._foldedFlats[index] === buff.flatBoost
+            ) {
+                return;
+            }
+            this._noteBuff(index, key, buff);
+        }
+        this._statsFresh = false;
+    }
+
+    /**
+     * Take a buff out of `combatBuffs` and the arrays (see `_writeBuff`).
+     * @param {string} key - Its key in `combatBuffs`
+     * @private
+     */
+    _dropBuff(key) {
+        delete this.combatBuffs[key];
+        if (this._foldedMap !== this.combatBuffs) return;
+        const index = this._buffIndex(key);
+        if (index === -1) return;
+        const last = --this._foldedCount;
+        for (let i = index; i < last; i++) {
+            this._foldedKeys[i] = this._foldedKeys[i + 1];
+            this._foldedSlots[i] = this._foldedSlots[i + 1];
+            this._foldedTypes[i] = this._foldedTypes[i + 1];
+            this._foldedRatios[i] = this._foldedRatios[i + 1];
+            this._foldedFlats[i] = this._foldedFlats[i + 1];
+        }
+        this._statsFresh = false;
+    }
+
+    /**
+     * Rebuild the stats if the writes since the last rebuild moved them.
+     * @private
+     */
+    _settleBuffs() {
+        if (this._foldedMap !== this.combatBuffs) {
+            this.refreshCombatDetails();
+        } else if (!this._statsFresh) {
+            this._foldFromArrays = true;
+            try {
+                this.updateCombatDetails();
+            } finally {
+                this._foldFromArrays = false;
+            }
+        }
     }
 
     /**
@@ -406,7 +521,7 @@ class CombatUnit {
         if (buffCount[slot] === 1) return base + flatTotal[slot] + base * ratioTotal[slot];
         let value = base;
         for (let i = 0; i < this._foldedCount; i++) {
-            if (SLOT_OF.get(this._foldedTypes[i]) !== slot) continue;
+            if (this._foldedSlots[i] !== slot) continue;
             value += this._foldedFlats[i];
             value += base * this._foldedRatios[i];
         }
@@ -425,7 +540,7 @@ class CombatUnit {
         if (buffCount[slot] === 1) return base + base * ratioTotal[slot] + flatTotal[slot];
         let value = base;
         for (let i = 0; i < this._foldedCount; i++) {
-            if (SLOT_OF.get(this._foldedTypes[i]) !== slot) continue;
+            if (this._foldedSlots[i] !== slot) continue;
             value += base * this._foldedRatios[i];
             value += this._foldedFlats[i];
         }
@@ -449,7 +564,11 @@ class CombatUnit {
      * The stats follow from the unit's own levels and gear, which do not change during a run, and its buffs. A drink
      * that ticks again, an aura recast at the same strength, a full Fury stack renewed or a reset with nothing on it
      * would rebuild to the same numbers. The buffs are compared by value and in order (the order decides rounding).
-     * Whatever changes levels, gear or a folded stat directly calls `updateCombatDetails` or clears `_statsFresh`.
+     * Whatever changes levels or a folded stat directly calls `updateCombatDetails` or clears `_statsFresh`; changed
+     * gear needs `updateCombatDetails`, since a rebuild for the fight's own buffs reuses the last gear totals.
+     *
+     * This walks `combatBuffs` itself, so it also sees a buff written there by hand; the engine's own writes use
+     * `_settleBuffs`, which already knows.
      */
     refreshCombatDetails() {
         if (this._statsFresh) {
@@ -466,9 +585,13 @@ class CombatUnit {
                     same = false;
                     break;
                 }
+                this._foldedKeys[i] = key;
                 i++;
             }
-            if (same && i === this._foldedCount) return;
+            if (same && i === this._foldedCount) {
+                this._foldedMap = this.combatBuffs;
+                return;
+            }
         }
         this.updateCombatDetails();
     }
@@ -640,31 +763,31 @@ class CombatUnit {
 
         // Drop expired instances, then replace the applier's own one. Sourceless instances keep the old rule:
         // refresh-in-place when the same strength reapplies (recast/re-tick) so lists stay bounded.
-        const active = sources.filter((b) => b.startTime + b.duration > currentTime);
-        const own = applier
-            ? active.findIndex((b) => b[BUFF_APPLIER] === applier)
-            : active.findIndex(
-                  (b) => !b[BUFF_APPLIER] && b.ratioBoost === instance.ratioBoost && b.flatBoost === instance.flatBoost
-              );
-        if (own !== -1) {
-            active[own] = instance;
-        } else {
-            active.push(instance);
+        let active = 0;
+        let own = -1;
+        for (let i = 0; i < sources.length; i++) {
+            const b = sources[i];
+            if (!(b.startTime + b.duration > currentTime)) continue;
+            if (own === -1) {
+                const mine = applier
+                    ? b[BUFF_APPLIER] === applier
+                    : !b[BUFF_APPLIER] && b.ratioBoost === instance.ratioBoost && b.flatBoost === instance.flatBoost;
+                if (mine) own = active;
+            }
+            sources[active++] = b;
         }
-        this.buffSources.set(instance.uniqueHrid, active);
+        sources.length = active;
+        if (own !== -1) {
+            sources[own] = instance;
+        } else {
+            sources.push(instance);
+        }
         const end = currentTime + instance.duration;
         // An end that is not a number counts as expired: the lowest bound, which no later buff can raise
         if (!(end >= this._nextSourceEnd)) this._nextSourceEnd = end > -Infinity ? end : -Infinity;
 
-        const held = this.combatBuffs[instance.uniqueHrid];
-        const strongest = this.strongestBuff(active);
-        this.combatBuffs[instance.uniqueHrid] = strongest;
-        // The same boost still leads (an aura recast by one of several casters): the stats cannot have moved
-        const unmoved =
-            held !== undefined &&
-            held.typeHrid === strongest.typeHrid &&
-            held.ratioBoost === strongest.ratioBoost &&
-            held.flatBoost === strongest.flatBoost;
+        // The same boost may still lead (an aura recast by one of several casters): then the stats cannot have moved
+        this._writeBuff(instance.uniqueHrid, this.strongestBuff(sources));
 
         // Record the peak (largest-magnitude, signed) boost the monster ever saw
         // per buff, so a blind fight can report which effects the sim produced.
@@ -680,7 +803,7 @@ class CombatUnit {
             capturedMonsterBuffs.set(instance.uniqueHrid, rec);
         }
 
-        if (!unmoved || !this._statsFresh) this.refreshCombatDetails();
+        this._settleBuffs();
     }
 
     /**
@@ -749,7 +872,7 @@ class CombatUnit {
     updateFuryBuffs(furyAmount, furyStat, currentTime, duration) {
         this._nextDirectEnd = -Infinity;
         if (furyAmount > 0) {
-            this.combatBuffs['/buff_uniques/fury_accuracy'] = {
+            this._writeBuff('/buff_uniques/fury_accuracy', {
                 uniqueHrid: '/buff_uniques/fury_accuracy',
                 typeHrid: '/buff_types/accuracy',
                 ratioBoost: furyAmount * furyStat,
@@ -758,8 +881,8 @@ class CombatUnit {
                 flatBoostLevelBonus: 0,
                 startTime: currentTime,
                 duration: duration,
-            };
-            this.combatBuffs['/buff_uniques/fury_damage'] = {
+            });
+            this._writeBuff('/buff_uniques/fury_damage', {
                 uniqueHrid: '/buff_uniques/fury_damage',
                 typeHrid: '/buff_types/damage',
                 ratioBoost: furyAmount * furyStat,
@@ -768,12 +891,12 @@ class CombatUnit {
                 flatBoostLevelBonus: 0,
                 startTime: currentTime,
                 duration: duration,
-            };
+            });
         } else {
-            delete this.combatBuffs['/buff_uniques/fury_accuracy'];
-            delete this.combatBuffs['/buff_uniques/fury_damage'];
+            this._dropBuff('/buff_uniques/fury_accuracy');
+            this._dropBuff('/buff_uniques/fury_damage');
         }
-        this.refreshCombatDetails();
+        this._settleBuffs();
     }
 
     /**
@@ -791,7 +914,7 @@ class CombatUnit {
         for (const type of FORTIFY_BUFF_TYPES) {
             const uniqueHrid = '/buff_uniques/talisman_fortify_' + type;
             if (stacks > 0) {
-                this.combatBuffs[uniqueHrid] = {
+                this._writeBuff(uniqueHrid, {
                     uniqueHrid,
                     typeHrid: '/buff_types/' + type,
                     ratioBoost: stacks * value,
@@ -800,12 +923,12 @@ class CombatUnit {
                     flatBoostLevelBonus: 0,
                     startTime: currentTime,
                     duration,
-                };
+                });
             } else {
-                delete this.combatBuffs[uniqueHrid];
+                this._dropBuff(uniqueHrid);
             }
         }
-        this.refreshCombatDetails();
+        this._settleBuffs();
     }
 
     /**
@@ -852,7 +975,6 @@ class CombatUnit {
     }
 
     removeExpiredBuffs(currentTime) {
-        let dropped = false;
         // Every application queues a check of its own, so most find nothing to drop
         if (!(this._nextSourceEnd > currentTime)) {
             let next = Infinity;
@@ -865,15 +987,14 @@ class CombatUnit {
                     else if (end < next) next = end;
                 }
                 if (!expired) continue;
-                dropped = true;
                 const active = sources.filter((b) => b.startTime + b.duration > currentTime);
                 if (active.length === 0) {
                     this.buffSources.delete(uniqueHrid);
-                    delete this.combatBuffs[uniqueHrid];
+                    this._dropBuff(uniqueHrid);
                 } else {
                     // Strongest source expired → fall back to the next strongest
                     this.buffSources.set(uniqueHrid, active);
-                    this.combatBuffs[uniqueHrid] = this.strongestBuff(active);
+                    this._writeBuff(uniqueHrid, this.strongestBuff(active));
                 }
             }
             this._nextSourceEnd = next;
@@ -887,8 +1008,7 @@ class CombatUnit {
                 if (this.buffSources.has(buff.uniqueHrid)) continue;
                 const end = buff.startTime + buff.duration;
                 if (end <= currentTime) {
-                    dropped = true;
-                    delete this.combatBuffs[buff.uniqueHrid];
+                    this._dropBuff(buff.uniqueHrid);
                 } else if (end < next) {
                     // A permanent buff has no numeric end, and neither comparison holds for it
                     next = end;
@@ -910,7 +1030,7 @@ class CombatUnit {
             this.fortifyExpireTime = 0;
         }
 
-        if (dropped || !this._statsFresh) this.refreshCombatDetails();
+        this._settleBuffs();
     }
 
     clearBuffs() {

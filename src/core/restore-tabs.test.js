@@ -154,6 +154,29 @@ describe('a backup restored in one tab, with another open', () => {
         }
     }, 30_000);
 
+    test('a store that lands after the restore gave up waiting is not saved over by the other tab', async () => {
+        const other = await openTab();
+        const mine = await openTab();
+        mine.storage.writeTimeoutMs = 30;
+        let land;
+        const real = mine.storage.putAll.bind(mine.storage);
+        vi.spyOn(mine.storage, 'putAll').mockImplementation((store, entries, options) => {
+            if (entries.k !== 'backup') return real(store, entries, options);
+            fake.holds.start = new Promise((resolve) => (land = resolve));
+            const write = real(store, entries, options);
+            fake.holds.start = null;
+            return write;
+        });
+        expect((await mine.restore()).complete).toBe(false);
+        await wait(10);
+        land();
+        await wait(5);
+        expect(fake.data.get('k')).toBe('backup');
+        expect(await other.storage.set('k', 'memory', 'settings', true)).toBe(false);
+        expect(fake.data.get('k')).toBe('backup');
+        expect(other.storage.restoreTabs.needsReload()).toBe(true);
+    });
+
     test('one that writes nothing leaves the other tab saving, with nothing to reload for', async () => {
         const other = await openTab();
         const mine = await openTab();

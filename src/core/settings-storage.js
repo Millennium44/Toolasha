@@ -2716,6 +2716,28 @@ class SettingsStorage {
     }
 
     /**
+     * What to tell a player who just saved a full backup: unlike {@link exportSettings}, it holds the settings maps
+     * whole, the credentials in them included, so that a restore puts them back.
+     * @returns {Promise<string>} The warning, or '' when no stored map holds a credential. Settings that cannot be
+     *   read answer with the warning, since they may hold one
+     */
+    async backupSecretsNotice() {
+        const names = { sync_token: 'GitHub token', sync_passphrase: 'sync passphrase' };
+        const secrets = secretSettingIds();
+        const found = new Set();
+        const keys = await storage.tryGetAllKeys(this.storageArea);
+        const mapKeys = (keys ?? []).filter((key) => String(key).startsWith(this.storageKey));
+        const maps = await Promise.all(mapKeys.map((key) => this._readMap(key)));
+        const unread = keys === null || maps.some(({ readable }) => !readable);
+        for (const id of secrets) if (unread || maps.some(({ map }) => valueOf(map?.[id]))) found.add(id);
+        if (found.size === 0) return '';
+        return (
+            `This file ${unread ? 'may hold' : 'holds'} your ${[...found].map((id) => names[id] ?? id).join(' and ')}, ` +
+            'in plain text. Keep it to yourself; to share settings, use Export Settings, which leaves them out.'
+        );
+    }
+
+    /**
      * The device-wide ids a file's device-wide map lacks because they were at their default where it was written
      * (that map holds only what someone changed). Taken only when this character's copy in the file is the
      * default and no other character's copy disagrees, so a stale per-character value is never applied.

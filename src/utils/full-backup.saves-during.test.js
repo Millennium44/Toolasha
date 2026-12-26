@@ -90,6 +90,62 @@ describe('a save made while a restore writes the same key', () => {
         expect(fake.data.get('k')).toBe('memory');
     });
 
+    describe('after the wait for a slow store was given up on', () => {
+        beforeEach(() => (storage.writeTimeoutMs = 30));
+        afterEach(() => (storage.writeTimeoutMs = 15_000));
+
+        test.each(Object.keys(saves))('%s does not land over what the store takes late', async (name) => {
+            const { running, go } = await restoreHeld();
+            const during = saves[name]();
+            const result = await running;
+            const after = saves[name]();
+            go();
+            await Promise.all([during, after]);
+            await settle();
+            expect(fake.data.get('k')).toBe('backup');
+            // Not claimed as restored, and told apart from a store that refused
+            expect(result.complete).toBe(false);
+            expect(result.failed).toEqual([{ store: 'settings', expected: 1, written: 0, unsettled: true }]);
+            expect(result.writtenKeys.settings).toEqual([]);
+        });
+
+        test('only its keys stop saving', async () => {
+            const { running, go } = await restoreHeld();
+            await running;
+            go();
+            fake.holds.start = null;
+            await settle();
+            expect(await storage.set('other', 'new', 'settings', true)).toBe(true);
+            expect(await saves.set()).toBe(false);
+        });
+
+        test('one that fails after all leaves the old value; its keys wait for the reload, others save', async () => {
+            const { running, go } = await restoreHeld();
+            const store = await running;
+            expect(store.failed[0].unsettled).toBe(true);
+            fake.holds.refuse = true;
+            go();
+            await settle();
+            Object.assign(fake.holds, { start: null, refuse: false });
+            expect(fake.data.get('k')).toBe('old');
+            expect(await saves.set()).toBe(false);
+            expect(await storage.set('other', 'new', 'settings', true)).toBe(true);
+            vi.mocked(storage.putAll).mockRestore();
+            expect((await importEverything(backup, { markUnfinished: true })).complete).toBe(true);
+            expect(fake.data.get('k')).toBe('backup');
+        });
+
+        test('restoring again writes it, and says so', async () => {
+            const { running, go } = await restoreHeld();
+            await running;
+            go();
+            vi.mocked(storage.putAll).mockRestore();
+            fake.data.set('k', 'old');
+            expect((await importEverything(backup, { markUnfinished: true })).complete).toBe(true);
+            expect(fake.data.get('k')).toBe('backup');
+        });
+    });
+
     test('a save to another key does not wait', async () => {
         const { running, go } = await restoreHeld();
         fake.holds.start = null;

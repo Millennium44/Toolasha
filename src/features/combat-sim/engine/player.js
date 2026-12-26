@@ -344,7 +344,9 @@ class Player extends CombatUnit {
     }
 
     updateCombatDetails() {
-        const equipmentStats = this._equipmentStats();
+        // A rebuild one of the fight's own buffs asked for: the gear has not changed since the last one
+        const equipmentStats =
+            this._foldFromArrays && this._equipmentStatsCache ? this._equipmentStatsCache : this._equipmentStats();
         const stats = this.combatDetails.combatStats;
         if (this._appliedEquipmentStats !== equipmentStats) {
             this._applyEquipment(stats, equipmentStats);
