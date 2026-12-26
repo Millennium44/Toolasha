@@ -3660,7 +3660,15 @@ class SettingsUI {
                 return;
             }
             close();
-            const result = await this.config.syncSettingsToAllCharacters(selected, IRON_COW_SETTINGS);
+            const names = new Map(characters.map((char) => [String(char.id), characterLabel(char)]));
+            const result = await this.config.syncSettingsToAllCharacters(selected, IRON_COW_SETTINGS, {
+                goOnWithout: (ids) =>
+                    this._goOnWithoutCopy(
+                        'Copy anyway',
+                        ids.map((id) => names.get(id) ?? id)
+                    ),
+            });
+            if (result.cancelled) return;
             if (result.success) {
                 alert(describe(result.count));
             } else {
@@ -4050,14 +4058,16 @@ class SettingsUI {
 
     /**
      * @param {string} label - The button that goes on
+     * @param {string[]} [names] - The other characters whose settings are meant, instead of the player's own
      * @returns {Promise<boolean>} Whether to go on
      */
-    async _goOnWithoutCopy(label) {
+    async _goOnWithoutCopy(label, names) {
+        const whose = names ? `the current settings of ${names.join(', ')}` : 'your current settings';
         const answer = await askChoice({
-            title: 'No copy of your current settings',
+            title: names ? 'No copy of their current settings' : 'No copy of your current settings',
             message:
-                'Settings history could not keep a copy of your current settings, so there would be no way back to ' +
-                'them. Go on without one?',
+                `Settings history could not keep a copy of ${whose}, so there would be no way back to them. ` +
+                'Go on without one?',
             choices: [
                 { value: null, label: 'Cancel' },
                 { value: 'go', label, tone: 'danger' },

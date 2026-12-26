@@ -47,7 +47,7 @@ const BEFORE_LABELS = {
     reset: 'Before Reset to Defaults',
     restore: 'Before going back to a copy',
     backup: 'Before restoring a backup',
-    copy: 'Before copying from another character',
+    copy: 'Before copying settings from another character',
     pull: 'Before a sync pull',
 };
 
