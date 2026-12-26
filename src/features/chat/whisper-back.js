@@ -215,8 +215,7 @@ class WhisperBack {
             this.clearFill();
             return;
         }
-        const wasOpen =
-            pressed?.button === button ? pressed.wasOpen : button.getAttribute('aria-selected') === 'true';
+        const wasOpen = pressed?.button === button ? pressed.wasOpen : button.getAttribute('aria-selected') === 'true';
         if (wasOpen) return;
         // After the game has switched
         this.timer = setTimeout(() => {
