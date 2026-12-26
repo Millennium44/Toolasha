@@ -186,9 +186,8 @@ class CombatUtilities {
         if (!enemies) {
             return null;
         }
-        const target = enemies.find((enemy) => enemy.combatDetails.currentHitpoints > 0);
-
-        return target ?? null;
+        for (const enemy of enemies) if (enemy.combatDetails.currentHitpoints > 0) return enemy;
+        return null;
     }
 
     static randomInt(min, max) {
@@ -413,9 +412,8 @@ class CombatUtilities {
             sourceAccuracyRating *= 1 + abilityEffect.bonusAccuracyRatio;
         }
 
-        hitChance =
-            Math.pow(sourceAccuracyRating, 1.4) /
-            (Math.pow(sourceAccuracyRating, 1.4) + Math.pow(targetEvasionRating, 1.4));
+        const accuracyPower = Math.pow(sourceAccuracyRating, 1.4);
+        hitChance = accuracyPower / (accuracyPower + Math.pow(targetEvasionRating, 1.4));
 
         if (combatStyle === '/combat_styles/ranged') {
             critChance = 0.3 * hitChance;

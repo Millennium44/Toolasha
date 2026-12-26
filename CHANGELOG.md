@@ -6,6 +6,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Alchemy profit counts what you can actually buy
+
+- Best Items and the Skilling Optimizer lower an alchemy figure when the market cannot supply the input, catalyst or teas fast enough. Stock you hold counts in full.
+- When a catalyst can't be bought fast enough, they use the next best one or none, and say which.
+- The Skilling Optimizer picks teas with these limits applied.
+
 ### Rare drop totals, enhanced-only alchemy protection and a movable stats window
 
 - Rare drops show expected totals on high-level actions too, with a combined figure when an item is both an output and a rare drop.
@@ -13,11 +19,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - The combat statistics window can be moved and resized, and updates while it is open.
 - Buy Missing Materials says when there is nothing to buy, and why.
 
-### Alchemy profit counts what you can actually buy
+### Restoring a backup is safer
 
-- Best Items and the Skilling Optimizer lower an alchemy figure when the market cannot supply the input, catalyst or teas fast enough. Stock you hold counts in full.
-- When a catalyst can't be bought fast enough, they use the next best one or none, and say which.
-- The Skilling Optimizer picks teas with these limits applied.
+- A large backup restored on a slow device is no longer overwritten by older data.
+- Restoring an old backup no longer deletes dungeon runs saved with a wrong date; they are corrected instead.
+- Back Up Everything now says when the file holds your GitHub token or sync passphrase.
 
 ### Go back to yesterday's settings
 
@@ -64,7 +70,7 @@ A new setting, off by default, fills an empty chat box with "/w Name " for the l
 
 ### Ask again before an alchemy action that loses coins
 
-A new setting, on by default, stops the first press of Start or Queue on an alchemy action that loses 10K coins an hour or more and says how much it loses. One more press goes ahead. Protected categories work the same way now: a second press or a double-click confirms, with no 3-second wait.
+A new setting, off by default, stops the first press of Start or Queue on an alchemy action that loses 10K coins an hour or more and says how much it loses. One more press goes ahead, so decomposing something you meant to transmute no longer slips through.
 
 ### Merged enhancing sessions keep every attempt across devices
 
@@ -125,6 +131,10 @@ An empty Basket B no longer shows up by itself. Press "+ Compare a second basket
 - It uses a task's free MooPass reroll before offering to discard the task, and counts one that brings the same task back.
 - A cowbell with no price is no longer treated as free, and a payment that went unanswered no longer sets the price of a later reroll.
 - It moves on when you cannot afford a task's reroll, instead of opening and closing its menu forever.
+
+### Combat Sim runs faster
+
+Simulations take less time with the same results, most of all for parties, dungeons and guild trials.
 
 ### Labyrinth supplies count the tier you picked
 

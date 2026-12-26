@@ -989,6 +989,13 @@ export async function exportEverything() {
 }
 
 /**
+ * Repairs that run once over a stored record, then leave a marker beside it: store → record key → marker key. The
+ * keys are repeated from `features/combat/dungeon-tracker-storage.js`, which a module of utils cannot import;
+ * its restore test pins them.
+ */
+const ONE_TIME_REPAIRS = { unifiedRuns: { allRuns: 'allRunsDateOrderRepairedAt' } };
+
+/**
  * Set before a backup restore writes its first store and cleared once its caller has recorded it for sync and said
  * what failed, so a page that closed in between is known at the next start. `toolasha_local_` keeps it on this device:
  * out of every backup, export and sync.
@@ -1143,9 +1150,10 @@ async function markRestoreStarted(payload) {
  * @param {function(Object): Promise<void>} [options.beforeDone] - With `markUnfinished`: given the result, does what
  *   the restore is not finished without (recording it for sync, saying what failed). If it throws, the marker stays
  * @returns {Promise<{restored: Record<string, number>, expected: Record<string, number>,
- *   failed: Array<{store: string, expected: number, written: number}>, complete: boolean,
+ *   failed: Array<{store: string, expected: number, written: number, unsettled?: boolean}>, complete: boolean,
  *   skipped: Array<{store: string, entries: number}>}>}
- *   What landed, what was meant to, and whether every store wrote its full count. `skipped` names the stores
+ *   What landed, what was meant to, and whether every store wrote its full count. A failed store is `unsettled` when
+ *   a player's restore gave up waiting for it: it may still land, and its keys refuse saves until a reload. `skipped` names the stores
  *   holding data that this build's database does not have; they do not make `complete` false, so a caller that
  *   tells the player what a restore did says them too
  */
@@ -1158,6 +1166,21 @@ export async function importEverything(payload, options = {}) {
         if (mark.id) await clearUnfinishedRestore(mark.id);
         return result;
     });
+}
+
+/**
+ * The markers of one-time repairs a backup's records still need: it holds the records and not the marker, so it was
+ * made before the repair. This device's own marker, left standing, would keep the repair from ever running on them.
+ * @param {string} storeName - Object store
+ * @param {Record<string, *>} entries - What the restore writes for the store
+ * @param {Set<string>} leftOut - Records the backup was saved without; a marker among them did exist
+ * @returns {Array<string>} The marker keys to delete with the write
+ */
+function outdatedRepairMarkers(storeName, entries, leftOut) {
+    return Object.entries(ONE_TIME_REPAIRS[storeName] ?? {})
+        .filter(([record, marker]) => Object.hasOwn(entries, record) && !Object.hasOwn(entries, marker))
+        .map(([, marker]) => marker)
+        .filter((marker) => !leftOut.has(marker));
 }
 
 /**
@@ -1290,13 +1313,19 @@ async function importStores(payload, options, mark = { id: null }) {
                       ),
                 new Set([...unread].filter((key) => untouched.records.has(key)))
             );
-            const want = Object.keys(entries).length;
+            /** The keys the backup restores; an outdated marker is deleted beside them and is not one of them */
+            const restoredKeys = Object.keys(entries);
+            const outdated = options.markUnfinished ? outdatedRepairMarkers(storeName, entries, untouched.records) : [];
+            const writes = outdated.length
+                ? { ...entries, ...Object.fromEntries(outdated.map((marker) => [marker, null])) }
+                : entries;
+            const want = restoredKeys.length;
             // The restore is the one writer the latch is not protecting against
             // — it is what the latch is protecting. A second pull in the same
             // session would otherwise be refused by the first one's latch.
             /** Tombstone keys a write-time fold changed, to the value the restore itself meant to write */
             const tombstonesChanged = new Map();
-            const folds = withTombstoneFolds(
+            let folds = withTombstoneFolds(
                 storeName,
                 entries,
                 tombstoneBases,
@@ -1304,9 +1333,10 @@ async function importStores(payload, options, mark = { id: null }) {
                 tombstonesChanged,
                 options.liveSafeMerge === true
             );
+            for (const marker of outdated) folds = { ...folds, [marker]: () => storage.FOLD_DELETE };
             const writeReport = options.strictFolds ? { values: {}, failedFolds: [] } : null;
             const latch = new Set();
-            for (const key of Object.keys(entries)) {
+            for (const key of Object.keys(writes)) {
                 // A record whose readers fold storage under memory takes the write and is not latched
                 // Only a sync pull's merge may leave it writable: a backup restore is a rollback,
                 // and an unlatched record would fold the pre-restore memory straight back in
@@ -1324,15 +1354,21 @@ async function importStores(payload, options, mark = { id: null }) {
             const letGo = options.markUnfinished ? storage.holdWrites?.(new Map([[storeName, latch]])) : null;
             let count = 0;
             let noted;
+            const attempt = {};
             try {
-                count = await storage.putAll(storeName, entries, {
+                count = await storage.putAll(storeName, writes, {
                     bypassRestoreLatch: true,
                     ...(folds ? { folds } : {}),
                     ...(writeReport ? { strictFolds: true, writeReport } : {}),
+                    ...(options.markUnfinished ? { attempt } : {}),
                 });
+                // One transaction, so all or nothing: the markers land with the records they go with
+                count = Math.max(0, count - outdated.length);
                 // Latched here and not only after the last store: until then a save from this page's memory would
-                // land over what was just restored
-                if (options.markUnfinished && count === want && latch.size > 0) {
+                // land over what was just restored. A write given up on as too slow can still land, and a save made
+                // now is ordered behind it, so its keys are latched here and in the other tabs too. If it never
+                // lands, saves of those keys are refused until the reload the player is asked for
+                if (options.markUnfinished && (count === want || attempt.unsettled) && latch.size > 0) {
                     storage.finishRestore?.(new Map([[storeName, latch]]));
                     noted = others?.landed(storeName, latch);
                 }
@@ -1342,7 +1378,7 @@ async function importStores(payload, options, mark = { id: null }) {
             await noted;
             restored[storeName] = count;
             expected[storeName] = want;
-            writtenKeys[storeName] = count === want ? Object.keys(entries) : [];
+            writtenKeys[storeName] = count === want ? restoredKeys : [];
             if (writeReport) {
                 // What the pull wrote, not what another tab added under it: the pull's fingerprint then differs
                 // from this device's next rebuild, so the tombstone kept here reads as this device's own change and
@@ -1363,7 +1399,12 @@ async function importStores(payload, options, mark = { id: null }) {
                 console.error(
                     `[FullBackup] Store ${storeName} restored ${count} of ${want} keys — the rest did not land`
                 );
-                failed.push({ store: storeName, expected: want, written: count });
+                failed.push({
+                    store: storeName,
+                    expected: want,
+                    written: count,
+                    ...(attempt.unsettled ? { unsettled: true } : {}),
+                });
             } else if (latch.size > 0) written.set(storeName, latch);
         }
         reachedEnd = true;

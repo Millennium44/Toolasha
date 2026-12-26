@@ -526,6 +526,28 @@ describe('a restore still counts as unfinished until sync knows of it and the pl
         expect(marker()).toBe(false);
     });
 
+    test('a store that took too long: the message says it may still land, and to reload and restore again', async () => {
+        const json = await backupOf({ settings: {}, xpHistory: { x: 'backup' } });
+        device({ xpHistory: { x: 'mine' } });
+        const { default: storage } = await import('../../core/storage.js');
+        const real = storage.putAll;
+        storage.putAll = async (store, entries, options) => {
+            if (store !== 'xpHistory') return real(store, entries, options);
+            if (options.attempt) options.attempt.unsettled = true;
+            return 0;
+        };
+        try {
+            await pressRestore(json);
+        } finally {
+            storage.putAll = real;
+        }
+        const said = alert.mock.calls.at(-1)[0];
+        expect(said).toContain('did not finish');
+        expect(said).toContain('may still be saving');
+        expect(said).toContain('Until you reload this page');
+        expect(said).not.toContain('disk');
+    });
+
     test('a finished restore is not marked by the time its message is up', async () => {
         const json = await backupOf({ settings: {}, xpHistory: { x: 'backup' } });
         device({ xpHistory: { x: 'mine' } });
