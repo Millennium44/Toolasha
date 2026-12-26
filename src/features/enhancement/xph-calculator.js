@@ -16,7 +16,14 @@ import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { registerFloatingPanel, unregisterFloatingPanel, bringPanelToFront } from '../../utils/panel-z-index.js';
 import { attachMinimize } from '../../utils/panel-minimize.js';
 import { makeResizable } from '../../utils/floating-panel.js';
-import { saveGeometry, restoreGeometry, clearSize, clampPanelToViewport } from '../../utils/panel-geometry.js';
+import {
+    saveGeometry,
+    restoreGeometry,
+    clearSize,
+    clampPanelToViewport,
+    saveCollapsed,
+    wasCollapsed,
+} from '../../utils/panel-geometry.js';
 import {
     getCheapestProtectionPrice,
     getRealisticBaseItemPrice,
@@ -35,6 +42,8 @@ import { ENHANCEMENT_SOLVER_MAX_LEVEL } from '../../utils/game-maximums.js';
 
 const PANEL_ID = 'mwi-xph-calc-panel';
 const BTN_CLASS = 'mwi-xph-calc-btn';
+/** Where the folded "Enhance any item" section is remembered, in the shared panel geometry record */
+const ITEM_SECTION_KEY = `${PANEL_ID}-item-route`;
 
 /**
  * Calculate XPH and cost metrics for a single item.
@@ -440,9 +449,14 @@ class XPHCalculator {
         const routeSection = document.createElement('div');
         routeSection.style.cssText = 'padding: 8px 14px; border-bottom: 1px solid #222; flex-shrink: 0;';
         routeSection.innerHTML = `
-            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <label style="color:#888; font-size:12px;">Enhance any item</label>
-                <input id="mwi-xph-item" list="mwi-xph-item-list" placeholder="type an item name…"
+            <button id="mwi-xph-item-fold" type="button" aria-expanded="true" aria-controls="mwi-xph-item-body" style="
+                display:flex; align-items:center; gap:6px; width:100%; min-height:28px; padding:0; background:none;
+                border:none; color:#888; font:inherit; font-size:12px; text-align:left; cursor:pointer;">
+                <span id="mwi-xph-item-chevron" aria-hidden="true" style="font-size:9px;">▾</span>Enhance any item
+            </button>
+            <div id="mwi-xph-item-body">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:4px;">
+                <input id="mwi-xph-item" aria-label="Item to enhance" list="mwi-xph-item-list" placeholder="type an item name…"
                     style="flex:1; min-width:140px; background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder};
                     border-radius:4px; padding:3px 8px; font-size:12px;">
                 <datalist id="mwi-xph-item-list"></datalist>
@@ -460,6 +474,7 @@ class XPHCalculator {
             </div>
             <div id="mwi-xph-item-route-out" style="display:none; margin-top:8px; max-height:240px; overflow-y:auto;
                 background:rgba(0,0,0,0.25); border:1px solid #222; border-radius:6px; padding:8px; font-size:12px;"></div>
+            </div>
         `;
 
         // Table container
@@ -553,6 +568,8 @@ class XPHCalculator {
             this.panel.querySelector(`#mwi-xph-th-${col}`)?.addEventListener('click', () => this._sort(col));
         });
 
+        this._setupItemSectionFold();
+
         const itemInput = this.panel.querySelector('#mwi-xph-item');
         itemInput.addEventListener('focus', () => this._populateItemList());
         this.panel.querySelector('#mwi-xph-item-route').addEventListener('click', () => this._showItemRoute());
@@ -564,6 +581,38 @@ class XPHCalculator {
         itemInput.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') this._showItemRoute();
         });
+    }
+
+    /** The "Enhance any item" header folds its inputs and result away, and the choice is remembered. */
+    _setupItemSectionFold() {
+        const button = this.panel.querySelector('#mwi-xph-item-fold');
+        const body = this.panel.querySelector('#mwi-xph-item-body');
+        const chevron = this.panel.querySelector('#mwi-xph-item-chevron');
+        let pressed = false;
+        const apply = (folded) => {
+            body.style.display = folded ? 'none' : '';
+            chevron.textContent = folded ? '▸' : '▾';
+            button.setAttribute('aria-expanded', String(!folded));
+        };
+        button.addEventListener('click', async () => {
+            pressed = true;
+            const folded = body.style.display !== 'none';
+            apply(folded);
+            try {
+                await saveCollapsed(ITEM_SECTION_KEY, folded);
+            } catch (error) {
+                console.error('[XPHCalculator] Saving the folded section failed:', error);
+            }
+        });
+        (async () => {
+            try {
+                const folded = await wasCollapsed(ITEM_SECTION_KEY);
+                // A press while storage was answering is newer than what it says
+                if (folded && !pressed) apply(true);
+            } catch (error) {
+                console.error('[XPHCalculator] Restoring the folded section failed:', error);
+            }
+        })();
     }
 
     /** Back to the opening size; only the width and height leave the stored record. */
