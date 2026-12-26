@@ -21,7 +21,8 @@ vi.mock('../../utils/dom-observer-helpers.js', () => ({
     createMutationWatcher: () => () => {},
 }));
 vi.mock('./skilling-optimizer-engine.js', () => ({
-    calculateSkillPerformance: () => null,
+    helpsSkill: () => true,
+    evaluateSetup: () => null,
     getSkillActionsForDisplay: () => [],
     getItemsForSlot: () => [],
     getAlchemyItemOptions: () => [],
@@ -247,39 +248,30 @@ describe('Equipment Progression sort control', () => {
         expect(ui.optimizerSortMode).toBe('cost');
     });
 
-    test('loadout baselines keep the selected actions and Alchemy item basis', () => {
-        const selectedActionHrids = new Set(['/actions/alchemy/unrefine']);
-        const alchemyContext = {
-            actionType: 'unrefine',
-            itemHrid: '/items/refined_plate',
-            enhancementLevel: 10,
-        };
-        const loadout = new Map([['/item_locations/cheap', { itemHrid: '/items/current_tool', enhancementLevel: 7 }]]);
+    test('every slot of a compared setup is measured from the setup as it stands, and nothing is scored again', () => {
+        const worn = { itemHrid: '/items/current_tool', enhancementLevel: 7 };
         const container = document.createElement('div');
 
         ui._renderOptimizerResults(
             container,
             {
-                skill: 'Alchemy',
+                skill: 'Woodcutting',
                 playerLevel: 60,
                 goal: 'xp',
                 xpBaseline: XP_BASELINE,
                 goldBaseline: GOLD_BASELINE,
-                slots: Object.fromEntries([slot('cheap', 100, 100)]),
+                slots: Object.fromEntries([slot('cheap', 100, 100), slot('rich', 1000, 1000)]),
                 goldHasMissingPrices: false,
-                selectedActionHrids,
-                alchemyContext,
-                alchemyContextIsManual: true,
+                setup: { equipment: new Map(), teas: [] },
+                setupLabel: 'Trees ★',
             },
             null,
-            loadout
+            new Map([['/item_locations/cheap', worn]])
         );
 
-        expect(engine.scoreCalls).toHaveLength(2);
-        for (const call of engine.scoreCalls) {
-            expect(call[4]).toBe(selectedActionHrids);
-            expect(call[6]).toBe(alchemyContext);
-        }
+        expect(container.textContent).toContain('≠ ');
+        expect(container.textContent).toContain('Each row is one change to Trees ★');
+        expect(engine.scoreCalls).toHaveLength(0);
     });
 });
 

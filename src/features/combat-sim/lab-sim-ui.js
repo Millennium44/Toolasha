@@ -11731,7 +11731,11 @@ class LabSimUI {
             // row's own line is that route's: a craft is made and a mirror build is built, not bought
             const routeVerb =
                 detail.sharedRoute?.applied && !buy.forgone
-                    ? { craft: 'Craft', mirror: 'Build with mirrors' }[detail.sharedRoute.route]
+                    ? {
+                          craft: 'Craft',
+                          mirror: 'Build with mirrors',
+                          enhance: detail.sharedRoute.lowerCopy?.owned ? 'Enhance to' : 'Buy lower and enhance to',
+                      }[detail.sharedRoute.route]
                     : null;
             const verb = buy.forgone ? 'Use your' : routeVerb || 'Buy';
             const tail = buy.forgone ? `gives up ${price} of sale` : price;

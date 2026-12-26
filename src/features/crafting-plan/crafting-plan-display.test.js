@@ -254,7 +254,14 @@ vi.mock('../../utils/inventory-reservations.js', () => ({
  * steps, and the `onStepAboutToRun` hook it wires for shrinking the claim.
  */
 const walk = vi.hoisted(() => ({
-    instance: { start: vi.fn(() => true), stop: vi.fn(), onStepAboutToRun: null, active: false, onEnd: () => () => {} },
+    instance: {
+        start: vi.fn(() => true),
+        stop: vi.fn(),
+        refuseStart: vi.fn(() => false),
+        onStepAboutToRun: null,
+        active: false,
+        onEnd: () => () => {},
+    },
     steps: [],
     useActualBuilder: false,
 }));
@@ -1278,6 +1285,17 @@ describe('starting the guided walk and the reservation ledger', () => {
         // The walk itself is unaffected — display.js hands the ledger the
         // decision rather than gating the walk on it.
         expect(walk.instance.start).toHaveBeenCalledWith(walk.steps);
+    });
+
+    test('turned down for another walk, it reserves nothing and starts nothing', async () => {
+        ledger.enabled = true;
+        walk.instance.start.mockClear();
+        walk.instance.refuseStart.mockReturnValueOnce(true);
+        findWalkButton(buildPlanUI('/actions/crafting/wooden_bow')).click();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(ledger.reserveCalls).toHaveLength(0);
+        expect(walk.instance.start).not.toHaveBeenCalled();
     });
 
     test('stopping the walk does not release the claim', async () => {

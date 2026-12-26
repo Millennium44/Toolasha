@@ -16,8 +16,9 @@
  * Like skilling-optimizer-ui.unpriced-warning.test.js, this exercises the plain instance method
  * directly against happy-dom rather than standing up the whole panel.
  */
-import { describe, test, expect } from 'vitest';
+import { afterEach, beforeEach, describe, test, expect, vi } from 'vitest';
 
+import dataManager from '../../core/data-manager.js';
 import { skillingSimulatorUI } from './skilling-optimizer-ui.js';
 
 const ui = skillingSimulatorUI;
@@ -141,5 +142,71 @@ describe('the slot sort comparator', () => {
         for (const mode of ['cost', 'payback', 'value', 'xpGain', 'goldGain']) {
             expect(order(views, mode)).toEqual([1, 0]);
         }
+    });
+});
+
+describe('a result row on a phone', () => {
+    beforeEach(() => {
+        vi.spyOn(dataManager, 'getInitClientData').mockReturnValue({ itemDetailMap: {}, actionDetailMap: {} });
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+        window.happyDOM.setViewport({ width: 1024, height: 768 });
+        document.body.innerHTML = '';
+    });
+
+    /** The rows as they are drawn, in a page holding the panel's own stylesheet */
+    const drawAt = (width) => {
+        window.happyDOM.setViewport({ width, height: 900 });
+        ui._buildPanel();
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const slotData = {
+            name: 'Hands',
+            progression: [
+                { breakpoint: 5, itemHrid: '/items/x', itemName: "Expert Tailor's Gloves", xpScore: 90, goldScore: 9 },
+            ],
+        };
+        ui._renderSlotRow(host, slotData, null, 10, 1);
+        ui._renderSlotRow(host, slotData, { itemHrid: '/items/y', enhancementLevel: 3 }, 10, 1);
+        host.appendChild(
+            ui._makeHouseRow(
+                {
+                    roomName: 'Forge',
+                    currentLevel: 1,
+                    nextLevel: 2,
+                    skill: 'Tailoring',
+                    xpDelta: 5,
+                    goldDelta: 5,
+                    cost: 9,
+                },
+                null
+            )
+        );
+        const style = (el) => window.getComputedStyle(el);
+        const figures = [...host.querySelectorAll('span')].filter(
+            (el) => /^(\+[\d.]+ (XP|\(|G)|Cost:)/.test(el.textContent) && el.parentElement.style.display === 'flex'
+        );
+        return { rows: figures.map((el) => style(el.parentElement)), figures: figures.map(style) };
+    };
+
+    test('the gain and the cost each take a line of their own and wrap', () => {
+        const { rows, figures } = drawAt(412);
+        // A gain and a cost, on the tier row, the compared row and the house row
+        expect(figures).toHaveLength(6);
+        for (const row of rows) expect(row.flexWrap).toBe('wrap');
+        for (const el of figures) {
+            expect(el.whiteSpace).toBe('normal');
+            expect(el.display).toBe('block');
+            expect(el.flexBasis).toBe('100%');
+        }
+    });
+
+    test('a wide screen keeps the one-line row', () => {
+        const { rows, figures } = drawAt(1024);
+        expect(figures).toHaveLength(6);
+        for (const row of rows) expect(row.flexWrap).not.toBe('wrap');
+        expect(figures.filter((el) => el.whiteSpace === 'nowrap').length).toBeGreaterThanOrEqual(5);
+        for (const el of figures) expect(el.display).not.toBe('block');
     });
 });

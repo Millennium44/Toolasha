@@ -38,6 +38,7 @@
  */
 
 import config from '../../core/config.js';
+import settingsHistory from '../../core/settings-history.js';
 import settingsStorage from '../../core/settings-storage.js';
 import connectionState from '../../core/connection-state.js';
 import dataManager from '../../core/data-manager.js';
@@ -598,7 +599,7 @@ class SyncManager {
         registerCommand({
             name: 'Sync pull',
             hint: 'Pull the GitHub copy onto this device',
-            run: () => this.pull(),
+            run: () => this.pullKeepingSettings(),
             when: () => this.isConfigured(),
         });
         registerCommand({
@@ -2522,6 +2523,25 @@ class SyncManager {
         return this._run('pull', silent, (opToken) =>
             this._withScope(opToken, () => this._doPull(silent, opToken, startup))
         );
+    }
+
+    /**
+     * The pull a player asked for, with a copy of their settings from before it when it changed them.
+     * @returns {Promise<{ok: boolean, skipped?: boolean, reason?: string}>} The pull's outcome
+     */
+    async pullKeepingSettings() {
+        const owner = dataManager.getCurrentCharacterId?.() ?? null;
+        const before = owner === null ? null : await config.storedValuesOf?.(owner);
+        const token =
+            before && dataManager.getCurrentCharacterId() === owner
+                ? await settingsHistory.saveBefore(owner, 'pull', before)
+                : null;
+        const timeouts = storage.writeTimeoutCount?.();
+        try {
+            return await this.pull();
+        } finally {
+            if (token) await config.settleBefore(owner, token, { timeouts, learnAfter: true });
+        }
     }
 
     /**

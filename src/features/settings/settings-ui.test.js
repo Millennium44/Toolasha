@@ -347,6 +347,10 @@ vi.mock('../../core/config.js', () => ({
             return mocks.settingsMap;
         },
         getSetting: (id) => mocks.settingsMap[id]?.isTrue ?? false,
+        getSettingEntry: (id) => mocks.settingsMap[id],
+        readStoredSettings: async () => ({ map: mocks.settingsMap, storedIds: Object.keys(mocks.settingsMap) }),
+        isSettingsReloading: () => false,
+        isHoldingSharedSettings: () => false,
         saveSettings: async () => true,
         getKnownCharacterCount: async () => 1,
         readDeviceLivePrices: async () => mocks.deviceLivePrices,
@@ -388,7 +392,10 @@ vi.mock('../../core/config.js', () => ({
             mocks.removed.push(id);
             return mocks.removeResult;
         },
-        syncSettingsToAllCharacters: async (ids) => {
+        syncSettingsToAllCharacters: async (ids, held, { goOnWithout } = {}) => {
+            if (mocks.unkept && !(await goOnWithout(mocks.unkept))) {
+                return { success: false, count: 0, cancelled: true, error: 'x' };
+            }
             mocks.synced.push(ids);
             return { ...mocks.syncResult, count: mocks.syncResult.count || ids.length };
         },
@@ -686,6 +693,7 @@ beforeEach(() => {
     mocks.gameMode = 'standard';
     mocks.knownCharacters = [];
     mocks.synced = [];
+    mocks.unkept = null;
     mocks.syncResult = { success: true, count: 0 };
     mocks.removed = [];
     mocks.removeResult = true;
@@ -1259,6 +1267,29 @@ describe('copying settings to the iron cows', () => {
         expect(said).toContain('1 iron cow character');
         expect(said).toContain('Daisy');
         expect(said).toContain('Alt');
+    });
+
+    test('a receiver whose settings could not be kept first is named, and Cancel copies nothing', async () => {
+        mocks.store.set(CHARACTER_MODES_KEY, { 'char-2': 'ironcow', 'char-3': 'ironcow' });
+        mocks.unkept = ['char-3'];
+        drawPanel();
+        const press = async (answer) => {
+            mocks.choiceAnswer = answer;
+            await settingsUI.handleSyncIronCow();
+            globalThis.alert.mockClear();
+            copyButton().click();
+            await settle();
+        };
+
+        await press(null);
+        const asked = mocks.choiceCalls.at(-1);
+        expect(asked.message).toContain('the current settings of Daisy,');
+        expect(asked.choices.map((choice) => choice.label)).toEqual(['Cancel', 'Copy anyway']);
+        expect(mocks.synced).toEqual([]);
+        expect(globalThis.alert).not.toHaveBeenCalled();
+
+        await press('go');
+        expect(mocks.synced).toEqual([['char-2', 'char-3']]);
     });
 
     test('no known iron cow says so rather than copying to everyone', async () => {

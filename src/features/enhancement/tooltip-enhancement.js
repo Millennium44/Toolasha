@@ -40,6 +40,9 @@ import { getItemPrices } from '../../utils/market-data.js';
 import { sweepProtectFrom } from '../../utils/enhancement-protect-sweep.js';
 import { describeActionContextSource } from '../../utils/action-context.js';
 import { findProducingAction } from '../../utils/production-index.js';
+import { getProductionCostDetailed } from '../../utils/enhancement-pricing.js';
+import { actionStartEligibility } from '../../utils/craft-start-eligibility.js';
+import { cheapestEnhancedBase, upgradeLandingText } from '../../utils/upgrade-enhancement.js';
 import { escapeHtml } from '../../utils/html-escape.js';
 import { parseItemCount } from '../../utils/number-parser.js';
 import { MARKET_TAX } from '../../utils/profit-constants.js';
@@ -743,6 +746,26 @@ export function enhancementRouteCandidates(itemHrid, level, config) {
 }
 
 /**
+ * The bench a sweep walks its chain on.
+ * @param {number} itemLevel - The item's own level
+ * @param {Object} config - Enhancement configuration
+ * @returns {Object} `sweepProtectFrom`'s `chain`
+ */
+function enhancementChain(itemLevel, config) {
+    return {
+        enhancingLevel: config.enhancingLevel,
+        toolBonus: config.toolBonus || 0,
+        speedBonus: config.speedBonus || 0,
+        itemLevel,
+        blessedTea: config.teas.blessed,
+        guzzlingBonus: config.guzzlingBonus,
+        blessedTeaBonus: config.blessedTeaBonus,
+        // Conservation keeps a protection item; the options priced here are never a Philosopher's Mirror
+        conservation: protectionKeepChance(config.conservation, null),
+    };
+}
+
+/**
  * Every protect-from strategy for one target level, priced.
  *
  * This used to be a loop here — protect-from 0, then 2 up to the target, one `calculateEnhancement`
@@ -766,17 +789,7 @@ export function enhancementRouteCandidates(itemHrid, level, config) {
 function sweepStrategiesForLevel(targetLevel, itemLevel, config, prices) {
     try {
         const { rows } = sweepProtectFrom({
-            chain: {
-                enhancingLevel: config.enhancingLevel,
-                toolBonus: config.toolBonus || 0,
-                speedBonus: config.speedBonus || 0,
-                itemLevel,
-                blessedTea: config.teas.blessed,
-                guzzlingBonus: config.guzzlingBonus,
-                blessedTeaBonus: config.blessedTeaBonus,
-                // Conservation keeps a protection item; the options priced here are never a Philosopher's Mirror
-                conservation: protectionKeepChance(config.conservation, null),
-            },
+            chain: enhancementChain(itemLevel, config),
             targetLevel,
             materialCostPerAttempt: prices.materialCostPerAttempt,
             fixedCost: prices.baseCost,
@@ -1223,6 +1236,92 @@ function craftTeasNote(itemHrid) {
 }
 
 /**
+ * The craft from an enhanced copy of the recipe's base that undercuts a cost of making the item, if one does.
+ *
+ * Priced on the ask, like the section it is drawn in: the base's real listing at each level (never a lone bid
+ * or an estimate), the craft's other inputs after Artisan, and the enhance from where the craft lands on the
+ * section's own bench. Nothing is remembered here, so a moved price is read at once; the enhancing runs are
+ * solved once by the calculator's memo.
+ *
+ * @param {string} itemHrid - Item HRID
+ * @param {number} targetLevel - Level wanted
+ * @param {Object} config - Enhancement configuration of the section
+ * @param {number} below - The cost to beat, base item included
+ * @returns {Object|null} From `cheapestEnhancedBase`, plus `baseHrid` and `baseName`; null when there is no such
+ *   craft, the character cannot start it or has no market, or nothing priced beats `below`
+ */
+export function enhancedBaseCraft(itemHrid, targetLevel, config, below) {
+    const items = dataManager.getInitClientData()?.itemDetailMap;
+    const action = findProducingAction(itemHrid, { primaryOnly: true })?.action;
+    const baseHrid = action?.upgradeItemHrid;
+    if (!baseHrid || action.retainAllEnhancement || !items?.[baseHrid] || isIronCowCharacter()) return null;
+    if (actionStartEligibility(action).status === 'blocked') return null;
+
+    const inputs = getProductionCostDetailed(itemHrid, 'ask').direct;
+    if (!inputs || inputs.partial) return null;
+
+    const itemDetails = items[itemHrid];
+    let run = null;
+    const finishCost = (from) => {
+        run ??= {
+            materials: perAttemptMaterialCost(itemDetails, { mode: 'ask' }),
+            protection: priceProtection(itemHrid, { mode: 'ask' }),
+        };
+        const { materials, protection } = run;
+        if (materials.hasMissingPrices || materials.hasPartialPrices) return null;
+        const { rows, cheapestIndex } = sweepProtectFrom({
+            chain: enhancementChain(itemDetails.itemLevel || 1, config),
+            targetLevel,
+            startLevel: from,
+            materialCostPerAttempt: materials.cost,
+            protectionOptions: protection.price > 0 ? [{ itemHrid: protection.itemHrid, price: protection.price }] : [],
+        });
+        const row = rows[cheapestIndex];
+        if (!row || !(row.expectedCost > 0) || (row.protections > 0 && protection.partial)) return null;
+        return row.expectedCost;
+    };
+    const best = cheapestEnhancedBase({
+        targetLevel,
+        inputsCost: inputs.cost,
+        basePrice: (level) => {
+            const priced = priceAtLevel(baseHrid, level, { mode: 'ask' });
+            return priced.price > 0 && !priced.bidOnly && !priced.estimated ? priced.price : null;
+        },
+        finishCost,
+        below,
+    });
+    return best ? { ...best, baseHrid, baseName: items[baseHrid].name || baseHrid } : null;
+}
+
+/**
+ * The line for {@link enhancedBaseCraft}, '' when there is nothing cheaper to say.
+ * @param {string} itemHrid - Item HRID
+ * @param {number} targetLevel - Level wanted
+ * @param {Object} enhancementParams - The section's bench
+ * @param {number} total - The section's cheapest total, base item included
+ * @returns {string} HTML
+ */
+function enhancedBaseLine(itemHrid, targetLevel, enhancementParams, total) {
+    try {
+        const craft = enhancedBaseCraft(itemHrid, targetLevel, enhancementParams, total);
+        if (!craft) return '';
+        const title =
+            `+${craft.baseLevel} base ${formatLargeNumber(craft.basePrice)}, other inputs ` +
+            `${formatLargeNumber(craft.inputsCost)}, expected enhancing ${formatLargeNumber(craft.finish)}. ` +
+            `If it lands on the lowest level: ${formatLargeNumber(craft.worstCost)}`;
+        return (
+            `<div class="mwi-enhanced-base-craft" title="${escapeHtml(title)}" ` +
+            `style="margin-top: 4px; color: ${config.COLOR_TOOLTIP_PROFIT};">` +
+            `Craft from ${escapeHtml(craft.baseName)} +${craft.baseLevel}: ${formatLargeNumber(craft.cost)}, ` +
+            `${upgradeLandingText(craft)}</div>`
+        );
+    } catch (error) {
+        console.error('[Enhancement Tooltip] Pricing the craft from an enhanced base failed:', error);
+        return '';
+    }
+}
+
+/**
  * Build HTML for enhancement tooltip section
  * @param {Object} enhancementData - Enhancement analysis from calculateEnhancementPath()
  * @returns {string} HTML string
@@ -1478,6 +1577,13 @@ export function buildEnhancementTooltipHTML(enhancementData) {
         html += `<div style="margin-top: 4px; color: ${config.COLOR_TOOLTIP_LOSS};">Some inputs have no price; costs are understated.</div>`;
     }
     html += '</div>';
+    // An unpriced input makes both figures a floor, and the line then has to undercut that floor
+    html += enhancedBaseLine(
+        itemHrid,
+        targetLevel,
+        enhancementParams,
+        Math.min(optimalStrategy.totalCost, totalAsk || Infinity)
+    );
 
     // Time estimate
     const totalSeconds = optimalStrategy.totalTime;

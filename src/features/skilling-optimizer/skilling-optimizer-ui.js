@@ -8,7 +8,8 @@
 import config from '../../core/config.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import {
-    calculateSkillPerformance,
+    evaluateSetup,
+    helpsSkill,
     getSkillActionsForDisplay,
     getItemsForSlot,
     getAlchemyItemOptions,
@@ -23,13 +24,11 @@ import {
     SLOT_DISPLAY_NAMES,
     SKILL_TOOL_LOCATION,
 } from './skilling-optimizer-engine.js';
-import { scoreEquipmentSetup } from '../../utils/tea-optimizer.js';
 import { rankHouseRoomUpgrades, compareHouseRoiRows } from '../../utils/house-roi.js';
 import { vendorPriceNote } from '../../utils/house-cost-calculator.js';
 import { formatKMB, timeReadable } from '../../utils/formatters.js';
 import { buildEnhancementLevelMap } from '../../utils/loadout-scraper.js';
-import loadoutSnapshotLocal from '../combat/loadout-snapshot.js';
-import { loadoutSnapshot, dataManager as sharedDataManager } from '../../utils/bundle-bridge.js';
+import { dataManager as sharedDataManager } from '../../utils/bundle-bridge.js';
 import { registerOptimizerOpener } from '../../utils/optimizer-bridge.js';
 import { ensureCharacterPanelOpen, findVisibleOwnTab } from '../../utils/character-panel.js';
 import { showToast } from '../../utils/toast.js';
@@ -42,13 +41,31 @@ import {
     resolveLoadoutTalismans,
     talismanBonusesOf,
 } from '../../utils/talisman-bonuses.js';
+import { liquidityMarkerHtml, prefetchLiquidity, sellsFromProfitData } from '../../utils/liquidity-cap.js';
 import { gearAbovePlannedLevel, gearRemovedNote } from './skilling-gear-level.js';
+import {
+    WORN_GEAR,
+    WORN_GEAR_LABEL,
+    defaultSetupKey,
+    findLoadout,
+    fitToLevel,
+    loadoutKey,
+    loadoutStore,
+    setupFor,
+    setupSignature,
+    wornByAnotherLoadout,
+} from './skilling-setup.js';
+import {
+    ALCHEMY_ACTION_TYPES,
+    AlchemyBasis,
+    SOURCE_LABELS,
+    actionTypeName,
+    canRun,
+    describeContext,
+} from './alchemy-basis.js';
+import alchemyBestItems, { unknownVolumeItems } from '../alchemy/alchemy-best-items.js';
 import { SkillingTalismanSection, skillingTalismansAvailable } from '../talismans/skilling-talisman-section.js';
 import { mutationsTouchSelector } from '../../utils/mutation-filter.js';
-
-function getLoadoutSnapshot() {
-    return loadoutSnapshot() || loadoutSnapshotLocal;
-}
 
 // Shown next to a Gold/hr figure that counts an action whose score leans on an item with no
 // price data — mirrors actionHasUnpricedMaterials in tea-optimizer.js. The tea-recommendation
@@ -71,6 +88,10 @@ const UNPRICED_OUTPUT_GOLD_WARNING =
     'A product or drop has no market quote: unpriced, it is counted as worth nothing (an estimated ' +
     'price is a guess), so gold gains read lower than they are';
 
+// Alchemy prices one item, its catalyst, its teas and everything it yields; any of them can be the unpriced one
+const UNPRICED_ALCHEMY_WARNING =
+    'Something this Alchemy item uses or yields has no market price, so gold gains and Payback are not reliable';
+
 /**
  * The warning the Equipment Progression's gold figures carry, if any.
  * @param {Object} result - optimizeSkill() result
@@ -78,6 +99,7 @@ const UNPRICED_OUTPUT_GOLD_WARNING =
  */
 function unpricedGoldWarning(result) {
     if (!result?.goldHasMissingPrices) return null;
+    if (result.skill === 'Alchemy') return UNPRICED_ALCHEMY_WARNING;
     return result.goldHasUnpricedInputs ? UNPRICED_INPUT_GOLD_WARNING : UNPRICED_OUTPUT_GOLD_WARNING;
 }
 
@@ -118,9 +140,23 @@ const HOUSE_VENDOR_NOTE =
 const TAB_CLASS = 'toolasha-skilling-opt-tab';
 const PANEL_CLASS = 'toolasha-skilling-opt-panel';
 const HIDE_CLASS = 'toolasha-opt-hide-content';
+const RESULT_ROW_CLASS = 'toolasha-opt-result-row';
+const RESULT_FIGURES_CLASS = 'toolasha-opt-result-figures';
 
 const STYLE_EL = document.createElement('style');
-STYLE_EL.textContent = `.${HIDE_CLASS} [class*="TabsComponent_tabPanelsContainer"] { display: none !important; }`;
+// On a phone an Optimize row stacks: the item, then its gain, then its cost and payback, each wrapping. On one
+// line they ran past the panel. `!important` outranks the rows' own inline styles
+STYLE_EL.textContent = `.${HIDE_CLASS} [class*="TabsComponent_tabPanelsContainer"] { display: none !important; }
+@media (max-width: 480px) {
+    .${RESULT_ROW_CLASS} { flex-wrap: wrap !important; row-gap: 1px !important; }
+    .${RESULT_ROW_CLASS} > .${RESULT_FIGURES_CLASS} {
+        display: block !important;
+        flex: 1 0 100% !important;
+        min-width: 0 !important;
+        margin-left: 0 !important;
+        white-space: normal !important;
+    }
+}`;
 
 class SkillingSimulatorUI {
     constructor() {
@@ -134,12 +170,23 @@ class SkillingSimulatorUI {
         // Mode
         this.currentMode = 'simulator'; // 'simulator' | 'optimizer'
         this.lastOptimizerResult = null;
-        this.optimizerLoadout = null;
-        // Name of the loadout picked in the Simulator's Loadout dropdown (null: none); the Talismans section ranks on it
-        this.simLoadoutName = null;
+        // What the drawn result was drawn with, so a rebuilt panel shows it whole
+        this._optimizerDrawn = null;
+        // What each mode starts from: a loadout's key, WORN_GEAR, or null for "no loadout" (skilling-setup.js). The
+        // Talismans section ranks on the Simulator's. Until the player chooses, both follow the skill's default
+        this.compareKey = null;
+        this._compareChosen = false;
+        this.simLoadoutKey = null;
+        this._simChosen = false;
+        this._simAppliedSignature = null;
+        this._onLoadoutsChanged = () => this._followDefaultSetups();
         this.optimizerSortMode = 'value';
         this.houseSortMode = 'value';
+        // The Alchemy item chosen by hand, in both modes; null follows the running action, then the best item now
         this.alchemyItemOverride = null;
+        this.alchemyGoal = 'gold';
+        this._alchemyBasis = new AlchemyBasis();
+        this._renderAlchemyRow = null;
 
         // Simulator state
         this.currentSkill = 'Woodcutting';
@@ -166,6 +213,7 @@ class SkillingSimulatorUI {
         if (this.isInitialized) return;
         this.isInitialized = true;
         this.currentLevel = getPlayerSkillLevel(this.currentSkill);
+        this._watchLoadouts();
         this.watcher = createMutationWatcher(
             document.body,
             (mutations) => {
@@ -186,6 +234,78 @@ class SkillingSimulatorUI {
         this._unsubscribeTalismans = config.onSettingChange?.('skillingOptimizer_talismans', () => {
             if (this.isActive && this.panel) this._rebuildPanel();
         });
+    }
+
+    // -------------------------------------------------------------------------
+    // The skill's own loadout
+    // -------------------------------------------------------------------------
+
+    /** Hear about loadouts loading or changing. Safe to repeat: the store drops its listeners when it is turned off */
+    _watchLoadouts() {
+        const store = loadoutStore();
+        store.offUpdate?.(this._onLoadoutsChanged);
+        store.onUpdate?.(this._onLoadoutsChanged);
+        if (store.snapshotsReady === false) this._followOnceReady(store);
+    }
+
+    /** The first read of the saved loadouts tells its listeners nothing, so a panel opened before it asks */
+    async _followOnceReady(store) {
+        const generation = this._generation;
+        const characterId = this._currentCharacterId();
+        await store.whenReady?.();
+        if (generation !== this._generation || characterId !== this._currentCharacterId()) return;
+        this._followDefaultSetups();
+    }
+
+    /**
+     * Put the skill's default loadout (else the worn gear) in each mode the player has not chosen for.
+     * @returns {boolean} Whether anything moved
+     */
+    _applyDefaultSetups() {
+        if (this._simChosen && this._compareChosen) return false;
+        const key = defaultSetupKey(this.currentSkill);
+        let moved = false;
+        if (!this._compareChosen && this.compareKey !== key) {
+            this.compareKey = key;
+            moved = true;
+        }
+        if (this._simChosen) return moved;
+        const setup = setupFor(key, this.currentSkill);
+        const signature = `${this.currentSkill}|${key}|${setupSignature(setup)}`;
+        if (signature === this._simAppliedSignature) return moved;
+        this._simAppliedSignature = signature;
+        this.simLoadoutKey = key;
+        this._wearSetup(setup);
+        return true;
+    }
+
+    /** The loadouts changed under an open panel. A closed one looks again when it opens */
+    _followDefaultSetups() {
+        if (!this.isActive || !this.panel) return;
+        if (this._applyDefaultSetups()) this._rebuildPanel();
+    }
+
+    /** Another skill: both modes go back to following its default, and nothing of the old one stays */
+    _forgetSetupChoices() {
+        this._compareChosen = false;
+        this._simChosen = false;
+        this._simAppliedSignature = null;
+    }
+
+    /**
+     * The Simulator's rows become this setup, less what the planned level cannot wear.
+     * @param {{equipment: Map, teas: Array<string|null>}|null} setup - Null empties them
+     */
+    _wearSetup(setup) {
+        this.equipment = setup?.equipment ?? new Map();
+        this.teas = setup?.teas ?? [null, null, null];
+        this._takeOffGearAbovePlannedLevel();
+    }
+
+    /** The player changed a row by hand: the default no longer replaces it */
+    _simEdited() {
+        this._simChosen = true;
+        this._notifyTalismans();
     }
 
     // -------------------------------------------------------------------------
@@ -326,12 +446,17 @@ class SkillingSimulatorUI {
         if (changed) {
             this.currentLevel = getPlayerSkillLevel(skillName);
             this.teas = [null, null, null];
+            this._forgetSetupChoices();
+            this.lastOptimizerResult = null;
         }
         const available = getSkillActionsForDisplay(skillName, this.currentLevel, this.equipment).filter(
             (action) => action.available
         );
         const chosen = available.find((action) => action.hrid === actionHrid) ?? available[0] ?? null;
-        this.selectedActionHrids = chosen ? new Set([chosen.hrid]) : null;
+        // Alchemy's actions are ways to use an item, not things to make: with none running, all of them stay open to
+        // the best item
+        const everyAction = skillName === 'Alchemy' && chosen?.hrid !== actionHrid;
+        this.selectedActionHrids = chosen && !everyAction ? new Set([chosen.hrid]) : null;
         // _activatePanel builds a fresh panel whether the tab was open on another tab or on this one
         this._activatePanel();
         return true;
@@ -394,6 +519,8 @@ class SkillingSimulatorUI {
         this.panel?.remove();
         this._picker?.remove();
         this._picker = null;
+        this._watchLoadouts();
+        this._applyDefaultSetups();
 
         if (contentContainer) {
             this.panel = this._buildPanel();
@@ -480,6 +607,8 @@ class SkillingSimulatorUI {
         panel.appendChild(modeRow);
 
         panel.appendChild(this._buildTopControls());
+        this._renderAlchemyRow = null;
+        if (this.currentSkill === 'Alchemy') panel.appendChild(this._buildAlchemyRow());
 
         if (this.currentMode === 'simulator') {
             panel.appendChild(this._buildEquipmentSection());
@@ -490,19 +619,11 @@ class SkillingSimulatorUI {
             simulateBtn.textContent = 'Simulate';
             styleGameButton(simulateBtn, 'primary');
             Object.assign(simulateBtn.style, { marginTop: '12px', padding: '0 20px' });
-            simulateBtn.addEventListener('click', () => {
-                simulateBtn.textContent = 'Simulating…';
-                simulateBtn.disabled = true;
-                requestAnimationFrame(() =>
-                    setTimeout(() => {
-                        // The panel was torn down (a character switch, a tab change) while the frame
-                        // waited: its character is gone, so there is nothing to simulate for
-                        if (this.panel !== panel) return;
-                        this._runSimulation();
-                        simulateBtn.textContent = 'Simulate';
-                        simulateBtn.disabled = false;
-                    }, 0)
-                );
+            this._armRunButton(simulateBtn, panel, 'Simulate', 'Simulating…', async (isCurrent) => {
+                if (this.currentSkill === 'Alchemy') {
+                    await this._prepareAlchemy({ equipment: this.equipment, teas: this.teas }, isCurrent);
+                }
+                if (isCurrent()) this._runSimulation();
             });
             panel.appendChild(simulateBtn);
 
@@ -521,33 +642,18 @@ class SkillingSimulatorUI {
             compareSelect.classList.add('toolasha-select');
             compareSelect.style.cssText =
                 'background: #2a2a2a; color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; padding: 4px 8px; font-size: 12px; flex: 1; cursor: pointer;';
-            const noneOpt = document.createElement('option');
-            noneOpt.value = '';
-            noneOpt.textContent = '— None —';
-            compareSelect.appendChild(noneOpt);
-            for (const snap of getLoadoutSnapshot().getAllSnapshots()) {
-                const opt = document.createElement('option');
-                opt.value = snap.name;
-                opt.textContent = snap.name + (snap.isDefault ? ' ★' : '');
-                if (this.optimizerLoadout?.name === snap.name) opt.selected = true;
-                compareSelect.appendChild(opt);
-            }
+            this._populateLoadoutSelect(compareSelect, '— None —', this.compareKey);
+            if (this.compareKey !== compareSelect.value) this.compareKey = compareSelect.value || null;
             compareSelect.addEventListener('change', () => {
-                const name = compareSelect.value;
-                this.optimizerLoadout = name
-                    ? getLoadoutSnapshot()
-                          .getAllSnapshots()
-                          .find((s) => s.name === name) || null
-                    : null;
+                this.compareKey = compareSelect.value || null;
+                this._compareChosen = true;
                 this._refreshOptimizerStale();
             });
             compareRow.appendChild(compareLabel);
             compareRow.appendChild(compareSelect);
             panel.appendChild(compareRow);
 
-            if (this.currentSkill === 'Alchemy') {
-                panel.appendChild(this._buildAlchemyItemOverrideRow());
-            }
+            if (this.currentSkill === 'Alchemy') panel.appendChild(this._buildRankByRow());
 
             const optimizeBtn = document.createElement('button');
             optimizeBtn.type = 'button';
@@ -558,92 +664,9 @@ class SkillingSimulatorUI {
             const resultsArea = document.createElement('div');
             resultsArea.style.marginTop = '16px';
 
-            optimizeBtn.addEventListener('click', () => {
-                optimizeBtn.textContent = 'Optimizing…';
-                optimizeBtn.disabled = true;
-                requestAnimationFrame(() =>
-                    setTimeout(() => {
-                        // Torn down while the frame waited (a character switch runs cleanup()): the
-                        // optimizer would score the new character at the old character's level and
-                        // leave that result standing as lastOptimizerResult
-                        if (this.panel !== panel) return;
-                        const result = optimizeSkill(
-                            this.currentSkill,
-                            this.currentLevel,
-                            this.selectedActionHrids,
-                            this.alchemyItemOverride
-                        );
-                        this.lastOptimizerResult = result;
-                        this._optimizerRunInputs = this._optimizerInputs();
-                        this._refreshOptimizerStale();
-
-                        // Build loadout item map for comparison
-                        const loadoutItemMap = new Map();
-                        if (this.optimizerLoadout) {
-                            // Resolved levels — the stored ones are frozen at last save
-                            for (const eq of getLoadoutSnapshot().resolveEquipment(this.optimizerLoadout)) {
-                                if (eq.itemHrid)
-                                    loadoutItemMap.set(eq.itemLocationHrid, {
-                                        itemHrid: eq.itemHrid,
-                                        enhancementLevel: eq.enhancementLevel || 0,
-                                    });
-                            }
-                        }
-
-                        // Only equip recommendations the player actually owns. An
-                        // unavailable recommendation must not replace comparison gear.
-                        const achievableEquipment = result
-                            ? buildAchievableEquipment(result.slots, buildEnhancementLevelMap(), loadoutItemMap)
-                            : new Map(loadoutItemMap);
-
-                        // Performance with achievable equipment and optimal teas for each goal
-                        const xpAchievable = result
-                            ? findOptimalTeas(
-                                  this.currentSkill,
-                                  'xp',
-                                  null,
-                                  null,
-                                  null,
-                                  result.alchemyContext,
-                                  achievableEquipment,
-                                  this.selectedActionHrids,
-                                  this.currentLevel
-                              )
-                            : null;
-                        // No Alchemy item to price means no Gold answer; skip the search
-                        const hasGoldBasis =
-                            this.currentSkill?.toLowerCase() !== 'alchemy' || Boolean(result?.alchemyContext);
-                        const goldAchievable =
-                            result && hasGoldBasis
-                                ? findOptimalTeas(
-                                      this.currentSkill,
-                                      'gold',
-                                      null,
-                                      null,
-                                      null,
-                                      result.alchemyContext,
-                                      achievableEquipment,
-                                      this.selectedActionHrids,
-                                      this.currentLevel
-                                  )
-                                : null;
-
-                        optimizeBtn.textContent = 'Optimize';
-                        optimizeBtn.disabled = false;
-                        resultsArea.innerHTML = '';
-                        if (result) {
-                            this._renderOptimizerResults(
-                                resultsArea,
-                                result,
-                                { xpResult: xpAchievable, goldResult: goldAchievable },
-                                loadoutItemMap.size > 0 ? loadoutItemMap : null
-                            );
-                        } else if (this.currentSkill === 'Alchemy') {
-                            resultsArea.textContent = 'The Alchemy action and item cannot be optimized together.';
-                        }
-                    }, 0)
-                );
-            });
+            this._armRunButton(optimizeBtn, panel, 'Optimize', 'Optimizing…', (isCurrent) =>
+                this._runOptimize(resultsArea, isCurrent)
+            );
 
             const staleNote = document.createElement('div');
             staleNote.style.cssText = 'display: none; margin-top: 8px; font-size: 11px; color: #eab308;';
@@ -655,8 +678,15 @@ class SkillingSimulatorUI {
             this._resultsArea = resultsArea;
             this._refreshOptimizerStale();
 
-            if (this.lastOptimizerResult)
-                this._renderOptimizerResults(resultsArea, this.lastOptimizerResult, null, null);
+            if (this.lastOptimizerResult) {
+                const drawn = this._optimizerDrawn?.result === this.lastOptimizerResult ? this._optimizerDrawn : null;
+                this._renderOptimizerResults(
+                    resultsArea,
+                    this.lastOptimizerResult,
+                    drawn?.stats ?? null,
+                    drawn?.loadoutItemMap ?? null
+                );
+            }
         }
 
         this._mountTalismans(panel);
@@ -693,9 +723,145 @@ class SkillingSimulatorUI {
         }
     }
 
-    _buildAlchemyItemOverrideRow() {
+    /**
+     * Wire a Simulate or Optimize button: it says it is working, lets that paint, then runs.
+     * @param {HTMLButtonElement} button
+     * @param {HTMLElement} panel - The panel it belongs to
+     * @param {string} label
+     * @param {string} busyLabel
+     * @param {function(function(): boolean): (Promise<void>|void)} run - Handed a check that is false once the panel
+     *   is gone, the character changed or the level moved: whatever it was working out answers nobody any more
+     */
+    _armRunButton(button, panel, label, busyLabel, run) {
+        button.addEventListener('click', () => {
+            const characterId = this._currentCharacterId();
+            const level = this.currentLevel;
+            const isCurrent = () =>
+                this.panel === panel && characterId === this._currentCharacterId() && level === this.currentLevel;
+            button.textContent = busyLabel;
+            button.disabled = true;
+            requestAnimationFrame(() =>
+                setTimeout(async () => {
+                    try {
+                        if (isCurrent()) await run(isCurrent);
+                    } catch (error) {
+                        console.error(`[SkillingOptimizer] ${label} failed:`, error);
+                        if (isCurrent()) {
+                            this._resultsArea?.replaceChildren(this._makeWarning(`${label} failed. Try again.`));
+                        }
+                    } finally {
+                        button.textContent = label;
+                        button.disabled = false;
+                    }
+                }, 0)
+            );
+        });
+    }
+
+    /**
+     * Get ready to price Alchemy: work out the best item when it is needed, and look up the market volume of what the
+     * item sells, so the figure can be held to it.
+     * @param {{equipment: Map, teas: Array<string|null>}} setup
+     * @param {function(): boolean} isCurrent
+     */
+    async _prepareAlchemy(setup, isCurrent) {
+        const resolve = () => this._alchemyBasis.resolve(this.alchemyItemOverride, this.selectedActionHrids);
+        if (resolve().needsRanking) {
+            await this._alchemyBasis.rank(this.selectedActionHrids);
+            if (!isCurrent()) return;
+            this._renderAlchemyRow?.();
+        }
+        const { context } = resolve();
+        if (!context || !alchemyBestItems.volumeCapOn()) return;
+        const { alchemyProfitData } = evaluateSetup('Alchemy', setup, this.currentLevel, this.selectedActionHrids, {
+            alchemyContext: context,
+        });
+        await prefetchLiquidity(sellsFromProfitData(alchemyProfitData));
+    }
+
+    /**
+     * The Optimize button: rank each slot inside the compared setup (alone, with none), then draw it.
+     * @param {HTMLElement} resultsArea
+     * @param {function(): boolean} isCurrent
+     */
+    async _runOptimize(resultsArea, isCurrent) {
+        const skill = this.currentSkill;
+        const level = this.currentLevel;
+        const isAlchemy = skill === 'Alchemy';
+        // Read before anything waits: Compare can be changed while this runs
+        const setupKey = this.compareKey;
+        const setupLabel = this._setupLabel(setupKey);
+        const loadoutInput = this._loadoutInput();
+        const setup = setupFor(setupKey, skill);
+        const setupNote = setup ? fitToLevel(setup, skill, level) : '';
+        if (isAlchemy) {
+            await this._prepareAlchemy(setup || { equipment: new Map(), teas: [] }, isCurrent);
+            if (!isCurrent()) return;
+        }
+
+        // From here on nothing waits, so every figure is for the same prices and choices, and the setup read above
+        const inputs = { ...this._optimizerInputs(), loadout: loadoutInput };
+        const selected = this.selectedActionHrids && new Set(this.selectedActionHrids);
+        const basis = isAlchemy ? this._alchemyBasis.resolve(this.alchemyItemOverride, selected) : null;
+        const volumeCap = isAlchemy && alchemyBestItems.volumeCapOn();
+        const owned = buildEnhancementLevelMap();
+        const result = optimizeSkill(skill, level, selected, basis?.context ?? null, {
+            goal: isAlchemy ? (basis.context ? this.alchemyGoal : 'xp') : null,
+            alchemySource: basis?.source ?? null,
+            setup,
+            ownedLevels: owned,
+            volumeCap,
+        });
+        if (result) {
+            result.setupKey = setupKey;
+            result.setupLabel = setupLabel;
+            result.setupNote = setupNote;
+            result.alchemyReason = basis?.reason ?? '';
+        }
+        this.lastOptimizerResult = result;
+        this._optimizerRunInputs = inputs;
+        this._refreshOptimizerStale();
+        resultsArea.innerHTML = '';
+        if (!result) {
+            if (isAlchemy) resultsArea.textContent = 'The Alchemy action and item cannot be optimized together.';
+            return;
+        }
+
+        // Only what the player owns: an unavailable recommendation must not replace the gear compared
+        const equipment = result.achievableEquipment ?? buildAchievableEquipment(result.slots, owned, null);
+        const search = (goal) =>
+            findOptimalTeas(skill, goal, null, null, null, result.alchemyContext, equipment, selected, level);
+        // No Alchemy item to price means no gold answer; skip the search
+        const goldResult = !isAlchemy || result.alchemyContext ? search('gold') : null;
+        const stats = { xpResult: search('xp'), goldResult };
+        if (isAlchemy && goldResult?.optimal) {
+            // The search ranks teas without the market volume; the figure shown is held to it like every row above
+            const teas = goldResult.optimal.teas.map((tea) => tea.hrid);
+            stats.goldFigures = evaluateSetup(skill, { equipment, teas }, level, selected, {
+                alchemyContext: result.alchemyContext,
+                volumeCap,
+            });
+        }
+        const loadoutItemMap = setup?.equipment.size ? setup.equipment : null;
+        this._optimizerDrawn = { result, stats, loadoutItemMap };
+        this._renderOptimizerResults(resultsArea, result, stats, loadoutItemMap);
+    }
+
+    /**
+     * @param {string|null} key
+     * @returns {string} What a setup is called on screen
+     */
+    _setupLabel(key) {
+        if (key === WORN_GEAR) return WORN_GEAR_LABEL;
+        const snap = findLoadout(key);
+        return snap ? `${snap.name}${snap.isDefault ? ' ★' : ''}` : '';
+    }
+
+    /** The Alchemy item both modes price: a searchable item, its action and level, and the best items to press */
+    _buildAlchemyRow() {
         const wrap = document.createElement('div');
-        wrap.style.cssText = 'display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px;';
+        wrap.className = 'toolasha-optimizer-alchemy';
+        wrap.style.cssText = 'display: flex; flex-direction: column; gap: 4px; margin: 7px 0 8px;';
 
         const row = document.createElement('div');
         row.style.cssText = 'display: flex; align-items: center; gap: 8px;';
@@ -704,37 +870,21 @@ class SkillingSimulatorUI {
         label.style.cssText = 'color: rgba(255,255,255,0.5); font-size: 12px; width: 76px; flex-shrink: 0;';
         row.appendChild(label);
 
-        const selectCss =
+        const controlCss =
             'background: #2a2a2a; color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; padding: 4px 8px; font-size: 12px; cursor: pointer;';
-        const itemSelect = document.createElement('select');
-        itemSelect.classList.add('toolasha-select');
-        itemSelect.style.cssText = `${selectCss} flex: 1; min-width: 0;`;
-        const auto = document.createElement('option');
-        auto.value = '';
-        auto.textContent = '— Auto (running action) —';
-        itemSelect.appendChild(auto);
-        for (const item of getAlchemyItemOptions()) {
-            const option = document.createElement('option');
-            option.value = item.hrid;
-            option.textContent = item.name;
-            option.selected = this.alchemyItemOverride?.itemHrid === item.hrid;
-            itemSelect.appendChild(option);
-        }
-        row.appendChild(itemSelect);
+        const itemBtn = document.createElement('button');
+        itemBtn.type = 'button';
+        itemBtn.className = 'toolasha-alchemy-item';
+        itemBtn.style.cssText = `${controlCss} flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;`;
+        row.appendChild(itemBtn);
 
         const typeSelect = document.createElement('select');
         typeSelect.classList.add('toolasha-select');
-        typeSelect.style.cssText = `${selectCss} width: 105px; flex-shrink: 0;`;
-        for (const [value, text] of [
-            ['decompose', 'Decompose'],
-            ['coinify', 'Coinify'],
-            ['transmute', 'Transmute'],
-            ['unrefine', 'Unrefine'],
-        ]) {
+        typeSelect.style.cssText = `${controlCss} width: 105px; flex-shrink: 0;`;
+        for (const value of ALCHEMY_ACTION_TYPES) {
             const option = document.createElement('option');
             option.value = value;
-            option.textContent = text;
-            option.selected = (this.alchemyItemOverride?.actionType || 'decompose') === value;
+            option.textContent = actionTypeName(value);
             typeSelect.appendChild(option);
         }
         row.appendChild(typeSelect);
@@ -743,31 +893,164 @@ class SkillingSimulatorUI {
         levelInput.type = 'number';
         levelInput.min = '0';
         levelInput.max = String(maxEnhancementLevel());
-        levelInput.value = String(this.alchemyItemOverride?.enhancementLevel || 0);
         levelInput.title = 'Enhancement level (ignored for Transmute)';
-        levelInput.style.cssText = `${selectCss} width: 44px; flex-shrink: 0; cursor: text;`;
+        levelInput.style.cssText = `${controlCss} width: 44px; flex-shrink: 0; cursor: text;`;
         row.appendChild(levelInput);
         wrap.appendChild(row);
 
-        const apply = () => {
-            this.alchemyItemOverride = itemSelect.value
-                ? {
-                      itemHrid: itemSelect.value,
-                      actionType: typeSelect.value,
-                      enhancementLevel: Number.parseInt(levelInput.value, 10) || 0,
-                  }
-                : null;
+        const best = document.createElement('div');
+        best.className = 'toolasha-alchemy-best';
+        best.style.cssText = 'display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 11px;';
+        wrap.appendChild(best);
+
+        const choose = (context) => {
+            this.alchemyItemOverride = context;
+            render();
             this._refreshOptimizerStale();
         };
-        itemSelect.addEventListener('change', apply);
-        typeSelect.addEventListener('change', apply);
-        levelInput.addEventListener('change', apply);
+        const render = () => {
+            const chosen = this.alchemyItemOverride;
+            const basis = this._alchemyBasis.resolve(chosen, this.selectedActionHrids);
+            const shown = chosen || basis.context;
+            if (chosen) itemBtn.textContent = this._getItemName(chosen.itemHrid) || chosen.itemHrid;
+            else if (shown) {
+                const name = this._getItemName(shown.itemHrid) || shown.itemHrid;
+                itemBtn.textContent = `Auto: ${name} (${SOURCE_LABELS[basis.source]})`;
+            } else itemBtn.textContent = 'Auto';
+            itemBtn.title = basis.context ? '' : basis.reason;
+            typeSelect.value = shown?.actionType || 'decompose';
+            levelInput.value = String(shown?.enhancementLevel || 0);
+            // On Auto they only show what the item came with
+            typeSelect.disabled = !chosen;
+            levelInput.disabled = !chosen;
+            this._renderBestItems(best, choose);
+        };
 
-        const hint = document.createElement('div');
-        hint.style.cssText = 'color: rgba(255,255,255,0.35); font-size: 10px; font-style: italic;';
-        hint.textContent = 'Auto uses the action actually running; select an item to plan a different action.';
-        wrap.appendChild(hint);
+        itemBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (this._picker) {
+                this._closePicker();
+                return;
+            }
+            const pick = (itemHrid) => {
+                if (!itemHrid) return choose(null);
+                const context = { itemHrid, actionType: typeSelect.value, enhancementLevel: 0 };
+                // An item the shown action cannot take moves to the first one that can
+                const actionType = [typeSelect.value, ...ALCHEMY_ACTION_TYPES].find((type) =>
+                    canRun({ ...context, actionType: type })
+                );
+                return choose({ ...context, actionType: actionType ?? typeSelect.value });
+            };
+            this._openItemPicker(
+                itemBtn,
+                getAlchemyItemOptions(),
+                this.alchemyItemOverride?.itemHrid || null,
+                pick,
+                '— Auto (running action, else the best item now) —'
+            );
+        });
+        typeSelect.addEventListener('change', () => {
+            if (this.alchemyItemOverride) choose({ ...this.alchemyItemOverride, actionType: typeSelect.value });
+        });
+        levelInput.addEventListener('change', () => {
+            const level = Math.max(0, Math.min(maxEnhancementLevel(), Number.parseInt(levelInput.value, 10) || 0));
+            if (this.alchemyItemOverride) choose({ ...this.alchemyItemOverride, enhancementLevel: level });
+        });
+
+        render();
+        this._renderAlchemyRow = render;
+        this._rankBestItems();
         return wrap;
+    }
+
+    /** Work out the best items for the actions ticked, then show them if this row is still the one on screen */
+    async _rankBestItems() {
+        const render = this._renderAlchemyRow;
+        if (!render) return;
+        await this._alchemyBasis.rank(this.selectedActionHrids);
+        if (this._renderAlchemyRow !== render) return;
+        render();
+        this._refreshOptimizerStale();
+    }
+
+    /**
+     * The best items now, each a button that picks it.
+     * @param {HTMLElement} box
+     * @param {function(Object): void} choose
+     */
+    _renderBestItems(box, choose) {
+        const line = (text) => {
+            const span = document.createElement('span');
+            span.style.color = 'rgba(255,255,255,0.5)';
+            span.textContent = text;
+            return span;
+        };
+        const rows = this._alchemyBasis.top(this.selectedActionHrids);
+        if (!rows) {
+            const failed = this._alchemyBasis.failed(this.selectedActionHrids);
+            box.replaceChildren(line(failed ? 'Best items could not be worked out.' : 'Best items: working out…'));
+            return;
+        }
+        if (!rows.length) {
+            box.replaceChildren(line('Best items: none earns gold now.'));
+            return;
+        }
+        const chosen = this.alchemyItemOverride;
+        const buttons = rows.map((row) => {
+            const context = { itemHrid: row.itemHrid, actionType: row.action, enhancementLevel: 0 };
+            const picked =
+                chosen?.itemHrid === row.itemHrid && chosen.actionType === row.action && !chosen.enhancementLevel;
+            const unknown = row.volumeCheck?.marked
+                ? row.volumeCheck.unknown.map((hrid) => this._getItemName(hrid))
+                : [];
+            const button = document.createElement('button');
+            button.type = 'button';
+            styleGameButton(button, picked ? 'primary' : 'quiet', true);
+            Object.assign(button.style, { padding: '0 8px', fontSize: '11px' });
+            button.textContent =
+                `${actionTypeName(row.action)} ${row.name}: ` +
+                `${formatKMB(row.profitPerHour)}/hr${unknown.length ? ' ?' : ''}`;
+            button.title = [
+                'Profit an hour in Best Items, with your Alchemy loadout',
+                row.shopPriced ? 'bought from the shop' : '',
+                row.liquidityLimit?.note || '',
+                unknown.length ? `not checked against market volume: none known for ${unknown.join(', ')}` : '',
+            ]
+                .filter(Boolean)
+                .join('; ');
+            button.addEventListener('click', () => choose(context));
+            return button;
+        });
+        box.replaceChildren(line('Best now:'), ...buttons);
+    }
+
+    /** What ranks Alchemy's gear in the Optimizer. The other skills keep their own goal */
+    _buildRankByRow() {
+        const row = document.createElement('div');
+        row.style.cssText = 'display: flex; align-items: center; gap: 8px; margin-bottom: 8px;';
+        const label = document.createElement('span');
+        label.textContent = 'Rank by:';
+        label.style.cssText = 'color: rgba(255,255,255,0.5); font-size: 12px; width: 56px; flex-shrink: 0;';
+        const select = document.createElement('select');
+        select.classList.add('toolasha-select');
+        select.style.cssText =
+            'background: #2a2a2a; color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; padding: 4px 8px; font-size: 12px; flex: 1; cursor: pointer;';
+        for (const [value, text] of [
+            ['gold', 'Profit'],
+            ['xp', 'XP'],
+        ]) {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = text;
+            select.appendChild(option);
+        }
+        select.value = this.alchemyGoal;
+        select.addEventListener('change', () => {
+            this.alchemyGoal = select.value;
+            this._refreshOptimizerStale();
+        });
+        row.append(label, select);
+        return row;
     }
 
     _buildTopControls() {
@@ -822,7 +1105,9 @@ class SkillingSimulatorUI {
             const loadoutSelect = document.createElement('select');
             loadoutSelect.classList.add('toolasha-select');
             loadoutSelect.style.cssText = inputCss + ' flex: 1; cursor: pointer;';
-            this._populateLoadoutSelect(loadoutSelect);
+            this._populateLoadoutSelect(loadoutSelect, '— No loadout —', this.simLoadoutKey);
+            // The loadout is gone: its rows stay, under no loadout
+            this.simLoadoutKey = loadoutSelect.value || null;
             loadoutRow.appendChild(loadoutSelect);
             wrap.appendChild(loadoutRow);
             loadoutSelect.addEventListener('change', () => this._loadLoadout(loadoutSelect.value));
@@ -868,7 +1153,7 @@ class SkillingSimulatorUI {
             actionBtn.textContent = getActionLabel();
             this._closePicker();
             this._talismanSection?.refreshActions();
-            this._refreshOptimizerStale();
+            this._actionsChanged();
         };
 
         skillSelect.addEventListener('change', () => {
@@ -876,7 +1161,8 @@ class SkillingSimulatorUI {
             this.currentLevel = getPlayerSkillLevel(this.currentSkill);
             this.teas = [null, null, null];
             this.selectedActionHrids = null;
-            this._takeOffGearAbovePlannedLevel();
+            this._forgetSetupChoices();
+            this._applyDefaultSetups();
             // The last Optimize was for the other skill: drawn under this one it reads as this skill's answer
             this.lastOptimizerResult = null;
             this._rebuildPanel();
@@ -899,39 +1185,56 @@ class SkillingSimulatorUI {
         return wrap;
     }
 
-    _populateLoadoutSelect(select) {
-        const empty = document.createElement('option');
-        empty.value = '';
-        empty.textContent = '— No loadout —';
-        select.appendChild(empty);
+    /**
+     * @param {HTMLSelectElement} select
+     * @param {string} noneText - The option for no loadout
+     * @param {string|null} key - What to show as picked; a loadout that is gone shows as none
+     */
+    _populateLoadoutSelect(select, noneText, key) {
+        const add = (value, text) => {
+            const option = document.createElement('option');
+            option.value = value;
+            option.textContent = text;
+            select.appendChild(option);
+        };
+        add('', noneText);
+        add(WORN_GEAR, WORN_GEAR_LABEL);
+        const snapshots = loadoutStore().getAllSnapshots();
+        for (const snap of snapshots) add(loadoutKey(snap), snap.name + (snap.isDefault ? ' ★' : ''));
+        const known = key === WORN_GEAR || snapshots.some((snap) => loadoutKey(snap) === key);
+        select.value = known ? key : '';
+    }
 
-        const snapshots = getLoadoutSnapshot().getAllSnapshots();
-        for (const snap of snapshots) {
-            const opt = document.createElement('option');
-            opt.value = snap.name;
-            opt.textContent = snap.name + (snap.isDefault ? ' ★' : '');
-            select.appendChild(opt);
-        }
-        // A rebuilt panel shows the loadout the Talismans section is still ranking on (gone: no loadout)
-        if (this.simLoadoutName && snapshots.some((snap) => snap.name === this.simLoadoutName)) {
-            select.value = this.simLoadoutName;
-        } else {
-            this.simLoadoutName = null;
-        }
+    /** Other actions ticked: the best item is one of theirs, and a drawn result is for the old ones */
+    _actionsChanged() {
+        this._renderAlchemyRow?.();
+        this._rankBestItems();
+        this._refreshOptimizerStale();
     }
 
     /**
      * What an Optimize run depends on besides the skill and level (a change of those clears the result): the actions
-     * picked, the loadout compared and the Alchemy item. Kept as plain values so two readings compare.
-     * @returns {{actions: string|null, loadout: string|null, alchemy: string|null}}
+     * picked, the setup compared (its gear and teas too), the Alchemy item and what ranks it. Kept as plain values so
+     * two readings compare.
+     * @returns {{actions: string|null, loadout: string|null, alchemy: string|null, goal: string|null}}
      */
     _optimizerInputs() {
-        const override = this.alchemyItemOverride;
+        const isAlchemy = this.currentSkill === 'Alchemy';
+        const item = isAlchemy
+            ? this._alchemyBasis.resolve(this.alchemyItemOverride, this.selectedActionHrids).context
+            : null;
         return {
             actions: this.selectedActionHrids ? [...this.selectedActionHrids].sort().join('|') : null,
-            loadout: this.optimizerLoadout?.name ?? null,
-            alchemy: override ? `${override.itemHrid}|${override.actionType}|${override.enhancementLevel || 0}` : null,
+            loadout: this._loadoutInput(),
+            alchemy: item ? `${item.itemHrid}|${item.actionType}|${item.enhancementLevel || 0}` : null,
+            goal: isAlchemy ? this.alchemyGoal : null,
         };
+    }
+
+    /** @returns {string|null} The compared setup as it is now: which one, its gear and its teas */
+    _loadoutInput() {
+        if (!this.compareKey) return null;
+        return `${this.compareKey}|${setupSignature(setupFor(this.compareKey, this.currentSkill))}`;
     }
 
     /**
@@ -948,6 +1251,7 @@ class SkillingSimulatorUI {
             if (ran.actions !== now.actions) differs.push('other actions');
             if (ran.loadout !== now.loadout) differs.push('another loadout');
             if (ran.alchemy !== now.alchemy) differs.push('another Alchemy item');
+            if (ran.goal !== now.goal) differs.push('another ranking');
         }
         note.textContent = differs.length ? `These figures are for ${differs.join(' and ')}. Optimize again.` : '';
         note.style.display = differs.length ? 'block' : 'none';
@@ -990,10 +1294,10 @@ class SkillingSimulatorUI {
      * @returns {{key: string, label: string, detail: string, note: string, equipment: Map, drinks: Array}|null}
      */
     _talismanGearContext() {
-        if (this.currentMode !== 'simulator' || !this.simLoadoutName) return null;
-        const store = getLoadoutSnapshot();
-        const snap = store.getAllSnapshots().find((s) => s.name === this.simLoadoutName);
+        if (this.currentMode !== 'simulator') return null;
+        const snap = findLoadout(this.simLoadoutKey);
         if (!snap) return null;
+        const store = loadoutStore();
         // The loadout's own map carries its belt and the talisman bonuses of the talismans it names
         const loadoutMap = store.equipmentMapOf(snap);
         const equipment = attachTalismanBonuses(new Map(loadoutMap), talismanBonusesOf(loadoutMap));
@@ -1017,7 +1321,7 @@ class SkillingSimulatorUI {
         return {
             key: JSON.stringify([
                 'loadout',
-                snap.name,
+                loadoutKey(snap),
                 belt ? [belt.itemHrid, belt.enhancementLevel || 0] : null,
                 snap.talismanIdMap || null,
                 rows.sort(),
@@ -1036,41 +1340,18 @@ class SkillingSimulatorUI {
         };
     }
 
-    _loadLoadout(name) {
-        this.simLoadoutName = name || null;
-        if (!name) {
-            this._notifyTalismans();
-            return;
-        }
-        const snap = getLoadoutSnapshot()
-            .getAllSnapshots()
-            .find((s) => s.name === name);
-        if (!snap) {
-            this.simLoadoutName = null;
-            this._notifyTalismans();
-            return;
-        }
-
-        // Load equipment
-        this.equipment.clear();
-        for (const eq of getLoadoutSnapshot().resolveEquipment(snap)) {
-            if (eq.itemHrid) {
-                this.equipment.set(eq.itemLocationHrid, {
-                    itemHrid: eq.itemHrid,
-                    enhancementLevel: eq.enhancementLevel || 0,
-                });
-            }
-        }
-
-        // Load drinks
-        this.teas = [
-            snap.drinks?.[0]?.itemHrid || null,
-            snap.drinks?.[1]?.itemHrid || null,
-            snap.drinks?.[2]?.itemHrid || null,
-        ];
+    /**
+     * The player picked what the Simulator starts from.
+     * @param {string} key - A loadout's key, WORN_GEAR, or '' for none, which empties the rows
+     */
+    _loadLoadout(key) {
+        this._simChosen = true;
+        this.simLoadoutKey = key || null;
+        const setup = setupFor(this.simLoadoutKey, this.currentSkill);
+        if (!setup) this.simLoadoutKey = null;
+        this._wearSetup(setup);
 
         // Update slot UI
-        this._takeOffGearAbovePlannedLevel();
         for (const [locationHrid, refs] of this._slotBtns) {
             const eq = this.equipment.get(locationHrid);
             this._updateSlotUI(locationHrid, refs, eq?.itemHrid || null, eq?.enhancementLevel ?? 0);
@@ -1150,7 +1431,7 @@ class SkillingSimulatorUI {
             enhInput.value = String(level);
             const existing = this.equipment.get(locationHrid);
             if (existing) existing.enhancementLevel = level;
-            this._notifyTalismans();
+            this._simEdited();
         });
 
         const clearBtn = document.createElement('button');
@@ -1165,7 +1446,7 @@ class SkillingSimulatorUI {
         clearBtn.addEventListener('click', () => {
             this.equipment.delete(locationHrid);
             this._updateSlotUI(locationHrid, { nameBtn, enhInput, clearBtn }, null, 0);
-            this._notifyTalismans();
+            this._simEdited();
         });
 
         nameBtn.addEventListener('click', (e) => {
@@ -1182,7 +1463,7 @@ class SkillingSimulatorUI {
                     this.equipment.delete(locationHrid);
                 }
                 this._updateSlotUI(locationHrid, { nameBtn, enhInput, clearBtn }, hrid, 0);
-                this._notifyTalismans();
+                this._simEdited();
             });
         });
 
@@ -1255,7 +1536,7 @@ class SkillingSimulatorUI {
         clearBtn.addEventListener('click', () => {
             this.teas[index] = null;
             this._updateTeaUI(index, { nameBtn, clearBtn }, null);
-            this._notifyTalismans();
+            this._simEdited();
         });
 
         nameBtn.addEventListener('click', (e) => {
@@ -1268,7 +1549,7 @@ class SkillingSimulatorUI {
             this._openItemPicker(nameBtn, drinks, this.teas[index], (hrid) => {
                 this.teas[index] = hrid;
                 this._updateTeaUI(index, { nameBtn, clearBtn }, hrid);
-                this._notifyTalismans();
+                this._simEdited();
             });
         });
 
@@ -1291,7 +1572,7 @@ class SkillingSimulatorUI {
     // Item picker popup
     // -------------------------------------------------------------------------
 
-    _openItemPicker(anchorEl, items, currentHrid, onSelect) {
+    _openItemPicker(anchorEl, items, currentHrid, onSelect, emptyLabel = '— Empty —') {
         this._closePicker();
 
         const popup = document.createElement('div');
@@ -1331,7 +1612,7 @@ class SkillingSimulatorUI {
 
             // Empty option
             const emptyRow = document.createElement('div');
-            emptyRow.textContent = '— Empty —';
+            emptyRow.textContent = emptyLabel;
             emptyRow.style.cssText =
                 'padding: 6px 10px; cursor: pointer; font-size: 12px; color: rgba(255,255,255,0.35); font-style: italic; border-bottom: 1px solid rgba(255,255,255,0.08);';
             emptyRow.addEventListener('mouseenter', () => (emptyRow.style.background = 'rgba(255,255,255,0.05)'));
@@ -1503,7 +1784,7 @@ class SkillingSimulatorUI {
             }
             anchorBtn.textContent = getBtnLabel();
             this._talismanSection?.refreshActions();
-            this._refreshOptimizerStale();
+            this._actionsChanged();
         });
         allRow.style.cssText += ' font-weight: 600; border-bottom: 1px solid rgba(255,255,255,0.1);';
         popup.appendChild(allRow);
@@ -1553,7 +1834,7 @@ class SkillingSimulatorUI {
                 }
                 anchorBtn.textContent = getBtnLabel();
                 this._talismanSection?.refreshActions();
-                this._refreshOptimizerStale();
+                this._actionsChanged();
             });
             itemRows.push({ cb, hrid: action.hrid, row, name: action.name });
             popup.appendChild(row);
@@ -1574,19 +1855,21 @@ class SkillingSimulatorUI {
     _runSimulation() {
         if (!this._resultsArea) return;
 
-        const result = calculateSkillPerformance(
+        const isAlchemy = this.currentSkill === 'Alchemy';
+        const basis = isAlchemy ? this._alchemyBasis.resolve(this.alchemyItemOverride, this.selectedActionHrids) : null;
+        const result = evaluateSetup(
             this.currentSkill,
-            this.equipment,
-            this.teas,
+            { equipment: this.equipment, teas: this.teas },
             this.currentLevel,
             this.selectedActionHrids,
-            { alchemyContext: this.currentSkill === 'Alchemy' ? this.alchemyItemOverride : null }
+            { alchemyContext: basis?.context ?? null, volumeCap: isAlchemy && alchemyBestItems.volumeCapOn() }
         );
 
         this._resultsArea.innerHTML = '';
 
         const section = document.createElement('div');
         section.appendChild(this._makeSectionHeader('Results'));
+        if (basis) section.appendChild(this._makeBasisLine(basis.context, basis.source, basis.reason));
 
         const stats = document.createElement('div');
         stats.style.cssText = 'display: flex; gap: 20px; margin-bottom: 8px;';
@@ -1603,6 +1886,12 @@ class SkillingSimulatorUI {
             )
         );
         section.appendChild(stats);
+        if (basis?.context) this._appendAlchemyNotes(section, basis.context, result);
+        this._appendGoldAction(section, result.goldActionName);
+        if (result.teasNotDrunk?.length) {
+            const names = result.teasNotDrunk.map((hrid) => this._getItemName(hrid) || hrid).join(', ');
+            section.appendChild(this._makeWarning(`Not counted, this pouch has no tea slot for it: ${names}.`));
+        }
 
         if (result.teaCostPerHour > 0) {
             const cost = document.createElement('div');
@@ -1611,16 +1900,7 @@ class SkillingSimulatorUI {
             section.appendChild(cost);
         }
 
-        // The XP figure averages every action offered, a blocked one as 0: say so, or the number
-        // just reads low
-        if (result.blockedActionCount > 0) {
-            const blocked = document.createElement('div');
-            blocked.style.cssText = 'font-size: 11px; color: #eab308; margin-top: 4px;';
-            blocked.textContent =
-                `⚠ ${result.blockedActionCount} of ${result.actionsOffered} actions cannot start with these ` +
-                'teas (Action Level raises the requirement); they count as 0 XP/hr and no gold.';
-            section.appendChild(blocked);
-        }
+        this._appendBlockedNote(section, result);
 
         this._resultsArea.appendChild(section);
     }
@@ -1629,40 +1909,136 @@ class SkillingSimulatorUI {
     // Optimizer results rendering
     // -------------------------------------------------------------------------
 
+    /**
+     * "Based on: ...", or why there is no gold to show.
+     * @param {Object|null} context - The Alchemy item priced
+     * @param {string|null} source
+     * @param {string} reason
+     * @returns {HTMLElement}
+     */
+    _makeBasisLine(context, source, reason) {
+        const line = document.createElement('div');
+        line.style.cssText = 'font-size: 11px; margin-bottom: 10px; color: rgba(255,255,255,0.5);';
+        if (context) {
+            line.textContent = `Based on: ${describeContext(context)} (${SOURCE_LABELS[source] ?? source})`;
+        } else {
+            line.style.color = '#f0ad4e';
+            line.textContent = `Gold is unavailable: ${reason || 'no Alchemy item to price.'} XP uses a representative item.`;
+        }
+        return line;
+    }
+
+    /**
+     * Which action the gold figure is for: the best of the ticked ones, not their average.
+     * @param {HTMLElement} container
+     * @param {string|null|undefined} actionName
+     */
+    _appendGoldAction(container, actionName) {
+        if (actionName)
+            container.appendChild(this._makeFaintNote(`Gold is for ${actionName}, your best ticked action.`));
+    }
+
+    /**
+     * The XP figure averages every action offered, a blocked one as 0: say so, or the number just reads low.
+     * @param {HTMLElement} container
+     * @param {{blockedActionCount?: number, actionsOffered?: number}|null} figures
+     */
+    _appendBlockedNote(container, figures) {
+        if (!(figures?.blockedActionCount > 0)) return;
+        container.appendChild(
+            this._makeWarning(
+                `${figures.blockedActionCount} of ${figures.actionsOffered} actions cannot start with these ` +
+                    'teas (Action Level raises the requirement); they count as 0 XP/hr and no gold.'
+            )
+        );
+    }
+
+    /** @param {string} text @returns {HTMLElement} An amber line */
+    _makeWarning(text) {
+        const line = document.createElement('div');
+        line.style.cssText = 'font-size: 11px; color: #eab308; margin-top: 4px;';
+        line.textContent = `⚠ ${text}`;
+        return line;
+    }
+
+    /**
+     * What a setup's Alchemy gold figure does not say by itself: no price, a loss, held to market volume, or not
+     * checked against it.
+     * @param {HTMLElement} container
+     * @param {Object} context - The Alchemy item priced
+     * @param {Object} figures - From evaluateSetup
+     */
+    _appendAlchemyNotes(container, context, figures) {
+        const profitData = figures.alchemyProfitData;
+        if (!profitData) {
+            container.appendChild(
+                this._makeWarning(`Gold is unavailable: ${describeContext(context)} needs an item with no price.`)
+            );
+            return;
+        }
+        if (figures.signedGoldPerHour <= 0) {
+            const loss = formatKMB(Math.abs(figures.signedGoldPerHour));
+            container.appendChild(
+                this._makeWarning(
+                    `${describeContext(context)} loses ${loss} an hour with this setup, so Gold/hr shows none.`
+                )
+            );
+            return;
+        }
+        if (figures.liquidityLimit) {
+            const line = document.createElement('div');
+            line.style.cssText = 'font-size: 11px; margin-top: 4px; color: rgba(255,255,255,0.5);';
+            line.innerHTML = `${formatKMB(figures.uncappedGoldPerHour)}/hr if all of it sold, ${liquidityMarkerHtml(figures.liquidityLimit)}`;
+            container.appendChild(line);
+        }
+        const unknown = figures.unmeasured?.length ? unknownVolumeItems(profitData, figures.unmeasured) : '';
+        if (unknown) {
+            container.appendChild(
+                this._makeWarning(
+                    `No market volume for ${unknown}, so this Gold/hr was not checked against what sells.`
+                )
+            );
+        }
+    }
+
     _renderOptimizerResults(container, result, achievableStats, loadoutItemMap) {
         const { slots } = result;
         const slotEntries = Object.entries(slots);
 
         if (result.skill?.toLowerCase() === 'alchemy') {
-            const basis = document.createElement('div');
-            basis.style.cssText = 'font-size: 11px; margin-bottom: 10px; color: rgba(255,255,255,0.5);';
-            if (result.alchemyContext) {
-                const context = result.alchemyContext;
-                const itemName = this._getItemName(context.itemHrid) || context.itemHrid;
-                const typeName = context.actionType.charAt(0).toUpperCase() + context.actionType.slice(1);
-                const level = context.enhancementLevel ? ` +${context.enhancementLevel}` : '';
-                const source = result.alchemyContextIsManual ? 'selected' : 'running action';
-                basis.textContent = `Based on: ${typeName} ${itemName}${level} (${source})`;
-            } else {
-                basis.style.color = '#f0ad4e';
-                basis.textContent = 'No Alchemy item basis: XP uses a representative item; Gold is unavailable.';
+            container.appendChild(
+                this._makeBasisLine(result.alchemyContext, result.alchemySource, result.alchemyReason)
+            );
+            if (result.alchemyContext && result.performance) {
+                this._appendAlchemyNotes(container, result.alchemyContext, result.performance);
             }
-            container.appendChild(basis);
         }
+        if (result.setupNote) container.appendChild(this._makeFaintNote(result.setupNote));
+        if (result.setup && result.xpBaseline <= 0) {
+            container.appendChild(
+                this._makeWarning(
+                    `None of the ticked actions can start at level ${result.playerLevel} with these teas.`
+                )
+            );
+        } else if (result.setup) this._appendBlockedNote(container, result.performance);
 
         if (!slotEntries.length) {
             const empty = document.createElement('div');
             empty.style.color = 'rgba(255,255,255,0.5)';
-            empty.textContent = 'No relevant equipment found for this skill at the selected level.';
+            empty.textContent =
+                result.goal === 'gold' && result.goldBaseline <= 0
+                    ? 'No single gear change makes this earn gold.'
+                    : 'No relevant equipment found for this skill at the selected level.';
             container.appendChild(empty);
             return;
         }
 
         const progression = this._makeSectionHeader('Equipment Progression');
+        const teasCounted = result.setup ? "the setup's teas" : 'no teas';
         progression.title =
             this.currentSkill === 'Alchemy'
-                ? 'Gold gains: for this item, after any sell tax, no teas.'
-                : 'Gold gains: after sell tax, average over the profitable actions, no teas.';
+                ? `Gold gains: for this item, after any sell tax, ${teasCounted}.`
+                : `Gold gains: the most profitable ticked action with the change, less the most profitable without it. After sell tax, ${teasCounted}.`;
         container.appendChild(progression);
         container.appendChild(this._makeSortControl(container, result, achievableStats, loadoutItemMap));
         const goldWarning = unpricedGoldWarning(result);
@@ -1673,46 +2049,22 @@ class SkillingSimulatorUI {
             warning.textContent = `⚠ ${goldWarning}`;
             container.appendChild(warning);
         }
-        // Baselines and metrics are computed once per slot up front: the sort needs every slot's
-        // metrics before the first row is rendered, and scoreEquipmentSetup is far too expensive
-        // to call again per row.
+        // Metrics are computed once per slot up front: the sort needs every slot's before the first row is rendered.
         const slotViews = slotEntries.map(([locationHrid, slotData], index) => {
             const loadoutEntry = loadoutItemMap?.get(locationHrid) ?? null;
+            const soldEntry = result.setup ? this._sellable(loadoutEntry, slotData, result) : loadoutEntry;
 
-            // Use the loadout item's score as the baseline when a compare is selected,
-            // so percentages show improvement over what the user currently has.
-            // Fall back to global empty baseline when no compare is set.
-            let xpBaseline = result.xpBaseline;
-            let goldBaseline = result.goldBaseline;
-            if (loadoutEntry) {
-                const equipment = new Map([[locationHrid, loadoutEntry]]);
-                xpBaseline = scoreEquipmentSetup(
-                    result.skill,
-                    'xp',
-                    equipment,
-                    result.playerLevel,
-                    result.selectedActionHrids,
-                    [],
-                    result.alchemyContext
-                );
-                goldBaseline = scoreEquipmentSetup(
-                    result.skill,
-                    'gold',
-                    equipment,
-                    result.playerLevel,
-                    result.selectedActionHrids,
-                    [],
-                    result.alchemyContext
-                );
-            }
+            // One baseline for every slot: the compared setup as it stands, or an empty character with none compared
+            const { xpBaseline, goldBaseline } = result;
 
             return {
                 index,
                 slotData,
                 loadoutEntry,
+                soldEntry,
                 xpBaseline,
                 goldBaseline,
-                metrics: this._computeSlotMetrics(slotData, loadoutEntry, xpBaseline, goldBaseline),
+                metrics: this._computeSlotMetrics(slotData, soldEntry, xpBaseline, goldBaseline),
             };
         });
 
@@ -1731,7 +2083,9 @@ class SkillingSimulatorUI {
                     view.loadoutEntry,
                     view.xpBaseline,
                     view.goldBaseline,
-                    goldWarning
+                    goldWarning,
+                    result.setup ? result.goal : null,
+                    view.soldEntry
                 )
             ) {
                 anyUnpricedCost = true;
@@ -1750,7 +2104,10 @@ class SkillingSimulatorUI {
         const xpResult = achievableStats?.xpResult;
         const goldResult = achievableStats?.goldResult;
         const hasXp = xpResult?.optimal?.avgScore > 0;
-        const hasGold = goldResult?.optimal?.avgScore > 0;
+        // Alchemy's is held to market volume like the rows; the others' is the search's own best action
+        const goldFigures = achievableStats?.goldFigures;
+        const goldPerHour = goldFigures ? goldFigures.goldPerHour : goldResult?.optimal?.avgScore;
+        const hasGold = goldPerHour > 0;
 
         if (hasXp || hasGold) {
             const statsRow = document.createElement('div');
@@ -1763,13 +2120,15 @@ class SkillingSimulatorUI {
             if (hasGold)
                 statsRow.appendChild(
                     this._makeStat(
-                        'Avg Gold/hr',
-                        goldResult.optimal.avgScore,
+                        'Gold/hr',
+                        goldPerHour,
                         config.COLOR_PROFIT,
                         goldResult.optimal.hasMissingPrices ? UNPRICED_WARNING_TITLE : null
                     )
                 );
             container.appendChild(statsRow);
+            if (goldFigures) this._appendAlchemyNotes(container, result.alchemyContext, goldFigures);
+            else if (hasGold) this._appendGoldAction(container, goldResult.optimal.bestActionName);
         }
 
         if (hasXp || hasGold) {
@@ -1786,8 +2145,8 @@ class SkillingSimulatorUI {
 
         const note = document.createElement('div');
         note.style.cssText = 'margin-top: 12px; font-size: 10px; color: rgba(255,255,255,0.3); font-style: italic;';
-        note.textContent = loadoutItemMap
-            ? '% shows gain over your compared loadout item for each slot.'
+        note.textContent = result.setup
+            ? `Each row is one change to ${result.setupLabel || 'the compared setup'}, with its other gear and teas as they are. Gains do not add up.`
             : '% shows gain over an empty slot. Select a loadout in Compare to see gains over your current gear.';
         container.appendChild(note);
 
@@ -1904,6 +2263,7 @@ class SkillingSimulatorUI {
      */
     _makeHouseRow(row, spriteUrl) {
         const el = document.createElement('div');
+        el.className = RESULT_ROW_CLASS;
         el.style.cssText = 'display: flex; align-items: center; gap: 8px; margin-bottom: 6px;';
 
         const name = document.createElement('span');
@@ -1925,6 +2285,7 @@ class SkillingSimulatorUI {
 
         if (gains.length) {
             const gainEl = document.createElement('span');
+            gainEl.className = RESULT_FIGURES_CLASS;
             gainEl.style.cssText = 'font-size: 10px; color: rgba(140,210,140,0.65); flex-shrink: 0;';
             gainEl.textContent = gains.join(' · ');
             if (row.hasMissingPrices) gainEl.title = UNPRICED_WARNING_TITLE;
@@ -1995,6 +2356,24 @@ class SkillingSimulatorUI {
         sortRow.appendChild(select);
 
         return sortRow;
+    }
+
+    /**
+     * The worn piece a slot's cost may count as sold. Enhancing the same item, or trading up a piece this skill uses,
+     * frees it. Combat gear that only happens to be in the loadout, and a piece another loadout wears, stay.
+     * @param {{itemHrid: string, enhancementLevel: number}|null} worn
+     * @param {Object} slotData
+     * @param {Object} result
+     * @returns {{itemHrid: string, enhancementLevel: number}|null}
+     */
+    _sellable(worn, slotData, result) {
+        if (!worn) return null;
+        const next = slotData.progression.find(
+            (entry) => entry.itemHrid && (entry.xpScore > result.xpBaseline || entry.goldScore > result.goldBaseline)
+        );
+        if (next?.itemHrid === worn.itemHrid) return worn;
+        if (!helpsSkill(worn.itemHrid, result.skill)) return null;
+        return wornByAnotherLoadout(worn.itemHrid, result.setupKey) ? null : worn;
     }
 
     /**
@@ -2156,12 +2535,27 @@ class SkillingSimulatorUI {
      * @param {{itemHrid: string, enhancementLevel: number}|null} loadoutEntry - Compare loadout item
      * @param {number} xpBaseline - XP/hr this slot's gains are measured against
      * @param {number} goldBaseline - Gold/hr this slot's gains are measured against
+     * @param {string|null} [goldWarning]
+     * @param {string|null} [setupGoal] - What ranked the slot inside a compared setup; null when it was scored alone
+     * @param {Object|null} [soldEntry] - What the cost assumes is sold; null keeps the worn piece
      * @returns {boolean} Whether any rendered row could not be priced (drives the panel warning)
      */
-    _renderSlotRow(container, slotData, loadoutEntry = null, xpBaseline = 0, goldBaseline = 0, goldWarning = null) {
+    _renderSlotRow(
+        container,
+        slotData,
+        loadoutEntry = null,
+        xpBaseline = 0,
+        goldBaseline = 0,
+        goldWarning = null,
+        setupGoal = null,
+        soldEntry = loadoutEntry
+    ) {
         const loadoutItemHrid = loadoutEntry?.itemHrid ?? null;
         let hasUnpricedCost = false;
-        const optimalItemHrid = slotData.progression[slotData.progression.length - 1]?.itemHrid;
+        // Inside a setup, nothing beating it at the last breakpoint means the worn piece is the best there is
+        const optimalItemHrid =
+            slotData.progression[slotData.progression.length - 1]?.itemHrid ??
+            (setupGoal ? loadoutItemHrid : undefined);
 
         const row = document.createElement('div');
         row.style.cssText = 'margin-bottom: 10px;';
@@ -2215,6 +2609,7 @@ class SkillingSimulatorUI {
                 anyVisible = true;
 
                 const entryRow = document.createElement('div');
+                entryRow.className = RESULT_ROW_CLASS;
                 entryRow.style.cssText = 'display: flex; align-items: baseline; gap: 8px; padding: 1px 0 1px 6px;';
 
                 const bpSpan = document.createElement('span');
@@ -2255,11 +2650,15 @@ class SkillingSimulatorUI {
                 const cost = calculateSlotUpgradeCost(
                     entry.itemHrid,
                     entry.enhancementLevel ?? entry.breakpoint,
-                    loadoutEntry
+                    soldEntry
                 );
                 if (cost === null) hasUnpricedCost = true;
                 const costEl = this._makeCostPaybackEl(cost, xpDelta, goldDelta, spriteUrl, goldWarning);
-                if (costEl) entryRow.appendChild(costEl);
+                if (!soldEntry) {
+                    const kept = this._getItemName(loadoutItemHrid) || loadoutItemHrid;
+                    costEl.title = `Full price: ${kept} is not counted as sold`;
+                }
+                entryRow.appendChild(costEl);
 
                 row.appendChild(entryRow);
                 prevItemHrid = entry.itemHrid;
@@ -2269,7 +2668,8 @@ class SkillingSimulatorUI {
                 const none = document.createElement('div');
                 none.style.cssText =
                     'padding: 1px 0 1px 6px; font-size: 11px; color: rgba(255,255,255,0.25); font-style: italic;';
-                none.textContent = 'Already at optimal enhancement';
+                none.textContent =
+                    setupGoal === 'gold' ? 'Nothing here earns more gold' : 'Already at optimal enhancement';
                 row.appendChild(none);
             }
         } else {
@@ -2278,6 +2678,7 @@ class SkillingSimulatorUI {
             for (let i = 0; i < tiers.length; i++) {
                 const tier = tiers[i];
                 const tierRow = document.createElement('div');
+                tierRow.className = RESULT_ROW_CLASS;
                 tierRow.style.cssText = 'display: flex; align-items: baseline; gap: 8px; padding: 1px 0 1px 6px;';
 
                 const range = document.createElement('span');
@@ -2371,9 +2772,22 @@ class SkillingSimulatorUI {
             gainParts.push(span);
         }
 
+        // Inside a whole setup a change can win on one axis and lose on the other; hiding the loss would sell it short
+        const loses = (score, baseline) => score < baseline - Math.abs(baseline) * 1e-9;
+        const losses = [];
+        if (loses(xpScore, xpBaseline)) losses.push(`−${formatKMB(xpBaseline - xpScore)} XP`);
+        if (loses(goldScore, goldBaseline)) losses.push(`−${formatKMB(goldBaseline - goldScore)} gold`);
+        for (const text of gainParts.length ? losses : []) {
+            const span = document.createElement('span');
+            span.style.color = '#eab308';
+            span.textContent = text;
+            gainParts.push(span);
+        }
+
         if (!gainParts.length) return null;
 
         const wrapper = document.createElement('span');
+        wrapper.className = RESULT_FIGURES_CLASS;
         wrapper.style.cssText =
             'font-size: 10px; color: rgba(140,210,140,0.65); margin-left: auto; flex-shrink: 0; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;';
         for (let i = 0; i < gainParts.length; i++) {
@@ -2450,6 +2864,7 @@ class SkillingSimulatorUI {
         }
 
         const wrapper = document.createElement('span');
+        wrapper.className = RESULT_FIGURES_CLASS;
         wrapper.style.cssText =
             'font-size: 10px; color: rgba(255,255,255,0.4); margin-left: auto; flex-shrink: 0; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px;';
         for (let i = 0; i < parts.length; i++) {
@@ -2515,7 +2930,7 @@ class SkillingSimulatorUI {
             el.title =
                 this.currentSkill === 'Alchemy'
                     ? 'For this item, after any sell tax and tea cost.'
-                    : 'After sell tax, average over the profitable actions, less tea cost.';
+                    : 'For the most profitable ticked action, after sell tax and tea cost.';
         }
         const warningHtml = warningTitle ? ` <sup title="${warningTitle}" style="cursor: help;">⚠</sup>` : '';
         el.innerHTML = `
@@ -2593,15 +3008,20 @@ class SkillingSimulatorUI {
         // departing character's level and item availability — left standing,
         // reopening the Optimizer tab (with no click on "Optimize") renders
         // it immediately, mislabelled as the new character's numbers.
-        // optimizerLoadout is a direct reference into the departing
-        // character's loadout snapshots; getLoadoutSnapshot() already
-        // reloads a fresh, character-scoped list on switch, but nothing here
-        // re-pointed this field at it, so a same-named loadout on the new
-        // character would silently diff against the old character's gear.
+        // The compared and picked loadouts are the departing character's
+        // too, and so are its best Alchemy items.
         this.lastOptimizerResult = null;
-        this.optimizerLoadout = null;
-        this.simLoadoutName = null;
+        this._optimizerDrawn = null;
+        this._optimizerRunInputs = null;
+        this._optimizerStaleNote = null;
+        this.compareKey = null;
+        this.simLoadoutKey = null;
+        this._forgetSetupChoices();
+        loadoutStore().offUpdate?.(this._onLoadoutsChanged);
         this.alchemyItemOverride = null;
+        this.alchemyGoal = 'gold';
+        this._alchemyBasis.clear();
+        this._renderAlchemyRow = null;
         // The Simulator's own inputs were picked from the departing character's loadouts (gear,
         // drinks) and action list; a new character starts from an empty setup
         this.equipment = new Map();

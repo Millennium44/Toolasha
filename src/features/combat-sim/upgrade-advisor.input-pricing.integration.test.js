@@ -704,6 +704,8 @@ describe('route pricing: a supported row ranks on the shared route', () => {
 
     test.each([0, 0.2])('an agreeing recursive Mirror and Blessed Tea cost is unchanged (chance %s)', (blessed) => {
         state.blessedChance = blessed;
+        // Enhancing a bought +0 is dearer than the Mirror build here
+        state.directCost = 50_000_000;
         state.books[`${SWORD}:0`] = { ask: 100_000, bid: 100_000 };
         state.books[`${SWORD}:1`] = { ask: 100_000, bid: 100_000 };
         state.books[`${SWORD}:2`] = { ask: 200_000, bid: 150_000 };

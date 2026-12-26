@@ -27,7 +27,8 @@ vi.mock('../../utils/dom-observer-helpers.js', () => ({
     createMutationWatcher: () => () => {},
 }));
 vi.mock('./skilling-optimizer-engine.js', () => ({
-    calculateSkillPerformance: () => mocks.performance,
+    helpsSkill: () => true,
+    evaluateSetup: () => mocks.performance,
     getSkillActionsForDisplay: () => [],
     getItemsForSlot: () => [],
     getAlchemyItemOptions: () => [],
@@ -176,7 +177,7 @@ describe('Optimizer Talismans section: the gear it ranks on', () => {
         mocks.owned = [{ id: 11 }];
         mocks.locations = ['/item_locations/main_hand', '/item_locations/head'];
         ui.currentMode = 'simulator';
-        ui.simLoadoutName = null;
+        ui.simLoadoutKey = null;
         ui.equipment = new Map();
         ui.teas = [null, null, null];
     });
@@ -186,13 +187,13 @@ describe('Optimizer Talismans section: the gear it ranks on', () => {
     });
 
     test('Optimizer mode: none, even with a loadout remembered', () => {
-        ui.simLoadoutName = 'Woodcutting';
+        ui.simLoadoutKey = 'Woodcutting';
         ui.currentMode = 'optimizer';
         expect(ui._talismanGearContext()).toBeNull();
     });
 
     test('a picked loadout: its belt and talisman share, the rows as edited over its other slots', () => {
-        ui.simLoadoutName = 'Woodcutting';
+        ui.simLoadoutKey = 'Woodcutting';
         ui.equipment = new Map([['/item_locations/head', { itemHrid: '/items/hat_b', enhancementLevel: 3 }]]);
         ui.teas = ['/items/tea_x', null, null];
         const ctx = ui._talismanGearContext();
@@ -211,7 +212,7 @@ describe('Optimizer Talismans section: the gear it ranks on', () => {
     });
 
     test('a fresh Map each call, and the key moves with a row, a tea or the loadout', () => {
-        ui.simLoadoutName = 'Woodcutting';
+        ui.simLoadoutKey = 'Woodcutting';
         const a = ui._talismanGearContext();
         expect(ui._talismanGearContext().equipment).not.toBe(a.equipment);
         ui.equipment.set('/item_locations/head', { itemHrid: '/items/hat_b', enhancementLevel: 0 });
@@ -225,18 +226,18 @@ describe('Optimizer Talismans section: the gear it ranks on', () => {
 
     test('a loadout without a belt has none in its map', () => {
         mocks.snapshots = [loadout({ equipment: [] })];
-        ui.simLoadoutName = 'Woodcutting';
+        ui.simLoadoutKey = 'Woodcutting';
         expect(ui._talismanGearContext().equipment.get(BELT)).toBeUndefined();
     });
 
     test('talismans the character no longer owns are counted in the note', () => {
         mocks.snapshots = [loadout({ talismanIdMap: { 1: 11, 2: 12, 3: 0 } })];
-        ui.simLoadoutName = 'Woodcutting';
+        ui.simLoadoutKey = 'Woodcutting';
         expect(ui._talismanGearContext().note).toContain('1 of this loadout');
     });
 
     test('a loadout deleted since: none', () => {
-        ui.simLoadoutName = 'Woodcutting';
+        ui.simLoadoutKey = 'Woodcutting';
         mocks.snapshots = [];
         expect(ui._talismanGearContext()).toBeNull();
     });
@@ -245,12 +246,12 @@ describe('Optimizer Talismans section: the gear it ranks on', () => {
         const gearChanged = vi.fn();
         ui._talismanSection = { gearChanged, detach() {} };
         ui._loadLoadout('Woodcutting');
-        expect(ui.simLoadoutName).toBe('Woodcutting');
+        expect(ui.simLoadoutKey).toBe('Woodcutting');
         ui._loadLoadout('');
-        expect(ui.simLoadoutName).toBeNull();
+        expect(ui.simLoadoutKey).toBeNull();
         expect(gearChanged).toHaveBeenCalledTimes(2);
         ui._loadLoadout('Woodcutting');
         ui.cleanup();
-        expect(ui.simLoadoutName).toBeNull();
+        expect(ui.simLoadoutKey).toBeNull();
     });
 });

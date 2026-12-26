@@ -6,6 +6,26 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Go back to yesterday's settings
+
+Toollennium keeps a copy of each character's settings for every day you play. Press Settings history in Settings to see what differs from any copy and put it back. A copy is also kept right before a reset, an import, a restore, a pull or copying from another character.
+
+### Open loot button on custom inventory tabs
+
+Tick "Show an Open loot button" in a tab's editor and its header gets a button that goes through the tab's chests, crates and caches. Each stack takes two presses at the same spot: one brings up the game's popup with the full amount, one opens it. Skip leaves a stack out, and the end shows how much you opened and what it was worth.
+
+### Skilling Optimizer starts from your loadout and plans alchemy for profit
+
+- It fills in the skill's default loadout, or your worn gear, in both modes.
+- Alchemy uses the item you pick, the one running or the best item now, with five suggestions to press, and says why when it has no gold figure.
+- Alchemy gear can be ranked by profit or XP.
+- Each upgrade's gain is measured inside your whole setup, and Optimize is much faster.
+- Gold figures here and in the tea popup are for your best ticked action, so better gear no longer ranks below worse.
+
+### Upgrade costs consider enhanced bases and lower levels
+
+With "Price upgrades by your preferred route" on, upgrade analysis also prices crafting an item from an enhanced copy of its base, and buying a lower level (or using one you hold) and enhancing the rest. The enhancement cost view says when crafting from an enhanced base is cheaper than enhancing from +0.
+
 ### Reply to the last person who whispered you
 
 A new setting, off by default, fills an empty chat box with "/w Name " for the last player who whispered you when you open the Whisper tab. Nothing is sent, and text you typed is never replaced.

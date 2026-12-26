@@ -392,8 +392,55 @@ export function refineQuoteSentence(buy, named = false) {
     return `Refine instead${piece}: ${how}. ${verdict[0].toUpperCase()}${verdict.slice(1)}.`;
 }
 
+/**
+ * The base an enhanced target is crafted from, and where the craft lands.
+ * @param {Object|undefined} base - `sharedRoute.craftBase`
+ * @returns {string} Plain text without a full stop, e.g. "from Chrono Gloves +9, 30% +7, else enhance from +6"
+ */
+function craftBaseText(base) {
+    return `from ${base.owned ? 'your ' : ''}${base.name} +${base.level}, ${base.odds}`;
+}
+
 /** Route ids as the row names them */
-const ROUTE_NAMES = { buy: 'Buy', craft: 'Craft', mirror: 'Mirror' };
+const ROUTE_NAMES = { buy: 'Buy', craft: 'Craft', mirror: 'Mirror', enhance: 'Enhance' };
+
+/**
+ * A route in words, with what it starts from when that is known.
+ * @param {Object} stamp - `sharedRoute`, or one of its `passed` entries
+ * @returns {string} e.g. "Craft from Chrono Gloves +10, always +7" or "Buy at +0 and enhance to +7"
+ */
+function routeLabel(stamp) {
+    if (stamp.craftBase) return `Craft ${craftBaseText(stamp.craftBase)}`;
+    const lower = stamp.lowerCopy;
+    if (!lower) return ROUTE_NAMES[stamp.route] || '';
+    return lower.owned
+        ? `Enhance your +${lower.level} to +${lower.target}`
+        : `Buy at +${lower.level} and enhance to +${lower.target}`;
+}
+
+/**
+ * What a crafted or enhanced route's Cost is made of, in pieces that add up to it.
+ * @param {Object} stamp - `sharedRoute`; `pieces` is absent on one saved before they were kept
+ * @returns {string} A sentence with a leading space, empty when nothing is known or one piece is the whole
+ */
+function piecesText(stamp) {
+    const pieces = stamp.pieces;
+    if (!pieces) return '';
+    const start = stamp.craftBase || stamp.lowerCopy;
+    const copy = stamp.craftBase ? `${start.name} +${start.level}` : `+${start.level}`;
+    const listed = [];
+    if (pieces.base > 0) listed.push(`the ${copy} for ${money(pieces.base)}`);
+    if (pieces.inputs > 0) listed.push(`${money(pieces.inputs)} of other materials`);
+    if (pieces.finish > 0) listed.push(`about ${money(pieces.finish)} of enhancing`);
+    if (pieces.forgone > 0) listed.push(`${money(pieces.forgone)} for not selling your ${copy}`);
+    if (!listed.length) return '';
+    if (pieces.credit > 0)
+        listed.push(`less ${money(pieces.credit)} from selling ${pieces.sold || 'what it replaces'}`);
+    const text = listed.join(', ');
+    // A held copy enhanced has no shopping list to leave it out of
+    const left = pieces.finish > 0 && !stamp.lowerCopy?.owned ? ' The shopping list leaves out the enhancing.' : '';
+    return ` That is ${text}.${left}`;
+}
 
 /**
  * One short sentence on which route set a row's Cost.
@@ -411,22 +458,40 @@ export function sharedRouteText(detail, { showKept = false } = {}) {
     const stamp = detail?.sharedRoute;
     if (!stamp) return '';
     const name = ROUTE_NAMES[stamp.route] || '';
+    const base = stamp.craftBase;
+    // Cheaper routes the row could not shop for: what each costs, and why
+    const passed = (stamp.passed || [])
+        .map((other) => {
+            const { credit, sold } = other.pieces || {};
+            const after = credit > 0 ? ` after selling ${sold || 'what it replaces'}` : '';
+            return ` ${routeLabel(other)}: ${money(other.real)}${after}, cheaper but not used. ${other.reason}`;
+        })
+        .join('');
     if (stamp.applied) {
         const why =
             stamp.preference && stamp.preference !== 'auto' && stamp.preference === stamp.route
                 ? 'your preferred route'
-                : 'the lowest real cost';
+                : 'the cheapest usable route compared';
         const own = Number.isFinite(stamp.advisorNet) ? stamp.real - stamp.advisorNet : null;
         const versus =
             own === null
                 ? '; the advisor had no quote of its own'
                 : `, ${money(Math.abs(own))} ${own < 0 ? 'below' : 'above'} the advisor's own quote`;
-        return `Priced by ${name}, ${why}: ${money(stamp.real)}${versus}.`;
+        const from = base ? ` Craft ${craftBaseText(base)}.` : '';
+        const parts = piecesText(stamp);
+        if (stamp.lowerCopy) return `${routeLabel(stamp)}: ${money(stamp.real)}, ${why}${versus}.${parts}${passed}`;
+        return `Priced by ${name}, ${why}: ${money(stamp.real)}${versus}.${from}${parts}${passed}`;
     }
     if (!showKept) return '';
-    if (stamp.agrees) return `${name} route, the same as the advisor's own quote.`;
-    const route = name && Number.isFinite(stamp.real) ? ` (${name} ${money(stamp.real)} not used)` : '';
-    return `Advisor's own quote${route}: ${stamp.reason}`;
+    if (stamp.agrees)
+        return `${stamp.lowerCopy ? routeLabel(stamp) : `${name} route`}, the same as the advisor's own quote.${passed}`;
+    const detailed = base || stamp.lowerCopy ? ':' : '';
+    const cheaper = Number.isFinite(stamp.advisorNet) && stamp.real < stamp.advisorNet ? ', cheaper but' : '';
+    const route =
+        name && Number.isFinite(stamp.real)
+            ? ` (${routeLabel(stamp)}${detailed} ${money(stamp.real)}${cheaper} not used)`
+            : '';
+    return `Advisor's own quote${route}: ${stamp.reason}${passed}`;
 }
 
 /**

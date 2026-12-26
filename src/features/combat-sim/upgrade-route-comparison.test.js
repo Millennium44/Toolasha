@@ -96,10 +96,30 @@ describe('read-only route comparison', () => {
             boughtCopies: [{ count: 3 }],
         });
     });
-    test('rejects a non-retaining enhanced craft and missing material subtotal', () => {
+    test('a non-retaining enhanced craft is a route from an enhanced base, never without one', () => {
         const ctx = context();
         ctx.recipe.retainAllEnhancement = false;
-        expect(compareAdvisorAcquisition(ctx, services()).routes).toHaveLength(1);
+        const craft = compareAdvisorAcquisition(ctx, services()).routes.find((route) => route.id === 'craft');
+        expect(craft.landing).toMatchObject({ targetLevel: 13 });
+        ctx.recipe.upgradeItemHrid = null;
+        const without = compareAdvisorAcquisition(ctx, services()).routes;
+        expect(without.some((route) => route.id === 'craft')).toBe(false);
+    });
+    test('a batch of enhanced outputs shares the base and inputs but pays each finish whole', () => {
+        const ctx = context();
+        ctx.recipe.retainAllEnhancement = false;
+        ctx.recipe.outputCount = 2;
+        ctx.copies = [];
+        const svc = services();
+        // Only the +10 base is listed: it lands on +7, short of +13
+        svc.buy.mockImplementation((hrid, level) => (hrid === '/items/base' && level !== 10 ? null : 100));
+        const craft = compareAdvisorAcquisition(ctx, svc).routes.find((route) => route.id === 'craft');
+        // 20 shards and a 100 base over two copies, then 80 to finish this one
+        expect(craft.gross).toBe(10 + 50 + 80);
+    });
+    test('rejects a missing material subtotal', () => {
+        const ctx = context();
+        ctx.recipe.retainAllEnhancement = false;
         ctx.target.level = 0;
         const svc = services();
         svc.material.mockReturnValue({ cost: null, eligibility: available });
@@ -145,7 +165,9 @@ describe('read-only route comparison', () => {
             sharedRoute: { applied: true, route: 'craft', real: 170, cash: 100, advisorNet: 200, preference: 'auto' },
         };
         const text = sharedRouteText(applied);
-        expect(text).toBe("Priced by Craft, the lowest real cost: 170, 30 below the advisor's own quote.");
+        expect(text).toBe(
+            "Priced by Craft, the cheapest usable route compared: 170, 30 below the advisor's own quote."
+        );
         // A route-priced row names it whatever the setting is now, first in the compact account
         expect(compactCostLines(applied)[0].text).toBe(text);
         expect(

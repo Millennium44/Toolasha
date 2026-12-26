@@ -21,6 +21,7 @@ import * as reloadLog from '../core/reload-log.js';
 import * as serverClock from '../core/server-clock.js';
 import settingsStorage from '../core/settings-storage.js';
 import settingsMirror from '../core/settings-mirror.js';
+import settingsHistory from '../core/settings-history.js';
 import storagePersistence from '../core/storage-persistence.js';
 import { settingsGroups, getAllSettingIds, getSettingDefinition } from '../core/settings-schema.js';
 import {
@@ -65,6 +66,7 @@ toolashaRoot.Core = {
     serverClock,
     settingsStorage,
     settingsMirror,
+    settingsHistory,
     storagePersistence,
     settingsGroups,
     getAllSettingIds,

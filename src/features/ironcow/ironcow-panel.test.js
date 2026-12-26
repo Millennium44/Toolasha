@@ -1162,6 +1162,21 @@ describe('the queue helper', () => {
         expect(text()).not.toContain(FAILED);
     });
 
+    test('Walk it says which other walk is in the way, and starts nothing', async () => {
+        window.Toolasha = { Actions: { openLootWalk: { active: true } } };
+        try {
+            ironCowFarmPanel.show();
+            await ironCowFarmPanel.refresh();
+            [...ironCowFarmPanel.panel.querySelectorAll('button')]
+                .find((element) => element.textContent.startsWith('Walk it'))
+                .click();
+        } finally {
+            delete window.Toolasha;
+        }
+        expect(walk.started).toHaveLength(0);
+        expect(text()).toContain('Not walked — Stop the Open loot walk first.');
+    });
+
     test('Walk it hands the current batch to the guided walk', async () => {
         ironCowFarmPanel.show();
         await ironCowFarmPanel.refresh();

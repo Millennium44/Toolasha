@@ -362,6 +362,10 @@ class TransmuteQueueWalk {
         if (craftingPlanWalk?.active) {
             return { started: false, message: 'Finish or stop the crafting walk first.' };
         }
+        // The Open loot walk marks its own panel; read from the page, since it imports this module
+        if (document.querySelector('#mwi-open-loot-walk[data-active="true"]')) {
+            return { started: false, message: 'Stop the Open loot walk first.' };
+        }
         this._removePanel();
         this._reset();
         this.tabName = tabName;

@@ -208,6 +208,8 @@ export function rankHouseRoomUpgrades() {
                 actionHrids,
                 {
                     houseRoomLevels: levels,
+                    // The queue runs all of them, not its best one
+                    goldOfAll: true,
                 }
             ),
         });
@@ -256,6 +258,7 @@ export function rankHouseRoomUpgrades() {
                 base.actionHrids,
                 {
                     houseRoomLevels: upgraded,
+                    goldOfAll: true,
                 }
             );
 

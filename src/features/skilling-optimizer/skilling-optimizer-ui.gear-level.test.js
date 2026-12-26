@@ -31,7 +31,8 @@ vi.mock('../../core/config.js', () => ({
 }));
 vi.mock('../../utils/dom-observer-helpers.js', () => ({ createMutationWatcher: () => () => {} }));
 vi.mock('./skilling-optimizer-engine.js', () => ({
-    calculateSkillPerformance: () => null,
+    helpsSkill: () => true,
+    evaluateSetup: () => null,
     getSkillActionsForDisplay: () => [],
     getItemsForSlot: () => [{ hrid: '/items/plain_axe', name: 'Plain Axe', available: true }],
     getAlchemyItemOptions: () => [],
