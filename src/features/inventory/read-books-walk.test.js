@@ -208,9 +208,12 @@ function installRoot() {
 }
 
 const panel = () => document.getElementById(PANEL_ID);
-const role = (name) => panel().querySelector(`[data-role="${name}"]`);
+const role = (name) =>
+    name === 'note'
+        ? document.querySelector('.toolasha-ct-section-header [data-role="walk-note"]')
+        : panel().querySelector(`[data-role="${name}"]`);
 const label = () => role('open').textContent;
-const note = () => (role('note').hidden ? '' : role('note').textContent);
+const note = () => role('note')?.textContent ?? '';
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 function tap(el, detail = 1) {
     for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
@@ -575,12 +578,6 @@ describe('the controls and the tab name', () => {
     const button = () => header.querySelector('.toolasha-ct-books-btn').getBoundingClientRect();
     const at = () => ({ left: parseFloat(panel().style.left), top: parseFloat(panel().style.top) });
     const controlsEnd = () => at().left + parseFloat(role('open').style.width) + 4 + 30 + 4 + 20;
-    /** Where the line of words is drawn: under the buttons while they show */
-    const noteTop = () => {
-        const buttons = role('buttons').style.display === 'none' ? 0 : 18 + 2;
-        return at().top + buttons + (parseFloat(role('note').style.marginTop) || 0);
-    };
-
     test.each([
         ['a wide window', 1024, 0],
         ['a 412 px phone', 412, 0],
@@ -605,8 +602,7 @@ describe('the controls and the tab name', () => {
         clear();
         tap(role('stop'));
         expect(note()).toContain('Read 9 books');
-        expect(noteTop()).toBeGreaterThanOrEqual(name().bottom);
-        expect(noteTop() + 16).toBeLessThanOrEqual(header.getBoundingClientRect().bottom);
+        expect(role('note').parentElement).toBe(header);
         expect(button().width).toBe(66);
 
         // Pressed away: the header is as it was
@@ -618,11 +614,17 @@ describe('the controls and the tab name', () => {
     test('a state said mid-walk stands on a line of the header, not over the tiles', async () => {
         window.innerWidth = width = 412;
         await start([FIREBALL]);
+        const placed = at();
+        const rules = document.getElementById('mwi-tab-walk-room').textContent;
+        expect(role('note').parentElement).toBe(header);
+        expect(note()).toBe('');
         menus().forEach((menu) => menu.remove());
         await press();
+        // On the line the header has had since the start: nothing moved for it
+        expect(role('note').parentElement).toBe(header);
         expect(note()).not.toBe('');
-        expect(noteTop()).toBeGreaterThanOrEqual(name().bottom);
-        expect(noteTop() + 16).toBeLessThanOrEqual(header.getBoundingClientRect().bottom);
+        expect(at()).toEqual(placed);
+        expect(document.getElementById('mwi-tab-walk-room').textContent).toBe(rules);
     });
 
     test('a phone turned mid-walk: the controls follow the header, and a height change moves nothing', async () => {

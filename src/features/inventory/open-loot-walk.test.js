@@ -224,10 +224,15 @@ function installRoot() {
 const panel = () => document.getElementById(PANEL_ID);
 /** Everything a player can read: beside the button, and on hover */
 const text = () =>
-    panel() ? `${panel().textContent}\n${role('open').title}\n${role('note').title}\n${headerText()}` : headerText();
+    [panel()?.textContent, panel() && role('open').title, note(), role('note')?.title, headerText()]
+        .filter(Boolean)
+        .join('\n');
 const headerText = () => header?.querySelector('.toolasha-ct-loot-btn')?.textContent || '';
-const note = () => (role('note').hidden ? '' : role('note').textContent);
-const role = (name) => panel().querySelector(`[data-role="${name}"]`);
+const note = () => role('note')?.textContent ?? '';
+const role = (name) =>
+    name === 'note'
+        ? document.querySelector('.toolasha-ct-section-header [data-role="walk-note"]')
+        : panel().querySelector(`[data-role="${name}"]`);
 const label = () => role('open').textContent;
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 const fire = (event, payload) => {
@@ -438,12 +443,12 @@ describe('two presses per stack', () => {
         expect(menus()).toHaveLength(0);
         expect(walk.active).toBe(false);
         expect(note()).toBe('Opened 24 · ≥ 1.0K');
-        expect(role('buttons').style.display).toBe('none');
+        expect(panel()).toBeNull();
         // Other presses leave it; it goes by itself
         tap(document.body);
-        expect(panel()).not.toBeNull();
+        expect(note()).not.toBe('');
         await tick(SUMMARY_MS);
-        expect(panel()).toBeNull();
+        expect(note()).toBe('');
     });
 
     test("the game's own Open button counts, even when the stack empties before its answer", async () => {
@@ -728,9 +733,10 @@ describe('ending', () => {
         await press();
         opened(SMALL, 21);
         tap(role('stop'));
-        expect(panel()).not.toBeNull();
+        expect(note()).toContain('Opened 21');
         state.otherWalk.active = true;
         await start();
+        expect(note()).toBe('');
         expect(panel()).toBeNull();
     });
 

@@ -3994,6 +3994,11 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         actions.appendChild(delBtn);
 
         header.appendChild(actions);
+        // A walk over this tab says what it has to say on a line of the header
+        for (const walk of [openLootWalk(), readBooksWalk()]) {
+            const line = walk?.headerLine?.(tab.id);
+            if (line) header.appendChild(line);
+        }
         header.addEventListener('click', () => {
             if (this._dragInProgress) return;
             this._onToggleTabOpen(tab.id, !tab.open);

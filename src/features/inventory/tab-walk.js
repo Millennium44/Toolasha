@@ -7,9 +7,12 @@
  * button acts on it and what counts as done belong to the walk's kind.
  *
  * The controls are wider than the header button, so the header makes room for them: a style rule for that tab's
- * header widens the button to the controls' width, which moves the tab name clear, and adds a line below for what
- * the walk has to say, the closing summary included. A rule rather than inline styles, since the header is redrawn
- * whenever the inventory changes.
+ * header widens the button to the controls' width, which moves the tab name clear. A rule rather than inline styles,
+ * since the header is redrawn whenever the inventory changes.
+ *
+ * What the walk has to say, the closing summary included, is a line of the header itself, which every redraw puts
+ * back (`headerLine`). It takes its room, empty or not, from the press that starts the walk: words that come and go
+ * never move the tiles, or the header under the controls.
  *
  * The game closes its item popup on a press outside it. Every press on the controls reaches that listener except
  * the one on the main button while it acts, which would close the popup it is about to press. A popup that is still
@@ -43,7 +46,7 @@ import { formatWithSeparator } from '../../utils/formatters.js';
 import { hasCoarsePointer } from '../../utils/mobile.js';
 import { PANEL_Z_CAP } from '../../utils/panel-z-index.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
-import { GAME_COLORS, GAME_FRAME } from '../../utils/game-look.js';
+import { GAME_COLORS } from '../../utils/game-look.js';
 
 export const PANEL_ID = 'mwi-open-loot-walk';
 /**
@@ -65,9 +68,8 @@ const HEADER_GONE_MS = 1000;
 export const SUMMARY_MS = 15000;
 /** The main button's width for the whole walk, so no label moves either of its edges */
 const MAIN_WIDTH = 150;
-/** The controls' width and a line's height, where the page cannot be measured */
+/** The controls' width, where the page cannot be measured */
 const CONTROLS_WIDTH = 220;
-const LINE_HEIGHT = 18;
 const ROOM_STYLE_ID = 'mwi-tab-walk-room';
 /** The game flags a message sent within 100 ms of an untrusted click: keep the walk's own well clear of a press */
 const SYNTHETIC_GAP_MS = 150;
@@ -138,10 +140,10 @@ export class TabWalk {
         this.spot = null;
         /** The controls' full width, kept free in the header */
         this.roomWidth = 0;
-        /** The header's place when the controls were put on it: what is said goes on its last line */
-        this.headerSpot = null;
-        /** The window's width then */
+        /** The window's width when the controls were put on the header */
         this.placedAt = null;
+        /** The header's line of words, from the start of a walk until its summary goes */
+        this.line = null;
         /** When the walk last dispatched an untrusted event of its own */
         this.syntheticAt = 0;
     }
@@ -481,10 +483,9 @@ export class TabWalk {
         this.watch.scheduleTimeout(() => {
             this._dismiss();
             this.watch.scheduleTimeout(() => {
-                const note = document.querySelector(`#${PANEL_ID}[data-active="false"] [data-role="note"]`);
-                if (!note || !itemMenus().length) return;
-                note.textContent += ' · close the item popup';
-                this._placeSummary(note.parentElement);
+                if (this.line && !this.active && itemMenus().length) {
+                    this.line.textContent += ' · close the item popup';
+                }
             }, DISMISS_MS);
         }, DISMISS_MS);
     }
@@ -528,18 +529,15 @@ export class TabWalk {
         // Again at a new width, which lays the header out anew. A new height alone is a phone's address bar
         if (this.roomWidth && this.placedAt !== windowWidth) {
             this.placedAt = windowWidth;
-            this._makeRoom(this.roomWidth, 0);
-            const header = this._header();
-            const moved = header?.querySelector(`.${this.kind.buttonClass}`)?.getBoundingClientRect();
-            this.headerSpot = header?.getBoundingClientRect() || null;
+            this._attachLine();
+            this._makeRoom(this.roomWidth);
+            const moved = this._header()?.querySelector(`.${this.kind.buttonClass}`)?.getBoundingClientRect();
             // Too full a row puts the widened button on its next line: the controls go with it
             if (moved?.width && spot && (moved.left !== spot.left || moved.top !== spot.top)) {
                 this.spot = { left: moved.left, top: moved.top, width: spot.width, height: spot.height };
                 this._place(box);
-                return;
             }
         }
-        this._placeNote(box, this.roomWidth);
     }
 
     /** The header of the walk's tab, as it is drawn now. @private */
@@ -552,23 +550,55 @@ export class TabWalk {
     }
 
     /**
-     * Keep room in the tab's header.
+     * The walk's line of words for a tab's header, or null when the walk has nothing there. The custom tabs put it
+     * into every header they draw.
+     * @param {string} tabId
+     * @returns {HTMLElement|null}
+     */
+    headerLine(tabId) {
+        return this.tabId === tabId ? this.line : null;
+    }
+
+    /** Give the header its line, empty, unless it has it. @private */
+    _attachLine() {
+        if (!this.line) {
+            const line = document.createElement('div');
+            line.className = 'toolasha-tab-walk-line';
+            line.dataset.role = 'walk-note';
+            line.setAttribute('role', 'status');
+            // The header's own click opens and closes the tab; a press on the summary takes it away
+            line.addEventListener('click', (event) => {
+                event.stopPropagation();
+                if (!this.active) this._removeControls();
+            });
+            this.line = line;
+        }
+        const header = this._header();
+        if (header && this.line.parentElement !== header) header.appendChild(this.line);
+    }
+
+    /**
+     * Keep room in the tab's header, and lay out its line.
      * @param {number} width - What the header button is widened to; 0 leaves it as it is
-     * @param {number} line - The height of a line added below; 0 adds none
      * @private
      */
-    _makeRoom(width, line) {
+    _makeRoom(width) {
         const id = String(this.tabId).replace(/["\\]/g, '\\$&');
         const header = `.toolasha-ct-section-header[data-tab-id="${id}"]`;
-        const rules = [];
+        const rules = [
+            // The browser holds the tiles still when something above them grows, by scrolling: the header would
+            // slide up from under the controls
+            '.toolasha-ct-active { overflow-anchor: none; }',
+            `${header} { flex-wrap: wrap; }`,
+            `${header} .toolasha-ct-section-name { position: static; flex: 1 1 64px; min-width: 64px; }`,
+            // One line high whatever it says while the controls are up; the summary may take more
+            `${header} .toolasha-tab-walk-line { flex: 0 0 100%; order: 9; box-sizing: border-box; ` +
+                `min-width: 0; min-height: 16px; font-size: 11px; line-height: 16px; ` +
+                `${width ? 'height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis' : 'white-space: normal'}; }`,
+        ];
         if (width) {
-            rules.push(
-                `${header} { flex-wrap: wrap; }`,
-                `${header} .${this.kind.buttonClass} { box-sizing: border-box; width: ${width}px; }`,
-                `${header} .toolasha-ct-section-name { position: static; flex: 1 1 64px; min-width: 64px; }`
-            );
+            rules.push(`${header} .${this.kind.buttonClass} { box-sizing: border-box; width: ${width}px; }`);
         }
-        if (line) rules.push(`${header} { padding-bottom: ${line + 4}px; }`);
         let style = document.getElementById(ROOM_STYLE_ID);
         if (!style) {
             style = document.createElement('style');
@@ -577,30 +607,6 @@ export class TabWalk {
         }
         const css = rules.join('\n');
         if (style.textContent !== css) style.textContent = css;
-    }
-
-    /**
-     * Put the line of words on a line of the header's own, clear of the buttons, the tab name and the item tiles.
-     * @param {HTMLElement} box
-     * @param {number} width - The room kept for the buttons meanwhile
-     * @returns {number} Where the line starts, from the top of the window
-     * @private
-     */
-    _placeNote(box, width) {
-        const note = box.querySelector('[data-role="note"]');
-        const boxTop = parseFloat(box.style.top) || 0;
-        note.style.marginTop = '0px';
-        const line = note.hidden ? 0 : Math.ceil(note.getBoundingClientRect().height) || LINE_HEIGHT;
-        this._makeRoom(width, line);
-        const height = this._header()?.getBoundingClientRect().height || 0;
-        const under = boxTop + (this.spot?.height || LINE_HEIGHT) + 2;
-        // From where the header was, since the controls stay put while it scrolls
-        const top = height && this.headerSpot ? this.headerSpot.top + height - line - 2 : under;
-        // With no buttons above it the line goes there wherever they were: the header may have lost their row since
-        if (!line || !width) return top;
-        const zoom = parseFloat(getComputedStyle(note).zoom) || 1;
-        if (top > under) note.style.marginTop = `${Math.round((top - under) / zoom)}px`;
-        return top;
     }
 
     /** @private */
@@ -662,18 +668,7 @@ export class TabWalk {
         add('open', '', () => this.press());
         add('skip', 'Skip', () => this.skip());
         add('stop', '×', () => this.stop());
-        const note = document.createElement('div');
-        note.dataset.role = 'note';
-        Object.assign(note.style, {
-            background: GAME_FRAME.background,
-            border: GAME_FRAME.border,
-            borderRadius: '3px',
-            padding: '0 4px',
-            fontSize: '11px',
-            lineHeight: '1.4',
-            pointerEvents: 'auto',
-        });
-        box.append(row, note);
+        box.append(row);
         markToolashaSurface(box, 'panel');
         document.body.appendChild(box);
         return box;
@@ -738,53 +733,30 @@ export class TabWalk {
         };
         mark(open, notes.length > 0 && !worse);
         mark(skip, Boolean(worse));
-        const note = role('note');
-        note.textContent = notes.join(' · ');
-        note.title = open.title;
-        note.style.color = WARN_COLOR;
-        note.hidden = notes.length === 0;
         this._place(box);
+        this._attachLine();
+        this.line.textContent = notes.join(' · ');
+        this.line.title = open.title;
+        this.line.style.color = WARN_COLOR;
     }
 
     /**
-     * The controls give way to a line under the tab's name, until the next walk or a while.
+     * The controls go; the header's line says how the walk went, until the next walk or a while.
      * @param {string} text
      * @private
      */
     _showSummary(text) {
-        const box = this._ensureControls();
-        box.dataset.active = 'false';
-        box.querySelector('[data-role="buttons"]').style.display = 'none';
-        const note = box.querySelector('[data-role="note"]');
-        note.hidden = false;
-        note.textContent = text;
-        note.title = [...this.kind.summaryHover(this), ...this._skippedLines()].join('\n');
-        note.style.color = GAME_COLORS.good;
-        note.addEventListener('click', () => this._removeControls());
-        this._placeSummary(box);
+        document.getElementById(PANEL_ID)?.remove();
+        this._attachLine();
+        this.line.textContent = text;
+        this.line.title = [...this.kind.summaryHover(this), ...this._skippedLines()].join('\n');
+        this.line.style.color = GAME_COLORS.good;
+        this.line.style.cursor = 'pointer';
+        this._makeRoom(0);
         const clear = () => this._removeControls();
         dataManager.on('character_switching', clear);
         this.summaryCleanup = () => dataManager.off?.('character_switching', clear);
         this.watch.scheduleTimeout(clear, SUMMARY_MS);
-    }
-
-    /**
-     * The summary alone, across the header's added line.
-     * @param {HTMLElement} box
-     * @private
-     */
-    _placeSummary(box) {
-        const windowWidth = window.innerWidth || 0;
-        const header = this.headerSpot?.width ? this.headerSpot : null;
-        const left = Math.max(4, header ? header.left + 10 : (this.spot?.left ?? 8));
-        const right = Math.min(windowWidth - 4, header ? header.left + header.width - 4 : windowWidth);
-        box.style.left = `${Math.round(Math.min(left, Math.max(4, windowWidth - CONTROLS_WIDTH - 4)))}px`;
-        box.style.maxWidth = `${Math.max(0, Math.round(right - parseFloat(box.style.left)))}px`;
-        box.style.top = `${Math.round(this.spot?.top ?? 80)}px`;
-        const top = this._placeNote(box, 0);
-        box.querySelector('[data-role="note"]').style.marginTop = '0px';
-        const line = box.getBoundingClientRect().height || LINE_HEIGHT;
-        box.style.top = `${Math.round(Math.max(4, Math.min(top, (window.innerHeight || 0) - line - 4)))}px`;
     }
 
     /** @private */
@@ -795,6 +767,8 @@ export class TabWalk {
             document.getElementById(PANEL_ID)?.remove();
             document.getElementById(ROOM_STYLE_ID)?.remove();
         }
+        this.line?.remove();
+        this.line = null;
     }
 
     /** Tear everything down (tests, a feature disable). */
