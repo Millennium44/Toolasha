@@ -1009,12 +1009,13 @@ function buildCheapestPerCredit(itemDetailMap) {
 }
 
 /**
- * Build top-N conversion options per credit type, ranked by ask/credit ascending.
+ * Build top-N conversion options per credit type, ranked by gold per credit ascending on one side.
  * @param {Object} itemDetailMap
  * @param {number} n
+ * @param {'askGPC'|'bidGPC'} [rankBy='askGPC'] - The side the N cheapest are picked on
  * @returns {Object} Map of creditHrid → array of up to n options
  */
-function buildTopConversions(itemDetailMap, n) {
+function buildTopConversions(itemDetailMap, n, rankBy = 'askGPC') {
     const byCredit = {};
     for (const [hrid, item] of Object.entries(itemDetailMap)) {
         for (const conv of item.guildCreditConversions || []) {
@@ -1039,10 +1040,10 @@ function buildTopConversions(itemDetailMap, n) {
     }
     for (const creditHrid of Object.keys(byCredit)) {
         byCredit[creditHrid].sort((a, b) => {
-            if (a.askGPC === null && b.askGPC === null) return 0;
-            if (a.askGPC === null) return 1;
-            if (b.askGPC === null) return -1;
-            return a.askGPC - b.askGPC;
+            if (a[rankBy] === null && b[rankBy] === null) return 0;
+            if (a[rankBy] === null) return 1;
+            if (b[rankBy] === null) return -1;
+            return a[rankBy] - b[rankBy];
         });
         byCredit[creditHrid] = byCredit[creditHrid].slice(0, n);
     }
@@ -3835,6 +3836,8 @@ class GuildCreditValue {
         if (!gameData) return;
 
         const topConversions = buildTopConversions(gameData.itemDetailMap, 3);
+        // The cheapest to bid for are often not among the three cheapest to buy outright
+        const topByBid = buildTopConversions(gameData.itemDetailMap, 3, 'bidGPC');
         // Still need cheapest sell/buy for the credit row's own cost columns
         const { sell: cheapestSell, buy: cheapestBuy } = buildCheapestPerCredit(gameData.itemDetailMap);
 
@@ -3882,13 +3885,8 @@ class GuildCreditValue {
             let buySub = buyEach && effectiveRequired ? buyEach * effectiveRequired : null;
 
             if (isCredit && effectiveRequired > 0) {
-                const creditOptions = topConversions[itemHrid] || [];
-                const askTop = creditOptions.find((o) => o.askGPC !== null);
-                const bidTop = [...creditOptions].sort((a, b) => {
-                    if (a.bidGPC === null) return 1;
-                    if (b.bidGPC === null) return -1;
-                    return a.bidGPC - b.bidGPC;
-                })[0];
+                const askTop = (topConversions[itemHrid] || [])[0];
+                const bidTop = (topByBid[itemHrid] || [])[0];
                 sellSub = askTop?.askPrice
                     ? Math.ceil(effectiveRequired / askTop.creditCount) * askTop.itemCount * askTop.askPrice
                     : null;
@@ -3940,15 +3938,7 @@ class GuildCreditValue {
                 tbody.appendChild(tr);
 
                 if (row.isCredit && row.creditHrid) {
-                    const options = [...(topConversions[row.creditHrid] || [])];
-                    options.sort((a, b) => {
-                        const aVal = sortKey === 'bid' ? a.bidGPC : a.askGPC;
-                        const bVal = sortKey === 'bid' ? b.bidGPC : b.askGPC;
-                        if (aVal === null && bVal === null) return 0;
-                        if (aVal === null) return 1;
-                        if (bVal === null) return -1;
-                        return aVal - bVal;
-                    });
+                    const options = (sortKey === 'bid' ? topByBid : topConversions)[row.creditHrid] || [];
                     options.forEach((opt, idx) => {
                         const qtyNeeded = Math.ceil(row.effectiveRequired / opt.creditCount) * opt.itemCount;
                         const askTotal = opt.askPrice ? opt.askPrice * qtyNeeded : null;
