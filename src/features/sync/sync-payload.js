@@ -3276,6 +3276,8 @@ function* addsToRemoteSteps(localText, remoteText, { forUpload = true } = {}) {
         const outside = retentionDrops(storeName, [...Object.keys(entries || {}), ...Object.keys(theirs)], (key) =>
             Object.hasOwn(entries || {}, key) ? entries[key] : theirs[key]
         );
+        // One for the store, as an upload's: folds of keys that read each other can share what they work out from it
+        const sides = [entries, theirs];
         for (const [key, value] of Object.entries(entries || {})) {
             if (outside.has(key)) continue;
             if (!Object.hasOwn(theirs, key)) return true;
@@ -3285,7 +3287,7 @@ function* addsToRemoteSteps(localText, remoteText, { forUpload = true } = {}) {
             if (registration) {
                 // The same companions the upload's fold reads: judged without them this would see news in a session
                 // the gist has as deleted, and push for ever
-                const beside = registration.companions ? { key, sides: [entries, theirs] } : null;
+                const beside = registration.companions ? { key, sides } : null;
                 try {
                     // Folded the way the gist takes an upload, or — asked of a
                     // local apply — the way a pull here would fold it

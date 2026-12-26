@@ -108,30 +108,35 @@ function reopenedOf(session) {
 /** What tells copies of one run apart, whatever was merged into them */
 const OWN_RUN = ['own', 'recorded', 'reopened', 'active', 'finished'];
 
+/** What {@link storedIsNewer} goes by, of one copy */
+function standingOf(copy) {
+    const merged = [...mergedInto(copy).keys()];
+    return {
+        own: ownAttemptsOf(copy),
+        recorded: copy?.estimated !== true,
+        reopened: reopenedOf(copy),
+        active: activityOf(copy),
+        finished: copy?.state === 'completed',
+        merged: merged.length,
+        total: attemptsOf(copy),
+        names: merged.sort().join(),
+    };
+}
+
 /**
  * Whether one copy of a session's own run should replace the other: the one that got further, then one recorded over
- * one made up from the session it was merged into (see {@link withRecords}), then the one reopened since, then the later active one, then the finished one: a run closed at its last attempt carries that attempt's
- * time, and an open copy of it says less. What was merged into either decides last; {@link planCopies} settles that
- * apart. Never both ways round, unless nothing here tells them apart.
+ * one made up from the session it was merged into (see {@link withRecords}), then the one reopened since, then the
+ * later active one, then the finished one: a run closed at its last attempt carries that attempt's time, and an open
+ * copy of it says less. What was merged into either decides last; {@link planCopies} settles that apart. Never both
+ * ways round, unless nothing here tells them apart.
  * @param {Object} stored
  * @param {Object} held
  * @param {string[]} [fields] - {@link OWN_RUN} to leave what was merged into them aside
+ * @param {typeof standingOf} [standing]
  * @returns {boolean}
  */
-function storedIsNewer(stored, held, fields = undefined) {
-    const [theirs, mine] = [stored, held].map((copy) => {
-        const merged = [...mergedInto(copy).keys()];
-        return {
-            own: ownAttemptsOf(copy),
-            recorded: copy?.estimated !== true,
-            reopened: reopenedOf(copy),
-            active: activityOf(copy),
-            finished: copy?.state === 'completed',
-            merged: merged.length,
-            total: attemptsOf(copy),
-            names: merged.sort().join(),
-        };
-    });
+function storedIsNewer(stored, held, fields = undefined, standing = standingOf) {
+    const [theirs, mine] = [standing(stored), standing(held)];
     for (const by of fields || Object.keys(mine)) if (theirs[by] !== mine[by]) return theirs[by] > mine[by];
     return false;
 }
@@ -143,16 +148,27 @@ function ownContent(session) {
     return stableStringify([rest, last]) + stableStringify([gapAttempts, offlineGaps, keptOver, gapThrough]);
 }
 
-/**
- * {@link storedIsNewer} between devices: a tie is settled by what the copies say, so every device keeps the same one.
- * With each keeping its own, or the one that happens to come second, they would replace each other's upload for ever.
- */
-function newerAnywhere(a, b) {
-    if (storedIsNewer(a, b)) return true;
-    if (storedIsNewer(b, a)) return false;
-    const [one, two] = [ownContent(a), ownContent(b)];
-    // Alike but for the order of its fields, which a payload shows
-    return one === two ? JSON.stringify(a) > JSON.stringify(b) : one > two;
+/** Whether two values are the same down to the order of their fields: far cheaper than writing them out */
+function identical(a, b) {
+    if (a === b) return true;
+    if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return Object.is(a, b);
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    const [mine, theirs] = [Object.keys(a), Object.keys(b)];
+    if (mine.length !== theirs.length) return false;
+    for (let at = 0; at < mine.length; at += 1) {
+        if (mine[at] !== theirs[at] || !identical(a[mine[at]], b[mine[at]])) return false;
+    }
+    return true;
+}
+
+/** `make` once for each object, for as long as the function handed back is about */
+function once(make) {
+    const made = new WeakMap();
+    return (object) => {
+        if (!isRecord(object)) return make(object);
+        if (!made.has(object)) made.set(object, make(object));
+        return made.get(object);
+    };
 }
 
 const isRecord = (session) => session !== null && typeof session === 'object';
@@ -191,7 +207,7 @@ function covers(session, run) {
  * Where there is none, the record is an estimate (`estimatedRun` in enhancement-session.js) of the run as merged.
  * @param {Object} session
  * @param {(id: string) => Object[]} [copiesOf] - The copies of a run anywhere
- * @param {typeof storedIsNewer} [isNewer]
+ * @param {(a: Object, b: Object) => boolean} [isNewer]
  * @returns {Object} `session` itself when nothing is missing
  */
 function withRecords(session, copiesOf = () => [], isNewer = storedIsNewer) {
@@ -253,6 +269,148 @@ function withRecords(session, copiesOf = () => [], isNewer = storedIsNewer) {
 }
 
 /**
+ * @typedef {Object} Reading
+ * @property {Map<string, Array<{side: number, session: Object}>>} rows - The listed copies of each session
+ * @property {Map<string, *>} odd - What is listed and is no session
+ * @property {(session: Object) => Object} filled - {@link withRecords} of a listed copy
+ * @property {(id: string) => boolean} alone - Whether no other listed session has anything to do with this one, and
+ *   its copies say the same or have nothing merged into them
+ * @property {typeof standingOf} standing
+ * @property {(a: Object, b: Object) => boolean} isNewer - {@link storedIsNewer}, or between devices a rule that tells
+ *   any two copies apart
+ * @property {(a: Object, b: Object) => boolean} same - Whether two records of a run merged in are alike
+ */
+
+/**
+ * Two sides' sessions, with what a fold asks of each copy worked out once, when first asked. It goes by the sessions
+ * as they are: it is for one fold, and nothing may change them while it is about.
+ *
+ * Between devices a tie is settled by what the copies say, so every device keeps the same one. With each keeping its
+ * own, or the one that happens to come second, they would replace each other's upload for ever.
+ * @param {[Object, Object]} maps - Not changed
+ * @param {boolean} [betweenDevices]
+ * @returns {Reading}
+ */
+function readSides(maps, betweenDevices = false) {
+    const rows = new Map();
+    const odd = new Map();
+    maps.forEach((map, side) => {
+        for (const [id, session] of Object.entries(isRecord(map) ? map : {})) {
+            if (session == null) continue;
+            if (!isRecord(session)) odd.set(id, session);
+            else if (rows.has(id)) rows.get(id).push({ side, session });
+            else rows.set(id, [{ side, session }]);
+        }
+    });
+
+    const standing = once(standingOf);
+    const content = once(ownContent);
+    const isNewer = (a, b) => {
+        if (identical(a, b)) return false;
+        if (storedIsNewer(a, b, undefined, standing)) return true;
+        if (!betweenDevices || storedIsNewer(b, a, undefined, standing)) return false;
+        const [one, two] = [content(a), content(b)];
+        // Alike but for the order of its fields, which a payload shows
+        return one === two ? JSON.stringify(a) > JSON.stringify(b) : one > two;
+    };
+
+    // When a run was merged is no part of an estimate: a side that has dropped the deletion does not know
+    const plain = (run) => (run.estimated ? { ...run, mergedAt: undefined } : (unsplit.get(run) ?? run));
+    const text = once((run) => stableStringify(plain(run)));
+    const same = (a, b) =>
+        a.id === b.id && (identical(unsplit.get(a) ?? a, unsplit.get(b) ?? b) || text(a) === text(b));
+
+    /** Every copy of each run anywhere, for one merged in without a record */
+    let known = null;
+    const copiesAnywhere = (run) => {
+        if (!known) {
+            known = new Map();
+            const note = (id, copy) => {
+                if (!copy) return;
+                if (known.has(id)) known.get(id).push(copy);
+                else known.set(id, [copy]);
+            };
+            for (const [id, held] of rows) {
+                for (const { session } of held) {
+                    note(id, session);
+                    for (const [partId, part] of mergedInto(session)) note(partId, part);
+                }
+            }
+        }
+        return known.get(run) || [];
+    };
+
+    /** run -> the one listed session it is in or is, or null for several */
+    let places = null;
+    const placed = () => {
+        places = new Map();
+        const claim = (run, id) => places.set(run, places.has(run) && places.get(run) !== id ? null : id);
+        for (const [id, held] of rows) {
+            claim(id, id);
+            for (const { session } of held) for (const run of namedIn(session)) claim(run, id);
+        }
+        return places;
+    };
+    const alone = (id) => {
+        const claims = places || placed();
+        const [one, two] = rows.get(id).map(({ session }) => session);
+        const named = namedIn(one);
+        if (claims.get(id) === null || named.some((run) => claims.get(run) === null)) return false;
+        if (named.length === 0 && (!two || namedIn(two).length === 0)) return true;
+        return !named.includes(id) && one.id === id && (!two || identical(one, two)) && isTree(one);
+    };
+    return {
+        rows,
+        odd,
+        filled: once((session) => withRecords(session, copiesAnywhere, isNewer)),
+        alone: onceEach(alone),
+        standing,
+        isNewer,
+        same,
+    };
+}
+
+/** `make` once for each text */
+function onceEach(make) {
+    const made = new Map();
+    return (key) => {
+        if (!made.has(key)) made.set(key, make(key));
+        return made.get(key);
+    };
+}
+
+/** Every id a session has anything of: the runs it names and those it keeps a record of */
+function namedIn(session) {
+    if (!session.mergedParts && !session.mergedFrom) return [];
+    return [...mergedInto(session).keys()];
+}
+
+/** Whether every run is in the session in one place only, each with its own missed attempts in the session's */
+function isTree(session) {
+    const seen = new Set([session.id]);
+    const isNew = (id) => !seen.has(id) && Boolean(seen.add(id));
+    const walk = (record) => {
+        const parts = partsOf(record);
+        return (
+            parts.every((part) => isNew(part.id)) &&
+            [...unrecordedRuns(record).keys()].every(isNew) &&
+            gapOf(record) >= parts.reduce((sum, part) => sum + gapOf(part), 0) &&
+            parts.every(walk)
+        );
+    };
+    return walk(session);
+}
+
+/** Whether every record a session keeps says when it was merged, or no deletion could say it instead */
+function mergesAreDated(session, marks) {
+    return partsOf(session).every(
+        (part) =>
+            (part.mergedAt || part.estimated || marks.every((side) => !side.has(part.id))) &&
+            mergesAreDated(part, marks)
+    );
+}
+
+/**
  * Which sessions a fold keeps, each as it is to be stored.
  *
  * A session merged by hand into another lives on inside it as a run of its own (`mergedParts`). Every copy of a run
@@ -261,33 +419,30 @@ function withRecords(session, copiesOf = () => [], isNewer = storedIsNewer) {
  *   of that session that got further had not heard of it. Of two merges of one run the later holds.
  * - A run whose session was deleted by a device that did not know it was in there is a session of its own again.
  * - One deleted after it was merged is not put into a copy that lacks it.
- * @param {[Object, Object]} maps - Both sides' sessions; not changed
+ *
+ * Most sessions are touched by none of that: one no other has anything to do with, alike on both sides or with nothing
+ * merged into it, is settled first, without looking into what is in it.
+ * @param {Reading} reading
  * @param {Array<Map<string, import('../../utils/session-marks.js').Mark>>} marks - The deletions each side's sessions are judged by
- * @param {typeof storedIsNewer} [isNewer] - {@link newerAnywhere} between devices
  * @returns {{kept: Map<string, Object>, revived: Set<string>}} In the order of the first map, then the second, then the
  *   ones neither lists. A session nothing had to be added to is the listed object itself; `revived` are those no side
  *   shows
  */
-function planCopies(maps, marks, isNewer = storedIsNewer) {
-    const rows = new Map();
-    const odd = new Map();
-    maps.forEach((map, side) => {
-        for (const [id, session] of Object.entries(isRecord(map) ? map : {})) {
-            if (session == null) continue;
-            if (!isRecord(session)) odd.set(id, session);
-            else rows.set(id, [...(rows.get(id) || []), { side, session }]);
-        }
-    });
-    /** Every copy of each run anywhere, for one merged in without a record */
-    const known = new Map();
-    const note = (id, copy) => {
-        if (copy) known.set(id, [...(known.get(id) || []), copy]);
-    };
+function planCopies({ rows, odd, filled, alone, standing, isNewer, same }, marks) {
+    const shown = new Set(
+        [...rows]
+            .filter(([id, held]) => held.some(({ side, session }) => !hides(marks[side].get(id), session)))
+            .map(([id]) => id)
+    );
+    /** Sessions settled on their own: what to keep, or null for one deleted */
+    const settled = new Map();
     for (const [id, held] of rows) {
-        for (const { session } of held) {
-            note(id, session);
-            for (const [partId, part] of mergedInto(session)) note(partId, part);
-        }
+        if (!alone(id)) continue;
+        const copies = held.map(({ session }) => session);
+        const merged = namedIn(copies[0]).length > 0;
+        if (merged && !(shown.has(id) && mergesAreDated(copies[0], marks))) continue;
+        const best = merged ? copies[copies.length - 1] : copies.reduce((a, b) => (isNewer(a, b) ? a : b));
+        settled.set(id, shown.has(id) ? (merged ? best : withJoined(best, copies)) : null);
     }
 
     /** id -> every copy of the run: those inside other sessions first, then the listed ones, the second map's last */
@@ -308,14 +463,9 @@ function planCopies(maps, marks, isNewer = storedIsNewer) {
             collect(part.id, part, side, false);
         }
     };
-    for (const [id, held] of rows)
-        for (const { side, session } of held)
-            collect(
-                id,
-                withRecords(session, (run) => known.get(run) || [], isNewer),
-                side,
-                true
-            );
+    for (const [id, held] of rows) {
+        if (!settled.has(id)) for (const { side, session } of held) collect(id, filled(session), side, true);
+    }
     const copiesOf = (id) => [...runs.get(id).inside, ...runs.get(id).listed];
     const bests = new Map([...runs.keys()].map((id) => [id, copiesOf(id).reduce((a, b) => (isNewer(a, b) ? a : b))]));
 
@@ -352,12 +502,7 @@ function planCopies(maps, marks, isNewer = storedIsNewer) {
             for (const merge of merges.get(id) || []) if (stands(merge)) waiting.push(merge.child);
         }
     };
-    const shown = new Set(
-        [...rows]
-            .filter(([id, held]) => held.some(({ side, session }) => !hides(marks[side].get(id), session)))
-            .map(([id]) => id)
-    );
-    for (const id of shown) bring(id);
+    for (const id of shown) if (!settled.has(id)) bring(id);
     // ...then what was in a deleted one and was not deleted itself
     const gone = new Set();
     const release = (id) => {
@@ -369,16 +514,16 @@ function planCopies(maps, marks, isNewer = storedIsNewer) {
             else bring(merge.child);
         }
     };
-    for (const id of [...rows.keys(), ...runs.keys()]) release(id);
+    for (const id of [...rows.keys(), ...runs.keys()]) if (!settled.has(id)) release(id);
 
     // One place for each: the latest merge that leads into no circle
     const into = new Map();
     const inside = new Map();
     const order = (a, b) => b.at - a.at || (a.into + a.child < b.into + b.child ? 1 : -1);
-    const standing = [...merges.values()]
+    const upheld = [...merges.values()]
         .flat()
         .filter((merge) => live.has(merge.into) && live.has(merge.child) && stands(merge));
-    for (const merge of standing.sort(order)) {
+    for (const merge of upheld.sort(order)) {
         if (into.has(merge.child)) continue;
         let above = merge.into;
         while (above !== undefined && above !== merge.child) above = into.get(above)?.into;
@@ -387,9 +532,6 @@ function planCopies(maps, marks, isNewer = storedIsNewer) {
         inside.set(merge.into, [...(inside.get(merge.into) || []), merge.child]);
     }
 
-    // When a run was merged is no part of an estimate: a side that has dropped the deletion does not know
-    const plain = (run) => (run.estimated ? { ...run, mergedAt: undefined } : (unsplit.get(run) ?? run));
-    const same = (a, b) => stableStringify(plain(a)) === stableStringify(plain(b));
     const compose = (id) => {
         const copies = copiesOf(id);
         const best = bests.get(id);
@@ -406,7 +548,7 @@ function planCopies(maps, marks, isNewer = storedIsNewer) {
         };
         // Of copies as far as the best, one that is that session already: building it anew from another would
         // come out in another order, and two devices would each send the other theirs
-        const ready = copies.filter((copy) => !storedIsNewer(best, copy, OWN_RUN) && holdsThem(copy));
+        const ready = copies.filter((copy) => !storedIsNewer(best, copy, OWN_RUN, standing) && holdsThem(copy));
         if (ready.length > 0) {
             const pick = ready.reduce((a, b) => (isNewer(a, b) ? a : b));
             const joined = withJoined(pick, copies);
@@ -422,8 +564,9 @@ function planCopies(maps, marks, isNewer = storedIsNewer) {
     };
     const kept = new Map();
     for (const id of [...rows.keys(), ...runs.keys()]) {
-        if (kept.has(id) || !live.has(id) || into.has(id)) continue;
-        let session = compose(id);
+        if (kept.has(id) || settled.get(id) === null) continue;
+        if (!settled.has(id) && (!live.has(id) || into.has(id))) continue;
+        let session = settled.get(id) ?? compose(id);
         if (session.mergedAt !== undefined) {
             const { mergedAt: _before, ...own } = session;
             session = own;
@@ -782,8 +925,8 @@ function adoptInPlace(held, stored) {
  * What {@link planCopies} keeps, with what a session brought back was kept over.
  * @returns {Map<string, Object>} Sessions by id; none of the ones handed in is changed
  */
-function foldedSessions(maps, marks, isNewer) {
-    const { kept, revived } = planCopies(maps, marks, isNewer);
+function foldedSessions({ kept: planned, revived }, marks) {
+    const kept = new Map(planned);
     for (const id of revived) {
         const session = kept.get(id);
         const keptOver = Math.max(0, ...marks.map((side) => side.get(id)?.at || 0));
@@ -805,7 +948,8 @@ function foldSessions(stored, held, graves, storedGraves = graves) {
     // Stored order first, then this tab's new ones — the order a plain map fold gives,
     // and the one the panel numbers sessions by
     const maps = [stored === held ? null : stored, held];
-    const kept = foldedSessions(maps, [readMarks(storedGraves), readMarks(graves)]);
+    const marks = [readMarks(storedGraves), readMarks(graves)];
+    const kept = foldedSessions(planCopies(readSides(maps), marks), marks);
     const mine = { ...held };
     for (const id of Object.keys(held)) delete held[id];
     for (const [id, session] of kept) {
@@ -885,13 +1029,8 @@ function markMergedAway(graves, sessions, listed, now) {
     for (const [id, part] of sessions.flatMap((session) => [...mergedInto(session)])) {
         if (!(part?.mergedAt >= now - TOMBSTONE_TTL_MS) || Object.hasOwn(listed, id)) continue;
         const mark = mergedAway(marks.get(id), part);
-        if (
-            !mark ||
-            (marks.has(id) &&
-                stableStringify([...mark.cuts, mark.dead]) ===
-                    stableStringify([...marks.get(id).cuts, marks.get(id).dead]))
-        )
-            continue;
+        const had = marks.get(id);
+        if (!mark || (had && identical([...mark.cuts, mark.dead], [...had.cuts, had.dead]))) continue;
         marks.set(id, mark);
         putMark(graves, id, mark);
         changed = true;
@@ -1174,6 +1313,8 @@ function sidesOf(context, base, from) {
 function withArguments(local, incoming, context) {
     const [ours, theirs] = context.sides;
     const [mine, other] = theirs?.[context.key] === local ? [incoming, local] : [local, incoming];
+    // The very values the sides hold: the folds of one exchange can share what they work out from them
+    if (ours && theirs && ours[context.key] === mine && theirs[context.key] === other) return context;
     return {
         ...context,
         sides: [
@@ -1192,14 +1333,33 @@ function withArguments(local, incoming, context) {
  * character it plays, and an upload of the others' would look like a change for ever.
  * @param {Object} context - The fold context
  * @param {string} from - The base of the key being folded
- * @returns {Map<string, import('../../utils/session-marks.js').Mark>}
+ * @returns {{marks: Map<string, import('../../utils/session-marks.js').Mark>,
+ *   planOf: (maps: Array<*>) => ReturnType<typeof planCopies>}} Not to be changed, as the folds of the other two keys
+ *   go by them too; `planOf` plans the two sessions maps by the marks
  */
 function sharedMarks(context, from) {
-    const now = serverNow();
     const sessions = sidesOf(context, STORAGE_KEY, from);
     const maps = sidesOf(context, TOMBSTONE_KEY, from);
+    const forUpload = Boolean(context.forUpload);
+    const inputs = [...sessions, ...maps, forUpload];
+    const shared = exchanges.get(context.sides);
+    if (shared && inputs.every((value, at) => value === shared.inputs[at])) return shared;
+    const made = { inputs, ...foldMarks(sessions, maps, forUpload) };
+    exchanges.set(context.sides, made);
+    return made;
+}
+
+/**
+ * The last {@link sharedMarks} of each exchange, by the `sides` the sync hands to the folds of all three keys: gone
+ * with them, and used only for the very values it was made from.
+ */
+const exchanges = new WeakMap();
+
+/** The body of {@link sharedMarks} */
+function foldMarks(sessions, maps, forUpload) {
+    const now = serverNow();
     const known = maps.map(readMarks);
-    if (context.forUpload) {
+    if (forUpload) {
         const mine = [...known[0]].map(([id, mark]) => {
             const theirs = known[1].get(id);
             return [id, theirs ? withoutOldParts(mark, theirs, now - TOMBSTONE_TTL_MS) : mark];
@@ -1207,18 +1367,31 @@ function sharedMarks(context, from) {
         maps[0] = writeMarks(new Map(mine));
     }
     const marks = resolveMarks(maps, sessions, (id, mark, side) => {
-        if (side === 0 && !context.forUpload) return true;
+        if (side === 0 && !forUpload) return true;
         if (known[1 - side].has(id)) return true;
         if (mark.dead && sessions.some((map) => map?.[id])) return true;
         // Of an undone one, this device adds none past the first month: a build that knows nothing of them prunes
         // them then, and would take every one put back out again
         return !(mark.at < now - TOMBSTONE_TTL_MS * (mark.dead || side === 0 ? 1 : 2));
     });
-    const { kept, revived } = planCopies(sessions, [marks, marks], newerAnywhere);
-    for (const id of revived) if (marks.has(id)) marks.set(id, outlivedBy(marks.get(id), kept.get(id)));
+    const reading = readSides(sessions, true);
+    let plan = planCopies(reading, [marks, marks]);
+    const { kept, revived } = plan;
+    const outlived = [...revived].filter((id) => marks.has(id));
+    for (const id of outlived) marks.set(id, outlivedBy(marks.get(id), kept.get(id)));
     const graves = writeMarks(marks);
     const changed = markMergedAway(graves, [...kept.values()], Object.fromEntries(kept), now);
-    return changed ? readMarks(graves) : marks;
+    const settled = changed ? readMarks(graves) : marks;
+    // Planned by the marks as they were until just now
+    if (changed || outlived.length > 0) plan = null;
+    const planOf = (wanted) => {
+        // Turned round where only this device moved, or without a side that holds no map
+        if (!wanted.every((map, side) => map === sessions[side]) || wanted.length !== 2)
+            return planCopies(readSides(wanted, true), [settled, settled]);
+        plan ??= planCopies(reading, [settled, settled]);
+        return plan;
+    };
+    return { marks: settled, planOf };
 }
 
 const isMap = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -1232,9 +1405,10 @@ const isMap = (value) => Boolean(value) && typeof value === 'object' && !Array.i
  * @returns {Object}
  */
 function mergeSyncedSessions(local, incoming, context) {
-    const marks = context?.sides ? sharedMarks(withArguments(local, incoming, context), STORAGE_KEY) : new Map();
     const maps = [local, incoming].map((value) => (isMap(value) ? value : {}));
-    const folded = Object.fromEntries(structuredClone(foldedSessions(maps, [marks, marks], newerAnywhere)));
+    const none = { marks: new Map(), planOf: (both) => planCopies(readSides(both, true), [new Map(), new Map()]) };
+    const { marks, planOf } = context?.sides ? sharedMarks(withArguments(local, incoming, context), STORAGE_KEY) : none;
+    const folded = Object.fromEntries(structuredClone(foldedSessions(planOf(maps), [marks, marks])));
     // One order on every device, by when the session began (its id says): a payload that differs in order alone is
     // uploaded all the same, and each device's own order would be sent back and forth for ever
     return Object.fromEntries(
@@ -1256,8 +1430,7 @@ function mergeCurrentSession(local, incoming, context) {
     const maps = context?.sides ? sidesOf(context, STORAGE_KEY, CURRENT_SESSION_KEY).filter(isMap) : [];
     // Never by which side is the local one: two devices would each put their own back
     if (maps.length === 0) return context?.sides ? ([local, incoming].filter(Boolean).sort().pop() ?? null) : incoming;
-    const marks = sharedMarks(context, CURRENT_SESSION_KEY);
-    const { kept } = planCopies(maps, [marks, marks], newerAnywhere);
+    const { kept } = sharedMarks(context, CURRENT_SESSION_KEY).planOf(maps);
     let best = null;
     for (const id of [incoming, local].sort().reverse()) {
         const session = id ? kept.get(id) : null;
@@ -1275,7 +1448,7 @@ for (const [base, merge, label] of [
         (local, incoming, context) =>
             writeMarks(
                 context?.sides
-                    ? sharedMarks(withArguments(local, incoming, context), TOMBSTONE_KEY)
+                    ? sharedMarks(withArguments(local, incoming, context), TOMBSTONE_KEY).marks
                     : mergeMarks(readMarks(local), readMarks(incoming))
             ),
         'Deleted enhancement sessions',
