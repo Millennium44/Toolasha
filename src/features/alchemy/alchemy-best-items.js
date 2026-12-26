@@ -60,7 +60,14 @@ import {
 import { IRONCOW_VALUATION_SETTING, isIronCowCharacter } from '../../utils/ironcow-valuation.js';
 import { appendMeasuredRate } from './alchemy-measured-rate.js';
 import { HIDDEN_KEY_PREFIX, EVENTS_FIELD, applyHiddenChange } from './alchemy-best-items-hidden.js';
-import { ALCHEMY_TYPES, rankAlchemyType, getAlchemyBaseXP, calcXpPerAction } from './alchemy-rankings.js';
+import {
+    ALCHEMY_TYPES,
+    alchemyRankingKey,
+    rankAlchemyType,
+    rankAlchemyTypeSliced,
+    getAlchemyBaseXP,
+    calcXpPerAction,
+} from './alchemy-rankings.js';
 import { valueRowAsMaterials } from './alchemy-self-use-rows.js';
 import { lookupMarketPricing } from '../market/alchemy-instead-of-buying.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
@@ -104,6 +111,9 @@ const UNKNOWN_VOLUME_SHARE = 0.1;
  * every row sells the same few essence and rare finds, and one of those still cached must not stamp the table.
  */
 const UNREAD_VOLUME_SHARE = 0.5;
+
+/** How far down the ranking {@link AlchemyBestItems.topSellingItems} looks for a row whose volume could be checked */
+const PICK_SEARCH_ROWS = 60;
 
 /** Items named in a "volume unknown" hover before the rest are counted */
 const UNKNOWN_VOLUME_NAMED = 3;
@@ -158,6 +168,17 @@ function unknownVolumeNames(hrids) {
         .map((hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop());
     const more = hrids.length - named.length;
     return `${named.join(', ')}${more > 0 ? ` +${more} more` : ''}`;
+}
+
+/**
+ * The table's "volume unknown" rule for a figure worked out elsewhere (the Optimizer tab).
+ * @param {Object} profitData - The calculator's result
+ * @param {Array<{itemHrid: string, enhancementLevel?: number}>} unmeasured - From capProfitRate
+ * @returns {string} Names of the items whose volume is unknown, or '' when they barely matter to the figure
+ */
+export function unknownVolumeItems(profitData, unmeasured) {
+    const check = volumeCheckOf(profitData, sellsFromProfitData(profitData), unmeasured);
+    return check?.marked ? unknownVolumeNames(check.unknown) : '';
 }
 
 /** Your gold per hour (the id the crafting plan and the retransmute figure share) */
@@ -1114,6 +1135,87 @@ class AlchemyBestItems {
         );
 
         return bounded;
+    }
+
+    /**
+     * What {@link topSellingItems} depends on: the ranking's own inputs, and this table's options that change it.
+     * @returns {string}
+     */
+    topItemsKey() {
+        const hidden = ALCHEMY_TYPES.map((type) => (this.hidden[type] || []).join(','));
+        return [
+            alchemyRankingKey(),
+            this.shopPricesOn(),
+            this.volumeCapOn(),
+            this.gearOnlyOn(),
+            this.prefsOwner,
+            ...hidden,
+        ].join('|');
+    }
+
+    /**
+     * The most profitable items to run now across alchemy types, for a reader outside this table. The table's own
+     * rows and rules: its pricing, shop prices, volume cap, hidden items and Gear only. Every figure is for selling the
+     * outputs, so the self-use and retransmute boxes are not applied.
+     *
+     * A cap only ever lowers a figure, so rows are volume-checked from the top and the checking stops once enough of
+     * them hold above everything unchecked: the same answer as checking the whole table, for a handful of lookups.
+     *
+     * A row whose main sales have no volume reading keeps its uncapped figure, often the biggest on the list just
+     * because nobody trades it. It is still listed (marked, as in the table), but `pick` is the best row that was
+     * checked, so nothing downstream leans on an unchecked one by default.
+     *
+     * @param {number} count - How many to return
+     * @param {Object} [options]
+     * @param {Array<string>} [options.types] - Alchemy types to rank
+     * @param {() => boolean} [options.isCurrent] - False once the answer is no longer wanted
+     * @returns {Promise<{rows: Array<Object>, pick: Object|null}|null>} `rows` earn gold, best first. `pick` is null
+     *   when none does. Null when it was abandoned
+     */
+    async topSellingItems(count, { types = ALCHEMY_TYPES, isCurrent = () => true } = {}) {
+        await this.loadPrefs();
+        if (!isCurrent()) return null;
+
+        let sliceStart = Date.now();
+        const breathe = () => {
+            if (Date.now() - sliceStart < WORK_SLICE_MS) return null;
+            return yieldToBrowser().then(() => {
+                sliceStart = Date.now();
+            });
+        };
+        const rows = [];
+        for (const type of types) {
+            const ranked = await rankAlchemyTypeSliced(type, { shopPrices: this.shopPricesOn() }, breathe);
+            if (!isCurrent()) return null;
+            for (const row of ranked) {
+                if (!(row.profitPerHour > 0) || this.isHidden(type, row.itemHrid)) continue;
+                const gearOnly = type === 'decompose' && this.gearOnlyOn();
+                if (gearOnly && !dataManager.getItemDetails(row.itemHrid)?.equipmentDetail) continue;
+                rows.push(row);
+            }
+        }
+        const byProfit = (a, b) => b.profitPerHour - a.profitPerHour || b.xpPerHour - a.xpPerHour;
+        rows.sort(byProfit);
+
+        let best = [];
+        let pick = null;
+        let anyMeasured = !this.volumeCapOn();
+        for (let next = 0; next < rows.length; next += count) {
+            const beatsRest = (row) => Boolean(row) && row.profitPerHour >= rows[next].profitPerHour;
+            // With nothing measured after two rounds the source is not answering, and asking on would find nothing
+            const searching = next < (anyMeasured ? PICK_SEARCH_ROWS : 2 * count) && !beatsRest(pick);
+            if (beatsRest(best[count - 1]) && !searching) break;
+            const checked = (await this.withLiquidityCaps(rows.slice(next, next + count))).filter(
+                (row) => row.profitPerHour > 0
+            );
+            if (!isCurrent()) return null;
+            anyMeasured ||= checked.some(({ volumeCheck: v }) => v && v.unknown.length < v.items.length);
+            best = [...best, ...checked].sort(byProfit).slice(0, count);
+            pick = [pick, ...checked].filter((row) => row && !row.volumeCheck?.marked).sort(byProfit)[0] ?? null;
+        }
+        // The one picked is offered too, in place of the last when it ranks below the list
+        if (pick && !best.includes(pick)) best = [...best.slice(0, count - 1), pick];
+        return { rows: best, pick: pick ?? best[0] ?? null };
     }
 
     /**
