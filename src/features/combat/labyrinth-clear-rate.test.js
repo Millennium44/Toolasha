@@ -4734,6 +4734,25 @@ describe('a buff change re-runs the auto pass for the tiles it affects', () => {
     const setAutoCalc = (on) =>
         configMock.getSetting.mockImplementation((key) => (key === 'labyrinthAutoCalcTiles' ? on : key !== 'x'));
     const badgePct = () => parent.children[1].querySelector('.mwi-labyrinth-tile-badge')?.firstChild?.textContent;
+    test('a slot row through items_updated redraws what reads the worn gear, until disable', () => {
+        const redraw = vi.spyOn(labyrinthClearRate, '_onBuffInputsChanged').mockImplementation(async () => {});
+        onTestFinished(() => {
+            redraw.mockRestore();
+            worn.map.clear();
+        });
+        const handler = labyrinthClearRate._wornGearHandler;
+        expect(dataManagerMock.on).toHaveBeenCalledWith('items_updated', handler);
+
+        const neck = { itemLocationHrid: '/item_locations/neck', itemHrid: '/items/necklace_of_speed' };
+        worn.map.set(neck.itemLocationHrid, neck);
+        handler({ endCharacterItems: [neck] });
+        expect(redraw).toHaveBeenCalledTimes(1);
+
+        dataManagerMock.off.mockClear();
+        labyrinthClearRate.disable();
+        expect(dataManagerMock.off).toHaveBeenCalledWith('items_updated', handler);
+    });
+
     /** The handler initialize() registered for an event */
     const handlerFor = (event) => {
         const calls = dataManagerMock.on.mock.calls.filter((c) => c[0] === event);

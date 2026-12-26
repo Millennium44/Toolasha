@@ -36,8 +36,9 @@ export const UPGRADE_MAX_LEVEL = 12;
  * Measured on the test server 2026-12-26: an enhancing room also gains 1% action speed for each level above the
  * room (8000 / (1 + speed + 0.71) = 3990 for Enhancing 100 in room 29); a skilling room does not.
  *
- * Not measured: a room above the character's level (taken as no bonus, never a penalty) and any cap on the
- * level bonus (none applied).
+ * Not measured: a room above the character's level (taken as no bonus, never a penalty), any cap on the level
+ * bonus (none applied), and whether the game counts the effective or the base level (effective is used, as the
+ * success rate does).
  *
  * @param {boolean} isEnhancing - Enhancing room rather than a skilling one
  * @param {number} speedBonus - Summed action speed from gear, buffs and upgrades (0.25 is 25%)

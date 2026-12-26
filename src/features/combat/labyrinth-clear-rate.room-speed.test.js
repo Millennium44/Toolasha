@@ -11,6 +11,18 @@ const game = vi.hoisted(() => ({
     levels: {},
     characterData: null,
     itemDetailMap: {},
+    owned: [],
+}));
+
+// Talisman scaling is its own tested module; here a talisman is worth its speed times the belt's level
+vi.mock('../../utils/talisman-bonuses.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    resolveLoadoutTalismans: (idMap) => Object.values(idMap || {}).map((id) => game.owned.find((t) => t.id === id)),
+    computeTalismanBonuses: ({ talismans, belt }) => ({
+        noncombat: { milkingSpeed: talismans.reduce((sum, t) => sum + t.speed, 0) * belt.enhancementLevel },
+        buffs: {},
+        combat: {},
+    }),
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -30,7 +42,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getSkills: () => Object.entries(game.levels).map(([id, level]) => ({ skillHrid: `/skills/${id}`, level })),
         getInitClientData: () => ({ itemDetailMap: game.itemDetailMap }),
         getEquipment: () => new Map(game.worn),
-        getCharacterTalismans: () => [],
+        getCharacterTalismans: () => game.owned,
         getCommunityBuffLevel: () => 0,
         getCharacterGuildBuffLevel: () => 0,
     },
@@ -195,6 +207,34 @@ describe('hands', () => {
         expect(
             fillEmptySlotsFromWorn({}, { '/item_locations/alchemy_tool': 1, '/item_locations/neck': 2 }, 'milking')
         ).toEqual({ '/item_locations/neck': 2 });
+    });
+});
+
+// Not measured in game: the loadout keeps the worn belt like any other empty slot
+describe('a loadout with no belt of its own', () => {
+    const speed = () => lab.getSkillingMetrics('milking', '/action_types/milking').actionSpeedBonus;
+    beforeEach(async () => {
+        game.itemDetailMap['/items/belt'] = item('belt', {});
+        game.owned = [{ id: 'listed', speed: 0.01 }];
+        loadout(['milking'], [row('milking_tool', 'brush')]);
+        game.worn.set('/item_locations/belt', { ...row('belt', 'belt'), enhancementLevel: 3 });
+    });
+
+    test('scales its own talisman list by the worn belt', () => {
+        game.snapshots[3].talismanIdMap = { 0: 'listed' };
+        expect(speed()).toBeCloseTo(0.2 + 0.03, 10);
+    });
+
+    test('with no list of its own, counts the worn belt’s talismans', async () => {
+        const { attachTalismanBonuses } = await import('../../utils/talisman-bonuses.js');
+        const { default: dataManager } = await import('../../core/data-manager.js');
+        const spy = vi
+            .spyOn(dataManager, 'getEquipment')
+            .mockImplementation(() =>
+                attachTalismanBonuses(new Map(game.worn), { noncombat: { milkingSpeed: 0.05 }, buffs: {}, combat: {} })
+            );
+        expect(speed()).toBeCloseTo(0.25, 10);
+        spy.mockRestore();
     });
 });
 

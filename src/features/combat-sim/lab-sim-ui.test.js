@@ -4908,6 +4908,14 @@ describe('a Skill Loadouts row resolves its name among skilling loadouts only', 
         });
     });
 
+    test('a loadout with no belt and no talisman list leaves the talismans to the live ones', () => {
+        expect(ui._buildSkillTalismanMap()).toEqual({});
+        const [, woodcutting] = bundledLoadoutSnapshotMock.getAllSnapshots();
+        woodcutting.equipment.push({ itemLocationHrid: '/item_locations/belt', itemHrid: '/items/belt' });
+        // Its own belt with nothing in it is an answer: none
+        expect(ui._buildSkillTalismanMap()).toEqual({ '/skills/woodcutting': [] });
+    });
+
     test('a slot the loadout leaves empty keeps the worn item, but no other skill tool', () => {
         const neck = { hrid: '/items/necklace_of_speed', enhancementLevel: 2 };
         const map = ui._buildSkillEquipmentMap(gameData, {
