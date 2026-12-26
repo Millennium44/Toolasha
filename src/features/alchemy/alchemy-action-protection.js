@@ -14,6 +14,7 @@ import { actionPanelSort } from '../../utils/bundle-bridge.js';
 import { getAlchemyCoinCost } from '../../utils/alchemy-fees.js';
 import { runningAction } from '../../utils/combat-actions.js';
 import { parseItemHash } from '../../utils/item-hash.js';
+import { captureOwner, noteTeardown, stillOurs } from '../../utils/init-ownership.js';
 import { itemHridFromIcon } from '../../utils/item-icon.js';
 import { formatLargeNumber } from '../../utils/formatters.js';
 import { PANEL_Z_CAP } from '../../utils/panel-z-index.js';
@@ -121,12 +122,14 @@ class AlchemyActionProtection {
         // that stands between a click and a decomposed item would simply stop
         // firing, with nothing in the popup to say why.
         const owner = currentOwner();
+        // Switching the feature off, or off and on, during the read must not leave this start's listeners behind
+        const ticket = captureOwner(this);
         // `tryGet`, not `getJSON`: a read the database could not answer comes back from `getJSON` as the same
         // null a never-saved list does, and the branch below would then write the empty default over the
         // categories the player had protected. Unreadable is told apart from absent
         const key = getStorageKey(owner);
         const read = await storage.tryGet(key, 'settings');
-        if (currentOwner() !== owner) return;
+        if (!stillOurs(ticket) || currentOwner() !== owner) return;
 
         const saved = read?.found ? storage.parseJSON(read.value, key, null) : null;
         if (saved) {
@@ -1085,6 +1088,7 @@ class AlchemyActionProtection {
     }
 
     disable() {
+        noteTeardown(this);
         for (const unregister of this.unregisterHandlers) {
             unregister();
         }

@@ -98,6 +98,32 @@ const tick = async (input, checked) => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
+describe('switched off while its list is still being read', () => {
+    test('nothing is registered on the page, also when it is switched back on meanwhile', async () => {
+        world.disk = new Map([[CATEGORIES, { decompose: [EQUIPMENT] }]]);
+        world.character = '1';
+        let release;
+        world.held = new Map([[CATEGORIES, new Promise((resolve) => (release = resolve))]]);
+        const added = vi.spyOn(document, 'addEventListener');
+        const visibility = () => added.mock.calls.filter(([type]) => type === 'visibilitychange').length;
+
+        const first = protection.initialize();
+        protection.disable();
+        const second = protection.initialize();
+        release();
+        await Promise.all([first, second]);
+        expect(visibility()).toBe(1);
+
+        protection.disable();
+        const third = protection.initialize();
+        protection.disable();
+        await third;
+        expect(visibility()).toBe(1);
+        added.mockRestore();
+        world.held = new Map();
+    });
+});
+
 describe('alchemy protection for enhanced copies only', () => {
     beforeEach(() => {
         world.disk = new Map([[CATEGORIES, { decompose: [EQUIPMENT] }]]);
