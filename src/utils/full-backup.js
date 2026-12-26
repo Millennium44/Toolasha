@@ -7,10 +7,12 @@
  * dungeon runs, XP history, market listings, combat stats, etc.
  */
 
+import { serverNow } from '../core/server-clock.js';
 import storage from '../core/storage.js';
 import { chunkDeletionsKey, restoredTombstones, rowsHiddenInBackup } from './chunked-history.js';
 import { flushPersistedRecords } from './persisted-record.js';
-import { isLiveSafeKey, isLivePullSafeKey } from './sync-merge-registry.js';
+import { marksAfterRestore } from './session-marks.js';
+import { isLiveSafeKey, isLivePullSafeKey, mergeForKey } from './sync-merge-registry.js';
 
 const FORMAT_VERSION = 1;
 
@@ -494,13 +496,16 @@ async function clearLogDeletionsOfRestored(storeName, entries, keepThrough) {
  * {@link reconcileRestoredTombstones} for the per-key record and tombstone pairs in {@link TOMBSTONE_COMPANIONS}.
  * @param {string} storeName
  * @param {Record<string, *>} entries - What the restore is about to write; not mutated
- * @param {{strict?: boolean}} [options] - See {@link reconcileRestoredTombstones}
+ * @param {{strict?: boolean, merged?: boolean, restoredAt?: number|null}} [options] - See
+ *   {@link reconcileRestoredTombstones}. `merged`: a sync pull's write, whose folds settled the pair already.
+ *   `restoredAt`: a backup restore, and when: every deletion made until then of a record it holds is marked as undone,
+ *   one made on a device this one has not heard from included
  * @returns {Promise<Record<string, *>>} `entries`, or a copy with tombstone keys set
  */
 async function reconcileKeyedTombstones(
     storeName,
     entries,
-    { strict = false, keepAfter = null, reads = null, unread = null } = {}
+    { strict = false, keepAfter = null, reads = null, unread = null, merged = false, restoredAt = null } = {}
 ) {
     const rules = TOMBSTONE_COMPANIONS[storeName];
     if (!rules) return entries;
@@ -508,6 +513,9 @@ async function reconcileKeyedTombstones(
     for (const { record, tombstones } of rules) {
         for (const key of Object.keys(entries)) {
             if (key !== record && !key.startsWith(`${record}_`)) continue;
+            // Folded with both sides' deletions already: nothing it holds is deleted, and taking a deletion off
+            // here would tell every other device that the player restored it
+            if (merged && mergeForKey(storeName, key)?.companions) continue;
             const graveKey = `${tombstones}${key.slice(record.length)}`;
             let graves;
             if (Object.hasOwn(entries, graveKey)) {
@@ -516,12 +524,18 @@ async function reconcileKeyedTombstones(
                 const probed = typeof storage.tryGet === 'function' ? await storage.tryGet(graveKey, storeName) : null;
                 if (probed === null && strict) throw new TombstonesUnreadableError(graveKey);
                 // Nothing stored, so nothing to hide the restored record behind
-                if (probed && !probed.found) continue;
+                if (probed && !probed.found && restoredAt === null) continue;
                 if (probed === null) unread?.add(graveKey);
                 graves = probed?.value;
                 if (reads && probed) reads[graveKey] = probed.value;
             }
             const restored = entries[key] && typeof entries[key] === 'object' ? entries[key] : {};
+            if (restoredAt !== null) {
+                const own = Object.hasOwn(entries, graveKey) ? await storage.tryGet?.(graveKey, storeName) : null;
+                if (out === entries) out = { ...entries };
+                out[graveKey] = marksAfterRestore(graves, own?.found ? own.value : graves, restored, restoredAt);
+                continue;
+            }
             const kept = {};
             for (const [id, at] of Object.entries(graves && typeof graves === 'object' ? graves : {})) {
                 if (!Object.hasOwn(restored, id) || deletedAfter(at, keepAfter)) kept[id] = at;
@@ -644,12 +658,15 @@ function tombstoneWriteFold({ base, restoredIds, then = null, onChanged = null }
  * @param {Map<string, Object>} bases - From {@link readTombstoneBases}
  * @param {Record<string, Function>|undefined} folds - The caller's folds for this store
  * @param {Map<string, *>} changed - Filled, per key, with the restore's own value when a fold wrote something else
+ * @param {boolean} [merged] - A sync pull's write (see {@link reconcileKeyedTombstones})
  * @returns {Record<string, Function>|undefined} The store's folds, tombstone folds included
  */
-function withTombstoneFolds(storeName, entries, bases, folds, changed) {
+function withTombstoneFolds(storeName, entries, bases, folds, changed, merged = false) {
     let out = folds;
     for (const key of keyedTombstoneKeys(storeName, entries)) {
         if (!Object.hasOwn(entries, key)) continue;
+        // A pull's own fold of the key is redone at the write, against whatever landed since
+        if (merged && mergeForKey(storeName, key)?.companions) continue;
         const record = tombstoneCompanionKey(storeName, key);
         const restored = record && isRecordMap(entries[record]) ? entries[record] : {};
         out = { ...(out || {}) };
@@ -1255,7 +1272,12 @@ async function importStores(payload, options, mark = { id: null }) {
             const keepThrough = (key) => (untouched.records.has(key) && Number.isFinite(savedAt) ? savedAt : null);
             /** Deletions keys the reconciling wrote empty, this device's own copy being unreadable */
             const unread = new Set();
-            const reconciled = await reconcileRestoredTombstones(storeName, stripped, { unread, keepThrough });
+            const reconciled = await reconcileRestoredTombstones(storeName, stripped, {
+                unread,
+                keepThrough,
+                merged: options.liveSafeMerge === true,
+                restoredAt: options.liveSafeMerge ? null : serverNow(),
+            });
             // One of those that the backup was also saved without stays as it is on disk. One this device could read
             // is written, less the restored rows: left standing it would go on hiding them
             const entries = withoutKeys(
@@ -1279,7 +1301,8 @@ async function importStores(payload, options, mark = { id: null }) {
                 entries,
                 tombstoneBases,
                 options.folds?.[storeName],
-                tombstonesChanged
+                tombstonesChanged,
+                options.liveSafeMerge === true
             );
             const writeReport = options.strictFolds ? { values: {}, failedFolds: [] } : null;
             const latch = new Set();

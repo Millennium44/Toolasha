@@ -10,7 +10,9 @@
  * Console use: `Toolasha.debug.moveScopedData('<fromId>', '<toId>')`, with
  * `{ dryRun: true }` to list the moves without making them.
  */
+import { serverNow } from '../core/server-clock.js';
 import storage from '../core/storage.js';
+import { marksAfterRestore } from './session-marks.js';
 
 /**
  * Every base that migrates with 'adopt' semantics, by object store.
@@ -123,18 +125,6 @@ async function putBack(key, before, storeName) {
 }
 
 /**
- * Tombstones less the ones that name a session in a map.
- * @param {*} graves - Tombstones by id, or null
- * @param {*} sessions - Sessions by id
- * @returns {*} `graves` itself when none is dropped
- */
-function gravesWithout(graves, sessions) {
-    if (!graves || typeof graves !== 'object' || !sessions || typeof sessions !== 'object') return graves;
-    const kept = Object.fromEntries(Object.entries(graves).filter(([id]) => !Object.hasOwn(sessions, id)));
-    return Object.keys(kept).length === Object.keys(graves).length ? graves : kept;
-}
-
-/**
  * Force-complete adoption: hand every bare legacy value to one character,
  * OVERWRITING that character's scoped copy.
  *
@@ -190,21 +180,21 @@ export async function claimLegacyData(toId, options = {}) {
                 failed.push(`${storeName}:${base}`, `${storeName}:${companion}`);
                 continue;
             }
-            // No bare tombstones came with the backup: the destination's own stay in place and would keep
-            // hiding a restored session it had deleted. Drop only the ids the restored map holds.
-            const newGraves = bareCompanion.value ?? gravesWithout(graves.value, value);
+            // The claim puts the sessions back on purpose: every deletion of them until now is marked as undone, here
+            // or on another device this one has not heard from, or the next sync would delete them again. Other
+            // deletions are the backup's, or this device's when the backup came with none.
+            const newGraves = companion
+                ? marksAfterRestore(bareCompanion.value ?? graves.value, graves.value, value ?? {}, serverNow())
+                : null;
 
             if (!dryRun) {
-                if (
-                    newGraves !== graves.value &&
-                    (await storage.set(companionTo, newGraves, storeName, true)) === false
-                ) {
+                if (companion && (await storage.set(companionTo, newGraves, storeName, true)) === false) {
                     failed.push(`${storeName}:${base}`, `${storeName}:${companion}`);
                     continue;
                 }
                 if (!(await relocate(base, `${base}_${toId}`, value, storeName))) {
                     // The destination keeps its old sessions, so it keeps the deletions that go with them
-                    if (newGraves !== graves.value) await putBack(companionTo, graves.value, storeName);
+                    if (companion) await putBack(companionTo, graves.value, storeName);
                     failed.push(`${storeName}:${base}`);
                     continue;
                 }

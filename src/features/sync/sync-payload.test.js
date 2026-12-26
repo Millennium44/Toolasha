@@ -1194,6 +1194,66 @@ describe('applyPayload merges additive records', () => {
         off();
     });
 
+    describe('a merge that reads other keys beside its own', () => {
+        const seen = [];
+        const register = () =>
+            registerSyncMerge({
+                store: 'dungeonRuns',
+                base: 'run',
+                merge: (local, incoming, context) => {
+                    seen.push({ local, incoming, sides: context?.sides, key: context?.key });
+                    return incoming;
+                },
+                wantsContext: true,
+                pull: (local, incoming, context) => {
+                    seen.push({ local, incoming, sides: context?.sides, key: context?.key });
+                    return context.sides[0].gone_char ? ['weighed'] : incoming;
+                },
+                companions: (key) => [key.replace('run', 'gone')],
+                label: 'fake',
+            });
+        const remote = JSON.stringify({
+            formatVersion: 1,
+            stores: { dungeonRuns: { run_char: ['remote'], gone_char: ['theirs'] } },
+        });
+
+        beforeEach(() => (seen.length = 0));
+
+        test('is handed both sides of them', async () => {
+            const off = register();
+            storeState.stores.dungeonRuns = { run_char: ['local'], gone_char: ['mine'] };
+
+            await applyPayload(remote);
+
+            expect(seen[0]).toMatchObject({ local: ['local'], incoming: ['remote'], key: 'run_char' });
+            expect(seen[0].sides[0]).toEqual({ gone_char: ['mine'] });
+            expect(seen[0].sides[1]).toEqual({ run_char: ['remote'], gone_char: ['theirs'] });
+            off();
+        });
+
+        test('weighs a key this device does not hold when it holds one beside it', async () => {
+            const off = register();
+            storeState.stores.dungeonRuns = { gone_char: ['mine'] };
+            await applyPayload(remote);
+            expect(importedPayloads[0].stores.dungeonRuns.run_char).toEqual(['weighed']);
+            off();
+        });
+
+        test('is held back while one of them cannot be read', async () => {
+            const off = register();
+            storeState.stores.dungeonRuns = { run_char: ['local'], gone_char: ['mine'] };
+            storeState.unreadableKeys = ['gone_char'];
+
+            const result = await applyPayload(remote);
+
+            expect(seen).toEqual([]);
+            expect(importedPayloads[0].stores.dungeonRuns).not.toHaveProperty('run_char');
+            expect(result.mergeHeld).toEqual([{ store: 'dungeonRuns', key: 'run_char', label: 'fake' }]);
+            storeState.unreadableKeys = undefined;
+            off();
+        });
+    });
+
     test("a store's records are read in batches, not one round trip apiece", async () => {
         const off = registerSyncMerge({
             store: 'dungeonRuns',

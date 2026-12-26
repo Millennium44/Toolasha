@@ -10,6 +10,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 A new setting, off by default, stops the first press of Start or Queue on an alchemy action that loses 10K coins an hour or more and says how much it loses. One more press goes ahead, so decomposing something you meant to transmute no longer slips through.
 
+### Merged enhancing sessions keep every attempt across devices
+
+- Sessions you merged on one device no longer lose attempts, or count them twice, when another device kept enhancing.
+- A session deleted on two devices stays deleted, and a finished one no longer goes back to tracking after a sync. Update all your devices together.
+
 ### Upgrades no longer count gear nobody buys as gold back
 
 When the +0 piece you wear has no buy orders, an upgrade row now counts nothing back for it, and the Cost hover says so. Its crafting cost was credited before, which could make a real cost look like a gain.
