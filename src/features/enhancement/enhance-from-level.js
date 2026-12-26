@@ -18,6 +18,7 @@ import { perAttemptMaterialCost, priceProtection } from '../../utils/enhancement
 import { ENHANCEMENT_SOLVER_MAX_LEVEL } from '../../utils/game-maximums.js';
 import { getItemPriceInfo } from '../../utils/market-data.js';
 import { calculatePriceAfterTax } from '../../utils/profit-helpers.js';
+import { capProfitRate, liquidityMarkerHtml } from '../../utils/liquidity-cap.js';
 import { describeEnhancementSource } from './enhancement-params-source.js';
 import { formatKMB, formatLargeNumber, parseKMB, timeReadable } from '../../utils/formatters.js';
 import { escapeHtml } from '../../utils/html-escape.js';
@@ -179,6 +180,39 @@ const SALE_SOURCES = {
 };
 
 /**
+ * Bound the profit per hour by how fast the target level sells, as the ranking table does. The profit per item
+ * and the chances are left alone.
+ * @param {Object} data - From {@link calculateFromLevel}
+ * @returns {Promise<Object>} A copy carrying `hourly`: `{profitPerHour, limit, volumeUnknown}`
+ */
+export async function capFromLevelRate(data) {
+    const hourly = { profitPerHour: data.profitPerHour, limit: null, volumeUnknown: false };
+    if (data.profitPerHour > 0) {
+        try {
+            const capped = await capProfitRate({
+                goldPerHour: data.profitPerHour,
+                sells: [{ itemHrid: data.itemHrid, enhancementLevel: data.to, unitsPerHour: 3600 / data.time }],
+            });
+            if (capped.capped) Object.assign(hourly, { profitPerHour: capped.goldPerHour, limit: capped.limit });
+            hourly.volumeUnknown = Boolean(capped.unmeasured?.length);
+        } catch (error) {
+            console.error('[XPHCalculator] Bounding profit by market volume failed:', error);
+        }
+    }
+    return { ...data, hourly };
+}
+
+/** The hourly part of the profit line; a placeholder until {@link capFromLevelRate} has answered */
+function hourlyHTML({ profitPerHour, hourly }) {
+    if (profitPerHour === null) return '';
+    if (!hourly) return ', checking market volume…';
+    const rounded = Math.round(hourly.profitPerHour);
+    const text = hourly.limit && rounded === 0 ? '~0' : formatKMB(rounded);
+    const marker = hourly.limit ? ` · ${liquidityMarkerHtml(hourly.limit, { compact: true })}` : '';
+    return `, ${text}/hr${marker}${hourly.volumeUnknown ? ' (volume unknown)' : ''}`;
+}
+
+/**
  * @param {Object} data - From {@link calculateFromLevel}
  * @param {Object} colors - { loss, profit } CSS colors
  * @returns {string} HTML, laid out like the +0 route's section
@@ -237,7 +271,7 @@ export function buildFromLevelHTML(data, colors) {
         const color = data.profit >= 0 ? colors.profit : colors.loss;
         lines.push(
             `<div style="color:${color};">Expected profit: ${formatKMB(Math.round(data.profit))} per item` +
-                (data.profitPerHour === null ? '' : `, ${formatKMB(Math.round(data.profitPerHour))}/hr`) +
+                hourlyHTML(data) +
                 '</div>'
         );
         const odds = percent(data.profitChance);
@@ -245,6 +279,7 @@ export function buildFromLevelHTML(data, colors) {
         lines.push(`<div>Chance a run ends in profit: ${about}${odds}</div>`);
     }
     lines.push(`<div>${percent(data.noFailureChance)} chance of reaching +${to} with no failure</div>`);
+    lines.push(`<div style="opacity:0.6; font-size:0.85em;">Philosopher's Mirror routes are not included.</div>`);
     if (data.paramsNote) {
         lines.push(`<div style="margin-top:4px; font-size:0.8em; opacity:0.6;">${escapeHtml(data.paramsNote)}</div>`);
     }

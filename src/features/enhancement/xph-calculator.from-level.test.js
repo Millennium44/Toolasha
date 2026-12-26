@@ -14,6 +14,8 @@ const PROTECTION = '/items/mirror_of_protection';
 /** `hrid::level` -> {ask, bid} */
 const book = vi.hoisted(() => ({}));
 const bench = vi.hoisted(() => ({ blessed: false, toolBonus: 0 }));
+/** capProfitRate: each call waits here until the test answers it, unless `auto` is set */
+const volume = vi.hoisted(() => ({ calls: [], auto: null }));
 
 const gameData = vi.hoisted(() => ({
     itemDetailMap: {
@@ -69,6 +71,15 @@ vi.mock('../../utils/market-data.js', () => ({
 vi.mock('../settings/custom-price-overrides.js', () => ({
     getCustomPriceVersion: () => 0,
     getCustomPrice: () => null,
+}));
+vi.mock('../../utils/liquidity-cap.js', () => ({
+    capProfitRate: (rate) =>
+        new Promise((resolve) => {
+            const uncapped = { goldPerHour: rate.goldPerHour, capped: false, limit: null };
+            volume.calls.push({ rate, resolve });
+            if (volume.auto) resolve({ ...uncapped, ...volume.auto });
+        }),
+    liquidityMarkerHtml: (limit) => `<span>${limit.note}</span>`,
 }));
 vi.mock('../../utils/game-lookups.js', () => ({ getShopCoinCost: () => 0 }));
 vi.mock('../../utils/tea-parser.js', () => ({ parseArtisanBonus: () => 0, getDrinkConcentration: () => 0 }));
@@ -148,6 +159,8 @@ beforeEach(() => {
     });
     bench.blessed = false;
     bench.toolBonus = 0;
+    volume.calls = [];
+    volume.auto = {};
     clearEnhancementMemo();
     document.body.innerHTML = '';
     panel.initialize();
@@ -182,8 +195,10 @@ describe('from +0', () => {
 describe('from +7 to +10', () => {
     const config = () => enhancementParamsFor('lab:route', ITEM);
 
-    test('buys at the ask and reports cost, plan, profit and both chances', () => {
-        const text = route('7', '10');
+    test('buys at the ask and reports cost, plan, profit and both chances', async () => {
+        route('7', '10');
+        await settle();
+        const text = out().textContent;
         const data = calculateFromLevel(ITEM, 7, 10, config());
 
         expect(data.startPrice).toBe(500000);
@@ -265,6 +280,95 @@ describe('from +7 to +10', () => {
         const blessed = calculateFromLevel(ITEM, 7, 10, config());
         expect(blessed.attempts).toBeLessThan(plain.attempts);
         expect(blessed.noFailureChance).toBeGreaterThan(plain.noFailureChance);
+    });
+});
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const capped = (goldPerHour) => ({ goldPerHour, capped: true, limit: { note: 'limited by market volume' } });
+
+describe('profit per hour and market volume', () => {
+    test('caps the hourly figure only, for the target level', async () => {
+        volume.auto = capped(1234);
+        route('7', '10');
+        await settle();
+        expect(out().textContent).toContain('1.2K/hr · limited by market volume');
+        expect(out().textContent).toContain('Expected profit: 16.5M per item');
+        expect(volume.calls[0].rate.sells[0]).toMatchObject({ itemHrid: ITEM, enhancementLevel: 10 });
+    });
+
+    test('says when the volume is unknown', async () => {
+        volume.auto = { unmeasured: [{ itemHrid: ITEM }] };
+        route('7', '10');
+        await settle();
+        expect(out().textContent).toContain('/hr (volume unknown)');
+    });
+
+    test('an older answer does not land over a newer press, an edit or a closed panel', async () => {
+        volume.auto = null;
+        route('7', '10');
+        route('7', '10', '12.5M');
+        const [older, newer] = volume.calls;
+        newer.resolve(capped(2000));
+        await settle();
+        older.resolve(capped(9000));
+        await settle();
+        expect(out().textContent).toContain('2.0K/hr');
+
+        route('7', '10');
+        type('mwi-xph-item-paid', '1M');
+        volume.calls[2].resolve(capped(9000));
+        await settle();
+        expect(out().textContent).toBe('Press Route to update');
+
+        route('7', '10');
+        const box = out();
+        panel.disable();
+        volume.calls[3].resolve(capped(9000));
+        await settle();
+        expect(box.textContent).toContain('checking market volume');
+    });
+});
+
+describe('a result and its inputs', () => {
+    test.each([
+        ['0', 'mwi-xph-item', 'test'],
+        ['0', 'mwi-xph-item-target', '9'],
+        ['0', 'mwi-xph-item-from', '7'],
+        ['7', 'mwi-xph-item', 'test'],
+        ['7', 'mwi-xph-item-from', '6'],
+        ['7', 'mwi-xph-item-target', '9'],
+        ['7', 'mwi-xph-item-paid', '1'],
+    ])('from +%s, editing %s clears it without computing', (from, id, value) => {
+        route(from, '10');
+        const calls = volume.calls.length;
+        type(id, value);
+        expect(out().textContent).toBe('Press Route to update');
+        expect(volume.calls.length).toBe(calls);
+    });
+
+    test.each(['mwi-xph-item', 'mwi-xph-item-from', 'mwi-xph-item-target', 'mwi-xph-item-paid'])(
+        'Enter in %s runs Route',
+        (id) => {
+            type('mwi-xph-item', 'test sword');
+            type('mwi-xph-item-from', '7');
+            type('mwi-xph-item-target', '10');
+            $(id).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            expect(out().textContent).toContain('(+7 → +10)');
+        }
+    );
+});
+
+describe('what the route says and needs', () => {
+    test('says mirrors are left out, in the panel colors', () => {
+        expect(route('7', '10')).toContain("Philosopher's Mirror routes are not included.");
+        expect(out().innerHTML).toContain('#00c896');
+    });
+
+    test('a missing +0 price does not touch a start above +0', () => {
+        delete book[`${ITEM}::0`];
+        const text = route('7', '10');
+        expect(text).toContain('Expected profit');
+        expect(text).not.toContain('at least');
     });
 });
 
