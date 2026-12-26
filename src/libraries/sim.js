@@ -39,6 +39,7 @@ import { buildGuidePlan } from '../features/combat-sim/build-guide.js';
 import * as patchGate from '../utils/patch-gate.js';
 import * as patchMarkers from '../utils/patch-markers.js';
 import * as mirrorRoute from '../utils/mirror-route.js';
+import * as ironcowValuation from '../utils/ironcow-valuation.js';
 import * as abilityLevelStep from '../utils/ability-level-step.js';
 import * as achievementCombatBuffs from '../utils/achievement-combat-buffs.js';
 import * as talismanBonuses from '../utils/talisman-bonuses.js';
@@ -97,6 +98,7 @@ toolashaRoot.Sim = {
     patchGate,
     patchMarkers,
     mirrorRoute,
+    ironcowValuation,
     abilityLevelStep,
     achievementCombatBuffs,
     talismanBonuses,
