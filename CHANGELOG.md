@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Ask again before an alchemy action that loses coins
+
+A new setting, off by default, stops the first press of Start or Queue on an alchemy action that loses 10K coins an hour or more and says how much it loses. One more press goes ahead, so decomposing something you meant to transmute no longer slips through.
+
 ### Merged enhancing sessions keep every attempt across devices
 
 - Sessions you merged on one device no longer lose attempts, or count them twice, when another device kept enhancing.

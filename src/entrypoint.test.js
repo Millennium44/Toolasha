@@ -1439,6 +1439,8 @@ describe('the registry entries the entrypoint hands over', () => {
 
         expect(entry, 'alchemyCatalystCheck is no longer registered').toBeTruthy();
         expect(entry.liveStop).toBe(true);
+        // One module holds the press for both checks, so either setting alone must start it
+        expect(entry.setting).toEqual(['alchemyCatalystCheck', 'alchemyLossCheck']);
     });
 
     test('the undercut alerts are live-stopped, so clearing both of its consumers stops the sightings', () => {

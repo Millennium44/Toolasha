@@ -1642,7 +1642,9 @@ function registerFeatures() {
             category: 'Alchemy',
             module: Actions.alchemyCatalystCheck,
             async: false,
-            // It holds button presses, so clearing the setting must take its listener off at once
+            // One module holds the press for both; either setting alone starts it
+            setting: ['alchemyCatalystCheck', 'alchemyLossCheck'],
+            // It holds button presses, so clearing both settings must take its listener off at once
             liveStop: true,
         },
         {
