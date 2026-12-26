@@ -5234,6 +5234,10 @@ const HELD_COPY_REASON = 'A held copy at that level makes its shopping ambiguous
 /** Why a held copy is not the one enhanced */
 const OTHER_COPY_REASON = 'The Enhance button would not open that copy of yours.';
 
+/** Why a craft counted with one of its materials crafted too is not used: the row can only shop for a craft bought whole */
+const CRAFTED_INPUT_REASON =
+    'You would have to craft it by hand, and craft one of its materials first; the Market button cannot do that.';
+
 /** Within this many coins a shared quote and the advisor's own are the same figure */
 const SHARED_ROUTE_TOLERANCE = 0.5;
 
@@ -5291,6 +5295,37 @@ function withSharedRoute(detail, comparison, gameData) {
                     },
                 }
               : {};
+    /** What the route sells: the replaced copies it does not use up itself, as a player would name them */
+    const soldBy = (candidateRoute) => {
+        const spent = new Map();
+        for (const use of candidateRoute.consumed || []) spent.set(use.id, (spent.get(use.id) || 0) + (use.share ?? 1));
+        const names = (comparison.held || [])
+            .filter((copy) => copy.taken && copy.sale > 0 && (spent.get(copy.id) || 0) < 1)
+            .map((copy) =>
+                copy.itemHrid === comparison.target.itemHrid
+                    ? `your +${copy.level}`
+                    : `your ${nameOf(copy.itemHrid)} +${copy.level}`
+            );
+        return names.join(' and ');
+    };
+    // What the route's real cost is made of, so its hover can add up. `real` = base + inputs + finish + forgone - credit
+    const piecesOf = (candidateRoute) => {
+        if (!givesWay(candidateRoute) || !Number.isFinite(candidateRoute.gross)) return {};
+        const { landing } = candidateRoute;
+        const finish = (landing || candidateRoute).finish || 0;
+        const rest = candidateRoute.gross - finish;
+        const base = landing ? landing.basePrice || 0 : rest;
+        return {
+            pieces: {
+                base,
+                inputs: rest - base,
+                finish,
+                forgone: candidateRoute.forgone || 0,
+                credit: candidateRoute.credit || 0,
+                sold: candidateRoute.credit > 0 ? soldBy(candidateRoute) : '',
+            },
+        };
+    };
     const followed = (candidateRoute) => comparison.follow?.[candidateRoute.id];
     const agreesWithOwn = (candidateRoute) =>
         own !== null && Math.abs(candidateRoute.real - own) <= SHARED_ROUTE_TOLERANCE;
@@ -5325,6 +5360,7 @@ function withSharedRoute(detail, comparison, gameData) {
                     : HELD_COPY_REASON
                 : comparison.followReason?.[candidateRoute.id] || 'Its shopping is not supported here yet.',
             ...baseOf(candidateRoute),
+            ...piecesOf(candidateRoute),
         }));
     const route = chosen.id;
     const stamp = {
@@ -5334,6 +5370,7 @@ function withSharedRoute(detail, comparison, gameData) {
         advisorNet: own,
         preference: comparison.preference,
         ...baseOf(chosen),
+        ...piecesOf(chosen),
         ...(passed.length ? { passed } : {}),
     };
     if (chosen.warnings?.length) return keep(chosen.warnings[0], stamp);
@@ -5778,7 +5815,7 @@ function sharedRouteShopping(compared, context) {
                 ownedReason = 'It spends a held base above the level the recipe asks for.';
         }
         if (craft.eligibility?.status !== 'available') followReason.craft = 'The craft is not known to be startable.';
-        else if (!craft.inputsBought) followReason.craft = 'It crafts an input, and the shopping only buys inputs.';
+        else if (!craft.inputsBought) followReason.craft = CRAFTED_INPUT_REASON;
         else if (craft.baseAcquisition === 'craft')
             followReason.craft = 'It builds a fresh base first, which the shopping cannot follow yet.';
         else if (ownedReason) followReason.craft = ownedReason;

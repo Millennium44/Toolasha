@@ -3833,6 +3833,9 @@ export function upgradeRowActionsHtml(result) {
     // no single listing is what the row pays. Save keeps the item, which is the slot being saved for.
     if (buy.routeMaterials) {
         const [main] = buy.routeMaterials;
+        // One listed copy to enhance: its own order book, as a plain Buy row opens. The tabs a bill draws open
+        // the marketplace's item list and wait for a second click
+        const single = buy.routeKind === 'enhance' && buy.routeMaterials.length === 1 && main.count === 1;
         const mainAttrs =
             `data-buy-hrid="${main.itemHrid}" data-buy-level="${main.enhancementLevel || 0}" ` +
             `data-buy-quantity="${main.count}" data-buy-for="${buy.itemHrid || ''}"`;
@@ -3855,9 +3858,9 @@ export function upgradeRowActionsHtml(result) {
         const title = buy.routeCraft
             ? `Opens the marketplace on what this craft is short of: ${wanted}`
             : buy.routeKind === 'enhance'
-              ? `Opens the marketplace on the copy to buy and enhance: ${wanted}`
+              ? `Opens the order book of the copy to buy and enhance: ${wanted}`
               : `Opens the marketplace on what this mirror build buys: ${wanted}`;
-        return `${save}<button type="button" ${mainAttrs} data-buy-action="market" data-buy-materials="${bill}"${craft}
+        return `${save}<button type="button" ${mainAttrs} data-buy-action="market"${single ? '' : ` data-buy-materials="${bill}"`}${craft}
             title="${escapeAttribute(title)}" style="${ROW_ACTION_STYLE}">Market</button>`;
     }
 
