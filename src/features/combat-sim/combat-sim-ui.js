@@ -19604,7 +19604,11 @@ class CombatSimUI {
             // What a basket's snapshot and its Confirm button read: the plan this render showed for it
             this._lastBudgetPlans = plans;
             // Only for a basket the player just edited or confirmed (`_redrawBudget`), never on a plain redraw
-            for (const slot of this._basketSnapshotDue || []) this._snapshotBasket(slot, plans[slot], baseline);
+            // Never for a second basket nobody has opened: a replan names both slots
+            for (const slot of this._basketSnapshotDue || []) {
+                if (slot === 'B' && !this._basketBUsed()) continue;
+                this._snapshotBasket(slot, plans[slot], baseline);
+            }
             this._basketSnapshotDue = null;
             const plan = plans[active];
             // The plan with no pins or exclusions, so the constraints can say what they cost
@@ -19917,6 +19921,50 @@ class CombatSimUI {
     }
 
     /**
+     * Whether the second basket is in use, so the tabs and the A/B comparison are drawn: it holds a pin or an
+     * exclusion, was named, is the open basket, or was opened in this panel (so a look back at A does not take the
+     * tabs away). Saved figures alone do not count: a replan used to write them for a basket nobody opened.
+     * @private
+     */
+    _basketBUsed() {
+        const { pins, excludes } = this._budgetConstraints('B');
+        const meta = this._basketMeta();
+        return Boolean(pins.size || excludes.size || meta.names.B || meta.active === 'B' || this._basketBOpened);
+    }
+
+    /** Open the second basket. @private */
+    _openSecondBasket() {
+        if ((this._budgetBasketsRead || 'unread') === 'unread') return;
+        this._basketBOpened = true;
+        this._basketMeta().active = 'B';
+        this._touchBudget('active');
+        this._redrawBudget();
+    }
+
+    /**
+     * Remove the second basket: its pins and exclusions (by the ids shown, so one another device added unseen is
+     * kept), its name and its saved figures, through the same parts an edit writes, and open A. Asks first when
+     * it holds a pin or an exclusion.
+     * @private
+     */
+    _removeSecondBasket() {
+        if (this._budgetBasketsRead !== 'ok') return;
+        const { pins, excludes } = this._budgetConstraints('B');
+        const held = pins.size > 0 || excludes.size > 0;
+        if (held && !confirm('Remove the second basket? Its pins and exclusions are cleared.')) return;
+        this._budgetOp('B', { act: 'clear', pins: [...pins.keys()], excludes: [...excludes.keys()] });
+        const meta = this._basketMeta();
+        meta.names.B = '';
+        meta.saved.B = null;
+        meta.active = 'A';
+        this._basketBOpened = false;
+        this._budgetConfirmSlots().B = null;
+        this._touchBudget('nameB', 'savedB', 'active');
+        // No snapshot slots: one for B would write back the figures just cleared
+        this._redrawBudget();
+    }
+
+    /**
      * One basket's pins and exclusions, id (`candidateKey`) to the name shown for it. Basket A's live in the maps
      * the pins always lived in, so everything that reads them before baskets existed reads basket A.
      * @param {'A'|'B'} [slot] - Which basket (default: the open one)
@@ -20032,6 +20080,7 @@ class CombatSimUI {
         this._aOpsFrom = this._budgetOpSeq || 0;
         this._budgetRenaming = null;
         this._basketSnapshotDue = null;
+        this._basketBOpened = false;
         // A read still in flight was started before this and must not put its answer back
         this._budgetConstraintsEpoch = (this._budgetConstraintsEpoch || 0) + 1;
         this._budgetConstraintsSaveFailed = false;
@@ -20501,12 +20550,18 @@ class CombatSimUI {
      * result current: anything but a live confirmation is shown as "was".
      * @param {'A'|'B'} slot
      * @param {Object} plan - The plan this render drew for the basket
-     * @returns {{status: string, text: string, was: string}|null} Null when nothing was saved
+     * @returns {{status: string, label: string, text: string, was: string}|null} Null when nothing was saved, or the
+     *   figures were recorded for a basket the player never pinned, excluded or confirmed anything in
      * @private
      */
     _basketProvenance(slot, plan) {
         const snap = this._basketMeta().saved[slot];
         if (!snap || !plan) return null;
+        // Figures are recorded on a replan too: only a basket the player put something in is told they moved
+        const own = this._budgetConstraints(slot);
+        if (!own.pins.size && !own.excludes.size && snap.together === null && snap.togetherUpkeep === null) {
+            return null;
+        }
         // Saved figures are live ones: not shown beside a table of the test server's rules
         if (this._upgradeResultsData?.testRules) return null;
         const when = new Date(snap.at).toLocaleDateString();
@@ -20518,20 +20573,24 @@ class CombatSimUI {
         const removed = [...savedNames].filter(([id]) => !nowNames.has(id)).map(([, name]) => name);
         const analysisId = this._upgradeResultsData ? this._analysisIdOf(this._upgradeResultsData) : null;
         let status = 'same';
-        let text = `saved ${when}`;
+        let label = '';
+        let text = `figures recorded ${when}`;
         if (snap.analysis !== analysisId) {
             status = 'older-analysis';
-            text = `saved ${when} on an older analysis`;
+            label = 'figures from an earlier analysis';
+            text = `figures recorded ${when}, from an earlier analysis`;
         } else if (added.length || removed.length) {
             status = 'picks-changed';
-            text = `saved ${when}: picks changed since (${[
+            label = 'picks changed';
+            text = `picks changed since ${when} (${[
                 ...added.map((name) => `+${name}`),
                 ...removed.map((name) => `−${name}`),
             ].join(', ')})`;
         } else if (snap.metric !== metric.key || snap.budgetText !== (this._upgradeBudgetText || '')) {
             status = 'other-question';
-            const label = UPGRADE_PLAN_METRICS.find((m) => m.key === snap.metric)?.label || snap.metric || '?';
-            text = `saved ${when} for ${snap.budgetText || 'no'} budget on ${label}`;
+            const axis = UPGRADE_PLAN_METRICS.find((m) => m.key === snap.metric)?.label || snap.metric || '?';
+            label = 'figures for another budget or goal';
+            text = `figures recorded ${when} for ${snap.budgetText || 'no'} budget on ${axis}`;
         }
         const live = this._budgetConfirmSlots()[slot]?.status === 'done';
         const savedMetric = UPGRADE_PLAN_METRICS.find((m) => m.key === snap.metric);
@@ -20539,7 +20598,7 @@ class CombatSimUI {
             !live && snap.together !== null && savedMetric && savedMetric.key !== 'score'
                 ? `was ${savedMetric.format(snap.together)} together`
                 : '';
-        return { status, text, was };
+        return { status, label, text, was };
     }
 
     /**
@@ -20712,8 +20771,9 @@ class CombatSimUI {
 
     /**
      * The basket tabs: the open one drives the plan drawn in full. A tab names its basket, offers ✎ to rename it,
-     * and says when its saved figures no longer match what it is now. Disabled until this character's baskets
-     * have been read, so nothing typed into an empty-looking basket B can be written over the stored one.
+     * and says when its saved figures no longer match what it is now. With the second basket unused, only a button
+     * to open it (and basket A's name, when it has one). Nothing until this character's baskets have been read, so
+     * nothing typed into an empty-looking basket B can be written over the stored one.
      * @param {{A: Object, B: Object}} plans - Each basket's plan this render
      * @returns {string} HTML
      * @private
@@ -20721,37 +20781,85 @@ class CombatSimUI {
     _renderBudgetTabs(plans) {
         const active = this._activeBasket();
         const ready = (this._budgetBasketsRead || 'unread') !== 'unread';
+        // Nothing until the baskets are read: tabs drawn and taken away again would flash
+        if (!ready) return '';
         const base =
             'border:1px solid ' +
             GAME_COLORS.border +
             '; border-radius:3px; padding:1px 8px; font-size:11px; cursor:pointer; font-family:inherit;';
+        const nameInput = (slot) => `<input data-budget-name-input="${slot}" type="text" maxlength="${BUDGET_NAME_MAX}"
+                    value="${escapeAttribute(this._basketName(slot))}" style="width:130px;
+                    background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid
+                    ${GAME_COLORS.inputBorder}; border-radius:3px; padding:1px 6px; font-size:11px;
+                    font-family:inherit;">`;
+        const renameButton = (slot) =>
+            `<button data-budget-rename="${slot}" title="Rename basket ${slot}"
+                    style="${base} background:transparent; color:#8ab4f8; padding:1px 4px;">✎</button>`;
+        const wrap = (html) =>
+            `<div data-budget-tabs style="display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:4px;">${html}</div>`;
+        if (!this._basketBUsed()) {
+            // A name given to basket A stays on screen and can still be changed
+            const named =
+                this._budgetRenaming === 'A'
+                    ? nameInput('A')
+                    : this._basketMeta().names.A
+                      ? `<span style="display:inline-flex; align-items:center; gap:2px; font-size:11px; color:#aaa;">
+                            <span data-budget-basket-name>${escapeAttribute(this._basketName('A'))}</span>${renameButton('A')}</span>`
+                      : '';
+            return wrap(`${named}<button data-budget-add-basket style="${base} background:transparent; color:#8ab4f8;"
+                title="Pin or exclude different upgrades in a second basket and see both side by side."
+                >+ Compare a second basket</button>`);
+        }
         const tabs = BUDGET_SLOTS.map((slot) => {
             const name = this._basketName(slot);
-            if (this._budgetRenaming === slot) {
-                return `<input data-budget-name-input="${slot}" type="text" maxlength="${BUDGET_NAME_MAX}"
-                    value="${escapeAttribute(name)}" style="width:130px; background:${GAME_COLORS.inputBackground};
-                    color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder}; border-radius:3px; padding:1px 6px;
-                    font-size:11px; font-family:inherit;">`;
-            }
+            if (this._budgetRenaming === slot) return nameInput(slot);
             const prov = this._basketProvenance(slot, plans[slot]);
             const stale = prov && prov.status !== 'same';
             const isActive = slot === active;
             const style = isActive
                 ? `${base} background:${GAME_COLORS.raised}; color:${ACCENT}; font-weight:700;`
                 : `${base} background:transparent; color:#aaa;`;
-            const title = ready ? (prov ? `${prov.text}${prov.was ? `; ${prov.was} (not current)` : ''}` : '') : '';
+            const title = prov ? `${prov.text}${prov.was ? `; ${prov.was} (not current)` : ''}` : '';
+            // Not offered where the removal could not be written: an unread or newer record would bring B back
+            const remove =
+                slot === 'B' && this._budgetBasketsRead === 'ok'
+                    ? `<button data-budget-remove-basket title="Remove the second basket"
+                        style="${base} background:transparent; color:#aaa; padding:1px 4px;">×</button>`
+                    : '';
             return `<span style="display:inline-flex; align-items:center; gap:2px;">
-                <button data-budget-basket="${slot}"${ready ? '' : ' disabled'} style="${style}"
-                    title="${escapeAttribute(ready ? title || `Show basket ${slot}` : 'Reading your saved baskets…')}"
+                <button data-budget-basket="${slot}" style="${style}"
+                    title="${escapeAttribute(title || `Show basket ${slot}`)}"
                     >${slot}: ${escapeAttribute(name)}${
                         stale
-                            ? ` <span data-budget-tab-stale style="color:#e8a87c; font-weight:400;">· changed since saved</span>`
+                            ? ` <span data-budget-tab-stale style="color:#e8a87c; font-weight:400;">· ${escapeAttribute(prov.label)}</span>`
                             : ''
                     }</button>
-                <button data-budget-rename="${slot}"${ready ? '' : ' disabled'} title="Rename basket ${slot}"
-                    style="${base} background:transparent; color:#8ab4f8; padding:1px 4px;">✎</button></span>`;
+                ${renameButton(slot)}${remove}</span>`;
         }).join('');
-        return `<div data-budget-tabs style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:4px;">${tabs}</div>`;
+        return wrap(tabs);
+    }
+
+    /**
+     * A line for each basket whose saved figures no longer describe it.
+     * @param {{A: Object, B: Object}} plans
+     * @param {Array<'A'|'B'>} slots
+     * @param {boolean} named - Lead each line with the basket's letter and name
+     * @returns {string} HTML
+     * @private
+     */
+    _basketProvenanceHtml(plans, slots, named) {
+        return slots
+            .map((slot) => ({ slot, prov: this._basketProvenance(slot, plans[slot]) }))
+            .filter(({ prov }) => prov && (prov.status !== 'same' || prov.was))
+            .map(
+                ({ slot, prov }) =>
+                    `<div data-budget-provenance="${slot}" style="color:${GAME_COLORS.textDim}; font-size:10px;">${
+                        named ? `[${slot}: ${escapeAttribute(this._basketName(slot))}] ` : ''
+                    }${escapeAttribute(prov.text)}${
+                        prov.was ? `; ${escapeAttribute(prov.was)} (not current)` : ''
+                    }${!prov.was && prov.status !== 'same' ? ' (older figures not current)' : ''}</div>`
+            )
+            .join('');
     }
 
     /**
@@ -20768,6 +20876,8 @@ class CombatSimUI {
      * @private
      */
     _renderBudgetCompare(plans, baseline, budget, orderRows = []) {
+        // One basket, nothing to compare: only its own saved figures, when they no longer describe it
+        if (!this._basketBUsed()) return this._basketProvenanceHtml(plans, ['A'], false);
         const metric = plans.A.metric;
         // A basket's estimate, as its open view totals it: the picks' gains and the ability order that rides along
         const estimates = {};
@@ -20928,18 +21038,7 @@ class CombatSimUI {
             )}</span> <span data-budget-diff-verdict>(${verdict})</span>; ${summedText}.`;
         })();
 
-        // A restored basket whose saved figures no longer describe it says so, by name
-        const stale = BUDGET_SLOTS.map((slot) => ({ slot, prov: this._basketProvenance(slot, plans[slot]) }))
-            .filter(({ prov }) => prov && (prov.status !== 'same' || prov.was))
-            .map(
-                ({ slot, prov }) =>
-                    `<div data-budget-provenance="${slot}" style="color:${dim}; font-size:10px;">[${slot}: ${escapeAttribute(
-                        this._basketName(slot)
-                    )}] ${escapeAttribute(prov.text)}${
-                        prov.was ? `; ${escapeAttribute(prov.was)} (not current)` : ''
-                    }${!prov.was && prov.status !== 'same' ? ' (older figures not current)' : ''}</div>`
-            )
-            .join('');
+        const stale = this._basketProvenanceHtml(plans, BUDGET_SLOTS, true);
 
         const head = ['', 'one-time', 'left', 'upkeep/hr', 'sum of estimates', 'together']
             .map(
@@ -21227,6 +21326,10 @@ class CombatSimUI {
                 this._redrawBudget();
             });
         });
+        container.querySelector('[data-budget-add-basket]')?.addEventListener('click', () => this._openSecondBasket());
+        container
+            .querySelector('[data-budget-remove-basket]')
+            ?.addEventListener('click', () => this._removeSecondBasket());
         container.querySelectorAll('[data-budget-rename]').forEach((button) => {
             button.addEventListener('click', () => {
                 if ((this._budgetBasketsRead || 'unread') === 'unread') return;
