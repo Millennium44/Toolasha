@@ -100,6 +100,7 @@ import {
 } from '../../utils/dungeon-party-keys.js';
 import {
     actionTypeLabel,
+    configuredBuyPrice,
     isSkillingActionType,
     runningActionTypeHrid,
     skillingActionTypes,
@@ -3993,6 +3994,7 @@ class ConsumablesPanel {
         const listings = dataManager.getMarketListings?.();
         const forecasts = entries.map(({ itemHrid, perDay }) => {
             const prices = getItemPrices(itemHrid);
+            const configured = configuredBuyPrice(itemHrid);
             return withBuyOrders(
                 forecast(
                     {
@@ -4004,6 +4006,9 @@ class ConsumablesPanel {
                         // The top ask, as the combat and skilling rows carry it: without it the Buy cell
                         // weighs an order against no ask at all and reads every book as having nothing for sale
                         pricePerItem: Number(prices?.ask) > 0 ? Number(prices.ask) : null,
+                        // What the refill costs on the player's Buy side, as those rows have it
+                        priceValue: configured.price,
+                        priceEstimated: configured.estimated,
                     },
                     prices
                 ),

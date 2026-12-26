@@ -79,6 +79,7 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPrices: (hrid) => game.prices[hrid] || {},
+    getItemPriceInfo: (hrid) => ({ price: game.prices[hrid]?.ask ?? null, estimated: false }),
 }));
 vi.mock('../../utils/key-cost.js', () => ({
     KEY_PRICING_MODES: ['ask', 'bid', 'synced', 'craft'],

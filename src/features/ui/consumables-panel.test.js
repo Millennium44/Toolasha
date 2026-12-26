@@ -118,6 +118,12 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
     getItemPrices: (hrid) => game.prices[hrid] || {},
+    // As the real one: `buy` is the player's Buy side where a test sets one, else the ask
+    getItemPriceInfo: (hrid) => {
+        const book = game.prices[hrid] || {};
+        const price = ('buy' in book ? book.buy : book.ask) ?? null;
+        return { price, estimated: price !== null && Boolean(book.askEstimated) };
+    },
 }));
 vi.mock('../../utils/marketplace-tabs.js', () => ({ navigateToMarketplace: () => {} }));
 // What a Buy press parked for the next buy form, as the real manager holds it until a form takes it
@@ -972,6 +978,37 @@ describe('a restock shows at once', () => {
             // 12.9% for its 1x pouch slot: 86,400 / (300 / 1.129).
             expect(section.textContent).toContain('325.2/day');
         } finally {
+            restoreBridge();
+        }
+    });
+
+    test("the idle plan prices a refill on the player's Buy side, and says when that side has no price", () => {
+        setConcentrationFixture();
+        const COFFEES = ['patient', 'askless', 'unpriced', 'guessed'].map((name) => `/items/${name}_coffee`);
+        const itemDetailMap = game.clientData.itemDetailMap;
+        for (const hrid of COFFEES) itemDetailMap[hrid] = itemDetailMap[TEA];
+        const previousPrices = game.prices;
+        game.prices = {
+            [COFFEES[0]]: { ask: 1000, bid: 100, buy: 100 },
+            [COFFEES[1]]: { ask: null, bid: 100, buy: 100 },
+            [COFFEES[2]]: { ask: 1000, bid: null, buy: null },
+            [COFFEES[3]]: { ask: 1000, bid: 900, askEstimated: true },
+        };
+        const restoreBridge = useIdleSnapshotBridge(
+            idleCombatSnapshot({ equipment: [], drinks: COFFEES.map((itemHrid) => ({ itemHrid })) })
+        );
+        try {
+            const titles = [...consumablesPanel._idleSection().querySelectorAll('span')]
+                .map((cell) => cell.title)
+                .filter((title) => title.startsWith('Buy '));
+            // 288 a day for the one day the panel plans by default
+            expect(titles).toHaveLength(4);
+            expect(titles[0]).toContain('Buy 288 for about 28,800 coins');
+            expect(titles[1]).toContain('Buy 288 for about 28,800 coins');
+            expect(titles[2]).not.toContain('for about');
+            expect(titles[3]).toContain('Buy 288 for about 288,000 coins');
+        } finally {
+            game.prices = previousPrices;
             restoreBridge();
         }
     });

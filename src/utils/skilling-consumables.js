@@ -51,7 +51,7 @@ const NS_PER_SECOND = 1e9;
  * @returns {{price: number|null, estimated: boolean}} Coins (null when that side is unpriced), and whether
  *   the figure is a stand-in from the official value map rather than a listing or a custom price
  */
-function configuredBuyPrice(itemHrid) {
+export function configuredBuyPrice(itemHrid) {
     const info = getItemPriceInfo(itemHrid, { context: 'profit', side: 'buy' });
     const price = typeof info?.price === 'number' && info.price > 0 ? info.price : null;
     return { price, estimated: price !== null && Boolean(info?.estimated) };
