@@ -17,6 +17,7 @@ import {
     CHIP_BUTTON_STYLE,
     SELECT_STYLE,
     TalismanRankingSectionBase,
+    listText,
     makeOrbSolver,
     signedPct,
     solverOrbReference,
@@ -250,6 +251,95 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         cancelActiveSimulations();
     }
 
+    /** A Stop on a ranking the Upgrade tab's Analyze started stops the whole analysis */
+    stop() {
+        if (this._forAnalysis && this.isBusy()) this.host._upgradeAborted = true;
+        return super.stop();
+    }
+
+    /** @returns {boolean} Whether the run in flight was started by Analyze */
+    isAnalysisRun() {
+        return Boolean(this._forAnalysis);
+    }
+
+    /**
+     * The planned set for a build, for Analyze's new-talisman rows: a finished ranking that still matches the
+     * controls is used as it is, otherwise one is run now with the section's controls.
+     * @param {Object} playerDTO - The analyzed build (the live character's)
+     * @returns {Promise<{set: Object|null, why?: string}>}
+     */
+    async rankForAnalysis(playerDTO) {
+        const before = this._result;
+        if (this.rerollProblem(playerDTO) !== null) {
+            const blocker = this.rankingBlocker(playerDTO);
+            if (blocker) return { set: null, why: blocker };
+            this._forAnalysis = true;
+            try {
+                await this._onRun({ skipBlocked: true });
+            } finally {
+                this._forAnalysis = false;
+            }
+        }
+        const result = this._result;
+        if (this.rerollProblem(playerDTO) === null) {
+            return result.set
+                ? { set: result.set }
+                : { set: null, why: 'The ranking found no line worth a set to aim for.' };
+        }
+        // A result this call did not replace says nothing about this run
+        const ran = result && result !== before ? result : null;
+        const why =
+            ran?.status === 'refused' && ran.message
+                ? ran.message
+                : ran?.status === 'stopped'
+                  ? 'The Talisman lines ranking stopped before it finished.'
+                  : ran?.status === 'done'
+                    ? 'The inputs changed while the Talisman lines ranking ran, so its set no longer matches them.'
+                    : 'The Talisman lines ranking did not finish.';
+        return { set: null, why };
+    }
+
+    /**
+     * Why a ranking of a build cannot start now, or null when it can.
+     * @param {Object} playerDTO
+     * @returns {string|null}
+     */
+    rankingBlocker(playerDTO) {
+        const { setMode, budgetError } = this._readControls();
+        if (setMode === 'budget' && budgetError) return budgetError;
+        const ready = this._rankingReadiness(playerDTO);
+        return ready.ok ? null : ready.message;
+    }
+
+    /** `combatRankingReadiness` for a build with the tried belt on it. @private */
+    _rankingReadiness(playerDTO) {
+        const gameData = this._payload();
+        const { zoneHrid } = this.host._readUpgradeInputs();
+        const tried = this._tryBeltNow()?.tried;
+        const dto = tried ? withTriedBelt(playerDTO, tried) : playerDTO;
+        return { ...combatRankingReadiness({ gameData, playerDTO: dto, zoneHrid }), dto, gameData };
+    }
+
+    /**
+     * How many sims a ranking of a build would take now, its tried belt on; 0 when it would be refused.
+     * @param {Object} playerDTO
+     * @returns {number}
+     */
+    rankingSimEstimate(playerDTO) {
+        const ready = this._rankingReadiness(playerDTO);
+        if (!ready.ok) return 0;
+        const { dto, gameData } = ready;
+        const { grade } = this._readControls();
+        const lines = talismanLines(gameData.talismanModifierDetailMap, COMBAT_TALISMAN_TYPE);
+        const { valued } = checkCombatLines(lines, ready.belt, gameData, grade || 6);
+        return estimateCombatRankingSims({
+            lineCount: valued.length,
+            specialCount: valued.filter(isSpecialLine).length,
+            slots: ready.slots,
+            hasCurrent: wornTalismans(dto.talismans, ready.slots).length > 0,
+        });
+    }
+
     /** Start the clock a run's time estimate reads */
     _etaStart() {
         this._eta = { startedAt: Date.now(), baseAt: null, baseDone: 1 };
@@ -271,7 +361,11 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
                   lanes: analysisConcurrency(),
               })
             : '';
-        this._progress(`${done} / ${total} · ${description}${left ? ` · ${left}` : ''}`);
+        const text = `${done} / ${total} · ${description}${left ? ` · ${left}` : ''}`;
+        this._progress(text);
+        if (this._forAnalysis) {
+            this.host._setStatus(`Ranking talisman lines for the new talisman rows: ${text} (Stop cancels)`);
+        }
     }
 
     /**
@@ -580,13 +674,13 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         note.style.display = forced.length || changed.length ? 'block' : 'none';
         if (forced.length) {
             note.textContent =
-                `These figures are out of date: the ${forced.join(', ')} changed since the ranking ran. Rank again.` +
+                `These figures are out of date: the ${listText(forced)} changed since the ranking ran. Rank again.` +
                 (forced.includes('build')
                     ? ' (The build includes the worn talismans, so a set applied in Configure counts.)'
                     : '');
         } else if (changed.length) {
             note.append(
-                `The ${changed.join(', ')} changed since the ranking ran. ` +
+                `The ${listText(changed)} changed since the ranking ran. ` +
                     (rescore
                         ? 'The saved line measurements can be scored again and the set rebuilt, with no new line sims '
                         : 'The set can be rebuilt from the saved line measurements, with no new line sims ') +
@@ -613,7 +707,7 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         if (!previous || previous.status !== 'done' || !previous.rebuild) return;
         const forced = this._staleInputs(previous);
         if (forced.length) {
-            this._notice(`The ${forced.join(', ')} changed since the ranking ran: Rank again.`);
+            this._notice(`The ${listText(forced)} changed since the ranking ran: Rank again.`);
             return;
         }
         const typed = this._readControls();
@@ -786,7 +880,7 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         }
         const blockers = this._configureBlockers(result);
         if (blockers.length) {
-            say(`The ${blockers.join(', ')} changed since the ranking ran, so nothing was written. Rank again.`);
+            say(`The ${listText(blockers)} changed since the ranking ran, so nothing was written. Rank again.`);
             return;
         }
         const outcome = editor.applyTalismans(result.playerHrid, structuredClone(result.set.talismans));
@@ -906,14 +1000,42 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
         };
     }
 
+    /**
+     * With no belt on the build the line beside Check belts says why there is nothing to check, so the button is
+     * off and nothing below says it again.
+     * @private
+     */
+    _updateBeltEstimate() {
+        if (this._running) return;
+        this._noBeltKnown = false;
+        this._beltBuildRead = false;
+        super._updateBeltEstimate();
+        const button = this._q('belt-run');
+        if (!button) return;
+        button.disabled = this._noBeltKnown;
+        button.style.opacity = this._noBeltKnown ? '0.5' : '';
+        button.style.cursor = this._noBeltKnown ? 'default' : 'pointer';
+        // A refusal left from a press made before the build was loaded would say it a second time, or outlive the
+        // belt being put on
+        if (this._beltBuildRead && this._belt?.reason === 'no_belt') {
+            this._belt = null;
+            this._beltMessage('');
+        }
+    }
+
     _beltEstimateText() {
         const gameData = this._payload();
         const dtos = this.host._editor?.getEditedDTOs?.();
         const dto = dtos ? Object.values(dtos)[this.host._upgradePlayerIndex()] : null;
         if (!dto) return 'Uses the build in Configure.';
+        this._beltBuildRead = true;
         const { zoneHrid } = this.host._readUpgradeInputs();
         const ready = combatRankingReadiness({ gameData, playerDTO: dto, zoneHrid });
-        if (ready.reason === 'no_belt') return NO_BELT_TO_COMPARE;
+        if (ready.reason === 'no_belt') {
+            this._noBeltKnown = true;
+            // The picker is only named where there is one
+            return this._tryBeltNow() ? NO_BELT_TO_COMPARE : ready.message;
+        }
         if (!ready.ok) return ready.message;
         if (wornTalismans(dto.talismans, ready.slots).length === 0) return 'No talisman is slotted on this build.';
         const count = beltCandidates(
@@ -1000,7 +1122,8 @@ export class TalismanLineRankingSection extends TalismanRankingSectionBase {
             { abortSignal: () => this._aborted || !current() }
         );
         if (!current()) return null;
-        if (result.reason === 'no_belt') result.message += ` ${NO_BELT_TO_COMPARE}`;
+        // One sentence: "put one on" would contradict a picker that offers one
+        if (result.reason === 'no_belt' && this._tryBeltNow()) result.message = NO_BELT_TO_COMPARE;
         if (result.status !== 'refused') {
             const zone = buildGameDataPayload()?.actionDetailMap?.[zoneHrid];
             const playerName =
