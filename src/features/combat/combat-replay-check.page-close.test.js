@@ -245,30 +245,28 @@ describe('the checkpoint on a page that stays open', () => {
     test('a new recording keeps its own checkpoint when the old save lands', async () => {
         const held = await recorded();
         combatRecorder.stopRecording();
-        await vi.advanceTimersByTimeAsync(2999);
+        await settle();
         played = 0;
         combatRecorder.startRecording();
+        // Its first fight closes while the old save is still out, and nothing checkpoints again
         play(1);
         await landAll();
 
         expect(stored()).toHaveLength(1);
-        // The next boundary after the old save landed is free to take the slot
-        play(1);
-        await landAll();
-
         expect(checkpoint().recordingId).not.toBe(held.recordingId);
         expect(checkpoint().fights.length).toBeGreaterThan(0);
     });
 
-    test('a checkpoint queued before the old save lands is not cleared with it', async () => {
+    test('a fight closed just after a rotation is still checkpointed once the banked save lands', async () => {
         const held = await recorded();
-        combatRecorder.stopRecording();
-        await settle();
-        const newer = { ...held, recordingId: 'newer' };
-        storage.set(CHECKPOINT, newer, 'settings');
+
+        game.zone = { zoneHrid: '/actions/combat/swamp', difficultyTier: 0 };
+        play(1);
+        play(2);
         await landAll();
 
-        expect(checkpoint()).toEqual(newer);
+        expect(stored()).toHaveLength(1);
+        expect(checkpoint().segment).toBe(held.segment + 1);
     });
 
     test('a character switch before the save lands clears only the recording character', async () => {

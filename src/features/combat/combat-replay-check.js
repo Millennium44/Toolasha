@@ -2459,6 +2459,8 @@ class ReplayCheck {
         this.uptime = null;
         // The replay of the segment being recorded, resumed at each fight boundary — see `_fightsFor`
         this._replay = null;
+        // The last checkpoint asked for, by slot key: a late clear replaces a queued write of it, so carries it
+        this._wanted = new Map();
         this._resetSaves();
     }
 
@@ -2754,6 +2756,7 @@ class ReplayCheck {
                               : stored,
                   }
                 : undefined;
+            this._wanted.set(this._checkpointKey(this._owner()), observation);
             await writeScoped(CHECKPOINT_KEY, observation, 'settings', false, guard);
         } catch (error) {
             console.error('[ReplayCheck] Checkpointing the recording failed:', error);
@@ -2816,14 +2819,23 @@ class ReplayCheck {
 
     /**
      * Clear the checkpoint slot if what it holds by then is in `held`; a newer recording's stays.
+     *
+     * This write takes the place of a checkpoint still queued, so the latest one asked for is what it writes,
+     * unless that one is in `held` too.
      * @param {{charId: string|null}} owner - Whose checkpoint
      * @param {Array<Object>} held - Observations that need no checkpoint
      * @returns {Promise<void>}
      */
     async _clearCovered(owner, held) {
         try {
-            await storage.set(this._checkpointKey(owner), null, 'settings', false, {
-                fold: (stored) => (covers(held, stored) ? null : stored),
+            const key = this._checkpointKey(owner);
+            const wanted = this._wanted.get(key);
+            const next = wanted && !covers(held, wanted) && !covers(this._landed, wanted) ? wanted : null;
+            await storage.set(key, null, 'settings', false, {
+                fold: (stored) =>
+                    covers(held, stored) || (next && observationSignature(stored) === observationSignature(next))
+                        ? next
+                        : stored,
             });
         } catch (error) {
             console.error('[ReplayCheck] Clearing the checkpoint failed:', error);
@@ -3214,6 +3226,7 @@ class ReplayCheck {
         if (!this._stillOurs(owner)) return;
         await clearRecord(historyRecord, clearedAt);
         if (!this._stillOurs(owner)) return;
+        this._wanted.delete(this._checkpointKey(owner));
         await this.clearCheckpoint(owner);
     }
 
