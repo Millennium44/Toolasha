@@ -2261,6 +2261,8 @@ class SettingsUI {
                         'Restoring this file needs this version of Toollennium or a newer one.'
                 );
             }
+            const secrets = await settingsStorage.backupSecretsNotice();
+            if (secrets) showToast(secrets, { kind: 'warn', duration: 0 });
         } catch (error) {
             console.error('[SettingsUI] Full backup failed:', error);
             button.textContent = 'Failed';
@@ -2767,6 +2769,9 @@ class SettingsUI {
         const backupBtn = document.createElement('button');
         backupBtn.textContent = '💾 Back Up Everything';
         backupBtn.className = 'toolasha-utility-button';
+        backupBtn.title =
+            'Saves your settings and all tracked history to a file. With sync set up, the file holds your GitHub ' +
+            'token and sync passphrase too: keep it to yourself.';
         backupBtn.addEventListener('click', () => this.handleFullBackup(backupBtn));
 
         const restoreBackupBtn = document.createElement('button');
