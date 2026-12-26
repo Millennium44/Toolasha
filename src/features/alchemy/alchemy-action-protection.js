@@ -93,6 +93,7 @@ class AlchemyActionProtection {
         this.isInitialized = false;
         this.protectedMap = new Map();
         this.enhancedOnlyMap = new Map(); // type → categories guarded only when enhanced
+        this._enhancedOnlyReads = 0; // Only the newest read of those is applied
         this.unregisterHandlers = [];
         this._panelCleanup = null; // Releases observers/listeners bound to the current alchemy panel
         this.confirmTimer = null;
@@ -157,6 +158,16 @@ class AlchemyActionProtection {
 
         this._setupClickInterceptor();
         this._setupShieldButton();
+        // Another tab may have changed the choice while this one was away, and a press cannot wait for a read
+        const reload = () => {
+            if (!document.hidden) this._reloadEnhancedOnly();
+        };
+        document.addEventListener('visibilitychange', reload);
+        window.addEventListener('focus', reload);
+        this.unregisterHandlers.push(() => {
+            document.removeEventListener('visibilitychange', reload);
+            window.removeEventListener('focus', reload);
+        });
         // After the guard is up: until this is read every level is guarded, so a slow or failed read costs a warning
         await this._loadEnhancedOnly(owner);
     }
@@ -168,13 +179,35 @@ class AlchemyActionProtection {
      */
     async _loadEnhancedOnly(owner) {
         const key = getEnhancedOnlyKey(owner);
+        const reading = ++this._enhancedOnlyReads;
         const read = await storage.tryGet(key, 'settings');
-        if (!read || currentOwner() !== owner || !this.isInitialized) return;
+        if (!read || reading !== this._enhancedOnlyReads || currentOwner() !== owner || !this.isInitialized) return;
         const saved = read.found ? storage.parseJSON(read.value, key, null) : null;
         for (const [type, categories] of Object.entries(saved || {})) {
             if (Array.isArray(categories)) this.enhancedOnlyMap.set(type, new Set(categories));
         }
         this._applyOwedTicks(key, this.enhancedOnlyMap);
+        this._repaintEnhancedOnly();
+    }
+
+    /** Read the choices again, guarding every level until they are read: a failed read leaves it so */
+    async _reloadEnhancedOnly() {
+        if (!this.isInitialized) return;
+        this.enhancedOnlyMap.clear();
+        this._repaintEnhancedOnly();
+        try {
+            await this._loadEnhancedOnly(currentOwner());
+        } catch (error) {
+            console.error('[AlchemyActionProtection] Reading the enhanced-only choices again failed:', error);
+        }
+    }
+
+    /** Make an open popup's sub-boxes show what is being enforced */
+    _repaintEnhancedOnly() {
+        for (const box of document.querySelectorAll('#mwi-alchemy-protection-popup input[data-enhanced-only]')) {
+            const [type, hrid] = box.dataset.enhancedOnly.split('|');
+            box.checked = !!this.enhancedOnlyMap.get(type)?.has(hrid);
+        }
     }
 
     _setupClickInterceptor() {

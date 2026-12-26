@@ -7,12 +7,20 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const world = vi.hoisted(() => ({ disk: new Map(), unreadable: new Set(), inventory: [], character: '1' }));
+const world = vi.hoisted(() => ({
+    disk: new Map(),
+    unreadable: new Set(),
+    held: new Map(),
+    inventory: [],
+    character: '1',
+}));
 
 vi.mock('../../core/config.js', () => ({ default: { getSetting: () => true, getSettingValue: () => 0 } }));
 vi.mock('../../core/storage.js', () => ({
     default: {
         tryGet: async (key) => {
+            // A read the test holds back until it says so
+            if (world.held.has(key)) await world.held.get(key);
             if (world.unreadable.has(key)) return null;
             return world.disk.has(key)
                 ? { found: true, value: structuredClone(world.disk.get(key)) }
@@ -94,6 +102,7 @@ describe('alchemy protection for enhanced copies only', () => {
     beforeEach(() => {
         world.disk = new Map([[CATEGORIES, { decompose: [EQUIPMENT] }]]);
         world.unreadable = new Set();
+        world.held = new Map();
         world.inventory = [stack(0), stack(5)];
         world.character = '1';
     });
@@ -193,5 +202,49 @@ describe('alchemy protection for enhanced copies only', () => {
             !renderPanel(badge).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
         expect(press(level('+5'))).toBe(true);
         expect(press('')).toBe(false);
+    });
+
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    test.each([
+        ['the tab is shown again', () => document.dispatchEvent(new Event('visibilitychange'))],
+        ['the window is focused', () => window.dispatchEvent(new Event('focus'))],
+    ])('a choice turned off in another tab is dropped when %s', async (_name, comeBack) => {
+        world.disk.set(ENHANCED, { decompose: [EQUIPMENT] });
+        await protection.initialize();
+        expect(guarded()).toBe(false);
+
+        world.disk.set(ENHANCED, { decompose: [] });
+        comeBack();
+        await settle();
+
+        expect(guarded()).toBe(true);
+    });
+
+    test('every level is guarded while the choices are read again, and after a failed read', async () => {
+        world.disk.set(ENHANCED, { decompose: [EQUIPMENT] });
+        await protection.initialize();
+        world.unreadable.add(ENHANCED);
+
+        document.dispatchEvent(new Event('visibilitychange'));
+        expect(guarded()).toBe(true);
+        await settle();
+
+        expect(guarded()).toBe(true);
+    });
+
+    test('a popup opened before the choices are read is ticked once they are', async () => {
+        world.disk.set(ENHANCED, { decompose: [EQUIPMENT] });
+        let release;
+        world.held.set(ENHANCED, new Promise((resolve) => (release = resolve)));
+        const started = protection.initialize();
+        await settle();
+        await protection.openConfigPopup();
+        expect(sub().checked).toBe(false);
+
+        release();
+        await started;
+
+        expect(sub().checked).toBe(true);
     });
 });
