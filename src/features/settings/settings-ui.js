@@ -3979,11 +3979,9 @@ class SettingsUI {
             showToast(said);
             return;
         }
-        const names =
-            waiting.length > 5
-                ? `${waiting.slice(0, 5).join(', ')} and ${waiting.length - 5} more`
-                : waiting.join(', ');
-        showToast(`${said} These need a page reload to take effect: ${names}.`, {
+        const more = waiting.length > 3 ? ` and ${waiting.length - 3} more` : '';
+        const names = `${waiting.slice(0, 3).join(', ')}${more}`;
+        showToast(`${said} Reload the page for all of them to take effect: ${names}.`, {
             duration: 0,
             action: { label: 'Reload', onClick: () => window.location.reload() },
         });

@@ -27,8 +27,10 @@
  * is `{at, day, heldAt?, heldDay?, values: {id: value}, unset: [id]}`, `unset` being the ids the stored map did
  * not hold then, whose value was the default. A `before` copy also has its `kind`, `after` (a fingerprint of the
  * settings the change left; `settle` until the next load finds them) and `left` when it holds what an earlier change
- * left, untouched: those are counted on their own, so neither kind pushes the other out. The prefix keeps the record out of sync, settings exports and
- * imports, and backups, in every earlier release too; none of them reads it.
+ * left, untouched: those are counted on their own, so neither kind pushes the other out. One kept again for a later
+ * change has that change's `usedKind` and `usedAt`, which the player is shown; `at` stays, as it names the copy. The
+ * prefix keeps the record out of sync, settings exports and imports, and backups, in every earlier release too; none of
+ * them reads it.
  */
 
 import storage from './storage.js';
@@ -202,6 +204,16 @@ function trimBefore(record, most, stay = []) {
 }
 
 /**
+ * Show a copy that was there already under the change it was kept for now.
+ * @param {Object|null|undefined} copy - Changed in place
+ * @param {{reused: boolean, usedKind: string, usedAt: number}} token - From `saveBefore`
+ * @returns {void}
+ */
+function renameReused(copy, token) {
+    if (copy && token.reused) Object.assign(copy, { usedKind: token.usedKind, usedAt: token.usedAt });
+}
+
+/**
  * Note in a record that the change a copy was kept for has run. See {@link SettingsHistory#commitBefore}.
  * @param {Object} record - Changed in place
  * @param {{at: number}|null} token
@@ -211,6 +223,7 @@ function trimBefore(record, most, stay = []) {
 function commitCopy(record, token, { after, replaced = false, returnedTo } = {}) {
     const copy = token && record.before.find((held) => held.at === token.at);
     if (copy) {
+        renameReused(copy, token);
         delete copy.after;
         delete copy.settle;
         if (after) copy.after = fingerprint(after);
@@ -549,7 +562,7 @@ class SettingsHistory {
      * @param {string|number} characterId
      * @param {'import'|'reset'|'restore'|'backup'|'copy'|'pull'} kind
      * @param {Object} values - From {@link valuesOf}
-     * @returns {Promise<{at: number, reused: boolean}|null>} The copy, for the two calls above; null when no way back
+     * @returns {Promise<{at: number, reused: boolean, usedKind?: string, usedAt?: number}|null>} The copy, for the two calls above; null when no way back
      *   is stored, and the caller must not go on without one unasked
      */
     async saveBefore(characterId, kind, values) {
@@ -559,7 +572,7 @@ class SettingsHistory {
             const index = record.before.findIndex((copy) => fingerprint(copy.values) === now);
             if (index >= 0) {
                 const [same] = record.before.splice(index, 1);
-                token = { at: same.at, reused: true };
+                token = { at: same.at, reused: true, usedKind: kind, usedAt: Date.now() };
                 // Needed now, so it is the last to go
                 record.before.push(same);
                 return index < record.before.length - 1;
@@ -611,6 +624,7 @@ class SettingsHistory {
             if (!same) return commitCopy(record, token, { after, replaced: replaced && Boolean(now) });
             if (unsure) {
                 // No other copy makes room for one that may turn out to hold nothing new
+                renameReused(copy, token);
                 delete copy.after;
                 copy.settle = true;
                 return true;
@@ -624,8 +638,8 @@ class SettingsHistory {
     /**
      * A character's copies, newest first.
      * @param {string|number} characterId
-     * @returns {Promise<{readable: boolean, days: Object[], before: Array<{kind: string, copy: Object}>}>}
-     *   `readable` false when the record could not be read or a newer build wrote it
+     * @returns {Promise<{readable: boolean, days: Object[], before: Array<{kind: string, at: number, copy: Object}>}>}
+     *   `kind` and `at` say the last change a copy was kept for; `readable` false when the record could not be read or a newer build wrote it
      */
     async read(characterId) {
         const none = { readable: false, days: [], before: [] };
@@ -634,7 +648,9 @@ class SettingsHistory {
         if (!probed) return none;
         const record = normalize(probed.found ? storage.parseJSON(probed.value, key, null) : null);
         if (!record) return none;
-        const before = record.before.map((copy) => ({ kind: copy.kind, copy })).reverse();
+        const before = record.before
+            .map((copy) => ({ kind: copy.usedKind ?? copy.kind, at: copy.usedAt ?? copy.at, copy }))
+            .reverse();
         return { readable: true, days: [...record.days].reverse(), before };
     }
 }

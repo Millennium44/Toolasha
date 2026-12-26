@@ -256,10 +256,11 @@ function planKey(plan) {
  * A copy's moment: "Today, 9:12 AM", "Yesterday, …", then the weekday and date. The clock follows the player's
  * time format setting.
  * @param {number} at - Epoch ms
+ * @param {boolean} [includeSeconds] - To tell two in one minute apart
  * @returns {string}
  */
-export function describeMoment(at) {
-    const time = formatDateTime(new Date(at), { includeDate: false, includeSeconds: false });
+export function describeMoment(at, includeSeconds = false) {
+    const time = formatDateTime(new Date(at), { includeDate: false, includeSeconds });
     return `${describeDay(at)}, ${time}`;
 }
 
@@ -482,16 +483,17 @@ export async function openSettingsHistory({ copyAt, onReturned } = {}) {
             );
             return;
         }
+        const minutes = history.before.map(({ at }) => describeMoment(at));
         const entries = [
             ...history.days.map((copy) => ({
                 copy,
                 title: describeMoment(copy.heldAt ?? copy.at),
                 note: copy.heldAt ? `Unchanged since ${describeMoment(copy.at)}` : '',
             })),
-            ...history.before.map(({ kind, copy }) => ({
+            ...history.before.map(({ kind, at, copy }, index) => ({
                 copy,
                 title: BEFORE_LABELS[kind] || 'Before a change',
-                note: describeMoment(copy.at),
+                note: describeMoment(at, minutes.filter((minute) => minute === minutes[index]).length > 1),
             })),
         ];
         if (entries.length === 0) {

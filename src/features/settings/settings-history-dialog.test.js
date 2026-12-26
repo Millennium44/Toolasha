@@ -38,6 +38,7 @@ const { default: config } = await import('../../core/config.js');
 const { default: settingsHistory } = await import('../../core/settings-history.js');
 const { getSettingDefinition } = await import('../../core/settings-schema.js');
 const { default: settingsUI } = await import('./settings-ui.js');
+const { refreshRequiredIds } = await import('./settings-inspection.js');
 const { registeredCommands } = await import('../../utils/command-registry.js');
 const { IRON_COW_SETTINGS } = await import('./iron-cow-mode.js');
 const { closeSettingsHistory, currentValues, describeMoment, planReturn, usableValue } =
@@ -315,6 +316,72 @@ test('settings another tab changed since are read first, and the list drawn agai
     expect(dialog().textContent).toContain('nothing was put back');
     expect(changes().map((row) => row.dataset.settingId)).toEqual([NUMBER]);
     expect(data.get(HISTORY).before).toEqual([]);
+});
+
+test('a copy used again is listed first, under the change it was kept for last', async () => {
+    await changeTwo();
+    const values = settingsHistory.valuesOf((id) => config.getSettingEntry(id));
+    const keep = async (kind, time) => {
+        at('2026-12-02', time);
+        const token = await run(settingsHistory.saveBefore('alice', kind, values));
+        await run(settingsHistory.commitBefore('alice', token));
+        return token;
+    };
+    const first = await keep('restore', '15:00');
+    const other = await run(settingsHistory.saveBefore('alice', 'reset', { ...values, [SWITCH]: !values[SWITCH] }));
+    await run(settingsHistory.commitBefore('alice', other));
+    expect(await keep('copy', '16:20')).toMatchObject({ at: first.at, reused: true });
+
+    await openHistory();
+    const rows = copies().map((row) => row.textContent);
+    expect(rows.filter((text) => text.includes('Before'))).toHaveLength(2);
+    expect(rows[1]).toContain('Before copying settings from another character');
+    expect(rows[1]).toMatch(/Today, 0?(16|4):20/);
+    expect(rows.join()).not.toContain('Before going back to a copy');
+    // An earlier build finds what it reads
+    expect(data.get(HISTORY).before.at(-1)).toMatchObject({ kind: 'restore', at: first.at, values });
+
+    // One whose change did not run keeps the name it had
+    const unused = await run(settingsHistory.saveBefore('alice', 'pull', values));
+    await run(settingsHistory.settleBefore('alice', unused, values));
+    expect((await run(settingsHistory.read('alice'))).before[0].kind).toBe('copy');
+});
+
+test('two copies made in one minute show their seconds, and only those', async () => {
+    await changeTwo();
+    for (const [index, time] of ['15:37:05', '15:38:10', '15:38:40'].entries()) {
+        vi.setSystemTime(new Date(`2026-12-02T${time}`));
+        const token = await run(settingsHistory.saveBefore('alice', 'restore', { [NUMBER]: index }));
+        // The clock moves while the test waits, so the moments are set by hand
+        const record = data.get(HISTORY);
+        record.before.find((copy) => copy.at === token.at).at = new Date(`2026-12-02T${time}`).getTime();
+        data.set(HISTORY, record);
+    }
+    at('2026-12-02', '15:50');
+    await openHistory();
+    const rows = copies()
+        .map((row) => row.textContent)
+        .filter((text) => text.includes('Before'));
+    expect(new Set(rows).size).toBe(3);
+    expect(rows[0]).toMatch(/:38:40/);
+    expect(rows[1]).toMatch(/:38:10/);
+    expect(rows[2]).toMatch(/:37(?!:)/);
+});
+
+test('the message after going back names at most three settings, with the count and a reload', () => {
+    const ids = refreshRequiredIds().slice(0, 40);
+    const changes = ids.map((id, index) => ({ id, label: `<${index}>` }));
+    const say = (some) => {
+        settingsUI._afterHistoryReturn({ changes: some, stored: true, moment: 'Today, 15:38', wasAutoDetect: false });
+        return toasts.at(-1);
+    };
+    const { message, options } = say(changes);
+    expect(message).toContain('Put back 40 settings');
+    expect(message).toContain('Reload the page');
+    expect(message.match(/<\d+>/g)).toEqual(['<0>', '<1>', '<2>']);
+    expect(message).toContain('and 37 more');
+    expect(options.action.label).toBe('Reload');
+    expect(say(changes.slice(0, 3)).message).not.toContain('more');
 });
 
 describe.each(['the button', 'the Ctrl+K command'])('a sync pull asked for with %s', (from) => {
