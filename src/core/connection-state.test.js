@@ -119,4 +119,42 @@ describe('ConnectionState', () => {
         expect(connectionState.isConnected()).toBe(true);
         expect(connectionState.getState()).toBe('connected');
     });
+
+    test('a socket that closes while its login is still being handled stays disconnected', async () => {
+        const { default: connectionState } = await import('./connection-state.js');
+        const onReconnected = vi.fn();
+        const socket = {};
+        socketHandlers.get('open')({}, socket);
+        messageHandlers.get('init_character_data')({});
+        connectionState.on('reconnected', onReconnected);
+
+        // A takeover, or the player leaving for the character list, before data-manager has finished
+        socketHandlers.get('close')({ code: 1005, wasClean: true }, socket);
+        connectionState.handleCharacterInitialized({});
+
+        expect(connectionState.getState()).toBe('disconnected');
+        expect(onReconnected).not.toHaveBeenCalled();
+    });
+
+    test('a login finishing after the next socket opened does not answer for that socket', async () => {
+        const { default: connectionState } = await import('./connection-state.js');
+        const onReconnected = vi.fn();
+        connectionState.on('reconnected', onReconnected);
+        socketHandlers.get('open')({}, { label: 'first' });
+        messageHandlers.get('init_character_data')({});
+
+        socketHandlers.get('open')({}, { label: 'second' });
+        connectionState.handleCharacterInitialized({});
+        expect(connectionState.getState()).toBe('reconnecting');
+
+        messageHandlers.get('init_character_data')({});
+        expect(connectionState.isConnected()).toBe(true);
+        expect(onReconnected).toHaveBeenCalledTimes(2);
+    });
+
+    test('a login whose message was never seen here still connects', async () => {
+        const { default: connectionState } = await import('./connection-state.js');
+        connectionState.handleCharacterInitialized({});
+        expect(connectionState.isConnected()).toBe(true);
+    });
 });
