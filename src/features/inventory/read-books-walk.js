@@ -34,10 +34,9 @@ function onAbilities(walk, data, context) {
     if (!step || (walk.result && !step.gone)) return;
     const ability = data?.endCharacterAbilities?.find((entry) => entry?.abilityHrid === step.abilityHrid);
     if (!ability || !walk._sameCharacter()) return;
-    // The inventory has already moved: the stack's fall since it was last settled is what was read
-    const fell = step.baseline - heldLoot(step.hrid);
-    const count = fell > 0 ? fell : walk.waiting ? step.sent : 0;
-    if (!count) return;
+    // The items arrive first: the stack's fall since it was last settled is what was read. No fall, no read
+    const count = step.baseline - heldLoot(step.hrid);
+    if (count <= 0) return;
     if (step.gone) {
         step.gone = false;
         walk.skipped = walk.skipped.filter((item) => item.hrid !== step.hrid);
@@ -81,7 +80,6 @@ export const booksKind = {
     },
 
     sending(step) {
-        step.sent = step.count;
         step.baseline = step.lastHeld = step.held;
     },
 
@@ -134,7 +132,9 @@ export const booksKind = {
             level === null ? 'Not learned yet: the first read uses one book' : `Lv ${level}`,
             'Reading uses the books up',
         ];
-        return { title, warnTitle: [], notes: [], worse: null };
+        // The label says the whole stack is sent; said beside it, since a phone has no hover
+        const notes = level === null && step.count > 1 ? ['new: the first read uses 1'] : [];
+        return { title, warnTitle: [], notes, worse: null };
     },
 
     /** Books read, abilities they went into, and any book left out with why */

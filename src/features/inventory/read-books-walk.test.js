@@ -82,6 +82,7 @@ import { PANEL_ID } from './tab-walk.js';
 import { classifyBookEntries } from '../../utils/read-book-items.js';
 import CustomTabsUI from './custom-tabs/custom-tabs-ui.js';
 import * as data from './custom-tabs/custom-tabs-data.js';
+import { mergeForKey } from '../../utils/sync-merge-registry.js';
 
 state.walk = walk;
 state.lootWalk = lootWalk;
@@ -357,8 +358,22 @@ describe('two presses per book', () => {
         expect(sent).toEqual([{ hrid: FIREBALL, count: 10 }]);
         setCount(FIREBALL, 11);
         answer();
-        await press();
+        // 11 held, 10 sent: the counted read is 10 and the dropped book is left
+        expect(walk.opened.map((item) => item.count)).toEqual([10]);
+        expect(label()).toBe('Read 1 more · 1/1');
         expect(sent).toHaveLength(1);
+    });
+
+    test('an abilities message with the stack unchanged is not a read', async () => {
+        await start([INVINCIBLE]);
+        expect(note()).toBe('new: the first read uses 1');
+        await press();
+        fire('abilities_updated', {
+            endCharacterAbilities: [{ abilityHrid: '/abilities/invincible', level: 1, experience: 0 }],
+        });
+        expect(walk.opened).toEqual([]);
+        answer();
+        expect(walk.opened.map((item) => item.count)).toEqual([1]);
     });
 
     test('a count in the thousands is read once', async () => {
@@ -443,13 +458,13 @@ describe('combat, switching and other walks', () => {
         await start();
         state.actions = fight;
         emit('actions_updated');
-        expect(note()).toBe("can't read in combat");
+        expect(note()).toContain("can't read in combat");
         await press();
         expect(sent).toEqual([]);
         expect(label()).toBe('Read 10 · 1/2');
         state.actions = [];
         emit('actions_updated');
-        expect(note()).toBe('');
+        expect(note()).toBe('new: the first read uses 1');
     });
 
     test('a character switch mid-wait ends it, and the late answer counts for nothing', async () => {
@@ -493,5 +508,21 @@ describe('the stored field', () => {
         expect(data.sanitizeImportedConfig(on).tabs[0].readBooksButton).toBe(true);
         const off = data.setTabReadBooksButton(on, base.tabId, false);
         expect(Object.hasOwn(off.tabs[0], 'readBooksButton')).toBe(false);
+    });
+
+    test('a sync merge in either order keeps it', async () => {
+        const base = data.addTab({ version: 1, tabs: [], selectedTabId: null }, null, 'Books').config;
+        const id = base.tabs[0].id;
+        const later = () => vi.advanceTimersByTimeAsync(5);
+        await later();
+        const turnedOn = data.setTabReadBooksButton(base, id, true);
+        // A later item edit on the other device stamps the tab: the button still follows the copy that set it
+        await later();
+        const itemAdded = data.addItem(base, id, FIREBALL);
+        const fold = mergeForKey('settings', 'c1_inventoryTabs_config').mergeForPull;
+        for (const merged of [fold(turnedOn, itemAdded), fold(itemAdded, turnedOn)]) {
+            expect(data.findTab(merged, id).tab.readBooksButton).toBe(true);
+            expect(data.findTab(merged, id).tab.items).toEqual([FIREBALL]);
+        }
     });
 });
