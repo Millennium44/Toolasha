@@ -446,6 +446,51 @@ describe('remembered across page loads', () => {
         expect(ownsKey('settings', 'otherScriptPrefs_x')).toBe(false);
     });
 
+    test('a prefix another tab saved under a different owner meanwhile rules out an overlapping one here', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        await registerSyncKeys({ owner: OWNER, prefixes: PREFIXES });
+        const before = storeState.stores.settings[KEY_EXTERNAL_KEYS];
+        const later = Date.now() + 1000;
+        // Another tab saved these after this page loaded: one overlap in each direction
+        storeState.stores.settings[KEY_EXTERNAL_KEYS] = {
+            ...before,
+            'first-script': { prefixes: { sharedPrefs_: later, sharedLong_deep_: later }, removed: {} },
+        };
+
+        const result = await registerSyncKeys({
+            owner: OWNER,
+            prefixes: ['sharedPrefs_mine', 'sharedLong_', 'otherScriptThird_'],
+        });
+        warn.mockRestore();
+        expect(result).toMatchObject({
+            ok: false,
+            saved: true,
+            accepted: ['otherScriptThird_'],
+            added: ['otherScriptThird_'],
+        });
+        expect(result.rejected.map((entry) => entry.prefix).sort()).toEqual(['sharedLong_', 'sharedPrefs_mine']);
+        const saved = storeState.stores.settings[KEY_EXTERNAL_KEYS];
+        expect(liveIn(saved)).toEqual([...PREFIXES, 'otherScriptThird_'].sort());
+        expect(liveIn(saved, 'first-script')).toEqual(['sharedLong_deep_', 'sharedPrefs_']);
+
+        // so withdrawing the saved owner's prefix really stops its keys
+        await unregisterSyncKeys({ owner: 'first-script' });
+        expect(ownsKey('settings', 'sharedPrefs_mine1')).toBe(false);
+        expect(ownsKey('settings', 'sharedLong_x')).toBe(false);
+    });
+
+    test('an owner that withdrew its prefix in this page does not rule out the next owner of it', async () => {
+        await registerSyncKeys({ owner: 'first-script', prefixes: ['sharedPrefs_'] });
+        await unregisterSyncKeys({ owner: 'first-script' });
+        // The disk still lists it as registered, from another tab's older copy
+        storeState.stores.settings[KEY_EXTERNAL_KEYS] = {
+            'first-script': { prefixes: { sharedPrefs_: 1 }, removed: {} },
+        };
+        const result = await registerSyncKeys({ owner: OWNER, prefixes: ['sharedPrefs_'] });
+        expect(result).toMatchObject({ ok: true, saved: true, accepted: ['sharedPrefs_'] });
+        expect(liveIn(storeState.stores.settings[KEY_EXTERNAL_KEYS], 'first-script')).toEqual([]);
+    });
+
     test('an unreadable record is not overwritten', async () => {
         storeState.stores.settings[KEY_EXTERNAL_KEYS] = { 'first-script': ['firstScriptPrefs_'] };
         storeState.unreadable = true;

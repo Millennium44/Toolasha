@@ -34,6 +34,7 @@ import {
     externalKeyPrefixes,
     externalKeyRecord,
     learnExternalKeyPrefixes,
+    dropPrefixesOverlappingSaved,
     onExternalKeyPrefixesChange,
     _resetExternalKeyPrefixes,
 } from './sync-ownership.js';
@@ -85,15 +86,20 @@ let lastSave = Promise.resolve(true);
 /** Whether some change to the registry has not reached disk */
 let unsaved = false;
 
+/** Registrations of this page a save took back, until the call that made them answers */
+let takenBack = [];
+
 /**
  * The record to write, given the one on disk now. Every tab of the page keeps its own registry, read once at
  * load, so another tab may have registered or withdrawn a prefix since: its entries are learned first (the later
- * state of each wins) and the union is written, never this tab's copy alone.
+ * state of each wins) and the union is written, never this tab's copy alone. A prefix registered here that overlaps
+ * one another owner has saved meanwhile is taken back first: the saved registration stands.
  * @param {*} stored - The record on disk, read in the writing transaction; undefined when there is none
  * @returns {Object} The registry to write
  */
 function foldStored(stored) {
     learnExternalKeyPrefixes(stored, { notify: false, trusted: true });
+    takenBack.push(...dropPrefixesOverlappingSaved(stored));
     return externalKeyRecord();
 }
 
@@ -229,7 +235,20 @@ export async function registerSyncKeys(registration) {
         return result;
     }
     if (result.rejected.length > 0) console.warn('[Sync] Key registration refused in part:', result.rejected);
-    return withSaved(result, result.added.length > 0);
+    const saved = await withSaved(result, result.added.length > 0);
+    // Another tab's save may have ruled some of them out while this one was being written
+    const lost = takenBack.filter((entry) => entry.owner === owner && result.added.includes(entry.prefix));
+    if (lost.length === 0) return saved;
+    takenBack = takenBack.filter((entry) => !lost.includes(entry));
+    const kept = (prefix) => !lost.some((entry) => entry.prefix === prefix);
+    console.warn('[Sync] Key registration refused after saving:', lost);
+    return {
+        ...saved,
+        ok: false,
+        accepted: saved.accepted.filter(kept),
+        added: saved.added.filter(kept),
+        rejected: [...saved.rejected, ...lost.map(({ prefix, reason }) => ({ prefix, reason }))],
+    };
 }
 
 /**
@@ -307,6 +326,7 @@ export function _resetExternalKeys() {
     writing = Promise.resolve();
     lastSave = Promise.resolve(true);
     unsaved = false;
+    takenBack = [];
 }
 
 export default {
