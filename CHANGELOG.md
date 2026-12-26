@@ -6,6 +6,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Labyrinth beacons start at your usual count
+
+- The Beacons count starts each floor at the number you usually place there, once three of your runs recorded it. You can still change it, and the hover says where it came from.
+- Autofill on the skip-level Edit button works in the Chinese client.
+
 ### Rare drop totals, enhanced-only alchemy protection and a movable stats window
 
 - Rare drops show expected totals on high-level actions too, with a combined figure when an item is both an output and a rare drop.

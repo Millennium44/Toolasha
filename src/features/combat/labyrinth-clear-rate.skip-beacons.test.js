@@ -689,6 +689,160 @@ describe('Next skips beacons on a floor that usually needs few shrouds', () => {
         expect(tiles[1].needsShroud).toBe(true);
         expect(tiles[2].needsShroud).toBe(false);
     });
+
+    describe('the beacon count starts at the usual on this floor', () => {
+        const usualRuns = (...counts) =>
+            counts.map((n, i) => ({
+                key: String(1000 - i),
+                endedAt: 1000 - i,
+                floor: 3,
+                left: { beacon: 5 },
+                floors: { 1: whole(0, n) },
+            }));
+        const field = () => document.querySelector('.mwi-labyrinth-tile-controls-beacon-count');
+        const read = async (runs) => {
+            db.map.set(LEDGER_KEY, runs);
+            labyrinthClearRate.resetBeaconCountToAuto();
+            await vi.waitFor(() => expect(labyrinthClearRate._skipHistory?.runs).toEqual(runs));
+        };
+        /** The count the planner is asked for on a Beacons press */
+        const asked = () => {
+            labyrinthClearRate.runBeaconCalculation();
+            return field().value;
+        };
+
+        beforeEach(() => {
+            settings.map.set('labyrinthSkipBeacons', false);
+            settings.map.set('labyrinthBeaconCount', 0);
+            labyrinthClearRate.runBeaconCalculation.mockRestore();
+            labyrinthClearRate.getSupplyCounts.mockReturnValue({ known: true, shroud: 5, beacon: 8 });
+            vi.spyOn(labyrinthClearRate, 'findRoomGridCells').mockImplementation(() =>
+                Array.from({ length: SIDE * SIDE }, () => document.createElement('div'))
+            );
+            const input = document.createElement('input');
+            input.className = 'mwi-labyrinth-tile-controls-beacon-count';
+            input.value = '0';
+            document.body.appendChild(input);
+            labyrinthClearRate._beaconMinChosen = null;
+            labyrinthClearRate._stagedBeaconPlan = null;
+            labyrinthClearRate._runStamp = null;
+        });
+        afterEach(() => field()?.remove());
+
+        test('the field shows the usual and says where it is from; the setting stays 0', async () => {
+            await read(usualRuns(5, 5, 6, 4, 5));
+            expect(field().value).toBe('5');
+            expect(field().title).toContain('Your usual on this floor: 5, from 5 runs');
+            expect(asked()).toBe('5');
+            expect(settings.map.get('labyrinthBeaconCount')).toBe(0);
+        });
+
+        test('too few runs: automatic, as before', async () => {
+            await read(usualRuns(5, 5));
+            expect(field().value).toBe('0');
+        });
+
+        test('never more than held', async () => {
+            labyrinthClearRate.getSupplyCounts.mockReturnValue({ known: true, shroud: 5, beacon: 2 });
+            await read(usualRuns(5, 5, 5));
+            expect(field().value).toBe('2');
+            expect(field().title).toContain('all you have');
+            expect(asked()).toBe('2');
+            expect(settings.map.get('labyrinthBeaconCount')).toBe(0);
+        });
+
+        test('none held: the usual is not offered', async () => {
+            labyrinthClearRate.getSupplyCounts.mockReturnValue({ known: true, shroud: 5, beacon: 0 });
+            await read(usualRuns(5, 5, 5));
+            expect(field().value).toBe('0');
+        });
+
+        test('a typed count stands, and a typed 0 asks for the fewest', async () => {
+            await read(usualRuns(5, 5, 5));
+            field().value = '7';
+            delete field().dataset.autoShown;
+            expect(asked()).toBe('7');
+            expect(settings.map.get('labyrinthBeaconCount')).toBe(7);
+
+            settings.map.set('labyrinthBeaconCount', 0);
+            field().value = '0';
+            labyrinthClearRate._beaconMinChosen = { floor: 1, run: STAMP, characterId: 'me' };
+            expect(asked()).not.toBe('5');
+            labyrinthClearRate.resetBeaconCountToAuto();
+            expect(field().value).toBe('5');
+        });
+
+        test('another character mid-floor gets none of these runs', async () => {
+            await read(usualRuns(5, 5, 5));
+            dataManager.getCurrentCharacterId.mockReturnValue('other');
+            labyrinthClearRate.resetBeaconCountToAuto();
+            expect(field().value).toBe('0');
+            await vi.waitFor(() => expect(labyrinthClearRate._skipHistory?.characterId).toBe('other'));
+            expect(field().value).toBe('0');
+        });
+
+        test('typed in the real field: 7 stands, 0 asks for the fewest, a new floor starts over', async () => {
+            const runs = usualRuns(5, 5, 5).map((run, i) => ({
+                ...run,
+                floors: { ...run.floors, 2: whole(0, 3 + i) },
+            }));
+            // In storage before the strip is drawn: drawing it starts the read
+            db.map.set(LEDGER_KEY, runs);
+            field().remove();
+            const grid = document.createElement('div');
+            for (let i = 0; i < SIDE * SIDE; i++) {
+                const cell = document.createElement('div');
+                cell.className = 'LabyrinthPanel_roomCell_abc';
+                grid.appendChild(cell);
+            }
+            const wrapper = document.createElement('div');
+            wrapper.appendChild(grid);
+            document.body.appendChild(wrapper);
+            labyrinthClearRate._tileControlsCollapsed = false;
+            labyrinthClearRate.injectTileControls();
+            await read(runs);
+            const type = (value) => {
+                field().value = value;
+                field().dispatchEvent(new Event('change'));
+            };
+            const goTo = (floorNumber) => {
+                lab = { ...lab, currentFloor: floorNumber };
+                mountPanel();
+                labyrinthClearRate.onLabyrinthUpdated({ labyrinth: lab });
+            };
+
+            type('7');
+            expect(asked()).toBe('7');
+            goTo(2);
+            await vi.waitFor(() => expect(field().value).toBe('4'));
+            expect(settings.map.get('labyrinthBeaconCount')).toBe(0);
+
+            type('0');
+            expect(asked()).not.toBe('4');
+            goTo(3);
+            expect(field().value).toBe('0');
+        });
+
+        test('beacons placed since the last draw count toward the cap', async () => {
+            await read(usualRuns(5, 5, 5));
+            labyrinthClearRate.getSupplyCounts.mockReturnValue({ known: true, shroud: 5, beacon: 2 });
+            labyrinthClearRate._stagedBeaconPlan = {
+                floor: 1,
+                n: SIDE * SIDE,
+                characterId: 'me',
+                placedBefore: 0,
+                all: [
+                    { idx: 2, label: 'B1', watch: [2] },
+                    { idx: 3, label: 'B2', watch: [3] },
+                ],
+            };
+            reveal(2, 3);
+            field().value = '0';
+            delete field().dataset.autoShown;
+            labyrinthClearRate.applyBeaconUsual();
+            expect(field().value).toBe('4');
+        });
+    });
 });
 
 describe('the gear panel row, on the real control strip', () => {
