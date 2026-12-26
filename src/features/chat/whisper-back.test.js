@@ -3,7 +3,7 @@
  *
  * Opening the Whisper tab fills "/w Name " for the last player who whispered this
  * character. Every case presses a real tab button; the fake game handler flips
- * `aria-selected` as the game's React handler does.
+ * `aria-selected` on the mouse going down, as the game does.
  */
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -86,7 +86,7 @@ function mountChat({ labels = {}, fiber = false, tagged = false } = {}) {
     input.getClientRects = () => [{}];
     for (const button of document.querySelectorAll('button')) {
         if (tagged) button.dataset.mentionChannel = `/chat_channel_types/${button.dataset.id}`;
-        button.addEventListener('click', () => select(button.dataset.id));
+        button.addEventListener('mousedown', () => select(button.dataset.id));
     }
     if (fiber) mountFiber();
     return input;
@@ -116,6 +116,10 @@ function select(id) {
 const tab = (id) => document.querySelector(`button[data-id="${id}"]`);
 /** Press a tab and let the deferred fill and observers run. */
 async function press(id) {
+    // The order a real press was measured in (2026-12-26): the game switches between pointerdown and click
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
+        tab(id).dispatchEvent(new Event(type, { bubbles: true }));
+    }
     tab(id).click();
     await new Promise((resolve) => setTimeout(resolve, 5));
 }

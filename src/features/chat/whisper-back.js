@@ -99,8 +99,11 @@ class WhisperBack {
         this.stripObserver = null;
         this.chatComponent = null;
         this.tabChannels = new WeakMap();
+        /** The tab the current press began on, and whether it was already the open one */
+        this.pressed = null;
         this.handlers = {
             message: (data, context) => this.onMessage(data?.message, context),
+            down: (event) => this.onDown(event),
             click: (event) => this.onClick(event),
             input: (event) => this.onInput(event),
             switching: () => this.reset(),
@@ -113,7 +116,8 @@ class WhisperBack {
         this.initialized = true;
         webSocketHook.on('chat_message_received', this.handlers.message);
         dataManager.on('character_switching', this.handlers.switching);
-        // Capture phase: runs before React switches the tab, so `aria-selected` still says where we came from
+        // The game switches tabs on the mouse going down, so only the pointer event before it still sees where we came from
+        document.addEventListener('pointerdown', this.handlers.down, true);
         document.addEventListener('click', this.handlers.click, true);
         document.addEventListener('input', this.handlers.input, true);
     }
@@ -192,7 +196,14 @@ class WhisperBack {
         return button.textContent?.trim().replace(/\d+\+?$/, '') === 'Whisper';
     }
 
+    onDown(event) {
+        const button = event.target?.closest?.(TAB_SELECTOR);
+        this.pressed = button ? { button, wasOpen: button.getAttribute('aria-selected') === 'true' } : null;
+    }
+
     onClick(event) {
+        const pressed = this.pressed;
+        this.pressed = null;
         const target = event.target;
         // The mention badge opens its list without switching tabs
         if (target?.closest?.('.mwi-mention-badge')) return;
@@ -204,7 +215,9 @@ class WhisperBack {
             this.clearFill();
             return;
         }
-        if (button.getAttribute('aria-selected') === 'true') return;
+        const wasOpen =
+            pressed?.button === button ? pressed.wasOpen : button.getAttribute('aria-selected') === 'true';
+        if (wasOpen) return;
         // After the game has switched
         this.timer = setTimeout(() => {
             this.timer = null;
@@ -284,6 +297,7 @@ class WhisperBack {
     reset() {
         clearTimeout(this.timer);
         this.timer = null;
+        this.pressed = null;
         this.clearFill();
         this.live = [];
         this.chatComponent = null;
@@ -294,6 +308,7 @@ class WhisperBack {
         try {
             webSocketHook.off('chat_message_received', this.handlers.message);
             dataManager.off('character_switching', this.handlers.switching);
+            document.removeEventListener('pointerdown', this.handlers.down, true);
             document.removeEventListener('click', this.handlers.click, true);
             document.removeEventListener('input', this.handlers.input, true);
             this.reset();
