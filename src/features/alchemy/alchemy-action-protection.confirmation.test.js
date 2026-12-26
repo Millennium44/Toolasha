@@ -58,8 +58,8 @@ function mount() {
     panel = document.querySelector('[class*="SkillActionDetail_alchemyComponent"]');
     panel.querySelector('button').addEventListener('click', game);
 }
-function press() {
-    panel.querySelector('button').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+function press(detail = 1) {
+    panel.querySelector('button').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }));
 }
 function changeItem(item) {
     panel.querySelector('use').setAttribute('href', `/items_sprite.svg#${item}`);
@@ -85,50 +85,31 @@ describe('confirmation belongs to the protected action being requested', () => {
         'a changed %s cannot reuse an armed confirmation',
         async (change) => {
             press();
-            await vi.advanceTimersByTimeAsync(3000);
+            await vi.advanceTimersByTimeAsync(100);
             if (change === 'item') changeItem('boots');
             if (change === 'level') panel.querySelector('[class*="Item_enhancementLevel"]').textContent = '+13';
             if (change === 'action') document.querySelector('[role="tab"]').textContent = 'Decompose';
             if (change === 'character') state.owner = 'bob';
             press();
             expect(game).not.toHaveBeenCalled();
-            await vi.advanceTimersByTimeAsync(3000);
+            await vi.advanceTimersByTimeAsync(100);
             press();
             expect(game).toHaveBeenCalledTimes(1);
         }
     );
 
-    test('changing selection before the old lockdown expires cannot arm the new item', async () => {
-        press();
-        await vi.advanceTimersByTimeAsync(2000);
-        changeItem('boots');
-        await vi.advanceTimersByTimeAsync(1000);
-        press();
-        expect(game).not.toHaveBeenCalled();
-    });
-
     test('disable and re-enable cannot reuse an armed confirmation on the same panel', async () => {
         press();
-        await vi.advanceTimersByTimeAsync(3000);
+        await vi.advanceTimersByTimeAsync(100);
         protection.disable();
         await protection.initialize();
         press();
         expect(game).not.toHaveBeenCalled();
-    });
-
-    test('disable during lockdown does not permanently lock the reused panel', async () => {
-        press();
-        protection.disable();
-        await protection.initialize();
-        press();
-        await vi.advanceTimersByTimeAsync(3000);
-        press();
-        expect(game).toHaveBeenCalledTimes(1);
     });
 
     test('turning protection off and back on retires the earlier confirmation', async () => {
         press();
-        await vi.advanceTimersByTimeAsync(3000);
+        await vi.advanceTimersByTimeAsync(100);
         state.enabled = false;
         state.settingChanged?.(false);
         state.enabled = true;
@@ -137,26 +118,36 @@ describe('confirmation belongs to the protected action being requested', () => {
         expect(game).not.toHaveBeenCalled();
     });
 
-    test('the unchanged action still needs one press after the three-second lockdown', async () => {
-        press();
-        await vi.advanceTimersByTimeAsync(1000);
+    test('a double-click goes ahead, and the action is sent once', () => {
         press();
         expect(game).not.toHaveBeenCalled();
-        await vi.advanceTimersByTimeAsync(2000);
-        press();
+        expect(panel.textContent).toContain('Press again to confirm.');
+        press(2);
         expect(game).toHaveBeenCalledTimes(1);
+        expect(panel.textContent).not.toContain('Press again');
         press();
         expect(game).toHaveBeenCalledTimes(1);
     });
 
-    test('a changed selection restarts the full lockdown rather than keeping the old deadline', async () => {
+    test('Enter held down is one press however long it repeats; let go and pressed again it goes ahead', async () => {
+        press(0);
+        await vi.advanceTimersByTimeAsync(500);
+        press(0);
+        for (let i = 0; i < 40; i += 1) {
+            await vi.advanceTimersByTimeAsync(33);
+            press(0);
+        }
+        expect(game).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1100);
+        press(0);
+        expect(game).toHaveBeenCalledTimes(1);
+    });
+
+    test('a changed selection starts over rather than keeping the old deadline', async () => {
         press();
-        await vi.advanceTimersByTimeAsync(2000);
+        await vi.advanceTimersByTimeAsync(5000);
         changeItem('boots');
         press();
-        await vi.advanceTimersByTimeAsync(1000);
-        press();
-        expect(game).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(2000);
         press();
         expect(game).toHaveBeenCalledTimes(1);
@@ -165,34 +156,30 @@ describe('confirmation belongs to the protected action being requested', () => {
     test('an expired confirmation starts a fresh cycle', async () => {
         press();
         await vi.advanceTimersByTimeAsync(6000);
+        expect(panel.textContent).not.toContain('Press again');
         press();
         expect(game).not.toHaveBeenCalled();
-        await vi.advanceTimersByTimeAsync(3000);
         press();
         expect(game).toHaveBeenCalledTimes(1);
     });
 
-    test('a detached panel timer cannot grant confirmation to its replacement', async () => {
+    test('a press in a replaced panel does not count toward its replacement', () => {
         press();
-        await vi.advanceTimersByTimeAsync(2000);
         mount();
         press();
-        await vi.advanceTimersByTimeAsync(1000);
-        press();
         expect(game).not.toHaveBeenCalled();
-        await vi.advanceTimersByTimeAsync(2000);
         press();
         expect(game).toHaveBeenCalledTimes(1);
     });
 
     test('Start and Queue remain the same confirmation for an unchanged item', async () => {
         press();
-        await vi.advanceTimersByTimeAsync(3000);
+        await vi.advanceTimersByTimeAsync(100);
         const queue = document.createElement('button');
         queue.textContent = 'Add to Queue';
         queue.addEventListener('click', game);
         panel.querySelector('[class*="SkillActionDetail_buttonsContainer"]').appendChild(queue);
-        queue.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        queue.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
         expect(game).toHaveBeenCalledTimes(1);
     });
 
@@ -215,7 +202,7 @@ describe('confirmation belongs to the protected action being requested', () => {
             else use.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', '/items_sprite.svg#sword');
             press();
             expect(game).not.toHaveBeenCalled();
-            await vi.advanceTimersByTimeAsync(3000);
+            await vi.advanceTimersByTimeAsync(100);
             press();
             expect(game).toHaveBeenCalledTimes(1);
         }
@@ -223,7 +210,7 @@ describe('confirmation belongs to the protected action being requested', () => {
 
     test('changing an xlink-only sprite cannot reuse the earlier confirmation', async () => {
         press();
-        await vi.advanceTimersByTimeAsync(3000);
+        await vi.advanceTimersByTimeAsync(100);
         const use = panel.querySelector('use');
         use.removeAttribute('href');
         use.setAttribute('xlink:href', '/items_sprite.svg#boots');

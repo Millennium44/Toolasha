@@ -776,12 +776,12 @@ export const settingsGroups = {
                 id: 'alchemyLossCheck',
                 label: 'Alchemy panel: Ask again before an action that loses coins',
                 type: 'checkbox',
-                default: false,
+                default: true,
                 needsPrices: true,
                 help:
-                    'Off by default because it holds a button press. When the Profitability figure loses 10K coins ' +
+                    'When the Profitability figure loses 10K coins ' +
                     'an hour or more, the first Start or Queue press says so and does nothing; press again within 15 ' +
-                    'seconds to go ahead. Notes unpriced outputs and estimated prices. Quiet without a figure.',
+                    'seconds, or double-click, to go ahead. Notes unpriced outputs and estimated prices. Quiet without a figure.',
             },
             alchemyItemSort: {
                 id: 'alchemyItemSort',
@@ -821,7 +821,7 @@ export const settingsGroups = {
                 label: 'Alchemy panel: Protect categories from accidental alchemy actions',
                 type: 'checkbox',
                 default: true,
-                help: 'Blocks alchemy action buttons for 3 seconds when the selected item belongs to a protected category. A shield icon appears in the alchemy panel to configure protected categories.',
+                help: 'Holds the first press of an alchemy action button when the selected item belongs to a protected category; a second press goes ahead. A shield icon appears in the alchemy panel to configure protected categories.',
                 requiresRefresh: true,
             },
             alchemyItemDimming: {
@@ -2830,13 +2830,13 @@ export const settingsGroups = {
                 default: true,
                 help:
                     'Bounds profit/hr figures (alchemy Best Items, action bar, pinned actions, the all-zones combat ' +
-                    'table) by how fast each output trades, using pooled market history; capped figures carry a ' +
-                    '"vol-capped" marker. Needs Market price history data. Iron Cow is never capped. Turn off to see ' +
+                    'table) by how fast outputs (in Alchemy, inputs too) trade, using pooled market history; capped figures ' +
+                    'are marked. Needs Market price history data. Iron Cow is never capped. Turn off to see ' +
                     'raw rates.',
             },
             profitCalc_liquidityShare: {
                 id: 'profitCalc_liquidityShare',
-                label: "Profit/hr: share of an item's daily volume you can sell (%)",
+                label: "Profit/hr: share of an item's daily volume you can trade (%)",
                 type: 'number',
                 default: 25,
                 min: 1,
@@ -2844,8 +2844,8 @@ export const settingsGroups = {
                 step: 1,
                 help:
                     "The percent of each item's daily market volume that volume-capped profit/hr, the Goal Planner " +
-                    'and Craft & Enhance assume you can sell. Lower caps harder. The Dungeon shop planner has its ' +
-                    'own setting.',
+                    'and Craft & Enhance assume you can sell (Alchemy: and buy). Lower caps harder. The Dungeon shop planner ' +
+                    'has its own setting.',
             },
             profitCalc_customPriceOverrides: {
                 id: 'profitCalc_customPriceOverrides',

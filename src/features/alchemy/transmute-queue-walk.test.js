@@ -168,7 +168,7 @@ const {
     chooseCatalyst,
     expectedCatalysts,
     ACCEPT_TIMEOUT_MS,
-    PROTECT_LOCK_MS,
+    PROTECT_CONFIRM_MS,
     planCatalystBuys,
 } = await import('./transmute-queue-walk.js');
 const { classifyTransmuteEntries } = await import('../../utils/transmute-queue-items.js');
@@ -244,7 +244,10 @@ const holdInSlot = (name) => {
 
 const walkPanel = () => document.getElementById('mwi-transmute-queue-walk');
 const text = () => walkPanel()?.textContent || '';
-const press = (role) => walkPanel().querySelector(`[data-role="${role}"]`).click();
+const press = (role, detail = 1) =>
+    walkPanel()
+        .querySelector(`[data-role="${role}"]`)
+        .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }));
 const queueLabel = () => walkPanel().querySelector('[data-role="queue"]').textContent;
 const skipHidden = () => walkPanel().querySelector('[data-role="skip"]').hidden;
 const emitWs = (event, data) => [...(state.wsHandlers.get(event) || [])].forEach((fn) => fn(data));
@@ -720,12 +723,7 @@ describe('the walk', () => {
         press('queue');
         await vi.advanceTimersByTimeAsync(0);
         expect(clickThroughReact).not.toHaveBeenCalled();
-        expect(text()).toContain('Protected category (Resource)! Unlocks in 3s...');
-        // Pressed again while locked: still nothing
-        press('queue');
-        await vi.advanceTimersByTimeAsync(PROTECT_LOCK_MS);
-        expect(clickThroughReact).not.toHaveBeenCalled();
-        expect(text()).toContain('Protected category — press Queue it again to confirm.');
+        expect(text()).toContain('Protected category (Resource)! Press Queue it again to confirm.');
 
         press('queue');
         await vi.advanceTimersByTimeAsync(0);
@@ -737,7 +735,7 @@ describe('the walk', () => {
         expect(text()).toContain('Next, step 2 of 2: Star Gem');
     });
 
-    test('the buttons keep their place between idle, locked and confirm: the status line is always there', async () => {
+    test('the buttons keep their place between idle and confirm: the status line is always there', async () => {
         state.protectedCategory = '/item_categories/resource';
         await startWalk();
         const layout = () => {
@@ -757,9 +755,6 @@ describe('the walk', () => {
         expect(idle.minHeight).toBe('2.8em');
         press('queue');
         await vi.advanceTimersByTimeAsync(0);
-        expect(text()).toContain('Unlocks in 3s');
-        expect(layout()).toEqual(idle);
-        await vi.advanceTimersByTimeAsync(PROTECT_LOCK_MS);
         expect(text()).toContain('to confirm');
         expect(layout()).toEqual(idle);
     });
@@ -814,8 +809,8 @@ describe('the walk', () => {
         press('queue');
         await vi.advanceTimersByTimeAsync(0);
         emitDm('items_updated');
-        expect(text()).toContain('Unlocks in 3s');
-        await vi.advanceTimersByTimeAsync(PROTECT_LOCK_MS);
+        expect(text()).toContain('to confirm');
+        await vi.advanceTimersByTimeAsync(100);
         press('queue');
         await vi.advanceTimersByTimeAsync(0);
         expect(clickThroughReact).toHaveBeenCalledTimes(1);
@@ -847,7 +842,7 @@ describe('the walk', () => {
         state.protectedCategory = '/item_categories/resource';
         await startWalk();
         press('queue');
-        await vi.advanceTimersByTimeAsync(PROTECT_LOCK_MS);
+        await vi.advanceTimersByTimeAsync(100);
         press('skip');
         await vi.advanceTimersByTimeAsync(600);
         expect(text()).toContain('Step 2 of 2: Star Gem');
@@ -855,14 +850,28 @@ describe('the walk', () => {
         press('queue');
         await vi.advanceTimersByTimeAsync(0);
         expect(clickThroughReact).not.toHaveBeenCalled();
-        expect(text()).toContain('Unlocks in 3s');
+        expect(text()).toContain('to confirm');
+    });
+
+    test('Enter held on Queue it is one press; let go and pressed again it queues', async () => {
+        state.protectedCategory = '/item_categories/resource';
+        await startWalk();
+        press('queue', 0);
+        await vi.advanceTimersByTimeAsync(500);
+        press('queue', 0);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(clickThroughReact).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1100);
+        press('queue', 0);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(clickThroughReact).toHaveBeenCalledTimes(1);
     });
 
     test('the arming lapses after the confirm window', async () => {
         state.protectedCategory = '/item_categories/resource';
         await startWalk();
         press('queue');
-        await vi.advanceTimersByTimeAsync(PROTECT_LOCK_MS * 2 + 10);
+        await vi.advanceTimersByTimeAsync(PROTECT_CONFIRM_MS + 10);
         expect(text()).not.toContain('to confirm');
         expect(text()).toContain('Confirm window passed — press Queue it again');
         press('queue');

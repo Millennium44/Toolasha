@@ -257,6 +257,35 @@ export function shopBeatsMarket(market, shop) {
 }
 
 /**
+ * A ranking row costed again with only one catalyst (or none), everything else as the ranking had it.
+ * @param {Object} row - A row of {@link rankAlchemyType}
+ * @param {string|null} catalystHrid - The catalyst, or null for none
+ * @param {{shopPrices?: boolean, actionContext?: Object|null}} [options] - As for the ranking; `actionContext` is the
+ *   caller's read of the gear and drinks (null: the calculator resolves its own)
+ * @returns {Object|null} Null where it cannot be costed that way
+ */
+export function rowWithCatalyst(row, catalystHrid, { shopPrices = false, actionContext = null } = {}) {
+    const method = CALCULATOR_METHOD[row.action];
+    if (!method) return null;
+    const override = shopPrices ? shopUnitPrice : null;
+    const level = row.profitData?.enhancementLevel || 0;
+    const profitData = alchemyProfitCalculator.restrictedToCatalyst(catalystHrid, () =>
+        row.action === 'transmute'
+            ? alchemyProfitCalculator[method](row.itemHrid, false, null, null, actionContext, level, override)
+            : alchemyProfitCalculator[method](row.itemHrid, level, false, null, actionContext, null, override)
+    );
+    if (!profitData) return null;
+    const itemLevel = dataManager.getItemDetails(row.itemHrid)?.itemLevel || 0;
+    return {
+        ...row,
+        profitData,
+        profitPerHour: profitData.profitPerHour,
+        catalyst: profitData.winningCatalystHrid || null,
+        xpPerHour: profitData.actionsPerHour * calcXpPerAction(row.action, itemLevel, profitData.successRate),
+    };
+}
+
+/**
  * Every item this alchemy action can be run on, costed through the real calculator.
  *
  * Unsorted and unfiltered, because the two callers want different orders: the

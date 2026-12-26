@@ -1,8 +1,7 @@
 /**
  * Alchemy Action Protection
  * Prevents accidental alchemy actions on items from protected categories.
- * Uses a double-confirm pattern: blocks the action button for 3 seconds,
- * then requires a second click within 3 seconds to proceed.
+ * The first press is held and says why; a second press, at any speed, goes ahead.
  */
 
 import config from '../../core/config.js';
@@ -22,6 +21,7 @@ import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
 import { createOwedScopes } from '../../utils/owed-edits.js';
 import { readAlchemyTabType } from './alchemy-tabs.js';
+import { isHeldKey } from './held-key.js';
 
 const STORAGE_KEY_PREFIX = 'alchemyProtectedCategories';
 /**
@@ -30,8 +30,8 @@ const STORAGE_KEY_PREFIX = 'alchemyProtectedCategories';
  * levels. Nothing but a positive entry here ever unguards anything.
  */
 const ENHANCED_ONLY_KEY_PREFIX = 'alchemyEnhancedOnlyProtection';
-const LOCKDOWN_MS = 3000;
-const CONFIRM_WINDOW_MS = 3000;
+/** How long the second press stays armed, and the warning on screen */
+const CONFIRM_WINDOW_MS = 6000;
 
 /**
  * Who this list belongs to, as the key builds it.
@@ -98,7 +98,6 @@ class AlchemyActionProtection {
         this.unregisterHandlers = [];
         this._panelCleanup = null; // Releases observers/listeners bound to the current alchemy panel
         this.confirmTimer = null;
-        this.lockdownTimer = null;
         this._pendingConfirmation = null;
         this._warningNote = null; // Another check's words for this guard's warning, see setWarningNote
         this._updatingGold = false;
@@ -236,7 +235,7 @@ class AlchemyActionProtection {
 
             // Consent belongs to this character, operation, item and level,
             // not to a panel React can reuse for a different selection.
-            if (pending?.confirmed) {
+            if (pending && !isHeldKey(pending, e)) {
                 this._clearConfirmation();
                 return;
             }
@@ -246,35 +245,17 @@ class AlchemyActionProtection {
             e.stopImmediatePropagation();
             if (pending) return;
 
-            pending = { panel: alchemyPanel, signature, confirmed: false };
+            pending = { panel: alchemyPanel, signature, lastHeldAt: Date.now() };
             this._pendingConfirmation = pending;
-            alchemyPanel.dataset.mwiAlchemyLocked = '1';
-            alchemyPanel.dataset.mwiAlchemyConfirmed = '';
             const categoryName = this._getCategoryDisplayName(categoryHrid);
             this._showWarning(
                 alchemyPanel,
-                `Protected category (${categoryName})! Unlocks in 3s...`,
+                `Protected category (${categoryName})! Press again to confirm.`,
                 this._noteFor(btn)
             );
-
-            this.lockdownTimer = setTimeout(() => {
-                if (this._pendingConfirmation !== pending) return;
-                if (
-                    !config.getSetting('alchemy_actionProtection') ||
-                    !alchemyPanel.isConnected ||
-                    this._protectedPress(btn)?.signature !== signature
-                ) {
-                    this._clearConfirmation();
-                    return;
-                }
-                pending.confirmed = true;
-                alchemyPanel.dataset.mwiAlchemyLocked = '';
-                alchemyPanel.dataset.mwiAlchemyConfirmed = '1';
-                this._showWarning(alchemyPanel, 'Click again to confirm.', this._noteFor(btn));
-                this.confirmTimer = setTimeout(() => {
-                    if (this._pendingConfirmation === pending) this._clearConfirmation();
-                }, CONFIRM_WINDOW_MS);
-            }, LOCKDOWN_MS);
+            this.confirmTimer = setTimeout(() => {
+                if (this._pendingConfirmation === pending) this._clearConfirmation();
+            }, CONFIRM_WINDOW_MS);
         };
 
         document.addEventListener('click', handler, true);
@@ -285,19 +266,13 @@ class AlchemyActionProtection {
         if (typeof unsubscribe === 'function') this.unregisterHandlers.push(unsubscribe);
     }
 
-    /** Retire the held press and both timers, including flags on a reused panel. */
+    /** Retire the held press, its timer and its warning. */
     _clearConfirmation() {
         const pending = this._pendingConfirmation;
         this._pendingConfirmation = null;
-        if (this.lockdownTimer) clearTimeout(this.lockdownTimer);
         if (this.confirmTimer) clearTimeout(this.confirmTimer);
-        this.lockdownTimer = null;
         this.confirmTimer = null;
-        if (pending) {
-            pending.panel.dataset.mwiAlchemyLocked = '';
-            pending.panel.dataset.mwiAlchemyConfirmed = '';
-            this._clearWarning(pending.panel);
-        }
+        if (pending) this._clearWarning(pending.panel);
     }
 
     /**
@@ -853,7 +828,7 @@ class AlchemyActionProtection {
         const desc = document.createElement('p');
         desc.style.cssText = `color:${GAME_COLORS.textDim}; margin:0 0 10px 0; font-size:12px;`;
         desc.textContent =
-            'Select which item categories to protect from each alchemy action. Protected items require a 3-second confirmation before the action proceeds.';
+            'Select which item categories to protect from each alchemy action. A protected item needs a second press before the action goes ahead.';
         popup.appendChild(desc);
 
         const alchemyTypes = ['coinify', 'decompose', 'transmute', 'unrefine'];

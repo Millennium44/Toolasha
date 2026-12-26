@@ -6,6 +6,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Alchemy profit counts what you can actually buy
+
+- Best Items and the Skilling Optimizer lower an alchemy figure when the market cannot supply the input, catalyst or teas fast enough. Stock you hold counts in full, and what the market lacks is bought from the shop when it sells it.
+- When a catalyst can't be bought fast enough, they use the next best one or none, and say which.
+- The Skilling Optimizer picks teas with these limits applied.
+
 ### Labyrinth beacons start at your usual count
 
 - The Beacons count starts each floor at the number you usually place there, once three of your runs recorded it. You can still change it, and the hover says where it came from.
