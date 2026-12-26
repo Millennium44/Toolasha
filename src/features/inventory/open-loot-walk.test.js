@@ -649,7 +649,7 @@ describe('where the button is', () => {
         anchorRect = rect(200, 300);
         await start();
         const first = box();
-        expect(first).toEqual({ left: 200, top: 300, width: 120 });
+        expect(first).toEqual({ left: 200, top: 300, width: 150 });
         await press();
         expect(box()).toEqual(first);
         opened(SMALL, 21);
@@ -665,7 +665,18 @@ describe('where the button is', () => {
         expect(at.left).toBeLessThanOrEqual(345);
         expect(at.left + at.width).toBeGreaterThanOrEqual(345 + 60);
         // No room beside it: the box is one button wide, so Skip and x wrap under
-        expect(parseFloat(panel().style.maxWidth)).toBe(120);
+        expect(parseFloat(panel().style.maxWidth)).toBe(150);
+    });
+
+    test('the text size setting does not widen the button past its spot', async () => {
+        const style = document.createElement('style');
+        style.textContent = '[data-toolasha-surface] > * { zoom: 1.5; }';
+        document.head.appendChild(style);
+        anchorRect = rect(200, 300);
+        await start();
+        expect(parseFloat(role('open').style.width)).toBe(100);
+        expect(parseFloat(role('open').style.height)).toBe(12);
+        style.remove();
     });
 
     test('a header redraw mid-walk keeps the button, also once its stacks are opened', async () => {
@@ -710,6 +721,17 @@ describe('ending', () => {
         opened(SMALL, 21);
         await tick(5000);
         expect(note()).toBe('Opened 0 · last open unconfirmed');
+    });
+
+    test('the next press clears the summary, also one that starts no walk', async () => {
+        await start();
+        await press();
+        opened(SMALL, 21);
+        tap(role('stop'));
+        expect(panel()).not.toBeNull();
+        state.otherWalk.active = true;
+        await start();
+        expect(panel()).toBeNull();
     });
 
     test('stop with nothing opened and nothing to say just removes the controls', async () => {

@@ -69,7 +69,7 @@ const HEADER_GONE_MS = 1000;
 /** How long the closing summary stays when nothing is pressed */
 export const SUMMARY_MS = 15000;
 /** The main button's width for the whole walk, so no label moves either of its edges */
-const MAIN_WIDTH = 120;
+const MAIN_WIDTH = 150;
 /** Room the closing summary wants beside the button before it goes under it instead */
 const SUMMARY_WIDTH = 180;
 /** The game flags a message sent within 100 ms of an untrusted click: keep the walk's own well clear of a press */
@@ -209,12 +209,13 @@ class OpenLootWalk {
      */
     start({ tabId = null, anchor = null, entries = [] } = {}) {
         if (this.active) return { started: false, message: 'Loot is already being opened.' };
+        // The next press clears the last walk's summary, whether or not it can start one
+        this.watch.clearAll();
+        this._removeControls();
         if (transmuteQueueWalk?.active) return { started: false, message: 'Stop the alchemy walk first.' };
         if (craftingPlanWalk?.active) return { started: false, message: 'Stop the crafting walk first.' };
         const { items, skipped } = classifyLootEntries(entries);
         if (items.length === 0) return { started: false, message: 'Nothing here can be opened.' };
-        this.watch.clearAll();
-        this._removeControls();
         this._reset();
         this.tabId = tabId;
         this.spot = anchor?.getBoundingClientRect() || null;
@@ -609,8 +610,10 @@ class OpenLootWalk {
             top: `${Math.round(top)}px`,
             maxWidth: `${Math.max(width, windowWidth - Math.round(left) - 4)}px`,
         });
-        for (const button of box.querySelectorAll('button')) button.style.height = `${Math.round(height)}px`;
-        box.querySelector('[data-role="open"]').style.width = `${width}px`;
+        // The text size setting zooms a surface's children: undo it for the sizes, so the button covers the spot
+        const zoom = parseFloat(getComputedStyle(box.firstElementChild).zoom) || 1;
+        for (const button of box.querySelectorAll('button')) button.style.height = `${Math.round(height / zoom)}px`;
+        box.querySelector('[data-role="open"]').style.width = `${Math.round(width / zoom)}px`;
     }
 
     /** @private */
