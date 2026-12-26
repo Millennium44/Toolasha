@@ -519,4 +519,31 @@ describe('a kept write that commits late', () => {
 
         expect(fake.data.get('record')).toEqual({ a: 1, b: 2, c: 3 });
     });
+
+    test('keeps what a newer save stood on when a save of several keys made before it is queued under it', async () => {
+        // Holds only the other key, so the record's own saves are tried while the save of both waits
+        const letGo = storage.holdWrites(new Map([['settings', ['gate']]]));
+        const several = storage.setMany({ record: { a: 1 }, gate: 1 });
+        // Made since: a clear, and a kept save over it, refused
+        fake.holds.refuse = true;
+        storage.set('record', {}, 'settings', false);
+        storage.set('record', { b: 2 }, 'settings', false, options);
+        await vi.advanceTimersByTimeAsync(3100);
+
+        const connection = storage.db;
+        await storage.closeForTeardown();
+        letGo();
+        await vi.advanceTimersByTimeAsync(10);
+        vi.spyOn(storage, 'openDatabase').mockImplementation(async () => storage._adoptConnection({ ...connection }));
+        await storage.reopenAfterRestore();
+        // Two more refused: the second folds the levels before it into one value, which must stop at this one
+        await storage.set('record', { c: 3 }, 'settings', true, options);
+        await storage.set('record', { d: 4 }, 'settings', true, options);
+        fake.holds.refuse = false;
+        await storage.flushAll();
+        await vi.advanceTimersByTimeAsync(30_000);
+        await several;
+
+        expect(fake.data.get('record')).toEqual({ b: 2, c: 3, d: 4 });
+    });
 });
