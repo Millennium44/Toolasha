@@ -528,10 +528,9 @@ const combatExternalsForGuild = new Map([
 ]);
 
 // Guild feature modules imported cross-library (by ui)
-// The chat commands (ui bundle) import these five guild roots, which used to
-// drag the ENTIRE guild feature graph into the ui bundle as dead inline copies
-// (~30 modules; the live ones all run in the guild bundle, reached via the
-// bridge). Externalizing the roots prunes the whole subtree.
+// Imports of these five guild roots from the ui bundle would drag the ENTIRE guild
+// feature graph into it as dead inline copies (~30 modules; the live ones all run
+// in the guild bundle). Externalizing the roots prunes the whole subtree.
 const guildFeatureExternals = new Map([
     [normalize(join(__dirname, 'src/features/guild/guild-token-value.js')), 'Toolasha.Guild.guildTokenValue'],
     [normalize(join(__dirname, 'src/features/guild/guild-trial-recorder.js')), 'Toolasha.Guild.guildTrialExport'],
@@ -1236,7 +1235,7 @@ const prodConfig = [
             if (key === 'guild') {
                 for (const [k, v] of combatExternalsForGuild) allExternals.set(k, v);
             }
-            // ui loads after guild, so the guild roots its chat commands import are globals there
+            // ui loads after guild, so the guild roots are globals there
             if (key === 'ui') {
                 for (const [k, v] of guildFeatureExternals) allExternals.set(k, v);
             }

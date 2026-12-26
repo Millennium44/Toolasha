@@ -9,7 +9,7 @@
  * - Market (market, inventory, economy)
  * - Actions (production, gathering, alchemy)
  * - Combat (combat, stats, abilities)
- * - Guild (guild XP, credits, roster, trials, the Trial Sim)
+ * - Guild (guild XP, credits, roster, trials, the Trial Sim, chat)
  * - UI (tasks, skills, settings, misc)
  */
 
@@ -2544,12 +2544,12 @@ function registerFeatures() {
             // Its disable() removes the hints, the checkbox and its listeners
             liveStop: true,
         },
-        { key: 'chatCommands', name: 'Chat Commands', category: 'Chat', module: UI.chatCommands, async: true },
+        { key: 'chatCommands', name: 'Chat Commands', category: 'Chat', module: Guild.chatCommands, async: true },
         {
             key: 'chatProfileLink',
             name: 'Chat Profile Link',
             category: 'Chat',
-            module: UI.chatProfileLink,
+            module: Guild.chatProfileLink,
             async: false,
             // Its module only does anything while this is on; the gate lets a live switch-on start it
             setting: 'chat_profileLink',
@@ -2559,7 +2559,7 @@ function registerFeatures() {
             key: 'partyBadgeSplit',
             name: 'Party Badge Split',
             category: 'Chat',
-            module: UI.partyBadgeSplit,
+            module: Guild.partyBadgeSplit,
             async: true,
             // initialize() bails on this setting, so the gate follows it; disable() removes every node, style and listener
             setting: 'chat_partyBadgeSplit',
@@ -2569,7 +2569,7 @@ function registerFeatures() {
             key: 'mentionTracker',
             name: 'Mention Tracker',
             category: 'Chat',
-            module: UI.mentionTracker,
+            module: Guild.mentionTracker,
             async: true,
             // The module bails in initialize() on this setting, so the gate follows it (live start and stop)
             setting: 'chat_mentionTracker',
@@ -2579,18 +2579,18 @@ function registerFeatures() {
             key: 'popOutChat',
             name: 'Pop-Out Chat',
             category: 'Chat',
-            module: UI.popOutChat,
+            module: Guild.popOutChat,
             async: true,
             // The module bails in initialize() on this setting, so the gate follows it (live start and stop)
             setting: 'chat_popOut',
             liveStop: true,
         },
-        { key: 'chatBlockList', name: 'Chat Block List', category: 'Chat', module: UI.chatBlockList, async: false },
+        { key: 'chatBlockList', name: 'Chat Block List', category: 'Chat', module: Guild.chatBlockList, async: false },
         {
             key: 'chat_24hrTimestamps',
             name: 'Chat 24hr Timestamps',
             category: 'Chat',
-            module: UI.chat24hrTimestamps,
+            module: Guild.chat24hrTimestamps,
             async: false,
             liveStop: true,
         },
@@ -2598,7 +2598,7 @@ function registerFeatures() {
             key: 'chatCalculator',
             name: 'Chat Calculator',
             category: 'Chat',
-            module: UI.chatCalculator,
+            module: Guild.chatCalculator,
             async: false,
             // The module adds one document listener and its disable() removes it
             setting: 'chat_calculator',
@@ -2624,7 +2624,7 @@ function registerFeatures() {
             key: 'chatHistoryExtender',
             name: 'Chat History Extender',
             category: 'Chat',
-            module: UI.chatHistoryExtender,
+            module: Guild.chatHistoryExtender,
             async: false,
             // Not concurrent because the flag would buy nothing. Its
             // `initialize()` has no await in it at all - the 52 ms it spends is

@@ -151,7 +151,7 @@ const ALLOWLIST = new Map([
     ],
     [
         'src/utils/rank-badge-data.js',
-        // The leaderboard rank badges (guild) and the chat history extender and persistence (ui) skip the badge text
+        // The leaderboard rank badges and the chat history extender and persistence (both guild) skip the badge text
         'Frozen constants and pure parsing functions; no module state to share.',
     ],
     [
