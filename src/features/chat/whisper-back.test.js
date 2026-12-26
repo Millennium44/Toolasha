@@ -300,7 +300,7 @@ describe('after a reload', () => {
         const input = mountChat();
         const line = wireLineFrom(wireEntryFrom(whisper('Stored', { at: 1 })));
         const rendered = (name, stamp, extra = '') =>
-            `<div class="ChatMessage_chatMessage__x"><span class="ChatMessage_timestamp__x">[${stamp}] </span>` +
+            `<div class="ChatMessage_chatMessage__x ${extra}"><span class="ChatMessage_timestamp__x">[${stamp}] </span>` +
             `<span class="ChatMessage_name__x ${extra}"><div class="CharacterName_name__x" data-name="${name}">` +
             `<span>${name}</span></div></span><span>: hello</span></div>`;
         game.saved = [line, rendered('Sent', '12/21 12:00:00 PM', 'ChatMessage_sentWhisper__x')];
