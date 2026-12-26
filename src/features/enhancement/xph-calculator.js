@@ -1,5 +1,5 @@
 /**
- * Enhancement XPH Calculator
+ * Enhancing Calculator (XP/hr ranking and item routes)
  * Ranks all enhanceable items by expected XP per hour at the user's current stats.
  */
 
@@ -9,13 +9,21 @@ import dataManager from '../../core/data-manager.js';
 import { calculateEnhancement } from '../../utils/enhancement-calculator.js';
 import { MIN_PROTECT_FROM } from '../../utils/enhancement-protect-sweep.js';
 import { calculateSuccessXP, calculateFailureXP } from './enhancement-xp.js';
+import { buildFromLevelHTML, calculateFromLevel, capFromLevelRate, readFromLevelInputs } from './enhance-from-level.js';
 import { benchNote, enhancementParamsFor } from './enhancement-params-source.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { registerFloatingPanel, unregisterFloatingPanel, bringPanelToFront } from '../../utils/panel-z-index.js';
 import { attachMinimize } from '../../utils/panel-minimize.js';
 import { makeResizable } from '../../utils/floating-panel.js';
-import { saveGeometry, restoreGeometry, clearSize, clampPanelToViewport } from '../../utils/panel-geometry.js';
+import {
+    saveGeometry,
+    restoreGeometry,
+    clearSize,
+    clampPanelToViewport,
+    saveCollapsed,
+    wasCollapsed,
+} from '../../utils/panel-geometry.js';
 import {
     getCheapestProtectionPrice,
     getRealisticBaseItemPrice,
@@ -34,6 +42,10 @@ import { ENHANCEMENT_SOLVER_MAX_LEVEL } from '../../utils/game-maximums.js';
 
 const PANEL_ID = 'mwi-xph-calc-panel';
 const BTN_CLASS = 'mwi-xph-calc-btn';
+/** Gain and loss on the panel's dark background (the tooltip colors are made for a light one) */
+const PANEL_COLORS = { profit: '#00c896', loss: '#ff6b6b' };
+/** Where the folded "Enhance any item" section is remembered, in the shared panel geometry record */
+const ITEM_SECTION_KEY = `${PANEL_ID}-item-route`;
 
 /**
  * Calculate XPH and cost metrics for a single item.
@@ -232,7 +244,7 @@ export function profitCellHTML(r) {
         return `<span style="color:#444;" title="${title}">${label}</span>`;
     }
 
-    const color = r.profitPerHour < 0 ? '#ff6b6b' : '#00c896';
+    const color = r.profitPerHour < 0 ? PANEL_COLORS.loss : PANEL_COLORS.profit;
     const rounded = Math.round(r.profitPerHour);
     const cappedToNothing = Boolean(r.liquidityLimit) && rounded === 0;
     const text = cappedToNothing ? '~0' : `${formatKMB(rounded)}${r.costPartial || r.profitEstimated ? '*' : ''}`;
@@ -289,6 +301,8 @@ class XPHCalculator {
         // Bumped by every run and by disable(), so a run still waiting on market volume cannot
         // overwrite the table a newer one drew
         this.runToken = 0;
+        // Bumped by every Route press, edit of its inputs and disable(), so a late volume answer is dropped
+        this.routeToken = 0;
         this.isDragging = false;
         this.dragOffset = { x: 0, y: 0 };
     }
@@ -312,8 +326,8 @@ class XPHCalculator {
         // The injected button only exists while the enhancing panel is on
         // screen, so off that page there was no way to reach this at all
         registerCommand({
-            name: 'Enhancing XP/hr',
-            hint: 'Enhancing experience and cost per hour',
+            name: 'Enhancing Calculator',
+            hint: 'XPH: enhancing XP/hr, cost per hour and any item route',
             run: () => this._toggle(),
         });
     }
@@ -323,7 +337,7 @@ class XPHCalculator {
 
         const btn = document.createElement('button');
         btn.className = BTN_CLASS;
-        btn.textContent = 'XPH Calc';
+        btn.textContent = 'Enhance Calc';
         btn.style.cssText = `
             background: ${BUTTON_LOOK.primary.rest};
             color: ${GAME_COLORS.text};
@@ -388,7 +402,7 @@ class XPHCalculator {
             flex-shrink: 0;
         `;
         header.innerHTML = `
-            <span style="font-weight:700; font-size:14px; color:${GAME_COLORS.text};">Enhancement XPH Calculator</span>
+            <span style="font-weight:700; font-size:14px; color:${GAME_COLORS.text};">Enhancing Calculator</span>
             <button id="mwi-xph-close" style="
                 background:none; border:none; color:${GAME_COLORS.text}; font-size:22px;
                 cursor:pointer; padding:0; line-height:1;">×</button>
@@ -439,20 +453,32 @@ class XPHCalculator {
         const routeSection = document.createElement('div');
         routeSection.style.cssText = 'padding: 8px 14px; border-bottom: 1px solid #222; flex-shrink: 0;';
         routeSection.innerHTML = `
-            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <label style="color:#888; font-size:12px;">Enhance any item</label>
-                <input id="mwi-xph-item" list="mwi-xph-item-list" placeholder="type an item name…"
+            <button id="mwi-xph-item-fold" type="button" aria-expanded="true" aria-controls="mwi-xph-item-body" style="
+                display:flex; align-items:center; gap:6px; width:100%; min-height:28px; padding:0; background:none;
+                border:none; color:#888; font:inherit; font-size:12px; text-align:left; cursor:pointer;">
+                <span id="mwi-xph-item-chevron" aria-hidden="true" style="font-size:10px; width:12px;">▼</span>Enhance any item
+            </button>
+            <div id="mwi-xph-item-body">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:4px;">
+                <input id="mwi-xph-item" aria-label="Item to enhance" list="mwi-xph-item-list" placeholder="type an item name…"
                     style="flex:1; min-width:140px; background:${GAME_COLORS.inputBackground}; color:#e0e0e0; border:1px solid ${GAME_COLORS.inputBorder};
                     border-radius:4px; padding:3px 8px; font-size:12px;">
                 <datalist id="mwi-xph-item-list"></datalist>
+                <label style="color:#888; font-size:12px;">from +</label>
+                <input id="mwi-xph-item-from" type="number" min="0" max="${ENHANCEMENT_SOLVER_MAX_LEVEL - 1}" value="0" style="${inputStyle}">
                 <label style="color:#888; font-size:12px;">to +</label>
                 <input id="mwi-xph-item-target" type="number" min="1" max="${ENHANCEMENT_SOLVER_MAX_LEVEL}" value="${defaultMax}" style="${inputStyle}">
+                <span id="mwi-xph-item-paid-wrap" style="display:none; align-items:center; gap:8px;">
+                    <label style="color:#888; font-size:12px;">paid</label>
+                    <input id="mwi-xph-item-paid" type="text" placeholder="market" style="${inputStyle} width:72px;">
+                </span>
                 <button id="mwi-xph-item-route" style="
                     background: ${BUTTON_LOOK.primary.rest}; color: ${GAME_COLORS.text}; border: none;
                     border-radius: var(--radius-sm, 0.25rem); padding: 5px 12px; font-size: 12px; font-weight: 600; cursor: pointer;">Route</button>
             </div>
             <div id="mwi-xph-item-route-out" style="display:none; margin-top:8px; max-height:240px; overflow-y:auto;
                 background:rgba(0,0,0,0.25); border:1px solid #222; border-radius:6px; padding:8px; font-size:12px;"></div>
+            </div>
         `;
 
         // Table container
@@ -546,12 +572,55 @@ class XPHCalculator {
             this.panel.querySelector(`#mwi-xph-th-${col}`)?.addEventListener('click', () => this._sort(col));
         });
 
+        this._setupItemSectionFold();
+
         const itemInput = this.panel.querySelector('#mwi-xph-item');
         itemInput.addEventListener('focus', () => this._populateItemList());
         this.panel.querySelector('#mwi-xph-item-route').addEventListener('click', () => this._showItemRoute());
-        itemInput.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') this._showItemRoute();
+        const fromInput = this.panel.querySelector('#mwi-xph-item-from');
+        fromInput.addEventListener('input', () => {
+            const wrap = this.panel.querySelector('#mwi-xph-item-paid-wrap');
+            wrap.style.display = Number(fromInput.value) > 0 ? 'inline-flex' : 'none';
         });
+        for (const id of ['#mwi-xph-item', '#mwi-xph-item-from', '#mwi-xph-item-target', '#mwi-xph-item-paid']) {
+            const input = this.panel.querySelector(id);
+            input.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') this._showItemRoute();
+            });
+            input.addEventListener('input', () => this._markRouteStale());
+        }
+    }
+
+    /** The "Enhance any item" header folds its inputs and result away, and the choice is remembered. */
+    _setupItemSectionFold() {
+        const button = this.panel.querySelector('#mwi-xph-item-fold');
+        const body = this.panel.querySelector('#mwi-xph-item-body');
+        const chevron = this.panel.querySelector('#mwi-xph-item-chevron');
+        let pressed = false;
+        const apply = (folded) => {
+            body.style.display = folded ? 'none' : '';
+            chevron.textContent = folded ? '▶' : '▼';
+            button.setAttribute('aria-expanded', String(!folded));
+        };
+        button.addEventListener('click', async () => {
+            pressed = true;
+            const folded = body.style.display !== 'none';
+            apply(folded);
+            try {
+                await saveCollapsed(ITEM_SECTION_KEY, folded);
+            } catch (error) {
+                console.error('[XPHCalculator] Saving the folded section failed:', error);
+            }
+        });
+        (async () => {
+            try {
+                const folded = await wasCollapsed(ITEM_SECTION_KEY);
+                // A press while storage was answering is newer than what it says
+                if (folded && !pressed) apply(true);
+            } catch (error) {
+                console.error('[XPHCalculator] Restoring the folded section failed:', error);
+            }
+        })();
     }
 
     /** Back to the opening size; only the width and height leave the stored record. */
@@ -590,6 +659,14 @@ class XPHCalculator {
         if (list) list.innerHTML = options.join('');
     }
 
+    /** An input changed: the answer on screen is for other values. */
+    _markRouteStale() {
+        const out = this.panel?.querySelector('#mwi-xph-item-route-out');
+        if (!out || out.style.display === 'none') return;
+        this.routeToken++;
+        out.innerHTML = '<div style="color:#888;">Press Route to update</div>';
+    }
+
     /**
      * Compute and render the enhancing route for the typed item and target level,
      * regardless of ownership or market listings.
@@ -599,12 +676,27 @@ class XPHCalculator {
         const out = this.panel?.querySelector('#mwi-xph-item-route-out');
         if (!out) return;
         out.style.display = 'block';
+        this.routeToken++;
 
         this._populateItemList();
         const name = (this.panel.querySelector('#mwi-xph-item')?.value || '').trim().toLowerCase();
         const hrid = this._itemsByName?.get(name);
         if (!hrid) {
             out.innerHTML = '<div style="color:#888;">Type an enhanceable item name and pick it from the list.</div>';
+            return;
+        }
+
+        const asked = readFromLevelInputs({
+            from: this.panel.querySelector('#mwi-xph-item-from')?.value,
+            to: this.panel.querySelector('#mwi-xph-item-target')?.value,
+            paid: this.panel.querySelector('#mwi-xph-item-paid')?.value,
+        });
+        if (asked.error) {
+            out.innerHTML = `<div style="color:#888;">${asked.error}</div>`;
+            return;
+        }
+        if (asked.from > 0) {
+            this._showRouteFromLevel(out, hrid, asked);
             return;
         }
 
@@ -626,6 +718,27 @@ class XPHCalculator {
         out.innerHTML = data
             ? buildEnhancementTooltipHTML(data)
             : '<div style="color:#888;">No route available (item not enhanceable, or game data not loaded).</div>';
+    }
+
+    /** The route for a bought +N item; see enhance-from-level.js. */
+    async _showRouteFromLevel(out, hrid, { from, to, paid }) {
+        const token = this.routeToken;
+        let data = null;
+        try {
+            data = calculateFromLevel(hrid, from, to, enhancementParamsFor('lab:route', hrid), { paidPrice: paid });
+        } catch (error) {
+            console.error('[XPHCalculator] Route from a level failed:', error);
+        }
+        if (!data) {
+            out.innerHTML =
+                '<div style="color:#888;">No route available (item not enhanceable, or game data not loaded).</div>';
+            return;
+        }
+        out.innerHTML = buildFromLevelHTML(data, PANEL_COLORS);
+        if (data.profitPerHour === null) return;
+        const bounded = await capFromLevelRate(data);
+        if (token !== this.routeToken) return;
+        out.innerHTML = buildFromLevelHTML(bounded, PANEL_COLORS);
     }
 
     _setupDrag(header) {
@@ -799,8 +912,9 @@ class XPHCalculator {
 
     disable() {
         try {
-            unregisterCommand('Enhancing XP/hr');
+            unregisterCommand('Enhancing Calculator');
             this.runToken++;
+            this.routeToken++;
             this.unregisterHandlers.forEach((fn) => fn());
             this.unregisterHandlers = [];
             this.timerRegistry.clearAll();
@@ -818,7 +932,7 @@ class XPHCalculator {
             document.querySelectorAll(`.${BTN_CLASS}`).forEach((el) => el.remove());
             this.isInitialized = false;
         } catch (error) {
-            console.error('[Enhancement XPH Calculator] Disable failed part-way:', error);
+            console.error('[Enhancing Calculator] Disable failed part-way:', error);
         } finally {
             this.isInitialized = false;
         }

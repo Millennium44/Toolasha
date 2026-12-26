@@ -56,6 +56,10 @@ const mocks = vi.hoisted(() => ({
     importResult: { restored: {}, expected: {}, failed: [], complete: true },
     /** The store lists handed to `syncManager.noteFullRestore`, in call order */
     restoreNotes: [],
+    /** What `syncManager.holdForRestore` answers; none by default */
+    syncHold: undefined,
+    /** Set for an importer that returns without calling back */
+    importSilent: false,
     noteRecorded: true,
     /** How many times the panel emptied config's settings map */
     cacheClears: 0,
@@ -557,6 +561,7 @@ vi.mock('../sync/sync-manager.js', () => ({
             };
         },
         prepareFullRestore: () => {},
+        holdForRestore: async () => mocks.syncHold,
         noteFullRestore: async (_payload, stores) => {
             mocks.restoreNotes.push(stores);
             return mocks.noteRecorded;
@@ -587,7 +592,7 @@ vi.mock('../../utils/full-backup.js', async (importOriginal) => ({
     },
     importEverything: async (_payload, options) => {
         mocks.importOptions = options;
-        await options.beforeDone(mocks.importResult);
+        if (!mocks.importSilent) await options.beforeDone(mocks.importResult);
         return mocks.importResult;
     },
 }));
@@ -2189,6 +2194,7 @@ describe('restoring a backup says whether it worked', () => {
 
     afterEach(() => {
         mocks.choiceAnswer = null;
+        Object.assign(mocks, { syncHold: undefined, importSilent: false });
     });
 
     test('a store that took nothing is named, and the restore is not called done', async () => {
@@ -2207,6 +2213,24 @@ describe('restoring a backup says whether it worked', () => {
         expect(said).toContain('did not finish');
         expect(said).toContain('xpHistory (0/40)');
         expect(said).not.toContain('Reload');
+    });
+
+    test('syncs run again however the restore ends, one that never reports back included', async () => {
+        const release = vi.fn(async () => {});
+        mocks.syncHold = { ok: true, release };
+        for (const silent of [false, true]) {
+            mocks.importSilent = silent;
+            mocks.importResult = { restored: {}, expected: {}, failed: [], complete: false };
+            release.mockClear();
+            await restore({ formatVersion: 1, stores: { xpHistory: {} } });
+            expect(release).toHaveBeenCalled();
+        }
+        // Refused: said, and nothing restored
+        mocks.syncHold = { ok: false, message: 'a sync is busy' };
+        mocks.importOptions = null;
+        await restore({ formatVersion: 1, stores: { xpHistory: {} } });
+        expect(globalThis.alert.mock.calls.at(-1)[0]).toBe('Restoring the backup failed: a sync is busy');
+        expect(mocks.importOptions).toBeNull();
     });
 
     test('a partial restore still tells the sync which stores landed, so its merge does not undo them', async () => {
