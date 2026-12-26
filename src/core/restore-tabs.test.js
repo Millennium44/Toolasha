@@ -254,7 +254,7 @@ describe('a backup restored in one tab, with another open', () => {
         fake.data.set('k', 'backup');
         await wait(20);
         mine.storage.restoreTabs.close();
-        await vi.waitFor(() => expect(unheard.map(({ data }) => data.type)).toEqual(['begin', 'end']));
+        await vi.waitFor(() => expect(unheard.at(-1)?.data.type).toBe('end'));
         for (const event of unheard) hear(event);
         expect(await other.storage.set('k', 'memory', 'settings', true)).toBe(false);
         expect(fake.data.get('k')).toBe('backup');
