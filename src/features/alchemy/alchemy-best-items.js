@@ -3182,11 +3182,13 @@ class AlchemyBestItems {
             if (volumeUnread) {
                 const unread = document.createElement('div');
                 unread.setAttribute('data-mwi-volume-unread', 'true');
-                unread.style.cssText = 'color: #888; text-align: center; padding: 8px; font-size: 0.75rem;';
-                unread.textContent =
-                    'Market volume could not be read for most of what this table sells, so Profit/hr here may not be ' +
-                    'checked against how much the market trades.';
-                container.appendChild(unread);
+                unread.style.cssText = 'color: #fbbf24; padding: 4px 8px; font-size: 0.75rem;';
+                unread.textContent = config.getSetting('market_pooledHistory')
+                    ? 'Market volume could not be read for most of what this table sells, so Profit/hr here may not be ' +
+                      'checked against how much the market trades.'
+                    : 'These Profit/hr figures are not volume-capped: the cap needs market history. Turn on ' +
+                      '"Market: Price history panel" in settings to use it.';
+                container.insertBefore(unread, table);
             }
         }
         this.restoreScroll();

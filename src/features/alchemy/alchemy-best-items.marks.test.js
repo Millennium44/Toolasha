@@ -586,6 +586,18 @@ describe('the "volume unknown" mark', () => {
         expect(limit.title).toContain("No market volume for Orion's Belt, so that was not checked.");
     });
 
+    test('with market history off, one line above the table names the setting the cap needs', async () => {
+        history.hasVolume = false;
+        settings.values.market_pooledHistory = false;
+        try {
+            await rank({ '/items/b': unmeasuredRow() });
+            expect(unread().textContent).toContain('Market: Price history panel');
+            expect(unread().nextElementSibling.tagName).toBe('TABLE');
+        } finally {
+            delete settings.values.market_pooledHistory;
+        }
+    });
+
     test('a source that answers nothing is said once, not on every row', async () => {
         history.hasVolume = false;
         // Coins and an untradable token are not sales a volume was read for
