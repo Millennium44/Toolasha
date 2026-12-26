@@ -4707,8 +4707,8 @@ export const settingsGroups = {
                 help:
                     'Adds a floating Reroll walk panel to the Tasks page (and a 🎲 in the task panel header to show ' +
                     'or hide it). It works down the board using your protection list and "Block rerolls at" ' +
-                    'thresholds and tells you what the next click will do. One click is always one game action. It ' +
-                    'never chains clicks.',
+                    'limits, leaves tasks 75% done or more alone, and says what the next click will do. One click ' +
+                    'is one game action.',
                 requiresRefresh: true,
             },
             tasks_rerollWalkCurrency: {
