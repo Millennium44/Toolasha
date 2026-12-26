@@ -188,8 +188,9 @@ async function sweepPlanClaims(live = livePlanOwners()) {
  * @param {Object} fullPlan - Root plan node from `computeBestCraftingPlan`
  * @param {string} itemHrid - The item this panel is planning, for the exclude-owner read
  * @param {string} actionHrid - The panel's action: another claim held for this same craft is not in its way
- * @returns {{claim: Array<{itemHrid: string, count: number}>, short: Array<{itemHrid: string, count: number}>}}
- *   `claim` for `reserve()`; `short` only what the marketplace can still supply, for its tabs
+ * @returns {{claim: Array<{itemHrid: string, count: number}>, short: Array<{itemHrid: string, count: number}>,
+ *   unsold: boolean}} `claim` for `reserve()`; `short` only what the marketplace can still supply, for its tabs;
+ *   `unsold` when something is missing that no market sells
  */
 function planMaterialLines(fullPlan, itemHrid, actionHrid) {
     // What this plan may actually claim: the bag less every OTHER owner's
@@ -202,7 +203,31 @@ function planMaterialLines(fullPlan, itemHrid, actionHrid) {
     const materials = collectMissingMaterials(fullPlan, inventory, { includeHeld: true });
     const buyable = materials.filter((material) => material.missing > 0 && material.isTradeable);
     const toLine = (material) => ({ itemHrid: material.itemHrid, count: material.required });
-    return { claim: materials.map(toLine), short: buyable.map(toLine) };
+    const unsold = materials.some((material) => material.missing > 0 && !material.isTradeable);
+    return { claim: materials.map(toLine), short: buyable.map(toLine), unsold };
+}
+
+/**
+ * Say under Buy Missing Materials why a press opened no shopping trip; '' takes the line away.
+ * @param {HTMLElement} button - The Buy Missing Materials button
+ * @param {string} text - What to say
+ */
+function showBuyNote(button, text) {
+    let note = button.nextElementSibling;
+    if (!note?.classList.contains('mwi-crafting-plan-buy-note')) note = null;
+    if (!text) {
+        note?.remove();
+        return;
+    }
+    if (!note) {
+        note = document.createElement('div');
+        note.className = 'mwi-crafting-plan-buy-note';
+        note.setAttribute('role', 'status');
+        note.style.cssText =
+            'margin-top: 4px; font-size: 0.8em; text-align: center; color: var(--text-color-secondary, #e8a87c);';
+        button.after(note);
+    }
+    note.textContent = text;
 }
 
 /**
@@ -921,7 +946,11 @@ export function buildPlanUI(actionHrid, onToggle, defaultOpen = false, panel = n
             // above is rendering — no separate re-plan at click time, or the
             // two could disagree about what "this run" means the moment a
             // market price moved between render and click.
-            const { claim, short: lines } = planMaterialLines(plan, output.itemHrid, actionHrid);
+            const { claim, short: lines, unsold } = planMaterialLines(plan, output.itemHrid, actionHrid);
+            const why = unsold
+                ? "Nothing to buy: what's missing isn't sold on the market"
+                : 'Nothing to buy: you have it all';
+            showBuyNote(buyButton, lines.length === 0 ? why : '');
             if (claim.length === 0) return;
 
             // The click is the commitment: from here the plan holds what it
