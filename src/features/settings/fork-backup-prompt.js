@@ -21,6 +21,7 @@
  */
 
 import storage from '../../core/storage.js';
+import settingsStorage from '../../core/settings-storage.js';
 import { askChoice } from '../../utils/choice-dialog.js';
 import { exportEverythingJSON, leftOutText } from '../../utils/full-backup.js';
 import { downloadFile } from '../../utils/csv-export.js';
@@ -108,6 +109,8 @@ async function maybeShow() {
                     { kind: 'warn', duration: 0 }
                 );
             }
+            const secrets = await settingsStorage.backupSecretsNotice();
+            if (secrets) showToast(secrets, { kind: 'warn', duration: 0 });
         }
 
         await storage.set(PROMPTED_KEY, true, 'settings', true);

@@ -38,6 +38,18 @@ export function compareBuffStrength(ratioA, flatA, ratioB, flatB) {
     return Math.abs(flatA) - Math.abs(flatB);
 }
 
+const levelKeys = new Map();
+
+/** `/skills/magic` as the combatDetails field its level is in (`magicLevel`). Asked on every cast and trigger check. */
+function levelKey(skillHrid) {
+    let key = levelKeys.get(skillHrid);
+    if (key === undefined) {
+        key = skillHrid.split('/')[2] + 'Level';
+        levelKeys.set(skillHrid, key);
+    }
+    return key;
+}
+
 /**
  * The factor a special ability's buff is scaled by for its caster's skill level (`multiplierForSkillHrid` and
  * `multiplierPerSkillLevel`), or null when the buff is not scaled: not a special ability, no scaling in the data, or
@@ -52,7 +64,7 @@ export function compareBuffStrength(ratioA, flatA, ratioB, flatB) {
  */
 export function skillLevelMultiplier(caster, isSpecialAbility, buff) {
     if (!(isSpecialAbility && buff.multiplierForSkillHrid && buff.multiplierPerSkillLevel > 0)) return null;
-    const skillLevel = caster.combatDetails[buff.multiplierForSkillHrid.split('/')[2] + 'Level'];
+    const skillLevel = caster.combatDetails[levelKey(buff.multiplierForSkillHrid)];
     if (!Number.isFinite(skillLevel)) return null;
     return 1.0 + skillLevel * buff.multiplierPerSkillLevel;
 }

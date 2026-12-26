@@ -43,6 +43,15 @@ import expectedValueCalculator from '../market/expected-value-calculator.js';
 import { percentOfExpected } from '../../utils/combat-drop-model.js';
 import { markToolashaSurface } from '../../utils/surface-marker.js';
 import { GAME_COLORS, GAME_FRAME, styleGameButton } from '../../utils/game-look.js';
+import { isMobileMode } from '../../utils/mobile.js';
+import { makeDraggable, makeResizable } from '../../utils/floating-panel.js';
+import { clearSize, restoreGeometry, saveGeometry } from '../../utils/panel-geometry.js';
+import {
+    bringPanelToFront,
+    registerFloatingPanel,
+    unregisterFloatingPanel,
+    PANEL_Z_CAP,
+} from '../../utils/panel-z-index.js';
 
 /**
  * Which of the ask/bid-only stats fields (income, dailyIncome, dailyProfit) to
@@ -190,6 +199,16 @@ export function combatSessionText(
     return lines.join('\n');
 }
 
+/** Where the window's position and size are kept (`panelGeometry`, shared by every character) */
+const GEOMETRY_KEY = 'combatStats';
+/** How often the open window redraws the live run */
+const LIVE_REDRAW_MS = 2000;
+/** How long after the last wheel or scroll movement the redraw keeps waiting */
+const SCROLL_SETTLE_MS = 1000;
+const MIN_SIZE = { width: 320, height: 200 };
+/** The window's size before it has been resized by hand */
+const OPENING_SIZE = { width: 'max-content', height: '', maxWidth: '90vw', maxHeight: '90vh' };
+
 class CombatStatsUI {
     constructor() {
         this.isInitialized = false;
@@ -218,6 +237,19 @@ class CombatStatsUI {
         this.popupContext = { archived: null, combatData: null };
         /** The open field-picker popover, if any */
         this.chatPopover = null;
+        /** The window's lasting parts, `{panel, title, toolbar, body, scroller, movable}`, while it is open */
+        this.frame = null;
+        /** The figures on screen, for buttons that outlive a redraw */
+        this.playerStats = [];
+        this.liveTimer = null;
+        /** The element with a hover note the pointer is resting on, if any */
+        this.hoveredNote = null;
+        /** When something in the window last scrolled */
+        this.scrolledAt = 0;
+        /** A press inside the window is in progress: a redraw now would eat its click */
+        this.pointerHeld = false;
+        /** Undoes what opening the window attached */
+        this.frameCleanups = [];
     }
 
     /**
@@ -236,6 +268,7 @@ class CombatStatsUI {
                 this.injectButton();
             } else {
                 this.removeButton();
+                this.closePopup();
             }
         });
 
@@ -739,6 +772,8 @@ class CombatStatsUI {
                 ? archived.connectionInterrupted === true
                 : combatStatsDataCollector.isConnectionInterrupted() || combatData?.connectionInterrupted === true,
         });
+        // Asked for by the player: bring an already open window out from under the others
+        if (redraw === null && this.frame?.movable) bringPanelToFront(this.frame.panel);
     }
 
     /**
@@ -818,31 +853,26 @@ class CombatStatsUI {
      *   session on show (null for Live), the snapshot the cards were computed from, and whether
      *   the connection dropped during that session
      */
-    createPopup(playerStats, { archived = null, combatData = null, connectionInterrupted = false } = {}) {
-        // Remove existing popup if any
-        if (this.popup) {
-            this.closePopup();
-        }
-        this.popupContext = { archived, combatData };
+    createPopup(playerStats, context = {}) {
+        const opening = !this.popup;
+        if (opening) this.buildFrame();
+        this.popupContext = { archived: context.archived ?? null, combatData: context.combatData ?? null };
+        this.drawToolbar(playerStats);
+        this.drawCards(playerStats, context);
+        if (!opening) return;
 
-        // Get text color from config
+        this.placeFrame();
+        this.watchPricing();
+        this.liveTimer = setInterval(() => this.redrawLive(), LIVE_REDRAW_MS);
+    }
+
+    /**
+     * Build the window's lasting parts: what a redraw fills in, never replaces. On a phone it is the full-screen
+     * modal; elsewhere a window that can be moved and resized with the game usable behind it.
+     */
+    buildFrame() {
+        const movable = !isMobileMode();
         const textColor = config.COLOR_TEXT_PRIMARY;
-
-        // Create overlay
-        const overlay = document.createElement('div');
-        overlay.className = 'toolasha-combat-stats-overlay';
-        overlay.style.cssText = `
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            background: rgba(0, 0, 0, 0.7);
-            z-index: 10000;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        `;
 
         // Create popup container
         const popup = document.createElement('div');
@@ -874,7 +904,6 @@ class CombatStatsUI {
         `;
 
         const title = document.createElement('h2');
-        title.textContent = archived ? 'Combat Statistics — Archived Session' : 'Combat Statistics';
         title.style.cssText = `
             margin: 0;
             color: ${textColor};
@@ -882,8 +911,8 @@ class CombatStatsUI {
         `;
 
         // Button container for reset and close
-        const buttonContainer = document.createElement('div');
-        buttonContainer.style.cssText = `
+        const toolbar = document.createElement('div');
+        toolbar.style.cssText = `
             display: flex;
             flex-wrap: wrap;
             justify-content: flex-end;
@@ -892,6 +921,170 @@ class CombatStatsUI {
             min-width: 0;
             margin-left: auto;
         `;
+
+        const closeButton = document.createElement('button');
+        closeButton.textContent = '×';
+        closeButton.style.cssText = `
+            background: none;
+            border: none;
+            color: ${textColor};
+            font-size: 32px;
+            cursor: pointer;
+            padding: 0;
+            line-height: 1;
+        `;
+        closeButton.onclick = () => this.closePopup();
+
+        const body = document.createElement('div');
+        body.className = 'toolasha-combat-stats-body';
+
+        header.appendChild(title);
+        header.appendChild(toolbar);
+        popup.appendChild(header);
+        popup.appendChild(body);
+        this.frame = { panel: popup, title, toolbar, closeButton, body, movable, scroller: movable ? body : popup };
+
+        // A press held anywhere inside holds the redraw off until it is let go
+        const press = () => (this.pointerHeld = true);
+        const release = () => (this.pointerHeld = false);
+        popup.addEventListener('pointerdown', press);
+        // A redraw would take the row a `title` note is showing for. Every card has its own title, so not those
+        // Pointer events, not mouse: a tap fakes a mouseover, which would hold the redraw until the next tap
+        popup.addEventListener('pointerover', (event) => {
+            const noted = event.pointerType === 'mouse' ? event.target.closest?.('[title]') : null;
+            this.hoveredNote = noted && !noted.dataset.card && body.contains(noted) ? noted : null;
+        });
+        popup.addEventListener('pointerleave', () => (this.hoveredNote = null));
+        // A wheel or a flung touch scroll moves with nothing held down; `scroll` does not bubble, hence capture
+        const scrolled = () => (this.scrolledAt = Date.now());
+        for (const type of ['wheel', 'touchmove', 'scroll']) {
+            popup.addEventListener(type, scrolled, { capture: true, passive: true });
+        }
+        document.addEventListener('pointerup', release, true);
+        document.addEventListener('pointercancel', release, true);
+        this.frameCleanups.push(() => {
+            document.removeEventListener('pointerup', release, true);
+            document.removeEventListener('pointercancel', release, true);
+        });
+
+        if (!movable) {
+            const overlay = document.createElement('div');
+            overlay.className = 'toolasha-combat-stats-overlay';
+            overlay.style.cssText = `
+                position: fixed;
+                top: 0;
+                left: 0;
+                width: 100%;
+                height: 100%;
+                background: rgba(0, 0, 0, 0.7);
+                z-index: 10000;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+            `;
+            overlay.appendChild(popup);
+            // Close on overlay click
+            overlay.onclick = (e) => {
+                if (e.target === overlay) {
+                    this.closePopup();
+                }
+            };
+            markToolashaSurface(overlay, 'modal');
+            document.body.appendChild(overlay);
+            this.popup = overlay;
+            return;
+        }
+
+        // The body scrolls, not the window, so the header and resize grip stay put and the chat picker can hang out
+        Object.assign(popup.style, OPENING_SIZE, {
+            position: 'fixed',
+            left: '0px',
+            top: `${Math.round(window.innerHeight * 0.05)}px`,
+            zIndex: String(config.Z_FLOATING_PANEL ?? PANEL_Z_CAP),
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'visible',
+            boxSizing: 'border-box',
+        });
+        header.style.flex = 'none';
+        header.style.cursor = 'move';
+        Object.assign(body.style, { flex: '1 1 auto', minHeight: '0', overflow: 'auto' });
+        document.body.appendChild(popup);
+        this.popup = popup;
+    }
+
+    /** Make a newly filled window movable and put it where it was left */
+    placeFrame() {
+        const { panel, title, movable } = this.frame;
+        if (!movable) return;
+        const header = title.parentElement;
+        panel.style.left = `${Math.max(0, Math.round((window.innerWidth - panel.offsetWidth) / 2))}px`;
+
+        this.frameCleanups.push(
+            makeDraggable(panel, header, ({ left, top }) => {
+                saveGeometry(GEOMETRY_KEY, { left: parseFloat(left), top: parseFloat(top) });
+                this.fitHeight();
+            }),
+            makeResizable(panel, {
+                minWidth: MIN_SIZE.width,
+                minHeight: MIN_SIZE.height,
+                onStart: () => Object.assign(panel.style, { maxWidth: 'none', maxHeight: 'none' }),
+                onResize: (size) => saveGeometry(GEOMETRY_KEY, size),
+                onReset: () => {
+                    Object.assign(panel.style, OPENING_SIZE);
+                    clearSize(GEOMETRY_KEY);
+                    this.fitHeight();
+                },
+            })
+        );
+        // Also holds it inside the window when the window shrinks
+        registerFloatingPanel(panel);
+        bringPanelToFront(panel);
+        const fit = () => this.fitHeight();
+        window.addEventListener('resize', fit);
+        this.frameCleanups.push(() => {
+            window.removeEventListener('resize', fit);
+            unregisterFloatingPanel(panel);
+        });
+        this.restorePlace(panel);
+    }
+
+    /**
+     * Put the window back where and how big it was left
+     * @param {HTMLElement} panel - The window just opened
+     */
+    async restorePlace(panel) {
+        try {
+            await restoreGeometry(panel, GEOMETRY_KEY, MIN_SIZE);
+            if (this.frame?.panel !== panel) return;
+            // A size chosen by hand is not held to the opening caps
+            if (panel.style.height) panel.style.maxHeight = 'none';
+            if (panel.style.width !== OPENING_SIZE.width) panel.style.maxWidth = 'none';
+            this.fitHeight();
+        } catch (error) {
+            console.error('[Combat Stats] Restoring the window position failed:', error);
+        }
+    }
+
+    /** Keep a window that has no size of its own from growing past the bottom edge as sections open */
+    fitHeight() {
+        const panel = this.frame?.panel;
+        if (!panel || !this.frame.movable || panel.style.height) return;
+        const room = window.innerHeight - panel.getBoundingClientRect().top - 8;
+        panel.style.maxHeight = `${Math.max(MIN_SIZE.height, Math.round(room))}px`;
+    }
+
+    /**
+     * Fill the header for the run on show
+     * @param {Array} playerStats - Array of player statistics
+     */
+    drawToolbar(playerStats) {
+        const { archived } = this.popupContext;
+        const textColor = config.COLOR_TEXT_PRIMARY;
+        const { title, toolbar: buttonContainer, closeButton } = this.frame;
+        this.closeChatPopover();
+        title.textContent = archived ? 'Combat Statistics — Archived Session' : 'Combat Statistics';
+        buttonContainer.replaceChildren();
 
         // Which run: Live, or one from the archive. Only offered when there is
         // an archive to pick from — a picker with one option is furniture.
@@ -957,19 +1150,6 @@ class CombatStatsUI {
             }
         };
 
-        const closeButton = document.createElement('button');
-        closeButton.textContent = '×';
-        closeButton.style.cssText = `
-            background: none;
-            border: none;
-            color: ${textColor};
-            font-size: 32px;
-            cursor: pointer;
-            padding: 0;
-            line-height: 1;
-        `;
-        closeButton.onclick = () => this.closePopup();
-
         // A plain-text copy of this run — live or archived alike — for pasting
         // into a guild chat or a bug report. Only offered when there is
         // something on the cards to copy.
@@ -987,7 +1167,7 @@ class CombatStatsUI {
                 const header = archived
                     ? `Combat Statistics — Archived Session (${this.describeArchivedSession(archived)})`
                     : 'Combat Statistics — Live';
-                const text = combatSessionText(playerStats, { header, priceKey, formatNum });
+                const text = combatSessionText(this.playerStats, { header, priceKey, formatNum });
 
                 if (!navigator.clipboard) return;
                 navigator.clipboard
@@ -1007,9 +1187,25 @@ class CombatStatsUI {
         const me = ownStats(playerStats);
         if (me) buttonContainer.appendChild(this.createChatControls(me, textColor));
         buttonContainer.appendChild(closeButton);
+    }
 
-        header.appendChild(title);
-        header.appendChild(buttonContainer);
+    /**
+     * Fill the body with the banners and player cards, keeping the scroll position and the opened sections
+     * @param {Array} playerStats - Array of player statistics
+     * @param {Object} context - `{archived, connectionInterrupted}`
+     */
+    drawCards(playerStats, { archived = null, connectionInterrupted = false } = {}) {
+        const textColor = config.COLOR_TEXT_PRIMARY;
+        const { body, scroller } = this.frame;
+        const scrollTop = scroller.scrollTop;
+        const open = [...body.querySelectorAll('[data-section][data-open="1"]')].map((el) => el.dataset.section);
+        // Each card's drop list scrolls by itself
+        const listTops = new Map(
+            [...body.querySelectorAll('[data-drop-list]')].map((el) => [el.dataset.dropList, el.scrollTop])
+        );
+        this.playerStats = playerStats;
+        // Its row is about to go, and a removed row never says the pointer left it
+        this.hideChestTooltip();
 
         // Create player cards container
         const cardsContainer = document.createElement('div');
@@ -1033,8 +1229,7 @@ class CombatStatsUI {
             cardsContainer.appendChild(empty);
         }
 
-        // Assemble popup
-        popup.appendChild(header);
+        const banners = [];
         if (archived) {
             // Headed as what it is, so an old run's figures are never mistaken
             // for the one in progress
@@ -1045,6 +1240,9 @@ class CombatStatsUI {
                 'Figures are this run’s final state, at today’s prices. Pick "Live session" to return.';
             banner.style.cssText = `
                 margin-bottom: 15px;
+                box-sizing: border-box;
+                width: 0;
+                min-width: 100%;
                 padding: 8px 12px;
                 border: 1px solid #6b5a1f;
                 border-radius: 4px;
@@ -1052,7 +1250,7 @@ class CombatStatsUI {
                 color: #e8c66c;
                 font-size: 13px;
             `;
-            popup.appendChild(banner);
+            banners.push(banner);
         }
         if (connectionInterrupted) {
             const banner = document.createElement('div');
@@ -1062,6 +1260,9 @@ class CombatStatsUI {
                 'so these numbers may be incomplete.';
             banner.style.cssText = `
                 margin-bottom: 15px;
+                box-sizing: border-box;
+                width: 0;
+                min-width: 100%;
                 padding: 8px 12px;
                 border: 1px solid #8a6a2a;
                 border-radius: 4px;
@@ -1069,24 +1270,67 @@ class CombatStatsUI {
                 color: #e8c66c;
                 font-size: 13px;
             `;
-            popup.appendChild(banner);
+            banners.push(banner);
         }
-        popup.appendChild(cardsContainer);
-        overlay.appendChild(popup);
+        body.replaceChildren(...banners, cardsContainer);
 
-        // Add to page
-        markToolashaSurface(overlay, 'modal');
-        document.body.appendChild(overlay);
+        // In page order, so a section holding another is open before the one inside it is looked for
+        for (const key of open) {
+            const row = [...body.querySelectorAll('[data-section]')].find((el) => el.dataset.section === key);
+            if (row && row.dataset.open !== '1') row.click();
+        }
+        for (const list of body.querySelectorAll('[data-drop-list]')) {
+            list.scrollTop = listTops.get(list.dataset.dropList) || 0;
+        }
+        scroller.scrollTop = scrollTop;
+    }
 
-        // Close on overlay click
-        overlay.onclick = (e) => {
-            if (e.target === overlay) {
-                this.closePopup();
+    /**
+     * The live tick: redraw the cards from the run in memory, without reading storage. Stands aside while the
+     * redraw would take something from under the player.
+     */
+    redrawLive() {
+        try {
+            if (!this.popup || this.viewing !== 'live' || this.redrawWouldDisturb()) return;
+            const combatData = combatStatsDataCollector.getLatestData();
+            if (!combatData?.players?.length) return;
+
+            const playerStats = calculateAllPlayerStats(combatData, this.liveDurationSeconds(combatData, true));
+            const shown = this.popupContext.combatData;
+            // Another run, zone or party: the archive list, the sim comparison and the header are all out of date
+            const changed =
+                !shown ||
+                combatData.combatStartTime !== shown.combatStartTime ||
+                combatData.actionHrid !== shown.actionHrid ||
+                combatData.difficultyTier !== shown.difficultyTier ||
+                playerStats.map((p) => p.name).join() !== this.playerStats.map((p) => p.name).join();
+            if (changed) {
+                this.showPopup({ redraw: (this.redrawCount = (this.redrawCount || 0) + 1) });
+                return;
             }
-        };
 
-        this.popup = overlay;
-        this.watchPricing();
+            this.popupContext = { archived: null, combatData };
+            this.drawCards(playerStats, {
+                connectionInterrupted:
+                    combatStatsDataCollector.isConnectionInterrupted() || combatData.connectionInterrupted === true,
+            });
+        } catch (error) {
+            console.error('[Combat Stats] Redrawing the live run failed:', error);
+        }
+    }
+
+    /**
+     * @returns {boolean} Whether the player is hovering, pressing, choosing or selecting something in the window,
+     *   or cannot see it at all
+     */
+    redrawWouldDisturb() {
+        if (document.hidden || this.pointerHeld || this.chatPopover || this.chestTooltip) return true;
+        if (this.hoveredNote?.isConnected) return true;
+        if (Date.now() - this.scrolledAt < SCROLL_SETTLE_MS) return true;
+        const { panel, toolbar } = this.frame;
+        if (document.activeElement?.tagName === 'SELECT' && toolbar.contains(document.activeElement)) return true;
+        const selection = window.getSelection?.();
+        return !!selection && !selection.isCollapsed && panel.contains(selection.anchorNode);
     }
 
     /** Redraw the open popup when what its figures are priced from changes */
@@ -1133,7 +1377,7 @@ class CombatStatsUI {
             'Ctrl+click any player card to share that player instead.';
         styleGameButton(chatButton, 'quiet');
         chatButton.style.borderRadius = 'var(--radius-sm, 0.25rem) 0 0 var(--radius-sm, 0.25rem)';
-        chatButton.onclick = () => this.shareStatsToChat(stats, { button: chatButton });
+        chatButton.onclick = () => this.shareStatsToChat(ownStats(this.playerStats) || stats, { button: chatButton });
 
         const caret = document.createElement('button');
         caret.className = 'toolasha-combat-chat-caret';
@@ -1148,7 +1392,7 @@ class CombatStatsUI {
         caret.onclick = (event) => {
             event.stopPropagation();
             if (this.chatPopover) this.closeChatPopover();
-            else this.openChatPopover(group, stats, textColor);
+            else this.openChatPopover(group, ownStats(this.playerStats) || stats, textColor);
         };
 
         group.appendChild(chatButton);
@@ -1186,6 +1430,9 @@ class CombatStatsUI {
             box-shadow: ${GAME_FRAME.boxShadow};
         `;
         popover.onclick = (event) => event.stopPropagation();
+        // It hangs in the header, which drags the window: a press here selects the preview instead
+        popover.dataset.dragIgnore = '';
+        popover.style.cursor = 'auto';
 
         const preview = document.createElement('div');
         preview.className = 'toolasha-combat-chat-preview';
@@ -1231,7 +1478,7 @@ class CombatStatsUI {
                 // winning later even if a future build changes the default text.
                 this.chatUseCheckboxes = true;
                 this.saveChatUseCheckboxes(true);
-                this.openChatPopover(anchor, stats, textColor);
+                this.openChatPopover(anchor, ownStats(this.playerStats) || stats, textColor);
             };
             popover.appendChild(note);
             popover.appendChild(reset);
@@ -1333,6 +1580,7 @@ class CombatStatsUI {
      */
     createPlayerCard(stats, textColor) {
         const card = document.createElement('div');
+        card.dataset.card = stats.name;
         card.style.cssText = `
             background: #2a2a2a;
             border: 2px solid #4a4a4a;
@@ -1517,6 +1765,8 @@ class CombatStatsUI {
 
             // Add expandable indicator if applicable
             if (row.expandable) {
+                // What `drawCards` reopens it by
+                rowDiv.dataset.section = `${stats.name}|${row.label}`;
                 rowDiv.style.cursor = 'pointer';
                 rowDiv.style.userSelect = 'none';
                 label.textContent = '▶ ' + row.label + ':';
@@ -1526,6 +1776,7 @@ class CombatStatsUI {
 
                 rowDiv.onclick = () => {
                     isExpanded = !isExpanded;
+                    rowDiv.dataset.open = isExpanded ? '1' : '';
                     label.textContent = (isExpanded ? '▼ ' : '▶ ') + row.label + ':';
 
                     if (isExpanded) {
@@ -1619,9 +1870,11 @@ class CombatStatsUI {
                                 chestRow.appendChild(evCell);
                                 chestRow.appendChild(totalCell);
 
+                                chestRow.dataset.section = `${stats.name}|${row.label}|${chest.itemName}`;
                                 chestRow.onclick = (e) => {
                                     e.stopPropagation();
                                     chestExpanded = !chestExpanded;
+                                    chestRow.dataset.open = chestExpanded ? '1' : '';
                                     nameCell.textContent = `${chestExpanded ? '▼' : '▶'} ${chest.itemName}`;
                                     if (chestExpanded) {
                                         chestBreakdownDiv = document.createElement('div');
@@ -1912,6 +2165,7 @@ class CombatStatsUI {
             `;
 
             const dropList = document.createElement('div');
+            dropList.dataset.dropList = stats.name;
             dropList.style.cssText = `
                 font-size: 13px;
                 max-height: 200px;
@@ -2146,6 +2400,14 @@ class CombatStatsUI {
      * Close the popup
      */
     closePopup() {
+        clearInterval(this.liveTimer);
+        this.liveTimer = null;
+        for (const detach of this.frameCleanups.splice(0)) detach();
+        this.frame = null;
+        this.pointerHeld = false;
+        this.hoveredNote = null;
+        this.scrolledAt = 0;
+        this.playerStats = [];
         for (const unwatch of this.pricingUnwatchers || []) unwatch?.();
         this.pricingUnwatchers = null;
         this.hideChestTooltip();

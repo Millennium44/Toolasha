@@ -6,6 +6,19 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Rare drop totals, enhanced-only alchemy protection and a movable stats window
+
+- Rare drops show expected totals on high-level actions too, with a combined figure when an item is both an output and a rare drop.
+- Alchemy protection can cover only the enhanced copies of a category, leaving +0 free.
+- The combat statistics window can be moved and resized, and updates while it is open.
+- Buy Missing Materials says when there is nothing to buy, and why.
+
+### Restoring a backup is safer
+
+- A large backup restored on a slow device is no longer overwritten by older data.
+- Restoring an old backup no longer deletes dungeon runs saved with a wrong date; they are corrected instead.
+- Back Up Everything now says when the file holds your GitHub token or sync passphrase.
+
 ### Go back to yesterday's settings
 
 Toollennium keeps a copy of each character's settings for every day you play. Press Settings history in Settings to see what differs from any copy and put it back. A copy is also kept right before a reset, an import, a restore, a pull or copying from another character.
@@ -118,6 +131,10 @@ An empty Basket B no longer shows up by itself. Press "+ Compare a second basket
 - It uses a task's free MooPass reroll before offering to discard the task, and counts one that brings the same task back.
 - A cowbell with no price is no longer treated as free, and a payment that went unanswered no longer sets the price of a later reroll.
 - It moves on when you cannot afford a task's reroll, instead of opening and closing its menu forever.
+
+### Combat Sim runs faster
+
+Simulations take less time with the same results, most of all for parties, dungeons and guild trials.
 
 ### Labyrinth supplies count the tier you picked
 

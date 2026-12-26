@@ -432,21 +432,10 @@ class SimResult {
     }
 
     addAttack(source, target, ability, hit, isCrit = false) {
-        if (!this.attacks[source.hrid]) {
-            this.attacks[source.hrid] = {};
-        }
-        if (!this.attacks[source.hrid][target.hrid]) {
-            this.attacks[source.hrid][target.hrid] = {};
-        }
-        if (!this.attacks[source.hrid][target.hrid][ability]) {
-            this.attacks[source.hrid][target.hrid][ability] = {};
-        }
-
-        if (!this.attacks[source.hrid][target.hrid][ability][hit]) {
-            this.attacks[source.hrid][target.hrid][ability][hit] = 0;
-        }
-
-        this.attacks[source.hrid][target.hrid][ability][hit] += 1;
+        const byTarget = (this.attacks[source.hrid] ??= {});
+        const byAbility = (byTarget[target.hrid] ??= {});
+        const byHit = (byAbility[ability] ??= {});
+        byHit[hit] = (byHit[hit] || 0) + 1;
 
         if (hit !== 'miss') {
             this._noteWaveFirstHit(source, target, hit);
