@@ -34,7 +34,8 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
 }));
 vi.mock('../../utils/toast.js', () => ({ showToast: mocks.toast }));
 vi.mock('./skilling-optimizer-engine.js', () => ({
-    calculateSkillPerformance: () => ({}),
+    helpsSkill: () => true,
+    evaluateSetup: () => ({}),
     getSkillActionsForDisplay: () => mocks.actions,
     getItemsForSlot: () => [],
     getAlchemyItemOptions: () => [],

@@ -12,7 +12,8 @@ vi.mock('../../core/config.js', () => ({
 }));
 vi.mock('../../utils/dom-observer-helpers.js', () => ({ createMutationWatcher: () => () => {} }));
 vi.mock('./skilling-optimizer-engine.js', () => ({
-    calculateSkillPerformance: () => null,
+    helpsSkill: () => true,
+    evaluateSetup: () => null,
     getSkillActionsForDisplay: () => [
         { hrid: '/actions/chop', name: 'Chop', available: true, requiredLevel: 1 },
         { hrid: '/actions/saw', name: 'Saw', available: true, requiredLevel: 1 },
@@ -66,7 +67,7 @@ function open() {
     ui.currentLevel = 50;
     ui.lastOptimizerResult = null;
     ui._optimizerRunInputs = null;
-    ui.optimizerLoadout = null;
+    ui.compareKey = null;
     ui.selectedActionHrids = null;
     ui.alchemyItemOverride = null;
     const host = document.createElement('div');
