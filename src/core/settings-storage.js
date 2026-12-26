@@ -918,8 +918,11 @@ class SettingsStorage {
         const probed = await storage.tryGet(characterKey, this.storageArea);
         const characterReadable = probed !== null;
         let sharedReadable = characterReadable;
+        let sharedDamaged = false;
         this.lastLoadReadable = characterReadable;
         let saved = null;
+        /** The ids the stored map held as it was read, before a migration or pin adds any; null when there was none */
+        let storedIds = null;
 
         if (characterReadable) {
             saved = probed.found ? storage.parseJSON(probed.value, characterKey, null) : null;
@@ -938,6 +941,11 @@ class SettingsStorage {
                         carryFrom: this.storageKey,
                     });
                 }
+            }
+
+            if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+                const ids = Object.keys(saved);
+                if (ids.length > 0) storedIds = ids;
             }
 
             // Migrations first: a rewrite entry may name an id a migration derives
@@ -1010,8 +1018,9 @@ class SettingsStorage {
         // profile still finds the token it knows about.
         if (characterReadable) {
             // "None saved" and "could not be read" differ here too
-            const { readable, map: read } = await this._readSharedSettings();
+            const { readable, map: read, damaged } = await this._readSharedSettings();
             sharedReadable = readable;
+            sharedDamaged = Boolean(damaged);
             // An existing player's device-wide pins, on the map just read (see _pinSharedPreviousDefaults)
             const shared = readable && saved ? await this._pinSharedPreviousDefaults(saved, read) : read;
             if (shared) {
@@ -1023,15 +1032,22 @@ class SettingsStorage {
             }
         }
 
-        this._loadReadability.set(settings, { character: characterReadable, shared: sharedReadable });
+        this._loadReadability.set(settings, {
+            character: characterReadable,
+            shared: sharedReadable,
+            // A device-wide map that is there but holds no map left defaults in this one, so the load is partial
+            storedIds: sharedReadable && !sharedDamaged ? storedIds : null,
+        });
         return settings;
     }
 
     /**
      * What a map `loadSettings()` returned could read.
      * @param {Object} settings - The map
-     * @returns {{character: boolean, shared: boolean}|null} Whether each store read worked; with `shared` false
-     *   the device-wide settings in it are defaults or an old per-character copy. Null for any other object.
+     * @returns {{character: boolean, shared: boolean, storedIds: string[]|null}|null} Whether each store read
+     *   worked; with `shared` false the device-wide settings in it are defaults or an old per-character copy.
+     *   `storedIds` are the ids the character's stored map held as read, null when none was stored or any part of
+     *   the load was not read (settings history then keeps no copy). Null for any other object.
      */
     readabilityOf(settings) {
         return this._loadReadability.get(settings) ?? null;
@@ -1074,14 +1090,16 @@ class SettingsStorage {
     /**
      * The stored account-wide settings map, and whether the read worked. A failed read is never "none stored":
      * a writer taking it for that would replace the whole map, token and passphrase with it, with its own ids.
-     * @returns {Promise<{readable: boolean, map: Object|null}>} The map, null when none or unreadable
+     * @returns {Promise<{readable: boolean, map: Object|null, damaged?: boolean}>} The map, null when none or
+     *   unreadable; `damaged` when something is stored that is not a map
      * @private
      */
     async _readSharedSettings() {
         const probed = await storage.tryGet(SHARED_SETTINGS_KEY, this.storageArea);
         if (probed === null) return { readable: false, map: null };
         const map = probed.found ? storage.parseJSON(probed.value, SHARED_SETTINGS_KEY, null) : null;
-        return { readable: true, map: map && typeof map === 'object' ? map : null };
+        const usable = map && typeof map === 'object' ? map : null;
+        return { readable: true, map: usable, damaged: probed.found && !usable };
     }
 
     /**
@@ -2355,6 +2373,42 @@ class SettingsStorage {
     }
 
     /**
+     * A character's settings as stored now, whichever tab wrote them, after every save this tab asked for before.
+     * Read only: no migration runs.
+     * @param {string} characterId
+     * @param {Object|null} [inHand] - The map this page holds for that character: it answers what is not stored.
+     *   Without it, only what is stored is in the map
+     * @param {Set<string>} [unsaved] - Ids whose value in hand is newer than the stored one
+     * @returns {Promise<{map: Object, storedIds: string[]|null}|null>} The settings, and the ids the character's own
+     *   map holds (null when it has none); null when they could not be read
+     */
+    readStoredSettings(characterId, inHand = null, unsaved = new Set()) {
+        const mapKey = `${this.storageKey}_${characterId}`;
+        // Copied before anything is awaited: the page's map is changed in place
+        const map = {};
+        for (const [id, entry] of Object.entries(inHand || this.buildDefaults())) map[id] = { ...entry };
+        return this._serializeWrite(async () => {
+            const own = await this._readMap(mapKey);
+            const shared = await this._readSharedSettings();
+            if (!own.readable || !shared.readable || shared.damaged) return null;
+            const held = new Set();
+            const lay = (id, stored) => {
+                if (!map[id] || !stored || typeof stored !== 'object') return;
+                held.add(id);
+                if (unsaved.has(id)) return;
+                mergeStoredEntry(map[id], stored);
+                if (BOOLEAN_TO_SELECT[id] && Object.hasOwn(stored, 'isTrue') && !Object.hasOwn(stored, 'value')) {
+                    map[id].value = BOOLEAN_TO_SELECT[id](stored.isTrue);
+                }
+            };
+            for (const [id, stored] of Object.entries(own.map || {})) lay(id, stored);
+            for (const id of this.sharedSettingIds()) lay(id, shared.map?.[id]);
+            if (!inHand) for (const id of Object.keys(map)) if (!held.has(id)) delete map[id];
+            return { map, storedIds: own.map && Object.keys(own.map).length > 0 ? Object.keys(own.map) : null };
+        });
+    }
+
+    /**
      * The map to copy onto a character, with Iron Cow mode left as that character has it. The mode is never
      * carried: off would unlock an iron cow's market features, on would lock a market character with no
      * snapshot to go back to. Where either side has it on, the settings it holds off stay the target's too.
@@ -2707,11 +2761,13 @@ class SettingsStorage {
      * @param {string} jsonString - JSON string
      * @param {Object} [options] - How to read it
      * @param {boolean} [options.ownData] - The JSON is this player's own copy (the settings mirror), not a file
+     * @param {() => Promise<boolean>} [options.beforeWrite] - Awaited once the file is known to be usable and before
+     *   anything is written; false stops the import there
      * @returns {Promise<{imported: number, skipped: number, ignoredCredentials?: boolean, keptSync?: boolean}
-     *   |{unreadable: true}|null>} Import result; `unreadable` when a stored map could not be read, null for any
+     *   |{unreadable: true}|{cancelled: true}|null>} Import result; `unreadable` when a stored map could not be read, null for any
      *   other failure. Either failure may follow a partial write once the first map has landed
      */
-    async importSettings(jsonString, { ownData = false } = {}) {
+    async importSettings(jsonString, { ownData = false, beforeWrite } = {}) {
         try {
             const data = JSON.parse(jsonString);
             // A settings export is one flat key → value map. Anything else would
@@ -2826,6 +2882,8 @@ class SettingsStorage {
                     fileMaps,
                     speaking.map((key) => stored.get(key))
                 );
+
+            if (beforeWrite && !(await beforeWrite())) return { cancelled: true };
 
             for (const [key, value] of entries) {
                 const isMap = key.startsWith(this.storageKey);

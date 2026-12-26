@@ -6,6 +6,10 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Go back to yesterday's settings
+
+Toollennium keeps a copy of each character's settings for every day you play. Press Settings history in Settings to see what differs from any copy and put it back. A copy is also kept right before a reset, an import, a restore, a pull or copying from another character.
+
 ### Open loot button on custom inventory tabs
 
 Tick "Show an Open loot button" in a tab's editor and its header gets a button that goes through the tab's chests, crates and caches. Each stack takes two presses at the same spot: one brings up the game's popup with the full amount, one opens it. Skip leaves a stack out, and the end shows how much you opened and what it was worth.
@@ -439,9 +443,11 @@ Items from the new patch such as Ancient Lumber, Ethereal Fabric and Dragon Scal
 
 With no belt on, the combat and skilling talisman tools and the Combat Sim's Upgrade tab now let you pick a belt to try, starting with one you hold or the cheapest you can use. Results compare it with wearing no belt and include what the belt costs.
 
-### Lab Sim skilling rooms count your house and experience gear
+### Labyrinth skilling rooms match the game's speed
 
-The Lab Sim left your house rooms out of skilling rooms, so clear chances read too low, and left the experience on your necklace, charms and tools out of XP per attempt. Both now match the odds on the labyrinth panel.
+- Enhancing rooms count the 1% speed the game gives for each level you are above the room, so clear chances there rise.
+- A slot your room loadout leaves empty counts the item you are wearing, as the game does.
+- The Lab Sim counts your house rooms, and the experience on your necklace, charms and tools.
 
 ### Queue alchemy starts with the most profitable items
 

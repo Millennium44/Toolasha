@@ -105,7 +105,7 @@ import {
 import { breakpointsFor, JEWELRY_EQUIPMENT_TYPES } from '../../utils/enhancement-breakpoints.js';
 import { findMaxLabyrinthLevel, defaultThreshold } from './labyrinth-level-finder.js';
 import { measureRoomLevelGains, ROOM_LEVEL_SHORTLIST_SIZE } from './labyrinth-upgrade-levels.js';
-import { roomXpPerHour } from '../combat/labyrinth-formulas.js';
+import { fillEmptySlotsFromWorn, roomXpPerHour } from '../combat/labyrinth-formulas.js';
 import { baselineDigest } from './upgrade-checkpoint.js';
 import {
     applyTalismanCandidate,
@@ -13405,7 +13405,8 @@ export function applyToEquipment(candidate, payload, dto, equipMap, targetSkill)
         // other skill that shares it. It gets a kit of its own instead, copied
         // from the one it was running, so the change lands on that skill alone.
         if (!equipMap[skillKey]) equipMap[skillKey] = { ...(dto.equipment || {}) };
-        equipMap[skillKey][slot] = payload;
+        // The new piece takes its slot, and a two-handed and a one-handed piece never both stay
+        equipMap[skillKey] = fillEmptySlotsFromWorn({ [slot]: payload }, equipMap[skillKey]);
         return;
     }
 

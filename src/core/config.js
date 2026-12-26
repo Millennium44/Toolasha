@@ -4,6 +4,7 @@
  */
 
 import settingsStorage from './settings-storage.js';
+import settingsHistory, { valuesOf } from './settings-history.js';
 import { settingsGroups } from './settings-schema.js';
 import dataManager from './data-manager.js';
 import storage from './storage.js';
@@ -113,6 +114,8 @@ class Config {
         this.settingsMap = {};
         /** Whose settings `settingsMap` holds — see loadSettings() */
         this.settingsOwner = null;
+        /** The ids that map's stored copy held, null unless every part of it was read — see _noteNewDay() */
+        this._historyStoredIds = null;
 
         // Map of setting keys to callback functions
         this.settingChangeCallbacks = {};
@@ -704,6 +707,7 @@ class Config {
                 this.settingsMap = loadedMap;
                 this.settingsOwner = characterId;
                 this.characterSettingsLoaded = false;
+                this._historyStoredIds = null;
             }
         } else {
             if (keep) {
@@ -722,6 +726,9 @@ class Config {
             // stop.
             this._mirrorReloadRecoverySetting(this.getSetting(RELOAD_RECOVERY_SETTING_KEY));
             this._adoptDeviceLivePrices(deviceLivePrices);
+            // Before the replayed writes and the listeners below, which may change settings
+            this._historyStoredIds = readability.storedIds ?? null;
+            if (this._historyStoredIds) settingsHistory.noteLoad(characterId, this.settingsMap, this._historyStoredIds);
         }
 
         this._anySettingChangeHeld += 1;
@@ -779,7 +786,79 @@ class Config {
         // when the load replays it through the setters.
         this._dirtyKeys = new Set();
         this.characterSettingsLoaded = false;
+        this._historyStoredIds = null;
         this._armReloadWatchdog();
+    }
+
+    /**
+     * Keep a settings-history copy before the first change made on a new day in a page left open past midnight:
+     * no load comes then, and a copy taken at the next one would already hold the change.
+     * Only from a map that was read whole for the character in session.
+     * @returns {void}
+     * @private
+     */
+    _noteNewDay() {
+        if (!this._historyStoredIds || !this.characterSettingsLoaded || this._heldSharedSettings) return;
+        const characterId = dataManager.getCurrentCharacterId();
+        if (!characterId || this.settingsOwner !== characterId || settingsHistory.isDayNoted(characterId)) return;
+        settingsHistory.noteNewDay(characterId, this.readStoredSettings());
+    }
+
+    /**
+     * This character's settings as stored now, with what this page changed and has not saved laid over them: the
+     * map in hand lacks what another tab changed since it was loaded.
+     * @returns {Promise<{map: Object, storedIds: string[]|null}|null>} See `settingsStorage.readStoredSettings`;
+     *   null also when no settings are in hand
+     */
+    async readStoredSettings() {
+        const characterId = dataManager.getCurrentCharacterId();
+        if (!characterId || !this.characterSettingsLoaded || this.settingsOwner !== characterId) return null;
+        if (this._heldSharedSettings) return null;
+        // The live-prices setting is kept outside the maps, and the one in hand is the device's
+        const unsaved = new Set([...this._dirtyKeys, LIVE_PRICES_SETTING_KEY]);
+        for (const inflight of this._inflightSaves) for (const id of inflight) unsaved.add(id);
+        return (await settingsStorage.readStoredSettings?.(characterId, this.settingsMap, unsaved)) ?? null;
+    }
+
+    /**
+     * The values stored now for any character, without credentials.
+     * @param {string|number} characterId
+     * @returns {Promise<Object|null>} Setting id → value; null when they could not be read
+     */
+    async storedValuesOf(characterId) {
+        // Another character's map is in no page's hand but its own
+        const own = String(dataManager.getCurrentCharacterId() ?? '') === String(characterId);
+        const now = own ? await this.readStoredSettings() : await settingsStorage.readStoredSettings(characterId);
+        return now ? valuesOf((id) => now.map[id]) : null;
+    }
+
+    /**
+     * Take out a copy kept for a change that did not run, or keep it when what is stored now does not show that.
+     * What is stored decides, not what the write answered: one reported as failed may have landed, or still land.
+     * @param {string|number} characterId
+     * @param {{at: number, reused: boolean}|null} token - From `settingsHistory.saveBefore`
+     * @param {Object} [options]
+     * @param {number} [options.timeouts] - `storage.writeTimeoutCount()` from right before the change wrote; left out
+     *   when it wrote nothing
+     * @param {boolean} [options.replaced] - See `settingsHistory.settleBefore`
+     * @param {boolean} [options.learnAfter] - Take what is stored now for what the change left
+     * @returns {Promise<void>}
+     */
+    async settleBefore(characterId, token, { timeouts, replaced = false, learnAfter = false } = {}) {
+        if (!token) return;
+        const unsure = timeouts !== undefined && storage.writeTimeoutCount?.() !== timeouts;
+        try {
+            const now = await this.storedValuesOf(characterId);
+            // After a character switch the next load says what the change left
+            const known = learnAfter && !unsure && dataManager.getCurrentCharacterId() === characterId;
+            await settingsHistory.settleBefore(characterId, token, now, {
+                unsure,
+                replaced,
+                after: (known && now) || undefined,
+            });
+        } catch (error) {
+            console.error(`[Config] Settling the copy of ${characterId}'s settings failed:`, error);
+        }
     }
 
     /**
@@ -994,6 +1073,7 @@ class Config {
     async _adoptPulledSettings() {
         const characterId = dataManager.getCurrentCharacterId();
         if (!characterId || !this.characterSettingsLoaded || this.settingsOwner !== characterId) return [];
+        this._noteNewDay();
         // Every id this client changed and has not seen stored yet is the player's newer value: the ones not yet
         // saved, and the ones in a save that is out now. Edits made from here on join the set as they happen
         const edits = new Set(this._dirtyKeys);
@@ -1310,26 +1390,59 @@ class Config {
         if (this._deferWriteDuringReload('setSetting', key, value)) return;
         const setting = this.settingsMap[key];
         if (setting) {
+            this._noteNewDay();
             this._writeSettingField(setting, value);
             if (this._heldSharedSettings) delete this._heldSharedSettings[key];
             this._markDirty(key);
             this.saveSettings();
-
-            if (key === RELOAD_RECOVERY_SETTING_KEY) {
-                this._mirrorReloadRecoverySetting(value);
-            }
-            if (key === LIVE_PRICES_SETTING_KEY) {
-                this._mirrorLivePricesSetting(value);
-            }
-
-            // Re-apply colors if color setting changed
-            if (key === 'useOrangeAsMainColor') {
-                this.applyColorSettings();
-            }
-
-            // Trigger registered callbacks for this setting
-            this._notifySettingChange(key, value);
+            this._settingWritten(key, value);
         }
+    }
+
+    /**
+     * What follows a setting's write into the map: the device mirrors, the colors and the listeners.
+     * @param {string} key - Setting key
+     * @param {*} value - The value written
+     * @returns {void}
+     * @private
+     */
+    _settingWritten(key, value) {
+        if (key === RELOAD_RECOVERY_SETTING_KEY) {
+            this._mirrorReloadRecoverySetting(value);
+        }
+        if (key === LIVE_PRICES_SETTING_KEY) {
+            this._mirrorLivePricesSetting(value);
+        }
+
+        // Re-apply colors if color setting changed
+        if (key === 'useOrangeAsMainColor' || key.startsWith('color_')) {
+            this.applyColorSettings();
+        }
+
+        // Trigger registered callbacks for this setting
+        this._notifySettingChange(key, value);
+    }
+
+    /**
+     * Set several settings as one change of the player's, in one save that names them all.
+     *
+     * Set one by one, the first save fills every id the stored map lacks from the map in hand, which by then holds
+     * the values set after it: they land as defaults filled in, and lose to any other device in a sync.
+     * @param {Array<[string, *]>} changes - Setting key and value pairs
+     * @returns {Promise<boolean>} Whether they were all stored; false with nothing changed while no map is in hand
+     */
+    async setSettings(changes) {
+        const known = changes.filter(([key]) => this.settingsMap[key]);
+        if (known.length === 0) return changes.length === 0;
+        this._noteNewDay();
+        for (const [key, value] of known) {
+            this._writeSettingField(this.settingsMap[key], value);
+            if (this._heldSharedSettings) delete this._heldSharedSettings[key];
+            this._markDirty(key);
+        }
+        const saving = this.saveSettings();
+        for (const [key, value] of known) this._settingWritten(key, value);
+        return (await saving) === true;
     }
 
     /**
@@ -1340,18 +1453,12 @@ class Config {
     setSettingValue(key, value) {
         if (this._deferWriteDuringReload('setSettingValue', key, value)) return;
         if (this.settingsMap[key]) {
+            this._noteNewDay();
             this._writeSettingField(this.settingsMap[key], value);
             if (this._heldSharedSettings) delete this._heldSharedSettings[key];
             this._markDirty(key);
             this.saveSettings();
-
-            // Re-apply color settings if this is a color setting
-            if (key.startsWith('color_')) {
-                this.applyColorSettings();
-            }
-
-            // Trigger registered callbacks for this setting
-            this._notifySettingChange(key, value);
+            this._settingWritten(key, value);
         }
     }
 
@@ -1635,20 +1742,57 @@ class Config {
     }
 
     /**
-     * Sync current settings to all other characters
-     * @returns {Promise<{success: boolean, count: number, error?: string}>} Result object
+     * Copy this character's settings onto other characters, each of whose settings are kept in its history first.
+     * @param {string[]} [targetIds] - Who receives them; every other known character when omitted
+     * @param {Iterable<string>} [modeManagedIds] - See `settingsStorage.syncSettingsToAllCharacters`
+     * @param {{goOnWithout?: (ids: string[]) => Promise<boolean>}} [options] - Asked, before anything is written, when
+     *   no copy could be kept for these characters; without it the answer is no
+     * @returns {Promise<{success: boolean, count: number, cancelled?: boolean, error?: string}>} Result object
      */
-    async syncSettingsToAllCharacters(targetIds, modeManagedIds) {
+    async syncSettingsToAllCharacters(targetIds, modeManagedIds, { goOnWithout } = {}) {
         // The map in hand is not this character's settings, or holds defaults for the device-wide ones
-        if (this.isSettingsReloading() || this.isHoldingSharedSettings()) {
-            return { success: false, count: 0, error: 'Settings are still loading. Try again in a moment.' };
-        }
+        const notInHand = () => this.isSettingsReloading() || this.isHoldingSharedSettings();
+        const loading = { success: false, count: 0, error: 'Settings are still loading. Try again in a moment.' };
+        if (notInHand()) return loading;
+        /** Character → its copy */
+        const copies = new Map();
+        let timeouts;
         try {
             const characterId = dataManager.getCurrentCharacterId();
             if (!characterId) {
                 return { success: false, count: 0, error: 'No character ID available' };
             }
             settingsStorage.setCharacterId(characterId, dataManager.getCurrentCharacterName());
+            const listed = targetIds ?? (await settingsStorage.getKnownCharacters()).map((character) => character.id);
+            const unkept = [];
+            for (const id of new Set(listed.map(String))) {
+                if (id === String(characterId)) continue;
+                const now = await settingsStorage.readStoredSettings(id);
+                // Nothing stored means nothing to come back to
+                const token = now?.storedIds
+                    ? await settingsHistory.saveBefore(
+                          id,
+                          'copy',
+                          valuesOf((setting) => now.map[setting])
+                      )
+                    : null;
+                if (token) copies.set(id, token);
+                else if (!now || now.storedIds) unkept.push(id);
+            }
+            if (unkept.length > 0 && !(await goOnWithout?.(unkept))) {
+                return {
+                    success: false,
+                    count: 0,
+                    cancelled: Boolean(goOnWithout),
+                    error: 'A copy of the settings being replaced could not be saved first.',
+                };
+            }
+            // The storage below copies from whoever is current by then
+            if (dataManager.getCurrentCharacterId() !== characterId) {
+                return { success: false, count: 0, error: 'The character changed.' };
+            }
+            if (notInHand()) return loading;
+            timeouts = storage.writeTimeoutCount?.();
             const syncedCount = await settingsStorage.syncSettingsToAllCharacters(
                 this.settingsMap,
                 targetIds,
@@ -1658,6 +1802,8 @@ class Config {
         } catch (error) {
             console.error('[Config] Failed to sync settings:', error);
             return { success: false, count: 0, error: error.message };
+        } finally {
+            for (const [id, token] of copies) await this.settleBefore(id, token, { timeouts, replaced: true });
         }
     }
 
@@ -1673,8 +1819,40 @@ class Config {
                 return { success: false, error: 'No character ID available' };
             }
             settingsStorage.setCharacterId(characterId, dataManager.getCurrentCharacterName());
-            const copied = await settingsStorage.copySettingsFromCharacter(sourceId, modeManagedIds);
+            this._noteNewDay();
+            const now = await this.readStoredSettings();
+            // Nothing stored means nothing to come back to
+            const before = now?.storedIds
+                ? await settingsHistory.saveBefore(
+                      characterId,
+                      'copy',
+                      valuesOf((id) => now.map[id])
+                  )
+                : null;
+            // The storage below answers to whoever is current by then
+            if (dataManager.getCurrentCharacterId() !== characterId) {
+                await this.settleBefore(characterId, before);
+                return { success: false, error: 'The character changed' };
+            }
+            if (!now || (now.storedIds && !before)) {
+                return {
+                    success: false,
+                    error:
+                        'Nothing was copied: a copy of this character’s current settings could not be saved first. ' +
+                        'Reload the page and try again.',
+                    notKept: true,
+                };
+            }
+            const timeouts = storage.writeTimeoutCount?.();
+            let copied = false;
+            try {
+                copied = await settingsStorage.copySettingsFromCharacter(sourceId, modeManagedIds);
+            } finally {
+                if (!copied) await this.settleBefore(characterId, before, { timeouts, replaced: true });
+            }
             if (copied) {
+                // Before the load, which would take settings the other map lacks for removed by another script
+                await settingsHistory.commitBefore(characterId, before, { replaced: true });
                 await this.loadSettings();
                 this.applyColorSettings();
             }

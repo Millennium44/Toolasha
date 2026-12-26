@@ -8,7 +8,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import { runInBackground } from '../../utils/background-work.js';
-import { resolveLoadoutTalismans, toSimTalismans } from '../../utils/talisman-bonuses.js';
+import { BELT_LOCATION, resolveLoadoutTalismans, toSimTalismans } from '../../utils/talisman-bonuses.js';
 import { resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
 import { upgradeRequirementHtml } from '../../utils/item-requirements.js';
 import { characterKey, readScoped, readScopedChecked, writeScoped } from '../../utils/character-key.js';
@@ -214,7 +214,7 @@ import { watchSimIconRefresh } from './sim-icon-refresh.js';
 import { populateSimEntitySelect } from './sim-entity-select.js';
 import { simItemLabelHtml, simCandidateLabelHtml } from './sim-item-label.js';
 import bundledLabyrinthClearRate from '../combat/labyrinth-clear-rate.js';
-import { labyrinthFloorClearLevel } from '../combat/labyrinth-formulas.js';
+import { fillEmptySlotsFromWorn, labyrinthFloorClearLevel } from '../combat/labyrinth-formulas.js';
 import { ROOM_LEVEL_SHORTLIST_SIZE, measureRoomLevelGains } from './labyrinth-upgrade-levels.js';
 import {
     createRowLevelMeasure,
@@ -6050,7 +6050,7 @@ class LabSimUI {
         }
         const targetSkill = this.panel.querySelector('#mwi-labsim-skilling-filter')?.value || null;
         const skillEquipmentMap = this._scopeSkillEquipmentMap(
-            this._buildSkillEquipmentMap(gameData),
+            this._buildSkillEquipmentMap(gameData, dto.equipment),
             this._withSkillTalismans(dto),
             targetSkill,
             gameData
@@ -12104,19 +12104,25 @@ class LabSimUI {
             const snapshot = skillingSnapshotNamed(allSnapshots, loadoutName);
             if (!snapshot?.equipment?.length) continue;
             // Same loadouts as _buildSkillEquipmentMap; an empty set is an answer (this loadout has none)
-            talismanMap[skillHrid] = toSimTalismans(
-                resolveLoadoutTalismans(snapshot.talismanIdMap, dataManager.getCharacterTalismans?.())
-            );
+            const listed = resolveLoadoutTalismans(snapshot.talismanIdMap, dataManager.getCharacterTalismans?.());
+            // Except with no belt of its own: it keeps the worn belt, and with no list of its own that belt's
+            // talismans too (not measured, and the same choice as the live tiles)
+            const hasBelt = snapshot.equipment.some((e) => e.itemHrid && e.itemLocationHrid === BELT_LOCATION);
+            if (!hasBelt && listed.length === 0) continue;
+            talismanMap[skillHrid] = toSimTalismans(listed);
         }
         return talismanMap;
     }
 
     /**
      * Build per-skill equipment map from loadout assignments.
+     * A slot a loadout leaves empty keeps the worn item, as in the room itself.
+     *
      * @param {Object} gameData
+     * @param {Object} [worn] - The editor player's equipment
      * @returns {Object} { '/skills/woodcutting': { '/equipment_types/...': { hrid, enhancementLevel } }, ... }
      */
-    _buildSkillEquipmentMap(gameData) {
+    _buildSkillEquipmentMap(gameData, worn = {}) {
         const itemDetailMap = gameData?.itemDetailMap || {};
         const allSnapshots = (loadoutSnapshot() || bundledLoadoutSnapshot).getAllSnapshots();
         const equipmentMap = {};
@@ -12139,7 +12145,7 @@ class LabSimUI {
                 if (!equipType) continue;
                 equipment[equipType] = { hrid, enhancementLevel: equip.enhancementLevel };
             }
-            equipmentMap[skillHrid] = equipment;
+            equipmentMap[skillHrid] = fillEmptySlotsFromWorn(equipment, worn, skillHrid.replace('/skills/', ''));
         }
 
         return equipmentMap;
@@ -12200,7 +12206,7 @@ class LabSimUI {
         }
 
         const crateHrids = this._getSkillingCrates();
-        const skillEquipmentMap = this._buildSkillEquipmentMap(gameData);
+        const skillEquipmentMap = this._buildSkillEquipmentMap(gameData, dto.equipment);
         this._withSkillTalismans(dto);
         const results = computeSkillingClearRatesFromEditor(roomLevel, dto, crateHrids, gameData, skillEquipmentMap);
         const targetSkill = this.panel.querySelector('#mwi-labsim-skilling-filter')?.value || null;
@@ -12387,7 +12393,7 @@ class LabSimUI {
         const crateHrids = this._getSkillingCrates();
         const targetSkill = this.panel.querySelector('#mwi-labsim-skilling-filter')?.value || null;
         const skillEquipmentMap = this._scopeSkillEquipmentMap(
-            this._buildSkillEquipmentMap(gameData),
+            this._buildSkillEquipmentMap(gameData, dto.equipment),
             this._withSkillTalismans(dto),
             targetSkill,
             gameData

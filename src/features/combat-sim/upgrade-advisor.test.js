@@ -14182,3 +14182,17 @@ describe('resuming an interrupted analysis (#548)', () => {
         expect(onRow).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('swapping a piece into a skill kit that borrowed the worn hands', () => {
+    test('an off hand clears a borrowed two-handed piece', () => {
+        const equipMap = { '/skills/milking': { '/equipment_types/two_hand': { hrid: '/items/spear' } } };
+        const payload = { hrid: '/items/eye_watch', enhancementLevel: 5 };
+        applyToEquipment(
+            { skillKey: '/skills/milking', slot: '/equipment_types/off_hand' },
+            payload,
+            { equipment: {} },
+            equipMap
+        );
+        expect(equipMap['/skills/milking']).toEqual({ '/equipment_types/off_hand': payload });
+    });
+});
