@@ -13,6 +13,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - The combat statistics window can be moved and resized, and updates while it is open.
 - Buy Missing Materials says when there is nothing to buy, and why.
 
+### Restoring a backup is safer
+
+- A large backup restored on a slow device is no longer overwritten by older data.
+- Restoring an old backup no longer deletes dungeon runs saved with a wrong date; they are corrected instead.
+- Back Up Everything now says when the file holds your GitHub token or sync passphrase.
+
 ### Go back to yesterday's settings
 
 Toollennium keeps a copy of each character's settings for every day you play. Press Settings history in Settings to see what differs from any copy and put it back. A copy is also kept right before a reset, an import, a restore, a pull or copying from another character.
