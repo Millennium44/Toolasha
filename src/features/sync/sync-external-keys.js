@@ -86,6 +86,18 @@ let lastSave = Promise.resolve(true);
 let unsaved = false;
 
 /**
+ * The record to write, given the one on disk now. Every tab of the page keeps its own registry, read once at
+ * load, so another tab may have registered or withdrawn a prefix since: its entries are learned first (the later
+ * state of each wins) and the union is written, never this tab's copy alone.
+ * @param {*} stored - The record on disk, read in the writing transaction; undefined when there is none
+ * @returns {Object} The registry to write
+ */
+function foldStored(stored) {
+    learnExternalKeyPrefixes(stored, { notify: false, trusted: true });
+    return externalKeyRecord();
+}
+
+/**
  * Write the registry as it now stands.
  *
  * Loaded first, so a registration made before the record was read cannot write
@@ -109,7 +121,7 @@ function persist() {
             const written = await storage.putAll(
                 STORE,
                 { [KEY_EXTERNAL_KEYS]: externalKeyRecord() },
-                { bypassRestoreLatch: true }
+                { bypassRestoreLatch: true, folds: { [KEY_EXTERNAL_KEYS]: foldStored }, strictFolds: true }
             );
             unsaved = written !== 1;
             if (unsaved) console.warn('[Sync] The registered key prefixes were not saved.');

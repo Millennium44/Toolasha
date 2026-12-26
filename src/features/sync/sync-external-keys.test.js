@@ -38,7 +38,14 @@ vi.mock('../../core/storage.js', () => ({
             storeState.putAllCalls.push({ name, entries, options });
             // An aborted transaction: a short count, not a throw
             if (storeState.failWrites) return 0;
-            storeState.stores[name] = { ...(storeState.stores[name] || {}), ...entries };
+            // As the real store: a folded key is merged with the copy on disk inside the write
+            const landed = Object.fromEntries(
+                Object.entries(entries).map(([key, value]) => {
+                    const fold = options?.folds?.[key];
+                    return [key, fold ? fold(storeState.stores[name]?.[key], value) : value];
+                })
+            );
+            storeState.stores[name] = { ...(storeState.stores[name] || {}), ...landed };
             return Object.keys(entries).length;
         },
     },
@@ -373,7 +380,7 @@ describe('remembered across page loads', () => {
         await registerSyncKeys({ owner: OWNER, prefixes: PREFIXES });
         await externalKeysSettled();
         const write = storeState.putAllCalls.find((call) => Object.hasOwn(call.entries, KEY_EXTERNAL_KEYS));
-        expect(write.options).toEqual({ bypassRestoreLatch: true });
+        expect(write.options).toMatchObject({ bypassRestoreLatch: true });
         expect(liveIn(write.entries[KEY_EXTERNAL_KEYS])).toEqual([...PREFIXES].sort());
     });
 
@@ -412,6 +419,31 @@ describe('remembered across page loads', () => {
         expect(liveIn(saved, 'first-script')).toEqual([...stored].sort());
         expect(liveIn(saved)).toHaveLength(EXTERNAL_PREFIX_LIMIT);
         expect(ownsKey('settings', 'firstScriptKey3_x')).toBe(true);
+    });
+
+    test('a save keeps what another tab registered and withdrew since this page loaded', async () => {
+        await registerSyncKeys({ owner: OWNER, prefixes: PREFIXES });
+        await externalKeysSettled();
+        // Another tab, which loaded the same record: one prefix withdrawn, one new, another owner registered
+        const later = Date.now() + 1000;
+        storeState.stores.settings[KEY_EXTERNAL_KEYS] = {
+            [OWNER]: {
+                prefixes: { otherScriptLive: 1, otherScriptExtra_: later },
+                removed: { otherScriptPrefs_: later },
+            },
+            'first-script': { prefixes: { firstScriptPrefs_: later }, removed: {} },
+        };
+
+        const result = await registerSyncKeys({ owner: OWNER, prefixes: ['otherScriptThird_'] });
+        expect(result).toMatchObject({ ok: true, saved: true });
+
+        const saved = storeState.stores.settings[KEY_EXTERNAL_KEYS];
+        expect(liveIn(saved)).toEqual(['otherScriptExtra_', 'otherScriptLive', 'otherScriptThird_']);
+        expect(removedIn(saved)).toEqual(['otherScriptPrefs_']);
+        expect(liveIn(saved, 'first-script')).toEqual(['firstScriptPrefs_']);
+        // and this tab carries by the same answer from here on
+        expect(ownsKey('settings', 'firstScriptPrefs_x')).toBe(true);
+        expect(ownsKey('settings', 'otherScriptPrefs_x')).toBe(false);
     });
 
     test('an unreadable record is not overwritten', async () => {
