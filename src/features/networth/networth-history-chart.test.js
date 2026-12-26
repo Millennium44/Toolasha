@@ -811,3 +811,57 @@ describe('Guild Shrines in the point tooltip', () => {
         );
     });
 });
+
+describe('where the point tooltip sits', () => {
+    const MARKER = { kind: 'setting', changes: [], step: -864, floor: [], unseparated: [] };
+
+    /** Draw it on a chart of this size, with the box measuring as given */
+    function place({ width, height, box, caretX, caretY, marker = null }) {
+        document.getElementById('mwi-nw-chart-tooltip')?.remove();
+        const holder = document.createElement('div');
+        const canvas = document.createElement('canvas');
+        holder.appendChild(canvas);
+        document.body.appendChild(holder);
+        holder.getBoundingClientRect = () => ({ width, height });
+        const sizes = [
+            vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(box[0]),
+            vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(box[1]),
+        ];
+        const snapshot = { t: 1, total: 100, gold: 100, marker };
+        getHistory.mockReturnValue([snapshot]);
+        const point = { x: 1, y: 100, _raw: snapshot };
+        networthHistoryChart._renderCustomTooltip({
+            chart: { canvas },
+            tooltip: {
+                opacity: 1,
+                caretX,
+                caretY,
+                dataPoints: [{ dataset: { label: 'Total Net Worth', data: [point] }, raw: point, dataIndex: 0 }],
+            },
+        });
+        sizes.forEach((spy) => spy.mockRestore());
+        const el = document.getElementById('mwi-nw-chart-tooltip');
+        return { el, left: parseFloat(el.style.left), top: parseFloat(el.style.top) };
+    }
+
+    test('stays right of the point where it fits, and left of it at the right edge', () => {
+        expect(place({ width: 1300, height: 500, box: [300, 200], caretX: 100, caretY: 250 }).left).toBe(112);
+        expect(place({ width: 1300, height: 500, box: [300, 200], caretX: 1290, caretY: 250 }).left).toBe(978);
+    });
+
+    test('never leaves the chart when neither side has room', () => {
+        const { left, top } = place({ width: 350, height: 150, box: [300, 200], caretX: 180, caretY: 75 });
+        expect(left).toBe(0);
+        expect(top).toBe(0);
+    });
+
+    test('is capped to the chart, and the setting-change sentences wrap', () => {
+        expect(place({ width: 1300, height: 500, box: [300, 200], caretX: 9, caretY: 9 }).el.style.maxWidth).toBe(
+            '380px'
+        );
+        const { el } = place({ width: 320, height: 500, box: [300, 200], caretX: 9, caretY: 9, marker: MARKER });
+        expect(el.style.maxWidth).toBe('320px');
+        const line = [...el.querySelectorAll('div')].find((d) => d.textContent.startsWith('◆ Setting change'));
+        expect(line.closest('[style*="white-space: normal"], [style*="white-space:normal"]')).not.toBeNull();
+    });
+});

@@ -223,6 +223,7 @@ describe('feature registry gates', () => {
         ['popOutChat', 'chat_popOut'],
         ['mentionTracker', 'chat_mentionTracker'],
         ['partyBadgeSplit', 'chat_partyBadgeSplit'],
+        ['whisperBack', 'chat_whisperBack'],
         ['alchemyProfitDisplay', 'alchemy_profitDisplay'],
         ['outputTotals', 'actionPanel_outputTotals'],
         ['craftingPlan', 'actionPanel_bestCraftingPlan'],

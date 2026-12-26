@@ -8,6 +8,7 @@ import {
     MIN_REAL_CASTS,
     MEAN_PER_CAST_TOLERANCE_PCT,
 } from './labyrinth-uptime-harness.js';
+import pyreHunter from '../../utils/__fixtures__/labyrinth-pyre-hunter-bleed.json';
 
 /** A tick payload for the monster (index 0) attacking the player (index 0). */
 function tick(at, atk, ability, playerHP) {
@@ -137,6 +138,59 @@ describe('extractMonsterAttacks — damage-counter path', () => {
         expect(byAbility['/abilities/firestorm']).toMatchObject({ casts: 1, hits: 0, misses: 0, damage: 0 });
         expect(byAbility['/abilities/smoke_burst']).toMatchObject({ casts: 1, hits: 1, damage: 100 });
         expect(byAbility.damageOverTime).toBeUndefined();
+    });
+
+    test('after a parry, hits that land on the tick of their own swing keep their own label', () => {
+        const ticks = [
+            dtick(0, 0, '/abilities/firestorm', 1000, 0),
+            dtick(3000, 1, '/abilities/smoke_burst', 1000, 0), // firestorm swings, parried: no splat
+            dtick(6000, 2, '/abilities/fireball', 900, 1), // smoke_burst swings and lands for 100
+            dtick(9000, 3, '/abilities/firestorm', 860, 2), // fireball swings and lands for 40
+        ];
+        const { byAbility } = extractMonsterAttacks(ticks);
+        expect(byAbility['/abilities/firestorm']).toMatchObject({ casts: 1, hits: 0, damage: 0 });
+        expect(byAbility['/abilities/smoke_burst']).toMatchObject({ casts: 1, hits: 1, damage: 100 });
+        expect(byAbility['/abilities/fireball']).toMatchObject({ casts: 1, hits: 1, damage: 40 });
+    });
+
+    test('a recorded lab fight with parries files every hit under the swing it came with', () => {
+        // Every splat in this recording arrives on the tick of its own swing, so the damage per
+        // ability can be counted straight off the messages, with no queue at all
+        const direct = {};
+        let label = null;
+        let atk = null;
+        let splats = null;
+        let health = null;
+        for (const { type, payload } of pyreHunter.ticks) {
+            if (type === 'new_battle') {
+                atk = payload.monsters[0].attackAttemptCounter;
+                label = payload.monsters[0].preparingAbilityHrid || 'autoAttack';
+                splats = payload.players[0].damageSplatCounter;
+                health = payload.players[0].currentHitpoints;
+                continue;
+            }
+            const monster = payload.mMap?.[0];
+            const player = payload.pMap?.[0];
+            if (player && player.dmgCounter > splats) {
+                expect(monster.atkCounter - atk).toBe(player.dmgCounter - splats);
+                direct[label] = (direct[label] || 0) + Math.max(0, health - player.cHP);
+            }
+            if (monster) {
+                atk = monster.atkCounter;
+                if (monster.abilityHrid) label = monster.abilityHrid;
+                else if (monster.isAutoAtk) label = 'autoAttack';
+            }
+            if (player) {
+                splats = player.dmgCounter;
+                health = player.cHP;
+            }
+        }
+        const { byAbility } = extractMonsterAttacks(pyreHunter.ticks);
+        const filed = Object.entries(byAbility).filter(([, record]) => record.damage > 0);
+        expect(direct['/abilities/steady_shot']).toBeGreaterThan(0);
+        expect(Object.fromEntries(filed.map(([name, record]) => [name, record.damage]))).toEqual(
+            Object.fromEntries(Object.entries(direct).filter(([, damage]) => damage > 0))
+        );
     });
 
     test('a swing whose hit arrives in a delayed frame, past the parry window, still takes its hit', () => {
