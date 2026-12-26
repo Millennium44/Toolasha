@@ -586,6 +586,39 @@ describe('compareRecording in trial mode', () => {
         expect(report.players.Moo.ours).toBe(50);
     });
 
+    it('a reflect cast does not carry across a tier rollover to the slot’s new occupant', () => {
+        // Moo casts Spike Shell from slot 1, then tier 2 deals slot 1 to Tib well inside the
+        // 33 s window. Tib is hurt in a tick nothing else can place: no reflect is his, so the
+        // two present share it
+        const report = compareRecording(
+            [
+                newGuildBattle(), // tier 1: index 0 = Tib, index 1 = Moo
+                guildWarmup(0),
+                guildTick({ 1: { cHP: 900, cMP: 800, abilityHrid: '/abilities/spike_shell' } }, {}, 50),
+                newGuildBattle({
+                    players: [
+                        { character: { id: 102, name: 'Moo' }, currentHitpoints: 900, currentManapoints: 800 },
+                        { character: { id: 101, name: 'Tib' }, currentHitpoints: 1000, currentManapoints: 500 },
+                    ],
+                }),
+                guildTick(
+                    { 0: { cHP: 900, cMP: 800, atkCounter: 0 }, 1: { cHP: 1000, cMP: 500, atkCounter: 0 } },
+                    {},
+                    200
+                ),
+                guildTick(
+                    { 0: { cHP: 900, cMP: 800, atkCounter: 0 }, 1: { cHP: 950, cMP: 500, atkCounter: 0 } },
+                    { 0: { cHP: 9900, dmgCounter: 1 } },
+                    300
+                ),
+            ],
+            { mode: 'trial' }
+        );
+
+        expect(report.players.Tib.ours).toBe(50);
+        expect(report.players.Moo.ours).toBe(50);
+    });
+
     it('personal mode is unaffected: no roster import, no trial stats, plain new_battle/battle_updated', () => {
         const report = compareRecording([
             newBattle(),

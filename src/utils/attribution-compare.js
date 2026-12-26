@@ -104,11 +104,16 @@ const SYNTHETIC_TICK_MS = 100;
  * are the two facts actually worth sharing, and are imported rather than
  * retyped.
  *
- * @returns {{note: function(Object, number): void, at: function(string, number): (string|null)}}
+ * @returns {{note: function(Object, number): void, at: function(string, number): (string|null),
+ *   clear: function(): void}}
  */
 function newReflectTracker() {
-    const casts = {};
+    let casts = {};
     return {
+        /** Forget every cast: a new wave deals the slots to other people */
+        clear() {
+            casts = {};
+        },
         /** @param {Object} pMap - This tick's players @param {number} now - Replay clock */
         note(pMap, now) {
             for (const [index, unit] of Object.entries(pMap || {})) {
@@ -583,6 +588,7 @@ export function compareRecording(ticks, { maxSamples = MAX_SAMPLES, mode = 'pers
                 obs.dmg = {};
                 obs.hp = {};
                 obs.lastSwingTick = {};
+                reflectTracker.clear();
             }
             battles += 1;
             sawBattle = true;
