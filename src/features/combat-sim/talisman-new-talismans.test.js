@@ -21,8 +21,10 @@ import {
     talismanResultNote,
     talismanRowNote,
     talismanRunNote,
+    talismanConflictKeys,
 } from './talisman-upgrade-candidates.js';
-import { testRulesUnpricedNames } from './upgrade-advisor.js';
+import { applyCandidateToDTO, testRulesUnpricedNames } from './upgrade-advisor.js';
+import Player from './engine/player.js';
 
 const BASIC = '/items/basic_talisman_core';
 const ADVANCED = '/items/advanced_talisman_core';
@@ -182,6 +184,36 @@ describe('the rows', () => {
         const dto = applyTalismanCandidate({ equipment: {} }, rows[0]);
         expect(dto.talismans).toHaveLength(2);
         expect(dto.talismans[0].modifiers[0].share).toBeGreaterThan(0);
+    });
+
+    test('the shares reach the sim player through the advisor, and the rows exclude each other', async () => {
+        const inputs = inputsFor(await plan(2), 2, [HELD]);
+        const rows = generateTalismanCandidates(DTO, gameData, inputs, { isSelf: true });
+        expect(rows).toHaveLength(3);
+        const dto = applyCandidateToDTO({ hrid: 'player1', equipment: {} }, rows[1]);
+        const player = Player.createFromDTO(
+            structuredClone({
+                ...dto,
+                staminaLevel: 1,
+                intelligenceLevel: 1,
+                attackLevel: 1,
+                meleeLevel: 1,
+                defenseLevel: 1,
+                rangedLevel: 1,
+                magicLevel: 1,
+                equipment: {},
+                food: [null, null, null],
+                drinks: [null, null, null],
+                abilities: [],
+                houseRooms: {},
+            })
+        );
+        expect(player.talismans).toEqual(dto.talismans);
+        expect(player.talismans[0].modifiers.every((m) => m.share > 0 && m.share < 1)).toBe(true);
+        for (const other of [rows[0], rows[2]]) {
+            const keys = talismanConflictKeys(rows[1]);
+            expect(talismanConflictKeys(other).some((key) => keys.includes(key))).toBe(true);
+        }
     });
 
     test('one held talisman in a 3-slot belt keeps its row and gets both new ones; a full belt gets neither', async () => {
