@@ -107,6 +107,22 @@ describe('a backup restored in one tab, with another open', () => {
         expect(late).toHaveBeenCalledTimes(1);
     });
 
+    test('a restore this page stopped waiting for still says to reload once it has ended', async () => {
+        const other = await openTab();
+        const told = vi.fn();
+        other.storage.restoreTabs.onRestored(told);
+        const mine = await openTab();
+        const restore = await mine.storage.restoreTabs.announce(['settings']);
+        // Nothing heard for too long: given up on
+        for (const id of [...other.storage.restoreTabs._theirs.keys()]) other.storage.restoreTabs._release(id);
+        await restore.landed('settings', ['k']);
+        await wait(10);
+        expect(told).not.toHaveBeenCalled();
+        await restore.end();
+        await wait(10);
+        expect(told).toHaveBeenCalledTimes(1);
+    });
+
     test('a save at any moment of the restore, from any tab, does not end up over it', async () => {
         for (let round = 0; round < 25; round += 1) {
             seed = round + 1;

@@ -295,7 +295,11 @@ export class RestoreTabs {
         } else if (message?.type === 'landed' && Array.isArray(message.keys)) {
             this._latch(message.store, message.keys);
             this._theirs.get(message.id)?.heard();
-        } else if (message?.type === 'end') this._release(message.id);
+        } else if (message?.type === 'end') {
+            this._release(message.id);
+            // One given up on as silent has nothing left to release, and may have written since
+            this._tell();
+        }
     }
 
     /**
