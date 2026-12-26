@@ -10,9 +10,11 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ navigate: vi.fn(), enabled: true }));
+const mocks = vi.hoisted(() => ({ navigate: vi.fn(), enabled: true, listings: [], rowIds: new Map() }));
 
 vi.mock('../../core/config.js', () => ({ default: { getSetting: () => mocks.enabled } }));
+vi.mock('../../core/data-manager.js', () => ({ default: { getMarketListings: () => mocks.listings } }));
+vi.mock('../../utils/listing-row-ids.js', () => ({ listingIdsByRow: () => mocks.rowIds }));
 vi.mock('../../utils/marketplace-tabs.js', () => ({
     navigateToMarketplace: mocks.navigate,
     navigateToMyListings: vi.fn(),
@@ -53,6 +55,8 @@ function refreshButton() {
 beforeEach(() => {
     mocks.navigate.mockClear();
     mocks.enabled = true;
+    mocks.listings = [];
+    mocks.rowIds = new Map();
     drawMyListings([
         { hrid: '/items/plank', id: 'a' },
         { hrid: '/items/sword', level: 5, id: 'b' },
@@ -95,6 +99,26 @@ describe('the Refresh button', () => {
         refreshButton().click();
 
         expect(refreshNavigator.getSessionProgress().total).toBe(1);
+    });
+
+    test('works with listing prices switched off, when no row is stamped', () => {
+        // market_showListingPrices off: listing-price-display never runs, so the rows carry only the game's keys
+        drawMyListings([]);
+        const rows = [0, 1, 2].map(() => document.querySelector('tbody').appendChild(document.createElement('tr')));
+        mocks.rowIds = new Map([
+            [rows[0], '902'],
+            [rows[1], '901'],
+        ]);
+        mocks.listings = [
+            { id: 901, itemHrid: '/items/plank', enhancementLevel: 0, isSell: true },
+            { id: 902, itemHrid: '/items/sword', enhancementLevel: 5, isSell: false },
+        ];
+        refreshButton().click();
+
+        expect(mocks.navigate).toHaveBeenCalledWith('/items/sword', 5);
+        expect(refreshNavigator.getSessionProgress()).toMatchObject({ total: 2, current: { listingId: '902' } });
+        refreshNavigator.advanceSession();
+        expect(mocks.navigate).toHaveBeenLastCalledWith('/items/plank', 0);
     });
 
     test('a second cycle resumes at the listing after the one it stopped on', () => {

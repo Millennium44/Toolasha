@@ -141,4 +141,23 @@ describe('a character switch landing inside the stored-reroll-data read', () => 
         questsHandler({ endCharacterQuests: [{ id: 88, coinRerollCount: 2, cowbellRerollCount: 0, goalCount: 5 }] });
         expect(taskRerollTracker.taskRerollData.get(88)).toMatchObject({ coinRerollCount: 2 });
     });
+
+    test("a late task message from the departing character's socket is not saved under the arriving one", async () => {
+        const live = { label: 'char2' };
+        dataManagerMock.characterId = 'char2';
+        dataManagerMock.isFromInitializedCharacter = (context) => context?.socket === live;
+        try {
+            await taskRerollTracker.initialize();
+            const questsHandler = wsMock.handlers.get('quests_updated');
+            const quest = (id) => ({ id, coinRerollCount: 2, cowbellRerollCount: 0, goalCount: 5 });
+
+            questsHandler({ endCharacterQuests: [quest(91)] }, { socket: { label: 'char1' } });
+            expect(taskRerollTracker.taskRerollData.has(91)).toBe(false);
+
+            questsHandler({ endCharacterQuests: [quest(92)] }, { socket: live });
+            expect(taskRerollTracker.taskRerollData.has(92)).toBe(true);
+        } finally {
+            delete dataManagerMock.isFromInitializedCharacter;
+        }
+    });
 });

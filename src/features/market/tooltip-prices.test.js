@@ -4105,6 +4105,20 @@ describe('the craft routes under "Instead of selling"', () => {
         root.remove();
     });
 
+    test('beside a winning alchemy line, craft lines get the same smaller, indented text', async () => {
+        craftState.routes = [craftRoute()];
+        const root = tooltip(true);
+        const selling = root.querySelector('.mwi-alchemy-instead-selling');
+        selling.innerHTML = tooltipPrices.buildInsteadOfSellingHTML(99, [
+            { actionType: 'transmute', valuePerUnit: 200, margin: 101, secondsPerUnit: 10, timeCostPerUnit: 0 },
+        ]);
+        await tooltipPrices.injectCraftInsteadOfSellingDisplay(root, '/items/cheese', 'Cheese');
+        const alchemyLine = [...selling.querySelectorAll('[title]')].find((el) => el.textContent.includes('Transmute'));
+        expect(selling.querySelector('.mwi-craft-instead-lines').parentElement).toBe(alchemyLine.parentElement);
+        expect(alchemyLine.parentElement.style.fontSize).toBe('0.9em');
+        root.remove();
+    });
+
     test('with no selling section it draws its own, once, when the routes are worked out', async () => {
         craftState.pending = true;
         craftState.settled = [craftRoute()];

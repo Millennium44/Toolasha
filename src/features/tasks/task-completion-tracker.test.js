@@ -51,6 +51,8 @@ const storageMock = vi.hoisted(() => {
 
 const game = vi.hoisted(() => ({
     charId: 'cow1',
+    /** The socket the current character is on, as data-manager binds it */
+    socket: null,
     clientData: {
         combatMonsterDetailMap: { '/monsters/jungle_sprite': { name: 'Jungle Sprite' } },
         actionDetailMap: { '/actions/milking/cow': { name: 'Cow', type: '/action_types/milking' } },
@@ -60,12 +62,20 @@ const game = vi.hoisted(() => ({
 
 vi.mock('../../core/storage.js', () => ({ default: storageMock }));
 
-vi.mock('../../core/websocket.js', () => ({ default: { on: vi.fn(), off: vi.fn() } }));
+const wire = vi.hoisted(() => ({ handlers: new Map() }));
+
+vi.mock('../../core/websocket.js', () => ({
+    default: {
+        on: vi.fn((type, handler) => wire.handlers.set(type, handler)),
+        off: vi.fn((type) => wire.handlers.delete(type)),
+    },
+}));
 
 vi.mock('../../core/data-manager.js', () => ({
     default: {
         getCurrentCharacterId: () => game.charId,
         getInitClientData: () => game.clientData,
+        isFromInitializedCharacter: (context) => !game.socket || context?.socket === game.socket,
         get characterQuests() {
             return game.quests;
         },
@@ -233,6 +243,32 @@ describe('telling a completion from everything else', () => {
         expect(isReroll(before, questSnapshot(quest({ cowbellRerollCount: 1 })))).toBe(true);
         expect(isReroll(before, questSnapshot(quest({ actionHrid: '/actions/foraging/egg' })))).toBe(true);
         expect(isReroll(before, questSnapshot(quest({ goalCount: 400 })))).toBe(true);
+    });
+});
+
+describe('claims off the wire', () => {
+    afterEach(() => {
+        tracker.cleanup();
+        game.socket = null;
+    });
+
+    test("a late claim from the departing character's socket is not booked under the arriving one", async () => {
+        const oldSocket = { id: 'old' };
+        const newSocket = { id: 'new' };
+        await tracker.initialize();
+        const deliver = wire.handlers.get('quests_updated');
+
+        // The switch has finished: the arriving character is current, on its own socket
+        tracker.forget();
+        game.charId = 'cow2';
+        game.socket = newSocket;
+        await tracker.load();
+
+        deliver({ endCharacterQuests: [claimed({ id: 101 })] }, { socket: oldSocket });
+        expect(tracker.entries).toEqual([]);
+
+        deliver({ endCharacterQuests: [claimed({ id: 202 })] }, { socket: newSocket });
+        expect(tracker.entries.map((row) => row.questId)).toEqual([202]);
     });
 });
 

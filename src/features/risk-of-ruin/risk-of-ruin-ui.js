@@ -930,13 +930,14 @@ class RiskOfRuinUI {
                 startLevel,
                 protectFrom,
                 blessedTea: enhancingParams.teas.blessed,
+                teas: enhancingParams.teas,
                 guzzlingBonus: enhancingParams.guzzlingBonus,
                 blessedTeaBonus: enhancingParams.blessedTeaBonus,
                 conservation: enhancingParams.conservation,
             });
             if (enhancementModel?.error === 'incomplete-prices') {
                 status.textContent =
-                    'Cannot estimate risk: an enhancement material or protection item has no known price.';
+                    'Cannot estimate risk: an enhancement material, protection item or tea has no known price.';
                 return;
             }
             if (!enhancementModel) {
@@ -958,6 +959,7 @@ class RiskOfRuinUI {
                 mode: 'enhancement',
                 perLevelOutcomeDistributions: enhancementModel.perLevelOutcomeDistributions,
                 costPerAttempt: enhancementModel.costPerAttempt,
+                teaCostPerAttempt: enhancementModel.teaCostPerAttempt,
                 protectionCostOnFailure: enhancementModel.protectionCostOnFailure,
                 protectionKeepChance: enhancementModel.protectionKeepChance,
                 startLevel,
@@ -1416,6 +1418,7 @@ class RiskOfRuinUI {
         {
             perLevelOutcomeDistributions,
             costPerAttempt,
+            teaCostPerAttempt = 0,
             protectionCostOnFailure,
             protectionKeepChance = 0,
             startLevel,
@@ -1443,8 +1446,11 @@ class RiskOfRuinUI {
             .join('');
 
         const rows2 = [
-            `<div><strong>Cost per attempt (materials, every attempt):</strong> ${fmtGold(costPerAttempt)}</div>`,
+            `<div><strong>Cost per attempt (materials${teaCostPerAttempt > 0 ? ' and tea' : ''}, every attempt):</strong> ${fmtGold(costPerAttempt)}</div>`,
         ];
+        if (teaCostPerAttempt > 0) {
+            rows2.push(`<div>Tea (hourly cost spread per attempt): ${fmtGold(teaCostPerAttempt)}</div>`);
+        }
         if (protectionCostOnFailure > 0) {
             rows2.push(
                 `<div><strong>Protection cost (charged only on a protected failure):</strong> ${fmtGold(protectionCostOnFailure)}</div>`

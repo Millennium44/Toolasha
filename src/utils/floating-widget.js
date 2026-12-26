@@ -49,6 +49,7 @@ function shieldFromDrag(element) {
  * @param {string|null} options.positionKey - Settings key, or null for no memory
  * @param {{left: number, top: number}|null} options.position - Restored position
  * @param {Function} options.onMove - Called with the new position once a drag ends
+ * @returns {Function} Stops following window resizes
  */
 function makeWidgetDraggable(element, { positionKey, position, onMove }) {
     const applyPosition = (left, top) => {
@@ -66,6 +67,15 @@ function makeWidgetDraggable(element, { positionKey, position, onMove }) {
         setTimeout(() => applyPosition(position.left, position.top), 0);
     }
 
+    // A window that shrank or turned leaves a placed widget outside it, where it cannot be dragged back. Display
+    // only: the saved position stays what the player chose. One never placed holds to its right edge by itself.
+    const onWindowResize = () => {
+        const left = parseFloat(element.style.left);
+        const top = parseFloat(element.style.top);
+        if (Number.isFinite(left) && Number.isFinite(top)) applyPosition(left, top);
+    };
+    window.addEventListener('resize', onWindowResize);
+
     element.style.cursor = 'move';
     // Pointer events so a finger works too; mousedown never fires on a
     // touchscreen, and touch-action:none stops the browser claiming the gesture
@@ -79,12 +89,18 @@ function makeWidgetDraggable(element, { positionKey, position, onMove }) {
         const grabX = event.clientX - rect.left;
         const grabY = event.clientY - rect.top;
 
-        const onPointerMove = (move) => applyPosition(move.clientX - grabX, move.clientY - grabY);
+        let moved = false;
+        const onPointerMove = (move) => {
+            moved = true;
+            applyPosition(move.clientX - grabX, move.clientY - grabY);
+        };
         const onPointerUp = () => {
             document.removeEventListener('pointermove', onPointerMove);
             document.removeEventListener('pointerup', onPointerUp);
             document.removeEventListener('pointercancel', onPointerUp);
-            if (element.dataset.toolashaDocked === 'true') return;
+            // A press that went nowhere is not a new place: saving it would replace the saved position with
+            // wherever a smaller window has the widget now
+            if (!moved || element.dataset.toolashaDocked === 'true') return;
             const final = element.getBoundingClientRect();
             const left = final.left;
             const top = final.top;
@@ -96,6 +112,8 @@ function makeWidgetDraggable(element, { positionKey, position, onMove }) {
         document.addEventListener('pointerup', onPointerUp);
         document.addEventListener('pointercancel', onPointerUp);
     });
+
+    return () => window.removeEventListener('resize', onWindowResize);
 }
 
 /**
@@ -261,7 +279,7 @@ export function createFloatingWidget({
     row.append(status, extras, main, gear, close);
     element.append(row, settings);
 
-    makeWidgetDraggable(element, { positionKey, position, onMove });
+    const stopFollowingWindow = makeWidgetDraggable(element, { positionKey, position, onMove });
 
     const widget = {
         element,
@@ -306,6 +324,7 @@ export function createFloatingWidget({
         },
         /** Take the widget off the page */
         remove() {
+            stopFollowingWindow();
             element.remove();
         },
     };

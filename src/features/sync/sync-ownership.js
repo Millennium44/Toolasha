@@ -724,6 +724,44 @@ export function learnExternalKeyPrefixes(record, { notify = true, trusted = fals
 }
 
 /**
+ * Take back this page's registrations that another tab's saved ones rule out. Each tab checks a new prefix against
+ * its own copy of the registry, so two tabs can each accept overlapping prefixes for different owners; the one
+ * already saved stands. Run after the saved record has been learned, so a removal newer than either has landed.
+ * Only registrations the saved record does not hold are taken back.
+ * @param {*} stored - The registry record on disk
+ * @returns {Array<{owner: string, prefix: string, reason: string}>} What was taken back, and why
+ */
+export function dropPrefixesOverlappingSaved(stored) {
+    const saved = [];
+    if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+        for (const owner of Object.keys(stored)) {
+            for (const { prefix, live } of readOwnerEntries(stored[owner])) if (live) saved.push({ owner, prefix });
+        }
+    }
+    const dropped = [];
+    for (const [owner, entries] of externalEntries) {
+        for (const [prefix, entry] of entries) {
+            if (!entry.live || saved.some((held) => held.owner === owner && held.prefix === prefix)) continue;
+            const clash = saved.find(
+                (held) =>
+                    held.owner !== owner &&
+                    externalEntries.get(held.owner)?.get(held.prefix)?.live &&
+                    (held.prefix.startsWith(prefix) || prefix.startsWith(held.prefix))
+            );
+            if (!clash) continue;
+            // Back to what the disk holds for it: a removal, or nothing
+            const before = readOwnerEntries(stored[owner]).find((held) => held.prefix === prefix);
+            if (before) entries.set(prefix, { live: false, at: before.at });
+            else entries.delete(prefix);
+            dropped.push({ owner, prefix, reason: `overlaps "${clash.prefix}", registered by ${clash.owner}` });
+        }
+        if (entries.size === 0) externalEntries.delete(owner);
+    }
+    if (dropped.length > 0) settle();
+    return dropped;
+}
+
+/**
  * Ownership as it stands now, frozen: the registry record and an `owns` that
  * answers from the registered prefixes of this moment, whatever registers or
  * withdraws afterwards.
@@ -926,6 +964,7 @@ export default {
     addExternalKeyPrefixes,
     removeExternalKeyPrefixes,
     learnExternalKeyPrefixes,
+    dropPrefixesOverlappingSaved,
     externalKeyPrefixes,
     externalKeyRecord,
     onExternalKeyPrefixesChange,

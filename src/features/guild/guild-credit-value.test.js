@@ -3805,6 +3805,31 @@ describe('the shrine cost block keeps up with the modal', () => {
         expect(missingButton(modal)).toBeUndefined();
     });
 
+    test('the bid cost and the bid sort use the cheapest item to bid for, not one of the three cheapest asks', () => {
+        const converts = [{ creditItemHrid: CREDIT, itemCount: 1, creditCount: 10 }];
+        const items = game.clientData.itemDetailMap;
+        for (const [i, name] of ['Ore A', 'Ore B', 'Wide Spread'].entries()) {
+            items[`/items/${i}`] = { name, guildCreditConversions: converts };
+        }
+        game.prices['/items/0'] = { ask: 110, bid: 95 };
+        game.prices['/items/1'] = { ask: 120, bid: 98 };
+        game.prices['/items/2'] = { ask: 200, bid: 50 };
+        hold(0);
+        const modal = buildShrineModal(100);
+        game.observers['GuildPanel_guildModalContent'](modal);
+
+        const cells = (row) => [...row.children].map((cell) => cell.textContent.trim());
+        const rows = () => [...modal.querySelectorAll('.mwi-shrine-cost tbody tr')];
+        // 100 credits: ten Blue Bars at 100 to buy outright, ten Wide Spread at 50 to bid for
+        expect(cells(rows()[0]).slice(2)).toEqual(['10', '5', '1.0K', '500']);
+        expect(cells(rows().at(-1)).slice(1)).toEqual(['1.0K', '500']);
+        expect(cells(rows()[1])[0]).toContain('Blue Bar');
+
+        [...modal.querySelectorAll('.mwi-shrine-cost th')].find((th) => th.textContent === 'Bid cost').click();
+        expect(cells(rows()[1])[0]).toContain('Wide Spread');
+        expect(cells(rows()[2])[0]).toContain('Blue Bar');
+    });
+
     test('the button appears when the game restates the next level cost', async () => {
         // The reported sequence: the block renders with nothing missing, the
         // upgrade goes through, and the modal starts stating a cost the
