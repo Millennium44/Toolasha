@@ -8,6 +8,45 @@
 import { afterAll, vi } from 'vitest';
 
 /**
+ * Web Locks held by one test file are kept away from every other file.
+ *
+ * Node's `navigator.locks` is one lock manager for the whole process, worker threads included, and the suite runs
+ * its files on threads. In a browser that sharing is the point (two tabs of one origin); here it made unrelated
+ * files that save settings wait for each other's `toolasha-settings-write`, so a save could still be queued when a
+ * test on fake timers looked for its result, and then land inside the next test. Each file gets names of its own.
+ */
+{
+    const SCOPE = Symbol.for('toolasha.test.lockScope');
+    const proto = Object.getPrototypeOf(globalThis.navigator?.locks ?? {});
+    if (typeof proto?.request === 'function') {
+        // On a thread the globals outlive the file: patched once, with only the scope renewed per file
+        globalThis[SCOPE] = `${process.pid}:${Math.random().toString(36).slice(2)}:`;
+        if (!proto.request[SCOPE]) {
+            const { request, query } = proto;
+            const own = (locks) =>
+                locks
+                    .filter((lock) => lock.name.startsWith(globalThis[SCOPE]))
+                    .map(({ name, mode, clientId }) => ({
+                        name: name.slice(globalThis[SCOPE].length),
+                        mode,
+                        clientId,
+                    }));
+            proto.request = function scopedRequest(name, ...rest) {
+                const callback = rest.pop();
+                return request.call(this, `${globalThis[SCOPE]}${name}`, ...rest, (lock) =>
+                    callback(lock && { name: String(name), mode: lock.mode })
+                );
+            };
+            proto.request[SCOPE] = true;
+            proto.query = async function scopedQuery() {
+                const { held, pending } = await query.call(this);
+                return { held: own(held), pending: own(pending) };
+            };
+        }
+    }
+}
+
+/**
  * happy-dom's MutationObserver stops delivering after a garbage collection.
  *
  * `MutationObserverListener` hands the observed node its report callback inside
