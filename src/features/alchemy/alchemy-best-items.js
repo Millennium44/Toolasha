@@ -11,8 +11,9 @@
  */
 
 import config from '../../core/config.js';
+import { resolveActionContext } from '../../utils/action-context.js';
 import dataManager from '../../core/data-manager.js';
-import { buysFromProfitData, catalystBound, otherCatalysts } from '../../utils/alchemy-buys.js';
+import { buysFromProfitData, catalystBound, otherCatalysts, watchBuys } from '../../utils/alchemy-buys.js';
 import { heldCoversBuy, HELD_STOCK_HOURS } from '../../utils/held-stock.js';
 import storage from '../../core/storage.js';
 import marketAPI from '../../api/marketplace.js';
@@ -265,6 +266,8 @@ const INVENTORY_REDRAW_MS = 400;
 const CHECK_PROGRESS_INTERVAL_MS = 250;
 /** How long the own-stock sweep and the retransmute figures work before handing the browser a frame */
 const WORK_SLICE_MS = 10;
+/** Rows bounded between two looks at the clock */
+const CAP_CHUNK_ROWS = 10;
 
 /** The sort modes that rank by a whole decompose chain */
 /** How long market updates are held before the open table re-ranks, so a burst is one re-rank */
@@ -1052,13 +1055,12 @@ class AlchemyBestItems {
     }
 
     /**
-     * What a row has to buy per hour, for the volume cap. A retransmute plan's extra attempts take time of their own,
-     * so the same first attempts are spread over more of it.
+     * What a row has to buy per running hour, for the volume cap, its retransmute plan's extra attempts counted.
      * @param {Object} entry - A ranking row
      * @returns {ReturnType<typeof buysFromProfitData>}
      */
     rowBuys(entry) {
-        return buysFromProfitData(entry.profitData, 1 + (entry.retransmute?.extraHours || 0));
+        return buysFromProfitData(entry.profitData, entry.retransmute);
     }
 
     /**
@@ -1081,18 +1083,20 @@ class AlchemyBestItems {
     }
 
     /**
-     * One row bounded by market volume. Retransmuting is the player's choice, so where the volume left it worth less than
-     * selling every output, the row goes back to that.
+     * Where the catalyst is what cannot be bought, the other catalysts and none are held to the market too, and the
+     * best is the answer: the catalyst was picked before any limit.
      * @param {Object} entry - A ranking row
+     * @param {Object} first - `entry` as {@link capRowAsAssumed} answered it
+     * @param {Object} pass - From {@link catalystPass}
+     * @param {() => (Promise<void>|null)} breathe - Hands the page a turn when this stretch of work has run long
      * @returns {Promise<Object>}
      */
-    async capRow(entry) {
-        const first = await this.capRowAsAssumed(entry);
-        if (!catalystBound(first.liquidityLimit)) return first;
-        // The catalyst was picked before any limit: another one, or none, may now earn more
+    async capRowOnOtherCatalysts(entry, first, pass, breathe) {
         let best = first;
         for (const hrid of otherCatalysts(entry.action, entry.profitData?.winningCatalystHrid || null)) {
-            const other = this.rowOnCatalyst(entry, hrid);
+            const pause = breathe();
+            if (pause) await pause;
+            const other = this.rowOnCatalyst(entry, hrid, pass);
             if (!other) continue;
             const held = await this.capRowAsAssumed(other);
             if (held.profitPerHour > best.profitPerHour) {
@@ -1104,21 +1108,58 @@ class AlchemyBestItems {
     }
 
     /**
+     * What one bounding pass shares between its rows' other catalysts: the gear and drinks, read once, and the rows
+     * already worked out under the same prices and setup, so a repaint solves nothing twice.
+     * @returns {{actionContext: Object|null, rows: Map<string, Object|null>}}
+     */
+    catalystPass() {
+        let actionContext = null;
+        try {
+            actionContext = resolveActionContext('/action_types/alchemy');
+        } catch {
+            // The calculator resolves its own, as in the sweep
+        }
+        const stamp = [alchemyRankingKey(), marketAPI.priceVersion, retransmuteGoldRate(), this.shopPricesOn()].join(
+            '|'
+        );
+        if (this.catalystRows?.stamp !== stamp) this.catalystRows = { stamp, rows: new Map() };
+        return { actionContext, rows: this.catalystRows.rows };
+    }
+
+    /**
      * A row worked out again on another catalyst, valued the way the row was.
      * @param {Object} entry - A ranking row
      * @param {string|null} catalystHrid
+     * @param {Object} pass - From {@link catalystPass}
      * @returns {Object|null}
      */
-    rowOnCatalyst(entry, catalystHrid) {
+    rowOnCatalyst(entry, catalystHrid, pass) {
         const { retransmute, plainProfitPerHour: _plain, marketProfitPerHour: _market, selfUse, ...row } = entry;
-        let other = rowWithCatalyst(row, catalystHrid, { shopPrices: this.shopPricesOn() });
+        const level = entry.profitData?.enhancementLevel || 0;
+        const key = [
+            entry.action,
+            entry.itemHrid,
+            level,
+            catalystHrid,
+            Boolean(selfUse),
+            Boolean(retransmute),
+            entry.profitData?.profitPerHour,
+            entry.profitPerHour,
+        ].join('|');
+        if (pass.rows.has(key)) return pass.rows.get(key);
+        let other = rowWithCatalyst(row, catalystHrid, {
+            shopPrices: this.shopPricesOn(),
+            actionContext: pass.actionContext,
+        });
         if (other && selfUse) other = this.valueAsMaterials([other], entry.action)[0] ?? null;
         if (other && retransmute) other = this.withRetransmute(other);
+        pass.rows.set(key, other);
         return other;
     }
 
     /**
-     * {@link capRow} on the catalyst the row already assumes.
+     * One row bounded by market volume, on the catalyst it already assumes. Retransmuting is the player's choice, so
+     * where the volume left it worth less than selling every output, the row goes back to that.
      * @param {Object} entry - A ranking row
      * @returns {Promise<Object>}
      */
@@ -1192,9 +1233,10 @@ class AlchemyBestItems {
      *
      * @param {Array<Object>} rankings - From {@link calculateRankings}
      * @param {(done: number, total: number) => void} [onProgress] - Distinct items looked up so far
+     * @param {() => boolean} [isCurrent] - False once the answer is no longer wanted
      * @returns {Promise<Array<Object>>} The rows, bounded where the market binds
      */
-    async withLiquidityCaps(rankings, onProgress) {
+    async withLiquidityCaps(rankings, onProgress, isCurrent = () => true) {
         const list = rankings || [];
         if (!this.volumeCapOn()) return [...list];
         const bounded = new Array(list.length);
@@ -1214,18 +1256,60 @@ class AlchemyBestItems {
         }
         await prefetchLiquidity(items, onProgress);
 
-        await Promise.all(
-            list.map(async (entry, index) => {
-                try {
-                    bounded[index] = await this.capRow(entry);
-                } catch (error) {
-                    console.error('[AlchemyBestItems] Bounding a row by market volume failed:', error);
-                    bounded[index] = entry;
-                }
-            })
-        );
+        // With every volume in the cache nothing below waits on anything, so the page is handed its turns here
+        let sliceStart = Date.now();
+        const breathe = () => {
+            if (Date.now() - sliceStart < WORK_SLICE_MS) return null;
+            return yieldToBrowser().then(() => {
+                sliceStart = Date.now();
+            });
+        };
+        const failed = (index, error) => {
+            console.error('[AlchemyBestItems] Bounding a row by market volume failed:', error);
+            bounded[index] = list[index];
+        };
+        for (let next = 0; next < list.length && isCurrent(); next += CAP_CHUNK_ROWS) {
+            await Promise.all(
+                list.slice(next, next + CAP_CHUNK_ROWS).map(async (entry, offset) => {
+                    try {
+                        bounded[next + offset] = await this.capRowAsAssumed(entry);
+                    } catch (error) {
+                        failed(next + offset, error);
+                    }
+                })
+            );
+            const pause = breathe();
+            if (pause) await pause;
+        }
+
+        let pass = null;
+        for (let index = 0; index < list.length && isCurrent(); index++) {
+            if (!catalystBound(bounded[index]?.liquidityLimit)) continue;
+            try {
+                pass ??= this.catalystPass();
+                bounded[index] = await this.capRowOnOtherCatalysts(list[index], bounded[index], pass, breathe);
+            } catch (error) {
+                failed(index, error);
+            }
+        }
 
         return bounded;
+    }
+
+    /**
+     * The bought items of a row whose held stock shaped its figure: stock held, or too little of it on sale.
+     * @param {Object} row - A bounded row
+     * @returns {ReturnType<typeof buysFromProfitData>}
+     */
+    stockRead(row) {
+        if (!this.volumeCapOn()) return [];
+        const left = buysFromProfitData(row.firstProfitData).filter((b) => b.itemHrid === row.catalystInstead);
+        return [...this.rowBuys(row), ...left].filter(
+            (b) =>
+                b.held > 0 ||
+                b.itemHrid === row.catalystInstead ||
+                (row.liquidityLimit?.kind === 'buying' && b.itemHrid === row.liquidityLimit.itemHrid)
+        );
     }
 
     /**
@@ -1292,6 +1376,8 @@ class AlchemyBestItems {
         let best = [];
         let pick = null;
         let anyMeasured = !this.volumeCapOn();
+        /** The held stock the answer leaned on, by item and level */
+        const watched = new Map();
         for (let next = 0; next < rows.length; next += count) {
             const beatsRest = (row) => Boolean(row) && row.profitPerHour >= rows[next].profitPerHour;
             // With nothing measured after two rounds the source is not answering, and asking on would find nothing
@@ -1300,6 +1386,10 @@ class AlchemyBestItems {
             const bounded = await this.withLiquidityCaps(rows.slice(next, next + count));
             if (!isCurrent()) return null;
             // Counted before the losers go: a row nothing can be bought or sold for is measured too
+            for (const bought of bounded.flatMap((row) => this.stockRead(row))) {
+                const key = `${bought.itemHrid}:${bought.enhancementLevel || 0}`;
+                if (!watched.has(key)) watched.set(key, bought);
+            }
             anyMeasured ||= bounded.some(({ volumeCheck: v }) => v && v.unknown.length < v.items.length);
             const checked = bounded.filter((row) => row.profitPerHour > 0);
             best = [...best, ...checked].sort(byProfit).slice(0, count);
@@ -1307,7 +1397,11 @@ class AlchemyBestItems {
         }
         // The one picked is offered too, in place of the last when it ranks below the list
         if (pick && !best.includes(pick)) best = [...best.slice(0, count - 1), pick];
-        return { rows: best, pick: pick ?? best[0] ?? null };
+        return {
+            rows: best,
+            pick: pick ?? best[0] ?? null,
+            ...(watched.size ? { watch: watchBuys([...watched.values()]) } : {}),
+        };
     }
 
     /**
@@ -1409,7 +1503,7 @@ class AlchemyBestItems {
 
         const isCurrent = () => this.cachedRankings[alchemyType] === pending;
         const cap = (rows) =>
-            this.withLiquidityCaps(rows, (done, total) => this.reportCheckProgress(pending, done, total));
+            this.withLiquidityCaps(rows, (done, total) => this.reportCheckProgress(pending, done, total), isCurrent);
         const sweep = this.retransmuteIncluded(alchemyType)
             ? this.withRetransmutes(raw, isCurrent).then((rows) => (isCurrent() ? cap(rows) : rows))
             : cap(raw);

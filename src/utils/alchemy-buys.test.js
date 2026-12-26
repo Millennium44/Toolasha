@@ -108,8 +108,43 @@ describe('buysFromProfitData', () => {
     it('leaves out a shop item at +0, an untradable one, but not an enhanced copy of a shop item', () => {
         state.shop[ORB] = 50;
         state.items['/items/tea'] = { isTradable: false };
-        expect(buysFromProfitData(coinify()).map((b) => b.itemHrid)).toEqual(['/items/prime_catalyst']);
+        const atShop = coinify();
+        atShop.requirementCosts[0].price = 50;
+        expect(buysFromProfitData(atShop).map((b) => b.itemHrid)).toEqual(['/items/prime_catalyst']);
         expect(buysFromProfitData(coinify({ level: 3 }))[0]).toMatchObject({ itemHrid: ORB, enhancementLevel: 3 });
+    });
+});
+
+describe('a retransmute plan', () => {
+    it('spreads only the input over the longer hour: teas run by the clock, extra attempts use catalyst', () => {
+        const plan = {
+            extraHours: 1,
+            extraCatalysts: [{ itemHrid: '/items/prime_catalyst', units: 30 }],
+        };
+        expect(buysFromProfitData(coinify(), plan).map((b) => [b.itemHrid, b.unitsPerHour])).toEqual([
+            [ORB, 50],
+            ['/items/prime_catalyst', 40],
+            ['/items/tea', 12],
+        ]);
+    });
+
+    it('takes no returns off the input when they go round as books instead', () => {
+        const data = coinify();
+        data.dropRevenues.push({ itemHrid: ORB, isSelfReturn: true, dropsPerHour: 30 });
+        expect(buysFromProfitData(data, { extraHours: 0, returnsRetransmuted: true })[0].unitsPerHour).toBe(100);
+    });
+});
+
+describe('an item the shop sells', () => {
+    it('is limited when the price used is the cheaper market one, and not when it is the shop one', () => {
+        state.shop[ORB] = 50;
+        const at = (price) => {
+            const data = coinify();
+            data.requirementCosts[0].price = price;
+            return buysFromProfitData(data).some((b) => b.itemHrid === ORB);
+        };
+        expect(at(50)).toBe(false);
+        expect(at(40)).toBe(true);
     });
 });
 

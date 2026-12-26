@@ -260,18 +260,13 @@ export function shopBeatsMarket(market, shop) {
  * A ranking row costed again with only one catalyst (or none), everything else as the ranking had it.
  * @param {Object} row - A row of {@link rankAlchemyType}
  * @param {string|null} catalystHrid - The catalyst, or null for none
- * @param {{shopPrices?: boolean}} [options] - As for the ranking
+ * @param {{shopPrices?: boolean, actionContext?: Object|null}} [options] - As for the ranking; `actionContext` is the
+ *   caller's read of the gear and drinks (null: the calculator resolves its own)
  * @returns {Object|null} Null where it cannot be costed that way
  */
-export function rowWithCatalyst(row, catalystHrid, { shopPrices = false } = {}) {
+export function rowWithCatalyst(row, catalystHrid, { shopPrices = false, actionContext = null } = {}) {
     const method = CALCULATOR_METHOD[row.action];
     if (!method) return null;
-    let actionContext = null;
-    try {
-        actionContext = resolveActionContext('/action_types/alchemy');
-    } catch {
-        // The calculator resolves its own, as in the sweep
-    }
     const override = shopPrices ? shopUnitPrice : null;
     const level = row.profitData?.enhancementLevel || 0;
     const profitData = alchemyProfitCalculator.restrictedToCatalyst(catalystHrid, () =>

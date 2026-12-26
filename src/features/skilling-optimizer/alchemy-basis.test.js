@@ -11,7 +11,9 @@ const world = vi.hoisted(() => ({
     answer: { rows: [], pick: null },
     gate: null,
     calls: 0,
+    held: 0,
 }));
+vi.mock('../../utils/inventory-reservations.js', () => ({ effectiveInventory: () => world.held }));
 vi.mock('../../api/marketplace.js', () => ({ default: { isLoaded: () => world.loaded } }));
 vi.mock('../../core/data-manager.js', () => ({
     default: {
@@ -44,9 +46,30 @@ let basis;
 
 beforeEach(() => {
     const row = { action: 'decompose', itemHrid: '/items/gem', profitPerHour: 9 };
-    Object.assign(world, { character: 1, running: null, loaded: true, key: 'k1', shop: false, gate: null, calls: 0 });
+    Object.assign(world, {
+        character: 1,
+        running: null,
+        loaded: true,
+        key: 'k1',
+        shop: false,
+        gate: null,
+        calls: 0,
+        held: 0,
+    });
     world.answer = { rows: [{ ...row, itemHrid: '/items/ore' }, row], pick: row };
     basis = new AlchemyBasis();
+});
+
+describe('held stock the answer leaned on', () => {
+    test('asks for a new ranking when it moves by a tenth of a day of use, not with every unit', async () => {
+        world.answer.watch = [{ itemHrid: '/items/catalyst', level: 0, perDay: 1000, tenths: 0 }];
+        await basis.rank(null);
+        world.held = 99;
+        expect(basis.top(null)).not.toBeNull();
+        world.held = 10_000;
+        expect(basis.top(null)).toBeNull();
+        expect(basis.resolve(null, null).needsRanking).toBe(true);
+    });
 });
 
 describe('the item priced', () => {

@@ -241,8 +241,9 @@ function termsOf(hrid, setup, setupKey) {
  *   `adjustedPerHour`, `plainPerHour`, `differs` (some output is worth retransmuting and the figure rose),
  *   `partial` and `partialItems`, `converged`, `nodeCapHit`, `goldRate` and `policy`, one
  *   `{itemHrid, action: 'sell'|'retransmute'|'unpriced', sellValue, retransmuteValue}` per book reached, plus
- *   `sells` (units sold per hour of first attempts, bonus drops left out) and `extraHours` (the time the extra
- *   attempts take in that hour)
+ *   `sells` (units sold per hour of first attempts, bonus drops left out), `extraHours` (the time the extra
+ *   attempts take in that hour), `extraCatalysts` (`{itemHrid, units}` they use up) and `returnsRetransmuted`
+ *   (returned copies of the input go round as books instead of being used as input again)
  */
 export function retransmuteValue(plain, setup = {}, options = {}) {
     const goldRate = retransmuteGoldRate();
@@ -616,6 +617,7 @@ function salesFlow(nodes, rootHrid, rootTable, rootLifted, successesPerHour) {
     let started = 0;
     for (const units of moving.values()) started += units;
     let extraHours = 0;
+    const catalysts = new Map();
     for (let pass = 0; pass < MAX_FLOW_PASSES && moving.size > 0; pass += 1) {
         const next = new Map();
         let left = 0;
@@ -626,8 +628,12 @@ function salesFlow(nodes, rootHrid, rootTable, rootLifted, successesPerHour) {
                 if (pass === 0 || (node && node.sell !== null)) add(sold, hrid, units);
                 continue;
             }
-            const { successRate, actionsPerHour, bulkMultiplier } = node.terms;
-            if (actionsPerHour > 0) extraHours += units / (bulkMultiplier || 1) / actionsPerHour;
+            const { successRate, actionsPerHour, bulkMultiplier, catalystHrid, catalystUnitsPerAttempt } = node.terms;
+            const attempts = units / (bulkMultiplier || 1);
+            if (actionsPerHour > 0) extraHours += attempts / actionsPerHour;
+            if (catalystHrid && catalystUnitsPerAttempt > 0) {
+                add(catalysts, catalystHrid, attempts * catalystUnitsPerAttempt);
+            }
             for (const drop of node.table) {
                 const made = units * successRate * drop.dropRate * ((drop.minCount + drop.maxCount) / 2);
                 add(next, drop.itemHrid, made);
@@ -641,7 +647,8 @@ function salesFlow(nodes, rootHrid, rootTable, rootLifted, successesPerHour) {
         unitsPerHour,
         sellValue: nodes.get(itemHrid)?.sell ?? null,
     }));
-    return { sells, extraHours };
+    const extraCatalysts = [...catalysts].map(([itemHrid, units]) => ({ itemHrid, units }));
+    return { sells, extraHours, extraCatalysts };
 }
 
 /**
@@ -704,6 +711,7 @@ function work(plain, calcSetup, setupKey, goldRate, { rootHrid, rootTable, buyPr
         plainPerHour: plain.profitPerHour,
         differs: improves,
         ...salesFlow(nodes, rootHrid, rootTable, rootLifted, rootSuccess * bulk * plain.actionsPerHour),
+        returnsRetransmuted: rootLifted,
         partial: partialItems.size > 0,
         partialItems: [...partialItems],
         // Root outputs with only an estimated price: the plain figure counts them, so this figure does too

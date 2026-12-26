@@ -29,6 +29,7 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
 }));
 
 const { default: bestItems } = await import('./alchemy-best-items.js');
+const { watchedStockMoved } = await import('../../utils/alchemy-buys.js');
 
 const GEM = '/items/gem';
 const CATALYST = '/items/catalyst_of_decomposition';
@@ -109,6 +110,34 @@ describe('the buying limit, end to end', () => {
             { itemHrid: CATALYST, count: 90_000, itemLocationHrid: '/item_locations/inventory' },
         ];
         expect(bestItems.heldSignature([row])).toContain(CATALYST);
+    });
+
+    test('a repaint under the same prices solves no catalyst again', async () => {
+        traded[`${GEM}:0`] = 1e9;
+        traded[`${CATALYST}:0`] = 24;
+        const solve = vi.spyOn(alchemyProfitCalculator, 'restrictedToCatalyst');
+        const [first] = await bestItems.withLiquidityCaps([rank()]);
+        const solved = solve.mock.calls.length;
+        const [again] = await bestItems.withLiquidityCaps([rank()]);
+        expect(solved).toBeGreaterThan(0);
+        expect(solve.mock.calls.length).toBe(solved);
+        expect(again.profitPerHour).toBe(first.profitPerHour);
+        marketAPI.priceVersion++;
+        await bestItems.withLiquidityCaps([rank()]);
+        expect(solve.mock.calls.length).toBeGreaterThan(solved);
+        solve.mockRestore();
+    });
+
+    test('the best-item answer says which held stock it leaned on', async () => {
+        traded[`${GEM}:0`] = 1e9;
+        traded[`${CATALYST}:0`] = 24;
+        const answer = await bestItems.topSellingItems(3, { types: ['decompose'] });
+        expect(answer.watch).toContainEqual(expect.objectContaining({ itemHrid: CATALYST, tenths: 0 }));
+        expect(watchedStockMoved(answer.watch)).toBe(false);
+        dataManager.characterItems = [
+            { itemHrid: CATALYST, count: 90_000, itemLocationHrid: '/item_locations/inventory' },
+        ];
+        expect(watchedStockMoved(answer.watch)).toBe(true);
     });
 
     test('a self-use row on another catalyst is still valued as materials', async () => {

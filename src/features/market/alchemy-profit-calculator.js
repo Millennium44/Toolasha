@@ -2535,6 +2535,9 @@ class AlchemyProfitCalculator {
             successRate: result.successRate,
             actionsPerHour: result.actionsPerHour,
             catalystCostPerAttempt: result.catalystCost?.costPerAttempt || 0,
+            // Catalysts an attempt uses up, for the volume cap's buying side
+            catalystUnitsPerAttempt:
+                result.catalystCost?.price > 0 ? result.catalystCost.costPerAttempt / result.catalystCost.price : 0,
             coinCost: coin?.costPerAction || 0,
             // Drinks run on every attempt, and buy the success bonus the terms already carry
             teaCostPerAttempt: (result.totalTeaCostPerHour || 0) / result.actionsPerHour,

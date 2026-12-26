@@ -260,6 +260,21 @@ describe('what the plan sells', () => {
         expect(result.extraHours).toBeCloseTo(0.777778, 5);
     });
 
+    test('says which catalyst the extra attempts use up, and how much', () => {
+        eightBooks();
+        priceBooks();
+        for (const name of BOOKS) {
+            Object.assign(engine.terms[hridOf(name)], {
+                catalystHrid: '/items/prime_catalyst',
+                catalystUnitsPerAttempt: 0.5,
+            });
+        }
+        const result = retransmuteValue(plainFor('invincible'));
+        expect(result.extraCatalysts).toHaveLength(1);
+        expect(result.extraCatalysts[0].itemHrid).toBe('/items/prime_catalyst');
+        expect(result.extraCatalysts[0].units).toBeCloseTo(777.777778 * 0.5, 4);
+    });
+
     test('a returned input that is credited as input is not sold, and an unretransmuted output is', () => {
         eightBooks();
         priceBooks();
