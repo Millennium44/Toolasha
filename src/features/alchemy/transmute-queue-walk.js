@@ -362,9 +362,11 @@ class TransmuteQueueWalk {
         if (craftingPlanWalk?.active) {
             return { started: false, message: 'Finish or stop the crafting walk first.' };
         }
-        // The Open loot walk marks its own panel; read from the page, since it imports this module
-        if (document.querySelector('#mwi-open-loot-walk[data-active="true"]')) {
-            return { started: false, message: 'Stop the Open loot walk first.' };
+        // The custom tabs' walks mark their controls; read from the page, since they import this module
+        const tabWalk = document.querySelector('#mwi-open-loot-walk[data-active="true"]');
+        if (tabWalk) {
+            const name = tabWalk.dataset.kind === 'books' ? 'Read books' : 'Open loot';
+            return { started: false, message: `Stop the ${name} walk first.` };
         }
         this._removePanel();
         this._reset();

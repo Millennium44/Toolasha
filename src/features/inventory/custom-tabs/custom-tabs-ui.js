@@ -24,9 +24,16 @@ import inventoryBadgeManager from '../inventory-badge-manager.js';
 // from Combat (it loads first). Resolve at runtime through the bundle bridge, with a fallback
 // to the static import for dev single-bundle builds.
 import loadoutSnapshotLocal from '../../combat/loadout-snapshot.js';
-import { bulkSellAssistant, loadoutSnapshot, openLootWalk, transmuteQueueWalk } from '../../../utils/bundle-bridge.js';
+import {
+    bulkSellAssistant,
+    loadoutSnapshot,
+    openLootWalk,
+    readBooksWalk,
+    transmuteQueueWalk,
+} from '../../../utils/bundle-bridge.js';
 import { hasTransmutableEntry } from '../../../utils/transmute-queue-items.js';
 import { hasOpenableEntry } from '../../../utils/open-loot-items.js';
+import { hasReadableEntry } from '../../../utils/read-book-items.js';
 import { itemHridFromIcon } from '../../../utils/item-icon.js';
 function getLoadoutSnapshot() {
     return loadoutSnapshot() || loadoutSnapshotLocal;
@@ -51,6 +58,7 @@ import {
     setTabTransmuteButton,
     setTabSellButton,
     setTabOpenLootButton,
+    setTabReadBooksButton,
     moveTab,
     addItem,
     moveItem,
@@ -436,6 +444,7 @@ export const PANEL_CSS = `
 }
 .toolasha-ct-transmute-btn,
 .toolasha-ct-loot-btn,
+.toolasha-ct-books-btn,
 .toolasha-ct-sell-btn {
     background: ${GAME_COLORS.raisedMore};
     border: 1px solid ${GAME_COLORS.border};
@@ -453,15 +462,18 @@ export const PANEL_CSS = `
 }
 .toolasha-ct-transmute-btn:hover,
 .toolasha-ct-loot-btn:hover,
+.toolasha-ct-books-btn:hover,
 .toolasha-ct-sell-btn:hover { color: #fff; border-color: #6b6fa8; }
 /* With a Bulk sell or Open loot button the name takes the room left between the buttons and the totals, and shortens
    there, rather than being centered across the header underneath them */
+.toolasha-ct-section-header--books .toolasha-ct-section-name,
 .toolasha-ct-section-header--loot .toolasha-ct-section-name,
 .toolasha-ct-section-header--sell .toolasha-ct-section-name {
     position: static;
     flex: 1 1 0;
     min-width: 0;
 }
+.toolasha-ct-section-header--books .toolasha-ct-section-right,
 .toolasha-ct-section-header--loot .toolasha-ct-section-right,
 .toolasha-ct-section-header--sell .toolasha-ct-section-right { margin-left: 0; }
 .toolasha-ct-section-actions {
@@ -517,9 +529,11 @@ export const PANEL_CSS = `
     .toolasha-ct-node-btn { min-width: 28px; min-height: 28px; flex-shrink: 0; }
     .toolasha-ct-transmute-btn,
     .toolasha-ct-loot-btn,
+    .toolasha-ct-books-btn,
     .toolasha-ct-sell-btn { min-height: 28px; }
     .toolasha-ct-section-header { flex-wrap: wrap; }
     .toolasha-ct-section-name,
+    .toolasha-ct-section-header--books .toolasha-ct-section-name,
     .toolasha-ct-section-header--loot .toolasha-ct-section-name,
     .toolasha-ct-section-header--sell .toolasha-ct-section-name { position: static; flex: 1 1 64px; min-width: 64px; }
     .toolasha-ct-section-right { margin-left: 0; }
@@ -934,6 +948,43 @@ export function tabValueTooltip(valueKey, tileCount) {
 /** How many times a pulled config is read before giving up, and the wait that grows between reads */
 const PULL_READ_ATTEMPTS = 4;
 const PULL_READ_BACKOFF_MS = 400;
+
+/**
+ * A header button that starts a walk over the tab's items, or null when the tab has it off, the walk is absent or
+ * nothing in the tab suits it.
+ */
+function walkHeaderButton(ui, tab, { field, walk: getWalk, has, className, label, title }) {
+    const entries = () =>
+        shownTabEntries(ui._config, tab, { topTabPriority: config.getSetting('inventoryTabs_topTabPriority') });
+    try {
+        if (tab[field] !== true) return null;
+        const walk = getWalk();
+        // Kept while its own walk runs, though the stacks it has finished are gone
+        if (!walk || !(walk.isRunningFor?.(tab.id) || has(entries()))) return null;
+    } catch (error) {
+        console.error(`[CustomTabs] ${label} check failed:`, error);
+        return null;
+    }
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = className;
+    button.textContent = label;
+    button.dataset.tabId = tab.id;
+    button.title = title;
+    button.draggable = false;
+    button.addEventListener('click', (event) => {
+        // The header's own click opens and closes the tab; the game's popups close on a press outside them
+        event.stopPropagation();
+        const result = getWalk()?.start({ tabId: tab.id, anchor: button, entries: entries() });
+        if (result && !result.started && result.message) {
+            button.textContent = result.message;
+            setTimeout(() => {
+                if (button.isConnected) button.textContent = label;
+            }, 3000);
+        }
+    });
+    return button;
+}
 
 export default class CustomTabsUI {
     constructor() {
@@ -3708,36 +3759,30 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
      * @returns {HTMLButtonElement|null}
      */
     _openLootButton(tab) {
-        const entries = () =>
-            shownTabEntries(this._config, tab, { topTabPriority: config.getSetting('inventoryTabs_topTabPriority') });
-        try {
-            if (tab.openLootButton !== true) return null;
-            const walk = openLootWalk();
-            // Kept while its own walk runs, though the stacks it has opened are gone
-            if (!walk || !(walk.isRunningFor?.(tab.id) || hasOpenableEntry(entries()))) return null;
-        } catch (error) {
-            console.error('[CustomTabs] Open loot check failed:', error);
-            return null;
-        }
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'toolasha-ct-loot-btn';
-        button.textContent = 'Open loot';
-        button.dataset.tabId = tab.id;
-        button.title = "Walk this tab's chests and crates, one Open press each";
-        button.draggable = false;
-        button.addEventListener('click', (event) => {
-            // The header's own click opens and closes the tab; the game's popups close on a press outside them
-            event.stopPropagation();
-            const result = openLootWalk()?.start({ tabId: tab.id, anchor: button, entries: entries() });
-            if (result && !result.started && result.message) {
-                button.textContent = result.message;
-                setTimeout(() => {
-                    if (button.isConnected) button.textContent = 'Open loot';
-                }, 3000);
-            }
+        return walkHeaderButton(this, tab, {
+            field: 'openLootButton',
+            walk: openLootWalk,
+            has: hasOpenableEntry,
+            className: 'toolasha-ct-loot-btn',
+            label: 'Open loot',
+            title: "Walk this tab's chests and crates, one Open press each",
         });
-        return button;
+    }
+
+    /**
+     * The header's "Read books" button, as {@link CustomTabsUI#_openLootButton} (stored as `readBooksButton`).
+     * @param {Object} tab
+     * @returns {HTMLButtonElement|null}
+     */
+    _readBooksButton(tab) {
+        return walkHeaderButton(this, tab, {
+            field: 'readBooksButton',
+            walk: readBooksWalk,
+            has: hasReadableEntry,
+            className: 'toolasha-ct-books-btn',
+            label: 'Read books',
+            title: "Read this tab's ability books, one Learn press each. Reading uses the books up",
+        });
     }
 
     /**
@@ -3884,6 +3929,11 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
         if (lootButton) {
             header.classList.add('toolasha-ct-section-header--loot');
             header.appendChild(lootButton);
+        }
+        const booksButton = this._readBooksButton(tab);
+        if (booksButton) {
+            header.classList.add('toolasha-ct-section-header--books');
+            header.appendChild(booksButton);
         }
         const sellButton = this._sellButton(tab);
         if (sellButton) {
@@ -4438,6 +4488,7 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
 
                 <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-transmute-cb"${tab.transmuteButton === true ? ' checked' : ''}> Show a Queue alchemy button (best action per item)</label>
                 <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-loot-cb"${tab.openLootButton === true ? ' checked' : ''}> Show an Open loot button</label>
+                <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-books-cb"${tab.readBooksButton === true ? ' checked' : ''}> Show a Read books button</label>
                 <label class="toolasha-ct-transmute-opt"><input type="checkbox" class="toolasha-ct-sell-cb"${tab.sellButton === true ? ' checked' : ''}> Show a Bulk sell button</label>
 
                 <label>Add Category <span class="toolasha-ct-addall-label"><input type="checkbox" class="toolasha-ct-addall-cb"${config.getSetting('inventoryTabs_categoryAddAll') ? ' checked' : ''}> All items</span></label>
@@ -4488,6 +4539,12 @@ ${NATIVE_PANEL_SEL} { padding-left: 0; padding-right: 0; }`
 
         modal.querySelector('.toolasha-ct-loot-cb').addEventListener('change', (event) => {
             this._config = setTabOpenLootButton(this._config, tabId, event.target.checked);
+            this._save();
+            this._applyLayout();
+        });
+
+        modal.querySelector('.toolasha-ct-books-cb').addEventListener('change', (event) => {
+            this._config = setTabReadBooksButton(this._config, tabId, event.target.checked);
             this._save();
             this._applyLayout();
         });

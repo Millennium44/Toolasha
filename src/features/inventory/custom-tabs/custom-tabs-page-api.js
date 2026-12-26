@@ -56,6 +56,7 @@ import {
     setTabOpen,
     setTabSellButton,
     setTabOpenLootButton,
+    setTabReadBooksButton,
     setTabTransmuteButton,
     tabClaimPlan,
 } from './custom-tabs-data.js';
@@ -122,6 +123,7 @@ function arrangement(tabs) {
         sellButton: tab.sellButton === true,
         // Only when on: a mark taken before the field existed still matches a tab that never turned it on
         ...(tab.openLootButton === true ? { openLootButton: true } : {}),
+        ...(tab.readBooksButton === true ? { readBooksButton: true } : {}),
         items: tab.items,
         bindings: tab.loadoutBindings ?? {},
         children: arrangement(tab.children),
@@ -171,6 +173,7 @@ function view(tab) {
         transmuteButton: tab.transmuteButton === true,
         sellButton: tab.sellButton === true,
         openLootButton: tab.openLootButton === true,
+        readBooksButton: tab.readBooksButton === true,
         open: tab.open === true,
         entries: tab.items.map((stored) => {
             if (stored === LINEBREAK_HRID) return { lineBreak: true };
@@ -347,6 +350,7 @@ const OPERATIONS = {
         if (op.transmuteButton === true) next = setTabTransmuteButton(next, tabId, true);
         if (op.sellButton === true) next = setTabSellButton(next, tabId, true);
         if (op.openLootButton === true) next = setTabOpenLootButton(next, tabId, true);
+        if (op.readBooksButton === true) next = setTabReadBooksButton(next, tabId, true);
         if (op.open === true) next = setTabOpen(next, tabId, true);
         const inverse = [];
         for (const { itemHrid, level } of items) {
@@ -460,6 +464,7 @@ const OPERATIONS = {
             transmuteButton: tab.transmuteButton === true,
             sellButton: tab.sellButton === true,
             openLootButton: tab.openLootButton === true,
+            readBooksButton: tab.readBooksButton === true,
             open: tab.open === true,
             ...(parent ? { keepParent: true } : {}),
         };

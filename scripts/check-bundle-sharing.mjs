@@ -150,6 +150,11 @@ const ALLOWLIST = new Map([
         'Pure reads of the data manager; no module state to share.',
     ],
     [
+        'src/utils/read-book-items.js',
+        // The custom tab header (market) and the Read books walk (actions) sort a tab's items with it
+        'Pure reads of the data manager; no module state to share.',
+    ],
+    [
         'src/utils/book-transmute.js',
         // The Item Dictionary calculator, the tooltip pointer and the Best Items Lookup tab
         'Pure arithmetic over the game item map. Its only state is two target indexes memoized on the itemDetailMap object they were built from; every copy rebuilds the same indexes from the same map, so copies cannot disagree.',
