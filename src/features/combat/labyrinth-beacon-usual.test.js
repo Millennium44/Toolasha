@@ -57,9 +57,39 @@ describe('usualBeacons', () => {
 
     test('a partial floor counts only when the run ended there, and was watched ending', () => {
         const joined = run({ 12: floor(1, { partial: true }), 13: floor(2) });
-        const ended = run({ 12: floor(6, { partial: true }) }, { floor: 12 });
-        const unseen = run({ 12: floor(1, { partial: true }) }, { floor: 12, endedByInference: true });
+        const ended = run({ 11: floor(0), 12: floor(6, { partial: true }) }, { floor: 12 });
+        const unseen = run({ 11: floor(0), 12: floor(1, { partial: true }) }, { floor: 12, endedByInference: true });
         expect(usualBeacons([joined, unseen, ended, ...at(5, 7)], 12)).toEqual({ value: 6, runs: 3 });
+    });
+
+    /** A real ledger's shape: each run is first watched on a deep floor, so that floor is marked partial */
+    const real = () => {
+        const joined = (n) => floor(n, { partial: true });
+        const row = (start, floors, over = {}) =>
+            run(floors, { start: { beacon: start }, left: { beacon: 0 }, ...over });
+        return [
+            row(10, { 12: joined(5), 13: floor(5), 14: joined(0) }),
+            row(15, { 11: joined(4), 12: floor(4), 13: joined(7) }, { floor: 13 }),
+            row(15, { 11: joined(4), 12: floor(4), 13: floor(7), 14: joined(0) }),
+            row(15, { 10: joined(0), 11: floor(3), 12: floor(6), 13: floor(6), 14: joined(0) }),
+        ];
+    };
+
+    test('the first watched floor counts when the run still held its full stock', () => {
+        expect(usualBeacons(real(), 11)).toEqual({ value: 4, runs: 3 });
+        expect(usualBeacons(real(), 12)).toEqual({ value: 4, runs: 3 });
+        expect(usualBeacons(real(), 13)).toEqual({ value: 7, runs: 4 });
+    });
+
+    test('the first watched floor is left out when a full stock cannot be told', () => {
+        const only = (start) => run({ 11: floor(4, { partial: true }) }, { start: { beacon: start } });
+        const whole = () => run({ 11: floor(3) });
+        // No other run to compare the stock with
+        expect(usualBeacons([only(15), whole(), whole()], 11)).toBeNull();
+        // A run that watched from the door says what full is
+        const door = run({ 1: floor(0) }, { start: { beacon: 15 }, startTrusted: true });
+        expect(usualBeacons([only(15), door, whole(), whole()], 11)).toEqual({ value: 3, runs: 3 });
+        expect(usualBeacons([only(14), door, whole(), whole()], 11)).toBeNull();
     });
 
     test('a run filed twice is read once', () => {
