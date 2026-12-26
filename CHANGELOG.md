@@ -113,6 +113,11 @@ An empty Basket B no longer shows up by itself. Press "+ Compare a second basket
 - A cowbell with no price is no longer treated as free, and a payment that went unanswered no longer sets the price of a later reroll.
 - It moves on when you cannot afford a task's reroll, instead of opening and closing its menu forever.
 
+### Labyrinth beacons start at your usual count
+
+- The Beacons count starts each floor at the number you usually place there, once three of your runs recorded it. You can still change it, and the hover says where it came from.
+- Autofill on the skip-level Edit button works in the Chinese client.
+
 ### Labyrinth supplies count the tier you picked
 
 - Between runs, the Path planner and restock list count only the torch, shroud and beacon picked for your next run, up to what an entry carries. They say so when none is picked.
