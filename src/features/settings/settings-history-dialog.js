@@ -320,7 +320,7 @@ async function returnTo(characterId, copy, shownKey, isClosed) {
 
     const token = await settingsHistory.saveBefore(characterId, 'restore', before);
     const stop = async (status) => {
-        await settingsHistory.dropBefore(characterId, token);
+        await config.settleBefore(characterId, token);
         return { status };
     };
     if (!isCurrent()) return stop('switched');

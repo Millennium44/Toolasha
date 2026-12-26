@@ -5,7 +5,8 @@
  * of a local calendar day keeps a copy; the seven newest days that differ are kept, and a day whose settings are
  * the same as the newest copy only moves that copy's "still held" date. The settings right before an import, Reset
  * to Defaults, a restored backup, a copy from another character, a pressed sync pull and a return to an older copy
- * are kept beside the seven, the last five of them.
+ * are kept beside the seven: the last five that were the player's own, and five more that only hold what one of these
+ * changes left.
  *
  * Only a load that read everything makes a copy (`storedIds`, see `settingsStorage.readabilityOf`): schema defaults
  * standing in for settings that could not be read, or for a character with nothing stored, never become one.
@@ -26,7 +27,7 @@
  * is `{at, day, heldAt?, heldDay?, values: {id: value}, unset: [id]}`, `unset` being the ids the stored map did
  * not hold then, whose value was the default. A `before` copy also has its `kind`, `after` (a fingerprint of the
  * settings the change left; `settle` until the next load finds them) and `left` when it holds what an earlier change
- * left, untouched: those go first when there are too many. The prefix keeps the record out of sync, settings exports and
+ * left, untouched: those are counted on their own, so neither kind pushes the other out. The prefix keeps the record out of sync, settings exports and
  * imports, and backups, in every earlier release too; none of them reads it.
  */
 
@@ -40,7 +41,7 @@ const VERSION = 1;
 /** Days kept, besides one or two a notice points at (`guard`) */
 export const MAX_DAYS = 7;
 
-/** Copies from before a change kept, of every kind together */
+/** Copies from before a change kept: this many of the player's own, and this many of what a change left */
 export const MAX_BEFORE = 5;
 
 /** How many more may wait for the change they were kept for to run */
@@ -169,29 +170,60 @@ function trimDays(days, guard = []) {
 }
 
 /**
- * Drop copies from before a change until few enough are left: first those that hold only what an earlier change left,
- * then the oldest. The copy such a one came from takes over what followed it, so it is still known what was untouched.
- * @param {Object[]} before - Oldest first
- * @param {number} most
+ * Drop copies from before a change until few enough of each kind are left, the player's own and those that hold what an
+ * earlier change left: first such a one whose values another kept copy holds too, then the oldest. The copy a dropped
+ * one came from takes over what followed it, so it is still known what was untouched.
+ * @param {Object} record - Whose `before` it is, oldest first
+ * @param {number} most - Of each kind
+ * @param {Array<number|undefined>} [stay] - Moments of copies that are not dropped
  * @returns {Object[]}
  */
-function trimBefore(before, most) {
-    const kept = before.map((copy) => ({ ...copy }));
-    while (kept.length > most) {
-        const [dropped] = kept.splice(
-            Math.max(
-                kept.findIndex((copy) => copy.left),
-                0
-            ),
-            1
-        );
-        const parent = dropped.left && kept.find((copy) => copy.after === fingerprint(dropped.values));
-        if (!parent) continue;
-        delete parent.after;
-        if (dropped.after) parent.after = dropped.after;
-        if (dropped.settle) parent.settle = true;
+function trimBefore(record, most, stay = []) {
+    const kept = record.before.map((copy) => ({ ...copy }));
+    const heldTwice = (copy) => {
+        const text = canonicalValue(copy.values);
+        return [...record.days, ...kept].some((other) => other.at !== copy.at && canonicalValue(other.values) === text);
+    };
+    for (const left of [true, false]) {
+        for (;;) {
+            const kind = kept.filter((copy) => Boolean(copy.left) === left);
+            const free = kind.filter((copy) => !stay.includes(copy.at));
+            if (kind.length <= most || free.length === 0) break;
+            const dropped = (left && free.find(heldTwice)) || free[0];
+            kept.splice(kept.indexOf(dropped), 1);
+            const parent = left && kept.find((copy) => copy.after === fingerprint(dropped.values));
+            if (!parent) continue;
+            delete parent.after;
+            if (dropped.after) parent.after = dropped.after;
+            if (dropped.settle) parent.settle = true;
+        }
     }
     return kept;
+}
+
+/**
+ * Note in a record that the change a copy was kept for has run. See {@link SettingsHistory#commitBefore}.
+ * @param {Object} record - Changed in place
+ * @param {{at: number}|null} token
+ * @param {Object} [options] - As `commitBefore` takes them
+ * @returns {boolean} true: the record is to be written
+ */
+function commitCopy(record, token, { after, replaced = false, returnedTo } = {}) {
+    const copy = token && record.before.find((held) => held.at === token.at);
+    if (copy) {
+        delete copy.after;
+        delete copy.settle;
+        if (after) copy.after = fingerprint(after);
+        else copy.settle = true;
+    }
+    record.before = trimBefore(record, MAX_BEFORE, [token?.at, returnedTo]);
+    if (replaced && record.days.length > 0) record.replaced = true;
+    if (returnedTo !== undefined) {
+        record.guard = (record.guard ?? []).filter((at) => at !== returnedTo);
+        // What another script removed has been dealt with; a later removal is a new event
+        if (record.loss) record.loss = { ...record.loss, open: false, shown: true };
+    }
+    return true;
 }
 
 /**
@@ -513,7 +545,7 @@ class SettingsHistory {
      * Keep the settings as they are right before something replaces them.
      *
      * The copy is provisional until {@link commitBefore}: it takes no other copy's place yet, and one whose change
-     * never ran is taken out again with {@link dropBefore}. Settings some kept copy already holds are not kept twice.
+     * never ran is taken out again with {@link settleBefore}. Settings some kept copy already holds are not kept twice.
      * @param {string|number} characterId
      * @param {'import'|'reset'|'restore'|'backup'|'copy'|'pull'} kind
      * @param {Object} values - From {@link valuesOf}
@@ -524,20 +556,24 @@ class SettingsHistory {
         const now = fingerprint(values);
         let token = null;
         const kept = await this._change(characterId, (record) => {
-            const same = record.before.find((copy) => fingerprint(copy.values) === now);
-            if (same) {
+            const index = record.before.findIndex((copy) => fingerprint(copy.values) === now);
+            if (index >= 0) {
+                const [same] = record.before.splice(index, 1);
                 token = { at: same.at, reused: true };
-                return false;
+                // Needed now, so it is the last to go
+                record.before.push(same);
+                return index < record.before.length - 1;
             }
             // The moment names the copy, so two made in one millisecond must not share it
             const at = Math.max(Date.now(), ...record.before.map((copy) => copy.at + 1));
             const copy = { kind, at, day: localDay(at), values, unset: [] };
             if (record.before.some((held) => held.after === now)) copy.left = true;
             token = { at, reused: false };
-            record.before = trimBefore(record.before, MAX_BEFORE + PROVISIONAL_BEFORE - 1).concat(copy);
+            record.before = trimBefore(record, MAX_BEFORE + PROVISIONAL_BEFORE - 1).concat(copy);
             return true;
         });
-        return kept ? token : null;
+        // One held already is there whether or not it could be moved
+        return kept || token?.reused ? token : null;
     }
 
     /**
@@ -551,36 +587,36 @@ class SettingsHistory {
      * @param {number} [options.returnedTo] - The moment of the copy the player went back to
      * @returns {Promise<boolean>}
      */
-    commitBefore(characterId, token, { after, replaced = false, returnedTo } = {}) {
-        return this._change(characterId, (record) => {
-            const copy = token && record.before.find((held) => held.at === token.at);
-            if (copy) {
-                delete copy.after;
-                delete copy.settle;
-                if (after) copy.after = fingerprint(after);
-                else copy.settle = true;
-            }
-            record.before = trimBefore(record.before, MAX_BEFORE);
-            if (replaced && record.days.length > 0) record.replaced = true;
-            if (returnedTo !== undefined) {
-                record.guard = (record.guard ?? []).filter((at) => at !== returnedTo);
-                // What another script removed has been dealt with; a later removal is a new event
-                if (record.loss) record.loss = { ...record.loss, open: false, shown: true };
-            }
-            return true;
-        });
+    commitBefore(characterId, token, options) {
+        return this._change(characterId, (record) => commitCopy(record, token, options));
     }
 
     /**
-     * The change a before-copy was kept for did not run.
+     * The change a before-copy was kept for did not run, or is not known to have. The copy is taken out only when the
+     * settings it holds were read and are still what is stored; otherwise it stays as if the change had run.
      * @param {string|number} characterId
      * @param {{at: number, reused: boolean}|null} token - From {@link saveBefore}
+     * @param {Object|null} now - The values stored now (`config.storedValuesOf`); null when they could not be read
+     * @param {Object} [options]
+     * @param {boolean} [options.unsure] - A write of the change may still land, whatever is stored now
+     * @param {boolean} [options.replaced] - As for {@link commitBefore}, when the stored values did change
+     * @param {Object} [options.after] - As for {@link commitBefore}
      * @returns {Promise<void>}
      */
-    async dropBefore(characterId, token) {
-        if (!token || token.reused) return;
+    async settleBefore(characterId, token, now, { unsure = false, replaced = false, after } = {}) {
+        if (!token) return;
         await this._change(characterId, (record) => {
-            record.before = record.before.filter((copy) => copy.at !== token.at);
+            const copy = record.before.find((held) => held.at === token.at);
+            const same = copy && now && canonicalValue(copy.values) === canonicalValue(now);
+            if (!same) return commitCopy(record, token, { after, replaced: replaced && Boolean(now) });
+            if (unsure) {
+                // No other copy makes room for one that may turn out to hold nothing new
+                delete copy.after;
+                copy.settle = true;
+                return true;
+            }
+            if (token.reused) return false;
+            record.before = record.before.filter((held) => held !== copy);
             return true;
         });
     }
