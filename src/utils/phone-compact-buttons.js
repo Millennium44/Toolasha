@@ -1,10 +1,10 @@
 /**
  * Content-width injected buttons on phone screens.
  *
- * The Philo Gamba and Command Palette (Settings) and XPH Calc (Enhancing) buttons are injected children
+ * The Philo Gamba and Command Palette (Settings) and Enhance Calc (Enhancing) buttons are injected children
  * of a game panel that lays its children out as a column, where a button stretches across the whole
  * panel and reads as a stray bar. They size to their label and sit at the start of the line. Settings
- * buttons stretch on desktop as well, so their rule applies at every width; XPH Calc is compact only
+ * buttons stretch on desktop as well, so their rule applies at every width; Enhance Calc is compact only
  * below the shared phone breakpoint, leaving its wide-screen look untouched.
  */
 

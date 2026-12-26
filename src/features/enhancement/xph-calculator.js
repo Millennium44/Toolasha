@@ -1,5 +1,5 @@
 /**
- * Enhancement XPH Calculator
+ * Enhancing Calculator (XP/hr ranking and item routes)
  * Ranks all enhanceable items by expected XP per hour at the user's current stats.
  */
 
@@ -313,8 +313,8 @@ class XPHCalculator {
         // The injected button only exists while the enhancing panel is on
         // screen, so off that page there was no way to reach this at all
         registerCommand({
-            name: 'Enhancing XP/hr',
-            hint: 'Enhancing experience and cost per hour',
+            name: 'Enhancing Calculator',
+            hint: 'XPH: enhancing XP/hr, cost per hour and any item route',
             run: () => this._toggle(),
         });
     }
@@ -324,7 +324,7 @@ class XPHCalculator {
 
         const btn = document.createElement('button');
         btn.className = BTN_CLASS;
-        btn.textContent = 'XPH Calc';
+        btn.textContent = 'Enhance Calc';
         btn.style.cssText = `
             background: ${BUTTON_LOOK.primary.rest};
             color: ${GAME_COLORS.text};
@@ -389,7 +389,7 @@ class XPHCalculator {
             flex-shrink: 0;
         `;
         header.innerHTML = `
-            <span style="font-weight:700; font-size:14px; color:${GAME_COLORS.text};">Enhancement XPH Calculator</span>
+            <span style="font-weight:700; font-size:14px; color:${GAME_COLORS.text};">Enhancing Calculator</span>
             <button id="mwi-xph-close" style="
                 background:none; border:none; color:${GAME_COLORS.text}; font-size:22px;
                 cursor:pointer; padding:0; line-height:1;">×</button>
@@ -838,7 +838,7 @@ class XPHCalculator {
 
     disable() {
         try {
-            unregisterCommand('Enhancing XP/hr');
+            unregisterCommand('Enhancing Calculator');
             this.runToken++;
             this.unregisterHandlers.forEach((fn) => fn());
             this.unregisterHandlers = [];
@@ -857,7 +857,7 @@ class XPHCalculator {
             document.querySelectorAll(`.${BTN_CLASS}`).forEach((el) => el.remove());
             this.isInitialized = false;
         } catch (error) {
-            console.error('[Enhancement XPH Calculator] Disable failed part-way:', error);
+            console.error('[Enhancing Calculator] Disable failed part-way:', error);
         } finally {
             this.isInitialized = false;
         }

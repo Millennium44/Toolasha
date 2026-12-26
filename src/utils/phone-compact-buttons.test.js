@@ -17,7 +17,7 @@ describe('phone compact buttons', () => {
         expect(document.querySelectorAll(`#${PHONE_COMPACT_BUTTONS_STYLE_ID}`)).toHaveLength(1);
     });
 
-    it('sizes both Settings buttons to their labels at every width and XPH Calc at phone width only', () => {
+    it('sizes both Settings buttons to their labels at every width and Enhance Calc at phone width only', () => {
         const [wide, phone] = PHONE_COMPACT_BUTTONS_CSS.split('@media');
         const sheet = new CSSStyleSheet();
         sheet.replaceSync(wide);
