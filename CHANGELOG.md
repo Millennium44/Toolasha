@@ -14,6 +14,13 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - The House panel no longer reports a shortfall because of that room's own goal.
 - Two tabs or devices no longer erase each other's reservations, and one left by a reload is released.
 
+### Restoring a backup is safe beside other tabs and a sync
+
+- Other open tabs no longer save their old data over a restored backup, even if they were closed, reloaded or asleep during it, and they say to reload once it is done.
+- A sync no longer undoes a restore, and a refused restore no longer leaves sync stuck on "already running".
+- Saves made during a restore are kept, in order.
+- A listing deleted before an incomplete backup was made stays deleted when that backup is restored.
+
 ### Saves hold up when the page closes or the disk refuses
 
 - A save still waiting when you close or reload the page is now written, and one that failed is no longer lost when a newer one follows. That includes a finished combat run and a recording just stopped.
