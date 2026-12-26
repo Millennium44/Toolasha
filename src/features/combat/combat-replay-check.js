@@ -2277,6 +2277,21 @@ function observationSignature(observation) {
     ]);
 }
 
+/**
+ * Whether a list holds the segment a checkpoint describes, at least as completely. True for no checkpoint.
+ *
+ * @param {Array<Object>} observations
+ * @param {Object|null|undefined} checkpoint - The checkpoint slot's value
+ * @returns {boolean}
+ */
+function covers(observations, checkpoint) {
+    if (!checkpoint?.fights?.length) return true;
+    const signature = observationSignature(checkpoint);
+    return observations.some(
+        (entry) => observationSignature(entry) === signature && (entry.fights?.length ?? 0) >= checkpoint.fights.length
+    );
+}
+
 /** Oldest first, the order both lists are kept in */
 const oldestFirst = (field) => (a, b) => (Number(a?.[field]) || 0) - (Number(b?.[field]) || 0);
 
@@ -2444,6 +2459,58 @@ class ReplayCheck {
         this.uptime = null;
         // The replay of the segment being recorded, resumed at each fight boundary — see `_fightsFor`
         this._replay = null;
+        this._resetSaves();
+    }
+
+    /**
+     * Forget what is known about observation saves: they belong to the list being dropped.
+     */
+    _resetSaves() {
+        // Counts saves, so only the latest one's outcome is taken
+        this._saveTicket = (this._saveTicket ?? 0) + 1;
+        /** The latest observation save: resolves with the list it put on disk, or null when it did not */
+        this._lastSave = null;
+        /** The last list known to be on disk */
+        this._landed = [];
+        /** Whether the latest save is still out, or did not land */
+        this._unsaved = false;
+    }
+
+    /**
+     * Save the observations and remember how it went, for the checkpoint.
+     * @returns {Promise<Array<Object>|null>} The list now on disk, or null when the save did not land
+     */
+    _saveSample() {
+        const ticket = ++this._saveTicket;
+        this._unsaved = true;
+        this._lastSave = this._outcomeOfSave(ticket, this.observations);
+        return this._lastSave;
+    }
+
+    /**
+     * @param {number} ticket - Which save this is
+     * @param {Array<Object>} held - The list being written
+     * @returns {Promise<Array<Object>|null>} As {@link _saveSample}
+     */
+    async _outcomeOfSave(ticket, held) {
+        let landed = false;
+        try {
+            landed = (await this.saveObservations()) === true;
+        } catch (error) {
+            console.error('[ReplayCheck] Saving the observations failed:', error);
+        }
+        if (landed && ticket === this._saveTicket) {
+            this._landed = held;
+            this._unsaved = false;
+        }
+        return landed ? held : null;
+    }
+
+    /** An observation is in memory that no save was even tried for */
+    _markUnsaved() {
+        this._saveTicket += 1;
+        this._lastSave = Promise.resolve(null);
+        this._unsaved = true;
     }
 
     /**
@@ -2462,7 +2529,7 @@ class ReplayCheck {
         this.detachCheckpoint = onRecordingCheckpoint((file) => this.checkpoint(file));
         this.detachStopped = onRecordingStopped(() => {
             this._replay = null;
-            this.clearCheckpoint();
+            this.clearCheckpointOnceSaved();
         });
         this.load();
     }
@@ -2585,10 +2652,14 @@ class ReplayCheck {
             if (!this.remember(observation)) return;
             // The list in memory is right either way; what a full disk costs is
             // the write, and one failed write per segment rather than a stream
-            if (storage.isQuotaExceeded()) return;
+            if (storage.isQuotaExceeded()) {
+                this._markUnsaved();
+                return;
+            }
 
-            await this.saveObservations();
+            await this._saveSample();
         } catch (error) {
+            this._markUnsaved();
             console.error('[ReplayCheck] Keeping the observation failed:', error);
         }
     }
@@ -2667,11 +2738,23 @@ class ReplayCheck {
             // behind, and the checkpoint from before the rotation now describes
             // fights that have already been folded in
             if (!observation) {
-                await this.clearCheckpoint();
+                await this.clearCheckpointOnceSaved();
                 return;
             }
 
-            await writeScoped(CHECKPOINT_KEY, observation, 'settings');
+            // While a banked segment is not on disk, the slot may hold the only copy of it that a closing
+            // page keeps. A fold leaves that copy alone, and is itself dropped by a close, as the save is
+            const guard = this._unsaved
+                ? {
+                      fold: (stored, value) =>
+                          !stored ||
+                          observationSignature(stored) === observationSignature(value) ||
+                          covers(this._landed, stored)
+                              ? value
+                              : stored,
+                  }
+                : undefined;
+            await writeScoped(CHECKPOINT_KEY, observation, 'settings', false, guard);
         } catch (error) {
             console.error('[ReplayCheck] Checkpointing the recording failed:', error);
         }
@@ -2719,11 +2802,39 @@ class ReplayCheck {
     }
 
     /**
+     * Forget the checkpoint once the observations on disk hold its fights, and not before: a page that closes
+     * drops a queued observation save (it reads first) and keeps a plain write. A save that does not land
+     * keeps the checkpoint.
+     * @param {{charId: string|null}} [owner] - Whose checkpoint; defaults to the character in hand
+     * @returns {Promise<void>}
+     */
+    async clearCheckpointOnceSaved(owner = this._owner()) {
+        // Both read before the await: a character switch in between empties them
+        const held = await (this._lastSave ?? this.observations);
+        if (held) await this._clearCovered(owner, held);
+    }
+
+    /**
+     * Clear the checkpoint slot if what it holds by then is in `held`; a newer recording's stays.
+     * @param {{charId: string|null}} owner - Whose checkpoint
+     * @param {Array<Object>} held - Observations that need no checkpoint
+     * @returns {Promise<void>}
+     */
+    async _clearCovered(owner, held) {
+        try {
+            await storage.set(this._checkpointKey(owner), null, 'settings', false, {
+                fold: (stored) => (covers(held, stored) ? null : stored),
+            });
+        } catch (error) {
+            console.error('[ReplayCheck] Clearing the checkpoint failed:', error);
+        }
+    }
+
+    /**
      * Fold in whatever the last session was recording when it ended.
      *
-     * Cleared first and kept second: a checkpoint that cannot be folded in — a
-     * half-written record, an observation of a zone this character has since
-     * left — is not worth recovering on every load for the rest of time.
+     * Saved first and cleared second, so a close in between keeps the fights; `remember` counts them once. A
+     * checkpoint that cannot be folded in at all is cleared, not retried on every load for the rest of time.
      */
     async recover() {
         // Captured before the read. The clear below is a write of `null`, and
@@ -2737,16 +2848,28 @@ class ReplayCheck {
             if (!this._stillOurs(owner)) return;
             if (!checkpoint?.fights?.length) return;
 
-            await this.clearCheckpoint(owner);
-            if (!this._stillOurs(owner)) return;
-            if (!this.remember(checkpoint)) return;
+            let fresh;
+            try {
+                fresh = this.remember(checkpoint);
+            } catch (error) {
+                await this.clearCheckpoint(owner);
+                throw error;
+            }
+            if (!fresh) {
+                await this.clearCheckpointOnceSaved(owner);
+                return;
+            }
 
             const count = checkpoint.fights.length;
             console.log(
                 `[ReplayCheck] Recovered ${count} fight${count === 1 ? '' : 's'} from an interrupted recording`
             );
-            if (storage.isQuotaExceeded()) return;
-            await this.saveObservations();
+            if (storage.isQuotaExceeded()) {
+                this._markUnsaved();
+                return;
+            }
+            // The recovered copy is named itself: a Forget arriving with the save can leave it out of the list
+            if (await this._saveSample()) await this._clearCovered(owner, [checkpoint]);
         } catch (error) {
             console.error('[ReplayCheck] Recovering the interrupted recording failed:', error);
         }
@@ -3086,6 +3209,7 @@ class ReplayCheck {
         // the next sync pull rather than being restored by a peer that still
         // holds what was forgotten (utils/cleared-record.js)
         const clearedAt = clearStamp();
+        this._resetSaves();
         await clearRecord(observationRecord, clearedAt);
         if (!this._stillOurs(owner)) return;
         await clearRecord(historyRecord, clearedAt);
@@ -3116,6 +3240,7 @@ class ReplayCheck {
         this._replay = null;
         this.error = null;
         this.loaded = false;
+        this._resetSaves();
         resetRecordTargetCache();
         // And the unit the empty box counts in, which is the cleared target's
         // unit and nothing else — see DEFAULT_TARGET_UNIT
