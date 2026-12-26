@@ -127,7 +127,12 @@ vi.mock('../../utils/enhancement-input-pricing.js', () => {
             : { price: null, unpriced: true, estimated: false };
     };
     return {
-        priceAtLevel: (hrid, level = 0) => answer(state.prices[`${hrid}:${level}`]),
+        // As the real rule in a mode that buys at the ask: a lone bid on a +N is flagged
+        priceAtLevel: (hrid, level = 0) => {
+            const quote = state.prices[`${hrid}:${level}`];
+            const bidOnly = level > 0 && !(quote?.ask > 0) && quote?.bid > 0;
+            return { ...answer(quote), ...(bidOnly ? { bidOnly: true } : {}) };
+        },
         priceGuarded: (hrid) => answer(state.prices[`${hrid}:0`]),
         priceMirror: () => answer(state.prices['/items/philosophers_mirror:0']),
         priceMaterial: (hrid) => answer(state.prices[`${hrid}:0`]),
@@ -443,6 +448,16 @@ describe('a protected failure consuming a spare at an enhancement level', () => 
         const spareAt1 = spare(1);
         await state.handlers.action_completed(spareAt1(5, 78));
         await state.handlers.action_completed(spareAt1(4, 79));
+
+        expect(state.calls).toContainEqual(['prot', CAPE, 3_000_000]);
+    });
+
+    test('a level with only a low bid on it falls back to the +0 price too', async () => {
+        state.prices[`${CAPE}:0`] = { ask: 3_000_000, bid: 2_900_000 };
+        state.prices[`${CAPE}:2`] = { ask: -1, bid: 700 };
+        const spareAt2 = spare(2);
+        await state.handlers.action_completed(spareAt2(5, 78));
+        await state.handlers.action_completed(spareAt2(4, 79));
 
         expect(state.calls).toContainEqual(['prot', CAPE, 3_000_000]);
     });
@@ -1150,7 +1165,7 @@ describe('a mirror attempt on a refined item', () => {
         expect(state.calls).toContainEqual(['mirror', 0]);
     });
 
-    test('a one-sided book prices the copy from the side that exists (the book says -1 for no quote)', async () => {
+    test('a copy only somebody bids for is unpriced, not charged at the bid (the book says -1 for no quote)', async () => {
         const row = (level, currentCount) => ({
             id: 'r3',
             actionHrid: '/actions/enhancing/enhance',
@@ -1167,7 +1182,7 @@ describe('a mirror attempt on a refined item', () => {
         await state.handlers.actions_updated({ endCharacterActions: [row(2, 0)] });
         await state.handlers.action_completed({ endCharacterAction: row(3, 1) });
 
-        expect(state.costs).toEqual([['mat', '/items/kraken_chaps', 1, 6000]]);
+        expect(state.costs).toEqual([['mat', '/items/kraken_chaps', 1, 0]]);
     });
 });
 

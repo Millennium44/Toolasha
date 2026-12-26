@@ -118,7 +118,7 @@ describe('the counts', () => {
 describe('the toast line', () => {
     test('names only the outcomes that happened', () => {
         expect(formatPullSummaryLine(buildPullSummary(oneOfEach))).toBe(
-            'Pull applied: 1 record combined, 1 written whole, 1 held unreadable.'
+            'Pull applied: 1 record combined, 1 written whole, 1 held back.'
         );
     });
 
@@ -140,7 +140,7 @@ describe('the toast line', () => {
             expected: { known: 3 },
         });
         expect(formatPullSummaryLine(summary)).toBe(
-            'Pull applied: 1 record combined, at least 2 written whole, 1 held unreadable.'
+            'Pull applied: 1 record combined, at least 2 written whole, 1 held back.'
         );
     });
 
@@ -393,5 +393,20 @@ describe('timing around a pull', () => {
         expect(buildPullSummary({}).timing).toBeNull();
         expect(buildPullSummary({ timing: 'nope' }).timing).toBeNull();
         expect(buildPullSummary({ timing: { stall: { status: 'weird' } } }).timing.stall.status).toBe('unmeasured');
+    });
+});
+
+describe('records a pull deletes', () => {
+    test('are counted per store and named in the line, even when nothing else changed', () => {
+        const summary = buildPullSummary({
+            expected: { networthHistory: 0 },
+            deleted: { networthHistory: ['a', 'b', 'c'], lootLogHistory: ['d'] },
+        });
+
+        expect(summary.deleted).toBe(4);
+        expect(formatPullSummaryLine(summary)).toBe('Pull applied: 4 deleted.');
+        expect(formatPullStoreLine(summary.stores.find((store) => store.store === 'networthHistory'))).toContain(
+            '3 deleted'
+        );
     });
 });

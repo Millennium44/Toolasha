@@ -92,6 +92,74 @@ export const SHOP_PRICES_SETTING = 'alchemy_bestItems_shopPrices';
 /** The setting for hiding every Decompose row whose item is not gear (default off) */
 export const GEAR_ONLY_SETTING = 'alchemy_bestItems_gearOnly';
 
+/**
+ * The share of a row's sale revenue that must come from items with no measured volume before the row is marked
+ * "volume unknown". Under it (essence and rare-find bonus drops, typically) the figure barely rests on them.
+ */
+const UNKNOWN_VOLUME_SHARE = 0.1;
+
+/**
+ * When more than this share of the distinct items a whole ranking sells have no measured volume, the source is
+ * not answering: that is said once under the table and no row is marked. Counted over items, not rows, because
+ * every row sells the same few essence and rare finds, and one of those still cached must not stamp the table.
+ */
+const UNREAD_VOLUME_SHARE = 0.5;
+
+/** Items named in a "volume unknown" hover before the rest are counted */
+const UNKNOWN_VOLUME_NAMED = 3;
+
+/**
+ * What a capped row's sweep learned about the volume behind its figure. Coins are not sold, and an untradable
+ * output (an assumed cape, a shop-valued token) has no market volume to know.
+ * @param {Object} profitData - The row's calculator result
+ * @param {Array<{itemHrid: string, revenuePerHour?: number}>} sells - What the cap was asked about
+ * @param {Array<{itemHrid: string, enhancementLevel?: number}>} [unmeasured] - From capProfitRate
+ * @returns {{items: string[], unknown: string[], marked: boolean}|null} Null when the row sells nothing on the
+ *   market. `items`: the hrids it sells there. `unknown`: those with no measured volume, biggest first.
+ */
+function volumeCheckOf(profitData, sells, unmeasured = []) {
+    const untradable = new Set([
+        ...(profitData?.assumedCapes || []).map((cape) => cape?.itemHrid),
+        ...(profitData?.shopValuedOutputs || []).map((output) => output?.itemHrid),
+    ]);
+    const marketSales = sells.filter(
+        (sold) =>
+            sold.itemHrid !== '/items/coin' &&
+            !untradable.has(sold.itemHrid) &&
+            dataManager.getItemDetails(sold.itemHrid)?.isTradable === true
+    );
+    if (!marketSales.length) return null;
+
+    const keyOf = (sold) => `${sold.itemHrid}:${sold.enhancementLevel || 0}`;
+    const missing = new Set(unmeasured.map(keyOf));
+    const unknown = marketSales
+        .filter((sold) => missing.has(keyOf(sold)))
+        .sort((a, b) => (b.revenuePerHour || 0) - (a.revenuePerHour || 0));
+    const total = sells.reduce((sum, sold) => sum + (sold.revenuePerHour || 0), 0);
+    const unknownRevenue = unknown.reduce((sum, sold) => sum + (sold.revenuePerHour || 0), 0);
+    // An item whose earnings are not stated cannot be shown to be small
+    const marked =
+        unknown.some((sold) => sold.revenuePerHour === undefined) ||
+        (total > 0 && unknownRevenue / total >= UNKNOWN_VOLUME_SHARE);
+    return {
+        items: marketSales.map((sold) => sold.itemHrid),
+        unknown: [...new Set(unknown.map((sold) => sold.itemHrid))],
+        marked,
+    };
+}
+
+/**
+ * @param {string[]} hrids - Items with no measured volume
+ * @returns {string} The first few by name, then "+N more"
+ */
+function unknownVolumeNames(hrids) {
+    const named = hrids
+        .slice(0, UNKNOWN_VOLUME_NAMED)
+        .map((hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop());
+    const more = hrids.length - named.length;
+    return `${named.join(', ')}${more > 0 ? ` +${more} more` : ''}`;
+}
+
 /** Your gold per hour (the id the crafting plan and the retransmute figure share) */
 const GOLD_RATE_SETTING = 'actionPanel_craftingPlanGoldPerHour';
 
@@ -942,8 +1010,9 @@ class AlchemyBestItems {
      * @returns {Promise<Object>}
      */
     async capRow(entry) {
-        const capped = await capProfitRate({ goldPerHour: entry.profitPerHour, sells: this.rowSells(entry) });
-        const bounded = capped.capped
+        const sells = this.rowSells(entry);
+        const capped = await capProfitRate({ goldPerHour: entry.profitPerHour, sells });
+        const limited = capped.capped
             ? {
                   ...entry,
                   profitPerHour: capped.goldPerHour,
@@ -951,6 +1020,9 @@ class AlchemyBestItems {
                   liquidityLimit: capped.limit,
               }
             : entry;
+        // A rate that earns nothing is never checked
+        const volumeCheck = entry.profitPerHour > 0 ? volumeCheckOf(entry.profitData, sells, capped.unmeasured) : null;
+        const bounded = volumeCheck ? { ...limited, volumeCheck } : limited;
         if (!entry.retransmute) return bounded;
         const { retransmute: _retransmute, plainProfitPerHour, ...row } = entry;
         const plain = await this.capRow({ ...row, profitPerHour: plainProfitPerHour });
@@ -1702,6 +1774,38 @@ class AlchemyBestItems {
      */
     sortModeUnavailable(mode) {
         return Boolean(mode?.decomposeOnly) && this.currentType !== 'decompose';
+    }
+
+    /**
+     * Why a row's Catalyst cell is a dash. A reason is given only where the figures behind the row show it.
+     * @param {Object} item - A ranking row
+     * @param {Object} setup - The setup the cell describes, from {@link chainView}
+     * @returns {string} Empty when there is no success rate to speak of
+     */
+    noCatalystHover(item, setup) {
+        const rate = setup.profitData?.successRate;
+        if (!Number.isFinite(rate)) return '';
+        // A catalyst only adds success, so this holds whatever the setup was chosen on. A retransmute row's
+        // catalyst and rate are the first transmute's alone
+        if (rate >= 1 - 1e-9) {
+            return `No catalyst: success is already 100%${item.retransmute ? ' for the first transmute' : ''}`;
+        }
+        const unpriced = setup.profitData.unpricedCatalysts || [];
+        if (unpriced.length) {
+            const names = unpriced.map((hrid) => dataManager.getItemDetails(hrid)?.name || hrid.split('/').pop());
+            return `No catalyst: no price for ${names.join(' or ')}, so not every catalyst was compared`;
+        }
+        // "Costs more than it adds" is the single-step search's verdict on selling the outputs. A kept-output,
+        // retransmute or other chain-step setup was weighed differently, and unpriced outputs understate what a
+        // catalyst would add
+        const otherBasis =
+            item.selfUse ||
+            item.retransmute ||
+            (this.isOwnStockMode() && setup !== item) ||
+            this.differentChainStep(item) !== null ||
+            Boolean(item.profitData?.winningCatalystHrid) ||
+            Boolean(unpricedOutputNote(setup.profitData));
+        return otherBasis ? 'No catalyst on this setup' : 'No catalyst: one would cost more than it adds';
     }
 
     /**
@@ -2803,6 +2907,15 @@ class AlchemyBestItems {
 
         // Shown hidden rows sit where they would rank (dimmed, unranked) so they are never pushed past the cap
         const drawn = [];
+        // Where the sweep could not read most of what the type sells (history off or not answering), that is said
+        // once under the table rather than on every row. Read over the whole type, so filters cannot change it
+        const checks = this.volumeCapOn()
+            ? (this.cachedRankings[this.currentType] || []).map((r) => r.volumeCheck).filter(Boolean)
+            : [];
+        const soldItems = new Set(checks.flatMap((check) => check.items));
+        const unknownItems = new Set(checks.flatMap((check) => check.unknown));
+        const volumeUnread = unknownItems.size > soldItems.size * UNREAD_VOLUME_SHARE;
+        const volumeReadable = checks.length > 0 && !volumeUnread;
         let rankedCount = 0;
         for (const item of ordered) {
             if (this.isHidden(this.currentType, item.itemHrid)) {
@@ -2931,6 +3044,8 @@ class AlchemyBestItems {
             } else {
                 catTd.textContent = '\u2014';
                 catTd.style.color = '#555';
+                const reason = setup.catalyst ? '' : this.noCatalystHover(item, setup);
+                if (reason) catTd.title = reason;
             }
             row.appendChild(catTd);
 
@@ -2985,7 +3100,20 @@ class AlchemyBestItems {
                         'style="font-size:0.85em; margin-left:4px; color:#888;">checking…</span>'
                 );
             } else if (item.liquidityLimit) {
-                profitTd.insertAdjacentHTML('beforeend', liquidityMarkerHtml(item.liquidityLimit, { compact: true }));
+                const unchecked = item.volumeCheck?.unknown.length
+                    ? ` No market volume for ${unknownVolumeNames(item.volumeCheck.unknown)}, so that was not checked.`
+                    : '';
+                const limit = { ...item.liquidityLimit, detail: `${item.liquidityLimit.detail}${unchecked}` };
+                profitTd.insertAdjacentHTML('beforeend', liquidityMarkerHtml(limit, { compact: true }));
+            } else if (volumeReadable && !item.selfUse && item.volumeCheck?.marked) {
+                const marker = document.createElement('span');
+                marker.setAttribute('data-mwi-volume-unknown', 'true');
+                marker.title =
+                    `No market volume for ${unknownVolumeNames(item.volumeCheck.unknown)}, so this Profit/hr was not ` +
+                    'checked against how much the market trades.';
+                marker.textContent = 'volume unknown';
+                marker.style.cssText = 'font-size:0.85em; margin-left:4px; color:#888; cursor:help;';
+                profitTd.appendChild(marker);
             }
             const unpricedNote = unpricedOutputNote(setup.profitData);
             if (unpricedNote) {
@@ -3050,6 +3178,17 @@ class AlchemyBestItems {
                 more.style.cssText = 'color: #888; text-align: center; padding: 8px; font-size: 0.75rem;';
                 more.textContent = `Showing ${columnSort ? 'the first' : 'top'} ${maxRows} of ${visibleSorted.length} items`;
                 container.appendChild(more);
+            }
+            if (volumeUnread) {
+                const unread = document.createElement('div');
+                unread.setAttribute('data-mwi-volume-unread', 'true');
+                unread.style.cssText = 'color: #fbbf24; padding: 4px 8px; font-size: 0.75rem;';
+                unread.textContent = config.getSetting('market_pooledHistory')
+                    ? 'Market volume could not be read for most of what this table sells, so Profit/hr here may not be ' +
+                      'checked against how much the market trades.'
+                    : 'These Profit/hr figures are not volume-capped: the cap needs market history. Turn on ' +
+                      '"Market: Price history panel" in settings to use it.';
+                container.insertBefore(unread, table);
             }
         }
         this.restoreScroll();

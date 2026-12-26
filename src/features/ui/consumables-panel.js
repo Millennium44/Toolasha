@@ -128,7 +128,14 @@ import {
 import { partyLintWarnings } from '../../utils/party-lint.js';
 import { combatLevel } from '../../utils/combat-level.js';
 import { registerCommand } from '../../utils/command-registry.js';
-import { resolveSupplyHrids, readSupplyCounts, bestOwnedTier, SUPPLY_KINDS } from '../combat/labyrinth-supplies.js';
+import {
+    resolveSupplyHrids,
+    readSupplyCounts,
+    bestOwnedTier,
+    pickedSupplyHrid,
+    isNonePicked,
+    SUPPLY_KINDS,
+} from '../combat/labyrinth-supplies.js';
 import {
     rushFloorTable,
     preserveChance,
@@ -4155,15 +4162,17 @@ class ConsumablesPanel {
         for (const kind of SUPPLY_KINDS) {
             const capacity = labCapacity(info, kind);
             if (!(capacity > 0)) continue;
-            // The tier the last run actually carried names the item; what is
-            // held, then the basic tier, stand in before any run has said
-            const hrid = lab?.[`${kind}ItemHrid`] || bestOwnedTier(counts, kind, hrids) || hrids[kind][0];
+            // The tier picked on the entry screen is the only one the next run takes. With no pick, the last
+            // run's, then what is held, then the basic tier stand in
+            const picked = pickedSupplyHrid(dataManager.characterData?.characterSetting, kind, hrids);
+            const hrid = picked || lab?.[`${kind}ItemHrid`] || bestOwnedTier(counts, kind, hrids) || hrids[kind][0];
             // What recent runs actually spent beats the capacity, which is
             // only what a run *can* spend: a rushed run, a preserving torch
             // tier, a run that stops short - all of it is in the record and
             // none of it is in the cap. The cap stands until a run has said
             const { perRun, observedRuns } = labPerRunNeed(kind, capacity, this._ledgerRuns, basis);
-            needs.push({ itemHrid: hrid, perRun, kind, basis, observedRuns, capacity });
+            const nonePicked = isNonePicked(dataManager.characterData?.characterSetting, kind);
+            needs.push({ itemHrid: hrid, perRun, kind, basis, observedRuns, capacity, nonePicked });
         }
         // One crate per picked slot per run. Sized for the runs still to come, so from the crates picked now: the
         // last run's record keeps the crates it was entered with, and would size next week's stock from them
@@ -4258,6 +4267,12 @@ class ConsumablesPanel {
 
         for (const need of needs) {
             section.appendChild(this._labRow(need.itemHrid, need.perRun, runs, inventory, need));
+            if (need.nonePicked) {
+                const note = document.createElement('div');
+                note.textContent = `${need.kind}: none picked for the next run`;
+                note.style.color = ROW_COLORS.bad;
+                section.appendChild(note);
+            }
         }
 
         // The whole lab restock in one gesture, exactly like the consumables
@@ -4732,9 +4747,11 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
                 `${orders.unclaimed.toLocaleString()} to collect before they can be used.`;
         }
 
-        const runsHeld = perRun > 0 ? Math.floor(held / perRun) : 0;
-        const lasts = this._cell(`${formatLargeNumber(runsHeld)} run${runsHeld === 1 ? '' : 's'}`);
+        // A supply recent runs never spent has no run-out to state: "0 runs" would read as a shortfall
+        const runsHeld = perRun > 0 ? Math.floor(held / perRun) : Infinity;
+        const lasts = this._cell(perRun > 0 ? `${formatLargeNumber(runsHeld)} run${runsHeld === 1 ? '' : 's'}` : '—');
         lasts.style.color = runsHeld >= runs ? ROW_COLORS.good : ROW_COLORS.bad;
+        if (!(perRun > 0)) lasts.title = 'Your recorded runs spent none of these.';
 
         // The same two-line form as an item row, so the name and Lasts stay on a narrow panel
         if (this._narrow) return this._stackedRow({ held: heldCell, icon, name, perDay: perRunCell, cost, buy, lasts });

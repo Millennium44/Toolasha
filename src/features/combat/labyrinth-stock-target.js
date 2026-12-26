@@ -12,25 +12,11 @@ import storage from '../../core/storage.js';
 import { readScopedChecked } from '../../utils/character-key.js';
 import { measuredRuns, observedUse } from './labyrinth-run-ledger-math.js';
 
-/** The client's base carry caps, standing in only until characterInfo states the real ones. */
-export const BASE_CAPS = { torch: 100, shroud: 4, beacon: 5 };
-export const CAP_FIELD = { torch: 'labyrinthTorchCap', shroud: 'labyrinthShroudCap', beacon: 'labyrinthBeaconCap' };
+export { BASE_CAPS, CAP_FIELD, labCapacity } from './labyrinth-supplies.js';
 export const CRATE_SLOTS = ['teaCrateItemHrid', 'coffeeCrateItemHrid', 'foodCrateItemHrid'];
 
 /** The Consumables panel's default run target (`consumablesLabRuns`, 'settings' store). */
 export const DEFAULT_LAB_RUNS = 5;
-
-/**
- * The carry capacity of one supply: characterInfo states the final figure (upgrades applied),
- * the base cap stands in only before that payload arrives.
- * @param {Object|undefined} info - characterData.characterInfo
- * @param {string} kind - torch | shroud | beacon
- * @returns {number}
- */
-export function labCapacity(info, kind) {
-    const stated = Number(info?.[CAP_FIELD[kind]]);
-    return stated > 0 ? stated : BASE_CAPS[kind];
-}
 
 /**
  * What one run consumes of a supply: the average of the last five measured runs, or the full

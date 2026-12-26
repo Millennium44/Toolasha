@@ -1659,7 +1659,7 @@ class GuildCreditValue {
             if (!conv) continue;
 
             const { price: sellPrice, estimated, source } = getItemPriceInfo(hrid, { mode: 'ask', side: 'buy' });
-            const buyPrice = getItemPrice(hrid, { mode: 'bid', side: 'buy' });
+            const { price: buyPrice, estimated: buyEstimated } = getItemPriceInfo(hrid, { mode: 'bid', side: 'buy' });
             if (!sellPrice && !buyPrice) continue;
 
             const sellGPC = sellPrice > 0 ? (sellPrice * conv.itemCount) / conv.creditCount : null;
@@ -1674,6 +1674,8 @@ class GuildCreditValue {
                 buyPrice,
                 sellGPC,
                 buyGPC,
+                // Whether anybody bids `buyPrice`, or it is the game's value for an empty side
+                buyQuoted: buyGPC !== null && !buyEstimated,
                 // Whether anything is actually on sale at `sellPrice`, or it is the game's value for an empty book
                 sellQuoted: sellGPC !== null && !estimated,
                 // The player's own price, which the order book has no say over
@@ -1696,13 +1698,14 @@ class GuildCreditValue {
         const buildTbody = () => {
             const sorted = [...rows].sort((a, b) => compareGoldPerCredit(a, b, sortKey));
             const tbody = document.createElement('tbody');
-            // By ask, the row picked out is the cheapest one can actually be bought at
-            const top = sortKey === 'ask' ? sorted.find((row) => row.sellQuoted) : sorted[0];
+            // The row picked out is the cheapest with a price somebody is asking or bidding, on the sorted side
+            const top = sorted.find((row) => (sortKey === 'ask' ? row.sellQuoted : row.buyQuoted));
             sorted.forEach((row) => {
                 const isTop = row === top;
                 const unsold = row.sellGPC !== null && !row.sellQuoted;
                 const unsoldNote = unsold ? ` <span style="color:#6b7280; font-size:10px;">not on sale</span>` : '';
                 const estimate = unsold ? '~' : '';
+                const bidEstimate = row.buyGPC !== null && !row.buyQuoted ? '~' : '';
                 const tr = document.createElement('tr');
                 tr.style.cssText = `border-bottom:1px solid rgba(255,255,255,0.05); color:${isTop ? '#4ade80' : '#e0e0e0'};`;
                 const rate = row.creditCount === 1 ? `${row.itemCount} → 1` : `${row.itemCount} → ${row.creditCount}`;
@@ -1713,9 +1716,9 @@ class GuildCreditValue {
                     <td style="padding:4px 6px; text-align:left;">${row.name}${heldNote}${unsoldNote}</td>
                     <td style="padding:4px 6px; text-align:center; color:#9ca3af;">${rate}</td>
                     <td style="padding:4px 6px; text-align:right; color:#9ca3af;">${row.sellPrice ? estimate + formatKMB(row.sellPrice) : '–'}</td>
-                    <td style="padding:4px 6px; text-align:right; color:#9ca3af;">${row.buyPrice ? formatKMB(row.buyPrice) : '–'}</td>
+                    <td style="padding:4px 6px; text-align:right; color:#9ca3af;">${row.buyPrice ? bidEstimate + formatKMB(row.buyPrice) : '–'}</td>
                     <td style="padding:4px 6px; text-align:right; ${sortKey === 'bid' ? 'color:#9ca3af;' : `font-weight:${isTop ? '700' : '400'};`}">${row.sellGPC ? estimate + formatKMB(row.sellGPC) : '–'}</td>
-                    <td style="padding:4px 6px; text-align:right; ${sortKey === 'ask' ? 'color:#9ca3af;' : `font-weight:${isTop ? '700' : '400'};`}">${row.buyGPC ? formatKMB(row.buyGPC) : '–'}</td>
+                    <td style="padding:4px 6px; text-align:right; ${sortKey === 'ask' ? 'color:#9ca3af;' : `font-weight:${isTop ? '700' : '400'};`}">${row.buyGPC ? bidEstimate + formatKMB(row.buyGPC) : '–'}</td>
                 `;
                 tbody.appendChild(tr);
             });

@@ -73,6 +73,7 @@ import dataManager from '../../core/data-manager.js';
 import marketAPI from '../../api/marketplace.js';
 import alchemyProfitCalculator from '../market/alchemy-profit-calculator.js';
 import { calculateExperienceMultiplier } from '../../utils/experience-parser.js';
+import { sellsFromProfitData } from '../../utils/liquidity-cap.js';
 import { resolveActionContext } from '../../utils/action-context.js';
 import { getItemPrice } from '../../utils/market-data.js';
 import { getShopCoinOnlyCost } from '../../utils/game-lookups.js';
@@ -575,15 +576,10 @@ function* alchemyGoldRateSteps({ priceStamp = 0, limit = PLANNER_RATE_LIMIT } = 
             // They are attached at the point the rate is built because this is
             // where the calculator's own answer is still in scope; re-deriving
             // them later would be a second opinion about the same numbers.
-            // A transmute's self-return goes back in the bag, never to market, as sellsFromProfitData has it
-            const sells = (entry.profitData?.dropRevenues || [])
-                .filter((drop) => drop?.itemHrid && !drop.isSelfReturn && Number(drop.dropsPerHour) > 0)
-                .map((drop) => ({
-                    itemHrid: drop.itemHrid,
-                    name: drop.itemName || null,
-                    unitsPerHour: Number(drop.dropsPerHour) || 0,
-                    revenuePerHour: Number(drop.revenuePerHour),
-                }));
+            // A transmute's self-return goes back in the bag, never to market
+            // One line per item: every line is given its own share of the market, and a decompose can list an
+            // item twice (a charm: eight of the tier below, then one more)
+            const sells = sellsFromProfitData(entry.profitData);
             // The item itself is already in the bag — that is what the cap below
             // counts — so starting costs only the catalyst and the drinks
             const upfrontCost = Math.max(

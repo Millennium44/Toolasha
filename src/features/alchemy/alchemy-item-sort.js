@@ -135,6 +135,8 @@ const record = createCuratedRecord({
     store: 'settings',
     empty: () => ({}),
     scoped: false,
+    // Every character's tab writes this one record: a save keeps what another chose for the other actions
+    threeWay: true,
     label: 'AlchemyItemSort',
 });
 

@@ -243,6 +243,7 @@ let lastSummary = null;
  * @property {number} overwritten - Records whose fold threw and took the download whole
  * @property {number|null} unchanged - Keys left as they were because this device already held the downloaded
  *   value, or null when the result did not report it; see {@link UNCHANGED_UNKNOWN}
+ * @property {number} deleted - Keys deleted here because what came down pushed them out of their window
  * @property {Array<{key: string, label: string, counts?: {local: number|null, pulled: number|null,
  *   merged: number|null}}>} combinedRecords - Folded keys and their registration, with the row counts of this
  *   device's copy, the downloaded copy and the merged result when the result carried them (null: not countable)
@@ -274,10 +275,12 @@ let lastSummary = null;
  * @param {Record<string, number>|null} [result.restored] - Committed counts, when available
  * @param {Record<string, number>|null} [result.unchanged] - Keys each store left as they were; null or
  *   missing when not reported
+ * @param {Record<string, Array<string>>|null} [result.deleted] - Keys each store had deleted, pushed out of their
+ *   window by what came down
  * @param {string|null} [result.at] - When the pull landed, ISO
  * @param {Object|null} [result.timing] - From {@link finishPullTiming}; null or missing when the pull was not timed
  * @returns {{at: string|null, timing: Object|null, latched: number|null, combined: number, writtenWhole: number, writtenWholePartial: boolean,
- *   held: number, overwritten: number, unchanged: number|null, stores: Array<PullStoreSummary>}}
+ *   held: number, overwritten: number, unchanged: number|null, deleted: number, stores: Array<PullStoreSummary>}}
  */
 export function buildPullSummary({
     merged = [],
@@ -289,6 +292,7 @@ export function buildPullSummary({
     expected = {},
     restored = null,
     unchanged = null,
+    deleted = null,
     at = null,
     timing = null,
 } = {}) {
@@ -307,6 +311,7 @@ export function buildPullSummary({
                 held: 0,
                 overwritten: 0,
                 unchanged: reported ? 0 : null,
+                deleted: 0,
                 combinedRecords: [],
                 wholeRecords: [],
                 latchedRecords: [],
@@ -374,6 +379,10 @@ export function buildPullSummary({
         }
     }
 
+    for (const [store, keys] of Object.entries(deleted ?? {})) {
+        if (keys?.length) row(store).deleted = keys.length;
+    }
+
     const stores = [...rows.values()].sort((a, b) => a.store.localeCompare(b.store));
     const sum = (pick) => stores.reduce((total, store) => total + pick(store), 0);
 
@@ -389,6 +398,7 @@ export function buildPullSummary({
         held: sum((store) => store.held),
         overwritten: sum((store) => store.overwritten),
         unchanged: reported ? sum((store) => store.unchanged ?? 0) : null,
+        deleted: sum((store) => store.deleted),
         stores,
     };
 }
@@ -406,7 +416,7 @@ function plural(count, word) {
  * The one line the pull toast carries.
  *
  * Only the outcomes that happened are named: a pull with nothing held should
- * not spend a clause saying so, and a zero next to "held unreadable" reads as a
+ * not spend a clause saying so, and a zero next to "held back" reads as a
  * warning that did not fire rather than as an absence.
  *
  * @param {Object|null} summary - From {@link buildPullSummary}
@@ -420,7 +430,8 @@ export function formatPullSummaryLine(summary) {
     if (summary.writtenWhole > 0) {
         parts.push(`${summary.writtenWholePartial ? 'at least ' : ''}${summary.writtenWhole} written whole`);
     }
-    if (summary.held > 0) parts.push(`${summary.held} held unreadable`);
+    if (summary.held > 0) parts.push(`${summary.held} held back`);
+    if (summary.deleted > 0) parts.push(`${summary.deleted} deleted`);
     if (summary.unchanged > 0) parts.push(`${summary.unchanged} already the same`);
 
     return parts.length ? `Pull applied: ${parts.join(', ')}.` : 'Pull applied: no records changed.';
@@ -437,6 +448,7 @@ export function formatPullStoreLine(store) {
     const parts = [`${store.combined} combined`];
     parts.push(store.writtenWhole === null ? 'written whole unknown' : `${store.writtenWhole} written whole`);
     parts.push(`${store.held} held`);
+    if (store.deleted > 0) parts.push(`${store.deleted} deleted`);
     if (store.overwritten > 0) parts.push(`${store.overwritten} overwritten`);
     parts.push(
         store.unchanged === null || store.unchanged === undefined ? 'unchanged unknown' : `${store.unchanged} unchanged`
