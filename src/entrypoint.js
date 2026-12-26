@@ -2939,7 +2939,7 @@ function registerFeatures() {
         },
         {
             key: 'enhancementXPH',
-            name: 'Enhancement XPH Calculator',
+            name: 'Enhancing Calculator',
             category: 'Enhancement',
             module: UI.xphCalculator,
             async: false,

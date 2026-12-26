@@ -415,15 +415,19 @@ const RUN_LOG = {
  * This device's deletions of restored market listings, taken back.
  *
  * As an import of the rows does it: a `restored` stamp naming them, which also cancels the gist's and other devices'
- * copies of the same deletions. A deletion takes the row out of the log, so a backup holding the row is one it was
- * not deleted in, whenever this device's was made.
+ * copies of the same deletions. A sync pull can put a deleted row back in the log on disk, under its deletion, until
+ * the next load takes it out: so a deletion made by the time of a backup saved without the deletions stands
+ * ({@link deletedByBackup}).
  * @param {*} graves - What is stored
  * @param {Array<Object>} rows - The restored log
+ * @param {number|null} through - The backup's time, when it was saved without its deletions
  * @returns {Object|null} What to store, or null when nothing there hides a restored row
  */
-function listingGravesWithout(graves, rows) {
+function listingGravesWithout(graves, rows, through) {
     if (!isRecordMap(graves?.removed)) return null;
-    const ids = rows.map((row) => String(row?.id)).filter((id) => Object.hasOwn(graves.removed, id));
+    const ids = rows
+        .map((row) => String(row?.id))
+        .filter((id) => Object.hasOwn(graves.removed, id) && !deletedByBackup(graves.removed[id], through));
     if (ids.length === 0) return null;
     const hidden = new Set(ids);
     // Stamped past the deletions when this clock is behind the one that made them
@@ -465,7 +469,7 @@ async function clearLogDeletionsOfRestored(storeName, entries, keepThrough) {
         for (const [key, rows] of Object.entries(entries)) {
             if (!key.startsWith(LISTING_LOG.record) || !Array.isArray(rows)) continue;
             const gravesKey = `${LISTING_LOG.graves}${key.slice(LISTING_LOG.record.length)}`;
-            const kept = listingGravesWithout(await held(gravesKey), rows);
+            const kept = listingGravesWithout(await held(gravesKey), rows, keepThrough(gravesKey));
             if (kept) added[gravesKey] = kept;
         }
     }
@@ -991,10 +995,13 @@ export async function exportEverything() {
  */
 export const UNFINISHED_RESTORE_KEY = 'toolasha_local_unfinishedRestore';
 
-/** Held by the tab running a restore, so another tab starting meanwhile does not take its marker for a leftover */
+/**
+ * Held by the tab running a restore, so another tab starting meanwhile does not take its marker for a leftover. The
+ * same name as in `core/restore-tabs.js`
+ */
 const RESTORE_LOCK = 'toolasha-full-restore';
 
-/** How long a restore waits for the lock: a starting tab holds it for one read, so past this it is another restore */
+/** How long a restore waits for the lock: a starting tab holds it for one read, another restore for much longer */
 const RESTORE_LOCK_WAIT_MS = 5000;
 
 /** @returns {LockManager|null} The page's locks, or null where there are none */
@@ -1005,12 +1012,13 @@ function pageLocks() {
 
 /**
  * Run a restore holding {@link RESTORE_LOCK}. Waited for rather than asked for once: another tab holds it for a
- * moment while it starts. Still taken after {@link RESTORE_LOCK_WAIT_MS}, another tab is restoring (or has its
- * failure message open), and two at once would leave a mix of both backups: this one stops before it writes
- * anything. A browser that has no locks, or refuses one, restores without.
+ * moment while it starts. Still taken after {@link RESTORE_LOCK_WAIT_MS}, another tab is restoring, has its
+ * failure message open, or is starting on storage that does not answer. Two restores at once would leave a mix of
+ * both backups, so this one stops before it writes anything. A browser that has no locks, or refuses one, restores
+ * without.
  * @param {() => Promise<*>} run - The restore
  * @returns {Promise<*>} Its result
- * @throws {Error} When another tab is restoring
+ * @throws {Error} When another tab holds the lock
  */
 async function holdingRestoreLock(run) {
     let started = null;
@@ -1025,8 +1033,8 @@ async function holdingRestoreLock(run) {
     } catch (error) {
         if (!started && patience.signal.aborted) {
             throw new Error(
-                'another restore is running in another tab. Nothing was changed here. Let it finish, and close any ' +
-                    'message it shows, then try again.',
+                'another tab is busy with your saved data. Nothing was changed. Close the other game tabs, or let ' +
+                    'them finish, then try again.',
                 { cause: error }
             );
         }
@@ -1202,6 +1210,8 @@ async function importStores(payload, options, mark = { id: null }) {
     /** store -> keys the restore actually wrote (and their tombstone companions), for the per-key latch */
     const written = new Map();
     let marker = null;
+    /** The other open tabs, told of a player's restore */
+    let others = null;
     /** Whether a store's write was asked for, and whether the last one's answer is in */
     let touched = false;
     let reachedEnd = false;
@@ -1217,6 +1227,9 @@ async function importStores(payload, options, mark = { id: null }) {
         if (options.markUnfinished) {
             marker = await markRestoreStarted(payload);
             mark.id = marker?.id ?? null;
+            others = await storage.restoreTabs?.announce(
+                targetStoreNames.filter((name) => Object.hasOwn(payloadStores, name) && availableStoreSet.has(name))
+            );
         }
 
         for (const storeName of targetStoreNames) {
@@ -1292,12 +1305,41 @@ async function importStores(payload, options, mark = { id: null }) {
                 options.liveSafeMerge === true
             );
             const writeReport = options.strictFolds ? { values: {}, failedFolds: [] } : null;
+            const latch = new Set();
+            for (const key of Object.keys(entries)) {
+                // A record whose readers fold storage under memory takes the write and is not latched
+                // Only a sync pull's merge may leave it writable: a backup restore is a rollback,
+                // and an unlatched record would fold the pre-restore memory straight back in
+                if (options.liveSafeMerge && isLivePullSafeKey(storeName, key)) continue;
+                latch.add(key);
+                // A record and its tombstones are one unit: latching only one
+                // lets a pre-restore write to the other undo the pairing
+                const companion = latchCompanionKey(storeName, key);
+                if (companion) latch.add(companion);
+            }
             touched = true;
-            const count = await storage.putAll(storeName, entries, {
-                bypassRestoreLatch: true,
-                ...(folds ? { folds } : {}),
-                ...(writeReport ? { strictFolds: true, writeReport } : {}),
-            });
+            // Before the store is written, so a page that hears nothing learns of it even if this one dies meanwhile
+            if (latch.size > 0) await others?.writing(storeName, latch);
+            // A player's restore only: a save that lands during a sync pull is a newer edit, not one to refuse
+            const letGo = options.markUnfinished ? storage.holdWrites?.(new Map([[storeName, latch]])) : null;
+            let count = 0;
+            let noted;
+            try {
+                count = await storage.putAll(storeName, entries, {
+                    bypassRestoreLatch: true,
+                    ...(folds ? { folds } : {}),
+                    ...(writeReport ? { strictFolds: true, writeReport } : {}),
+                });
+                // Latched here and not only after the last store: until then a save from this page's memory would
+                // land over what was just restored
+                if (options.markUnfinished && count === want && latch.size > 0) {
+                    storage.finishRestore?.(new Map([[storeName, latch]]));
+                    noted = others?.landed(storeName, latch);
+                }
+            } finally {
+                letGo?.();
+            }
+            await noted;
             restored[storeName] = count;
             expected[storeName] = want;
             writtenKeys[storeName] = count === want ? Object.keys(entries) : [];
@@ -1322,36 +1364,27 @@ async function importStores(payload, options, mark = { id: null }) {
                     `[FullBackup] Store ${storeName} restored ${count} of ${want} keys — the rest did not land`
                 );
                 failed.push({ store: storeName, expected: want, written: count });
-            } else if (want > 0) {
-                const latch = new Set();
-                for (const key of Object.keys(entries)) {
-                    // A record whose readers fold storage under memory takes the write and is not latched
-                    // Only a sync pull's merge may leave it writable: a backup restore is a rollback,
-                    // and an unlatched record would fold the pre-restore memory straight back in
-                    if (options.liveSafeMerge && isLivePullSafeKey(storeName, key)) continue;
-                    latch.add(key);
-                    // A record and its tombstones are one unit: latching only one
-                    // lets a pre-restore write to the other undo the pairing
-                    const companion = latchCompanionKey(storeName, key);
-                    if (companion) latch.add(companion);
-                }
-                if (latch.size > 0) written.set(storeName, latch);
-            }
+            } else if (latch.size > 0) written.set(storeName, latch);
         }
         reachedEnd = true;
     } finally {
         try {
             // Protect completed stores even if a later store threw. Otherwise
             // endRestore flushes queued pre-restore values straight over them.
-            // A store that wrote nothing has nothing restored to protect.
-            if (written.size > 0) storage.finishRestore?.(written);
+            // A store that wrote nothing has nothing restored to protect. A player's restore
+            // latched each store as it landed.
+            if (written.size > 0 && !options.markUnfinished) storage.finishRestore?.(written);
             // Failed with nothing changed: nothing was cut short, unless an earlier restore was
             if (marker && !reachedEnd && !touched && !marker.followsUnfinished) {
                 await clearUnfinishedRestore(marker.id);
             }
         } finally {
-            // Always release the hold, including a failed beginRestore flush.
-            await storage.endRestore?.();
+            // Always release the holds, the other tabs' and one of a failed beginRestore flush.
+            try {
+                await others?.end();
+            } finally {
+                await storage.endRestore?.();
+            }
         }
     }
 

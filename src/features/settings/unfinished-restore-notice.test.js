@@ -4,8 +4,13 @@
 
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ answers: [], asked: [], cleared: [], dialogs: [], choice: 'ok' }));
+const state = vi.hoisted(() => ({ answers: [], asked: [], cleared: [], dialogs: [], choice: 'ok', toasts: [] }));
+const tabs = vi.hoisted(() => ({ listener: null }));
 
+vi.mock('../../core/storage.js', () => ({
+    default: { restoreTabs: { onRestored: (listener) => (tabs.listener = listener) } },
+}));
+vi.mock('../../utils/toast.js', () => ({ showToast: (message, options) => state.toasts.push({ message, options }) }));
 vi.mock('../../utils/choice-dialog.js', () => ({
     askChoice: async (options) => {
         state.dialogs.push(options);
@@ -27,7 +32,7 @@ const found = { busy: false, marker };
 let notice;
 
 beforeEach(async () => {
-    Object.assign(state, { answers: [], asked: [], cleared: [], dialogs: [], choice: 'ok' });
+    Object.assign(state, { answers: [], asked: [], cleared: [], dialogs: [], choice: 'ok', toasts: [] });
     vi.resetModules();
     notice = (await import('./unfinished-restore-notice.js')).default;
 });
@@ -48,6 +53,15 @@ describe('the unfinished restore notice', () => {
         state.choice = 'forget';
         await notice.maybeShow();
         expect(state.cleared).toEqual(['m1']);
+    });
+
+    test('says to reload when another tab restores a backup, for as long as it takes', async () => {
+        state.answers = [{ busy: false, marker: null }];
+        await notice.maybeShow();
+        expect(state.toasts).toEqual([]);
+        tabs.listener();
+        expect(state.toasts[0].message).toContain('restored in another tab. Reload this page');
+        expect(state.toasts[0].options).toMatchObject({ duration: 0, action: { label: 'Reload now' } });
     });
 
     test('says nothing when the last restore finished', async () => {
