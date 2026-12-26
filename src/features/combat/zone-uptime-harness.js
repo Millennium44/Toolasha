@@ -12,8 +12,10 @@
  *     carries its own `atkCounter`, so cast counts per (monster, ability) come
  *     off the counters exactly, however many monsters swing at once.
  *   - **Payoff attribution is a single shared stream.** The player has one
- *     `dmgCounter`. Swings from all monsters join one FIFO queue in
- *     observation order and each counter rise pays off the oldest. Two swings
+ *     `dmgCounter`, and a splat normally arrives on the tick of its own swing,
+ *     so each counter rise pays off this tick's swings first and only then the
+ *     oldest one still waiting. A parried swing is never a splat: it is dropped
+ *     when its monster swings again. Two swings
  *     in the same 3 Hz tick enqueue in payload-key order, which can coarsen
  *     *which monster* a given damage amount lands under — never the cast
  *     counts, which are per-monster by construction.
@@ -262,8 +264,10 @@ export function extractWaveIncoming(ticks, opts = {}) {
         const pKeys = Object.keys(pMap || {});
         if (pKeys.length > 1) partySize = Math.max(partySize, pKeys.length);
 
-        // Monsters first, in payload-key order: their swings must be in the
-        // queue before this tick's resolutions pay anything off.
+        // Monsters first, in payload-key order: their swings must be known
+        // before this tick's resolutions pay anything off.
+        const fresh = []; // this tick's damaging swings
+        const swung = new Set(); // the monsters that swung this tick
         for (const [index, monster] of Object.entries(mMap || {})) {
             if (!monster) continue;
             let state = monsterStates.get(index);
@@ -286,8 +290,9 @@ export function extractWaveIncoming(ticks, opts = {}) {
                     if (byAbility) rec(byAbility, label).casts += 1;
                     // A buff takes a turn but lands no hit, so it never joins
                     // the queue the next resolution pays off.
-                    if (dealsDamage) pending.push({ hrid: state.hrid, label });
+                    if (dealsDamage) fresh.push({ hrid: state.hrid, label, index });
                 }
+                swung.add(index);
                 current.sawAttack = true;
             }
             if (Number.isFinite(matk)) state.prevAtk = matk;
@@ -301,9 +306,30 @@ export function extractWaveIncoming(ticks, opts = {}) {
             else if (monster.isAutoAtk) state.prevLabel = 'autoAttack';
         }
 
-        // Then the player: each dmgCounter rise pays off the oldest pending
-        // swing; a rise with nothing waiting is a damage-over-time tick.
         const player = pMap?.[playerIndex] ?? (pKeys.length === 1 ? pMap[pKeys[0]] : undefined);
+
+        // A swing the player parries is never a splat on them, so nothing ever
+        // pays it off. A monster has one swing in flight at a time: once it
+        // swings again its older ones have landed or were parried, so keep only
+        // as many as the splats left over from this tick's swings still pay.
+        if (swung.size) {
+            const rise = prevPdmg !== undefined ? Number(player?.dmgCounter) - prevPdmg : 0;
+            const spare = Math.max(0, (rise > 0 ? rise : 0) - fresh.length);
+            for (const index of swung) {
+                let parried = pending.filter((swing) => swing.index === index).length - spare;
+                for (let i = 0; parried > 0 && i < pending.length;) {
+                    if (pending[i].index !== index) {
+                        i += 1;
+                        continue;
+                    }
+                    pending.splice(i, 1);
+                    parried -= 1;
+                }
+            }
+        }
+
+        // Then the player: each dmgCounter rise pays off a swing of this tick,
+        // then the oldest one waiting; a rise with neither is a damage-over-time tick.
         if (player) {
             const php = Number.isFinite(Number(player.cHP)) ? Number(player.cHP) : null;
             const pdmg = Number.isFinite(Number(player.dmgCounter)) ? Number(player.dmgCounter) : null;
@@ -314,7 +340,7 @@ export function extractWaveIncoming(ticks, opts = {}) {
                 const drop = prevPHP != null && php != null ? Math.max(0, prevPHP - php) : 0;
                 const per = count > 0 ? drop / count : 0; // even split across a merged tick
                 for (let n = 0; n < count; n++) {
-                    const swing = pending.length ? pending.shift() : null;
+                    const swing = fresh.shift() ?? pending.shift() ?? null;
                     const target = swing?.hrid
                         ? rec((current.byMonster[swing.hrid] = current.byMonster[swing.hrid] || {}), swing.label)
                         : swing
@@ -334,6 +360,7 @@ export function extractWaveIncoming(ticks, opts = {}) {
             if (php != null) prevPHP = php;
             if (pdmg != null) prevPdmg = pdmg;
         }
+        pending.push(...fresh);
     }
 
     closeAttempt();
