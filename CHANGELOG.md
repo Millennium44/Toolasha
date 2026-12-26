@@ -6,6 +6,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Best Items says why there is no catalyst and when volume is unknown
+
+- Hover the dash in the Catalyst column to see why none is picked, such as success already being 100%.
+- With the volume cap on, a row whose sales have no market volume to check against is marked "volume unknown", since its profit may not be reachable.
+
 ### The reroll walk spends only what you meant
 
 - A double click on the trash step no longer also confirms the discard.
