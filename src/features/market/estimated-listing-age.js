@@ -76,7 +76,10 @@ const GRAVES_BASE = 'marketListingGraves';
  */
 const TOMBSTONE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** Cap on remembered deletions, newest kept — a fifth of the log's own cap */
+/**
+ * Cap on remembered single deletions, newest kept — a fifth of the log's own cap. Those a Clear History made
+ * (ids at or below the watermark) are capped apart, at the log's own cap: a clear names the whole log.
+ */
 const MAX_LISTING_TOMBSTONES = 1000;
 
 /**
@@ -261,11 +264,12 @@ function mergeRestoreStamps(sources) {
  * Per id, the latest of two stamp maps, less what `cancelled` takes back, and capped to the newest. Aging is
  * the caller's (see {@link agedGraves}).
  * @param {Array<Object<string, number>>} sources - Stamp maps
- * @param {(id: string, at: number) => boolean} [cancelled] - Dropped before the cap, so a cancelled stamp
+ * @param {(id: string, at: number) => boolean} cancelled - Dropped before the cap, so a cancelled stamp
  *   cannot push a live one out of it
+ * @param {number} clearedThrough - The clear watermark; ids it covers have a cap of their own
  * @returns {Object<string, number>}
  */
-function newestStamps(sources, cancelled = () => false) {
+function newestStamps(sources, cancelled, clearedThrough) {
     const out = {};
     for (const source of sources) {
         for (const [id, at] of Object.entries(source)) {
@@ -279,8 +283,11 @@ function newestStamps(sources, cancelled = () => false) {
     const ids = Object.keys(out);
     if (ids.length <= MAX_LISTING_TOMBSTONES) return out;
     ids.sort((a, b) => out[b] - out[a]);
+    const byClear = (id) => clearedThrough > 0 && Number(id) <= clearedThrough;
+    const cleared = ids.filter(byClear).slice(0, LISTING_RETENTION_MAX);
+    const single = ids.filter((id) => !byClear(id)).slice(0, MAX_LISTING_TOMBSTONES);
     const capped = {};
-    for (const id of ids.slice(0, MAX_LISTING_TOMBSTONES)) capped[id] = out[id];
+    for (const id of [...cleared, ...single]) capped[id] = out[id];
     return capped;
 }
 
@@ -365,9 +372,10 @@ function foldGraves(ours, theirs) {
             if (!(restoredAt.get(String(id)) >= at)) restoredAt.set(String(id), at);
         }
     }
-    const removed = newestStamps([ours.removed, theirs.removed], (id, at) => restoredAt.get(id) >= at);
+    const clearedThrough = Math.max(ours.clearedThrough, theirs.clearedThrough);
+    const removed = newestStamps([ours.removed, theirs.removed], (id, at) => restoredAt.get(id) >= at, clearedThrough);
 
-    const folded = { removed, clearedThrough: Math.max(ours.clearedThrough, theirs.clearedThrough) };
+    const folded = { removed, clearedThrough };
     if (restored.length > 0) folded.restored = restored;
     return folded;
 }

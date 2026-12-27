@@ -2203,6 +2203,26 @@ describe('deleted listings stay deleted across a sync pull', () => {
         expect(estimatedListingAge.knownListings.map((l) => l.id)).toEqual([9]);
     });
 
+    test('Clear History of a log longer than the single-delete cap survives it too', async () => {
+        const whole = Array.from({ length: MAX_LISTING_TOMBSTONES + 500 }, (_, i) => row(i + 1, (i + 1) * 1000));
+        storageMock.storeFor('marketListings').set(LOG_KEY, whole);
+        await estimatedListingAge.loadHistoricalData();
+        await estimatedListingAge.clearPersonalListings();
+        const pushedGraves = storageMock.storeFor('marketListings').get(GRAVES_KEY);
+
+        pull(LOG_KEY, [...whole, row(9_999, 9_999_000)]);
+        pull(GRAVES_KEY, null);
+        await reload();
+        expect(estimatedListingAge.knownListings.map((l) => l.id)).toEqual([9_999]);
+
+        // The peer that still holds every row lets go of them as well, a later single delete included
+        storageMock.storeFor('marketListings').set(LOG_KEY, [...whole, row(9_999, 9_999_000), row(10_000, 10_000_000)]);
+        storageMock.storeFor('marketListings').set(GRAVES_KEY, { removed: { 10_000: Date.now() }, clearedThrough: 0 });
+        pull(GRAVES_KEY, pushedGraves);
+        await reload();
+        expect(estimatedListingAge.knownListings.map((l) => l.id)).toEqual([9_999]);
+    });
+
     test('the anchor pool is untouched by a clear, so age estimates do not regress', async () => {
         storageMock.storeFor('marketListings').set(LOG_KEY, [row(1, 1000), row(2, 2000), row(3, 3000)]);
         storageMock.storeFor('marketListings').set(ANCHORS_KEY, [
