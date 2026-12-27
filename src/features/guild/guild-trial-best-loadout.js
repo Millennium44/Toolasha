@@ -290,7 +290,10 @@ class GuildTrialBestLoadout {
     }
 
     /** Watch a window: a pick, or the game redrawing it, redraws the line */
-    _attach(modal) {
+    _attach(element) {
+        // Parts of the window can carry the same class prefix; the window is the outermost
+        let modal = element;
+        while (modal.parentElement?.closest(MODAL_SELECTOR)) modal = modal.parentElement.closest(MODAL_SELECTOR);
         this.modal = modal;
         this.observer ||= new MutationObserver(this.redraw);
         this.observer.disconnect();

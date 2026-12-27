@@ -259,11 +259,21 @@ describe('the line in the sign-up window', () => {
     test('says how much more the best does than the picked one, under the picker, with a ranked hover', () => {
         const { picker } = open({ picked: 101 });
         // floor(139 x 1.94) / floor(139 x 1.74)
-        expect(line().textContent).toMatch(/^Forager kit does \d+% more work than Chef kit$/);
+        expect(line().textContent).toBe('Forager kit does 12% more work than Chef kit');
         expect(picker.nextElementSibling).toBe(line());
         expect(line().title).toContain('1. Forager kit: best\n2. Chef kit: -');
         expect(line().title).toContain('(picked)');
         expect(line().title).toContain('teas do not count');
+    });
+
+    test('takes the whole window when a part of it carries the same class prefix', () => {
+        const { modal } = openWindow();
+        const part = document.createElement('div');
+        part.className = 'GuildPanel_signupModalContent__x';
+        modal.append(part);
+        guildTrialBestLoadout.initialize();
+        game.modal(part);
+        expect(line()).not.toBeNull();
     });
 
     test('says the picked one is best, also within half a percent', () => {
