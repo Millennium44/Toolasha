@@ -1972,6 +1972,28 @@ describe('the ladder', () => {
             expect(text()).toContain('Ladder: enhance a fresh +0 you make instead');
         });
 
+        test('is priced at what the crafting planner makes its materials for', () => {
+            // The planner makes the shards at 600K rather than buying them at 1M
+            window.Toolasha.Actions = {
+                craftingPlanCalculator: {
+                    computeBestCraftingPlan: (itemHrid, count) => ({
+                        itemHrid,
+                        strategy: 'craft',
+                        buyPrice: 1_000_000,
+                        totalCost: 600_000 * count,
+                        children: [],
+                    }),
+                },
+            };
+            watchTarget('/items/sinister_cape', 7);
+
+            expect(watchedTargets()[0].ladder).toMatchObject({
+                crafted: true,
+                base: 18_000_000,
+                cost: 18_000_000 + 154_000_000,
+            });
+        });
+
         test('makes a ladder where nobody sells the piece', () => {
             game.prices['/items/sinister_cape:0'] = null;
             watchTarget('/items/sinister_cape', 7);
