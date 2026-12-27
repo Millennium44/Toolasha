@@ -701,7 +701,10 @@ export function readTrialStatus(root, allLines = null) {
                 : null;
         if (!phase) continue;
 
-        const startsInMs = phase === 'scheduled' ? parseWordyDurationMs(line) : null;
+        // A live week's countdown can be days long; the duration parser knows hours and below
+        const days = Number(line.match(/(\d+)\s*d(?:ays?)?\b/i)?.[1] || 0);
+        const clock = phase === 'scheduled' ? parseWordyDurationMs(line) : null;
+        const startsInMs = phase === 'scheduled' && (days || clock !== null) ? days * 86_400_000 + (clock || 0) : null;
         // The header names the trial it is about — "Skilling Trial - In
         // Progress" — and a cycle runs the two kinds one after the other, so a
         // status without its kind attached says the combat trial is under way
