@@ -1012,6 +1012,77 @@ describe('next board button', () => {
         });
     });
 
+    describe('with TrialMaxxing marking the tabs', () => {
+        /** Both strips as the game draws them (label in a badge wrapper), with that script's marks added */
+        const buildMarkedPanel = (typeLabel, categoryLabel) => {
+            const { root, content, clicks } = buildPanel([]);
+            root.querySelector('[role="tablist"]').remove();
+            const strip = (labels, selected, mark) => {
+                const list = document.createElement('div');
+                list.setAttribute('role', 'tablist');
+                for (const label of labels) {
+                    const tab = document.createElement('button');
+                    tab.setAttribute('role', 'tab');
+                    tab.setAttribute('aria-selected', String(label === selected));
+                    const wrapper = document.createElement('span');
+                    wrapper.className = 'MuiBadge-root TabsComponent_badge__1Du26';
+                    wrapper.textContent = label;
+                    tab.append(wrapper);
+                    mark(tab, wrapper);
+                    tab.addEventListener('click', () => clicks.push(label));
+                    list.append(tab);
+                }
+                return list;
+            };
+            // A board type is marked inside the wrapper, a category beside it with its popup text along
+            const markType = (tab, wrapper) => {
+                const mark = document.createElement('span');
+                mark.className = 'tm-ub-mpill';
+                mark.textContent = 'TM';
+                wrapper.append(mark);
+            };
+            const markCategory = (tab) => {
+                const mark = document.createElement('span');
+                mark.className = 'tm-ub-wrap';
+                mark.dataset.tmUbKind = 'subtab';
+                mark.innerHTML = '<span class="tm-ub">TM</span><span class="tm-ub-pop"><b>Not shared yet</b></span>';
+                tab.append(mark);
+            };
+            content.before(
+                strip(['Standard', 'Ironcow', 'Standard (Steam)', 'Ironcow (Steam)', 'Guilds'], typeLabel, markType),
+                strip(['Total Level', 'Milking', 'Foraging'], categoryLabel, markCategory)
+            );
+            return { clicks };
+        };
+
+        test('Next board still finds and clicks the category tab', async () => {
+            game.mode = 'local';
+            const { clicks } = buildMarkedPanel('Standard', 'Milking');
+            await leaderboardRankBadges.initialize();
+            game.wsHandlers.leaderboard_updated(board('total_level'));
+            await flush();
+
+            bar().querySelector('button').click();
+            expect(clicks).toEqual(['Milking']);
+            expect(bar().textContent).not.toContain('Could not find');
+        });
+
+        test('the board already open is still read off its tabs', async () => {
+            game.mode = 'local';
+            buildMarkedPanel('Ironcow (Steam)', 'Milking');
+            await leaderboardRankBadges.initialize();
+            expect(leaderboardRankBadges.boardType).toBe('steam_ironcow');
+            expect(leaderboardRankBadges.boardCategory).toBe('milking');
+        });
+
+        test('the bar still hides on the Guilds tab', async () => {
+            game.mode = 'local';
+            buildMarkedPanel('Guilds', null);
+            await leaderboardRankBadges.initialize();
+            expect(bar().style.display).toBe('none');
+        });
+    });
+
     test('is hidden on a view filtered', async () => {
         game.mode = 'local';
         buildPanel();

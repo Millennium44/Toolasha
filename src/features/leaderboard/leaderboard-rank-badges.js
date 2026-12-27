@@ -45,6 +45,7 @@ import { createTimerRegistry } from '../../utils/timer-registry.js';
 import assetManifest from '../../utils/asset-manifest.js';
 import { formatRelativeTime } from '../../utils/formatters.js';
 import { createRevisionGate } from '../../utils/leaderboard-revision.js';
+import { textOutsideTrialMaxxing } from '../../utils/trialmaxxing-dom.js';
 import { leaderboardXPTracker } from './leaderboard-xp-tracker.js';
 import {
     RANK_BADGE_ATTR,
@@ -214,6 +215,16 @@ function iconSymbols(el) {
 }
 
 /**
+ * A tab's label, lowercase. TrialMaxxing puts its upload marks inside the board tabs, so their plain
+ * `textContent` reads "StandardTM".
+ * @param {Element} el - A tab or menu entry
+ * @returns {string} The game's own label
+ */
+function tabLabel(el) {
+    return textOutsideTrialMaxxing(el).replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/**
  * The game's own control for a category. The icon's sprite symbol is matched first because it does not
  * depend on the UI language; the English label is the fallback for a control without an icon. The live
  * category tabs carry no icons, so a non-English UI relies on the icon path only if the game adds icons.
@@ -230,9 +241,7 @@ export function findCategoryTab(anchor, category) {
         const tabs = [...scope.querySelectorAll(TAB_SELECTOR)].filter((el) => !el.closest(`[${BAR_ATTR}]`));
         if (!tabs.length) continue;
         return (
-            tabs.find((el) => iconSymbols(el).includes(symbol)) ||
-            tabs.find((el) => wanted.has((el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase())) ||
-            null
+            tabs.find((el) => iconSymbols(el).includes(symbol)) || tabs.find((el) => wanted.has(tabLabel(el))) || null
         );
     }
     return null;
@@ -246,19 +255,18 @@ export function findCategoryTab(anchor, category) {
  * @returns {{type: string, category: string|null}|null} `type` is a board slot or `guilds`; null when unreadable
  */
 export function inferOpenView(anchor) {
-    const norm = (el) => (el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
     let scope = anchor;
     for (let depth = 0; depth < 6 && scope; depth++, scope = scope.parentElement) {
         const selected = [...scope.querySelectorAll(SELECTED_TAB_SELECTOR)].filter(
             (el) => !el.closest(`[${BAR_ATTR}]`)
         );
-        const typeTab = selected.find((el) => TYPE_TAB_LABELS[norm(el)]);
+        const typeTab = selected.find((el) => TYPE_TAB_LABELS[tabLabel(el)]);
         if (!typeTab) continue;
-        const type = TYPE_TAB_LABELS[norm(typeTab)];
+        const type = TYPE_TAB_LABELS[tabLabel(typeTab)];
         let category = null;
         if (type !== 'guilds') {
             for (const el of selected) {
-                const text = norm(el);
+                const text = tabLabel(el);
                 category =
                     RANK_CATEGORIES.find(
                         (c) => categoryLabel(c).toLowerCase() === text || (TAB_ALIASES[c] || []).includes(text)
