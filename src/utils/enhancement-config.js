@@ -525,6 +525,7 @@ export function getDetectedGearSettings() {
     const NECK_HRIDS = {
         '/items/philosophers_necklace': 'philo',
         '/items/necklace_of_speed': 'speed',
+        '/items/necklace_of_wisdom': 'wisdom',
     };
     const RING_HRIDS = {
         '/items/philosophers_ring': 'philo',
@@ -689,6 +690,7 @@ function getManualParams({ useShippedDefaults = false, actionContext = null } = 
     const NECK_TIERS = {
         philo: '/items/philosophers_necklace',
         speed: '/items/necklace_of_speed',
+        wisdom: '/items/necklace_of_wisdom',
     };
     const RING_TIERS = {
         philo: '/items/philosophers_ring',

@@ -33,6 +33,11 @@ const ITEMS = {
         itemLevel: 1,
         equipmentDetail: { type: '/equipment_types/neck', noncombatStats: { skillingExperience: 0.1 } },
     },
+    '/items/necklace_of_wisdom': {
+        name: 'Necklace Of Wisdom',
+        itemLevel: 1,
+        equipmentDetail: { type: '/equipment_types/neck', noncombatStats: { skillingExperience: 0.03 } },
+    },
     '/items/enhancers_cape': {
         name: "Enhancer's Cape",
         itemLevel: 1,
@@ -106,6 +111,15 @@ describe('detected enhancing experience', () => {
         };
         // Wisdom 15% x (cape 3% + buff 2%)
         expect(getAutoDetectedParams().experienceBonus).toBeCloseTo((1.15 * 1.05 - 1) * 100, 9);
+    });
+
+    test('an untouched manual bench counts a worn Necklace of Wisdom, as detection does', () => {
+        character.equipment = new Map([
+            ['/item_locations/neck', { itemHrid: '/items/necklace_of_wisdom', enhancementLevel: 0 }],
+        ]);
+        expect(getAutoDetectedParams().experienceBonus).toBeCloseTo(3, 9);
+        character.settings = { enhanceSim_autoDetect: false };
+        expect(getEnhancingParams().experienceBonus).toBeCloseTo(3, 9);
     });
 
     test('the manual bench follows the same rule', () => {
