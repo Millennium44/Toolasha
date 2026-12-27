@@ -543,6 +543,14 @@ class ListingDragOrder {
         if (!state.wasManual) delete table.dataset.mwiManualListingOrder;
     }
 
+    /**
+     * Put the saved order back on a table whose rows another feature has just moved
+     * @param {HTMLElement} table
+     */
+    reapply(table) {
+        if (this.isInitialized && !this.draggedRow) this._applySavedOrder(table);
+    }
+
     /** @param {HTMLElement} table */
     _applySavedOrder(table) {
         if (this.savedOrder.length < 2 || this._hasColumnSort(table)) {

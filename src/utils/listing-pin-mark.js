@@ -28,9 +28,11 @@ export function pinnedFirst(rows) {
 /**
  * The rows in the order the game draws them, whatever has moved them in the page since.
  * @param {Element} tbody - The My Listings table body
- * @returns {Element[]|null} Null when the game's row keys cannot name every row
+ * @returns {Element[]|null} Rows the game's keys cannot name come last, as they stand; null when none can
  */
 export function gameOrderRows(tbody) {
     const keyed = [...listingIdsByRow(tbody).keys()].filter((row) => row.parentElement === tbody);
-    return keyed.length && keyed.length === tbody.querySelectorAll('tr').length ? keyed : null;
+    if (!keyed.length) return null;
+    const named = new Set(keyed);
+    return [...keyed, ...[...tbody.querySelectorAll('tr')].filter((row) => !named.has(row))];
 }

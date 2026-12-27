@@ -763,6 +763,12 @@ const FIXTURES = {
         a: { entries: [{ hrid: '/items/milk', level: 0 }], zones: {}, chests: {} },
         b: { entries: [{ hrid: '/items/holy_sword', level: 3 }], zones: {}, chests: {} },
     },
+    'Listing pins': {
+        store: 'settings',
+        key: `marketListingPins_${CHAR}`,
+        a: { '/items/milk|0|sell': { pinned: true, at: EARLIER } },
+        b: { '/items/holy_sword|3|buy': { pinned: false, at: LATER } },
+    },
     'Zone tiers last run': {
         store: 'settings',
         key: `combatZoneTiers_${CHAR}`,

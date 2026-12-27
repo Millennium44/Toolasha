@@ -11,6 +11,8 @@ const game = vi.hoisted(() => ({
     writes: 0,
     gate: null,
     writeGate: null,
+    failWrite: false,
+    writeListeners: new Set(),
     handlers: {},
     navigate: vi.fn(),
 }));
@@ -53,12 +55,16 @@ vi.mock('../../core/storage.js', () => ({
         },
         update: async (key, mutate) => {
             if (game.writeGate) await game.writeGate;
-            if (game.unreadable) return null;
+            if (game.unreadable || game.failWrite) return null;
             const next = mutate(game.store.get(key), game.store.has(key));
             if (next === undefined) return { written: false, value: game.store.get(key) };
             game.writes++;
             game.store.set(key, next);
             return { written: true, value: next };
+        },
+        onWrite: (listener) => {
+            game.writeListeners.add(listener);
+            return () => game.writeListeners.delete(listener);
         },
     },
 }));
@@ -69,7 +75,9 @@ vi.mock('./listing-markers.js', () => ({ default: { all: () => [] }, markerState
 
 import { installRowKeys, removeRowKeys } from '../../__fixtures__/react-row-keys.js';
 
-const { default: listingPins, pinKey } = await import('./listing-pins.js');
+const { default: listingPins, mergeListingPins, pinKey } = await import('./listing-pins.js');
+const { announceSyncPullApplied, isLiveSafeKey, mergeForKey } = await import('../../utils/sync-merge-registry.js');
+const { ownsKey } = await import('../sync/sync-ownership.js');
 const { default: dragOrder } = await import('./listing-drag-order.js');
 const { default: collectable } = await import('./collectable-listings-sort.js');
 const { default: priceDisplay } = await import('./listing-price-display.js');
@@ -77,6 +85,14 @@ const { default: refreshNavigator } = await import('./listing-refresh-navigator.
 
 const KEY = 'marketListingPins_30404';
 const DAY = 24 * 60 * 60 * 1000;
+const SEEN = 'toolasha_local_marketListingPinSeen_30404';
+const on = (at = Date.now()) => ({ pinned: true, at });
+const off = (at = Date.now()) => ({ pinned: false, at });
+const pinnedKeys = () => Object.keys(game.store.get(KEY) || {}).filter((key) => game.store.get(KEY)[key].pinned);
+const heartbeat = async () => {
+    for (const fn of game.handlers.market_listings_updated) fn({});
+    await settle();
+};
 
 const listing = (id, item = `item${id}`, level = 0, isSell = true) => ({
     id,
@@ -175,6 +191,8 @@ beforeEach(() => {
     game.writes = 0;
     game.gate = null;
     game.writeGate = null;
+    game.failWrite = false;
+    game.writeListeners = new Set();
     game.handlers = {};
     game.navigate.mockClear();
 });
@@ -201,13 +219,14 @@ describe('the pin button', () => {
         expect(order()).toEqual([3, 1, 2]);
         expect(pressed(3)).toBe('true');
         expect(pin(3).title).toContain('sell listings of this item at this level pin together');
-        expect(Object.keys(game.store.get(KEY))).toEqual([pinKey('/items/item3', 0, true)]);
+        expect(pinnedKeys()).toEqual([pinKey('/items/item3', 0, true)]);
         expect(await movesOnSecondPass()).toBe(0);
 
         await press(3);
         expect(order()).toEqual([1, 2, 3]);
         expect(pressed(3)).toBe('false');
-        expect(game.store.get(KEY)).toEqual({});
+        expect(pinnedKeys()).toEqual([]);
+        expect(game.store.get(KEY)[pinKey('/items/item3', 0, true)].pinned).toBe(false);
     });
 
     test('pinned rows keep the order in force among themselves, not the order they were pinned in', async () => {
@@ -253,7 +272,7 @@ describe('the pin button', () => {
         await start();
         await press(99);
         expect(order()).toEqual([99, 1, 2]);
-        expect(Object.keys(game.store.get(KEY))).toEqual([pinKey('/items/old', 2, false)]);
+        expect(pinnedKeys()).toEqual([pinKey('/items/old', 2, false)]);
     });
 
     test('a pin survives a relist under a new id, and the listing going away', async () => {
@@ -267,7 +286,7 @@ describe('the pin button', () => {
         keyRows();
         await settle();
         expect(order()).toEqual([1]);
-        expect(Object.keys(game.store.get(KEY))).toHaveLength(1);
+        expect(pinnedKeys()).toHaveLength(1);
 
         game.listings = [listing(1), listing(7, 'sword')];
         gameOrder = [1, 7];
@@ -418,7 +437,7 @@ describe('with the other sorters', () => {
 describe('storage', () => {
     test('a failed read keeps stored pins, and a press merges with them', async () => {
         build([listing(1), listing(2)]);
-        const stored = { [pinKey('/items/item1', 0, true)]: Date.now() };
+        const stored = { [pinKey('/items/item1', 0, true)]: on() };
         game.store.set(KEY, stored);
         game.unreadable = true;
         await start();
@@ -428,46 +447,103 @@ describe('storage', () => {
         game.unreadable = false;
         await press(2);
         await press(2);
-        expect(Object.keys(game.store.get(KEY))).toHaveLength(2);
+        expect(pinnedKeys()).toHaveLength(2);
         expect(pressed(1)).toBe('true');
     });
 
     test("a press carries only its own change over another tab's pins", async () => {
         build([listing(1), listing(2)]);
         await start();
-        game.store.set(KEY, { [pinKey('/items/item1', 0, true)]: Date.now() });
+        game.store.set(KEY, { [pinKey('/items/item1', 0, true)]: on() });
         await press(2);
-        expect(Object.keys(game.store.get(KEY))).toHaveLength(2);
+        expect(pinnedKeys()).toHaveLength(2);
         expect(order()).toEqual([1, 2]);
         expect(pressed(1)).toBe('true');
         expect(await movesOnSecondPass()).toBe(0);
     });
 
-    test('a pin with no listing for seven days is dropped, a live one is refreshed', async () => {
+    test('a pin is dropped only after this device has seen no such listing for seven days', async () => {
         build([listing(1)]);
         const now = Date.now();
         const gone = pinKey('/items/gone', 0, true);
-        const recent = pinKey('/items/recent', 0, true);
+        const unwatched = pinKey('/items/unwatched', 0, true);
+        const pressedLately = pinKey('/items/lately', 0, true);
         const live = pinKey('/items/item1', 0, true);
-        game.store.set(KEY, { [gone]: now - 8 * DAY, [recent]: now - 6 * DAY, [live]: now - 30 * DAY });
+        game.store.set(KEY, {
+            [gone]: on(now - 20 * DAY),
+            [unwatched]: on(now - 20 * DAY),
+            [pressedLately]: on(now - 6 * DAY),
+            [live]: on(now - 20 * DAY),
+        });
+        game.store.set(SEEN, { [gone]: now - 8 * DAY, [pressedLately]: now - 8 * DAY, [live]: now - 8 * DAY });
         await start();
-        const after = game.store.get(KEY);
-        expect(Object.keys(after).sort()).toEqual([live, recent].sort());
-        expect(after[live]).toBeGreaterThanOrEqual(now);
-        expect(after[recent]).toBe(now - 6 * DAY);
-        expect(game.writes).toBe(1);
-
-        for (const fn of game.handlers.market_listings_updated) fn({});
-        await settle();
-        expect(game.writes).toBe(1);
+        expect(pinnedKeys().sort()).toEqual([live, pressedLately, unwatched].sort());
+        expect(game.store.get(KEY)[gone]).toEqual({ pinned: false, at: expect.any(Number) });
+        // The live one is no longer counted absent; the newly absent one starts its week now
+        expect(Object.keys(game.store.get(SEEN)).sort()).toEqual([gone, pressedLately, unwatched].sort());
+        expect(game.store.get(SEEN)[unwatched]).toBeGreaterThanOrEqual(now);
+        // Nothing but a press or a drop writes the synced record
+        const record = game.store.get(KEY);
+        await heartbeat();
+        expect(game.store.get(KEY)).toBe(record);
     });
 
     test('nothing is dropped while no listings are loaded', async () => {
         build([]);
-        const stored = { [pinKey('/items/gone', 0, true)]: Date.now() - 30 * DAY };
+        const stored = { [pinKey('/items/gone', 0, true)]: on(Date.now() - 30 * DAY) };
         game.store.set(KEY, stored);
+        game.store.set(SEEN, { [pinKey('/items/gone', 0, true)]: Date.now() - 30 * DAY });
         await start();
         expect(game.store.get(KEY)).toBe(stored);
+    });
+
+    test('an unreadable or old-shape record is ignored, not fatal', async () => {
+        build([listing(1), listing(2)]);
+        for (const bad of ['x', [1], { a: 5, b: null, c: { pinned: 'yes', at: 1 } }]) {
+            game.store.set(KEY, bad);
+            await start();
+            expect(pressed(1)).toBe('false');
+            await press(2);
+            expect(pressed(2)).toBe('true');
+            listingPins.disable();
+        }
+    });
+
+    test('a failed save keeps the pin and writes it with the next change', async () => {
+        build([listing(1), listing(2)]);
+        await start();
+        game.failWrite = true;
+        await press(2);
+        expect(game.store.get(KEY)).toBeUndefined();
+        game.failWrite = false;
+        await heartbeat();
+        expect(pressed(2)).toBe('true');
+        expect(pinnedKeys()).toEqual([pinKey('/items/item2', 0, true)]);
+    });
+
+    test('a pull and another tab are picked up without a reload', async () => {
+        build([listing(1), listing(2), listing(3)]);
+        await start();
+        game.store.set(KEY, { [pinKey('/items/item3', 0, true)]: on() });
+        announceSyncPullApplied({ settings: [KEY] });
+        await settle();
+        expect(order()).toEqual([3, 1, 2]);
+
+        game.store.set(KEY, { [pinKey('/items/item3', 0, true)]: off(Date.now() + 1) });
+        for (const fn of game.writeListeners) fn({ storeName: 'settings', keys: [KEY], origin: 'remote' });
+        await settle();
+        expect(order()).toEqual([1, 2, 3]);
+        expect(await movesOnSecondPass()).toBe(0);
+    });
+
+    test('a press beats a stored entry stamped by a clock that runs ahead', async () => {
+        build([listing(1)]);
+        const key = pinKey('/items/item1', 0, true);
+        game.store.set(KEY, { [key]: on(Date.now() + DAY) });
+        await start();
+        await press(1);
+        expect(pressed(1)).toBe('false');
+        expect(game.store.get(KEY)[key].pinned).toBe(false);
     });
 
     test('a character switch during the first read leaves nothing behind', async () => {
@@ -499,13 +575,13 @@ describe('storage', () => {
         await settle();
         expect(listingPins.pins).toEqual({});
         expect(pressed(2)).toBe('false');
-        expect(Object.keys(game.store.get(KEY))).toHaveLength(1);
+        expect(pinnedKeys()).toHaveLength(1);
         expect(game.store.has('marketListingPins_32030')).toBe(false);
     });
 
     test('a switch during the re-read after a failed first read adopts nothing', async () => {
         build([listing(1)]);
-        game.store.set(KEY, { [pinKey('/items/item1', 0, true)]: Date.now() });
+        game.store.set(KEY, { [pinKey('/items/item1', 0, true)]: on() });
         game.unreadable = true;
         await start();
         game.unreadable = false;
@@ -524,15 +600,11 @@ describe('storage', () => {
         await start();
         await press(2);
         const key = pinKey('/items/sword', 0, true);
-        const old = Date.now() - 9 * DAY;
-        game.store.set(KEY, { [key]: old });
-        listingPins.pins = { [key]: old };
-
-        const cancelled = { ...game.listings[1], status: '/market_listing_status/cancelled' };
+        game.store.set(KEY, { [key]: on(Date.now() - 9 * DAY) });
+        announceSyncPullApplied({ settings: [KEY] });
         game.listings = [listing(1)];
-        for (const fn of game.handlers.market_listings_updated) fn({ endMarketListings: [cancelled] });
-        await settle();
-        expect(game.store.get(KEY)[key]).toBeGreaterThan(old);
+        await heartbeat();
+        expect(pinnedKeys()).toEqual([key]);
     });
 
     test('pins are per character', async () => {
@@ -543,6 +615,73 @@ describe('storage', () => {
         game.characterId = '32030';
         await start();
         expect(pressed(2)).toBe('false');
+    });
+});
+
+describe('the synced record', () => {
+    test('is merged per key, newest press first, a tie keeping the pin', () => {
+        const now = Date.now();
+        expect(mergeForKey('settings', KEY).label).toBe('Listing pins');
+        expect(mergeListingPins({ k: on(now - 5), x: on(now) }, { k: off(now - 1), y: on(now) })).toEqual({
+            k: off(now - 1),
+            x: on(now),
+            y: on(now),
+        });
+        expect(mergeListingPins({ k: off(now) }, { k: on(now - 1) }).k).toEqual(off(now));
+        expect(mergeListingPins({ k: on(now) }, { k: off(now) }).k.pinned).toBe(true);
+        expect(mergeListingPins({ k: off(now) }, { k: on(now) }).k.pinned).toBe(true);
+        expect(mergeListingPins({ k: off(now - 31 * DAY) }, undefined)).toEqual({});
+        expect(mergeListingPins(null, 'junk')).toEqual({});
+    });
+
+    test('is taken live by a pull, and the sightings stay on this device', () => {
+        expect(isLiveSafeKey('settings', KEY)).toBe(true);
+        expect(ownsKey('settings', KEY)).toBe(true);
+        expect(isLiveSafeKey('settings', SEEN)).toBe(false);
+        expect(SEEN.startsWith('toolasha_local_')).toBe(true);
+    });
+});
+
+describe('after a pin changes', () => {
+    test('unpinning a row that stands where the game draws it still applies the dragged order', async () => {
+        build([listing(1), listing(2), listing(3)]);
+        game.store.set('marketListingDragOrder_30404', ['2', '1', '3']);
+        await start({ drag: true });
+        await press(1);
+        expect(order()).toEqual([1, 2, 3]);
+        await press(1);
+        expect(order()).toEqual([2, 1, 3]);
+        expect(await movesOnSecondPass()).toBe(0);
+    });
+
+    test('unpinning beside a row the game keys cannot name does not leave the row on top', async () => {
+        build([listing(1), listing(2), listing(3)]);
+        table.querySelector('tbody').appendChild(rowFor(99));
+        await start();
+        await press(3);
+        expect(order()).toEqual([3, 1, 2, 99]);
+        await press(3);
+        expect(order()).toEqual([1, 2, 3, 99]);
+    });
+
+    test('pinning a collectable row already in place ranks it first among the pinned', async () => {
+        build([listing(1), listing(2), listing(3)], { 2: { collect: true } });
+        await start({ collect: true });
+        await press(1);
+        expect(order()).toEqual([1, 2, 3]);
+        await press(2);
+        expect(order()).toEqual([2, 1, 3]);
+        expect(await movesOnSecondPass()).toBe(0);
+    });
+
+    test('the pressed pin keeps the focus', async () => {
+        build([listing(1), listing(2)]);
+        await start();
+        const button = pin(2);
+        button.focus();
+        const focus = vi.spyOn(button, 'focus');
+        await press(2);
+        expect(focus).toHaveBeenCalled();
     });
 });
 

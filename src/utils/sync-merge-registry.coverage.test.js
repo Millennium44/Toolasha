@@ -43,6 +43,7 @@ import { mergeForKey, isLiveSafeKey } from './sync-merge-registry.js';
 await import('./chest-tally.js');
 await import('./inventory-reservations.js');
 await import('./watchlist.js');
+await import('../features/market/listing-pins.js');
 await import('../features/market/trade-history.js');
 await import('../features/market/trade-ledger-store.js');
 await import('../features/market/estimated-listing-age.js');
@@ -281,6 +282,9 @@ const corpus = [
     { store: 'settings', key: 'watchlist', label: 'Watchlist' },
     { store: 'settings', key: `watchlist_${CHAR}`, label: 'Watchlist' },
     { store: 'settings', key: 'watchlistPanel', label: null },
+    // features/market/listing-pins.js: the presses sync, this device's sightings do not
+    { store: 'settings', key: `marketListingPins_${CHAR}`, label: 'Listing pins' },
+    { store: 'settings', key: `toolasha_local_marketListingPinSeen_${CHAR}`, label: null },
 
     // queue-monitor/queue-snapshot.js — one reading per character; the device-only seen stamp beside it
     // (`queueSeen_`) is not a snapshot and must stay unclaimed

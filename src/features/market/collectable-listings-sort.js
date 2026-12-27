@@ -114,6 +114,14 @@ class CollectableListingsSort {
     }
 
     /**
+     * Sort again after another feature has moved the rows
+     * @param {HTMLElement} tableNode
+     */
+    reapply(tableNode) {
+        if (this.isInitialized) this._reorder(tableNode);
+    }
+
+    /**
      * @param {HTMLElement} tableNode
      */
     _reorder(tableNode) {

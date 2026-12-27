@@ -6,9 +6,14 @@
  * they and this module agree and none of them moves a row back.
  *
  * A pin belongs to an item, its enhancement level and the side, not to a listing id: players cancel and
- * relist all day. Stored per character as `{ pinKey: lastSeenMs }`; a pin with no such listing for seven
- * days is dropped. Every write is a `storage.update` carrying only its own change, so another tab's pins
- * are not written over, and a failed read writes nothing.
+ * relist all day.
+ *
+ * Two records per character. The synced one, `marketListingPins_<id>`, holds only the player's presses,
+ * `{ pinKey: { pinned, at } }`: an unpin is kept as a tombstone for 30 days, and two copies merge per key
+ * with the newest press winning. The other stays on this device: since when it has seen no listing for a
+ * pin. A pin absent for seven days by this device's own evidence is dropped, which writes a tombstone.
+ * Every write is a `storage.update` folding its own change over what is stored, so another tab's pins are
+ * not written over and a failed read writes nothing.
  */
 
 import config from '../../core/config.js';
@@ -17,18 +22,25 @@ import domObserver from '../../core/dom-observer.js';
 import storage from '../../core/storage.js';
 import { createCleanupRegistry } from '../../utils/cleanup-registry.js';
 import { addStyles, removeStyles } from '../../utils/dom.js';
+import { serverNow } from '../../core/server-clock.js';
+import { onSyncPullApplied, registerSyncMerge } from '../../utils/sync-merge-registry.js';
 import { captureOwner, noteTeardown, stillOurs } from '../../utils/init-ownership.js';
 import { listingIdsByRow } from '../../utils/listing-row-ids.js';
 import { PIN_MARK, gameOrderRows, isRowPinned, pinnedFirst } from '../../utils/listing-pin-mark.js';
 import listingPriceDisplay from './listing-price-display.js';
+import listingDragOrder from './listing-drag-order.js';
+import collectableListingsSort from './collectable-listings-sort.js';
 
 const TABLE_CLASS = 'MarketplacePanel_myListingsTable';
+// The class is matched by substring, so the table's container (`...TableContainer`) carries it too
+const TABLE_SEL = `table[class*="${TABLE_CLASS}"]`;
 const STORAGE_KEY_PREFIX = 'marketListingPins';
+/** `toolasha_local_` keys are never synced */
+const SEEN_KEY_PREFIX = 'toolasha_local_marketListingPinSeen';
 const STYLE_ID = 'mwi-listing-pin-styles';
 const PIN_CLASS = 'mwi-listing-pin';
 const EXPIRY_MS = 7 * 24 * 60 * 60 * 1000;
-/** How stale a last-seen time may get before it is written again: every write is a sync upload */
-const SEEN_REFRESH_MS = 6 * 60 * 60 * 1000;
+const TOMBSTONE_MS = 30 * 24 * 60 * 60 * 1000;
 
 // The glyph is drawn by CSS so the status cell's text, which other features read, is unchanged
 const CSS = `
@@ -67,10 +79,58 @@ export function pinKey(itemHrid, enhancementLevel, isSell) {
     return `${itemHrid}|${Number(enhancementLevel) || 0}|${isSell ? 'sell' : 'buy'}`;
 }
 
-/** @param {*} value @returns {Object<string, number>} */
+/**
+ * @param {*} value - A stored or downloaded record
+ * @returns {Object<string, {pinned: boolean, at: number}>} Its readable entries
+ */
 function sanitize(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-    return Object.fromEntries(Object.entries(value).filter(([, seen]) => Number.isFinite(seen)));
+    return Object.fromEntries(
+        Object.entries(value)
+            .filter(([, entry]) => typeof entry?.pinned === 'boolean' && Number.isFinite(entry.at))
+            .map(([key, { pinned, at }]) => [key, { pinned, at }])
+    );
+}
+
+/**
+ * Two copies of the pins as one: per key the newest press wins, a tie keeps the pin, and an unpin older
+ * than 30 days is forgotten.
+ * @param {*} local - One copy
+ * @param {*} incoming - The other
+ * @returns {Object<string, {pinned: boolean, at: number}>} Keys in a fixed order, so equal records compare equal
+ */
+export function mergeListingPins(local, incoming) {
+    const a = sanitize(local);
+    const b = sanitize(incoming);
+    const now = serverNow();
+    const out = {};
+    for (const key of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
+        const [x, y] = [a[key], b[key]];
+        let entry = x || y;
+        if (x && y) entry = y.at > x.at || (y.at === x.at && y.pinned) ? y : x;
+        if (entry.pinned || now - entry.at <= TOMBSTONE_MS) out[key] = entry;
+    }
+    return out;
+}
+
+// Nothing here writes its memory over storage unfolded, so a pull is adopted by the open page: no reload
+registerSyncMerge({
+    store: 'settings',
+    base: STORAGE_KEY_PREFIX,
+    merge: mergeListingPins,
+    label: 'Listing pins',
+    liveSafe: true,
+});
+
+/** @param {*} value @returns {Object<string, number>} */
+function sanitizeTimes(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+    return Object.fromEntries(Object.entries(value).filter(([, at]) => Number.isFinite(at)));
+}
+
+/** @param {Object<string, number>} a @param {Object<string, number>} b @returns {boolean} */
+function sameTimes(a, b) {
+    return Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((key) => a[key] === b[key]);
 }
 
 class ListingPins {
@@ -82,10 +142,16 @@ class ListingPins {
     }
 
     _reset() {
+        /** What is shown: the stored record with the presses not yet saved over it */
         this.pins = {};
+        /** Presses a write has not confirmed, tried again with the next one */
+        this.unsaved = {};
+        this.characterId = null;
         this.storageKey = null;
         this.unread = false;
-        this.pendingWrites = 0;
+        /** Order of reads and writes, so an older answer never replaces a newer one */
+        this.asked = 0;
+        this.adopted = 0;
         this.tables = new Map();
         this.rowIds = new WeakMap();
         this.queued = new WeakSet();
@@ -112,18 +178,33 @@ class ListingPins {
         const ticket = captureOwner(this);
         const probe = await storage.tryGet(key, 'settings');
         if (!stillOurs(ticket)) return;
+        this.characterId = characterId;
         this.storageKey = key;
         this.unread = probe === null;
         this.pins = sanitize(probe?.value);
         this.isInitialized = true;
         addStyles(CSS, STYLE_ID);
 
-        const onListings = (data) => {
-            this._syncSeen(data?.endMarketListings);
+        const onListings = () => {
+            this._flush();
+            this._syncSeen();
             for (const table of this.tables.keys()) this._queue(table);
         };
         dataManager.on('market_listings_updated', onListings);
         this.cleanupRegistry.registerCleanup(() => dataManager.off('market_listings_updated', onListings));
+
+        // A sync pull, or another tab's press, changes the record under this page
+        this.cleanupRegistry.registerCleanup(
+            onSyncPullApplied((written) => {
+                if (written?.settings?.includes(this.storageKey)) return this._reload();
+            })
+        );
+        this.cleanupRegistry.registerCleanup(
+            storage.onWrite(({ storeName, keys, origin } = {}) => {
+                const remote = origin === 'remote' && storeName === 'settings';
+                if (origin === 'resumed' || (remote && (keys?.includes(this.storageKey) ?? true))) this._reload();
+            })
+        );
 
         const detached = new MutationObserver(() => this._prune());
         detached.observe(document.body, { childList: true, subtree: true });
@@ -134,7 +215,7 @@ class ListingPins {
         );
         this.cleanupRegistry.registerCleanup(
             domObserver.onReady('ListingPinsCatchUp', () => {
-                const table = document.querySelector(`[class*="${TABLE_CLASS}"]`);
+                const table = document.querySelector(TABLE_SEL);
                 if (table) this._watch(table);
             })
         );
@@ -143,6 +224,8 @@ class ListingPins {
 
     /** @param {HTMLElement} table */
     _watch(table) {
+        // Watching the container as well would give one tbody two click listeners: one press, two toggles
+        if (table.tagName !== 'TABLE') return;
         const tbody = table.querySelector('tbody');
         if (!tbody) return;
 
@@ -224,10 +307,12 @@ class ListingPins {
 
         const rows = Array.from(tbody.querySelectorAll('tr'));
         const keys = this._rowKeys(tbody, rows);
+        // Moving a row takes the focus off its pin
+        const focused = tbody.contains(document.activeElement) ? document.activeElement : null;
         let changed = false;
         for (const row of rows) {
             const key = keys.get(row);
-            const pinned = key !== undefined && Object.hasOwn(this.pins, key);
+            const pinned = key !== undefined && this.pins[key]?.pinned === true;
             if (pinned !== isRowPinned(row)) changed = true;
             if (pinned) row.dataset[PIN_MARK] = 'true';
             else delete row.dataset[PIN_MARK];
@@ -236,6 +321,7 @@ class ListingPins {
         // Otherwise the pinned rows would stand in the order they were pinned, not the order in force
         if (changed) this._restoreOrder(table);
         this._reorder(tbody, pinnedFirst(Array.from(tbody.querySelectorAll('tr'))));
+        if (focused?.classList.contains(PIN_CLASS) && focused.isConnected) focused.focus({ preventScroll: true });
     }
 
     /**
@@ -274,8 +360,8 @@ class ListingPins {
     }
 
     /**
-     * Put rows whose pin changed back where the order in force has them: the column sort, else the game's order,
-     * over which the dragged order and collectable-first sort again as the rows move.
+     * Put rows whose pin changed back where the order in force has them: the column sort, else the game's
+     * order with the dragged order and collectable-first applied again over it, moved rows or not.
      * @param {HTMLElement} table
      */
     _restoreOrder(table) {
@@ -283,6 +369,8 @@ class ListingPins {
         const tbody = table.querySelector('tbody');
         const rows = tbody && gameOrderRows(tbody);
         if (rows) this._reorder(tbody, pinnedFirst(rows));
+        listingDragOrder.reapply(table);
+        collectableListingsSort.reapply(table);
     }
 
     _applyAll() {
@@ -294,77 +382,102 @@ class ListingPins {
     /** @param {string} key - Pin key from the pressed button */
     _toggle(key) {
         if (!key) return;
-        const unpin = Object.hasOwn(this.pins, key);
-        const now = Date.now();
-        const change = (pins) => {
-            const next = { ...pins };
-            if (unpin) delete next[key];
-            else next[key] = now;
-            return next;
-        };
-        this.pins = change(this.pins);
+        const held = this.pins[key];
+        // Later than what was on screen, whatever the clock that wrote it said
+        const entry = { pinned: !held?.pinned, at: Math.max(serverNow(), (held?.at ?? 0) + 1) };
+        this.unsaved[key] = entry;
+        this.pins = mergeListingPins(this.pins, { [key]: entry });
         this._applyAll();
-        this._write((stored) => change(sanitize(stored)));
+        this._flush();
     }
 
-    /**
-     * Note which pins still have a listing, and drop those that have had none for a week
-     * @param {Object[]} [changed] - Listings in the update just received, the cancelled ones too
-     */
-    async _syncSeen(changed = []) {
-        if (this.unread) {
-            const key = this.storageKey;
-            const probe = await storage.tryGet(key, 'settings');
-            if (!this.isInitialized || key !== this.storageKey || probe === null) return;
-            this.unread = false;
-            this.pins = sanitize(probe.value);
-            this._applyAll();
-        }
-        // Another character's listings say nothing about these pins
-        if (this.storageKey !== `${STORAGE_KEY_PREFIX}_${dataManager.getCurrentCharacterId()}`) return;
-        const listings = dataManager.getMarketListings();
-        // No listings may mean not loaded yet, which says nothing about any pin
-        if (!Array.isArray(listings) || (listings.length === 0 && changed.length === 0)) return;
-
-        // A listing cancelled just now was there a moment ago: its week starts here, not at an old last-seen time
-        const live = new Set([...listings, ...changed].map((l) => pinKey(l.itemHrid, l.enhancementLevel, l.isSell)));
-        const now = Date.now();
-        const due = ([key, seen]) => now - seen > (live.has(key) ? SEEN_REFRESH_MS : EXPIRY_MS);
-        if (!Object.entries(this.pins).some(due)) return;
-
-        await this._write((stored) => {
-            const next = sanitize(stored);
-            let changed = false;
-            for (const entry of Object.entries(next).filter(due)) {
-                if (live.has(entry[0])) next[entry[0]] = now;
-                else delete next[entry[0]];
-                changed = true;
-            }
-            return changed ? next : undefined;
-        });
-    }
-
-    /** @param {(stored: *) => (Object|undefined)} mutate - One change to the stored pins */
-    async _write(mutate) {
+    /** Save the presses not yet saved */
+    async _flush() {
+        const batch = { ...this.unsaved };
+        if (!Object.keys(batch).length) return;
         const ticket = captureOwner(this);
-        this.pendingWrites++;
-        let result = null;
-        try {
-            result = await storage.update(this.storageKey, mutate, 'settings');
-        } catch (error) {
-            console.error('[ListingPins] Saving pins failed:', error);
-        }
+        const asked = ++this.asked;
+        const result = await this._update(this.storageKey, (stored) => mergeListingPins(stored, batch));
         if (!stillOurs(ticket)) return;
-        this.pendingWrites--;
         if (!result) {
-            console.warn('[ListingPins] The pins are active for this page but could not be saved.');
+            console.warn('[ListingPins] Could not save the pins; trying again with the next change.');
             return;
         }
-        // A later write is still on its way: its answer holds this one too
-        if (this.pendingWrites > 0) return;
+        for (const [key, entry] of Object.entries(batch)) {
+            if (this.unsaved[key] === entry) delete this.unsaved[key];
+        }
+        this._adopt(result.value, asked);
+    }
+
+    /** @param {string} key @param {Function} mutate @returns {Promise<Object|null>} */
+    async _update(key, mutate) {
+        try {
+            return await storage.update(key, mutate, 'settings');
+        } catch (error) {
+            console.error('[ListingPins] Saving failed:', error);
+            return null;
+        }
+    }
+
+    /** Read the record again: a pull or another tab wrote it, or the first read failed */
+    async _reload() {
+        const ticket = captureOwner(this);
+        const asked = ++this.asked;
+        const probe = await storage.tryGet(this.storageKey, 'settings');
+        if (!stillOurs(ticket) || !this.isInitialized || probe === null) return;
+        this._adopt(probe.value, asked);
+    }
+
+    /** @param {*} value - The stored record @param {number} asked - When it was asked for */
+    _adopt(value, asked) {
+        if (asked < this.adopted) return;
+        this.adopted = asked;
         this.unread = false;
-        this.pins = sanitize(result.value);
+        this.pins = mergeListingPins(value, this.unsaved);
         this._applyAll();
+    }
+
+    /** Note since when each pin has had no listing here, and drop those absent for a week */
+    async _syncSeen() {
+        const ticket = captureOwner(this);
+        if (this.unread) {
+            await this._reload();
+            if (!stillOurs(ticket) || this.unread) return;
+        }
+        // Another character's listings say nothing about these pins
+        if (this.characterId !== dataManager.getCurrentCharacterId()) return;
+        const listings = dataManager.getMarketListings();
+        // No listings may mean not loaded yet, which says nothing about any pin
+        if (!Array.isArray(listings) || listings.length === 0) return;
+
+        const pinned = Object.keys(this.pins).filter((key) => this.pins[key].pinned);
+        if (!pinned.length) return;
+        const live = new Set(listings.map((l) => pinKey(l.itemHrid, l.enhancementLevel, l.isSell)));
+        const now = serverNow();
+        const seen = await this._update(`${SEEN_KEY_PREFIX}_${this.characterId}`, (stored) => {
+            const held = sanitizeTimes(stored);
+            const absent = pinned.filter((key) => !live.has(key));
+            const next = Object.fromEntries(absent.map((key) => [key, held[key] ?? now]));
+            return sameTimes(held, next) ? undefined : next;
+        });
+        if (!stillOurs(ticket) || !seen) return;
+
+        const absent = sanitizeTimes(seen.value);
+        // A week since the later of the press and the first look that found nothing
+        const due = (pins, key) =>
+            Boolean(pins[key]?.pinned) && key in absent && now - Math.max(pins[key].at, absent[key]) > EXPIRY_MS;
+        const gone = pinned.filter((key) => due(this.pins, key));
+        if (!gone.length) return;
+
+        const asked = ++this.asked;
+        const result = await this._update(this.storageKey, (stored) => {
+            const next = mergeListingPins(stored, {});
+            const drop = gone.filter((key) => due(next, key));
+            for (const key of drop) next[key] = { pinned: false, at: now };
+            return drop.length ? next : undefined;
+        });
+        if (!stillOurs(ticket) || !result) return;
+        this._adopt(result.value, asked);
     }
 
     disable() {
@@ -373,7 +486,7 @@ class ListingPins {
         this.cleanupRegistry.cleanupAll();
         for (const table of [...this.tables.keys()]) this._release(table);
         document.querySelectorAll(`.${PIN_CLASS}`).forEach((button) => button.remove());
-        document.querySelectorAll(`[class*="${TABLE_CLASS}"]`).forEach((table) => {
+        document.querySelectorAll(TABLE_SEL).forEach((table) => {
             const marked = Array.from(table.querySelectorAll('tbody tr')).filter(isRowPinned);
             for (const row of marked) delete row.dataset[PIN_MARK];
             if (marked.length) this._restoreOrder(table);
