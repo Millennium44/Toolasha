@@ -170,12 +170,18 @@ describe('integ_lock_acquire / integ_lock_release', () => {
         try {
             sh('mkdir -p .git/integ-queue && echo ghost > .git/integ-queue/0000000000000000001-999999', dir);
             const log = '"$(git rev-parse --git-dir)/order.txt"';
+            const err = '"$(git rev-parse --git-dir)/waits.txt"';
+            // Each step waits for the one before it to be seen, never a fixed second: a loaded machine takes longer
             const r = run(
-                'export INTEG_LOCK_POLL=1; ' +
-                    `( integ_lock_acquire holder && echo holder >> ${log} && sleep 3; integ_lock_release ) & sleep 1; ` +
-                    `( integ_lock_acquire first && echo first >> ${log} && sleep 1; integ_lock_release ) & sleep 1; ` +
-                    `( integ_lock_acquire second && echo second >> ${log}; integ_lock_release ) & wait; cat ${log}; ` +
-                    'ls "$(git rev-parse --git-dir)/integ-queue" | wc -l'
+                'export INTEG_LOCK_POLL=1; Q="$(git rev-parse --git-dir)/integ-queue"; ' +
+                    'until_ok() { for _ in $(seq 1 100); do eval "$1" && return 0; sleep 0.1; done; return 1; }; ' +
+                    `( integ_lock_acquire holder 2>>${err} && echo holder >> ${log} && ` +
+                    `until_ok 'grep -q "place 2 in line" ${err}'; integ_lock_release ) & ` +
+                    `until_ok 'grep -q holder ${log} 2>/dev/null'; ` +
+                    `( integ_lock_acquire first 2>>${err} && echo first >> ${log} && sleep 1; integ_lock_release ) & ` +
+                    `until_ok 'grep -q "place 1 in line" ${err}'; ` +
+                    `( integ_lock_acquire second 2>>${err} && echo second >> ${log}; integ_lock_release ) & ` +
+                    `wait; cat ${log}; cat ${err} >&2; ls "$Q" | wc -l`
             );
             expect(r.stdout.trim().split(/\s+/)).toEqual(['holder', 'first', 'second', '0']);
             expect(r.stderr).toContain('place 2 in line');
