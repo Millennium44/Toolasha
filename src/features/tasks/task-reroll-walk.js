@@ -378,6 +378,9 @@ export function preferredRerollOption(options, currency = null) {
     return null;
 }
 
+/** The longest list of skip reasons the finished chip writes out */
+const DONE_REASONS_MAX_LENGTH = 40;
+
 /**
  * What the walk should do about one card.
  *
@@ -2827,10 +2830,18 @@ class TaskRerollWalk {
         return this._doneLabel();
     }
 
-    /** @returns {string} A finished walk's label, with how many cards it could not press @private */
+    /**
+     * A finished walk's label: how many cards it could not press, and why when that is short enough for the
+     * chip (the hover title that names each card cannot be opened on a phone).
+     * @returns {string}
+     * @private
+     */
     _doneLabel() {
-        const skipped = this.tally.skipped?.length || 0;
-        return skipped ? `↻ Walk again (${skipped} skipped)` : '↻ Walk again';
+        const skipped = this.tally.skipped || [];
+        if (!skipped.length) return '↻ Walk again';
+        const reasons = [...new Set(skipped.map((card) => card.reason))].join(', ');
+        const why = reasons.length <= DONE_REASONS_MAX_LENGTH ? `: ${reasons}` : '';
+        return `↻ Walk again (${skipped.length} skipped${why})`;
     }
 
     /**

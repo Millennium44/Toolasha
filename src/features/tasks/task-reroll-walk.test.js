@@ -4312,7 +4312,7 @@ describe('a card that cannot be pressed', () => {
         taskRerollProtection.protection.protectedHrids = new Set([STEW]);
         walk._replan();
         expect(walk.state).toBe('done');
-        expect(chipText()).toBe('↻ Walk again (1 skipped)');
+        expect(chipText()).toBe('↻ Walk again (1 skipped: reroll button is greyed out)');
         expect(chipTitle()).toContain('skipped #1 Milking - Cow (reroll button is greyed out)');
         expect(clicks).toEqual([]);
     });
@@ -4435,7 +4435,11 @@ describe('a card that cannot be pressed', () => {
         for (let i = 0; i < 6; i++) expect(walk._boardHasWork()).toBe(false);
         expect(walk.tally.skipped).toHaveLength(1);
         expect(walk.unpressable.size).toBe(1);
-        expect(walk._doneLabel()).toBe('↻ Walk again (1 skipped)');
+        expect(walk._doneLabel()).toBe('↻ Walk again (1 skipped: no reroll button)');
+        // Too many reasons for the chip: the count alone, and the hover names each
+        walk.tally.skipped.push({ slot: 2, name: 'Cooking - Stew', reason: 'reroll button is greyed out' });
+        walk.tally.skipped.push({ slot: 3, name: 'Brewing - Tea', reason: 'its menu did not open' });
+        expect(walk._doneLabel()).toBe('↻ Walk again (3 skipped)');
     });
 
     test('a new walk looks at a skipped card again', async () => {
