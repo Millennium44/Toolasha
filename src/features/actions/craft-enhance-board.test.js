@@ -1171,6 +1171,10 @@ describe('profit per hour held to what the market trades', () => {
         await flush();
         await flush();
         expect(shownLevel('sword')).toBe('+5');
+        // Looked up, and not measurable
+        board.volumes.set('/items/sword:0', { unitsPerDay: 0, known: false });
+        state.panel.render();
+        expect(shownLevel('sword')).toBe('+5');
         board.volumes.set('/items/sword:0', { unitsPerDay: 24, known: true });
         state.panel.render();
         expect(shownLevel('sword')).toBe('+5');

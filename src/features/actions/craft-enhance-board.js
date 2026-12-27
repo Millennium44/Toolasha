@@ -965,8 +965,8 @@ class CraftEnhanceBoard {
 
     /**
      * The level a row shows, each held to its market volume: the best ticked one, or +0 when selling the item
-     * unenhanced earns more. +0 is far quicker to make, so until its volume is looked up it only stands in for ticked
-     * levels that have no figure.
+     * unenhanced earns more. +0 is far quicker to make, so without a measured volume to hold it to it only stands in
+     * for ticked levels that have no figure.
      * @param {Object} row - A ranking row
      * @param {number[]} ticked - The ticked levels
      * @param {(level: number) => Object|undefined} volumeOf - The measured volumes
@@ -974,7 +974,7 @@ class CraftEnhanceBoard {
      */
     shownLevel(row, ticked, volumeOf) {
         const { best, entries } = bestLevelByVolume(row.sweep || [], ticked, volumeOf);
-        if (best && !volumeOf(0)) return { best, entries };
+        if (best && volumeOf(0)?.known !== true) return { best, entries };
         const plain = bestLevelByVolume(row.sweep || [], [0], volumeOf).best;
         return { best: plain && !(best?.profitPerHour >= plain.profitPerHour) ? plain : best, entries };
     }
