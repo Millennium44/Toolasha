@@ -5384,6 +5384,18 @@ export const settingsGroups = {
                 },
                 help: 'Under the TrialMaxxing combat assignment, lists assigned abilities you have not learned, with each book’s cost and the total. Click one to open its book on the market.',
             },
+            guildTrialBestLoadout: {
+                id: 'guildTrialBestLoadout',
+                label: 'Guild Trials: Best loadout in the sign-up window',
+                type: 'checkbox',
+                default: true,
+                requires: 'guildTrialsInfo',
+                // Shown only beside the other script, which may start after us, so ask each time
+                get hidden() {
+                    return !isTrialMaxxingInstalled();
+                },
+                help: 'In a skilling trial sign-up window beside TrialMaxxing, names the saved loadout expected to do the most work over the trial and compares the picked one. Gear only, teas do not count. It never picks for you.',
+            },
             guildTrialAutoOpenScoreboard: {
                 id: 'guildTrialAutoOpenScoreboard',
                 label: 'Guild Trials: Open the trial damage board when a trial fight starts',

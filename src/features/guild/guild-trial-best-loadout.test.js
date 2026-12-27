@@ -1,0 +1,428 @@
+/** @vitest-environment happy-dom */
+
+/**
+ * The best saved loadout line in a skilling trial's sign-up window. The gear is resolved by the real
+ * `getLoadoutEquipmentBuffs` and loadout store over the measured figures in the wire fixture. The window itself
+ * is constructed: how the game names its trial and builds its picker has not been read in a browser.
+ */
+
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
+import guildTrialBestLoadout, {
+    TRIAL_TIER_SECONDS,
+    expectedTrialWork,
+    trialLoadoutStats,
+} from './guild-trial-best-loadout.js';
+import labyrinthClearRate from '../combat/labyrinth-clear-rate.js';
+import loadoutSnapshot from '../combat/loadout-snapshot.js';
+import { memberTierRates } from '../combat-sim/guild-trial-assign.js';
+import { settingsGroups } from '../../core/settings-schema.js';
+import {
+    BUFF_MAPS,
+    BUILDING_DETAIL_MAP,
+    FORAGING_LEVEL,
+    GARDEN_HRID,
+    GARDEN_LEVEL,
+    ITEM_DETAILS,
+    TRIAL_ACTION_MS,
+    TRIAL_DOUBLE_CHANCE,
+    TRIAL_END_SECONDS,
+    TRIAL_TIERS,
+    loadoutPieces,
+} from '../../__fixtures__/wire/skilling-trial-loadouts.js';
+import { ENHANCEMENT_TABLE } from '../../__fixtures__/wire/enhancement-scaling.js';
+
+const game = vi.hoisted(() => ({
+    settings: {},
+    listeners: {},
+    events: {},
+    modal: null,
+    character: 7,
+    characterData: null,
+    clientData: null,
+    buildings: {},
+    worn: [],
+    meta: null,
+    lab: true,
+}));
+
+vi.mock('../../core/config.js', () => ({
+    default: {
+        getSetting: (key, fallback) => (key in game.settings ? game.settings[key] : (fallback ?? true)),
+        getSettingValue: (key, fallback) => fallback,
+        setSettingValue: () => {},
+        onSettingChange: (key, callback) => {
+            game.listeners[key] = callback;
+            return () => delete game.listeners[key];
+        },
+    },
+}));
+vi.mock('../../core/dom-observer.js', () => ({
+    default: {
+        onClass: (id, className, callback) => {
+            if (id === 'GuildTrialBestLoadout') game.modal = callback;
+            return () => (game.modal = null);
+        },
+        register: () => () => {},
+        onReady: () => () => {},
+    },
+}));
+vi.mock('../../core/data-manager.js', () => ({
+    default: {
+        get characterData() {
+            return game.characterData;
+        },
+        isCharacterSwitching: false,
+        getCurrentCharacterId: () => game.character,
+        getCurrentCharacterName: () => null,
+        getCurrentCharacterGameMode: () => 'standard',
+        getSkills: () => [
+            { skillHrid: '/skills/foraging', level: 109 },
+            { skillHrid: '/skills/cooking', level: 109 },
+        ],
+        getInitClientData: () => game.clientData,
+        getGuildBuildingLevel: (hrid) => game.buildings[hrid] || 0,
+        getEquipment: () => new Map(game.worn.map((item) => [item.itemLocationHrid, item])),
+        getInventory: () => [],
+        getCharacterTalismans: () => [],
+        getSlottedTalismans: () => [],
+        noteLoadoutsChanged: () => {},
+        on: (event, callback) => (game.events[event] = callback),
+        off: (event) => delete game.events[event],
+    },
+}));
+vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    labyrinthClearRate: () => (game.lab ? labyrinthClearRate : null),
+    loadoutSnapshot: () => loadoutSnapshot,
+    guildXpTracker: () => ({
+        getMemberMeta: () => game.meta,
+        getCurrentWeekStartAt: () => '2026-12-27T00:00:00Z',
+        onMetaChanged: () => () => {},
+    }),
+}));
+
+const CHEF = { body: 'fixture_chef_top' };
+const FORAGER = { body: 'fixture_forager_top' };
+
+/** Save loadouts into the store and the server's map; `[id, name, pieces, actionType]` */
+function save(...rows) {
+    loadoutSnapshot.snapshots = {};
+    const map = {};
+    rows.forEach(([id, name, pieces, actionTypeHrid = '/action_types/foraging'], ordinal) => {
+        loadoutSnapshot.snapshots[id] = {
+            id: String(id),
+            name,
+            actionTypeHrid,
+            ordinal,
+            useExactEnhancement: true,
+            equipment: loadoutPieces(pieces),
+        };
+        map[id] = { name };
+    });
+    game.characterData.characterLoadoutMap = map;
+}
+
+/**
+ * The window: a component stating the trial, the modal under it, and a controlled picker in the modal.
+ * @returns {{modal: Element, picker: Element}}
+ */
+function openWindow({ trial = '/guild_skilling/foraging', picked = 101, picker = true } = {}) {
+    document.body.innerHTML = '';
+    const root = document.createElement('div');
+    root.id = 'root';
+    const modal = document.createElement('div');
+    modal.className = 'GuildPanel_signupModal__x';
+    const select = document.createElement('div');
+    const members = document.createElement('div');
+    members.className = 'GuildPanel_memberList__x';
+    const buttons = document.createElement('div');
+    buttons.className = 'GuildPanel_buttonsContainer__x';
+    modal.append(...(picker ? [select] : []), members, buttons);
+    root.append(modal);
+    document.body.append(root);
+
+    const options = Object.keys(game.characterData?.characterLoadoutMap || {}).map((id) => ({
+        props: { value: Number(id) },
+    }));
+    const pickerFiber = picker
+        ? {
+              memoizedProps: { value: picked, onChange() {}, children: [{ props: { value: 0 } }, options] },
+              child: { stateNode: select, memoizedProps: {} },
+          }
+        : null;
+    const modalFiber = { stateNode: modal, memoizedProps: {}, child: pickerFiber };
+    const owner = { memoizedProps: trial ? { trialHrid: trial } : {}, child: modalFiber };
+    modalFiber.return = owner;
+    root._reactRootContainer = { current: owner };
+    game.fiber = pickerFiber;
+    return { modal, picker: select };
+}
+
+function open(options) {
+    const view = openWindow(options);
+    guildTrialBestLoadout.initialize();
+    return view;
+}
+
+const line = () => document.querySelector('.mwi-trial-best-loadout');
+
+beforeEach(() => {
+    game.settings = {};
+    game.character = 7;
+    game.lab = true;
+    game.meta = null;
+    game.worn = [];
+    game.buildings = { [GARDEN_HRID]: GARDEN_LEVEL };
+    game.clientData = {
+        itemDetailMap: ITEM_DETAILS,
+        enhancementLevelTotalBonusMultiplierTable: ENHANCEMENT_TABLE,
+        guildBuildingDetailMap: BUILDING_DETAIL_MAP,
+    };
+    game.characterData = { ...BUFF_MAPS };
+    globalThis.__TRIAL_MAXING__ = {};
+    loadoutSnapshot.snapshotsReady = true;
+    save([101, 'Chef kit', CHEF], [102, 'Forager kit', FORAGER]);
+});
+
+afterEach(() => {
+    guildTrialBestLoadout.cleanup();
+    delete globalThis.__TRIAL_MAXING__;
+    document.body.innerHTML = '';
+});
+
+describe('the measured trial', () => {
+    test.each([
+        [101, 0.74, 241],
+        [102, 0.94, 269],
+    ])('loadout %i reproduces the game figures, without teas', (id, efficiency, progress) => {
+        const stats = trialLoadoutStats(id, 'foraging');
+        expect(stats.effectiveLevel).toBe(139);
+        expect(stats.efficiency).toBeCloseTo(efficiency, 10);
+        expect(Math.floor(stats.workPower)).toBe(progress);
+        expect(stats.actionMs).toBe(TRIAL_ACTION_MS);
+        expect(stats.doubleChance).toBeCloseTo(TRIAL_DOUBLE_CHANCE, 10);
+    });
+
+    test('gives the 21 success rates the game stated', () => {
+        const stats = trialLoadoutStats(102, 'foraging');
+        const rates = memberTierRates(stats);
+        TRIAL_TIERS.forEach(([, , , success], index) => {
+            const got = (rates[index + 1] * stats.actionSeconds) / (269 * (1 + stats.doubleChance));
+            expect(got, `tier ${index + 1}`).toBeCloseTo(success, 3);
+        });
+    });
+
+    test('weighs each tier by the seconds it took', () => {
+        const ends = [...TRIAL_TIERS.slice(1).map((tier) => tier[0]), TRIAL_END_SECONDS];
+        expect([...TRIAL_TIER_SECONDS]).toEqual(TRIAL_TIERS.map(([start], index) => ends[index] - start));
+    });
+
+    test('the skill level is the plain one without the building table or level', () => {
+        game.buildings = {};
+        expect(trialLoadoutStats(101, 'foraging').effectiveLevel).toBe(FORAGING_LEVEL);
+        delete game.clientData.guildBuildingDetailMap;
+        expect(trialLoadoutStats(101, 'foraging').effectiveLevel).toBe(FORAGING_LEVEL);
+    });
+
+    test('a non-gathering skill gets no gathering double chance', () => {
+        game.characterData.communityActionTypeBuffsMap = {
+            '/action_types/cooking': [{ typeHrid: '/buff_types/gathering', flatBoost: 0.3 }],
+        };
+        expect(trialLoadoutStats(101, 'cooking').doubleChance).toBe(0);
+    });
+
+    test('success is Challenge Success alone, not the gear stat the labyrinth also counts', () => {
+        game.clientData.itemDetailMap = {
+            ...ITEM_DETAILS,
+            '/items/fixture_gloves': { equipmentDetail: { noncombatStats: { foragingSuccess: 0.1 } } },
+        };
+        expect(trialLoadoutStats(102, 'foraging').successBonus).toBeCloseTo(0.6792, 10);
+    });
+
+    test('a loadout with every slot blank wears what is worn', () => {
+        save([101, 'Nothing saved', { body: null, tool: null }]);
+        loadoutSnapshot.snapshots[101].equipment = [];
+        game.worn = loadoutPieces(FORAGER);
+        expect(trialLoadoutStats(101, 'foraging').efficiency).toBeCloseTo(0.94, 10);
+    });
+
+    test('a blank slot keeps the worn piece', () => {
+        save([101, 'Blank body', { body: null }]);
+        game.worn = loadoutPieces(FORAGER).filter((item) => item.itemLocationHrid === '/item_locations/body');
+        expect(trialLoadoutStats(101, 'foraging').efficiency).toBeCloseTo(0.94, 10);
+        game.worn = [];
+        expect(trialLoadoutStats(101, 'foraging').efficiency).toBeCloseTo(0.74, 10);
+    });
+});
+
+describe('the line in the sign-up window', () => {
+    test('says how much more the best does than the picked one, under the picker, with a ranked hover', () => {
+        const { picker } = open({ picked: 101 });
+        // floor(139 x 1.94) / floor(139 x 1.74)
+        expect(line().textContent).toMatch(/^Forager kit does \d+% more work than Chef kit$/);
+        expect(picker.nextElementSibling).toBe(line());
+        expect(line().title).toContain('1. Forager kit: best\n2. Chef kit: -');
+        expect(line().title).toContain('(picked)');
+        expect(line().title).toContain('teas do not count');
+    });
+
+    test('says the picked one is best, also within half a percent', () => {
+        open({ picked: 102 });
+        expect(line().textContent).toBe('Best saved loadout for this trial: Forager kit (picked)');
+        guildTrialBestLoadout.cleanup();
+        save([101, 'Twin', FORAGER], [102, 'Twin', FORAGER]);
+        open({ picked: 102 });
+        expect(line().textContent).toBe('Best saved loadout for this trial: Twin (picked)');
+        expect(line().title).toContain('2. Twin: same (picked)');
+    });
+
+    test('lists three, with All Skills counted and combat left out', () => {
+        save(
+            [101, 'Chef kit', CHEF],
+            [102, 'Forager kit', FORAGER],
+            [103, 'Anything', { body: 'fixture_forager_top', tool: null }, ''],
+            [104, 'Fighter', FORAGER, '/action_types/combat'],
+            [105, 'Cook', FORAGER, '/action_types/cooking']
+        );
+        open({ picked: 0 });
+        expect(line().textContent).toBe('Best saved loadout for this trial: Forager kit');
+        expect(line().title.split('\n\n')[0].split('\n')).toHaveLength(3);
+        expect(line().title).not.toMatch(/Fighter|Cook:/);
+    });
+
+    test('success gear can win on the late tiers alone, with a name shown as text', () => {
+        game.clientData.itemDetailMap = {
+            ...ITEM_DETAILS,
+            '/items/plain_tool': { equipmentDetail: { noncombatStats: { foragingEfficiency: 0.3 } } },
+            '/items/lucky_tool': { equipmentDetail: { noncombatStats: { foragingChallengeSuccess: 0.6 } } },
+        };
+        save(
+            [101, 'Plain', { body: null, tool: 'plain_tool' }],
+            [102, '<b>Lucky</b>', { body: null, tool: 'lucky_tool' }]
+        );
+        const [plain, lucky] = [101, 102].map((id) => trialLoadoutStats(id, 'foraging'));
+        expect(memberTierRates(plain)[1]).toBeGreaterThan(memberTierRates(lucky)[1]);
+        expect(expectedTrialWork(lucky)).toBeGreaterThan(expectedTrialWork(plain));
+        open({ picked: 101 });
+        expect(line().textContent).toMatch(/^<b>Lucky<\/b> does \d+% more work than Plain$/);
+        expect(line().querySelector('b')).toBeNull();
+    });
+
+    test('without a picker it takes the sign-up for this trial, above the buttons', () => {
+        game.meta = {
+            signupWeekStartAt: '2026-12-27T00:00:00Z',
+            signedUpSkillingTrialHrid: '/guild_skilling/foraging',
+            signedUpSkillingLoadoutID: 102,
+        };
+        const { modal } = open({ picker: false });
+        expect(line().textContent).toBe('Best saved loadout for this trial: Forager kit (picked)');
+        expect(line().nextElementSibling).toBe(modal.querySelector('[class*="buttonsContainer"]'));
+        guildTrialBestLoadout.cleanup();
+        game.meta.signedUpSkillingTrialHrid = '/guild_skilling/cooking';
+        open({ picker: false });
+        expect(line().textContent).toBe('Best saved loadout for this trial: Forager kit');
+    });
+
+    test('takes the trial from a skill icon when nothing states it', () => {
+        const { modal } = openWindow({ trial: null });
+        modal.insertAdjacentHTML('afterbegin', '<svg><use href="/static/skills_sprite.abc.svg#foraging"></use></svg>');
+        guildTrialBestLoadout.initialize();
+        expect(line()).not.toBeNull();
+    });
+
+    test.each([
+        ['a combat trial', () => ({ trial: '/guild_combat/hedgehog' })],
+        ['an unknown trial', () => ({ trial: null })],
+        ['no TrialMaxxing', () => void delete globalThis.__TRIAL_MAXING__],
+        ['the setting off', () => void (game.settings.guildTrialBestLoadout = false)],
+        ['no saved loadout for the skill', () => void save([101, 'Cook', CHEF, '/action_types/cooking'])],
+        ['loadouts not loaded', () => void delete game.characterData.characterLoadoutMap],
+        ['game data not loaded', () => void (game.clientData = null)],
+        ['no character', () => void (game.characterData = null)],
+        ['the combat bundle absent', () => void (game.lab = false)],
+    ])('draws nothing for %s', (_, arrange) => {
+        open(arrange() || {});
+        expect(line()).toBeNull();
+    });
+
+    test('draws nothing for loadouts left in the store from another character', () => {
+        game.characterData.characterLoadoutMap = { 900: { name: 'Theirs' } };
+        open();
+        expect(line()).toBeNull();
+    });
+
+    test('is not rewritten when nothing changed, and follows gear, the setting and a new pick', async () => {
+        open({ picked: 101 });
+        const node = line();
+        const writes = [];
+        const observer = new MutationObserver((records) => writes.push(...records));
+        observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+        game.events.items_updated();
+        guildTrialBestLoadout.refresh();
+        await Promise.resolve();
+        expect(writes).toEqual([]);
+        observer.disconnect();
+
+        game.fiber.memoizedProps.value = 102;
+        game.events.items_updated();
+        expect(line()).toBe(node);
+        expect(node.textContent).toContain('(picked)');
+
+        game.settings.guildTrialBestLoadout = false;
+        game.listeners.guildTrialBestLoadout();
+        expect(line()).toBeNull();
+        game.settings.guildTrialBestLoadout = true;
+        game.listeners.guildTrialBestLoadout();
+        expect(line()).not.toBeNull();
+    });
+
+    test('follows the loadouts being saved again', () => {
+        open({ picked: 101 });
+        save([101, 'Renamed', FORAGER], [102, 'Forager kit', CHEF]);
+        loadoutSnapshot._emitUpdate();
+        expect(line().textContent).toBe('Best saved loadout for this trial: Renamed (picked)');
+    });
+
+    test('waits for the store to load, and drops the answer after a character switch', async () => {
+        const loaded = [];
+        const initialize = vi.spyOn(loadoutSnapshot, 'initialize').mockResolvedValue();
+        const whenReady = vi
+            .spyOn(loadoutSnapshot, 'whenReady')
+            .mockImplementation(() => new Promise((resolve) => loaded.push(resolve)));
+        loadoutSnapshot.snapshotsReady = false;
+        open();
+        expect(line()).toBeNull();
+        await vi.waitFor(() => expect(loaded).toHaveLength(1));
+        game.character = 8;
+        loadoutSnapshot.snapshotsReady = true;
+        loaded[0](true);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(line()).toBeNull();
+        expect(initialize).toHaveBeenCalled();
+        initialize.mockRestore();
+        whenReady.mockRestore();
+    });
+
+    test('is taken down with the window and on cleanup', () => {
+        const { modal } = open();
+        modal.remove();
+        game.events.items_updated();
+        expect(line()).toBeNull();
+        guildTrialBestLoadout.cleanup();
+        expect(game.events.items_updated).toBeUndefined();
+        expect(game.listeners.guildTrialBestLoadout).toBeUndefined();
+    });
+});
+
+describe('its setting', () => {
+    test('is on by default, needs no prices and is offered only beside TrialMaxxing', () => {
+        const setting = Object.values(settingsGroups)
+            .map((group) => group.settings.guildTrialBestLoadout)
+            .find(Boolean);
+        expect(setting).toMatchObject({ default: true, requires: 'guildTrialsInfo' });
+        expect(setting.needsPrices).toBeUndefined();
+        expect(setting.hidden).toBe(false);
+        delete globalThis.__TRIAL_MAXING__;
+        expect(setting.hidden).toBe(true);
+    });
+});

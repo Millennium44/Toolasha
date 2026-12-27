@@ -1433,11 +1433,15 @@ class LabyrinthClearRate {
      * Replicates the reference's buildLoadoutNoncombatStatTotals + buildSkillingEquipmentBuffsFromTotals.
      * @param {number} loadoutId - Loadout ID
      * @param {string} skillId - e.g. "milking"
-     * @returns {Array} Array of buff-like objects with typeHrid and flatBoost/ratioBoost
+     * @param {Object} [options]
+     * @param {boolean} [options.skillSuccessStat=true] - Count the gear's `<skill>Success` stat beside Challenge
+     *   Success. A guild trial's figure takes Challenge Success alone
+     * @returns {Array} Array of buff-like objects with typeHrid and flatBoost/ratioBoost. A loadout with every slot
+     *   blank wears what is worn now
      */
-    getLoadoutEquipmentBuffs(loadoutId, skillId) {
+    getLoadoutEquipmentBuffs(loadoutId, skillId, { skillSuccessStat = true } = {}) {
         const snapshot = loadoutSnapshot.snapshots[loadoutId];
-        if (!snapshot?.equipment?.length) return [];
+        if (!snapshot) return [];
 
         const gameData = dataManager.getInitClientData();
         if (!gameData?.itemDetailMap) return [];
@@ -1490,7 +1494,8 @@ class LabyrinthClearRate {
         const actionSpeed = (totals[`${skillId}Speed`] || 0) + (totals.skillingSpeed || 0);
         const efficiency = (totals[`${skillId}Efficiency`] || 0) + (totals.skillingEfficiency || 0);
         // Challenge Success (gear and slotted talismans): counts in these rooms
-        const success = (totals[`${skillId}Success`] || 0) + challengeSuccessFromTotals(totals, skillId);
+        const success =
+            (skillSuccessStat ? totals[`${skillId}Success`] || 0 : 0) + challengeSuccessFromTotals(totals, skillId);
         const doubleProgress = challengeDoubleProgressFromTotals(totals);
         const gathering = totals.gatheringQuantity || 0;
         // Wisdom and the skill's own experience stat combine by the rule in utils/action-experience.js: additive on

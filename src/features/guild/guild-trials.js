@@ -153,6 +153,7 @@ import guildTrialDamage, { attributionCoverage, encounterOf, encounterOfMonster 
 import guildTrialSkilling from './guild-trial-skilling.js';
 import guildTrialStatsModal from './guild-trial-stats-modal.js';
 import guildTrialTmAbilities from './guild-trial-tm-abilities.js';
+import guildTrialBestLoadout from './guild-trial-best-loadout.js';
 import guildLoadoutCapture from './guild-loadout-capture.js';
 import guildTrialRecorder, {
     buildTrialExport,
@@ -3282,6 +3283,7 @@ class GuildTrials {
         guildTrialStatsModal.initialize();
         guildTrialAlerts.initialize?.();
         guildTrialTmAbilities.initialize();
+        guildTrialBestLoadout.initialize();
         guildTrialRecorder.initialize(this.guildName);
         // Saved trials for the damage board's History — trial-history.js
         trialHistory.start();
@@ -3520,6 +3522,7 @@ class GuildTrials {
             restoreFightGrids();
             this.blockHtml.clear();
             guildTrialTmAbilities.remove();
+            guildTrialBestLoadout.remove();
             guildTrialScoreboard.close?.();
             // The departing character's closed board is theirs: the arriving
             // one's is read back with their record, and nothing auto-opens
@@ -7496,6 +7499,7 @@ class GuildTrials {
         // a feature the player had turned off.
         guildTrialAlerts.cleanup?.();
         guildTrialTmAbilities.cleanup();
+        guildTrialBestLoadout.cleanup();
         // Before the capture's own teardown: the skills tracker's `offCaptured`
         // handle is a subscription *to* `guildLoadoutCapture`, so it gives it
         // back while there is still something to give it back to. Nothing else
