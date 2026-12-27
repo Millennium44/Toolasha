@@ -3,10 +3,13 @@
  * Adds a "View Action" button to Item Dictionary modal for actionable items
  */
 
+import config from '../../core/config.js';
+import dataManager from '../../core/data-manager.js';
 import domObserver from '../../core/dom-observer.js';
 import { navigateToItem, findActionForItem } from '../../utils/item-navigation.js';
 import { setReactInputValue } from '../../utils/react-input.js';
-import { calculateMaterialRequirements } from '../../utils/material-calculator.js';
+import { calculateMaterialRequirements, mergeMaterialsByItem } from '../../utils/material-calculator.js';
+import { upgradeLevelForPanel } from '../../utils/upgrade-slot.js';
 import {
     getActionHridFromName,
     getItemHridFromName,
@@ -46,6 +49,21 @@ export function parseHaveNeedCount(haveText, needText) {
 
     const missing = Math.ceil(need - have);
     return { matched: true, missing: missing > 0 ? missing : null };
+}
+
+/**
+ * Crafts that make a number of items: a recipe can give several per craft (15 crushed gems, 10 torches). A
+ * gathering action's drops are random, so its count stays the number of items.
+ * @param {number} count - Items still needed
+ * @param {string} itemHrid - The item
+ * @param {{actionHrid: string, type: string}} actionInfo - From `findActionForItem`
+ * @returns {number}
+ */
+function craftsFor(count, itemHrid, actionInfo) {
+    if (actionInfo.type !== 'production') return count;
+    const outputs = dataManager.getActionDetails(actionInfo.actionHrid)?.outputItems;
+    const perCraft = Number(outputs?.find((output) => output.itemHrid === itemHrid)?.count);
+    return perCraft > 1 ? Math.ceil(count / perCraft) : count;
 }
 
 /**
@@ -132,7 +150,8 @@ class ViewActionButton {
         btn.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
-            this.pendingActionCount = this._extractRequiredCount(actionMenu, itemHrid, itemName);
+            const missing = this._extractRequiredCount(actionMenu, itemHrid, itemName);
+            this.pendingActionCount = missing === null ? null : craftsFor(missing, itemHrid, actionInfo);
             // Nothing opened: the count box on screen belongs to the action already there
             if (!navigateToItem(itemHrid)) return;
             this._fillActionCountAfterNavigation();
@@ -255,10 +274,10 @@ class ViewActionButton {
     }
 
     /**
-     * Extract the required craft count by finding the item in the main page DOM
-     * (not the tooltip portal) and reading the "X / Y" sibling quantity text.
+     * How many of the item the open action is still short of: the Missing Mats figure, or else the item
+     * found in the main page DOM (not the tooltip portal) and its "X / Y" sibling quantity text.
      * @param {string} itemName - Display name of the item (e.g. "Reptile Leather")
-     * @returns {number|null}
+     * @returns {number|null} Items, not crafts
      */
     _extractRequiredCount(actionMenu, itemHrid, itemName) {
         // Primary: calculate from game data using the same logic as Missing Mats button
@@ -311,9 +330,16 @@ class ViewActionButton {
         const numActions = parseInt(input?.value) || 0;
         if (numActions <= 0) return null;
 
-        // Use the same calculation as the Missing Mats button
-        const materials = calculateMaterialRequirements(actionHrid, numActions, true);
-        const mat = materials.find((m) => m.itemHrid === itemHrid);
+        // Use the same calculation as the Missing Mats button: its queue setting, its own claim, and the stack the
+        // upgrade slot shows
+        const accountForQueue = !config.getSetting('actions_missingMaterialsButton_ignoreQueue');
+        const materials = calculateMaterialRequirements(actionHrid, numActions, accountForQueue, {
+            ownerId: 'missingMats',
+            upgradeItemLevel: upgradeLevelForPanel(document, dataManager.getActionDetails(actionHrid)?.upgradeItemHrid),
+        });
+        // A charm takes its lower tier as an input and again in the upgrade slot: both rows are to be made. Making
+        // one gives a +0 copy, so a row for an enhanced stack is not counted
+        const mat = mergeMaterialsByItem(materials).find((m) => m.itemHrid === itemHrid && !m.enhancementLevel);
         if (mat && mat.missing > 0) return Math.ceil(mat.missing);
 
         return null;

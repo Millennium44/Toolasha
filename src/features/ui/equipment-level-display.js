@@ -106,12 +106,16 @@ class EquipmentLevelDisplay {
         // changes directly, the same way alchemy-profit-display.js does for its
         // catalyst icon.
         this.hrefObserver = new MutationObserver((mutations) => {
+            let swapped = false;
             for (const mutation of mutations) {
-                if (mutation.target.tagName === 'use') {
-                    this._scheduleHrefUpdate();
-                    return;
-                }
+                if (mutation.target.tagName !== 'use') continue;
+                swapped = true;
+                // The badge is the previous item's: it goes before the next paint, and the re-scan draws the new one
+                const tile = mutation.target.closest('[class*="Item_item"]');
+                tile?.querySelector('div.script_itemLevel')?.remove();
+                if (tile) this.processedHrefs.delete(tile);
             }
+            if (swapped) this._scheduleHrefUpdate();
         });
         this.hrefObserver.observe(document.body, {
             subtree: true,

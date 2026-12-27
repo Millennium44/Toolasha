@@ -225,6 +225,16 @@ export function isResumableCheckpoint(record, { ownerId, now = Date.now() } = {}
 }
 
 /**
+ * The rows of a checkpoint a resumed run takes over. Not a combat level's: its time to level is read from the live
+ * character's XP when the row is built, which has moved since, so it is measured again.
+ * @param {{rows: Array<[number, Object]>, candidates: Array<Object>}} record - A resumable record
+ * @returns {Array<[number, Object]>} Entries of `rows`
+ */
+export function resumableRows(record) {
+    return (record.rows || []).filter(([index]) => record.candidates?.[index]?.type !== 'combat_level');
+}
+
+/**
  * Read a checkpoint. Anything not resumable (cleared, stale, another build's or another character's, malformed)
  * reads as nothing; it is left in storage, where the next run's write replaces it.
  * @param {string} key - The scoped key

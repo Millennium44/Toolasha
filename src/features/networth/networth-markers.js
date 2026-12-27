@@ -607,6 +607,8 @@ const LAB_TOKEN = '/items/labyrinth_token';
  *   {@link SEALS_COVERED_SINCE}, and the map before it is retained and is the reading it was recorded against (`prevT`);
  * - the history holds that reading with the same total, and nothing between the two readings (another device's point
  *   would put the step somewhere else);
+ * - no reading since the release that this device has no map of is followed by a drop of half the step or more (it may
+ *   be another device's, already widened);
  * - the token is held and valued at both readings: a token valued while the seals beside it were not is the old
  *   rule, where a shop that could not be priced would have left both at 0. Without the token nothing stored tells the
  *   old rule from a price outage, so there is no repair.
@@ -649,15 +651,16 @@ export function sealWideningRepair(records, history, { widenedAt } = {}) {
     if (point.marker?.changes?.some((change) => change.id === LAB_SWITCH || change.id === ruleId)) {
         return { state: 'already' };
     }
+    // A reading since the release that this device has no map of may be another device's, valued under the widening:
+    // the step then happened there, and this device's old readings after it are a drop that only this reading's rise
+    // cancels. Marking the rise would leave that drop as a lasting loss
+    const mine = new Set(sorted.map((record) => record.t));
+    const since = points.filter((p) => p.t >= SEALS_COVERED_SINCE && p.t <= prev.t);
+    const before = since.filter((p) => p.t < prev.t);
     if (ownFirst) {
-        // A reading since the release that this device has no map of may be another device's, valued under the
-        // widening: the step then happened there, and this device's old readings after it are a drop that only this
-        // reading's rise cancels. Marking the rise would leave that drop as a lasting loss, so any such reading, or
-        // one already carrying the coverage change, leaves the step unmarked
-        const mine = new Set(sorted.map((record) => record.t));
-        const since = points.filter((p) => p.t >= SEALS_COVERED_SINCE && p.t < prev.t);
-        if (since.some((p) => p.marker?.changes?.some((change) => change.id === ruleId))) return { state: 'already' };
-        if (since.some((p) => !mine.has(p.t))) return { state: 'ambiguous' };
+        // Any such reading, or one already carrying the coverage change, leaves the step unmarked
+        if (before.some((p) => p.marker?.changes?.some((change) => change.id === ruleId))) return { state: 'already' };
+        if (before.some((p) => !mine.has(p.t))) return { state: 'ambiguous' };
     }
 
     const token = (record) => record.rows.find((row) => row[0] === 'h' && row[1] === LAB_TOKEN && row[2] === 0);
@@ -677,6 +680,13 @@ export function sealWideningRepair(records, history, { widenedAt } = {}) {
         prevT: prev.t,
     });
     if (!(marker.step > 0)) return { state: 'none' };
+    // Retention drops this device's own older maps, so in an older jump a missing map alone says nothing. The drop
+    // does: a reading without a map, then one lower by at least half the step, is how the other device's looks here
+    let peak = -Infinity;
+    for (const p of [...since].sort((a, b) => a.t - b.t)) {
+        if (peak - p.total >= marker.step / 2) return { state: 'ambiguous' };
+        if (!mine.has(p.t) && p.total > peak) peak = p.total;
+    }
     return { state: 'repair', t: cur.t, marker };
 }
 

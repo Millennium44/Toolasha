@@ -11,7 +11,14 @@ vi.mock('../../core/data-manager.js', () => ({
     },
 }));
 vi.mock('../../core/dom-observer.js', () => ({
-    default: { onClass: () => () => {}, onReady: () => () => {} },
+    default: {
+        onClass: () => () => {},
+        // Already attached, as the real one is once the page is up
+        onReady: (name, callback) => {
+            callback();
+            return () => {};
+        },
+    },
 }));
 vi.mock('../alchemy/alchemy-item-selector.js', () => ({ findAlchemizeMenu: () => menu.el }));
 
@@ -28,6 +35,7 @@ describe('alchemy item dimming', () => {
         document.body.appendChild(menu.el);
     });
     afterEach(() => {
+        alchemyItemDimming.disable();
         document.body.innerHTML = '';
     });
 
@@ -35,5 +43,24 @@ describe('alchemy item dimming', () => {
         menu.el.innerHTML = tileHtml(attr);
         alchemyItemDimming.processAlchemyItems();
         expect(menu.el.querySelector('.mwi-alchemy-dimmed')).not.toBeNull();
+    });
+
+    test('a tile the filter box draws again in the open menu is dimmed, until the feature is off', async () => {
+        const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+        menu.el.innerHTML = `<input><div class="ItemSelector_itemList__q">${tileHtml('href')}</div>`;
+        alchemyItemDimming.initialize();
+        const list = menu.el.querySelector('[class*="ItemSelector_itemList"]');
+        expect(list.querySelectorAll('.mwi-alchemy-dimmed')).toHaveLength(1);
+
+        list.innerHTML = '';
+        await settled();
+        list.innerHTML = tileHtml('href') + tileHtml('href');
+        await settled();
+        expect(list.querySelectorAll('.mwi-alchemy-dimmed')).toHaveLength(2);
+
+        alchemyItemDimming.disable();
+        list.innerHTML = tileHtml('href');
+        await settled();
+        expect(list.querySelector('.mwi-alchemy-dimmed')).toBeNull();
     });
 });

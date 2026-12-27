@@ -2681,6 +2681,50 @@ describe('resuming an interrupted upgrade analysis', () => {
         expect(button('resume')).not.toBeNull();
     });
 
+    test('the Resume line counts the rows a resume takes over, and says the combat levels run again', async () => {
+        await openPanel();
+        candidates[1].type = 'combat_level';
+        try {
+            advisorRun({ upTo: 2, stop: true });
+            await ui._onUpgradeAnalyze();
+            await settle();
+        } finally {
+            delete candidates[1].type;
+        }
+        expect(banner().textContent).toContain('1 of 3 upgrades measured');
+        expect(banner().textContent).toContain('and the 1 finished combat level again.');
+    });
+
+    test('close-call rounds have a bar and a count of their own', async () => {
+        await openPanel();
+        advisorRun({ upTo: 3 });
+        const fill = () => ui.panel.querySelector('#mwi-csim-upgrade-progress-fill').style.width;
+        const count = () => ui.panel.querySelector('#mwi-csim-upgrade-progress-text').textContent;
+        const seen = [];
+        const at = (progress, payload) => {
+            progress({ description: 'x', remainingMs: 5000, ...payload });
+            seen.push([fill(), count().split(' ·')[0]]);
+        };
+        const run = mocks.onRun;
+        mocks.onRun = (...args) => {
+            run(...args);
+            const send = (payload) => at(args[1], payload);
+            send({ current: 4, total: 4 });
+            send({ current: 4, total: 8, round: { current: 0, total: 4, multiplier: 2 } });
+            send({ current: 7, total: 8, round: { current: 3, total: 4, multiplier: 2 } });
+            send({ current: 8, total: 11, round: { current: 0, total: 3, multiplier: 4 } });
+            send({ current: 9, total: 11 });
+        };
+        await ui._onUpgradeAnalyze();
+        expect(seen).toEqual([
+            ['100%', '4 / 4'],
+            ['0%', 'close calls to 2× hours: 0 / 4'],
+            ['75%', 'close calls to 2× hours: 3 / 4'],
+            ['0%', 'close calls to 4× hours: 0 / 3'],
+            ['82%', '9 / 11'],
+        ]);
+    });
+
     test('Resume runs the same analysis with the saved rows, then clears the checkpoint', async () => {
         await stoppedRun();
         let handed = null;
@@ -2758,7 +2802,25 @@ describe('resuming an interrupted upgrade analysis', () => {
         expect(mocks.store.get(CP_KEY).cleared).toBeUndefined();
     });
 
-    test('a changed zone refuses too', async () => {
+    test('Resume goes back to the zone and tier the interrupted run was in', async () => {
+        await stoppedRun();
+        const { zoneHrid, difficultyTier } = mocks.store.get(CP_KEY).summary;
+        const zone = ui.panel.querySelector('#mwi-csim-zone');
+        const tier = ui.panel.querySelector('#mwi-csim-tier');
+        const runs = mocks.upgradeRuns;
+        zone.innerHTML += '<option value="/zones/b">B</option>';
+        zone.value = '/zones/b';
+        tier.value = '3';
+        advisorRun({ upTo: 3, resumedRows: 2 });
+        button('resume').click();
+        await settle();
+        expect(zone.value).toBe(zoneHrid);
+        expect(Number(tier.value)).toBe(difficultyTier);
+        expect(mocks.upgradeRuns).toBe(runs + 1);
+        expect(banner().textContent).not.toContain('changed');
+    });
+
+    test('a zone that is no longer offered still refuses', async () => {
         await stoppedRun();
         const runs = mocks.upgradeRuns;
         const zone = ui.panel.querySelector('#mwi-csim-zone');

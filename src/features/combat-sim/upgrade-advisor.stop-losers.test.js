@@ -421,8 +421,8 @@ describe('stopping clear losers early', () => {
         const row = byLevel(result)[7];
         const short = simOf(6, WORN);
         const lose = simOf(6, PROFILES[7]);
-        const gain = (lose.totalDamageDealt[ME] - short.totalDamageDealt[ME]) / (6 * 3600);
-        expect(row.metrics.dps).toBeCloseTo(result.baseline.dps + gain);
+        const share = lose.totalDamageDealt[ME] / short.totalDamageDealt[ME];
+        expect(row.metrics.dps).toBeCloseTo(result.baseline.dps * share, 8);
         expect(row.deltas.dps).toBeCloseTo(-20);
         expect(row.economics.paybackHours).toBeCloseTo(row.cost / result.baseline.profitPerHour);
         expect(row.economics.repayHours).toBe(Infinity);
@@ -611,16 +611,16 @@ describe('stopping clear losers early', () => {
 
     test('close-call re-sims are budgeted on what one full sim took, short runs counted as their share', async () => {
         let clock = 0;
-        // 96 h baseline + 96 h × 3 kept + 5 short of 6 h = 414 h simulated, in 23 s of clock: 4.3125 full sims
+        // 96 h baseline + 96 h × 3 kept + 5 short of 6 h = 414 h simulated, in 15.5 s of clock: 4.3125 full sims
         runSimulation.mockImplementation(async ({ playerDTOs, hours }) => {
-            clock += (hours * 23_000) / 414;
+            clock += (hours * 15_500) / 414;
             const level = levelOf(playerDTOs);
             const noisy = level === 10 || level === 12;
             return simOf(hours, { ...PROFILES[level], wobble: noisy ? 0.3 : 0 });
         });
         const result = await run(setup({ resimCloseCalls: true }), { now: () => clock });
-        // A 2× round of the close rows does not fit the 30 s floor at 23 s / 4.3125 a sim; counted as 5 sims it would
-        expect(result.resim).toMatchObject({ rounds: 0, reason: 'time-cap', budgetMs: 30_000 });
+        // After the 2× round the 4× one does not fit the 30 s floor at 15.5 s / 4.3125 a sim; at 5 sims it would
+        expect(result.resim).toMatchObject({ rounds: 1, reason: 'time-cap', budgetMs: 30_000 });
     });
 
     /** A clock that puts `total` ms on the sims run, by their hours */

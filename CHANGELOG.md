@@ -6,6 +6,21 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### View Action fills the right number of crafts
+
+- Recipes that make several at once, such as crushed gems, no longer fill the number of items as the number of crafts.
+- It counts the same missing amount as Missing Mats, including the extra charm that goes in the upgrade slot.
+- Plan on a scroll chip opens the Scroll Planner with no quantities left over from an earlier plan.
+- The budget calculator's per action cost shows ≥ when it leaves out an input that can't be bought.
+
+### Badges keep up with the inventory
+
+- Items shown by unfolding a category or clearing the item filter get their value badges and sort place without switching tabs.
+- Item price badges show when the game loads even with Inventory Sort off.
+- Items above your Alchemy level stay dimmed when you use the item picker's filter.
+- Changing gear or loadouts no longer shows the previous item's level on the new icon for a moment.
+- A saved party that holds the character you are playing no longer adds you a second time in the Combat Sim.
+
 ### Effective DPS and time at low health in the Combat Sim
 
 - Party results show Effective DPS: damage your buffs and debuffs add to teammates' hits counts for you, and the party still adds up.
@@ -85,6 +100,7 @@ In a party fight, each member's tile shows the scrolls they have running, update
 - Nor is one that was cut short, by another tab that had lost its storage connection.
 - Restoring an old backup no longer deletes dungeon runs saved with a wrong date; they are corrected instead.
 - Back Up Everything now says when the file holds your GitHub token or sync passphrase.
+- Restoring an older backup no longer brings back the November seal scroll jump as net worth growth.
 
 ### Go back to yesterday's settings
 
@@ -192,6 +208,13 @@ An empty Basket B no longer shows up by itself. Press "+ Compare a second basket
 - It uses a task's free MooPass reroll before offering to discard the task, and counts one that brings the same task back.
 - A cowbell with no price is no longer treated as free, and a payment that went unanswered no longer sets the price of a later reroll.
 - It moves on when you cannot afford a task's reroll, instead of opening and closing its menu forever.
+
+### Lucky runs no longer win an upgrade search
+
+- Close calls now add new random hours instead of repeating the first run, with their own progress bar. Rows still too close to call are marked "close".
+- Options that only change EXP need no simulation, and swaps that make the same fight share one.
+- Resume keeps the finished rows after a stop or a reload, and puts back the zone and tier.
+- Deaths and profit are compared with the right starting figures.
 
 ### Combat Sim runs faster
 

@@ -232,7 +232,8 @@ class ScrollPlanner {
     /**
      * Open the plan window with some scrolls already selected, as if their names had been
      * pressed. Nothing is planned, opened or pressed: a selected scroll has no quantity until the
-     * player types one, and the guided run still ends at the game's own Open button.
+     * player types one, and the guided run still ends at the game's own Open button. Quantities
+     * left in a closed window are dropped; opening the window any other way keeps them.
      *
      * With the window already open the draft, the typed N and the quantities stay, and the
      * scrolls are added to the selection (taking N, when one is typed).
@@ -249,6 +250,8 @@ class ScrollPlanner {
             return false;
         }
         if (!this.modal?.isConnected) {
+            // Quantities left from a plan the player closed are not part of what was just asked for
+            this.draft = {};
             this.openModal(wanted);
             return true;
         }

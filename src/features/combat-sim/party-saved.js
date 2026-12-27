@@ -401,6 +401,26 @@ export function usableMembers(party) {
 }
 
 /**
+ * A saved party's members without the character now played. The record is account-wide, so a party saved on
+ * another of your characters can hold this one, and the game never has one character twice in a party.
+ * @param {Array<{name: string}>} members
+ * @param {string|null|undefined} selfName - The live character's name, when "you" is the live character
+ * @returns {{members: Array<Object>, note: string}} `note` names who was left out, '' when nobody was
+ */
+export function withoutOwnCharacter(members, selfName) {
+    const key = (name) =>
+        String(name ?? '')
+            .trim()
+            .toLowerCase();
+    const self = key(selfName);
+    if (!self) return { members, note: '' };
+    const kept = members.filter((member) => key(member.name) !== self);
+    if (kept.length === members.length) return { members, note: '' };
+    const own = members.find((member) => key(member.name) === self).name;
+    return { members: kept, note: `${own} is your own character, so they are not added a second time.` };
+}
+
+/**
  * @param {typeof PARTIES} kind
  * @returns {Promise<ReturnType<typeof normalizeSavedParties>>}
  */

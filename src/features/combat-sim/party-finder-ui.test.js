@@ -2957,6 +2957,21 @@ describe('saved parties', () => {
         expect(partyChoice(id).value).toBe('never');
     });
 
+    test('a saved party holding the character now played does not add them a second time', async () => {
+        // Saved on another character, with this one (Milkman) in the party
+        state.savedDb = savedRecord([
+            savedParty('sp-1', 'Raid', [savedMember('Ann', 110), savedMember('milkman', 120)]),
+        ]);
+        await mountTab();
+        await choose('saved:sp-1');
+        expect(partyRows().map((r) => r.firstChild.textContent)).toEqual(['Ann (saved party: Raid)']);
+        expect(el('party-note').textContent).toMatch(/In "Raid", milkman is your own character/);
+
+        savedButton('sp-1', 'Load in editor').click();
+        expect(host._editor.loadParty.mock.calls[0][1]).toEqual(['Milkman', 'Ann']);
+        expect(el('saved-party-note').textContent).toMatch(/your own character/);
+    });
+
     test('saved-party members are never written to the roster', async () => {
         state.savedDb = savedRecord([savedParty('sp-1', 'Raid', [savedMember('Ann', 110)])]);
         await mountTab();

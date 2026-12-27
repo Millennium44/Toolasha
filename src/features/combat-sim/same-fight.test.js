@@ -5,7 +5,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, test, vi } from 'vitest';
 import { getGameData, setGameData } from './engine/game-data.js';
-import { createFightShare, exactText, fightKey } from './same-fight.js';
+import { createFightShare, exactText, fightKey, otherExperience } from './same-fight.js';
 import {
     EARRINGS,
     MAIN_HAND,
@@ -212,6 +212,142 @@ describe('exactText', () => {
 
     test('keeps the order of keys, which decides how floats add up', () => {
         expect(exactText({ a: 1, b: 2 })).not.toBe(exactText({ b: 2, a: 1 }));
+    });
+});
+
+describe('a build that differs in experience alone', () => {
+    const CHARM = '/equipment_types/charm';
+    const data = fightGameData();
+    const charm = (combatStats) => ({
+        name: 'charm',
+        equipmentDetail: { type: CHARM, combatStats, combatEnhancementBonuses: {} },
+    });
+    Object.assign(data.itemDetailMap, {
+        '/items/attack_charm': charm({ focusTraining: '/skills/attack', attackExperience: 0.1 }),
+        '/items/magic_charm': charm({ focusTraining: '/skills/magic', magicExperience: 0.1 }),
+        '/items/wisdom_charm': charm({ combatExperience: 0.03 }),
+        '/items/hard_charm': charm({ combatExperience: 0.03, smashDamage: 0.1 }),
+        '/items/wisdom_coffee': {
+            consumableDetail: { buffs: [{ typeHrid: '/buff_types/wisdom', flatBoost: 0.15, duration: 3e11 }] },
+        },
+    });
+    const at = (change, extra = {}) => ({ ...fight(change, extra), gameData: data });
+    const wear = (hrid) => (dto) => {
+        dto.equipment[CHARM] = { hrid, enhancementLevel: 0 };
+    };
+
+    /** The same shape and exact values, experience to float rounding */
+    function expectSame(derived, simulated) {
+        for (const [hrid, gained] of Object.entries(simulated.experienceGained)) {
+            for (const [skill, amount] of Object.entries(gained)) {
+                expect(derived.experienceGained[hrid][skill] / (amount || 1)).toBeCloseTo(amount ? 1 : 0, 10);
+            }
+        }
+        simulated.timeChunks.forEach((chunk, i) => {
+            for (const [hrid, amount] of Object.entries(chunk.xp)) {
+                expect(derived.timeChunks[i].xp[hrid] / (amount || 1)).toBeCloseTo(amount ? 1 : 0, 10);
+            }
+        });
+        const rest = ({ experienceGained: _xp, timeChunks, ...other }) => ({
+            ...other,
+            timeChunks: timeChunks.map(({ xp: _chunkXp, ...chunk }) => chunk),
+        });
+        expect(rest(derived)).toEqual(rest(simulated));
+    }
+
+    test.each([
+        ['a charm for the skill the style trains', wear('/items/attack_charm'), {}],
+        ['a charm the style does not train', wear('/items/magic_charm'), {}],
+        ['a bonus on every skill', wear('/items/wisdom_charm'), {}],
+        ['a room', room('kitchen', 2), {}],
+        ['Moo Pass', (dto) => (dto.mooPass = true), {}],
+        ['a scroll of wisdom', (dto) => dto.scrollBuffs.push('/buff_types/wisdom'), {}],
+        ['community EXP', () => {}, { communityBuffs: { comExp: 5, comDrop: 0 } }],
+        [
+            'a guild buff',
+            (dto) => dto.guildCombatBuffs.push({ typeHrid: '/buff_types/wisdom', flatBoost: 0.02, ratioBoost: 0 }),
+            {},
+        ],
+    ])('%s: worked out from the other run, as the engine gives it', (_name, change, extra) => {
+        const known = at(wear('/items/attack_charm'), { hours: 5 });
+        const wanted = at(
+            (dto) => {
+                wear('/items/attack_charm')(dto);
+                change(dto);
+            },
+            { hours: 5, ...extra }
+        );
+        const [from, simulated] = [runEngine(known), runEngine(wanted)];
+        const before = structuredClone(from);
+        expectSame(otherExperience(known, wanted)(from), simulated);
+        // The known run is the baseline every other option reads
+        expect(from).toEqual(before);
+    });
+
+    test('a fight that is the same one keeps its result to the last digit', () => {
+        for (let seed = 1; seed <= 40; seed++) {
+            const known = at(() => {}, { seed });
+            // Task damage is off, so the badge's level changes nothing
+            const wanted = at(level(TRINKET, 10), { seed });
+            const from = runEngine(known);
+            expect(otherExperience(known, wanted)(from)).toEqual(from);
+        }
+    });
+
+    test('for another party member, only theirs changes', () => {
+        const known = at();
+        const wanted = at();
+        wanted.playerDTOs[1].houseRooms['/house_rooms/kitchen'] = 2;
+        const from = runEngine(known);
+        const derived = otherExperience(known, wanted)(from);
+        expectSame(derived, runEngine(wanted));
+        expect(derived.experienceGained.player1.attack).toBeCloseTo(from.experienceGained.player1.attack, 6);
+        expect(derived.experienceGained.player2.attack).toBeGreaterThan(from.experienceGained.player2.attack);
+    });
+
+    test.each([
+        ['a charm that also hits harder', wear('/items/hard_charm'), {}],
+        ['a room that also adds damage', room('gym', 2), {}],
+        ['a jewel level', level(RING, 6), {}],
+        ['a skill level', (dto) => dto.attackLevel++, {}],
+        ['the level-gap penalty', (dto) => (dto.debuffOnLevelGap = -0.1), {}],
+        ['community drops', () => {}, { communityBuffs: { comExp: 0, comDrop: 1 } }],
+        ['another seed', () => {}, { seed: 8 }],
+        ['no seed', () => {}, { seed: null }],
+        ['a field this module has never heard of', (dto) => (dto.newThing = 1), {}],
+        ['a coffee whose wisdom comes and goes', (dto) => (dto.drinks[0] = { hrid: '/items/wisdom_coffee' }), {}],
+    ])('%s: not told, so it is simulated', (_name, change, extra) => {
+        expect(otherExperience(at(), at(change, extra))).toBeNull();
+    });
+
+    test('a coffee both builds drink, or a teammate drinks, leaves it to the simulation', () => {
+        const coffee = (params, member) => {
+            params.playerDTOs[member].drinks[0] = { hrid: '/items/wisdom_coffee', triggers: null };
+            return params;
+        };
+        for (const member of [0, 1]) {
+            expect(otherExperience(coffee(at(), member), coffee(at(room('kitchen', 2)), member))).toBeNull();
+        }
+    });
+
+    test('experience bonuses are read nowhere else in the engine', () => {
+        // A new read (a fight that asks for wisdom) has to end this shortcut before this list changes
+        const dir = new URL('./engine/', import.meta.url);
+        const reads = {};
+        for (const file of [...readdirSync(dir), '../combat-sim-worker-entry.js', '../combat-sim-runner.js']) {
+            if (!file.endsWith('.js') || /\.(test|fixture)\.js$/.test(file)) continue;
+            const code = readFileSync(new URL(file, dir), 'utf8').replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
+            const found = code.match(/\b(combatExperience|focusTraining|[a-z]+Experience\b(?=')|SLOT\.wisdom)\b/g);
+            if (found) reads[file] = found.length;
+        }
+        // Every one of them builds a stat; `sim-result.js` is the only reader
+        expect(reads).toEqual({
+            'combat-unit.js': 6,
+            'equipment.js': 1,
+            'monster.js': 1,
+            'player.js': 9,
+            'sim-result.js': 6,
+        });
     });
 });
 
