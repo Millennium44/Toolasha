@@ -743,6 +743,68 @@ describe('where the button is', () => {
         style.remove();
     });
 
+    describe('when the list scrolls', () => {
+        const scrollTo = (list, top) => {
+            header.querySelector('.toolasha-ct-loot-btn').getBoundingClientRect = () => rect(200, top);
+            list.dispatchEvent(new Event('scroll'));
+        };
+        const startInList = async () => {
+            const list = document.createElement('div');
+            list.getBoundingClientRect = () => ({
+                left: 0,
+                top: 100,
+                right: 800,
+                bottom: 600,
+                width: 800,
+                height: 500,
+            });
+            document.body.appendChild(list);
+            anchorRect = rect(200, 300);
+            tap(drawHeader([SMALL, BIG], { parent: list }));
+            await tick(2000);
+            return list;
+        };
+
+        test('the controls move with their tab, and stay there through a press', async () => {
+            const list = await startInList();
+            scrollTo(list, 220);
+            expect(box()).toEqual({ left: 200, top: 220, width: 150 });
+            await press();
+            opened(SMALL, 21);
+            expect(box()).toEqual({ left: 200, top: 220, width: 150 });
+        });
+
+        test('they are out of sight while the header is, and come back with it', async () => {
+            const list = await startInList();
+            for (const hiddenAt of [60, 595]) {
+                scrollTo(list, hiddenAt);
+                expect(panel().style.visibility).toBe('hidden');
+            }
+            expect(walk.active).toBe(true);
+            scrollTo(list, 150);
+            expect(panel().style.visibility).toBe('');
+            expect(box().top).toBe(150);
+        });
+
+        test('another list scrolling moves nothing', async () => {
+            await startInList();
+            const chat = document.createElement('div');
+            document.body.appendChild(chat);
+            scrollTo(chat, 150);
+            expect(box().top).toBe(300);
+        });
+
+        test('nothing listens once the walk is over, and its closing words sit in the header', async () => {
+            const list = await startInList();
+            await press();
+            opened(SMALL, 21);
+            tap(role('stop'));
+            scrollTo(list, 150);
+            expect(panel()).toBeNull();
+            expect(role('note').parentElement).toBe(header);
+        });
+    });
+
     test('a header redraw mid-walk keeps the button, also once its stacks are opened', async () => {
         await start([SMALL]);
         await press();

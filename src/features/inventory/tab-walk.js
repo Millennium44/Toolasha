@@ -233,6 +233,33 @@ export class TabWalk {
         const onResize = () => this._render();
         window.addEventListener('resize', onResize);
         this.unsubscribers.push(() => window.removeEventListener('resize', onResize));
+        // Scroll does not bubble: the list's own scroll is only heard on the way down
+        const onScroll = (event) => this._follow(event.target);
+        document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+        this.unsubscribers.push(() => document.removeEventListener('scroll', onScroll, { capture: true }));
+    }
+
+    /**
+     * Keep the controls on their tab's header when the list around it scrolls, and out of sight while the header is
+     * scrolled out of the list. Only a scroll moves them: anything else keeps the button under the finger.
+     * @param {EventTarget} scroller - What scrolled
+     * @private
+     */
+    _follow(scroller) {
+        const box = document.getElementById(PANEL_ID);
+        const header = this._header();
+        if (!this.active || !box || !header || !scroller?.contains?.(header)) return;
+        const at = header.querySelector(`.${this.kind.buttonClass}`)?.getBoundingClientRect();
+        if (!at?.width) return;
+        const height = this.spot?.height || at.height;
+        this.spot = { left: at.left, top: at.top, width: this.spot?.width || at.width, height };
+        const view =
+            scroller === document
+                ? { top: 0, bottom: window.innerHeight || 0 }
+                : /** @type {Element} */ (scroller).getBoundingClientRect();
+        const seen = at.top >= view.top - 1 && at.top + height <= view.bottom + 1;
+        box.style.visibility = seen ? '' : 'hidden';
+        this._place(box);
     }
 
     /** Whether the walk's character is still the one playing; ends the walk when not. @private */
