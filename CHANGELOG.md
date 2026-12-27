@@ -6,6 +6,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Talisman upgrades in the Lab Simulator
+
+- Tick Talismans in the Upgrade tab to test your spare talismans, the best next rerolls, and a belt for a loadout without one, ranked by attempts saved and included in the Budget plan.
+- Labyrinth tiles, clear chances and the Lab Simulator now count the gear, belt and talismans you keep on where a loadout's slot is empty.
+- The time left on a long upgrade run is accurate, with one progress bar for the whole run.
+
 ### Times and rates match what really happens
 
 - XP per hour and time to level leave out time spent idle or on another skill, and no longer read high in a skill's first minutes: they show a dash until there is enough to measure.
