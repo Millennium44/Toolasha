@@ -5,7 +5,8 @@
  * outcome (XP, time, profit, materials). When the loadoutSnapshot feature is
  * enabled and a saved loadout matches the action type, that snapshot is used
  * — so predictions reflect the gear the user would auto-equip rather than
- * whatever happens to be on their character right now.
+ * whatever happens to be on their character right now. A slot the loadout leaves
+ * blank keeps the worn piece, as the game does.
  *
  * Resolution priority (handled inside loadoutSnapshot._findSnapshot):
  *   1. Skill-specific default loadout
@@ -26,7 +27,7 @@
 import dataManager from '../core/data-manager.js';
 import bundledLoadoutSnapshot from '../features/combat/loadout-snapshot.js';
 import { loadoutSnapshot } from './bundle-bridge.js';
-import { resolveLoadoutTalismans } from './talisman-bonuses.js';
+import { resolveLoadoutTalismans, talismanIdsAfterLoadout } from './talisman-bonuses.js';
 import { runningAction } from './combat-actions.js';
 
 /**
@@ -112,8 +113,8 @@ function skillDefaultContext(actionTypeHrid) {
 }
 
 /**
- * The talisman records the gear {@link resolveActionContext} puts on carries: the loadout the skill equips names its
- * own (resolved against what the character owns, slot as the loadout puts it), else those slotted now. The context's
+ * The talisman records the gear {@link resolveActionContext} puts on carries: the slotted ones with the skill's
+ * loadout put over them (`talismanIdsAfterLoadout`), else those slotted now. The context's
  * equipment Map holds their summed bonuses only; a reader that needs the lines themselves takes them here, in the
  * same tick as the context.
  *
@@ -123,8 +124,12 @@ function skillDefaultContext(actionTypeHrid) {
 export function resolveActionTalismans(actionTypeHrid) {
     if (runningPick(actionTypeHrid)) return dataManager.getSlottedTalismans?.() || [];
     const snapshot = loadouts().findSnapshotForSkill?.(actionTypeHrid) ?? null;
-    if (snapshot) return resolveLoadoutTalismans(snapshot.talismanIdMap, dataManager.getCharacterTalismans?.() || []);
-    return dataManager.getSlottedTalismans?.() || [];
+    const slotted = dataManager.getSlottedTalismans?.() || [];
+    if (!snapshot) return slotted;
+    return resolveLoadoutTalismans(
+        talismanIdsAfterLoadout(snapshot.talismanIdMap, slotted),
+        dataManager.getCharacterTalismans?.() || []
+    );
 }
 
 /**

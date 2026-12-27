@@ -32,7 +32,9 @@ import {
     attachTalismanBonuses,
     computeLoadoutTalismanBonuses,
     talismanBonusesOf,
+    talismanIdsAfterLoadout,
 } from '../../utils/talisman-bonuses.js';
+import { overlayLoadoutOnWorn } from '../../utils/loadout-equipment.js';
 import { MIN_ACTION_TIME_SECONDS } from '../../utils/profit-constants.js';
 import { bagPieceNamed, wearsAsGood } from '../../utils/gear-mismatch.js';
 import { runningAction } from '../../utils/combat-actions.js';
@@ -101,26 +103,6 @@ function namedPieces(store, snapshot) {
     return all ? store.resolveEquipment(snapshot) : null;
 }
 
-/** The worn gear after a loadout's pieces go on: only the slots it names change */
-function overlay(worn, pieces) {
-    const items = dataManager.getInitClientData()?.itemDetailMap || {};
-    const twoHanded = (item) => items[item?.itemHrid]?.equipmentDetail?.type === '/equipment_types/two_hand';
-    const gear = new Map(worn || []);
-    const named = new Set(pieces.map((piece) => piece.itemLocationHrid));
-    // A two-handed piece takes both hands, and a one-hand or off-hand piece puts a two-handed one away
-    const both = pieces.some(twoHanded);
-    const hand = pieces.some((piece) =>
-        ['/item_locations/main_hand', '/item_locations/off_hand'].includes(piece.itemLocationHrid)
-    );
-    for (const [slot, item] of gear) {
-        if (named.has(slot)) continue;
-        const inHands = /\/(main_hand|off_hand|two_hand)$/.test(slot);
-        if ((both && inHands) || (hand && (slot.endsWith('/two_hand') || twoHanded(item)))) gear.delete(slot);
-    }
-    for (const piece of pieces) gear.set(piece.itemLocationHrid, piece);
-    return gear;
-}
-
 /** The first `slots` teas: what the gear's pouch lets be drunk */
 function drunk(gear, drinks) {
     return drinks.slice(0, getDrinkSlotCount(gear, dataManager.getInitClientData()?.itemDetailMap || {}));
@@ -133,36 +115,18 @@ function wornSide(type) {
 }
 
 /**
- * The talismans slotted after a loadout is put on (measured live): a map with every slot blank unslots them all, a map
- * naming some slots keeps what is in the others, and a loadout with no map (saved before talismans, or a server without
- * them) says nothing, so the slotted ones stay. A talisman the map puts in one slot leaves the slot it was in.
- *
- * @param {Object<string, number>|undefined} named - The loadout's `talismanIdMap`; 0 is a blank slot
- * @returns {Object<string, number>} Slot to talisman id
- */
-function talismansAfter(named) {
-    const slotted = (dataManager.getSlottedTalismans?.() || []).map((row) => [String(row.slotIndex), row.id]);
-    const slots = Object.entries(named || {});
-    if (!slots.length) return Object.fromEntries(slotted);
-    const chosen = slots.filter(([, id]) => id);
-    if (!chosen.length) return {};
-    const moved = new Set(chosen.map(([, id]) => String(id)));
-    return Object.fromEntries([...slotted.filter(([, id]) => !moved.has(String(id))), ...chosen]);
-}
-
-/**
  * The gear, talismans and teas after a loadout is put on over what is worn.
  * @returns {{gear: Map, drinks: Array}|null} Null when it names a piece that is not owned
  */
 function loadoutSide(type, snapshot) {
     const pieces = namedPieces(loadoutStore(), snapshot);
     if (!pieces) return null;
-    const gear = overlay(dataManager.getEquipment(), pieces);
     const data = dataManager.getInitClientData();
+    const gear = overlayLoadoutOnWorn(dataManager.getEquipment(), pieces, data?.itemDetailMap);
     attachTalismanBonuses(
         gear,
         computeLoadoutTalismanBonuses({
-            talismanIdMap: talismansAfter(snapshot.talismanIdMap),
+            talismanIdMap: talismanIdsAfterLoadout(snapshot.talismanIdMap, dataManager.getSlottedTalismans?.()),
             equipment: [...gear].map(([slot, item]) => ({ ...item, itemLocationHrid: slot })),
             ownedTalismans: dataManager.getCharacterTalismans?.() || [],
             itemDetailMap: data?.itemDetailMap,
