@@ -256,6 +256,9 @@ export const OWNED_KEY_PREFIXES = [
     // Alchemy Best Items: the type last chosen in the modal, and the items hidden per type (both per character)
     'alchemyBestItems_lastType_',
     'alchemyBestItems_hidden_',
+    // Craft & Enhance window: the levels ticked and the items hidden (both per character)
+    'craftEnhance_levels_',
+    'craftEnhance_hidden_',
     'bulkSellStatusExpanded',
     'watchlist',
     'tradeHistory',

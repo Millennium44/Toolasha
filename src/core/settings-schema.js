@@ -898,8 +898,8 @@ export const settingsGroups = {
                 default: true,
                 help:
                     'Adds a "Craft & Enhance" button to the cheesesmithing, crafting and tailoring pages. Opens a ' +
-                    'window ranking gear whose recipe uses a dungeon drop or token shop item by craft cost, enhancing ' +
-                    'cost, sale after tax, profit and XP per hour. Missing prices show as a dash, never 0. Hidden for ' +
+                    'window ranking gear whose recipe uses a dungeon drop or token shop item by profit an hour, at the ' +
+                    'best of the enhancement levels you tick. Missing prices show as a dash, never 0. Hidden for ' +
                     'Iron Cow.',
             },
             actions_craftEnhance_targetLevel: {
@@ -910,7 +910,9 @@ export const settingsGroups = {
                 min: 1,
                 max: 10,
                 requires: 'actions_craftEnhance',
-                help: 'The enhancement level the Craft & Enhance window rates each recipe at, next to +0. The window has the same choice in its header.',
+                help:
+                    'The enhancement level the dungeon token tooltip rates crafts at, and the one ticked in the Craft & ' +
+                    'Enhance window until you tick your own there. Changing it ticks the new level again.',
             },
             actions_craftEnhance_ownedDrops: {
                 id: 'actions_craftEnhance_ownedDrops',
@@ -926,7 +928,7 @@ export const settingsGroups = {
                 help:
                     'How the window prices drops and token items. Held units count as owned; the rest are bought at ' +
                     'your buy side, untaxed (token items: the cheaper of that and token value). Sale value after tax ' +
-                    'prices owned units at after-tax sale. Nothing counts them free (badged "sunk"). Buy price ' +
+                    'prices owned units at after-tax sale. Nothing counts them free (marked "*"). Buy price ' +
                     'ignores holdings.',
             },
             actionPanel_bestCraftingPlan: {

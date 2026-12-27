@@ -1913,3 +1913,54 @@ describe('crafted protection copies: Artisan rounding and bonus drops', () => {
         expect(row.route.enhance.extraCraftNet).toBeCloseTo(21, 6);
     });
 });
+
+describe('the levels a run rates', () => {
+    const price = (level, amount) => {
+        game.quotes[`/items/sword:${level}`] = { price: amount, source: 'book', estimated: false };
+    };
+
+    test('only the ones asked for, above the target too, and the target is the same run as without them', async () => {
+        price(7, 40_000);
+        price(12, 900_000);
+        const [alone] = await rankCraftEnhance({ targetLevel: 5, ownedMode: 'market' });
+        const [asked] = await rankCraftEnhance({ targetLevel: 5, levels: [7, 12], ownedMode: 'market' });
+        expect(alone.sweep.map((entry) => entry.level)).toEqual([0, 1, 2, 3, 4, 5]);
+        expect(asked.sweep.map((entry) => entry.level)).toEqual([0, 5, 7, 12]);
+        // The dungeon-token tooltip reads this figure, whatever the window ticks
+        expect(asked.target).toEqual(alone.target);
+        expect(asked.sweep.at(-1).saleAfterTax).toBeCloseTo(900_000 * 0.96, 6);
+    });
+
+    test('are part of the key, so a ticked level is a new ranking', () => {
+        expect(craftEnhanceStateKey({ levels: [5] })).not.toBe(craftEnhanceStateKey({ levels: [5, 7] }));
+        expect(craftEnhanceStateKey({ levels: [7, 5] })).toBe(craftEnhanceStateKey({ levels: [5, 7] }));
+    });
+
+    test('a base held above the target counts for the levels it can reach, not for the target', async () => {
+        game.recipes = [
+            recipe('sword', {
+                action: {
+                    name: 'sword',
+                    levelRequirement: { level: 10 },
+                    upgradeItemHrid: '/items/robe',
+                    retainAllEnhancement: true,
+                    inputItems: [{ itemHrid: '/items/griffin_leather', count: 2 }],
+                },
+            }),
+        ];
+        game.refinements['/items/sword'] = {
+            hrid: '/actions/cheesesmithing/sword',
+            upgradeItemHrid: '/items/robe',
+            retainAllEnhancement: true,
+        };
+        game.heldProfits['/actions/cheesesmithing/sword'] = profit('sword');
+        game.enhanceQuotes['/items/robe'] = { cost: 9e6, seconds: 60, xp: 1, xpKnown: true };
+        game.enhanceQuotes['/items/robe:7:12'] = { cost: 10, seconds: 60, xp: 1, xpKnown: true };
+        game.quotes['/items/robe:7'] = { price: 500, source: 'book', estimated: false };
+        price(12, 900_000);
+        game.inventory = [stack('/items/griffin_leather', 1e6), stack('/items/robe', 1e6, 7)];
+        const [row] = await rankCraftEnhance({ targetLevel: 5, levels: [12], ownedMode: 'market' });
+        expect(row.sweep.at(-1).route).toBe('held-base');
+        expect(row.sweep.find((entry) => entry.level === 5).route).not.toBe('held-base');
+    });
+});

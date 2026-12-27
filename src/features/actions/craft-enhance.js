@@ -72,6 +72,9 @@ export const TARGET_LEVEL_SETTING = 'actions_craftEnhance_targetLevel';
 /** Whether the dungeon drops held count at their sale value or at 0 (or, in buy mode, are not counted at all) */
 export const OWNED_MODE_SETTING = 'actions_craftEnhance_ownedDrops';
 
+/** The game's highest enhancement level */
+const MAX_ENHANCEMENT_LEVEL = 20;
+
 /** Recipes costed before the main thread is handed back */
 const BATCH_SIZE = 8;
 
@@ -345,13 +348,23 @@ function benchDigest(params) {
  * @param {Object} args - The run's inputs
  * @returns {string}
  */
-export function craftEnhanceFingerprint({ targetLevel, ownedMode, params, priceStamp, priceVersion, heldDigest = '' }) {
+export function craftEnhanceFingerprint({
+    targetLevel,
+    levels = null,
+    ownedMode,
+    params,
+    priceStamp,
+    priceVersion,
+    heldDigest = '',
+}) {
     return [
         // Artisan rounding moves every craft cost, so a change of the setting is a different ranking
         getArtisanMaterialMode(),
         stateFingerprint(priceStamp, priceVersion),
         dataManager.getCurrentCharacterId?.() ?? '',
         targetLevel,
+        // The other levels rated, when the caller named them
+        levels ? levels.join('+') : '',
         ownedMode,
         // Held stacks of the inputs and bases: a change of what is held reprices the split
         heldDigest,
@@ -372,18 +385,22 @@ export function craftEnhanceFingerprint({ targetLevel, ownedMode, params, priceS
  * fingerprint of the run it would start now (market data age, character, skill levels, gear, every drink slot,
  * pricing mode, target, owned mode, enhancing bench).
  *
+ * @param {Object} [options] - Options
+ * @param {number[]|null} [options.levels] - The levels the run rates besides the target, as {@link rankCraftEnhance} takes them
  * @returns {string} Empty when it cannot be worked out (no skills loaded yet), which never matches a real key
  */
-export function craftEnhanceStateKey() {
+export function craftEnhanceStateKey({ levels = null } = {}) {
     try {
         const targetLevel = normalizeTargetLevel(config.getSettingValue(TARGET_LEVEL_SETTING, 5));
         const ownedMode = normalizeOwnedMode(config.getSettingValue(OWNED_MODE_SETTING, 'market'));
+        const rated = levelsToRate(targetLevel, levels);
         return craftEnhanceFingerprint({
             targetLevel,
+            levels: levels ? rated : null,
             ownedMode,
             params: getAutoDetectedParams(),
             priceStamp: craftEnhancePriceStamp(),
-            heldDigest: heldStockDigest(ownedMode, dataManager.getInitClientData(), targetLevel),
+            heldDigest: heldStockDigest(ownedMode, dataManager.getInitClientData(), rated.at(-1)),
         });
     } catch (error) {
         console.error('[CraftEnhance] Reading the state key failed:', error);
@@ -392,10 +409,24 @@ export function craftEnhanceStateKey() {
 }
 
 /**
+ * The enhanced levels a run rates: the target with the levels asked for, or every level up to the target when none are.
+ * @param {number} targetLevel - The target
+ * @param {number[]|null} [levels] - Levels asked for; anything that is not a whole level from 1 to 20 is dropped
+ * @returns {number[]} Ascending, no duplicates, never empty
+ */
+export function levelsToRate(targetLevel, levels = null) {
+    const asked = levels ?? Array.from({ length: targetLevel }, (_, index) => index + 1);
+    const valid = asked.filter((level) => Number.isInteger(level) && level >= 1 && level <= MAX_ENHANCEMENT_LEVEL);
+    return [...new Set([targetLevel, ...valid])].sort((a, b) => a - b);
+}
+
+/**
  * Every qualifying recipe, rated at +0 and at the target level.
  *
  * @param {Object} [options] - Options
  * @param {number} [options.targetLevel] - Overrides the stored target
+ * @param {number[]|null} [options.levels] - Rate these levels beside the target, above it too, instead of every level
+ *   below it. The target's own figures do not depend on which other levels are rated.
  * @param {string} [options.ownedMode] - Overrides the stored owned-drops mode
  * @param {number} [options.priceStamp] - When the market data behind the prices was fetched
  * @param {Function} [options.onProgress] - `(done, total, rows)` after each slice
@@ -404,6 +435,7 @@ export function craftEnhanceStateKey() {
  */
 export function rankCraftEnhance({
     targetLevel: requestedLevel,
+    levels: requestedLevels = null,
     ownedMode: requestedMode,
     priceStamp = craftEnhancePriceStamp(),
     onProgress,
@@ -411,16 +443,19 @@ export function rankCraftEnhance({
 } = {}) {
     const targetLevel = normalizeTargetLevel(requestedLevel ?? config.getSettingValue(TARGET_LEVEL_SETTING, 5));
     const ownedMode = normalizeOwnedMode(requestedMode ?? config.getSettingValue(OWNED_MODE_SETTING, 'market'));
+    const rated = levelsToRate(targetLevel, requestedLevels);
+    const topLevel = rated.at(-1);
     const params = getAutoDetectedParams();
     // Read once: the key and the pricing see the same inventory, and a stack changing mid-run cannot split a row
     const inventory = dataManager.getInventory?.() ?? null;
     const heldPool = buildHeldPool(inventory);
     const fingerprint = craftEnhanceFingerprint({
         targetLevel,
+        levels: requestedLevels ? rated : null,
         ownedMode,
         params,
         priceStamp,
-        heldDigest: heldStockDigest(ownedMode, dataManager.getInitClientData(), targetLevel, heldPool),
+        heldDigest: heldStockDigest(ownedMode, dataManager.getInitClientData(), topLevel, heldPool),
     });
 
     if (cache.fingerprint === fingerprint) {
@@ -700,11 +735,11 @@ export function rankCraftEnhance({
             const requiredLevel = recipe.action.levelRequirement?.level || 1;
 
             // Starting the base-first route from a base the character already holds, one candidate per held level
-            // at or below the target. Buy mode ignores what is held, and nothing is held when no inventory is loaded.
+            // at or below the highest level rated. Buy mode ignores what is held, and nothing is held when no inventory is loaded.
             const heldCandidates = [];
             const heldBaseLevels =
                 baseHrid && heldPool && ownedMode !== OWNED_MODES.BUY
-                    ? Array.from({ length: targetLevel + 1 }, (_, held) => held).filter(
+                    ? Array.from({ length: topLevel + 1 }, (_, held) => held).filter(
                           (held) => (heldPool.get(`${baseHrid}:${held}`) || 0) >= 1
                       )
                     : [];
@@ -829,9 +864,10 @@ export function rankCraftEnhance({
                         ...candidate,
                         enhance: enhanceFrom(baseHrid, candidate.level, baseCopy, toLevel),
                     }));
-            // Every level below the target, rated by the same rules as the target itself (the sweep for "Best +L")
+            // Every other level asked for, rated by the same rules as the target itself
             const levels = [];
-            for (let sweepLevel = 1; sweepLevel < targetLevel; sweepLevel++) {
+            for (const sweepLevel of rated) {
+                if (sweepLevel === targetLevel) continue;
                 levels.push({
                     level: sweepLevel,
                     enhance: enhanceFrom(recipe.itemHrid, 0, selfCopy, sweepLevel),
@@ -842,10 +878,13 @@ export function rankCraftEnhance({
             }
 
             const notes = [];
+            // Which closed-row figure a caveat below is about: the window marks that figure, not only the opened row
+            const caveats = { cost: false, profit: false };
             if (ownedMode !== OWNED_MODES.BUY && !heldPool) {
                 notes.push(
                     'The inventory is not loaded, so nothing is counted as held and dungeon inputs are priced as bought.'
                 );
+                caveats.cost = true;
             }
             // The stock is spread over one hour of crafts; what the hour needs beyond it is bought
             for (const input of priced.heldInputs || []) {
@@ -859,11 +898,13 @@ export function rankCraftEnhance({
             }
             if (priced.perCraftFallback && ownedMode !== OWNED_MODES.BUY && heldPool) {
                 notes.push('Crafts per hour are not known, so what you hold is priced against a single craft.');
+                caveats.cost = true;
             }
             if (!xpKnown)
                 notes.push('The crafting XP of the recipe or its upgrade chain is not known, so it is left out.');
             if (priced.estimated.length > 0) {
                 notes.push('An input is priced from the game value estimate, not a live order.');
+                caveats.cost = true;
             }
             if (directRun === null && !baseRun) {
                 notes.push(
@@ -881,8 +922,10 @@ export function rankCraftEnhance({
             if (baseHrid && baseRun && !directRun) {
                 notes.push('Enhancing the star item itself could not be priced; the base route is used.');
             }
-            if (profit.bonusRevenue?.hasMissingPrices)
+            if (profit.bonusRevenue?.hasMissingPrices) {
                 notes.push('A bonus drop has no price and is left out of the profit.');
+                caveats.profit = true;
+            }
 
             return buildCraftEnhanceRow({
                 recipe: {
@@ -918,6 +961,7 @@ export function rankCraftEnhance({
                 saleBase: saleAfterTaxAt(recipe.itemHrid, 0),
                 saleTarget: saleAfterTaxAt(recipe.itemHrid, targetLevel),
                 notes,
+                caveats,
             });
         }
     })();

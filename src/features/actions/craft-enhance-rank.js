@@ -681,11 +681,12 @@ export function candidateLevelsFor(itemHrid, equipmentType, targetLevel) {
  *   `craftCostPerUnit` is not priceable and is never chosen. They apply to the target level only: a held +3 base
  *   makes a +3 item, so it cannot lower the +0 figure.
  * @param {Array<{level: number, enhance: Object|null, viaBase?: Object|null, heldBases?: Array<Object>,
- *   saleAfterTax: number|null}>} [args.levels] - The levels from +1 up to (not including) the target, each with the
+ *   saleAfterTax: number|null}>} [args.levels] - The other levels to rate, below or above the target, each with the
  *   runs to that level and its sale, for the sweep; omitted, the sweep holds +0 and the target only
  * @param {number|null} args.saleBase - Sale at +0 after tax
  * @param {number|null} args.saleTarget - Sale at the target after tax
- * @param {string[]} [args.notes] - Plain-language caveats for the row's tooltip
+ * @param {string[]} [args.notes] - Plain-language caveats for the row
+ * @param {{cost?: boolean, profit?: boolean}} [args.caveats] - Which figure a caveat is about, so it can be marked
  * @returns {Object} A row
  */
 export function buildCraftEnhanceRow({
@@ -703,6 +704,7 @@ export function buildCraftEnhanceRow({
     saleBase,
     saleTarget,
     notes = [],
+    caveats = {},
 }) {
     const inputUnpriced = priced.unpriced.length > 0;
     // Null only for an unpriced input; a recipe with no rate fails on the rate, not on a price
@@ -957,11 +959,11 @@ export function buildCraftEnhanceRow({
     const route = rated.route;
     const target = rated.result;
 
-    // Every level from +0 to the target, each on its own best route. A level with no full figure is kept in the list
+    // Every level asked for, +0 and the target included, each on its own best route. A level with no full figure is kept in the list
     // with its reasons, so the tooltip can say why it is missing, and is never a candidate for the best level.
     const sweep = [{ ...base, route: null }];
     for (const spec of [...levels].sort((a, b) => a.level - b.level)) {
-        if (!(spec.level > 0) || spec.level >= targetLevel) continue;
+        if (!(spec.level > 0) || spec.level === targetLevel) continue;
         const {
             route: levelRoute,
             result,
@@ -972,9 +974,10 @@ export function buildCraftEnhanceRow({
             candidates: spec.heldBases ?? [],
             saleAfterTax: spec.saleAfterTax,
         });
-        sweep.push({ ...result, route: levelRoute.route, variants: levelVariants });
+        sweep.push({ ...result, route: levelRoute.route, routeInfo: levelRoute, variants: levelVariants });
     }
-    sweep.push({ ...target, route: route.route, variants: rated.variants });
+    sweep.push({ ...target, route: route.route, routeInfo: route, variants: rated.variants });
+    sweep.sort((a, b) => a.level - b.level);
     const best = bestLevelOf(sweep);
     // Any priced run of the row can be the one shown (the volume cap switches between them), so each one's count
     const estimatedMaterials = [
@@ -990,7 +993,7 @@ export function buildCraftEnhanceRow({
         targetLevel,
         base,
         target,
-        // Every level 0..N rated on its own best route, and the one with the best profit per hour
+        // Every rated level on its own best route, and the one with the best profit per hour
         sweep,
         best,
         // The levels Best looks at, and looks volume up for
@@ -1009,6 +1012,7 @@ export function buildCraftEnhanceRow({
             estimatedMaterials.length > 0
                 ? [...notes, 'An enhancing material has an estimated price, not a live order.']
                 : notes,
+        caveats,
         // Filled in by the window for visible rows: {known, unitsPerDay}, null until asked
         volume: null,
     };
@@ -1108,6 +1112,8 @@ export function bestLevelByVolume(sweep, candidateLevels, volumeOf) {
 export const SORT_LEVELS = Object.freeze({
     hour: 'target',
     unit: 'target',
+    cost: 'target',
+    sale: 'target',
     craft: 'target',
     craftXp: 'target',
     enhanceXp: 'target',
@@ -1117,6 +1123,12 @@ export const SORT_LEVELS = Object.freeze({
 export const SORT_KEYS = Object.freeze({
     hour: (row) => row.target.profitPerHour,
     unit: (row) => row.target.profitPerUnit,
+    // Both halves or nothing: a missing one is not 0
+    cost: (row) =>
+        Number.isFinite(row.target.craftCostPerUnit) && Number.isFinite(row.target.enhanceCost)
+            ? row.target.craftCostPerUnit + row.target.enhanceCost
+            : null,
+    sale: (row) => row.target.saleAfterTax,
     craft: (row) => row.target.craftCostPerUnit,
     craftXp: (row) => row.target.craftXpPerHour,
     enhanceXp: (row) => row.target.enhanceXpPerHour,

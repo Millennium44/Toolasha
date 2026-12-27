@@ -1,40 +1,41 @@
 /**
  * Craft & Enhance window
  *
- * Gear whose recipe takes dungeon drops or dungeon-token shop items, crafted, enhanced to a target
- * level (+5 unless the player picks another) and sold. One table, one row per recipe, rated at the target
- * and at +0 beside it: what the craft costs, what the enhancement run costs on the player's own bench, what
- * it sells for after tax, the profit per item and per hour, and the crafting and enhancing XP an hour.
+ * Gear whose recipe takes dungeon drops or dungeon-token shop items, crafted, enhanced and sold. One row per
+ * recipe, at the ticked level that earns most an hour; opening the row shows +0 and every ticked level, with what
+ * each figure is made of.
  *
  * The ranking is `craft-enhance.js` (the game-facing half) over `craft-enhance-rank.js` (the arithmetic).
  * What is here is the window: the shared `simple-panel` shell, the controls, the table, and the button on
- * the cheesesmithing, crafting and tailoring pages that opens it. It is its own window, not a mode of the
- * Production Arbitrage board, and is opened the same way that board is.
+ * the cheesesmithing, crafting and tailoring pages that opens it. The table is drawn with `craft-enhance-ui.js`,
+ * the opened row is worded in `craft-enhance-details.js`, and the ticks and hides are kept by
+ * `craft-enhance-prefs.js`.
+ *
+ * ## What the window does to the rows, and what it does not
+ *
+ * Ticks, hides and filters are the window's own. The dungeon-token tooltip reads the same ranking
+ * ({@link CraftEnhanceBoard#suggestionsFor}) at the Target level setting, and none of them reach it.
  *
  * ## An unpriced figure is shown as one
  *
- * A cell whose price is missing reads "—" and says why in its tooltip; the row's Data column names what is
- * missing. The ranking never gives such a row a profit, so it cannot be sorted above one that has a full
- * figure and the "Profitable only" filter drops it. An owned input counted at 0 on purpose (the Sunk
- * switch) is a different thing and is badged "sunk" beside the name.
+ * A figure whose price is missing reads "—". One that is estimated, partial, counted at 0 on purpose (the Sunk
+ * switch) or held to the market volume carries "*" on the closed row. The opened row says why. The ranking never
+ * gives an unpriced level a profit, so it cannot be sorted above one that has a full figure and the "Profitable
+ * only" filter drops it.
  *
  * ## Volume is asked for visible rows only
  *
- * Daily volume at the target level reads the pooled market history that is already set up, one lookup per
- * row, so it is requested for the rows currently on screen and cached per item and level. A volume that
- * could not be measured is "?", apart from a measured 0. A row past the first {@link VOLUME_ROWS} is never asked
- * for: it reads "?" too, and its tooltips say why, rather than "…" for a lookup that is not coming.
+ * Daily volume reads the pooled market history that is already set up, one lookup per row and ticked level, so it is
+ * requested for the rows currently on screen (and +0 for an opened one) and cached per item and level. A volume that
+ * could not be measured is "?", apart from a measured 0. A closed row past the first {@link VOLUME_ROWS} is never
+ * asked for: it reads "?" too rather than "…" for a lookup that is not coming.
  */
 
 import config from '../../core/config.js';
 import domObserver from '../../core/dom-observer.js';
-import { formatKMB } from '../../utils/formatters.js';
 import { createPanel } from '../../utils/simple-panel.js';
-import { GAME_COLORS, styleGameButton } from '../../utils/game-look.js';
 import { navigateToAction, navigateToItem } from '../../utils/item-navigation.js';
 import { itemDailyVolume } from '../../utils/liquidity-cap.js';
-import { liquidityShare } from '../planner/market-liquidity.js';
-import { itemLabel } from '../../utils/overlay-format.js';
 import { getIconHref, getSkillHridFromIconHref } from '../../utils/game-lookups.js';
 import { registerCommand, unregisterCommand } from '../../utils/command-registry.js';
 import { PRODUCTION_SKILLS } from './production-arbitrage.js';
@@ -49,15 +50,32 @@ import {
     rankCraftEnhance,
 } from './craft-enhance.js';
 import {
-    MAX_TARGET_LEVEL,
     OWNED_MODES,
     arrangeCraftEnhanceRows,
     bestLevelByVolume,
-    capProfitByVolume,
-    capBestVariant,
     normalizeOwnedMode,
     normalizeTargetLevel,
 } from './craft-enhance-rank.js';
+import { LEVEL_CHOICES, createCraftEnhancePrefs } from './craft-enhance-prefs.js';
+import { cappedNote, figureMarks, levelDetails, reasonText, rowNotes, shareText } from './craft-enhance-details.js';
+import {
+    BAD,
+    MUTED,
+    controlButton,
+    element,
+    goldFigure,
+    goldText,
+    headerLine,
+    hiddenFoot,
+    itemRow,
+    levelCard,
+    noteLines,
+    selectField,
+    styleField,
+    toggleButton,
+    volumeFigure,
+    windowBody,
+} from './craft-enhance-ui.js';
 
 export { CRAFT_ENHANCE_SETTING };
 
@@ -70,39 +88,44 @@ const COMMAND_NAME = 'Craft & Enhance';
 const MAX_ROWS = 100;
 /** Rows whose volume is looked up; the rest are off the first screen */
 const VOLUME_ROWS = 40;
-/** Why a row past them has no volume, and what that means for its hourly figures */
+/** Why a closed row past them has no volume, and what that means for its hourly figure */
 const NOT_LOOKED_UP_NOTE =
-    `Traded volume is looked up for the first ${VOLUME_ROWS} rows only, so this row's hourly figures are not held to ` +
-    'what the market trades. Filter or sort the table to bring it up.';
+    `Traded volume is looked up for the first ${VOLUME_ROWS} rows and for opened ones, so this hourly figure is not ` +
+    'held to what the market trades.';
 
-/** The share of an item's traded volume the hourly figures assume you sell, as the hovers say it */
-const shareText = () => `${Math.round(liquidityShare() * 10000) / 100}%`;
+/** The table's figure columns; the volume is not a sort key */
+const COLUMNS = [
+    { key: 'cost', label: 'Cost' },
+    { key: 'sale', label: 'Sells for' },
+    { key: 'hour', label: 'Profit/h' },
+    { key: 'volume', label: 'Sells/day', sort: false },
+];
+
+/** Every order the window offers; the ones that are no column are picked in Filters and drawn beside the name */
+const SORTS = [
+    ['hour', 'Profit/h'],
+    ['unit', 'Profit per item'],
+    ['cost', 'Cost'],
+    ['sale', 'Sells for'],
+    ['craft', 'Craft cost'],
+    ['craftXp', 'Crafting XP/h'],
+    ['enhanceXp', 'Enhancing XP/h'],
+    ['base', 'Profit/h at +0'],
+];
+
+/** The hides' list for this table (see craft-enhance-prefs.js) */
+const HIDDEN_VIEW = 'craft';
 
 /** The skills whose pages carry the button: the ones that make gear */
 const BUTTON_SKILLS = PRODUCTION_SKILLS.filter((skill) =>
     ['/skills/cheesesmithing', '/skills/crafting', '/skills/tailoring'].includes(skill.skillHrid)
 );
 
-const MUTED = 'rgba(232, 236, 245, 0.55)';
-const INK = '#e8ecf5';
-const GOOD = '#4ade80';
-const BAD = '#f87171';
-const WARN = '#ffb74d';
-
 /** What each owned-drops mode means, for the status line */
 const OWNED_NOTES = {
     market: 'Dungeon inputs you hold are valued at what they would sell for after tax; the rest are bought at their buy price.',
     buy: 'Dungeon inputs are valued at their buy price, untaxed (you buy them all; what you hold is ignored); a token-shop item takes the cheaper of that and its token value.',
     sunk: 'Dungeon inputs you hold are counted at 0 (already owned, sunk); the rest are bought at their buy price.',
-};
-
-const REASON_LABELS = {
-    input: 'input unpriced',
-    'dungeon-input': 'drop unpriced',
-    tea: 'drink unpriced',
-    enhance: 'enhance unpriced',
-    sale: 'no sale quote',
-    rate: 'no output rate',
 };
 
 /**
@@ -115,250 +138,6 @@ function isGearSkillTitle(titleElement) {
     if (hrid) return BUTTON_SKILLS.some((skill) => skill.skillHrid === hrid);
     const text = titleElement?.textContent || '';
     return BUTTON_SKILLS.some((skill) => text.includes(skill.label));
-}
-
-/**
- * @param {string} label - Text
- * @param {Function} onClick - Handler
- * @param {boolean} [active=false] - Drawn pressed
- * @returns {HTMLButtonElement}
- */
-function controlButton(label, onClick, active = false) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = label;
-    styleGameButton(button, active ? 'primary' : 'quiet', true);
-    button.addEventListener('click', onClick);
-    return button;
-}
-
-/**
- * @param {string|number} text - Content
- * @param {Object} [style] - Extra styles
- * @returns {HTMLTableCellElement}
- */
-function cell(text, style = {}) {
-    const td = document.createElement('td');
-    td.textContent = text;
-    Object.assign(td.style, { padding: '3px 6px', whiteSpace: 'nowrap' }, style);
-    return td;
-}
-
-/**
- * A gold cell that is "—" when the figure is missing, colored by its sign otherwise.
- * @param {number|null} value - Gold, or null when it could not be priced
- * @param {string} [missingNote] - Why it is missing, for the tooltip
- * @param {boolean} [signed=true] - Color by sign
- * @returns {HTMLTableCellElement}
- */
-function goldCell(value, missingNote = '', signed = true) {
-    if (value === null || value === undefined || !Number.isFinite(value)) {
-        const td = cell('—', { textAlign: 'right', color: MUTED });
-        td.setAttribute('data-ce-missing', 'true');
-        if (missingNote) td.title = missingNote;
-        return td;
-    }
-    const rounded = Math.round(value);
-    return cell(formatKMB(rounded), {
-        textAlign: 'right',
-        color: !signed ? INK : rounded >= 0 ? GOOD : BAD,
-    });
-}
-
-/**
- * A profit/hr cell held to what the market trades: the capped figure, muted, with the uncapped one in the tooltip.
- * Falls back to the ordinary cell when the volume does not cap it.
- * @param {Object} level - A row's `base` or `target`
- * @param {{known?: boolean, unitsPerDay?: number}|undefined} volume - The measured volume at that level, if asked
- * @param {number} atLevel - The level the volume is for
- * @param {Object|null} [sweepEntry] - The level's sweep entry, whose variants are each held to the volume
- * @returns {HTMLTableCellElement}
- */
-function profitPerHourCell(level, volume, atLevel, sweepEntry = null) {
-    // Held to the volume, the best variant can be another route than the one that won uncapped
-    const choice = sweepEntry
-        ? capBestVariant(sweepEntry, volume)
-        : { entry: level, cap: capProfitByVolume(level, volume) };
-    const cap = choice.cap;
-    const other = !cap.capped && cap.profitPerHour !== level.profitPerHour;
-    if (!cap.capped && !other) return goldCell(level.profitPerHour, reasonText(level));
-    const td = cell(formatKMB(Math.round(cap.profitPerHour)), { textAlign: 'right', color: MUTED });
-    td.setAttribute('data-ce-capped', 'true');
-    td.title = cappedNote(choice.entry, volume, cap, atLevel, level.profitPerHour);
-    return td;
-}
-
-/**
- * The tooltip text of a figure held to the market's volume.
- * @param {Object} level - The level's figures
- * @param {{unitsPerDay: number}} volume - The measured volume
- * @param {Object} cap - From capProfitByVolume
- * @param {number} atLevel - The level the volume is for
- * @param {number} [bestUncapped] - The row's uncapped figure, when another variant is shown
- * @returns {string}
- */
-function cappedNote(level, volume, cap, atLevel, bestUncapped) {
-    const head = cap.capped
-        ? `Capped by the market: about ${Math.round(volume.unitsPerDay)} traded a day at +${atLevel}, and your ` +
-          `${shareText()} share is ${Math.round(cap.unitsPerHourCap * 100) / 100} an hour, fewer than the ` +
-          `${Math.round(level.unitsPerHour * 100) / 100} an hour you could make.\n`
-        : `Held to your ${shareText()} share of about ${Math.round(volume.unitsPerDay)} traded a day at ` +
-          `+${atLevel}; another route earns more an hour once the volume is counted.\n`;
-    return `${head}Uncapped: ${formatKMB(Math.round(bestUncapped ?? cap.uncappedPerHour))} an hour. Sorting uses the uncapped figure.`;
-}
-
-/** How a sweep level's route reads in the tooltip */
-const SWEEP_ROUTE_LABELS = { craft: '', 'refine-base': ' (via base)', 'held-base': ' (via a held base)' };
-
-/**
- * The best of the usual sale levels (+0, the item's breakpoints, the target), each held to what the market trades
- * there, and every candidate's figure on hover. A level with no full figure is listed with why and is never counted
- * as 0 or chosen. A volume not looked up yet, or not measurable, leaves that level uncapped and says so.
- * @param {Object} row - A ranking row
- * @param {Function} volumeOf - `(level) => {known, unitsPerDay}|undefined`
- * @returns {HTMLTableCellElement}
- */
-function bestLevelCell(row, volumeOf) {
-    const { best, entries } = bestLevelByVolume(row.sweep || [], row.candidateLevels, volumeOf);
-    const lines = entries.map((item) => {
-        const { entry, cap } = item;
-        const mark = best && best.level === item.level ? '  ← best' : '';
-        if (!Number.isFinite(entry.profitPerHour) || entry.status !== 'ok') {
-            return `+${item.level}: no figure (${reasonText(entry) || 'unpriced'})`;
-        }
-        const route = SWEEP_ROUTE_LABELS[entry.route] || '';
-        let volumeNote = '';
-        if (item.volumeState === 'pending') volumeNote = ' (volume not checked yet)';
-        else if (item.volumeState === 'unknown') volumeNote = ' (volume unknown)';
-        const volume = volumeOf(item.level);
-        const figure = cap.capped
-            ? `${formatKMB(Math.round(cap.profitPerHour))} an hour, held to ${shareText()} of about ` +
-              `${Math.round(volume.unitsPerDay)} traded a day (uncapped ${formatKMB(Math.round(cap.uncappedPerHour))})`
-            : `${formatKMB(Math.round(entry.profitPerHour))} an hour`;
-        return `+${item.level}: ${figure}${route}${volumeNote}${mark}`;
-    });
-    const note =
-        'Each level is crafted, enhanced from +0 and sold at that level, on the route with the best hour. Only +0, the ' +
-        `usual breakpoints and the target are considered, each held to your ${shareText()} share of the volume ` +
-        'traded at that level.';
-    if (!best) {
-        const td = cell('—', { textAlign: 'right', color: MUTED });
-        td.setAttribute('data-ce-missing', 'true');
-        td.setAttribute('data-ce-best', 'none');
-        td.title = [...lines, note].join('\n');
-        return td;
-    }
-    const rounded = Math.round(best.profitPerHour);
-    const td = cell(`+${best.level} ${formatKMB(rounded)}`, {
-        textAlign: 'right',
-        color: best.cap.capped ? MUTED : rounded >= 0 ? GOOD : BAD,
-    });
-    td.setAttribute('data-ce-best', String(best.level));
-    if (best.cap.capped) td.setAttribute('data-ce-capped', 'true');
-    if (best.volumeState === 'pending') td.setAttribute('data-ce-volume', 'pending');
-    td.title = [...lines, note].join('\n');
-    return td;
-}
-
-/**
- * @param {Object} level - A row's `base` or `target`
- * @returns {string} The reasons it has no profit, in words
- */
-function reasonText(level) {
-    return level.reasons.map((reason) => REASON_LABELS[reason] || reason).join(', ');
-}
-
-/**
- * The Enhance cell's tooltip: the route that won and the one that lost, so a figure from the base route is
- * not an unexplained one. Empty for a row with no base route to compare.
- * @param {Object} row - A ranking row
- * @param {number} target - The target level
- * @returns {string}
- */
-function routeTooltip(row, target) {
-    const route = row.route;
-    if (!route?.offered) return '';
-    const name = (hrid) => (hrid || '').split('/').pop().replace(/_/g, ' ');
-    const money = (value) =>
-        value === null || value === undefined ? 'could not be priced' : formatKMB(Math.round(value));
-    const lines = [
-        `Enhance the star item itself to +${target}: ${money(route.directCost)}`,
-        `Enhance ${name(route.baseHrid)} to +${target}, then refine it (refining keeps the level): ${money(route.baseCost)}`,
-    ];
-    if (route.route === 'held-base' && route.heldBase) {
-        const held = route.heldBase;
-        const value =
-            held.via === null
-                ? 'counted at 0 (sunk)'
-                : held.via === 'token'
-                  ? `counted at ${money(held.unitValue)} (its value through the tokens it costs)`
-                  : `counted at ${money(held.unitValue)} (what it would sell for)`;
-        const coverage = held.coverage ?? 1;
-        lines.push(
-            `Starts from your held +${held.level} ${name(route.baseHrid)} (you hold ${Math.floor(held.count)}), ${value}, ` +
-                `enhanced to +${target}, then refined. ` +
-                (coverage >= 1
-                    ? "It covers a full hour's crafts."
-                    : `It serves ${Math.round(coverage * 100)}% of an hour's crafts; the rest start from a bought base ` +
-                      'and the figures are blended.')
-        );
-        lines.push(
-            held.saved === null
-                ? 'The routes from a bought base could not be priced, so nothing was compared.'
-                : `Craft plus enhancement is ${money(held.saved)} cheaper per item than the best route from a bought base.`
-        );
-        return lines.join('\n');
-    }
-    // A saving is claimed only when both routes were priced: with one side unpriced nothing was compared
-    const compared = Number.isFinite(route.directCost) && Number.isFinite(route.baseCost);
-    const forTheHour =
-        'It costs more to enhance, but the whole hour (crafts, enhancing and any crafted protection copies) earns more.';
-    if (route.route === 'refine-base')
-        lines.push(
-            compared
-                ? route.saved > 0
-                    ? `Cheaper by enhancing the base first: saves ${money(route.saved)}`
-                    : forTheHour
-                : 'Only the base route could be priced.'
-        );
-    else if (route.route === 'craft' && compared)
-        lines.push(route.saved > 0 ? 'Enhancing the star item itself is cheaper.' : route.saved < 0 ? forTheHour : '');
-    return lines.filter(Boolean).join('\n');
-}
-
-/**
- * The Enhance cell's note about protection copies crafted at craft price: they are extra crafts, so their time and
- * XP are in the row's per-hour figures. Empty when the run spends none.
- * @param {Object} row - A ranking row
- * @returns {string}
- */
-function selfCopyTooltip(row) {
-    const run = row.route?.enhance;
-    const crafts = Number(run?.selfCopyCrafts) || 0;
-    if (!(crafts > 0)) return '';
-    const base =
-        row.route.route === 'craft' ? row.itemName : (row.route.baseHrid || '').split('/').pop().replace(/_/g, ' ');
-    return (
-        `Protects with about ${Math.round(crafts * 100) / 100} copies of ${base} crafted at craft cost (cheaper ` +
-        `than buying one): that many extra crafts per item, ${Math.round(Number(run.extraCraftSeconds) || 0)} s more ` +
-        'per item in the hourly figures.'
-    );
-}
-
-/**
- * The Enhance cell's note when the hour is best on a protect-from plan that is not the cheapest: which one it is, since
- * the player has to set it. Empty on the cheapest plan.
- * @param {Object} row - A ranking row
- * @returns {string}
- */
-function planTooltip(row) {
-    const run = row.route?.enhance;
-    if (!run?.forTheHour) return '';
-    const plan =
-        run.protectFrom > 0
-            ? `Protects from +${run.protectFrom} with ${(run.protectionItemHrid || '').split('/').pop().replace(/_/g, ' ')}`
-            : 'Uses no protection';
-    return `${plan}: not the cheapest way to enhance, but quicker, and the whole hour earns more.`;
 }
 
 class CraftEnhanceBoard {
@@ -386,6 +165,14 @@ class CraftEnhanceBoard {
         this.volumePending = new Map();
         /** The target and mode the held rows were costed for; a settings change from elsewhere makes them stale */
         this.rowsKey = null;
+        /** The levels the held rows were rated at; unticking one needs no new run */
+        this.ratedLevels = null;
+        /** Opened rows, by recipe */
+        this.opened = new Set();
+        this.showHidden = false;
+        this.showFilters = false;
+        /** Ticked levels and hidden items */
+        this.prefs = createCraftEnhancePrefs({ onChange: () => this.redraw() });
     }
 
     /** The target level in force */
@@ -401,10 +188,22 @@ class CraftEnhanceBoard {
     /**
      * What the held rows were costed for: the whole state a run depends on (target, owned-drops mode, market
      * data age, skill levels, gear, drinks, pricing mode, enhancing bench), so a change to any of them is seen.
+     * A ticked level the rows are not rated at is one too; an unticked one is not.
      * @returns {string}
      */
     currentKey() {
-        return craftEnhanceStateKey();
+        return craftEnhanceStateKey({ levels: this.levelsNeeded() });
+    }
+
+    /** The ticked levels, never empty */
+    get ticked() {
+        return this.prefs.levels(this.targetLevel);
+    }
+
+    /** @returns {number[]} The levels a run has to rate: the held rows' own when they cover the ticked ones */
+    levelsNeeded() {
+        const ticked = this.ticked;
+        return ticked.every((level) => this.ratedLevels?.includes(level)) ? this.ratedLevels : ticked;
     }
 
     /** Feature-registry entry point */
@@ -414,6 +213,7 @@ class CraftEnhanceBoard {
         // No market, no sale, no tax: nothing here to rank for an Iron Cow character
         if (!craftEnhanceAvailable()) return;
         this.initialized = true;
+        void this.prefs.load();
 
         // Volumes are cached uncapped and capped as they are drawn, so a new share only needs a redraw
         this.offShareChange = config.onSettingChange?.('profitCalc_liquidityShare', () => this.panel?.render());
@@ -459,9 +259,14 @@ class CraftEnhanceBoard {
         } finally {
             this.panel = null;
             this.rows = null;
+            this.rowsKey = null;
+            this.ratedLevels = null;
             this.computing = false;
             this.error = null;
             this.dungeon = null;
+            this.opened.clear();
+            this.showHidden = false;
+            this.prefs.clear();
             // Nothing measured for one character is another's
             this.volumes.clear();
             this.volumePending.clear();
@@ -513,13 +318,26 @@ class CraftEnhanceBoard {
         // Not started: the setting is off, or this character has no market
         if (!this.initialized) return;
         this.panel?.show();
+        if (this.rows) void this.retryPrefs();
         this.ensureRows();
+    }
+
+    /** Read the saved choices again when an earlier read failed, and draw what they bring */
+    async retryPrefs() {
+        if (this.prefs.canHide()) return;
+        const generation = this.generation;
+        await this.prefs.load();
+        // A character switch meanwhile starts its own run; a level it brings that is not rated yet starts one here
+        if (generation === this.generation && this.prefs.canHide()) this.panel?.render();
     }
 
     /**
      * The best crafts for one dungeon token, for its tooltip: the window's own rows, filtered to recipes with an input
      * from the token's dungeon. Only finished rows for the current state are used; otherwise the window's normal run
      * is started (or restarted, for stale rows) and the answer is that it is computing.
+     *
+     * Rated at the Target level setting: `row.target` is that level whatever is ticked in the window, and the window's
+     * hides and filters are not read here.
      *
      * Per item, not per hour: the hourly figure is uncapped until the window looks up volume for the rows it shows.
      *
@@ -550,6 +368,10 @@ class CraftEnhanceBoard {
             return { status: 'computing', dungeon, targetLevel, ownedMode };
         }
 
+        const estimatedAtTarget = (row) =>
+            (row.sweep?.find((entry) => entry.level === targetLevel)?.variants ?? []).some(
+                (run) => run.routeInfo?.enhance?.estimatedMaterials?.length > 0
+            );
         const mine = arrangeCraftEnhanceRows(this.rows, { dungeon, sort: 'unit' });
         const top = (level) =>
             mine
@@ -562,9 +384,7 @@ class CraftEnhanceBoard {
                     profitPerUnit: row[level].profitPerUnit,
                     levelMet: row.levelMet,
                     // An input priced only from the game's value estimate: the window marks it, so must a reader
-                    estimated:
-                        (row.estimatedInputs?.length ?? 0) > 0 ||
-                        (level === 'target' && (row.estimatedMaterials?.length ?? 0) > 0),
+                    estimated: (row.estimatedInputs?.length ?? 0) > 0 || (level === 'target' && estimatedAtTarget(row)),
                 }));
         return {
             status: 'ok',
@@ -579,10 +399,13 @@ class CraftEnhanceBoard {
         };
     }
 
-    /** Forget the ranking and cost everything again */
-    recompute() {
+    /**
+     * Forget the ranking and cost everything again.
+     * @param {{keepVolumes?: boolean}} [options] - `keepVolumes` when nothing about the market changed (a level ticked)
+     */
+    recompute({ keepVolumes = false } = {}) {
         clearCraftEnhanceCache();
-        this.volumes.clear();
+        if (!keepVolumes) this.volumes.clear();
         this.volumePending.clear();
         this.generation++;
         this.rows = null;
@@ -599,22 +422,27 @@ class CraftEnhanceBoard {
         if (this.rows || this.computing) return;
         const generation = ++this.generation;
         const isCurrent = () => generation === this.generation;
-        this.rowsKey = this.currentKey();
         this.computing = true;
         this.error = null;
         this.progress = { done: 0, total: 0 };
-        this.panel?.render();
+        this.redraw();
 
         try {
+            // The ticked levels decide what is rated, so they are read first (at once when they already were)
+            await this.prefs.load();
+            if (!isCurrent()) return;
+            this.ratedLevels = [...this.ticked];
+            this.rowsKey = this.currentKey();
             const rows = await rankCraftEnhance({
                 targetLevel: this.targetLevel,
+                levels: this.ratedLevels,
                 ownedMode: this.ownedMode,
                 isCurrent,
                 onProgress: (done, total, partial) => {
                     if (!isCurrent()) return;
                     this.progress = { done, total };
                     this.rows = partial;
-                    this.panel?.render();
+                    this.redraw();
                 },
             });
             // null: superseded while it ran, so these rows are not for what is on screen
@@ -627,7 +455,7 @@ class CraftEnhanceBoard {
         } finally {
             if (isCurrent()) {
                 this.computing = false;
-                this.panel?.render();
+                this.redraw();
             }
         }
     }
@@ -640,6 +468,7 @@ class CraftEnhanceBoard {
     changeSetting(key, value) {
         config.setSettingValue(key, value);
         this.recompute();
+        this.panel?.render();
     }
 
     /**
@@ -664,10 +493,47 @@ class CraftEnhanceBoard {
             });
         }
 
-        body.appendChild(this.drawControls());
+        const root = windowBody();
+        root.append(this.drawControls(), this.drawFilters(), this.drawStatus(), this.drawTable());
+        body.appendChild(root);
+    }
 
-        const status = document.createElement('div');
-        Object.assign(status.style, { color: MUTED, fontSize: '11px' });
+    /**
+     * Redraw what the ranking, a volume or a filter changes, and leave the rest alone: the search box being typed in
+     * (an input method composing Chinese loses its text with the box) and any list that is open.
+     */
+    redraw() {
+        const root = this.panel?.panel;
+        if (!root?.querySelector('[data-ce-table]')) {
+            this.panel?.render();
+            return;
+        }
+        const active = document.activeElement;
+        const replace = (selector, draw) => {
+            const old = root.querySelector(selector);
+            const next = draw();
+            // The keyboard stays on the row, header or level it was on
+            const focus = old.contains(active) ? active.getAttribute('data-ce-focus') : null;
+            old.replaceWith(next);
+            if (!focus) return;
+            const again = [...next.querySelectorAll('[data-ce-focus]')].find(
+                (control) => control.getAttribute('data-ce-focus') === focus
+            );
+            again?.focus({ preventScroll: true });
+        };
+        replace('[data-ce-levels]', () => this.drawLevels());
+        replace('[data-ce-table]', () => this.drawTable());
+        replace('[data-ce-status]', () => this.drawStatus());
+        // A list being picked from closes when it is rebuilt; the next full draw catches up
+        if (!(active?.tagName === 'SELECT' && root.querySelector('[data-ce-filters]').contains(active))) {
+            replace('[data-ce-filters]', () => this.drawFilters());
+        }
+    }
+
+    /** @returns {HTMLElement} What the window is doing, and how its table reads */
+    drawStatus() {
+        const status = element('div', 'mwi-ce-note');
+        status.setAttribute('data-ce-status', 'true');
         if (this.computing) {
             const { done, total } = this.progress;
             status.textContent = total ? `Costing recipes… ${done}/${total}` : 'Costing recipes…';
@@ -675,190 +541,177 @@ class CraftEnhanceBoard {
             status.textContent = `The ranking could not be computed: ${this.error.message}`;
             status.style.color = BAD;
         } else {
+            const label = SORTS.find(([key]) => key === this.sort)?.[1];
             status.textContent =
-                `${OWNED_NOTES[this.ownedMode]} ` +
-                'Enhancing uses your own detected bench and counts its drinks. A "—" is a price that is missing, never a 0.';
+                `Each row is its best ticked level; tap it for the rest. Sorted by ${label}, before the market volume ` +
+                'is counted. "—": a price is missing. "*": see why in the row.';
         }
-        body.appendChild(status);
+        return status;
+    }
 
-        body.appendChild(this.drawTable());
+    /** @returns {HTMLElement} The levels that can be ticked */
+    drawLevels() {
+        const levels = element('div', 'mwi-ce-bar');
+        levels.setAttribute('data-ce-levels', 'true');
+        const target = this.targetLevel;
+        const ticked = this.ticked;
+        const label = element('span', '', 'Levels:');
+        label.style.color = MUTED;
+        levels.appendChild(label);
+        for (const level of [...new Set([...LEVEL_CHOICES, target, ...ticked])].sort((a, b) => a - b)) {
+            const chip = toggleButton(`+${level}`, ticked.includes(level), () => {
+                if (!this.prefs.toggleLevel(level, target)) return;
+                // A level the rows were not rated at needs a run; any other only picks among what is held
+                if (this.rows && !this.computing && this.rowsKey === this.currentKey()) this.redraw();
+                else this.recompute({ keepVolumes: true });
+            });
+            chip.setAttribute('data-ce-level', String(level));
+            chip.setAttribute('data-ce-focus', `level:${level}`);
+            chip.setAttribute('data-panel-control', `craft-enhance-level-${level}`);
+            if (ticked.length === 1 && ticked[0] === level) chip.title = 'One level has to stay ticked';
+            levels.appendChild(chip);
+        }
+        return levels;
     }
 
     /**
      * @returns {HTMLElement}
      */
     drawControls() {
-        const controls = document.createElement('div');
-        Object.assign(controls.style, { display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' });
+        const controls = element('div', 'mwi-ce-bar');
+        controls.appendChild(this.drawLevels());
 
-        const label = (text) => {
-            const span = document.createElement('span');
-            span.textContent = text;
+        const skill = selectField(
+            [['', 'All skills'], ...BUTTON_SKILLS.map((entry) => [entry.skillHrid, entry.label])],
+            this.skillHrid || '',
+            'Skill',
+            (value) => {
+                this.skillHrid = value || null;
+                this.redraw();
+            }
+        );
+        skill.setAttribute('data-ce-skill', 'true');
+        controls.appendChild(skill);
+
+        const search = styleField(document.createElement('input'));
+        search.type = 'text';
+        search.placeholder = 'Filter items…';
+        search.setAttribute('aria-label', 'Filter items');
+        search.value = this.query;
+        search.setAttribute('data-ce-search', 'true');
+        search.setAttribute('data-panel-control', 'craft-enhance-search');
+        search.style.flex = '1 1 120px';
+        search.style.minWidth = '100px';
+        search.addEventListener('input', () => {
+            this.query = search.value;
+            this.redraw();
+        });
+        controls.appendChild(search);
+
+        const on = this.filtersOn();
+        const filters = controlButton(
+            `Filters${on ? ` (${on} on)` : ''} ${this.showFilters ? '▴' : '▾'}`,
+            () => {
+                this.showFilters = !this.showFilters;
+                this.panel?.render();
+            },
+            on > 0
+        );
+        filters.setAttribute('data-ce-filters-toggle', String(on));
+        filters.setAttribute('data-panel-control', 'craft-enhance-filters');
+        filters.setAttribute('aria-expanded', String(this.showFilters));
+        controls.appendChild(filters);
+        return controls;
+    }
+
+    /** @returns {number} How many of the choices inside Filters are changing what the table shows */
+    filtersOn() {
+        return [this.dungeon, this.ownedMode !== OWNED_MODES.MARKET, this.profitableOnly, this.craftableOnly].filter(
+            Boolean
+        ).length;
+    }
+
+    /**
+     * What the Filters button holds. Always in the window, empty while it is closed, so a redraw finds its place.
+     * @returns {HTMLElement}
+     */
+    drawFilters() {
+        const box = element('div', this.showFilters ? 'mwi-ce-card' : '');
+        box.setAttribute('data-ce-filters', String(this.showFilters));
+        if (!this.showFilters) return box;
+        box.style.cssText = 'display: flex; flex-direction: column; gap: 6px;';
+        const render = () => this.panel?.render();
+        const caption = (text) => {
+            const span = element('span', '', text);
             span.style.color = MUTED;
             return span;
         };
 
-        controls.appendChild(label('Enhance to:'));
-        const levelSelect = document.createElement('select');
-        levelSelect.classList.add('toolasha-select');
-        levelSelect.setAttribute('data-ce-level', 'true');
-        this.styleSelect(levelSelect);
-        for (let level = 1; level <= MAX_TARGET_LEVEL; level++) {
-            const option = document.createElement('option');
-            option.value = String(level);
-            option.textContent = `+${level}`;
-            levelSelect.appendChild(option);
-        }
-        levelSelect.value = String(this.targetLevel);
-        levelSelect.addEventListener('change', () =>
-            this.changeSetting(TARGET_LEVEL_SETTING, normalizeTargetLevel(levelSelect.value))
-        );
-        controls.appendChild(levelSelect);
-
-        controls.appendChild(label('Owned drops:'));
-        const owned = this.ownedMode;
-        const modes = [
-            [
-                OWNED_MODES.MARKET,
-                'Sale value',
-                'Count the dungeon drops and token-shop inputs you hold at what they would sell for after tax (the cost of using them); any a recipe needs beyond what you hold are bought at the buy price',
-            ],
-            [
-                OWNED_MODES.BUY,
-                'Buy price',
-                'You buy them all: count each at the buy side of your pricing mode, with no tax, whatever you hold. A token-shop item takes the cheaper of that and its token value.',
-            ],
-            [
-                OWNED_MODES.SUNK,
-                'Sunk (0)',
-                'Count the units you hold at 0 (already owned, not worth selling); any a recipe needs beyond what you hold are bought at the buy price. Rows using held units are badged "sunk".',
-            ],
-        ];
-        for (const [mode, text, title] of modes) {
-            const button = controlButton(text, () => this.changeSetting(OWNED_MODE_SETTING, mode), owned === mode);
-            button.title = title;
-            button.setAttribute('data-ce-owned', mode);
-            controls.appendChild(button);
-        }
-
-        const skillSelect = document.createElement('select');
-        skillSelect.classList.add('toolasha-select');
-        skillSelect.setAttribute('data-ce-skill', 'true');
-        this.styleSelect(skillSelect);
-        skillSelect.style.marginLeft = '8px';
-        const all = document.createElement('option');
-        all.value = '';
-        all.textContent = 'All skills';
-        skillSelect.appendChild(all);
-        for (const skill of BUTTON_SKILLS) {
-            const option = document.createElement('option');
-            option.value = skill.skillHrid;
-            option.textContent = skill.label;
-            skillSelect.appendChild(option);
-        }
-        skillSelect.value = this.skillHrid || '';
-        skillSelect.addEventListener('change', () => {
-            this.skillHrid = skillSelect.value || null;
-            this.panel?.render();
-        });
-        controls.appendChild(skillSelect);
-
-        const dungeonSelect = document.createElement('select');
-        dungeonSelect.classList.add('toolasha-select');
-        dungeonSelect.setAttribute('data-ce-dungeon', 'true');
-        dungeonSelect.title =
-            'Only recipes with an input from this dungeon: a drop, or a shop item bought with its token';
-        this.styleSelect(dungeonSelect);
-        const anyDungeon = document.createElement('option');
-        anyDungeon.value = '';
-        anyDungeon.textContent = 'All dungeons';
-        dungeonSelect.appendChild(anyDungeon);
+        const picks = element('div', 'mwi-ce-bar');
         const dungeons = new Set((this.rows || []).flatMap((row) => row.dungeons || []));
         // Keep the choice listed while the rows that name it are still being costed
         if (this.dungeon) dungeons.add(this.dungeon);
-        for (const name of [...dungeons].sort()) {
-            const option = document.createElement('option');
-            option.value = name;
-            option.textContent = name;
-            dungeonSelect.appendChild(option);
-        }
-        dungeonSelect.value = this.dungeon || '';
-        dungeonSelect.addEventListener('change', () => {
-            this.dungeon = dungeonSelect.value || null;
-            this.panel?.render();
-        });
-        controls.appendChild(dungeonSelect);
-
-        const search = document.createElement('input');
-        search.type = 'text';
-        search.placeholder = 'Filter items…';
-        search.value = this.query;
-        search.setAttribute('data-ce-search', 'true');
-        this.styleSelect(search);
-        search.style.width = '140px';
-        search.addEventListener('input', () => {
-            this.query = search.value;
-            this.redrawTable();
-        });
-        controls.appendChild(search);
-
-        const profitable = controlButton(
-            'Profitable only',
-            () => {
-                this.profitableOnly = !this.profitableOnly;
-                this.panel?.render();
-            },
-            this.profitableOnly
+        const dungeon = selectField(
+            [['', 'All dungeons'], ...[...dungeons].sort().map((name) => [name, name])],
+            this.dungeon || '',
+            'Dungeon an input comes from: a drop, or a shop item bought with its token',
+            (value) => {
+                this.dungeon = value || null;
+                render();
+            }
         );
+        dungeon.setAttribute('data-ce-dungeon', 'true');
+        const profitable = toggleButton('Profitable only', this.profitableOnly, () => {
+            this.profitableOnly = !this.profitableOnly;
+            render();
+        });
         profitable.setAttribute('data-ce-profitable', 'true');
         profitable.title = 'Hide rows that lose money or have any price missing';
-        controls.appendChild(profitable);
-
-        const craftable = controlButton(
-            'Only craftable now',
-            () => {
-                this.craftableOnly = !this.craftableOnly;
-                this.panel?.render();
-            },
-            this.craftableOnly
-        );
+        const craftable = toggleButton('Craftable now', this.craftableOnly, () => {
+            this.craftableOnly = !this.craftableOnly;
+            render();
+        });
         craftable.setAttribute('data-ce-craftable', 'true');
-        controls.appendChild(craftable);
+        picks.append(dungeon, profitable, craftable);
 
-        const spacer = document.createElement('span');
-        spacer.style.flex = '1';
-        controls.appendChild(spacer);
+        const owned = element('div', 'mwi-ce-bar');
+        owned.appendChild(caption('Owned drops:'));
+        for (const [mode, text] of [
+            [OWNED_MODES.MARKET, 'Sale value'],
+            [OWNED_MODES.BUY, 'Buy price'],
+            [OWNED_MODES.SUNK, 'Sunk (0)'],
+        ]) {
+            const button = toggleButton(text, this.ownedMode === mode, () =>
+                this.changeSetting(OWNED_MODE_SETTING, mode)
+            );
+            button.setAttribute('data-ce-owned', mode);
+            owned.appendChild(button);
+        }
 
+        const order = element('div', 'mwi-ce-bar');
+        const sort = selectField(SORTS, this.sort, 'Sort by', (value) => {
+            this.sort = value;
+            this.descending = true;
+            render();
+        });
+        sort.setAttribute('data-ce-sort-by', 'true');
         const recompute = controlButton('Recompute', () => this.recompute());
         recompute.setAttribute('data-ce-recompute', 'true');
         recompute.title = 'Throw the ranking away and cost everything again';
-        controls.appendChild(recompute);
+        order.append(caption('Sort by:'), sort, recompute);
 
-        return controls;
-    }
-
-    /**
-     * @param {HTMLElement} element - A select or input
-     */
-    styleSelect(element) {
-        Object.assign(element.style, {
-            padding: '2px 6px',
-            borderRadius: '4px',
-            border: '1px solid rgba(255,255,255,0.25)',
-            background: GAME_COLORS.background,
-            color: INK,
-            fontSize: '11px',
-        });
-    }
-
-    /** Replace just the table, so typing in the filter box does not rebuild the box being typed in */
-    redrawTable() {
-        const old = this.panel?.panel?.querySelector('[data-ce-table]');
-        if (!old) {
-            this.panel?.render();
-            return;
+        for (const button of [profitable, craftable, ...owned.querySelectorAll('button'), recompute]) {
+            button.setAttribute('data-ce-focus', `filter:${button.textContent.replace('✓ ', '')}`);
+            button.setAttribute('data-panel-control', button.getAttribute('data-ce-focus'));
         }
-        old.replaceWith(this.drawTable());
+        box.append(
+            picks,
+            owned,
+            element('div', 'mwi-ce-note', OWNED_NOTES[this.ownedMode]),
+            order,
+            element('div', 'mwi-ce-note', 'Enhancing uses your own detected bench and counts its drinks.')
+        );
+        return box;
     }
 
     /**
@@ -870,7 +723,7 @@ class CraftEnhanceBoard {
         this.redrawQueued = true;
         queueMicrotask(() => {
             this.redrawQueued = false;
-            if (generation === this.generation && this.panel) this.redrawTable();
+            if (generation === this.generation && this.panel) this.redraw();
         });
     }
 
@@ -880,17 +733,19 @@ class CraftEnhanceBoard {
      */
     requestVolumes(visible) {
         const generation = this.generation;
-        const target = this.targetLevel;
-        for (const row of visible.slice(0, VOLUME_ROWS)) {
-            // The target's, and every level Best considers (+0 and the item's breakpoints)
-            for (const level of new Set([target, ...(row.candidateLevels || [])])) {
+        const ticked = this.ticked;
+        visible.forEach((row, index) => {
+            const open = this.opened.has(row.actionHrid);
+            // +0 is only in the opened row, so only that asks for it
+            const levels = open ? [0, ...ticked] : index < VOLUME_ROWS ? ticked : [];
+            for (const level of levels) {
                 const key = `${row.itemHrid}:${level}`;
                 if (this.volumes.has(key) || this.volumePending.has(key)) continue;
                 const token = {};
                 this.volumePending.set(key, token);
                 this.loadVolume(key, row.itemHrid, level, token, generation);
             }
-        }
+        });
     }
 
     /**
@@ -916,53 +771,47 @@ class CraftEnhanceBoard {
     }
 
     /**
-     * @param {string} key - Sort key
-     * @param {string} label - Header text
-     * @param {string} align - Alignment
-     * @returns {HTMLTableCellElement}
+     * The row as the window ranks it: `target` is its best ticked level before the market volume is counted, so rows
+     * do not change places as volumes arrive. With no ticked level priced it is the lowest one, which says why.
+     * @param {Object} row - A ranking row
+     * @param {number[]} ticked - The ticked levels
+     * @returns {Object}
      */
-    headerCell(key, label, align) {
-        const th = document.createElement('th');
-        const sortable = Boolean(key);
-        const arrow = sortable && this.sort === key ? (this.descending ? ' ▼' : ' ▲') : '';
-        th.textContent = label + arrow;
-        th.style.cssText = `padding: 4px 6px; text-align: ${align}; color: ${MUTED}; font-weight: 500; white-space: nowrap;${
-            sortable ? ' cursor: pointer;' : ''
-        }`;
-        if (sortable) {
-            th.setAttribute('data-ce-sort', key);
-            th.addEventListener('click', () => {
-                if (this.sort === key) this.descending = !this.descending;
-                else {
-                    this.sort = key;
-                    this.descending = true;
-                }
-                this.panel?.render();
-            });
+    rankedRow(row, ticked) {
+        let best = null;
+        for (const level of ticked) {
+            const entry = (row.sweep || []).find((candidate) => candidate.level === level);
+            if (!entry) continue;
+            const full = entry.status === 'ok' && Number.isFinite(entry.profitPerHour);
+            if (best === null || (full && !(best.profitPerHour >= entry.profitPerHour))) best = entry;
         }
-        return th;
+        return { ...row, target: best ?? row.target };
     }
 
     /**
      * @returns {HTMLElement}
      */
     drawTable() {
-        const wrap = document.createElement('div');
+        const wrap = element('div');
         wrap.setAttribute('data-ce-table', 'true');
-        wrap.style.overflow = 'auto';
 
-        const arranged = arrangeCraftEnhanceRows(this.rows || [], {
-            sort: this.sort,
-            descending: this.descending,
-            profitableOnly: this.profitableOnly,
-            craftableOnly: this.craftableOnly,
-            skillHrid: this.skillHrid,
-            dungeon: this.dungeon,
-            query: this.query,
-        });
+        const ticked = this.ticked;
+        const hidden = new Set(this.prefs.hiddenItems(HIDDEN_VIEW));
+        const arranged = arrangeCraftEnhanceRows(
+            (this.rows || []).filter((row) => !hidden.has(row.itemHrid)).map((row) => this.rankedRow(row, ticked)),
+            {
+                sort: this.sort,
+                descending: this.descending,
+                profitableOnly: this.profitableOnly,
+                craftableOnly: this.craftableOnly,
+                skillHrid: this.skillHrid,
+                dungeon: this.dungeon,
+                query: this.query,
+            }
+        );
 
         if (!arranged.length) {
-            const empty = document.createElement('div');
+            const empty = element('div');
             empty.style.cssText = `color: ${MUTED}; padding: 16px; text-align: center;`;
             empty.textContent = this.computing
                 ? 'Costing recipes…'
@@ -970,208 +819,183 @@ class CraftEnhanceBoard {
                   ? 'No recipes match'
                   : 'No recipe of yours takes a dungeon drop or token-shop item and makes gear that can be enhanced';
             wrap.appendChild(empty);
-            return wrap;
+        } else {
+            const shown = arranged.slice(0, MAX_ROWS);
+            if (!this.computing) this.requestVolumes(shown);
+            wrap.appendChild(
+                headerLine(COLUMNS, {
+                    sort: this.sort,
+                    descending: this.descending,
+                    onSort: (key) => {
+                        if (this.sort === key) this.descending = !this.descending;
+                        else {
+                            this.sort = key;
+                            this.descending = true;
+                        }
+                        this.redraw();
+                    },
+                })
+            );
+            shown.forEach((row, index) => wrap.appendChild(this.drawRow(row, index, ticked)));
+            if (arranged.length > MAX_ROWS) {
+                wrap.appendChild(
+                    element('div', 'mwi-ce-note', `Showing top ${MAX_ROWS} of ${arranged.length} recipes`)
+                );
+            }
         }
 
-        const shown = arranged.slice(0, MAX_ROWS);
-        if (!this.computing) this.requestVolumes(shown);
-        const target = this.targetLevel;
-
-        const table = document.createElement('table');
-        table.style.cssText = 'width: 100%; border-collapse: collapse; font-size: 11px;';
-
-        const thead = document.createElement('thead');
-        const head = document.createElement('tr');
-        head.style.borderBottom = '1px solid rgba(255,255,255,0.2)';
-        const columns = [
-            [null, '#', 'center'],
-            [null, 'Item', 'left'],
-            [null, 'Lvl', 'center'],
-            ['craft', 'Craft cost', 'right'],
-            [null, `Enhance to +${target}`, 'right'],
-            [null, `Sale +${target} (after tax)`, 'right'],
-            ['unit', `Profit/item +${target}`, 'right'],
-            ['hour', `Profit/hr +${target}`, 'right'],
-            [null, 'Profit/item +0', 'right'],
-            ['base', 'Profit/hr +0', 'right'],
-            [null, 'Best level', 'right'],
-            ['craftXp', 'Craft XP/hr', 'right'],
-            ['enhanceXp', 'Enhance XP/hr', 'right'],
-            [null, `Vol/day +${target}`, 'right'],
-            [null, 'Data', 'left'],
-        ];
-        for (const [key, label, align] of columns) head.appendChild(this.headerCell(key, label, align));
-        thead.appendChild(head);
-        table.appendChild(thead);
-
-        const tbody = document.createElement('tbody');
-        shown.forEach((row, index) => tbody.appendChild(this.drawRow(row, index, target)));
-        table.appendChild(tbody);
-        wrap.appendChild(table);
-
-        if (arranged.length > MAX_ROWS) {
-            const more = document.createElement('div');
-            more.style.cssText = `color: ${MUTED}; text-align: center; padding: 6px; font-size: 11px;`;
-            more.textContent = `Showing top ${MAX_ROWS} of ${arranged.length} recipes`;
-            wrap.appendChild(more);
-        }
+        if (hidden.size > 0) wrap.appendChild(this.drawHidden([...hidden]));
         return wrap;
     }
 
     /**
-     * @param {Object} row - A ranking row
-     * @param {number} index - Position
-     * @param {number} target - The target level
-     * @returns {HTMLTableRowElement}
+     * @param {string[]} hidden - The hidden items
+     * @returns {HTMLElement}
      */
-    drawRow(row, index, target) {
-        const tr = document.createElement('tr');
-        tr.setAttribute('data-ce-row', row.actionHrid);
-        tr.style.cssText = 'border-bottom: 1px solid rgba(255,255,255,0.07); cursor: pointer;';
-        tr.title = `${row.actionName} (${row.skillLabel}) — click to open the action`;
-        tr.addEventListener('mouseenter', () => (tr.style.background = 'rgba(255,255,255,0.05)'));
-        tr.addEventListener('mouseleave', () => (tr.style.background = ''));
-        tr.addEventListener('click', () => {
-            if (!navigateToAction(row.actionHrid)) navigateToItem(row.itemHrid);
+    drawHidden(hidden) {
+        const names = new Map((this.rows || []).map((row) => [row.itemHrid, row.itemName]));
+        return hiddenFoot({
+            items: hidden.map((itemHrid) => ({
+                itemHrid,
+                itemName: names.get(itemHrid) ?? itemHrid.split('/').pop().replace(/_/g, ' '),
+            })),
+            open: this.showHidden,
+            onToggle: () => {
+                this.showHidden = !this.showHidden;
+                this.redraw();
+            },
+            onShow: (itemHrids) => {
+                this.prefs.setHidden(HIDDEN_VIEW, itemHrids, false);
+                this.redraw();
+            },
         });
+    }
 
-        const t = row.target;
-        const b = row.base;
+    /**
+     * @param {Object} row - A row from {@link rankedRow}
+     * @param {number} index - Position
+     * @param {number[]} ticked - The ticked levels
+     * @returns {HTMLElement}
+     */
+    drawRow(row, index, ticked) {
+        const open = this.opened.has(row.actionHrid);
+        const volumeOf = (level) => this.volumes.get(`${row.itemHrid}:${level}`);
+        // Held to what the market trades at each level: the run, and the level, that earn most then
+        const { best, entries } = bestLevelByVolume(row.sweep || [], ticked, volumeOf);
+        const ranked = row.target;
+        const level = best?.level ?? ranked.level;
+        const shown = best?.entry ?? ranked;
+        const cap = best?.cap ?? null;
+        const uncapped = entries.find((item) => item.level === level);
+        const uncappedHour = (row.sweep || []).find((entry) => entry.level === level)?.profitPerHour ?? null;
+        const held = Boolean(cap) && (cap.capped || cap.profitPerHour !== uncappedHour);
+        const volume = volumeOf(level);
+        const asked = open || index < VOLUME_ROWS;
 
-        tr.appendChild(cell(index + 1, { textAlign: 'center', color: MUTED }));
-
-        const name = cell('', { color: '#93c5fd' });
-        name.appendChild(itemLabel(row.itemHrid, row.itemName));
-        if (row.sunkInputs.length > 0) {
-            const badge = document.createElement('span');
-            badge.textContent = ' sunk';
-            badge.setAttribute('data-ce-sunk', 'true');
-            badge.style.cssText = `color: ${WARN}; font-size: 10px;`;
-            badge.title = `The units you hold are counted at 0 because the Sunk switch is on: ${row.sunkInputs
-                .map((hrid) => hrid.split('/').pop().replace(/_/g, ' '))
-                .join(', ')}`;
-            name.appendChild(badge);
-        }
-        tr.appendChild(name);
-
-        const level = cell(row.levelMet ? row.requiredLevel : `${row.requiredLevel} ✗`, {
-            textAlign: 'center',
-            color: row.levelMet ? MUTED : BAD,
-        });
-        level.title = row.levelMet
-            ? `Requires ${row.requiredLevel}, you are ${row.level}`
-            : `Requires ${row.requiredLevel}, you are ${row.level} — not craftable yet`;
-        tr.appendChild(level);
-
-        // Held to a measured volume, +N reports the best variant after the cap, the same one the Best cell uses. When
-        // that is not the uncapped winner every +N cell of the row describes the chosen run, marked as capped.
-        const targetEntry = (row.sweep || []).find((entry) => entry.level === target) || null;
-        const targetVolume = this.volumes.get(`${row.itemHrid}:${target}`);
-        const targetChoice = targetEntry ? capBestVariant(targetEntry, targetVolume) : null;
-        const switched = Boolean(targetChoice?.entry.routeInfo) && targetChoice.entry.winner === false;
-        const uncappedT = t;
-        const shownT = switched ? { ...t, ...targetChoice.entry } : t;
-        const shownRow = switched ? { ...row, route: targetChoice.entry.routeInfo } : row;
-        const markSwitched = (td) => {
-            if (!switched) return td;
-            td.style.color = MUTED;
-            td.setAttribute('data-ce-capped', 'true');
-            td.title = [td.title, 'Shown for the route that earns most once the market volume is counted.']
-                .filter(Boolean)
-                .join('\n');
-            return td;
-        };
-        // A full hourly figure nothing will hold to the market says so
-        const markNotAsked = (td, volumeAt) => {
-            if (index >= VOLUME_ROWS && !volumeAt && !td.title) td.title = NOT_LOOKED_UP_NOTE;
-            return td;
-        };
-        const inputNote = shownT.unpricedInputs.length
-            ? `No price for: ${shownT.unpricedInputs.map((input) => input.itemHrid.split('/').pop().replace(/_/g, ' ')).join(', ')}`
-            : '';
-        const craftCell = goldCell(shownT.craftCostPerUnit, inputNote, false);
-        // What the stack covers, for a cost that rests on held units: the next craft, not every craft of the hour
-        const heldLines = (row.heldInputs || [])
-            .filter((input) => input.held > 0)
-            .map((input) => {
-                return (
-                    `${input.itemHrid.split('/').pop().replace(/_/g, ' ')}: holds ${Math.round(input.stock * 100) / 100}, ` +
-                    `an hour of crafts needs ${Math.round(input.needed * 100) / 100} ` +
-                    `(${Math.round(input.bought * 100) / 100} bought); the stock is spread over that hour`
-                );
-            });
-        if (heldLines.length > 0 && shownT.craftCostPerUnit !== null) craftCell.title = heldLines.join('\n');
-        tr.appendChild(markSwitched(craftCell));
-        const enhanceCell = goldCell(
-            shownT.enhanceCost,
-            'The enhancement run could not be priced (a material or protection has no price)',
-            false
-        );
-        if (
-            (shownRow.route?.route === 'refine-base' || shownRow.route?.route === 'held-base') &&
-            shownT.enhanceCost !== null
-        ) {
-            const via = document.createElement('span');
-            via.textContent =
-                shownRow.route.route === 'held-base'
-                    ? ` via held +${shownRow.route.heldBase?.level} base`
-                    : ' via base';
-            via.setAttribute('data-ce-route', shownRow.route.route);
-            via.style.cssText = `color: ${MUTED}; font-size: 10px;`;
-            enhanceCell.appendChild(via);
-        }
-        const routeNote = [routeTooltip(shownRow, target), planTooltip(shownRow), selfCopyTooltip(shownRow)]
-            .filter(Boolean)
-            .join('\n');
-        if (routeNote) enhanceCell.title = routeNote;
-        tr.appendChild(markSwitched(enhanceCell));
-        tr.appendChild(markSwitched(goldCell(shownT.saleAfterTax, `No real sell quote at +${target}`, false)));
-        tr.appendChild(markSwitched(goldCell(shownT.profitPerUnit, reasonText(shownT))));
-        tr.appendChild(markNotAsked(profitPerHourCell(uncappedT, targetVolume, target, targetEntry), targetVolume));
-        tr.appendChild(goldCell(b.profitPerUnit, reasonText(b)));
-        // +0 is one of Best's candidate levels, so its volume is looked up too; until it lands +0 stays uncapped
-        const baseVolume = this.volumes.get(`${row.itemHrid}:0`);
-        tr.appendChild(markNotAsked(profitPerHourCell(b, baseVolume, 0), baseVolume));
-        tr.appendChild(bestLevelCell(row, (lvl) => this.volumes.get(`${row.itemHrid}:${lvl}`)));
-        tr.appendChild(markSwitched(goldCell(shownT.craftXpPerHour, 'Not known', false)));
-        tr.appendChild(markSwitched(goldCell(shownT.enhanceXpPerHour, 'Not known', false)));
-
-        const volume = this.volumes.get(`${row.itemHrid}:${target}`);
-        const notAsked = !volume && index >= VOLUME_ROWS;
-        const volumeCell = !volume
-            ? cell(notAsked ? '?' : '…', { textAlign: 'right', color: MUTED })
-            : volume.known
-              ? cell(formatKMB(Math.round(volume.unitsPerDay)), { textAlign: 'right' })
-              : cell('?', { textAlign: 'right', color: MUTED });
-        const volumeState = volume ? (volume.known ? 'known' : 'unknown') : notAsked ? 'not-asked' : 'pending';
-        volumeCell.setAttribute('data-ce-volume', volumeState);
-        volumeCell.title = !volume
-            ? notAsked
-                ? NOT_LOOKED_UP_NOTE
-                : 'Looking up traded volume'
-            : volume.known
-              ? `About ${Math.round(volume.unitsPerDay)} traded a day at +${target}; hourly figures assume you ` +
-                `sell ${shareText()} of it`
-              : 'Traded volume could not be measured (not a measured 0)';
-        tr.appendChild(volumeCell);
-
-        const flags = [...new Set([...t.reasons, ...b.reasons])];
-        const labels = flags.map((reason) => REASON_LABELS[reason] || reason);
-        // An input priced from the game's value estimate is usable but not a live order
-        const estimated = Boolean(row.estimatedInputs?.length || row.estimatedMaterials?.length);
-        if (estimated) labels.push('price estimated');
-        const data = cell(labels.join(', '), { color: labels.length ? WARN : MUTED });
-        data.setAttribute('data-ce-data', flags.length ? 'unpriced' : estimated ? 'estimated' : 'ok');
-        data.title = [
-            ...row.notes,
-            reasonText(t) ? `+${target}: ${reasonText(t)}` : '',
-            reasonText(b) ? `+0: ${reasonText(b)}` : '',
+        const marks = figureMarks(row, shown);
+        const cost =
+            Number.isFinite(shown.craftCostPerUnit) && Number.isFinite(shown.enhanceCost)
+                ? shown.craftCostPerUnit + shown.enhanceCost
+                : null;
+        const missing = reasonText(shown);
+        const why = [
+            held ? cappedNote(shown, volume, cap, level, uncappedHour) : '',
+            !volume && !asked ? NOT_LOOKED_UP_NOTE : '',
+            uncapped && marks.profit ? 'Rests on an estimated, partial or sunk figure: open the row.' : '',
         ]
             .filter(Boolean)
             .join('\n');
-        tr.appendChild(data);
+        const figures = [
+            goldFigure('cost', cost, { marked: marks.cost, why: missing }),
+            goldFigure('sale', shown.saleAfterTax, { why: missing }),
+            goldFigure('hour', best ? best.profitPerHour : null, {
+                signed: true,
+                marked: held || marks.profit,
+                muted: held,
+                why: best ? why : missing,
+            }),
+            volumeFigure('volume', volume, asked),
+        ];
 
-        return tr;
+        // A ticked level nobody can price could be the better one: the level says that it was not compared
+        const unrated = entries.filter((item) => item.entry.status !== 'ok').map((item) => `+${item.level}`);
+        const sorted = SORTS.find(([key]) => key === this.sort);
+        const extra = COLUMNS.some((column) => column.key === this.sort) || !sorted ? '' : this.sortNote(row, sorted);
+        return itemRow({
+            id: row.actionHrid,
+            itemHrid: row.itemHrid,
+            itemName: row.itemName,
+            note: [row.levelMet ? '' : `✗ needs ${row.requiredLevel}`, extra].filter(Boolean).join(' · '),
+            noteBad: !row.levelMet,
+            levelText: `+${level}${best && unrated.length ? '*' : ''}`,
+            levelWhy: best && unrated.length ? `No full figure at ${unrated.join(', ')}` : '',
+            columns: COLUMNS,
+            figures,
+            open,
+            onToggle: () => {
+                if (open) this.opened.delete(row.actionHrid);
+                else this.opened.add(row.actionHrid);
+                this.redraw();
+            },
+            onHide: this.prefs.canHide()
+                ? () => {
+                      this.prefs.setHidden(HIDDEN_VIEW, [row.itemHrid], true);
+                      this.redraw();
+                  }
+                : null,
+            details: () => this.drawDetails(row, ticked, best?.level ?? null),
+        });
+    }
+
+    /**
+     * The figure the table is sorted by, when no column shows it.
+     * @param {Object} row - A row from {@link rankedRow}
+     * @param {[string, string]} sorted - The sort's key and label
+     * @returns {string}
+     */
+    sortNote(row, [key, label]) {
+        const value = {
+            unit: row.target.profitPerUnit,
+            craft: row.target.craftCostPerUnit,
+            craftXp: row.target.craftXpPerHour,
+            enhanceXp: row.target.enhanceXpPerHour,
+            base: row.base?.profitPerHour,
+        }[key];
+        return `${label} ${goldText(value)}`;
+    }
+
+    /**
+     * @param {Object} row - A row from {@link rankedRow}
+     * @param {number[]} ticked - The ticked levels
+     * @param {number|null} bestLevel - The level the closed row shows
+     * @returns {HTMLElement}
+     */
+    drawDetails(row, ticked, bestLevel) {
+        const box = element('div');
+        box.style.cssText = 'display: flex; flex-direction: column; gap: 6px; padding: 4px 0 10px;';
+        const cards = element('div', 'mwi-ce-cards');
+        for (const level of [0, ...ticked]) {
+            const entry = (row.sweep || []).find((candidate) => candidate.level === level);
+            if (!entry) continue;
+            const details = levelDetails(row, entry, this.volumes.get(`${row.itemHrid}:${level}`));
+            const title = `+${level}${level === bestLevel ? ' · best ticked' : level === 0 ? ' · not enhanced' : ''}`;
+            cards.appendChild(levelCard({ ...details, title }));
+        }
+        const go = controlButton('Open the recipe', () => {
+            if (!navigateToAction(row.actionHrid)) navigateToItem(row.itemHrid);
+        });
+        go.setAttribute('data-ce-open-recipe', row.actionHrid);
+        go.style.alignSelf = 'flex-start';
+        box.append(
+            cards,
+            ...noteLines([
+                ...rowNotes(row),
+                `Hourly figures assume you sell ${shareText()} of what trades.`,
+                bestLevel === null ? 'No ticked level has a full figure.' : '',
+            ]),
+            go
+        );
+        return box;
     }
 }
 

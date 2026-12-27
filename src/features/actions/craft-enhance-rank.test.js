@@ -1658,9 +1658,10 @@ describe('the sweep from +0 to the target and its best level', () => {
         expect(built.sweep.map((entry) => entry.level)).toEqual([0, 5]);
     });
 
-    test('levels at or above the target, or below 1, are ignored: the target is rated once', () => {
+    test('levels above the target are rated too; the target itself is rated once and one below 1 is ignored', () => {
         const built = swept([spec(0, 999, run(1)), spec(5, 999, run(1)), spec(7, 999, run(1)), spec(2, 260, run(20))]);
-        expect(built.sweep.map((entry) => entry.level)).toEqual([0, 2, 5]);
+        expect(built.sweep.map((entry) => entry.level)).toEqual([0, 2, 5, 7]);
+        expect(built.target.level).toBe(5);
     });
 });
 
