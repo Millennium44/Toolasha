@@ -670,6 +670,28 @@ describe('a backup restored in one tab, with another open', () => {
         expect(await frozen.storage.set('other', 'memory', 'settings', true)).toBe(false);
     }, 10_000);
 
+    test('a restoring tab that dies while this one has no connection does not get its data saved over later', async () => {
+        const other = await openTab();
+        const told = vi.fn();
+        other.storage.restoreTabs.onRestored(told);
+        const mine = await openTab();
+        const session = await mine.storage.restoreTabs.announce(['settings']);
+        await vi.waitFor(() => expect(other.storage.restoreTabs._theirs.size).toBe(1));
+        const [id] = other.storage.restoreTabs._theirs.keys();
+        await session.writing('settings', ['k']);
+        fake.data.set('k', 'backup');
+        // The browser dropped the connection, and it does not come back while the record is asked for
+        other.storage.db = null;
+        other.storage._dbNulledReason = 'onclose';
+        other.storage._lastReconnectFailureAt = Date.now();
+        await other.storage.restoreTabs._giveUpOn(id);
+        expect(told).toHaveBeenCalledTimes(1);
+        // It comes back after that
+        connect(other.storage);
+        expect(await other.storage.set('k', 'memory', 'settings', true)).toBe(false);
+        expect(fake.data.get('k')).toBe('backup');
+    });
+
     test('a record left in the earlier shape is still read', async () => {
         const frozen = await openTab();
         await frozen.storage.closeForTeardown();

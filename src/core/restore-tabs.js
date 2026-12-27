@@ -72,6 +72,8 @@ export class RestoreTabs {
         this._own = null;
         /** Other tabs' restores this one holds its writes for, by id */
         this._theirs = new Map();
+        /** Every store there is, as of the last time there was a connection to ask */
+        this._stores = [];
         /** When a restore this page was closed in the middle of began, as far as it heard; null when none */
         this._cutOffSince = null;
         this._reload = false;
@@ -104,6 +106,7 @@ export class RestoreTabs {
 
     /** Start hearing other tabs' restores, and ask whether one is running. */
     listen() {
+        this._everyStore();
         if (this._open()) this._post({ type: 'hello' });
     }
 
@@ -135,11 +138,23 @@ export class RestoreTabs {
      * @returns {Promise<void>}
      */
     async catchUp(since) {
-        const stores = Array.from(this._storage.db?.objectStoreNames ?? []);
+        const stores = this._everyStore();
         this.listen();
         if (this._blind) return;
         if (this._channel && (await this._mayBeRunning())) await new Promise((r) => setTimeout(r, this.hearMs));
         if (await this._latchRecorded(() => Math.min(since, this._cutOffSince ?? since), stores)) this._tell();
+    }
+
+    /**
+     * A page whose connection is gone still names them all: an empty list would latch nothing, and what a dead tab
+     * restored would be saved over once the connection is back.
+     * @returns {Array<string>} Every store there is, as far as this page has seen
+     * @private
+     */
+    _everyStore() {
+        const names = Array.from(this._storage.db?.objectStoreNames ?? []);
+        if (names.length > 0) this._stores = names;
+        return this._stores;
     }
 
     /**
@@ -373,7 +388,7 @@ export class RestoreTabs {
         if (!theirs || theirs.asking) return;
         theirs.asking = true;
         try {
-            const stores = Array.from(this._storage.db?.objectStoreNames ?? []);
+            const stores = this._everyStore();
             // Closed meanwhile, it is no longer held for, and a page that comes back asks from when it began
             await this._latchRecorded(() => theirs.since, stores);
         } catch (error) {
