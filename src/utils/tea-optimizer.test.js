@@ -544,6 +544,20 @@ describe('getTeaBuffDescription', () => {
         expect(getTeaBuffDescription('/items/ultra_milking_tea', 0)).toBe('+8 milking');
     });
 
+    test('describes Catalytic Tea, whose success buff arrives as a ratioBoost', () => {
+        state.gameData = {
+            itemDetailMap: {
+                '/items/catalytic_tea': {
+                    consumableDetail: {
+                        buffs: [{ typeHrid: '/buff_types/alchemy_success', ratioBoost: 0.05, flatBoost: 0 }],
+                    },
+                },
+            },
+        };
+        expect(getTeaBuffDescription('/items/catalytic_tea', 0)).toBe('+5% success');
+        expect(getTeaBuffDescription('/items/catalytic_tea', 0.2)).toContain('+6% success');
+    });
+
     test('joins multiple buffs with a comma', () => {
         state.gameData = {
             itemDetailMap: {
