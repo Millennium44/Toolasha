@@ -213,6 +213,22 @@ describe('capProfitRate', () => {
         expect(limit.throttle).toBeLessThan(1);
     });
 
+    test('a bought item that never traded is said so in words', async () => {
+        history.rows['/items/essence'] = tradedAt(0);
+        history.rows['/items/milk'] = tradedAt(24);
+        const boughtAt = (itemHrid) =>
+            capProfitRate({
+                goldPerHour: 1000,
+                sells: [],
+                buys: [{ itemHrid, enhancementLevel: 10, unitsPerHour: 5 }],
+            });
+
+        const never = await boughtAt('/items/essence');
+        expect(never.limit.detail).toContain('Essence +10 has not traded, and you are not the only buyer');
+        const some = await boughtAt('/items/milk');
+        expect(some.limit.detail).toMatch(/Milk \+10 trades ~\d+\/day, and you are not the only buyer/);
+    });
+
     test('a liquid market leaves the rate exactly as quoted', async () => {
         history.rows['/items/milk'] = tradedAt(1_000_000);
 

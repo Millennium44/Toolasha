@@ -411,11 +411,12 @@ function boundAnswer(raw, sell, sellAlone, buy, market) {
     if (buy.binding && (buy.pace < sellAlone || !sell?.binding)) {
         const { binding } = buy;
         const velocity = market.describeVelocity(binding.volume);
+        const traded = binding.volume?.unitsPerDay > 0 ? `trades ${velocity}` : velocity;
         const name = market.soldName(binding);
         const held = Number(binding.held) || 0;
         const level = binding.enhancementLevel > 0 ? ` +${binding.enhancementLevel}` : '';
         const detail =
-            `${name}${level} trades ${velocity}, and you are not the only buyer; this uses about ` +
+            `${name}${level} ${traded}, and you are not the only buyer; this uses about ` +
             `${formatKMB(Math.round(binding.unitsPerHour))} an hour` +
             (held > 0 ? ` (your ${formatKMB(held)} held are counted over a day of running)` : '') +
             '.' +
