@@ -1,6 +1,8 @@
 /**
  * Craft & Enhance window
  *
+ * Two tables. "Enhance & decompose" is `enhance-decompose-view.js`; the first one, and what both share, is here.
+ *
  * Gear whose recipe takes dungeon drops or dungeon-token shop items, crafted, enhanced and sold. One row per
  * recipe, at the ticked level that earns most an hour; opening the row shows +0 and every ticked level, with what
  * each figure is made of.
@@ -59,6 +61,12 @@ import {
 import { LEVEL_CHOICES, createCraftEnhancePrefs } from './craft-enhance-prefs.js';
 import { cappedNote, figureMarks, levelDetails, reasonText, rowNotes, shareText } from './craft-enhance-details.js';
 import {
+    DECOMPOSE_COLUMNS,
+    DECOMPOSE_HIDDEN_VIEW,
+    DECOMPOSE_ORDERS,
+    EnhanceDecomposeView,
+} from './enhance-decompose-view.js';
+import {
     BAD,
     MUTED,
     controlButton,
@@ -85,6 +93,13 @@ export const OPEN_BUTTON_CLASS = 'mwi-craft-enhance-open';
 const PANEL_ID = 'craft-enhance';
 /** The command palette entry's name */
 const COMMAND_NAME = 'Craft & Enhance';
+/** The second table's own entry */
+const DECOMPOSE_COMMAND_NAME = 'Enhance & Decompose';
+/** The two tables */
+const VIEWS = [
+    ['craft', 'Craft & enhance'],
+    ['decompose', 'Enhance & decompose'],
+];
 const MAX_ROWS = 100;
 /** Rows whose volume is looked up; the rest are off the first screen */
 const VOLUME_ROWS = 40;
@@ -173,6 +188,14 @@ class CraftEnhanceBoard {
         this.showFilters = false;
         /** Ticked levels and hidden items */
         this.prefs = createCraftEnhancePrefs({ onChange: () => this.redraw() });
+        /** Which table is shown */
+        this.view = 'craft';
+        this.decompose = new EnhanceDecomposeView({
+            ticked: () => this.ticked,
+            ready: () => this.prefs.load(),
+            redraw: () => this.redraw(),
+            redrawStatus: () => this.redrawStatus(),
+        });
     }
 
     /** The target level in force */
@@ -239,7 +262,12 @@ class CraftEnhanceBoard {
         registerCommand({
             name: COMMAND_NAME,
             hint: 'Gear from dungeon drops and token-shop items, crafted, enhanced and sold',
-            run: () => this.open(),
+            run: () => this.open('craft'),
+        });
+        registerCommand({
+            name: DECOMPOSE_COMMAND_NAME,
+            hint: 'Gear enhanced and then decomposed: net and XP an hour',
+            run: () => this.open('decompose'),
         });
     }
 
@@ -248,6 +276,8 @@ class CraftEnhanceBoard {
         try {
             this.generation++;
             unregisterCommand(COMMAND_NAME);
+            unregisterCommand(DECOMPOSE_COMMAND_NAME);
+            this.decompose.clear();
             this.unregisterTitleObserver?.();
             this.unregisterTitleObserver = null;
             this.offShareChange?.();
@@ -302,7 +332,7 @@ class CraftEnhanceBoard {
         button.addEventListener('click', (event) => {
             event.preventDefault();
             event.stopPropagation();
-            this.open();
+            this.open('craft');
         });
         const controlsRow = titleElement.querySelector(':scope > #mwi-action-controls');
         if (controlsRow) {
@@ -313,13 +343,21 @@ class CraftEnhanceBoard {
         titleElement.insertBefore(button, skillName || null);
     }
 
-    /** Show the window, computing the ranking if it is not already known */
-    open() {
+    /**
+     * Show the window, computing the ranking if it is not already known
+     * @param {string} [view] - The table to show; the one last shown by default
+     */
+    open(view = this.view) {
         // Not started: the setting is off, or this character has no market
         if (!this.initialized) return;
+        this.view = view;
+        const known = this.rows || this.decompose.rows;
         this.panel?.show();
-        if (this.rows) void this.retryPrefs();
-        this.ensureRows();
+        if (known) void this.retryPrefs();
+        // A window that was already open still shows the other table
+        const drawn = this.panel?.panel?.querySelector('[data-ce-views]')?.getAttribute('data-ce-views');
+        if (drawn && drawn !== view) this.panel.render();
+        if (view === 'craft') this.ensureRows();
     }
 
     /** Read the saved choices again when an earlier read failed, and draw what they bring */
@@ -362,7 +400,7 @@ class CraftEnhanceBoard {
         if (this.error && !this.computing) return { status: 'error', dungeon };
         if (!this.rows || this.computing || this.rowsKey !== this.currentKey()) {
             if (!this.computing) {
-                if (this.rows) this.recompute();
+                if (this.rows) this.recomputeCraft();
                 else this.ensureRows();
             }
             return { status: 'computing', dungeon, targetLevel, ownedMode };
@@ -404,6 +442,20 @@ class CraftEnhanceBoard {
      * @param {{keepVolumes?: boolean}} [options] - `keepVolumes` when nothing about the market changed (a level ticked)
      */
     recompute({ keepVolumes = false } = {}) {
+        if (this.view === 'decompose') this.recomputeDecompose({ keepVolumes });
+        else this.recomputeCraft({ keepVolumes });
+    }
+
+    /** Forget the "Enhance & decompose" ranking and cost it again */
+    recomputeDecompose({ keepVolumes }) {
+        if (!keepVolumes) this.volumes.clear();
+        this.decompose.clear();
+        this.decompose.ensure();
+        this.redraw();
+    }
+
+    /** Forget this table's ranking and cost it again; the token tooltip asks for it whichever table is shown */
+    recomputeCraft({ keepVolumes = false } = {}) {
         clearCraftEnhanceCache();
         if (!keepVolumes) this.volumes.clear();
         this.volumePending.clear();
@@ -442,7 +494,7 @@ class CraftEnhanceBoard {
                     if (!isCurrent()) return;
                     this.progress = { done, total };
                     this.rows = partial;
-                    this.redraw();
+                    if (this.view === 'craft') this.redraw();
                 },
             });
             // null: superseded while it ran, so these rows are not for what is on screen
@@ -467,7 +519,7 @@ class CraftEnhanceBoard {
      */
     changeSetting(key, value) {
         config.setSettingValue(key, value);
-        this.recompute();
+        this.recomputeCraft();
         this.panel?.render();
     }
 
@@ -475,11 +527,21 @@ class CraftEnhanceBoard {
      * @param {HTMLElement} body - The panel's body
      */
     draw(body) {
+        if (this.view === 'decompose') this.decompose.ensure();
+        else this.refreshCraft();
+
+        const root = windowBody();
+        root.append(this.drawTabs(), this.drawControls(), this.drawFilters(), this.drawStatus(), this.drawTable());
+        body.appendChild(root);
+    }
+
+    /** Start the ranking the first table is missing, or the one that replaces a stale one */
+    refreshCraft() {
         // The target or the owned-drops mode was changed somewhere else (the settings panel), or the market data
         // has refreshed since: the rows held are for the old one
         // (started on a microtask: both paths render the panel, and a render inside a draw would paint twice)
         if (this.rows && !this.computing && this.rowsKey !== this.currentKey()) {
-            queueMicrotask(() => this.recompute());
+            queueMicrotask(() => this.recomputeCraft());
         } else if (!this.rows && !this.computing && !this.error) {
             queueMicrotask(() => this.ensureRows());
         } else if (this.error && !this.computing && this.rowsKey !== this.currentKey()) {
@@ -492,10 +554,25 @@ class CraftEnhanceBoard {
                 }
             });
         }
+    }
 
-        const root = windowBody();
-        root.append(this.drawControls(), this.drawFilters(), this.drawStatus(), this.drawTable());
-        body.appendChild(root);
+    /** @returns {HTMLElement} The two tables to pick from */
+    drawTabs() {
+        const bar = element('div', 'mwi-ce-bar');
+        bar.setAttribute('data-ce-views', this.view);
+        for (const [view, label] of VIEWS) {
+            const tab = controlButton(label, () => this.open(view), this.view === view);
+            tab.setAttribute('aria-pressed', String(this.view === view));
+            tab.setAttribute('data-ce-view', view);
+            tab.setAttribute('data-panel-control', `craft-enhance-view-${view}`);
+            bar.appendChild(tab);
+        }
+        return bar;
+    }
+
+    /** Redraw the status line alone, for progress that changes nothing else */
+    redrawStatus() {
+        this.panel?.panel?.querySelector('[data-ce-status]')?.replaceWith(this.drawStatus());
     }
 
     /**
@@ -534,12 +611,16 @@ class CraftEnhanceBoard {
     drawStatus() {
         const status = element('div', 'mwi-ce-note');
         status.setAttribute('data-ce-status', 'true');
-        if (this.computing) {
-            const { done, total } = this.progress;
-            status.textContent = total ? `Costing recipes… ${done}/${total}` : 'Costing recipes…';
-        } else if (this.error) {
-            status.textContent = `The ranking could not be computed: ${this.error.message}`;
+        const run = this.view === 'decompose' ? this.decompose : this;
+        if (run.computing) {
+            const { done, total } = run.progress;
+            const what = run === this ? 'recipes' : 'items';
+            status.textContent = total ? `Costing ${what}… ${done}/${total}` : `Costing ${what}…`;
+        } else if (run.error) {
+            status.textContent = `The ranking could not be computed: ${run.error.message}`;
             status.style.color = BAD;
+        } else if (run !== this) {
+            status.textContent = run.legend();
         } else {
             const label = SORTS.find(([key]) => key === this.sort)?.[1];
             status.textContent =
@@ -562,7 +643,12 @@ class CraftEnhanceBoard {
             const chip = toggleButton(`+${level}`, ticked.includes(level), () => {
                 if (!this.prefs.toggleLevel(level, target)) return;
                 // A level the rows were not rated at needs a run; any other only picks among what is held
-                if (this.rows && !this.computing && this.rowsKey === this.currentKey()) this.redraw();
+                const { decompose } = this;
+                const covered =
+                    this.view === 'decompose'
+                        ? decompose.rows && !decompose.computing && decompose.key === decompose.currentKey()
+                        : this.rows && !this.computing && this.rowsKey === this.currentKey();
+                if (covered) this.redraw();
                 else this.recompute({ keepVolumes: true });
             });
             chip.setAttribute('data-ce-level', String(level));
@@ -626,6 +712,8 @@ class CraftEnhanceBoard {
 
     /** @returns {number} How many of the choices inside Filters are changing what the table shows */
     filtersOn() {
+        // The other choices are about crafting from dungeon drops, so they do not reach this table and are not offered
+        if (this.view === 'decompose') return this.decompose.profitableOnly ? 1 : 0;
         return [this.dungeon, this.ownedMode !== OWNED_MODES.MARKET, this.profitableOnly, this.craftableOnly].filter(
             Boolean
         ).length;
@@ -640,6 +728,10 @@ class CraftEnhanceBoard {
         box.setAttribute('data-ce-filters', String(this.showFilters));
         if (!this.showFilters) return box;
         box.style.cssText = 'display: flex; flex-direction: column; gap: 6px;';
+        if (this.view === 'decompose') {
+            box.append(...this.drawDecomposeFilters());
+            return box;
+        }
         const render = () => this.panel?.render();
         const caption = (text) => {
             const span = element('span', '', text);
@@ -714,6 +806,41 @@ class CraftEnhanceBoard {
         return box;
     }
 
+    /** @returns {HTMLElement[]} The filters of the "Enhance & decompose" table */
+    drawDecomposeFilters() {
+        const view = this.decompose;
+        const bar = element('div', 'mwi-ce-bar');
+        const profitable = toggleButton('Profitable only', view.profitableOnly, () => {
+            view.profitableOnly = !view.profitableOnly;
+            this.panel?.render();
+        });
+        profitable.setAttribute('data-ce-profitable', 'true');
+        const sort = selectField(DECOMPOSE_ORDERS, view.sort, 'Sort by', (value) => {
+            view.sort = value;
+            view.descending = true;
+            this.panel?.render();
+        });
+        sort.setAttribute('data-ce-sort-by', 'true');
+        const recompute = controlButton('Recompute', () => this.recompute());
+        recompute.setAttribute('data-ce-recompute', 'true');
+        for (const [button, name] of [
+            [profitable, 'filter:Profitable only'],
+            [recompute, 'filter:Recompute'],
+        ]) {
+            button.setAttribute('data-ce-focus', name);
+            button.setAttribute('data-panel-control', name);
+        }
+        bar.append(profitable, sort, recompute);
+        return [
+            bar,
+            element(
+                'div',
+                'mwi-ce-note',
+                'Uses your own detected enhancing bench and your alchemy gear and drinks, with the best catalyst.'
+            ),
+        ];
+    }
+
     /**
      * Redraw once for every volume that lands in the same turn: a row asks for several levels at once.
      * @param {number} generation - The run the lookup belongs to
@@ -732,20 +859,25 @@ class CraftEnhanceBoard {
      * @param {Array<Object>} visible - The rows being drawn
      */
     requestVolumes(visible) {
-        const generation = this.generation;
         const ticked = this.ticked;
         visible.forEach((row, index) => {
             const open = this.opened.has(row.actionHrid);
             // +0 is only in the opened row, so only that asks for it
             const levels = open ? [0, ...ticked] : index < VOLUME_ROWS ? ticked : [];
-            for (const level of levels) {
-                const key = `${row.itemHrid}:${level}`;
-                if (this.volumes.has(key) || this.volumePending.has(key)) continue;
-                const token = {};
-                this.volumePending.set(key, token);
-                this.loadVolume(key, row.itemHrid, level, token, generation);
-            }
+            for (const level of levels) this.requestVolume(row.itemHrid, level);
         });
+    }
+
+    /**
+     * @param {string} itemHrid - The item
+     * @param {number} level - Enhancement level
+     */
+    requestVolume(itemHrid, level) {
+        const key = `${itemHrid}:${level}`;
+        if (this.volumes.has(key) || this.volumePending.has(key)) return;
+        const token = {};
+        this.volumePending.set(key, token);
+        this.loadVolume(key, itemHrid, level, token, this.generation);
     }
 
     /**
@@ -794,6 +926,10 @@ class CraftEnhanceBoard {
     drawTable() {
         const wrap = element('div');
         wrap.setAttribute('data-ce-table', 'true');
+        if (this.view === 'decompose') {
+            this.drawDecomposeTable(wrap);
+            return wrap;
+        }
 
         const ticked = this.ticked;
         const hidden = new Set(this.prefs.hiddenItems(HIDDEN_VIEW));
@@ -844,16 +980,77 @@ class CraftEnhanceBoard {
             }
         }
 
-        if (hidden.size > 0) wrap.appendChild(this.drawHidden([...hidden]));
+        if (hidden.size > 0) wrap.appendChild(this.drawHidden([...hidden], HIDDEN_VIEW, this.rows));
         return wrap;
     }
 
     /**
+     * @param {HTMLElement} wrap - Where the "Enhance & decompose" table goes
+     */
+    drawDecomposeTable(wrap) {
+        const view = this.decompose;
+        const hidden = new Set(this.prefs.hiddenItems(DECOMPOSE_HIDDEN_VIEW));
+        const arranged = view.arranged({ skillHrid: this.skillHrid, query: this.query, hidden });
+        if (!arranged.length) {
+            const empty = element(
+                'div',
+                'mwi-ce-note',
+                view.computing ? 'Costing items…' : view.rows?.length ? 'No items match' : 'No items to show'
+            );
+            empty.style.cssText = 'padding: 16px; text-align: center;';
+            wrap.appendChild(empty);
+        } else {
+            wrap.appendChild(
+                headerLine(DECOMPOSE_COLUMNS, {
+                    sort: view.sort,
+                    descending: view.descending,
+                    onSort: (key) => {
+                        view.descending = view.sort === key ? !view.descending : true;
+                        view.sort = key;
+                        this.redraw();
+                    },
+                })
+            );
+            arranged.slice(0, MAX_ROWS).forEach((row, index) => {
+                const { itemHrid } = row;
+                const open = this.opened.has(itemHrid);
+                const asked = open || index < VOLUME_ROWS;
+                // Only the +0 piece is bought, whatever level it goes to
+                if (asked) this.requestVolume(itemHrid, 0);
+                wrap.appendChild(
+                    view.drawRow(row, {
+                        volume: this.volumes.get(`${itemHrid}:0`),
+                        asked,
+                        open,
+                        onToggle: () => {
+                            if (open) this.opened.delete(itemHrid);
+                            else this.opened.add(itemHrid);
+                            this.redraw();
+                        },
+                        onHide: this.prefs.canHide()
+                            ? () => {
+                                  this.prefs.setHidden(DECOMPOSE_HIDDEN_VIEW, [itemHrid], true);
+                                  this.redraw();
+                              }
+                            : null,
+                    })
+                );
+            });
+            if (arranged.length > MAX_ROWS) {
+                wrap.appendChild(element('div', 'mwi-ce-note', `Showing top ${MAX_ROWS} of ${arranged.length} items`));
+            }
+        }
+        if (hidden.size > 0) wrap.appendChild(this.drawHidden([...hidden], DECOMPOSE_HIDDEN_VIEW, view.rows));
+    }
+
+    /**
      * @param {string[]} hidden - The hidden items
+     * @param {string} view - Which table's list it is
+     * @param {Array<Object>|null} rows - That table's rows, for the names
      * @returns {HTMLElement}
      */
-    drawHidden(hidden) {
-        const names = new Map((this.rows || []).map((row) => [row.itemHrid, row.itemName]));
+    drawHidden(hidden, view, rows) {
+        const names = new Map((rows || []).map((row) => [row.itemHrid, row.itemName]));
         return hiddenFoot({
             items: hidden.map((itemHrid) => ({
                 itemHrid,
@@ -865,7 +1062,7 @@ class CraftEnhanceBoard {
                 this.redraw();
             },
             onShow: (itemHrids) => {
-                this.prefs.setHidden(HIDDEN_VIEW, itemHrids, false);
+                this.prefs.setHidden(view, itemHrids, false);
                 this.redraw();
             },
         });

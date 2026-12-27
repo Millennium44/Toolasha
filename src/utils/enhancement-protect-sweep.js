@@ -555,6 +555,8 @@ export function sweepProtectFrom({
             stockPrice,
             expectedCost: stats.expected,
             costStdDev: stats.stdDev,
+            // The fewest attempts the run could take, for the chance that it costs more than some figure
+            costMinimum: stats.minimum,
             p10: percentiles.p10,
             p90: percentiles.p90,
             // The percentiles come from a distribution over attempts at one
@@ -635,7 +637,8 @@ export function sweepProtectFrom({
  * @param {boolean} [args.everyPlan=false] - Add `others`, every other plan of the sweep in the same shape: a dearer
  *   plan can be the quicker one, which a caller that rates the run per hour has to weigh
  * @returns {{cost: number, protectFrom: number, protectionItemHrid: string|null,
- *   attempts: number, protections: number, xp: number, seconds: number, hasMissingPrices: boolean}|null} The
+ *   attempts: number, protections: number, xp: number, seconds: number, costStdDev: number, costMinimum: number,
+ *   spreadApprox: boolean, hasMissingPrices: boolean}|null} The
  *   cheapest plan, or null when the run cannot be priced at all
  */
 export function cheapestProtectPlan({ hasMissingPrices = false, everyPlan = false, ...args }) {
@@ -653,6 +656,10 @@ export function cheapestProtectPlan({ hasMissingPrices = false, everyPlan = fals
         // Expected XP and seconds of the same run, for a caller that rates the run per hour
         xp: entry.xp,
         seconds: entry.time,
+        // The spread of the cost, for the chance that one run costs more than it is worth
+        costStdDev: entry.costStdDev,
+        costMinimum: entry.costMinimum,
+        spreadApprox: entry.spreadApprox,
         hasMissingPrices: Boolean(hasMissingPrices),
     });
     if (!everyPlan) return planOf(row);

@@ -1683,6 +1683,23 @@ describe('official alchemy rules', () => {
             ]);
         });
 
+        test('decompose candidates take a level and what the piece cost the caller, with no quote for it', () => {
+            const at = (inputCost) =>
+                alchemyProfitCalculator.calculateCandidateResults('decompose', '/items/cheese_hat', null, {
+                    enhancementLevel: 7,
+                    inputCost,
+                });
+            const free = at(0);
+            const paid = at(500);
+            expect(free.length).toBeGreaterThan(0);
+            free.forEach((result, index) => {
+                expect(result.enhancementLevel).toBe(7);
+                expect(result.revenuePerHour).toBe(paid[index].revenuePerHour);
+                // The piece is the only thing that changed, whichever catalyst and drinks the candidate has
+                expect((result.profitPerHour - paid[index].profitPerHour) / result.actionsPerHour).toBeCloseTo(500, 6);
+            });
+        });
+
         test('an action that does not apply has no candidates', () => {
             mocks.itemPrices = { '/items/milk': 100 };
             expect(alchemyProfitCalculator.calculateCandidateResults('decompose', '/items/milk')).toEqual([]);

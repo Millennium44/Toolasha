@@ -1,0 +1,306 @@
+/**
+ * Enhance & decompose on the real calculators: only the game, the order book and the settings are stand-ins, so a field
+ * read wrongly off the profit, alchemy or enhancement calculator shows here. The item is the game's own Cheese Boots.
+ */
+
+import { describe, test, expect, beforeEach, vi } from 'vitest';
+
+const game = vi.hoisted(() => ({
+    data: null,
+    drinks: {},
+    levels: {},
+    stock: true,
+    buffs: {},
+    prices: {},
+    priceVersion: 0,
+    character: 'c1',
+}));
+
+vi.mock('../../core/data-manager.js', () => {
+    const impl = {
+        characterData: {},
+        getInitClientData: () => game.data,
+        getItemDetails: (hrid) => game.data.itemDetailMap[hrid] || null,
+        getActionDetails: (hrid) => game.data.actionDetailMap[hrid] || null,
+        getSkills: () => Object.entries(game.levels).map(([skillHrid, level]) => ({ skillHrid, level, experience: 0 })),
+        getEquipment: () => new Map(),
+        getActionDrinkSlots: (type) => game.drinks[type] || [],
+        getInventory: () =>
+            Object.values(game.drinks)
+                .flat()
+                .map((drink) => ({ ...drink, count: 99, itemLocationHrid: '/item_locations/inventory' })),
+        getHouseRooms: () => new Map(),
+        getHouseRoomLevel: () => 0,
+        getCurrentActions: () => [],
+        getCurrentCharacterId: () => game.character,
+        getCommunityBuffLevel: () => 0,
+        getAchievementBuffFlatBoost: () => 0,
+        getPersonalBuffFlatBoost: () => 0,
+        on: () => {},
+        off: () => {},
+        get personalActionTypeBuffsMap() {
+            return game.buffs;
+        },
+    };
+    return {
+        default: new Proxy(impl, {
+            get: (target, key) => (key in target ? target[key] : () => (/Buff/.test(String(key)) ? 0 : undefined)),
+        }),
+    };
+});
+vi.mock('../../api/marketplace.js', () => ({
+    default: {
+        lastFetchTimestamp: 1,
+        get priceVersion() {
+            return game.priceVersion;
+        },
+        getPrice: (hrid, level = 0) => {
+            const price = level ? null : game.prices[hrid];
+            return price ? { ask: price, bid: price } : null;
+        },
+        getPriceTimestamp: () => Date.now(),
+        getTradedAverage: () => null,
+        isLoaded: () => true,
+        getDataAge: () => 0,
+        on: () => {},
+        off: () => {},
+        recordPriceReads: () => ({ stop: () => [] }),
+        notePriceReads: () => {},
+    },
+}));
+vi.mock('../../core/config.js', () => ({
+    default: {
+        getSetting: () => undefined,
+        getSettingValue: (_key, fallback) => fallback,
+        isFeatureEnabled: () => true,
+        onSettingChange: () => () => {},
+        offSettingChange: () => {},
+        onSettingsLoaded: () => () => {},
+    },
+}));
+vi.mock('../../core/dom-observer.js', () => ({
+    default: { onClass: () => () => {}, onReady: () => () => {}, register: () => () => {} },
+}));
+vi.mock('../settings/custom-price-overrides.js', () => ({
+    getCustomPrice: () => null,
+    getCustomPriceVersion: () => 0,
+}));
+vi.mock('../market/expected-value-calculator.js', () => ({
+    default: {
+        isInitialized: true,
+        initialize: async () => true,
+        getCachedValue: () => 0,
+        calculateSingleContainer: () => 0,
+        containerMissingCounts: new Map(),
+    },
+}));
+
+const { enhanceDecomposeStateKey, rankEnhanceDecompose } = await import('./enhance-decompose.js');
+const { default: alchemy } = await import('../market/alchemy-profit-calculator.js');
+const { _resetProductionIndex } = await import('../../utils/production-index.js');
+
+const BOOTS = '/items/cheese_boots';
+const ESSENCE = '/items/enhancing_essence';
+const TEA = '/items/catalytic_tea';
+
+const boots = (over = {}) => ({
+    hrid: BOOTS,
+    name: 'Cheese Boots',
+    isTradable: true,
+    itemLevel: 1,
+    sellPrice: 64,
+    enhancementCosts: [
+        { itemHrid: '/items/cheese', count: 2 },
+        { itemHrid: '/items/coin', count: 12 },
+    ],
+    alchemyDetail: { bulkMultiplier: 1, decomposeItems: [{ itemHrid: '/items/cheese', count: 8 }] },
+    equipmentDetail: { type: '/equipment_types/feet' },
+    ...over,
+});
+
+beforeEach(() => {
+    _resetProductionIndex();
+    game.data = {
+        actionDetailMap: {
+            '/actions/alchemy/decompose': {
+                hrid: '/actions/alchemy/decompose',
+                type: '/action_types/alchemy',
+                baseTimeCost: 20e9,
+                levelRequirement: { skillHrid: '/skills/alchemy', level: 1 },
+            },
+            '/actions/cheesesmithing/cheese_boots': {
+                hrid: '/actions/cheesesmithing/cheese_boots',
+                name: 'Cheese Boots',
+                type: '/action_types/cheesesmithing',
+                levelRequirement: { skillHrid: '/skills/cheesesmithing', level: 1 },
+                baseTimeCost: 6e9,
+                experienceGain: { skillHrid: '/skills/cheesesmithing', value: 8 },
+                inputItems: [{ itemHrid: '/items/cheese', count: 8 }],
+                outputItems: [{ itemHrid: BOOTS, count: 1 }],
+            },
+        },
+        itemDetailMap: {
+            '/items/coin': { hrid: '/items/coin', name: 'Coin' },
+            '/items/cheese': { hrid: '/items/cheese', name: 'Cheese', itemLevel: 1, isTradable: true },
+            [ESSENCE]: { hrid: ESSENCE, name: 'Enhancing Essence', isTradable: true },
+            '/items/alchemy_essence': { hrid: '/items/alchemy_essence', name: 'Alchemy Essence', isTradable: true },
+            '/items/small_artisans_crate': { hrid: '/items/small_artisans_crate', name: 'Crate', isOpenable: true },
+            '/items/prime_catalyst': { hrid: '/items/prime_catalyst', name: 'Prime Catalyst', isTradable: true },
+            [TEA]: {
+                hrid: TEA,
+                name: 'Catalytic Tea',
+                consumableDetail: {
+                    cooldownDuration: 300e9,
+                    buffs: [{ typeHrid: '/buff_types/alchemy_success', ratioBoost: 0.05, flatBoost: 0 }],
+                },
+            },
+            [BOOTS]: boots(),
+            // Decomposes but cannot be enhanced, so it is no row
+            '/items/cheese_ring': { ...boots({ hrid: '/items/cheese_ring' }), enhancementCosts: null },
+        },
+        enhancementLevelTotalBonusMultiplierTable: [0],
+        levelExperienceTable: { 100: 0, 101: 100 },
+    };
+    game.drinks = {};
+    game.levels = {
+        '/skills/alchemy': 100,
+        '/skills/enhancing': 100,
+        '/skills/cheesesmithing': 100,
+    };
+    game.buffs = {};
+    game.character = 'c1';
+    game.prices = {
+        [BOOTS]: 5000,
+        '/items/cheese': 600,
+        [ESSENCE]: 700,
+        '/items/alchemy_essence': 200,
+        '/items/prime_catalyst': 9_000_000,
+        [TEA]: 100,
+    };
+});
+
+const rank = async (levels = [5]) => (await rankEnhanceDecompose({ levels })) ?? [];
+const at = (row, level) => row.entries.find((entry) => entry.level === level);
+
+describe('what a level is worth', () => {
+    test('is the calculator’s own figure for that level, enhancing essence growing with it, taxed once', async () => {
+        const [row, ...others] = await rank([5, 10]);
+        expect(others).toEqual([]);
+        // The game’s formula: 2 × (0.5 + 0.1 × 1.05^itemLevel) × 2^level
+        const essence = (level) => Math.round(2 * (0.5 + 0.1 * 1.05) * 2 ** level);
+        const soldFor = (level) =>
+            alchemy.calculateDecomposeProfit(BOOTS, level, false, null, null, 'none', null, { inputCost: 0 });
+        for (const level of [5, 10]) {
+            const { decompose } = at(row, level).best;
+            const direct = soldFor(level);
+            expect(direct.dropRevenues.find((drop) => drop.itemHrid === ESSENCE).count).toBe(essence(level));
+            expect(decompose.onSuccess * decompose.successRate).toBeCloseTo(direct.incomePerAttempt, 6);
+            expect(decompose.seconds).toBeCloseTo(3600 / direct.actionsPerHour, 6);
+        }
+        const taxed = (price) => soldFor(5).dropRevenues.find((drop) => drop.price === price);
+        expect(taxed(700).revenuePerAttempt).toBeLessThan(39 * 700 * soldFor(5).successRate);
+    });
+
+    test('adds up: worth less the decompose, less the cost, over both steps', async () => {
+        const { best } = at((await rank())[0], 5);
+        const { piece, run, decompose } = best;
+        expect(best.cost).toBeCloseTo(piece.cost + run.cost, 6);
+        expect(run.seconds).toBeGreaterThan(12);
+        expect(run.xp).toBeGreaterThan(0);
+        expect(best.secondsPerUnit).toBeCloseTo(
+            (piece.seconds || 0) + run.seconds + (run.extraCraftSeconds || 0) + decompose.seconds,
+            6
+        );
+        expect(run.costStdDev).toBeGreaterThan(0);
+        expect(run.costMinimum).toBeLessThan(run.cost);
+    });
+});
+
+describe('where the piece comes from', () => {
+    const vias = async () => new Set(at((await rank())[0], 0).variants.map((variant) => variant.piece.via));
+
+    test('bought or made, whichever is better; only bought when the level is not met', async () => {
+        game.prices[BOOTS] = 90_000;
+        expect(at((await rank())[0], 0).best.piece.via).toBe('make');
+        expect(await vias()).toContain('make');
+        game.levels['/skills/cheesesmithing'] = 1;
+        game.data.actionDetailMap['/actions/cheesesmithing/cheese_boots'].levelRequirement.level = 50;
+        expect(await vias()).toEqual(new Set(['buy']));
+        expect((await rank())[0].notMade).toBe('level');
+    });
+
+    test('with no price and no way to make it there is a reason, not a 0', async () => {
+        delete game.prices[BOOTS];
+        game.levels['/skills/cheesesmithing'] = 1;
+        game.data.actionDetailMap['/actions/cheesesmithing/cheese_boots'].levelRequirement.level = 50;
+        expect(at((await rank())[0], 5)).toMatchObject({ status: 'unpriced', best: null });
+        expect(at((await rank())[0], 5).reasons).toContain('piece');
+    });
+
+    test('an untradable item nothing makes is no row', async () => {
+        game.data.itemDetailMap[BOOTS].isTradable = false;
+        delete game.data.actionDetailMap['/actions/cheesesmithing/cheese_boots'];
+        _resetProductionIndex();
+        expect(await rank()).toEqual([]);
+    });
+});
+
+describe('a missing price', () => {
+    test('of the essence leaves the enhanced levels without a figure and +0 with one', async () => {
+        delete game.prices[ESSENCE];
+        const [row] = await rank();
+        expect(at(row, 5)).toMatchObject({ status: 'unpriced', reasons: ['output'], unpricedOutputs: [ESSENCE] });
+        expect(at(row, 0).status).toBe('ok');
+    });
+
+    test('of an enhancing drink leaves no enhanced figure', async () => {
+        game.drinks['/action_types/enhancing'] = [{ itemHrid: TEA }];
+        delete game.prices[TEA];
+        expect(at((await rank())[0], 5).reasons).toEqual(['enhance']);
+    });
+
+    test('of a bonus drop or a catalyst is said and costs no figure', async () => {
+        delete game.prices['/items/alchemy_essence'];
+        const entry = at((await rank())[0], 5);
+        expect(entry.status).toBe('ok');
+        expect(entry.unpricedBonus).toContain('/items/alchemy_essence');
+        expect(entry.unpricedCatalysts).toContain('/items/catalyst_of_decomposition');
+    });
+
+    test('of an alchemy drink rates it without the drinks and says so', async () => {
+        game.drinks['/action_types/alchemy'] = [{ itemHrid: TEA }];
+        expect(at((await rank())[0], 5).drinksLeftOut).toBe(false);
+        delete game.prices[TEA];
+        const entry = at((await rank())[0], 5);
+        expect(entry.status).toBe('ok');
+        expect(entry.drinksLeftOut).toBe(true);
+    });
+});
+
+describe('a run', () => {
+    test('that has been superseded answers null', async () => {
+        expect(await rankEnhanceDecompose({ levels: [5], isCurrent: () => false })).toBeNull();
+    });
+
+    test('has a key that moves with the levels, the prices, the character and the alchemy setup', () => {
+        const key = enhanceDecomposeStateKey([5]);
+        expect(key).not.toBe('');
+        expect(enhanceDecomposeStateKey([5])).toBe(key);
+        expect(enhanceDecomposeStateKey([5, 7])).not.toBe(key);
+        const moves = [
+            () => (game.priceVersion = 1),
+            () => (game.character = 'c2'),
+            () => (game.levels['/skills/alchemy'] = 101),
+            () => (game.drinks['/action_types/alchemy'] = [{ itemHrid: TEA }]),
+            () =>
+                (game.buffs = { '/action_types/alchemy': [{ typeHrid: '/buff_types/action_speed', flatBoost: 0.1 }] }),
+        ];
+        let last = key;
+        for (const move of moves) {
+            move();
+            const next = enhanceDecomposeStateKey([5]);
+            expect(next).not.toBe(last);
+            last = next;
+        }
+    });
+});
