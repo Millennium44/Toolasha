@@ -5609,6 +5609,7 @@ class GuildTrials {
         guildTrialAlerts.noteTrialStatus?.({
             phase,
             startsInMs: status?.startsInMs ?? null,
+            kind: status?.kind ?? null,
             trials: tiles.map((tile) => tile.name),
             at: now,
         });

@@ -598,3 +598,16 @@ describe.each([
         expect(game.sent).toHaveLength(0);
     });
 });
+
+describe('the sign-up alert rides on this one', () => {
+    test('it starts and stops with it, and hears the panel’s countdown and kind', async () => {
+        const { default: signup } = await import('./guild-trial-signup-alert.js');
+        const note = vi.spyOn(signup, 'notePanel');
+        expect(signup.started).toBe(true);
+        guildTrialAlerts.noteTrialStatus({ phase: 'scheduled', startsInMs: 3600_000, kind: 'combat', at: now });
+        expect(note).toHaveBeenCalledWith({ startsInMs: 3600_000, kind: 'combat', at: now });
+        guildTrialAlerts.cleanup();
+        expect(signup.started).toBe(false);
+        note.mockRestore();
+    });
+});

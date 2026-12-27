@@ -138,6 +138,7 @@ export const NOTIFICATION_SETTING_KEYS = [
     'notifications_enhancementTarget',
     'notifications_philosophersStone',
     'notifications_trialStarting',
+    'notifications_trialSignup',
     'notifications_trialResults',
     'notifications_taskSlotsFull',
     'notifications_partyStatus',

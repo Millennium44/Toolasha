@@ -3,6 +3,7 @@
  * Organizes all script settings into logical groups for the settings UI
  */
 
+import { isTrialMaxxingInstalled } from '../utils/trialmaxxing-dom.js';
 import { loadoutSnapshot } from '../utils/bundle-bridge.js';
 import { isTestServer } from '../utils/game-server.js';
 import { isTrialMaxxingInstalled } from '../utils/trialmaxxing-dom.js';
@@ -5831,6 +5832,31 @@ export const settingsGroups = {
                 ],
                 help: 'Applies to the “about to start” and “has started” alerts above; the results alert is unchanged. When the guild panel has not shown this character’s sign-up yet, the alert fires anyway rather than stay silent.',
                 requires: 'notifications_trialStarting',
+            },
+            notifications_trialSignup: {
+                id: 'notifications_trialSignup',
+                label: 'Notify when I have not signed up for a guild trial',
+                type: 'checkbox',
+                default: true,
+                requires: 'guildTrialsInfo',
+                // Offered only beside TrialMaxxing, which either script may start first: asked each time it is read
+                get hidden() {
+                    return !isTrialMaxxingInstalled();
+                },
+                help: 'Once a trial week, some hours before the skilling trial starts, names what this character has not signed up for: a combat trial, a skilling trial or either. Shown because TrialMaxxing is installed.',
+            },
+            notifications_trialSignupHours: {
+                id: 'notifications_trialSignupHours',
+                label: 'Not signed up warning: hours before the trials start',
+                type: 'number',
+                default: 12,
+                min: 1,
+                max: 96,
+                requires: 'notifications_trialSignup',
+                get hidden() {
+                    return !isTrialMaxxingInstalled();
+                },
+                help: 'How long before the skilling trial starts to warn about a missing sign-up.',
             },
             notifications_trialResults: {
                 id: 'notifications_trialResults',

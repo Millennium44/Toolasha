@@ -69,6 +69,7 @@ export const NOTICE_KINDS = [
     { prefix: 'labyrinth-entry', category: 'labyrinth', noun: { one: 'entry ready', many: 'entries ready' } },
     { prefix: 'labyrinth-stopped', category: 'labyrinth', noun: { one: 'run finished', many: 'runs finished' } },
     { prefix: 'guild-trial-start', category: 'guild', noun: { one: 'trial starting', many: 'trials starting' } },
+    { prefix: 'guild-trial-signup', category: 'guild', noun: { one: 'sign-up missing', many: 'sign-ups missing' } },
     { prefix: 'guild-trial-results', category: 'guild', noun: { one: 'trial finished', many: 'trials finished' } },
     { prefix: 'skill-levelup', category: 'skills', noun: { one: 'level up', many: 'level ups' } },
     { prefix: 'enhancement-target', category: 'enhancement', noun: { one: 'target reached', many: 'targets reached' } },

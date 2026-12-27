@@ -560,7 +560,9 @@ class WhatsNew {
                     // these 40 new switches" but "what kind of player are you".
                     await this._offerFirstRunPreset(current, canCopy);
                 } else {
-                    const inherited = newSettingIds(schemaIds, storedIds);
+                    const inherited = newSettingIds(schemaIds, storedIds).filter(
+                        (id) => !getSettingDefinition(id)?.hidden
+                    );
                     if (inherited.length > 0) {
                         await this._offerFirstRunChoice(inherited, current, canCopy);
                     } else if (canCopy) {
@@ -610,7 +612,8 @@ class WhatsNew {
                 for (const id of turnedOff) config.setSetting(id, false);
             }
 
-            const shownNew = [...carried.ids, ...fresh];
+            // A setting this page does not offer (`hidden`) is not listed: it would have no row in Settings
+            const shownNew = [...carried.ids, ...fresh].filter((id) => !getSettingDefinition(id)?.hidden);
             const shownOff = new Set([...carried.off, ...turnedOff]);
             // A re-offer alone (nothing new, same build) still speaks; a mark with nothing to show does not
             if ((changed && !downgraded) || shownNew.length > 0 || reoffer.length > 0) {

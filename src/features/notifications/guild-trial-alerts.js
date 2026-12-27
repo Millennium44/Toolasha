@@ -36,6 +36,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import webSocketHook from '../../core/websocket.js';
 import notificationService from './notification-service.js';
+import guildTrialSignupAlert from './guild-trial-signup-alert.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { guildXpTracker } from '../../utils/bundle-bridge.js';
 import { timeReadable } from '../../utils/formatters.js';
@@ -220,6 +221,7 @@ class GuildTrialAlerts {
             if (result?.fired && Number.isFinite(when)) this.lastStartLineAt = when;
         };
         webSocketHook.on('chat_message_received', this.onChat);
+        guildTrialSignupAlert.start();
     }
 
     cleanup() {
@@ -227,6 +229,7 @@ class GuildTrialAlerts {
         this.onChat = null;
         this.initialized = false;
         this._clearStartTimer();
+        guildTrialSignupAlert.stop();
     }
 
     /**
@@ -260,6 +263,7 @@ class GuildTrialAlerts {
         // switch is that history and not a start, however long the page itself has been open
         this.startedAt = Date.now();
         this._clearStartTimer();
+        guildTrialSignupAlert.reset();
     }
 
     /**
@@ -287,10 +291,10 @@ class GuildTrialAlerts {
     /**
      * Where the cycle is, from the guild panel.
      *
-     * @param {Object} status - `{phase, startsInMs, trials, at}`
+     * @param {Object} status - `{phase, startsInMs, kind, trials, at}`
      * @returns {Object|null} What was announced, for tests
      */
-    noteTrialStatus({ phase = null, startsInMs = null, trials = [], at = Date.now() } = {}) {
+    noteTrialStatus({ phase = null, startsInMs = null, kind = null, trials = [], at = Date.now() } = {}) {
         try {
             if (Array.isArray(trials) && trials.length) this.trials = trials;
 
@@ -302,6 +306,7 @@ class GuildTrialAlerts {
                 // and a payout read during an earlier one is not this one's
                 this.resultsAnnouncedAt = null;
                 this.lastPayout = null;
+                guildTrialSignupAlert.notePanel({ startsInMs, kind, at });
                 return this._maybeAnnounceStart(startsInMs, at);
             }
             if (phase === 'live' && previous === 'scheduled') {

@@ -54,3 +54,15 @@ export function setScheduleHourOffset(raw) {
 export function getScheduleHourOffset() {
     return held;
 }
+
+/**
+ * When the skilling trial of a cycle starts: the cycle's start plus the offset. Combat follows an hour later.
+ *
+ * @param {string|null|undefined} weekStartAt - The guild's `currentWeekStartAt`
+ * @param {number|null} [hourOffset] - The schedule hour offset; the held one by default
+ * @returns {number|null} Epoch ms, or null when the cycle or the offset is not known
+ */
+export function skillingStartAt(weekStartAt, hourOffset = held) {
+    const week = Date.parse(weekStartAt ?? '');
+    return Number.isFinite(week) && Number.isFinite(hourOffset) ? week + hourOffset * 3_600_000 : null;
+}
