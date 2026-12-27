@@ -14,7 +14,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import { isIronCowCharacter } from '../../utils/ironcow-valuation.js';
-import { resolveLoadoutTalismans, toSimTalismans } from '../../utils/talisman-bonuses.js';
+import { getBeltSlotCount, resolveLoadoutTalismans, toSimTalismans } from '../../utils/talisman-bonuses.js';
 import {
     COMBAT_TALISMAN_TYPE,
     DEFAULT_CAP_GRADE,
@@ -54,25 +54,32 @@ import {
  * The belt and talismans a saved loadout is fought in, laid over what is worn, as the game does it (measured live): a
  * blank belt slot keeps the worn belt; a talisman map with every slot blank takes them all out, one naming some slots
  * keeps what is in the others, and a loadout with no map leaves the slotted ones in. A talisman the map moves leaves the
- * slot it was in.
+ * slot it was in. Talismans past the slots of the belt the loadout ends up in are left out: what the game does with
+ * them is not measured, and the sim engine never reads them.
  * @param {Object} dto - The loadout's sim build (not changed)
  * @param {Object|null} worn - The sim build of what is worn now
  * @param {Object<string, number>|undefined} named - The loadout's `talismanIdMap`
+ * @param {Object|null} [itemDetailMap] - For the belt's slot count
  * @returns {Object} The build, or `dto` itself when nothing changes
  */
-export function withWornBelt(dto, worn, named) {
+export function withWornBelt(dto, worn, named, itemDetailMap = null) {
     if (!dto || !worn) return dto;
     const belt = worn.equipment?.[SIM_BELT_SLOT];
     const out =
         wearsNoBelt(dto) && belt?.hrid ? { ...dto, equipment: { ...dto.equipment, [SIM_BELT_SLOT]: belt } } : dto;
     const slots = Object.entries(named || {});
     const chosen = slots.filter(([, id]) => id);
-    if (slots.length && !chosen.length) return out;
+    const wornBelt = out.equipment?.[SIM_BELT_SLOT];
+    const room = wornBelt?.hrid ? getBeltSlotCount({ itemHrid: wornBelt.hrid }, itemDetailMap || {}) : 0;
+    const { talismans: _unmeasured, ...bare } = out;
+    if (slots.length && !chosen.length) return bare;
     const slotted = (dataManager.getSlottedTalismans?.() || []).map((row) => [String(row.slotIndex), row.id]);
     const moved = new Set(chosen.map(([, id]) => String(id)));
     const after = Object.fromEntries([...slotted.filter(([, id]) => !moved.has(String(id))), ...chosen]);
-    const talismans = toSimTalismans(resolveLoadoutTalismans(after, dataManager.getCharacterTalismans?.() || []));
-    return talismans.length ? { ...out, talismans } : out;
+    const talismans = toSimTalismans(
+        resolveLoadoutTalismans(after, dataManager.getCharacterTalismans?.() || [])
+    ).filter((t) => !room || t.slotIndex <= room);
+    return talismans.length ? { ...bare, talismans } : bare;
 }
 
 /** The owned records as the build slots them, so a talisman another loadout holds is found with its locked line */
@@ -107,9 +114,10 @@ function attemptsMeasure() {
 
 /**
  * Rank the combat talisman lines for one loadout over its own labyrinth fights.
+ * @param {Function} ranOne - Called as each simulation finishes
  * @returns {Promise<Object>} `runCombatLineRanking`'s result
  */
-async function rankLines(dto, fights, run, onProgress) {
+async function rankLines(dto, fights, run, onProgress, ranOne) {
     const { gameData, crates, precision, communityBuffs, labyrinthCombatBuffs, abortSignal, limit } = run;
     // The first sim (no talismans) sets how many fights every later one plays, as in the analysis itself
     const rules = new Map();
@@ -133,6 +141,7 @@ async function rankLines(dto, fights, run, onProgress) {
                         seed: deriveSeed(seed, i),
                     });
                     if (!rule) rules.set(i, pairedTrialRule(result));
+                    ranOne();
                     const trials = result.labyAttemptCount || 1;
                     return {
                         monsterHrid: fight.monsterHrid,
@@ -231,8 +240,9 @@ function runNote(groups, notes) {
  * @param {boolean} [args.isSelf] - False for another player's build: no rows, and the note says why
  * @param {boolean} [args.pool] - False for a single fight, whose rows can name the slot
  * @param {Function} args.abortSignal - `() => boolean`
- * @param {Function} [args.onProgress] - `{current, total, description}` of the line rankings
- * @returns {Promise<{candidates: Array<Object>, note: string|null}>} Throws 'Cancelled' when stopped
+ * @param {number} [args.sims] - Simulations the run plans without these rows
+ * @param {Function} [args.onProgress] - `{current, total, description}` of the whole run, while the lines are ranked
+ * @returns {Promise<{candidates: Array<Object>, note: string|null, sims: number}>} `sims` is what the rankings ran. Throws 'Cancelled' when stopped
  */
 export async function prepareLabTalismanRows({
     fights,
@@ -244,11 +254,16 @@ export async function prepareLabTalismanRows({
     labyrinthCombatBuffs,
     isSelf = true,
     pool = true,
+    sims = 0,
     abortSignal,
     onProgress,
 }) {
-    if (!isSelf) return { candidates: [], note: talismanResultNote({ inputs: null, isSelf, candidates: [] }) };
-    if (!gameData?.talismansEnabled) return { candidates: [], note: 'Talismans: the talisman data has not loaded.' };
+    if (!isSelf) {
+        return { candidates: [], note: talismanResultNote({ inputs: null, isSelf, candidates: [] }), sims: 0 };
+    }
+    if (!gameData?.talismansEnabled) {
+        return { candidates: [], note: 'Talismans: the talisman data has not loaded.', sims: 0 };
+    }
     // Fights in the same build share one ranking and one set of rows
     const byBuild = new Map();
     for (const fight of fights) {
@@ -289,13 +304,26 @@ export async function prepareLabTalismanRows({
                   hasCurrent: !beltless,
               })
             : 0;
+        // The most rows this build can add: its swaps or belts, and a full set of rerolls per worn talisman
+        const known = generateTalismanCandidates(group.dto, gameData, group.inputs, { isSelf }).length;
+        const rerolls = !beltless && combatWorn ? group.dto.talismans.length * REROLLS_PER_TALISMAN : 0;
+        group.rowSims = group.fights.length * (known + rerolls + (group.newSlots ? 2 : 0));
     }
 
-    const total = groups.reduce((sum, group) => sum + group.sims, 0);
+    // One count for the whole run: what the rankings ran, what they still may, their rows and everything else.
+    // Each part is its most until it is known, so the bar only ever moves on
+    const rowSims = groups.reduce((sum, group) => sum + group.rowSims, 0);
+    const progress = { ran: 0, left: groups.reduce((sum, group) => sum + group.sims, 0), description: '' };
+    const report = () =>
+        onProgress?.({
+            current: progress.ran,
+            total: progress.ran + progress.left + rowSims + sims,
+            description: progress.description,
+        });
     const run = {
         gameData,
         crates,
-        hours: allFightsHours(total, hours),
+        hours: allFightsHours(progress.left + rowSims + sims, hours),
         precision,
         communityBuffs,
         labyrinthCombatBuffs,
@@ -305,7 +333,6 @@ export async function prepareLabTalismanRows({
             Object.keys(gameData.actionDetailMap || {}).find((k) => k.includes('/actions/combat/')) ||
             '/actions/combat/fly',
     };
-    const progress = { done: 0 };
     let solver = null;
     try {
         solver = groups.some((group) => group.ranks) ? makeOrbSolver(abortSignal) : null;
@@ -318,20 +345,23 @@ export async function prepareLabTalismanRows({
                 group.rerolls = { rerolls: null, rerollStatus: 'no_orbs', limited: false };
                 continue;
             }
-            const share = group.fights.length;
-            const before = progress.done;
+            progress.description = `${group.name}: Talisman lines`;
+            const later = progress.left - group.sims;
             const ranking = await rankLines(
                 beltless ? withTriedBelt(dto, beltless.triedBelt) : dto,
                 group.fights,
                 run,
-                ({ current, description }) =>
-                    onProgress?.({
-                        current: Math.min(before + current * share, total),
-                        total,
-                        description: `${group.name}: ${description}`,
-                    })
+                ({ description }) => {
+                    progress.description = `${group.name}: ${description}`;
+                    report();
+                },
+                () => {
+                    progress.ran++;
+                    progress.left = Math.max(later, progress.left - 1);
+                    report();
+                }
             );
-            progress.done += group.sims;
+            progress.left = later;
             // A cancel from another panel ends this run as its own Stop does
             if (ranking.status === 'stopped') throw new Error('Cancelled');
             stopIfAsked();
@@ -379,5 +409,5 @@ export async function prepareLabTalismanRows({
         candidates.push(...(pool ? rows.map((row) => pooledTalismanCandidate(row, group.inputs, map)) : rows));
         return talismanResultNote({ inputs: group.inputs, isSelf, candidates: rows });
     });
-    return { candidates, note: runNote(groups, notes) };
+    return { candidates, note: runNote(groups, notes), sims: progress.ran };
 }

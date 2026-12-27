@@ -263,11 +263,14 @@ export class SimEditor {
         onResetToParty = null,
         onWeaponSwitch = null,
         gameDataSource = null,
+        afterLoadout = null,
     }) {
         this._editorEl = editorEl;
         // The owning panel's game data (the Combat Sim's test-server rules overlay); live when unset or when it
         // answers undefined. Per editor, never module-wide: the Lab's editors stay on live data.
         this._gameDataSource = typeof gameDataSource === 'function' ? gameDataSource : null;
+        // `(dto, loadout)`, once a loadout is on the live character's own build: what it leaves blank, the Lab keeps
+        this._afterLoadout = typeof afterLoadout === 'function' ? afterLoadout : null;
         this.labMode = labMode;
         this.skillingMode = skillingMode;
 
@@ -6038,7 +6041,12 @@ export class SimEditor {
         if (!gameData) return false;
         const dto = this._editedDTOs?.[this._activeEditPlayer];
         if (!dto) return false;
-        const applied = applyLoadoutSnapshotToDTO(dto, loadoutName, gameData) !== false;
+        const putOn = (build) => {
+            if (applyLoadoutSnapshotToDTO(build, loadoutName, gameData) === false) return false;
+            if (this._activeEditPlayer === this._selfHrid) this._afterLoadout?.(build, loadoutName);
+            return true;
+        };
+        const applied = putOn(dto);
         if (applied) {
             // The baseline is the loadout applied to current gear, not a copy of
             // the edited DTO: a loadout replaces only gear, abilities and
@@ -6048,7 +6056,7 @@ export class SimEditor {
             let baseline = structuredClone(dto);
             if (original) {
                 const fromOriginal = structuredClone(original);
-                if (applyLoadoutSnapshotToDTO(fromOriginal, loadoutName, gameData) !== false) baseline = fromOriginal;
+                if (putOn(fromOriginal)) baseline = fromOriginal;
             }
             if (!this._loadoutBaselineDTOs) this._loadoutBaselineDTOs = {};
             this._loadoutBaselineDTOs[this._activeEditPlayer] = baseline;

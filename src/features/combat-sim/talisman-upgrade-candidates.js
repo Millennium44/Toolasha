@@ -546,9 +546,10 @@ function rerollsPending(inputs) {
  *
  * @param {Object} dto - A sim player DTO, changed in place
  * @param {Object} candidate - A talisman candidate
+ * @param {Object|null} [gameData] - For a pooled row: the belt's real slot count, as `talismanForDTO` counted it
  * @returns {Object} The same DTO
  */
-export function applyTalismanCandidate(dto, candidate) {
+export function applyTalismanCandidate(dto, candidate, gameData = null) {
     if (candidate?.type === TALISMAN_BELT) {
         const { talismanBelt: belt, talismanSet: set } = candidate;
         if (!belt?.hrid || !set?.length) throw new Error('That belt row has no belt or talismans. Analyze again.');
@@ -560,7 +561,7 @@ export function applyTalismanCandidate(dto, candidate) {
         return dto;
     }
     if (candidate?.talismanPooled) {
-        const placed = talismanForDTO(candidate, dto);
+        const placed = talismanForDTO(candidate, dto, gameData);
         if (!placed) throw new Error('This build no longer holds what that talisman row replaces. Analyze again.');
         return applyTalismanCandidate(dto, { ...placed, talismanPooled: false });
     }

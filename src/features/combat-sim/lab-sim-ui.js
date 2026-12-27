@@ -1611,6 +1611,8 @@ class LabSimUI {
             editorEl: editorArea,
             labMode: true,
             onRender: () => this._scheduleEditorEditCheck(),
+            // The Configure fight wears a loadout as the All fights scope does
+            afterLoadout: (dto, loadout) => this._keepWornBelt(dto, loadout),
         });
         // Most of the editor's inputs write straight into its DTOs without redrawing, so the edits that
         // matter to the Configure-fight trigger tuning are caught as events bubbling out of the editor
@@ -2771,6 +2773,17 @@ class LabSimUI {
     }
 
     /**
+     * The candidate sets to remember: the ones in use, and Talismans while its tick only waits for the game data.
+     * @returns {string[]}
+     * @private
+     */
+    _tickedDimensions() {
+        const box = this.panel?.querySelector('[data-lab-upgrade-dimension="talisman"]');
+        const waiting = box?.checked && box.disabled;
+        return [...this._getUpgradeDimensions(), ...(waiting ? ['talisman'] : [])];
+    }
+
+    /**
      * Which fights the Upgrade tab is weighing them for.
      * @returns {string} `current` | `all` | `selected`
      * @private
@@ -3056,7 +3069,7 @@ class LabSimUI {
      */
     _upgradeSelectionValues() {
         return {
-            [UPGRADE_DIMENSIONS_KEY]: this._getUpgradeDimensions(),
+            [UPGRADE_DIMENSIONS_KEY]: this._tickedDimensions(),
             [UPGRADE_SCOPE_KEY]: { mode: this._getUpgradeScopeMode(), monsters: this._getChosenTargets() },
             [UPGRADE_LEVEL_SOURCE_KEY]: this._getLevelSource(),
             // The box's own state, not the gated answer below: unchecking
@@ -6289,8 +6302,7 @@ class LabSimUI {
         stopBtn.style.display = 'inline-block';
         this._upgradeAborted = false;
         // One tracker per run: it starts its clock where it is made
-        // (started again after the talisman lines are ranked, which is a pass with a count of its own)
-        let eta = createEtaTracker();
+        const eta = createEtaTracker();
 
         const selectedDimensions = new Set(isAllFights ? plan.modes : [plan.upgradeMode, ...plan.extraModes]);
         // `combined` is the single-fight analysis's name for equipment plus
@@ -6437,13 +6449,11 @@ class LabSimUI {
                           )
                         : null;
                     const talismans = plan.modes.includes('talisman')
-                        ? await this._talismanRows(
+                        ? this._talismanRows(
                               { fights, gameData, crates, hours, precision, communityBuffs, labyrinthCombatBuffs },
                               isCurrent
                           )
                         : null;
-                    if (!isCurrent()) return;
-                    if (talismans) eta = createEtaTracker();
                     const rawResult = await runLabyrinthAllFightsAnalysis(
                         {
                             fights,
@@ -6465,7 +6475,8 @@ class LabSimUI {
                             guildShrineTargets,
                             guildShrineCapToGuild,
                             tokenLevels,
-                            extraCandidates: [...(talismans?.candidates || []), ...(queued?.candidates || [])],
+                            extraCandidates: queued?.candidates || [],
+                            prepareCandidates: talismans?.prepare,
                             claimLoadouts,
                         },
                         ({ current, total, description, plan: runPlan }) => {
@@ -6602,7 +6613,7 @@ class LabSimUI {
                       )
                     : null;
                 const talismans = selectedDimensions.has('talisman')
-                    ? await this._talismanRows(
+                    ? this._talismanRows(
                           {
                               fights: configureFights,
                               gameData,
@@ -6618,8 +6629,6 @@ class LabSimUI {
                           isCurrent
                       )
                     : null;
-                if (!isCurrent()) return;
-                if (talismans) eta = createEtaTracker();
                 const analysisResult = await runLabyrinthUpgradeAnalysis(
                     {
                         playerDTOs,
@@ -6658,6 +6667,7 @@ class LabSimUI {
                             labyrinthClearRate() || bundledLabyrinthClearRate
                         ).getPlayerEffectiveCombatLevel(),
                         maxTrials: upgradeUncapped ? undefined : upgradeMaxFights,
+                        prepareCandidates: talismans?.prepare,
                         extraCandidates: [
                             ...this._extraDimensionCandidates(plan.extraModes, playerDTOs[playerIndex], gameData, {
                                 abilityTargetLevel,
@@ -6676,7 +6686,6 @@ class LabSimUI {
                                 // The rule `runLabyrinthUpgradeAnalysis` reads `isSelf` by
                                 isSelf: selfHrid != null && playerDTOs[playerIndex]?.hrid === selfHrid,
                             }),
-                            ...(talismans?.candidates || []),
                             // Last, so a queued item replaces a generated row for the same change
                             ...(queued?.candidates || []),
                         ],
@@ -6729,7 +6738,8 @@ class LabSimUI {
                 }
                 const leftOut =
                     describeInertSkips(analysisResult?.skippedInert) +
-                    (analysisResult?.unlearnableNote ? ` ${analysisResult.unlearnableNote}` : '');
+                    (analysisResult?.unlearnableNote ? ` ${analysisResult.unlearnableNote}` : '') +
+                    (analysisResult?.unappliedNote ? ` ${analysisResult.unappliedNote}` : '');
                 if (leftOut) {
                     this._setStatus(`${this.panel.querySelector('#mwi-labsim-status')?.textContent || ''}${leftOut}`);
                 }
@@ -7889,33 +7899,50 @@ class LabSimUI {
         const clearRate = labyrinthClearRate() || bundledLabyrinthClearRate;
         const dto = clearRate.buildLabyrinthPlayerDTO(loadoutId);
         const snapshot = (loadoutSnapshot() || bundledLoadoutSnapshot).snapshots?.[loadoutId];
-        return dto && snapshot ? withWornBelt(dto, clearRate.buildLabyrinthPlayerDTO(0), snapshot.talismanIdMap) : dto;
+        if (dto && snapshot) this._keepWornBelt(dto, snapshot);
+        return dto;
     }
 
     /**
-     * The talisman rows of this run, ranked on its own fights first (see `prepareLabTalismanRows`), with that
-     * pass on the run's progress bar. Throws 'Cancelled' when Stop was pressed.
+     * Put the worn belt and talismans a loadout leaves on into a build it was just applied to.
      * @private
-     * @param {Object} args - `prepareLabTalismanRows`'s, without the signal and progress
-     * @param {Function} isCurrent - Whether the run still owns the panel
-     * @returns {Promise<{candidates: Array<Object>, note: string|null}>}
+     * @param {Object} dto - The live character's own build, changed in place
+     * @param {Object|string} loadout - The saved loadout, or its name
      */
-    async _talismanRows(args, isCurrent) {
-        const eta = createEtaTracker();
-        return prepareLabTalismanRows({
-            ...args,
-            abortSignal: () => this._upgradeAborted || !isCurrent(),
-            onProgress: ({ current, total, description }) => {
-                if (this._upgradeAborted || !isCurrent()) return;
-                const fill = this.panel.querySelector('#mwi-labsim-upgrade-progress-fill');
-                const text = this.panel.querySelector('#mwi-labsim-upgrade-progress-text');
-                const { text: remaining } = eta.update(total > 0 ? current / total : 0);
-                if (fill) fill.style.width = `${Math.round((current / total) * 100)}%`;
-                if (text)
-                    text.textContent =
-                        `${current} / ${total}` + (remaining ? ` · ${remaining}` : '') + `: ${description}`;
-            },
-        });
+    _keepWornBelt(dto, loadout) {
+        const snapshot =
+            typeof loadout === 'object'
+                ? loadout
+                : (loadoutSnapshot() || bundledLoadoutSnapshot).getAllSnapshots().find((s) => s.name === loadout);
+        const worn = (labyrinthClearRate() || bundledLabyrinthClearRate).buildLabyrinthPlayerDTO(0);
+        const items = dataManager.getInitClientData()?.itemDetailMap;
+        const kept = withWornBelt(dto, worn, snapshot?.talismanIdMap, items);
+        dto.equipment = kept.equipment;
+        if (kept.talismans) dto.talismans = kept.talismans;
+        else delete dto.talismans;
+    }
+
+    /**
+     * The analysis's hook for the talisman rows of this run (`prepareCandidates`): their lines are ranked on its own
+     * fights first (see `prepareLabTalismanRows`), inside the run's one count. Throws 'Cancelled' on Stop.
+     * @private
+     * @param {Object} args - `prepareLabTalismanRows`'s, without the signal, the count and the progress
+     * @param {Function} isCurrent - Whether the run still owns the panel
+     * @returns {{prepare: Function, note: string|null}} `note` is filled once the rows are prepared
+     */
+    _talismanRows(args, isCurrent) {
+        const rows = { note: null, prepare: null };
+        rows.prepare = async ({ sims, onProgress }) => {
+            const prepared = await prepareLabTalismanRows({
+                ...args,
+                sims,
+                onProgress,
+                abortSignal: () => this._upgradeAborted || !isCurrent(),
+            });
+            rows.note = prepared.note;
+            return prepared;
+        };
+        return rows;
     }
 
     /**
@@ -9760,6 +9787,7 @@ class LabSimUI {
                 const note = [
                     analysisResult?.queuedNote?.trailer,
                     analysisResult?.unlearnableNote,
+                    analysisResult?.unappliedNote,
                     analysisResult?.talismanNote,
                 ]
                     .filter(Boolean)
@@ -10184,6 +10212,7 @@ class LabSimUI {
                 describeArchetypes(analysisResult.archetypes) +
                 describeInertSkips(analysisResult.skippedInert) +
                 (analysisResult.unlearnableNote ? ` ${analysisResult.unlearnableNote}` : '') +
+                (analysisResult.unappliedNote ? ` ${analysisResult.unappliedNote}` : '') +
                 (this._houseScanNote ? ` House rooms: ${this._houseScanNote}.` : '') +
                 (queuedNote?.trailer ? ` ${queuedNote.trailer}` : '')
         );

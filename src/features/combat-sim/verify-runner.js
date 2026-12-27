@@ -669,7 +669,7 @@ export async function verifyLabCandidates({
             buffs = isToken ? buildModifiedCombatBuffs(labyrinthCombatBuffs, candidate) : labyrinthCombatBuffs;
             for (const [i, fight] of fights.entries()) {
                 if (!reach[r][i]) continue;
-                const dto = isToken ? fight.dto : applyCandidateToDTO(fight.dto, candidateForFight(row, i));
+                const dto = isToken ? fight.dto : applyCandidateToDTO(fight.dto, candidateForFight(row, i), gameData);
                 if (!isToken && candidate.type === 'combat_level') {
                     // The grind also trains the weapon's own skill; the analysis simulated the pair
                     for (const along of row.alongside || []) {
