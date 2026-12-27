@@ -8,14 +8,17 @@
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ settings: {}, inventory: [], prices: new Map(), details: {} }));
+const mocks = vi.hoisted(() => ({ settings: {}, inventory: [], prices: new Map(), details: {}, listeners: {} }));
 
 vi.mock('../../core/config.js', () => ({
     default: {
         getSetting: (key) => mocks.settings[key] ?? false,
         getSettingValue: (key, fallback) => mocks.settings[key] ?? fallback,
         isFeatureEnabled: () => false,
-        onSettingChange: () => () => {},
+        onSettingChange: (key, callback) => {
+            (mocks.listeners[key] ??= []).push(callback);
+            return () => {};
+        },
         onAnySettingChange: () => () => {},
         onSettingsLoaded: () => () => {},
     },
@@ -125,6 +128,21 @@ async function unfold() {
     grid.append(tile('log', 1), tile('ore', 1), tile('gem', 1));
     await wait(700);
 }
+
+describe('an inventory already open when the features start', () => {
+    test('price badges started by the settings load, ahead of the manager, still draw', async () => {
+        mocks.settings = { invSort: false, inv_valueBadges: 'prices' };
+        grid.append(tile('log', 1), tile('ore', 1), tile('gem', 1));
+        // What config.loadSettings() does at startup for a stored value that differs from the default
+        mocks.listeners.inv_valueBadges.forEach((callback) => callback('prices'));
+        await wait(50);
+        // Then the feature registry, in its order
+        badgeManager.initialize();
+        badgePrices.initialize();
+        await wait(500);
+        expect(shown('.mwi-badge-price-ask')).toEqual(['10', '5K', '700']);
+    });
+});
 
 describe('tiles drawn in an inventory that stays open', () => {
     test('an unfolded category is sorted and carries its stack badges', async () => {

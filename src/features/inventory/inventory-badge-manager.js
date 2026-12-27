@@ -162,18 +162,6 @@ class InventoryBadgeManager {
 
         this.isInitialized = true;
 
-        // Check if inventory is already open. @run-at document-start: an inventory rendered
-        // before the shared observer attaches to document.body is invisible to the class
-        // watcher, so the catch-up waits for its actual-ready signal (immediate if attached).
-        this.unregisterHandlers.push(
-            domObserver.onReady('InventoryBadgeManagerCatchUp', () => {
-                const existingInv = document.querySelector('[class*="Inventory_items"]');
-                if (existingInv && !this.currentInventoryElem) {
-                    this.currentInventoryElem = existingInv;
-                }
-            })
-        );
-
         // Watch for inventory panel
         const unregister = domObserver.onClass('InventoryBadgeManager', 'Inventory_items', (elem) => {
             this.currentInventoryElem = elem;
@@ -211,6 +199,21 @@ class InventoryBadgeManager {
             clearTimeout(newTilesTimer);
             newTilesTimer = null;
         });
+
+        // Check if inventory is already open. @run-at document-start: an inventory rendered
+        // before the shared observer attaches to document.body is invisible to the class
+        // watcher, so the catch-up waits for its actual-ready signal (immediate if attached).
+        // A provider can already be registered: a settings load starts the price badges ahead of this
+        // manager, their first request finds no inventory here and is dropped, so it is made now.
+        this.unregisterHandlers.push(
+            domObserver.onReady('InventoryBadgeManagerCatchUp', () => {
+                const existingInv = document.querySelector('[class*="Inventory_items"]');
+                if (existingInv && !this.currentInventoryElem) {
+                    this.currentInventoryElem = existingInv;
+                    renderNewTiles();
+                }
+            })
+        );
 
         // Watch for MuiTooltip-popperInteractive closing (item click popup) and re-render badges.
         // When an inventory item is clicked, the game shows an interactive popper.
