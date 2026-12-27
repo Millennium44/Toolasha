@@ -17,7 +17,7 @@
 
 import dataManager from '../../core/data-manager.js';
 import loadoutSnapshot from './loadout-snapshot.js';
-import { highestOwnedEnhancements } from '../../utils/loadout-equipment.js';
+import { highestOwnedEnhancements, overlayLoadoutOnWorn } from '../../utils/loadout-equipment.js';
 import { gmGetValue, gmSetValue } from '../../utils/gm-traffic.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 
@@ -167,6 +167,7 @@ export function buildMetzLoadouts(snapshots, abilityLevels = {}) {
  * through `resolveEquipment` (highest owned unless the loadout pins exact levels). A loadout that
  * needs a (non-tool) item the character no longer owns is skipped, since the sim would otherwise
  * rate a set the character cannot equip; with no inventory loaded yet nothing is judged unowned.
+ * A slot a loadout leaves blank is exported with the piece worn there now, which the game keeps on.
  * @returns {Array<Object>}
  */
 export function collectMetzLoadouts() {
@@ -184,6 +185,8 @@ export function collectMetzLoadouts() {
         snapshot.useExactEnhancement
             ? ownedPairs.has(`${equip.itemHrid}:${equip.enhancementLevel || 0}`)
             : owned.has(equip.itemHrid);
+    const worn = dataManager.getEquipment?.();
+    const itemDetailMap = dataManager.getInitClientData?.()?.itemDetailMap;
     const usable = snapshots
         .filter(
             (snapshot) =>
@@ -192,16 +195,16 @@ export function collectMetzLoadouts() {
                     (equip) => TOOL_SLOT_PATTERN.test(equip.itemLocationHrid || '') || isOwned(snapshot, equip)
                 )
         )
-        .map((snapshot) => ({
-            ...snapshot,
-            equipment: loadoutSnapshot.resolveEquipment(snapshot).map((equip) =>
+        .map((snapshot) => {
+            const named = loadoutSnapshot.resolveEquipment(snapshot).map((equip) =>
                 // The shared resolver never goes below the stored level, so a sold +12 would still
                 // export. A free loadout wears the best copy owned now; with no inventory, keep stored.
                 snapshot.useExactEnhancement || !owned.size || !owned.has(equip.itemHrid)
                     ? equip
                     : { ...equip, enhancementLevel: owned.get(equip.itemHrid) }
-            ),
-        }));
+            );
+            return { ...snapshot, equipment: [...overlayLoadoutOnWorn(worn, named, itemDetailMap).values()] };
+        });
 
     const abilityLevels = {};
     for (const ability of dataManager.characterData?.characterAbilities || []) {

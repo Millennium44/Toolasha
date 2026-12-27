@@ -4,7 +4,7 @@
  * abilities, `{itemHrid}` consumables); the expected output is the shape the Metz loadout picker
  * takes (upstream's contract).
  */
-import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { resolveEnhancementLevel, highestOwnedEnhancements } from '../../utils/loadout-equipment.js';
 import { getTimerRegistryCensus } from '../../utils/timer-registry.js';
 
@@ -28,6 +28,7 @@ vi.mock('../../core/data-manager.js', () => ({
             return mocks.items;
         },
         getCurrentCharacterId: vi.fn(() => mocks.characterId),
+        getEquipment: () => new Map((mocks.worn || []).map((item) => [item.itemLocationHrid, item])),
         on: vi.fn((event, fn) => {
             if (event === 'character_initialized') mocks.characterListeners.add(fn);
             else mocks.inputListeners.add(fn);
@@ -462,5 +463,39 @@ describe('collect, stored copy and publisher', () => {
         // no inventory loaded: the stored level stands
         mocks.items = [];
         expect(spearLevel()).toBe(12);
+    });
+});
+
+describe('blank slots', () => {
+    afterEach(() => {
+        mocks.worn = [];
+        mocks.snapshots = [];
+        mocks.items = [];
+    });
+
+    test('a slot the loadout leaves blank is exported with the worn piece, and a worn tool is not', () => {
+        const worn = (slot, itemHrid, enhancementLevel) => ({
+            itemLocationHrid: `/item_locations/${slot}`,
+            itemHrid,
+            enhancementLevel,
+        });
+        mocks.worn = [
+            worn('ring', '/items/ring', 3),
+            worn('main_hand', '/items/club', 8),
+            worn('milking_tool', '/items/brush', 2),
+        ];
+        mocks.items = [];
+        mocks.snapshots = [
+            {
+                id: 1,
+                name: 'Melee',
+                actionTypeHrid: '/action_types/combat',
+                equipment: [worn('main_hand', '/items/sword', 5)],
+            },
+        ];
+        expect(collectMetzLoadouts()[0].equipment).toEqual([
+            worn('ring', '/items/ring', 3),
+            worn('main_hand', '/items/sword', 5),
+        ]);
     });
 });
