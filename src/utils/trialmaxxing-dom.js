@@ -110,15 +110,41 @@ export function gameStatusRow(root) {
 }
 
 /**
- * The game's first row of the Trials tab while the fold button stands before it: what has to stay on
- * screen under a folded intro goes directly after this row, never inside it or before it.
  * @param {Element} root - The trials root
- * @returns {Element|null} The row, or null without the button
+ * @returns {HTMLElement|null} The fold button on this tab
+ */
+export function trialMaxxingIntro(root) {
+    return root.querySelector(`#${INTRO_ID}`);
+}
+
+/**
+ * Where a block of ours goes while the fold button is there: directly after the direct child of the Trials
+ * tab that holds the game's status row, folded or open, so folding never moves it. Without a status row,
+ * after the game's first row. Never between the button and the row under it.
+ * @param {Element} root - The trials root
+ * @returns {Element|null} The element to follow, or null without the button
  */
 export function rowUnderTrialMaxxingIntro(root) {
-    const content = root.querySelector(`#${INTRO_ID}`)?.parentElement;
+    const content = trialMaxxingIntro(root)?.parentElement;
     if (!content) return null;
-    return Array.from(content.children).find((el) => String(el.className).includes('SkillActionGrid')) || null;
+    let holder = gameStatusRow(content);
+    while (holder && holder.parentElement !== content) holder = holder.parentElement;
+    return (
+        holder || Array.from(content.children).find((el) => String(el.className).includes('SkillActionGrid')) || null
+    );
+}
+
+/**
+ * The width and left edge the fold button was given to line up with the trial tiles.
+ * @param {HTMLElement} intro - The fold button
+ * @returns {{width: string, marginLeft: string, maxWidth: string}|null} Null while it has not been sized
+ */
+export function trialMaxxingIntroBox(intro) {
+    const { width, marginLeft } = intro.style;
+    if (!width) return null;
+    const left = marginLeft || '0px';
+    // The limit keeps a figure measured on a wider screen from running off a narrow one
+    return { width, marginLeft: left, maxWidth: `calc(100% - ${left})` };
 }
 
 /** Keep our columns out of its phone layout, and our hidden Activity column out of its grid's track count */
@@ -163,10 +189,13 @@ function setHidden(el, value) {
  * also show in its sort menu), and each of our cells starts with its sort value for it to read. With the
  * class gone, both are undone.
  *
- * @param {Element} tableEl - The members table
+ * @param {Element} el - The members table, or anything in or around it: the state is read off the table
+ *   itself, so two callers can never disagree and undo each other's writes forever
  * @param {string} cssPrefix - Class of the columns we added
  */
-export function syncTrialMaxxingTable(tableEl, cssPrefix) {
+export function syncTrialMaxxingTable(el, cssPrefix) {
+    const tableEl = el.closest('table') || el.querySelector('table');
+    if (!tableEl) return;
     const theirs = tableEl.classList.contains(TABLE_CLASS);
     if (theirs) ensureStyle(cssPrefix);
 

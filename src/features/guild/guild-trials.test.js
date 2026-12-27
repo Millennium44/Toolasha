@@ -2608,6 +2608,46 @@ describe('the panel, end to end', () => {
             expect(moved).not.toHaveBeenCalled();
         });
 
+        test('the payout follows the row holding the status line, not the description above it', () => {
+            realTab();
+            const description = document.createElement('div');
+            description.className = 'SkillActionGrid_skillActionGrid__s';
+            description.textContent = 'Each character can sign up for one skilling and one combat trial.';
+            firstRow.before(description);
+            const intro = document.createElement('button');
+            intro.id = 'tm-trials-intro';
+            content.dataset.tmIntro = 'open';
+            description.before(intro);
+            fire();
+
+            expect(firstRow.nextElementSibling).toBe(payout());
+            expect(intro.nextElementSibling).toBe(description);
+
+            intro.appendChild(firstRow.firstElementChild.cloneNode(true));
+            content.dataset.tmIntro = 'closed';
+            vi.setSystemTime(now + 5000);
+            fire();
+            expect(firstRow.nextElementSibling).toBe(payout());
+            expect(intro.nextElementSibling).toBe(description);
+        });
+
+        test('it takes the button’s width and left edge, and follows them', async () => {
+            realTab();
+            const intro = addIntro('closed');
+            intro.style.width = '584px';
+            intro.style.marginLeft = '58px';
+            fire();
+
+            const box = () => [payout().style.width, payout().style.marginLeft, payout().style.boxSizing];
+            expect(box()).toEqual(['584px', '58px', 'border-box']);
+            expect(payout().style.maxWidth).toContain('58px');
+
+            intro.style.width = '320px';
+            intro.style.marginLeft = '4px';
+            await vi.advanceTimersByTimeAsync(20);
+            expect(box()).toEqual(['320px', '4px', 'border-box']);
+        });
+
         test('its projection is not saved as the card’s tier or points', () => {
             realTab();
             fire();

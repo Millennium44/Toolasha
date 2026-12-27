@@ -352,6 +352,130 @@ describe('beside its features', () => {
         expect(heads.slice(0, 4).every((th) => !th.classList.contains('mwi-guild-xp'))).toBe(true);
     });
 
+    describe('with the game’s container around the table', () => {
+        const RealObserver = globalThis.MutationObserver;
+        let calls;
+        let theirs;
+
+        beforeEach(() => {
+            calls = 0;
+            // A bounded stand-in: two watchers undoing each other stop here instead of hanging the run
+            vi.stubGlobal(
+                'MutationObserver',
+                class extends RealObserver {
+                    constructor(callback) {
+                        super((...args) => {
+                            if (++calls < 500) callback(...args);
+                        });
+                    }
+                }
+            );
+        });
+
+        afterEach(() => {
+            theirs?.disconnect();
+            vi.unstubAllGlobals();
+        });
+
+        /** The table inside its container, whose class name holds the table's */
+        function wrapped(view) {
+            const table = membersTable(view);
+            const container = document.createElement('div');
+            container.className = 'GuildPanel_membersTableContainer__c';
+            table.replaceWith(container);
+            container.appendChild(table);
+            return { table, container };
+        }
+
+        const cell = (tag) => Object.assign(document.createElement(tag), { className: 'tm-gm-cell' });
+
+        /** What it does on every pass: its class, a button column at the end, a Class column after Role */
+        function decorate(table) {
+            table.classList.add('tm-gm');
+            const role = Array.from(table.querySelectorAll('thead th')).findIndex((th) => th.textContent === 'Role');
+            for (const row of table.querySelectorAll('tr')) {
+                const tag = row.parentElement.tagName === 'THEAD' ? 'th' : 'td';
+                if (!row.querySelector(':scope > .qv')) row.appendChild(cell(tag)).classList.add('qv');
+                const has = row.querySelector(':scope > .cls');
+                if (role >= 0 && !has)
+                    row.children[role].after(Object.assign(cell(tag), { className: 'tm-gm-cell cls' }));
+                if (role < 0) has?.remove();
+            }
+        }
+
+        function release(table) {
+            theirs.disconnect();
+            table.querySelectorAll('.tm-gm-cell').forEach((el) => el.remove());
+            table.classList.remove('tm-gm');
+        }
+
+        function take(table) {
+            let timer = null;
+            theirs = new RealObserver(() => {
+                timer ??= setTimeout(() => {
+                    timer = null;
+                    decorate(table);
+                }, 10);
+            });
+            theirs.observe(document.body, { childList: true, subtree: true, characterData: true });
+            decorate(table);
+        }
+
+        /** Mutations still arriving after things have had time to settle */
+        async function restless(table) {
+            await settle();
+            await settle();
+            let mutations = 0;
+            const counter = new RealObserver((list) => (mutations += list.length));
+            counter.observe(table, { childList: true, subtree: true, attributes: true, characterData: true });
+            await settle();
+            counter.disconnect();
+            return mutations;
+        }
+
+        test.each(['container first', 'table first'])('it settles with the %s handed over', async (order) => {
+            const { table, container } = wrapped('status');
+            guildXPDisplay.initialize();
+            const handed = order === 'table first' ? [table, container] : [container, table];
+            for (const el of handed) game.observers['GuildPanel_membersTable'](el);
+            expect(container._mwiTabObserver).toBeUndefined();
+            expect(container._mwiBesideObserver).toBeUndefined();
+
+            for (let round = 0; round < 2; round++) {
+                take(table);
+                expect(await restless(table)).toBe(0);
+                expect(table.querySelector('[data-mwi-sort-value]')).not.toBeNull();
+                release(table);
+                expect(await restless(table)).toBe(0);
+                expect(table.querySelector('[data-mwi-sort-value]')).toBeNull();
+            }
+            expect(table.querySelectorAll('th.mwi-guild-xp')).toHaveLength(2);
+            expect(calls).toBeLessThan(100);
+        });
+
+        test('it settles across a switch of view while the table is taken', async () => {
+            const { table, container } = wrapped('status');
+            guildXPDisplay.initialize();
+            for (const el of [container, table]) game.observers['GuildPanel_membersTable'](el);
+            take(table);
+            await settle();
+
+            // The game re-uses the table: header text changes in place and the other cells go
+            const heads = () => Array.from(table.querySelectorAll('thead th:not(.mwi-guild-xp):not(.tm-gm-cell)'));
+            const [, second, third, fourth] = heads();
+            second.firstChild.textContent = 'Guild Exp';
+            third.firstChild.textContent = 'Weekly XP';
+            third.className = '';
+            const drop = Array.from(fourth.parentElement.children).indexOf(fourth);
+            for (const row of table.querySelectorAll('tr')) row.children[drop].remove();
+
+            expect(await restless(table)).toBe(0);
+            expect(table.querySelector('th[data-name="Last XP/h"] ~ th[data-name="Last day XP/h"]')).not.toBeNull();
+            expect(table.querySelector('td [data-mwi-sort-value]')).not.toBeNull();
+            expect(calls).toBeLessThan(100);
+        });
+    });
+
     test.each([
         ['folded', 'closed'],
         ['open', 'open'],

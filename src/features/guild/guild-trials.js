@@ -114,6 +114,8 @@ import {
     isTrialMaxxingNode,
     rowUnderTrialMaxxingIntro,
     textOutsideTrialMaxxing,
+    trialMaxxingIntro,
+    trialMaxxingIntroBox,
 } from '../../utils/trialmaxxing-dom.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
 import { approxEta, formatEta } from '../../utils/progress-eta.js';
@@ -5778,6 +5780,47 @@ class GuildTrials {
     }
 
     /**
+     * Extra style for the payout while another script's fold button is on the tab. Beside the game's rows
+     * rather than inside one, the block has to be sized itself: as the button is, and again when that changes.
+     * @param {Element} root - The trials root
+     * @returns {string} CSS, or '' without the button
+     */
+    _besideIntroStyle(root) {
+        const intro = trialMaxxingIntro(root);
+        if (!intro) return '';
+        this._followIntro(intro);
+        const box = trialMaxxingIntroBox(intro);
+        const size = box
+            ? `width:${box.width}; max-width:${box.maxWidth}; margin-left:${box.marginLeft};`
+            : 'width:100%;';
+        return `box-sizing:border-box; grid-column:1 / -1; ${size}`;
+    }
+
+    /**
+     * Resize the payout when the fold button is resized, without waiting for a redraw. Writes only to our
+     * own block, so it cannot set off the button's owner.
+     * @param {HTMLElement} intro - The fold button
+     */
+    _followIntro(intro) {
+        if (this._introWatched === intro) return;
+        if (!this._introObserver) {
+            this._introObserver = new MutationObserver(() => {
+                const box = this._introWatched && trialMaxxingIntroBox(this._introWatched);
+                const block = this._introWatched?.parentElement?.querySelector('[data-mwi-block="payout"]');
+                if (box && block) Object.assign(block.style, box);
+            });
+            this.unregister.push(() => {
+                this._introObserver?.disconnect();
+                this._introObserver = null;
+                this._introWatched = null;
+            });
+        }
+        this._introObserver.disconnect();
+        this._introObserver.observe(intro, { attributes: true, attributeFilter: ['style'] });
+        this._introWatched = intro;
+    }
+
+    /**
      * The payout block: what is banked, and what the current pace would add.
      * @param {Element} root - The trials content element
      * @param {Array<{name: string, type: string, banked: number, projected: number}>} trials - This week's trials
@@ -6064,8 +6107,7 @@ class GuildTrials {
                 (collapsed ? 'margin:2px 0; padding:2px 10px;' : 'margin:8px 0 4px; padding:5px 12px;') +
                 'background:rgba(0,0,0,0.25);' +
                 'border-radius:6px; font-size:12px; line-height:1.5;' +
-                // Beside the game's rows rather than inside one, the block has to take the whole width itself
-                (rowUnderTrialMaxxingIntro(root) ? 'grid-column:1 / -1; width:100%;' : ''),
+                this._besideIntroStyle(root),
             place: (block) => {
                 // Under the game's own status row when there is one. Otherwise
                 // above the first card — but escaping any non-wrapping row it sits

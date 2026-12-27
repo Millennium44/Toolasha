@@ -813,14 +813,27 @@ class GuildXPDisplay {
 
     // ─── Members tab ─────────────────────────────────────────────────────────
 
-    _renderMembers(tableEl) {
+    _renderMembers(el) {
+        // The class watched for is also part of the table's container's (`GuildPanel_membersTableContainer`), so
+        // both arrive here: everything hangs off the table, once
+        const tableEl = el.closest('table') || el.querySelector('table');
+        if (!tableEl) return;
+
         // Another script can take the table over, and let go of it, at any time after we drew
         if (!tableEl._mwiBesideObserver) {
-            const beside = new MutationObserver(() => syncTrialMaxxingTable(tableEl, CSS_PREFIX));
+            // At most one pass a frame, so that whatever it may one day disagree with cannot freeze the page
+            let frame = null;
+            const beside = new MutationObserver(() => {
+                frame ??= requestAnimationFrame(() => {
+                    frame = null;
+                    syncTrialMaxxingTable(tableEl, CSS_PREFIX);
+                });
+            });
             beside.observe(tableEl, { attributes: true, attributeFilter: ['class'], childList: true, subtree: true });
             tableEl._mwiBesideObserver = beside;
             this.unregisterObservers.push(() => {
                 beside.disconnect();
+                if (frame !== null) cancelAnimationFrame(frame);
                 delete tableEl._mwiBesideObserver;
             });
         }
