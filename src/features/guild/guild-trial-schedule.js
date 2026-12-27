@@ -18,14 +18,16 @@
  * their previous assumption.
  */
 
-/** Hours in a day; the offset is a time of day */
-const HOURS_PER_DAY = 24;
+/** Hours in a trial week, the longest cycle the offset counts into */
+const HOURS_PER_WEEK = 7 * 24;
 
 /** @type {number|null} */
 let held = null;
 
 /**
- * An offset as the game sends it: a whole number of hours, 0 through 23.
+ * An offset as the game sends it: a whole number of hours, 0 through 167.
+ *
+ * The bound is the trial week; the raw live value has not been read yet (see the module comment).
  * @param {*} raw
  * @returns {number|null} The offset (0 included), or null when missing or unreadable
  */
@@ -33,7 +35,7 @@ export function parseScheduleHourOffset(raw) {
     if (typeof raw !== 'number' && typeof raw !== 'string') return null;
     if (typeof raw === 'string' && !raw.trim()) return null;
     const hours = Number(raw);
-    return Number.isInteger(hours) && hours >= 0 && hours < HOURS_PER_DAY ? hours : null;
+    return Number.isInteger(hours) && hours >= 0 && hours < HOURS_PER_WEEK ? hours : null;
 }
 
 /**

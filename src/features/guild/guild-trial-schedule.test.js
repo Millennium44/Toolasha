@@ -13,7 +13,12 @@ vi.mock('../../utils/game-server.js', () => ({ isTestServer: () => server.test, 
 vi.mock('../../core/storage.js', () => ({ default: {} }));
 
 import { getScheduleHourOffset, parseScheduleHourOffset, setScheduleHourOffset } from './guild-trial-schedule.js';
-import { ASSUMED_TEST_SKILLING_HOUR_UTC, ledgerWindowCycles, scheduledCycle } from './guild-trial-ledger.js';
+import {
+    ASSUMED_TEST_SKILLING_HOUR_UTC,
+    ledgerWindowCycles,
+    observedCoverage,
+    scheduledCycle,
+} from './guild-trial-ledger.js';
 import { trialWeekStart } from './guild-trials-math.js';
 
 const HOUR = 3_600_000;
@@ -31,7 +36,7 @@ describe('reading the offset', () => {
         expect(parseScheduleHourOffset('0')).toBe(0);
         expect(parseScheduleHourOffset(21)).toBe(21);
         expect(parseScheduleHourOffset('21')).toBe(21);
-        for (const bad of [null, undefined, '', -1, 24, 21.5, 'x', NaN, true, {}, []]) {
+        for (const bad of [null, undefined, '', -1, 168, 21.5, 'x', NaN, true, {}, []]) {
             expect(parseScheduleHourOffset(bad)).toBeNull();
         }
     });
@@ -44,6 +49,46 @@ describe('reading the offset', () => {
         expect(getScheduleHourOffset()).toBe(0);
         setScheduleHourOffset('junk');
         expect(getScheduleHourOffset()).toBeNull();
+    });
+});
+
+describe('a live offset counts hours into the trial week', () => {
+    test('the values a live guild’s records imply are read, up to the last hour of the week', () => {
+        for (const hours of [24, 93, 94, 141, 167]) expect(parseScheduleHourOffset(hours)).toBe(hours);
+    });
+
+    test.each([
+        ['2026-11-06', 94, '2026-11-09T22:00:00Z'],
+        ['2026-11-13', 93, '2026-11-16T21:00:00Z'],
+        ['2026-11-20', 141, '2026-11-25T21:00:00Z'],
+    ])('week of %s, offset %i, opens on the day its trials ran', (week, hours, opens) => {
+        server.test = false;
+        setScheduleHourOffset(hours);
+        const cycle = scheduledCycle(utc(`${week}T12:00:00Z`), false);
+        expect(cycle.opens).toBe(utc(opens));
+        expect(cycle.assumed).toBe(false);
+        // The stored key does not move with the offset
+        expect(cycle.from).toBe(utc(`${week}T00:00:00Z`));
+        // Combat starts an hour after skilling and runs an hour: the recorded end
+        expect(cycle.opens + 2 * HOUR).toBeLessThan(cycle.end);
+    });
+
+    test('the running week is not in the window, or in progress, until its trials open', () => {
+        server.test = false;
+        setScheduleHourOffset(94);
+        const before = utc('2026-11-09T21:00:00Z');
+        const after = utc('2026-11-09T23:30:00Z');
+        const froms = (now) => ledgerWindowCycles(2, { now, daily: false }).map((slot) => slot.from);
+        expect(froms(before)).toEqual([utc('2026-10-23T00:00:00Z'), utc('2026-10-30T00:00:00Z')]);
+        expect(froms(after)).toEqual([...froms(before), utc('2026-11-06T00:00:00Z')]);
+        expect(observedCoverage([], { window: 2, now: before, daily: false }).inProgress).toBe(false);
+        expect(observedCoverage([], { window: 2, now: after, daily: false }).inProgress).toBe(true);
+    });
+
+    test('on the test server a value past a day is the same time of day', () => {
+        const at = utc('2026-11-02T12:00:00Z');
+        expect(scheduledCycle(at, true, 45)).toEqual(scheduledCycle(at, true, 21));
+        expect(scheduledCycle(at, true, 141)).toEqual(scheduledCycle(at, true, 21));
     });
 });
 
