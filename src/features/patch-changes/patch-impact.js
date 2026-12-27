@@ -6,6 +6,8 @@
 
 import { diffValue, sameNumber } from './patch-tables.js';
 import { amountText, changeText, describeChange, statLabel, unitOf } from './patch-wording.js';
+import { getAlchemyCoinCost } from '../../utils/alchemy-fees.js';
+import { COINIFY_COINS_PER_SELL_PRICE } from '../../utils/ironcow-valuation.js';
 import { resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
 
 const STAT_FIELDS = [
@@ -14,8 +16,17 @@ const STAT_FIELDS = [
 ];
 /** What a change is not worth rechecking a plan or a loadout for */
 const MINOR = new Set(['sellPrice', 'alchemyDetail']);
-/** What an alchemy action reads of its item; the vendor price only pays when it is coinified */
-const ALCHEMY = new Set(['alchemyDetail', 'itemLevel', 'sellPrice']);
+/** What an alchemy action reads of its item. The vendor price is said as the coins it makes, not as a price */
+const ALCHEMY = new Set(['alchemyDetail', 'itemLevel']);
+/** The coins of an alchemy action, by the part of the item that says it can be done */
+const ALCHEMY_COINS = [
+    ['isCoinifiable', 'coinify, coins made', (item) => coinifyCoins(item)],
+    ['decomposeItems', 'decompose, coins paid', (item) => getAlchemyCoinCost(item, 'decompose')],
+    ['transmuteDropTable', 'transmute, coins paid', (item) => getAlchemyCoinCost(item, 'transmute')],
+    ['unrefineDetail', 'unrefine, coins paid', (item) => getAlchemyCoinCost(item, 'unrefine')],
+];
+const coinifyCoins = (item) =>
+    (item.sellPrice || 0) * (item.alchemyDetail.bulkMultiplier || 1) * COINIFY_COINS_PER_SELL_PRICE;
 
 /** Fields of a drop the copy leaves out when they are 0, and the profit code multiplies by */
 const EMPTY_DROP = { dropRate: 0, minCount: 0, maxCount: 0 };
@@ -142,16 +153,21 @@ export function touching(net, now, mine) {
     rows.sort((a, b) => b.rank - a.rank);
 
     /* What alchemy does with an item now: only of items the character has or means to use */
-    const alchemyLines = (hrid) =>
-        (changed.items.get(hrid)?.changes || [])
-            .filter(
-                ({ path }) =>
-                    ALCHEMY.has(path[0]) &&
-                    (path[0] !== 'sellPrice' || now.items[hrid]?.alchemyDetail?.isCoinifiable) &&
-                    // An item alchemy does nothing with has a level all the same
-                    (path[0] === 'alchemyDetail' || now.items[hrid]?.alchemyDetail)
-            )
+    const alchemyLines = (hrid) => {
+        const change = changed.items.get(hrid);
+        if (!change) return [];
+        const [was, is] = [change.before.alchemyDetail, change.after.alchemyDetail];
+        // An item alchemy does nothing with has a level all the same
+        const lines = change.changes
+            .filter(({ path }) => ALCHEMY.has(path[0]) && (was || is))
             .map((c) => describeChange(c, name));
+        for (const [part, label, coins] of ALCHEMY_COINS) {
+            if (!was?.[part] || !is?.[part]) continue;
+            const [a, b] = [coins(change.before), coins(change.after)];
+            if (!sameNumber(a, b)) lines.push(changeText(label, a, b, ''));
+        }
+        return lines;
+    };
     const alchemized = new Map();
     const wants = (hrid, where) => {
         const id = current(hrid);

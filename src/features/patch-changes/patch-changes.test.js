@@ -112,7 +112,10 @@ vi.mock('../market/profit-calculator.js', () => ({
     },
 }));
 vi.mock('../combat/labyrinth-rules.js', () => ({ rulesServer: () => state.server }));
-vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => state.ironCow }));
+vi.mock('../../utils/ironcow-valuation.js', async (importOriginal) => ({
+    ...(await importOriginal()),
+    isIronCowCharacter: () => state.ironCow,
+}));
 vi.mock('../../utils/background-work.js', () => ({
     yieldToEventLoop: async () => {
         state.yields++;
@@ -325,12 +328,22 @@ describe('how a login can end', () => {
         expect(await open()).toContain('Arcane Bow');
     });
 
+    test('a copy cut another way says so, and is compared again from the next update', async () => {
+        await login(BEFORE_PATCH);
+        record().cut = 0;
+        await login(AFTER_PATCH);
+        expect(toastText()).toBeNull();
+        expect(await open()).toContain('Toolasha now keeps other numbers than before');
+        await login(build(28, (d) => (d.itemDetailMap['/items/arcane_bow'].sellPrice += 1)));
+        expect(await open()).toContain('Arcane Bow');
+    });
+
     test('an update that could not be saved is unknown, not "no change"', async () => {
         await login(BEFORE_PATCH);
         state.refuseWrites = true;
         await login(AFTER_PATCH);
         const text = await open();
-        expect(text).toContain('could not be compared, so what changed is unknown');
+        expect(text).toContain('so whether anything changed is unknown');
         expect(text).not.toContain('No change');
     });
 
@@ -514,7 +527,9 @@ describe('alchemy', () => {
             })
         );
         const text = await open();
-        expect(text).toMatch(/Milk \(held\)vendor price: \d+ -> 30item level: 1 -> 2items per action: 2 -> 4/);
+        expect(text).toContain('Milk (held)item level: 1 -> 2items per action: 2 -> 4');
+        // 5 times the vendor price for each of the items an action takes
+        expect(text).toMatch(/coinify, coins made: \d+ -> 600/);
         await login(build(29, (d) => (d.itemDetailMap['/items/milk'].alchemyDetail.isCoinifiable = false)));
         expect(await open()).toContain('can be coinified: yes -> no');
         await login(build(30, (d) => (d.itemDetailMap['/items/milk'].alchemyDetail.isCoinifiable = false)));
@@ -525,7 +540,44 @@ describe('alchemy', () => {
                 d.itemDetailMap['/items/milk'].sellPrice += 7;
             })
         );
-        expect(await open()).not.toContain('Alchemy of items');
+        expect(await open()).not.toContain('coinify, coins');
+    });
+
+    test('the coins a transmute and a decompose cost, by what the game bills them on', async () => {
+        state.characters[1].items = [LOG, { itemHrid: '/items/red_panda_fluff', count: 1 }];
+        await login(AFTER_PATCH);
+        await login(
+            build(28, (d) => {
+                Object.assign(d.itemDetailMap['/items/arcane_log'], { sellPrice: 1000 });
+                Object.assign(d.itemDetailMap['/items/red_panda_fluff'], { itemLevel: 90 });
+            })
+        );
+        const text = await open();
+        const bulk = (hrid) => AFTER_PATCH.itemDetailMap[hrid].alchemyDetail.bulkMultiplier;
+        // A fifth of the vendor price, and 5 times the item level and 10, for each item an action takes
+        expect(text).toContain(`-> ${(200 * bulk('/items/arcane_log')).toLocaleString('en-US')}`);
+        const [was, is] = [80, 90].map((level) => (10 + level) * 5 * bulk('/items/red_panda_fluff'));
+        expect(text).toContain(
+            `decompose, coins paid: ${was.toLocaleString('en-US')} -> ${is.toLocaleString('en-US')}`
+        );
+        expect(text).toContain('transmute, coins paid');
+    });
+
+    test('more than fits is counted', async () => {
+        const rows = Array.from({ length: 33 }, (_, at) => `/items/arcane_log_${at}`);
+        const many = (day, dropRate) =>
+            build(day, (d) => {
+                for (const hrid of rows) {
+                    d.itemDetailMap[hrid] = structuredClone(d.itemDetailMap['/items/arcane_log']);
+                    d.itemDetailMap[hrid].hrid = hrid;
+                    d.itemDetailMap[hrid].alchemyDetail.transmuteDropTable[0].dropRate = dropRate;
+                }
+            });
+        state.characters[1].items = rows.map((itemHrid) => ({ itemHrid, count: 1 }));
+        await login(many(28, 0.3));
+        await login(many(29, 0.4));
+        expect(toastText()).toContain('33 alchemy items');
+        expect(await open()).toContain('and 3 more');
     });
 });
 

@@ -177,9 +177,11 @@ export function packTables(tables) {
     const json = JSON.stringify(tables);
     // A sign the game itself uses cannot stand for anything else
     if (SHORT.some(([, sign]) => json.includes(sign))) return json;
-    // One letter outside Latin-1 (the star of refined gear) would make the browser store all of it at two bytes each
-    const plain = json.replace(/[^\x00-\xff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
-    return `!${SHORT.reduce((text, [long, sign]) => text.replaceAll(long, sign), plain)}`;
+    const plain = json.replace(/[^\x00-\x7f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+    const packed = `!${SHORT.reduce((text, [long, sign]) => text.replaceAll(long, sign), plain)}`;
+    // One letter outside Latin-1 (the star of refined gear) makes a browser keep and store the whole text at two
+    // bytes a letter, and what is cut from such a text stays so. Written anew from its bytes it takes one
+    return new TextDecoder().decode(new TextEncoder().encode(packed));
 }
 
 /**

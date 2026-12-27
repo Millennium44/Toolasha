@@ -3,6 +3,7 @@
  * before and after one update.
  */
 
+import { serialize } from 'node:v8';
 import { describe, test, expect } from 'vitest';
 import { AFTER_PATCH, BEFORE_PATCH } from '../../__fixtures__/wire/patch-tables.js';
 import {
@@ -247,8 +248,8 @@ describe('fields and text of a copy', () => {
         const text = packTables(tables);
         expect(unpackTables(text)).toEqual(tables);
         expect(text.length).toBeLessThan(JSON.stringify(tables).length * 0.8);
-        // One such letter would double what the browser stores
-        expect(text).not.toMatch(/[^\x00-\xff]/);
+        // As the browser writes it: one such letter would double it
+        expect(serialize(text).length).toBeLessThan(text.length + 20);
 
         tables.names['/items/arcane_bow'] = 'a < b ~ c';
         expect(unpackTables(packTables(tables))).toEqual(tables);

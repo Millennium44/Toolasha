@@ -359,8 +359,8 @@ export class PatchChanges {
         }
         if (report.state === 'uncompared') {
             return say(
-                `The game has changed since its data of ${since}, but that could not be compared, so what changed is ` +
-                    'unknown. Reload to retry.'
+                `The game data in use could not be compared with the saved copy of ${since}, so whether anything ` +
+                    'changed is unknown. Reload to retry.'
             );
         }
         if (report.state === 'older') {
