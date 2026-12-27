@@ -59,7 +59,8 @@ In a party fight, each member's tile shows the scrolls they have running, update
 
 ### Badges keep up with the inventory
 
-- Items shown by unfolding a category or clearing the item filter get their value badges and sort place right away.
+- Items shown by unfolding a category or clearing the item filter get their value badges and sort place without switching tabs.
+- Item price badges show when the game loads even with Inventory Sort off.
 - Items above your Alchemy level stay dimmed when you use the item picker's filter.
 - Changing gear or loadouts no longer shows the previous item's level on the new icon for a moment.
 - A saved party that holds the character you are playing no longer adds you a second time in the Combat Sim.
