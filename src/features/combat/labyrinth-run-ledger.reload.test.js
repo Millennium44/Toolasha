@@ -11,6 +11,7 @@ const disk = vi.hoisted(() => ({
     failKey: null,
     loseAnswer: null,
     failReads: false,
+    damaged: null,
     gate: null,
 }));
 const game = vi.hoisted(() => ({ characterId: 'char1', seed: null, ws: {}, told: [] }));
@@ -20,7 +21,7 @@ vi.mock('../../core/storage.js', () => ({
         get: async (key, _store, fallback = null) => structuredClone(disk.map.get(key)) ?? fallback,
         tryGet: async (key) => {
             if (disk.gate) await disk.gate;
-            if (disk.failReads) return null;
+            if (disk.failReads || key === disk.damaged) return null;
             const value = structuredClone(disk.map.get(key));
             return { found: value != null, value: value ?? null };
         },
@@ -31,11 +32,17 @@ vi.mock('../../core/storage.js', () => ({
             return true;
         },
         update: async (key, mutate) => {
-            if (disk.failWrites || key === disk.failKey) return null;
+            if (disk.failWrites || key === disk.failKey || key === disk.damaged) return null;
             const next = mutate(structuredClone(disk.map.get(key)), disk.map.has(key));
             if (next !== undefined) disk.map.set(key, structuredClone(next));
             if (key === disk.loseAnswer) return null;
             return { written: next !== undefined, value: next };
+        },
+        putIfDamaged: async (key, _store, value) => {
+            if (key !== disk.damaged) return { written: false, reason: 'readable' };
+            disk.damaged = null;
+            disk.map.set(key, structuredClone(value));
+            return { written: true };
         },
         delete: async (key) => disk.map.delete(key),
         getAllKeys: async () => [...disk.map.keys()],
@@ -159,7 +166,14 @@ const FLOOR = {
 
 beforeEach(() => {
     disk.map.clear();
-    Object.assign(disk, { failWrites: false, failKey: null, loseAnswer: null, failReads: false, gate: null });
+    Object.assign(disk, {
+        failWrites: false,
+        failKey: null,
+        loseAnswer: null,
+        failReads: false,
+        damaged: null,
+        gate: null,
+    });
     game.characterId = 'char1';
     game.told = [];
 });
@@ -613,18 +627,133 @@ describe('a labyrinth run across a reload', () => {
         expect(disk.map.get(OPEN)).toBeNull();
     });
 
-    test('an ending whose kept floors cannot be read waits for them', async () => {
+    test('a damaged record costs neither of two runs, a reload in the second included', async () => {
+        await begin();
+        disk.map.set(OPEN, { key: RUN });
+        disk.damaged = OPEN;
+        await load();
+        await walk();
+        await end();
+        expect(byKey(RUN)).toHaveLength(1);
+        expect(byKey(RUN)[0]).toMatchObject({ startTrusted: true, floors: { 1: FLOOR } });
+        world = fresh(NEXT_RUN);
+        send();
+        await settle();
+        await walk();
+        await load();
+        await walk();
+        await end();
+        expect(ring()).toHaveLength(2);
+        expect(wholes(byKey(RUN)[0])).toEqual([1]);
+        expect(wholes(byKey(NEXT_RUN)[0])).toEqual([1, 2]);
+        expect(byKey(NEXT_RUN)[0]).toMatchObject({ startTrusted: true, spent: { torch: 14 } });
+    });
+
+    test('a record damaged in the middle of a run is replaced, there and at the ending', async () => {
         await begin();
         await walk();
-        disk.failReads = true;
-        await load();
+        disk.damaged = OPEN;
+        await walk();
+        expect(wholes(disk.map.get(OPEN))).toEqual([1, 2]);
+        disk.damaged = OPEN;
         await end();
-        expect(ring()).toEqual([]);
-        disk.failReads = false;
+        expect(wholes(ring()[0])).toEqual([1, 2]);
+        expect(disk.damaged).toBeNull();
+        expect(disk.map.get(OPEN)).toBeNull();
+    });
+
+    test.each(['a later message', 'the next load', 'the next run closing a floor'])(
+        'an ending whose kept floors cannot be read is filed without them, and gets them on %s',
+        async (when) => {
+            await begin();
+            await walk();
+            disk.failReads = true;
+            await load();
+            await walk();
+            await end();
+            expect(ring()).toHaveLength(1);
+            expect(ring()[0]).toMatchObject({ startTrusted: false, spent: { torch: 7 } });
+            expect(wholes(ring()[0])).toEqual([2]);
+            expect(disk.map.get(OPEN)).toMatchObject({ key: RUN, floors: { 1: FLOOR } });
+            disk.failReads = false;
+            if (when === 'a later message') game.ws.labyrinth_updated(over());
+            else if (when === 'the next load') await load(over().labyrinth);
+            else {
+                world = fresh(NEXT_RUN);
+                send();
+                await settle();
+                await walk();
+                expect(disk.map.get(OPEN)).toMatchObject({ key: NEXT_RUN, floors: { 1: FLOOR } });
+                expect(Object.keys(disk.map.get(OPEN).floors)).toEqual(['1']);
+            }
+            await settle();
+            expect(byKey(RUN)).toHaveLength(1);
+            expect(wholes(byKey(RUN)[0])).toEqual([1, 2]);
+            expect(byKey(RUN)[0]).toMatchObject({ startTrusted: false, spent: { torch: 7 } });
+        }
+    );
+
+    test('a run watched from the door is whole and trusted though the record was never readable', async () => {
+        disk.failReads = true;
+        await begin();
+        await walk();
+        expect(disk.map.has(OPEN)).toBe(false);
+        await end();
+        expect(ring()[0]).toMatchObject({ startTrusted: true, spent: { torch: 7 }, floors: { 1: FLOOR } });
+    });
+
+    test('a record unread only at the ending is folded in before the next run replaces it', async () => {
+        await begin();
+        await walk();
+        // What another tab added; this one never saw floor 7
+        const held = structuredClone(disk.map.get(OPEN));
+        disk.map.set(OPEN, { ...held, floors: { ...held.floors, 7: FLOOR } });
+        const first = page._readKept.bind(page);
+        let open;
+        const late = new Promise((resolve) => (open = resolve));
+        const reads = vi.spyOn(page, '_readKept').mockImplementationOnce(async () => {
+            await late;
+            return null;
+        });
+        reads.mockImplementation(first);
+        await end();
+        world = fresh(NEXT_RUN);
+        // The new run reads the record while the old one is still being filed, and passes it over
+        send();
+        await settle();
+        open();
+        await settle();
+        expect(byKey(RUN)[0]).toMatchObject({ startTrusted: true });
+        expect(wholes(byKey(RUN)[0])).toEqual([1]);
+        await walk();
+        expect(byKey(RUN)).toHaveLength(1);
+        expect(wholes(byKey(RUN)[0])).toEqual([1, 7]);
+        expect(disk.map.get(OPEN)).toMatchObject({ key: NEXT_RUN });
+        expect(Object.keys(disk.map.get(OPEN).floors)).toEqual(['1']);
+    });
+
+    test('with several runs waiting only the oldest is tried, and all are filed once it succeeds', async () => {
+        await begin();
+        disk.failKey = RING;
+        await walk();
+        await end();
+        world = fresh(NEXT_RUN);
+        send();
+        await walk();
+        await end();
+        const tries = vi.spyOn(page, '_bank');
         game.ws.labyrinth_updated(over());
         await settle();
-        expect(ring()).toHaveLength(1);
-        expect(ring()[0]).toMatchObject({ startTrusted: true, spent: { torch: 7 }, floors: { 1: FLOOR } });
+        expect(tries.mock.calls.map(([run]) => run.key)).toEqual([RUN]);
+        disk.failKey = null;
+        game.ws.labyrinth_updated(over());
+        await settle();
+        expect(
+            ring()
+                .map((run) => run.key)
+                .sort()
+        ).toEqual([RUN, NEXT_RUN]);
+        expect(ring().map(wholes)).toEqual([[1], [1]]);
     });
 
     test('messages that come while an ending is being filed do not start a second filing', async () => {
