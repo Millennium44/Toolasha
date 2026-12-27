@@ -159,7 +159,8 @@ export function reachedTier(held, trialHrid) {
             // A tile last read while the trial ran states how far it had got, not where it stopped
             if (tile?.kind !== 'skilling' || !(tile.serverDone || tile.completed)) continue;
             const tier = clearedTier(tile);
-            if (tier === null) continue;
+            // Tier 0 is a trial nobody worked on, which says nothing about how far the guild gets
+            if (!(tier > 0)) continue;
             finished.push(tier);
             // The archive is oldest first
             if (matchTrialHrid(tile.name, [trialHrid]) === trialHrid) last = tier;
@@ -189,16 +190,32 @@ function winsAt(rows, id, tiers) {
 }
 
 /**
- * For a guild whose stopping tier is not known: whether the winner depends on it.
- * @returns {{first: Object, last: Object, upTo: number}|null} Null when one loadout wins wherever the trial stops
+ * For a guild whose stopping tier is not known: which loadout does the most up to each tier.
+ * @param {Array<{id: string, name: string, stats: Object}>} rows - The loadouts
+ * @returns {Array<{row: Object, upTo: number}>|null} One entry per run of tiers, in order; null when one loadout
+ *   wins wherever the trial stops
  */
-function winnerChange(rows) {
-    const stops = Array.from({ length: MAX_TIER }, (_, index) => index + 1);
-    const first = rankTo(rows, 1)[0];
-    const last = rankTo(rows, MAX_TIER)[0];
-    if ([first, last].some((row) => stops.every((tiers) => winsAt(rows, row.id, tiers)))) return null;
-    const upTo = Math.max(...stops.filter((tiers) => winsAt(rows, first.id, tiers)));
-    return { first, last, upTo };
+export function winnerStretches(rows) {
+    const stretches = [];
+    const always = new Set(rows.map((row) => row.id));
+    for (let tiers = 1; tiers <= MAX_TIER; tiers++) {
+        for (const id of always) if (!winsAt(rows, id, tiers)) always.delete(id);
+        const current = stretches.at(-1);
+        if (current && winsAt(rows, current.row.id, tiers)) current.upTo = tiers;
+        else stretches.push({ row: rankTo(rows, tiers)[0], upTo: tiers });
+    }
+    return always.size ? null : stretches;
+}
+
+/** "A up to tier 4, B up to tier 10, C beyond"; a different loadout of the same name says so */
+function stretchText(stretches) {
+    return stretches
+        .map(({ row, upTo }, index) => {
+            const twin = stretches.slice(0, index).some((past) => past.row.name === row.name && past.row.id !== row.id);
+            const name = twin ? `another loadout named ${row.name}` : row.name;
+            return index === stretches.length - 1 ? `${name} beyond` : `${name} up to tier ${upTo}`;
+        })
+        .join(', ');
 }
 
 /** What the hover says about how far the count goes */
@@ -328,15 +345,13 @@ export function bestLoadoutLine(modal, trialsRecord = null) {
     const ranked = rankTo(rows, reach ? Math.min(MAX_TIER, reach.tier + 1) : MAX_TIER);
     const best = ranked[0];
     const picked = ranked.find((row) => row.id === pickedId);
-    const change = reach ? null : winnerChange(rows);
+    const stretches = reach ? null : winnerStretches(rows);
 
     // The one the line calls best: the picked one where it does the same work
     const named = picked && sameWork(picked.work, best.work) ? picked : best;
     let text = `Best saved loadout for this trial: ${best.name}`;
-    if (change) {
-        const { first, last, upTo } = change;
-        const later = first.name === last.name ? `another loadout named ${last.name}` : last.name;
-        text = `${first.name} up to tier ${upTo}, ${later} beyond`;
+    if (stretches) {
+        text = stretchText(stretches);
     } else if (named === picked) {
         text = `Best saved loadout for this trial: ${picked.name} (picked)`;
     } else if (picked) {

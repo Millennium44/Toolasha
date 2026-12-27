@@ -3041,6 +3041,19 @@ describe('the panel, end to end', () => {
         expect(guildTrials.initialized).toBe(false);
     });
 
+    test('the sign-up window line is given the record held now, and whose it is', async () => {
+        const line = (await import('./guild-trial-best-loadout.js')).default;
+        trialsFeature.cleanup();
+        const started = vi.spyOn(line, 'initialize');
+        await trialsFeature.initialize();
+
+        const [record] = started.mock.calls.at(-1);
+        started.mockRestore();
+        guildTrials.record = { ...guildTrials.record, history: [{ tiles: {} }] };
+        expect(record().record).toBe(guildTrials.record);
+        expect(record().guildName).toBe(guildTrials.guildName);
+    });
+
     test('switching trial tracking off stops the trial meter, closing the open recording first', async () => {
         const damage = (await import('./guild-trial-damage.js')).default;
         damage.cleanup.mockClear();

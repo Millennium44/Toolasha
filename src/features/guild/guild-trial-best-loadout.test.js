@@ -12,6 +12,7 @@ import guildTrialBestLoadout, {
     expectedTrialWork,
     reachedTier,
     trialLoadoutStats,
+    winnerStretches,
 } from './guild-trial-best-loadout.js';
 import labyrinthClearRate from '../combat/labyrinth-clear-rate.js';
 import loadoutSnapshot from '../combat/loadout-snapshot.js';
@@ -373,6 +374,46 @@ describe('the line in the sign-up window', () => {
         expect(expectedTrialWork(plain, upTo) * 1.005).toBeGreaterThan(expectedTrialWork(lucky, upTo));
         expect(expectedTrialWork(lucky, upTo + 1)).toBeGreaterThan(expectedTrialWork(plain, upTo + 1) * 1.005);
         expect(line().title).toContain('How far your guild gets is not known yet.');
+    });
+
+    /** Rows of plain figures: `[efficiency, success bonus]` each */
+    const figures = (level, ...rows) =>
+        rows.map(([efficiency, successBonus], index) => ({
+            id: String(index),
+            name: 'ABC'[index],
+            stats: {
+                effectiveLevel: level,
+                successBonus,
+                efficiency,
+                workPower: level * (1 + efficiency),
+                actionMs: 10000,
+                actionSeconds: 10,
+                doubleChance: 0,
+            },
+        }));
+
+    test('names a loadout that wins only in the middle tiers', () => {
+        const rows = figures(100, [0.95, 0.2], [0.2, 0.75], [0.7, 0.35]);
+        const stretches = winnerStretches(rows);
+        expect(stretches.map(({ row }) => row.name)).toEqual(['A', 'C', 'B']);
+        expect(stretches.at(-1).upTo).toBe(21);
+        for (const { row, upTo } of stretches) {
+            const top = Math.max(...rows.map((other) => expectedTrialWork(other.stats, upTo)));
+            expect(expectedTrialWork(row.stats, upTo) * 1.005).toBeGreaterThan(top);
+        }
+    });
+
+    test('a loadout that loses the middle and wins again is named twice, not as another one', () => {
+        const stretches = winnerStretches(figures(20, [0.1, 0.35], [0, 0.4]));
+        expect(stretches.map(({ row }) => row.name)).toEqual(['A', 'B', 'A']);
+    });
+
+    test('a trial nobody worked on is not where the guild stopped', () => {
+        expect(reachedTier(held([[['Foraging', 9]], [['Foraging', 0]]])(), '/guild_skilling/foraging')).toEqual({
+            tier: 9,
+            last: true,
+        });
+        expect(reachedTier(held([[['Foraging', 0]]])(), '/guild_skilling/foraging')).toBeNull();
     });
 
     test('counts to the tier after the last one this trial finished on', () => {
