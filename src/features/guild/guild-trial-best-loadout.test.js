@@ -19,6 +19,7 @@ import loadoutSnapshot from '../combat/loadout-snapshot.js';
 import { memberTierRates } from '../combat-sim/guild-trial-assign.js';
 import { trialFromHrid } from './guild-trials-math.js';
 import { FOREIGN_CYCLE_REASON } from './guild-trial-history.js';
+import { trialResultsHistory, trialResultsOf } from './guild-trial-results.js';
 import { archiveCycle, emptyRecord, recordServerTiers, tileKey } from './guild-trials-store.js';
 import { settingsGroups } from '../../core/settings-schema.js';
 import {
@@ -205,7 +206,8 @@ function recordOf(cycles, { guildName = 'Ours' } = {}) {
     });
     return record;
 }
-const held = (cycles) => () => ({ record: recordOf(cycles), guildId: null, guildName: 'Ours' });
+const historyOf = (record) => trialResultsHistory(trialResultsOf(record));
+const held = (cycles) => () => historyOf(recordOf(cycles));
 
 /** A tool of efficiency against a tool of Challenge Success: the first leads early, the second late */
 function lateWinner() {
@@ -463,19 +465,19 @@ describe('the line in the sign-up window', () => {
         expect(line().title).toContain("Counted up to tier 6, about where your guild's skilling trials stop.");
     });
 
-    test('reads only finished tiers of this guild', () => {
-        const at = (cycles, context) =>
-            reachedTier({ record: recordOf(cycles), guildName: 'Ours', ...context }, '/guild_skilling/foraging');
+    test('takes the newest tier the history table has for this trial', () => {
+        const at = (cycles) => reachedTier(held(cycles)(), '/guild_skilling/foraging');
         expect(at([[['Foraging', 9]], [['Foraging', 12]]])).toEqual({ tier: 12, last: true });
-        // Last read while it ran
-        expect(at([[['Foraging', 9]], [['Foraging', 3, false]]])).toEqual({ tier: 9, last: true });
-        expect(at([[['Foraging', 9]]], { guildName: 'Theirs' })).toBeNull();
-        expect(at([[['Foraging', 9]]], { guildName: null })).toBeNull();
+        // The table shows a cycle whose card never said it finished, so it counts here too
+        expect(at([[['Foraging', 9]], [['Foraging', 11, false]]])).toEqual({ tier: 11, last: true });
+        expect(at([[['Foraging', 9]], [['Cooking', 3]]])).toEqual({ tier: 9, last: true });
         expect(at([])).toBeNull();
+        expect(reachedTier(null, '/guild_skilling/foraging')).toBeNull();
         // A week put away as another guild's
-        const record = recordOf([[['Foraging', 9]], [['Foraging', 12]]]);
-        record.history[1] = { ...record.history[1], reason: FOREIGN_CYCLE_REASON };
-        expect(reachedTier({ record, guildName: 'Ours' }, '/guild_skilling/foraging')).toEqual({ tier: 9, last: true });
+        const record = recordOf([[['Foraging', 9]]]);
+        record.trialResults = [];
+        record.history[0] = { ...record.history[0], reason: FOREIGN_CYCLE_REASON };
+        expect(reachedTier(historyOf(record), '/guild_skilling/foraging')).toBeNull();
     });
 
     test('ranks a picked loadout of another skill or of combat, so it is not called best over a stronger one', () => {

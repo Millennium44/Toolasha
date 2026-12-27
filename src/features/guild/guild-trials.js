@@ -3283,11 +3283,11 @@ class GuildTrials {
         guildTrialStatsModal.initialize();
         guildTrialAlerts.initialize?.();
         guildTrialTmAbilities.initialize();
-        guildTrialBestLoadout.initialize(() => ({
-            record: this.record,
-            guildId: this._guildId(),
-            guildName: this.guildName,
-        }));
+        guildTrialBestLoadout.initialize(() => {
+            const guild = { guildId: this._guildId(), guildName: this.guildName };
+            if (!this.guildName || recordProvenance(this.record, guild) === 'foreign') return null;
+            return this._trialHistory(Date.now(), null, { live: true });
+        });
         guildTrialRecorder.initialize(this.guildName);
         // Saved trials for the damage board's History — trial-history.js
         trialHistory.start();

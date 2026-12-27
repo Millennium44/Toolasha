@@ -15,9 +15,7 @@ import { fiberFor } from '../../utils/react-click.js';
 import { trialSignup } from '../../utils/trial-signup.js';
 import { isTrialMaxxingInstalled } from '../../utils/trialmaxxing-dom.js';
 import { memberTierRates } from '../combat-sim/guild-trial-assign.js';
-import { clearedTier, FOREIGN_CYCLE_REASON } from './guild-trial-history.js';
-import { matchTrialHrid } from './guild-trials-scrape.js';
-import { recordProvenance } from './guild-trials-store.js';
+import { trialFromHrid } from './guild-trials-math.js';
 
 const SETTING = 'guildTrialBestLoadout';
 const LINE_CLASS = 'mwi-trial-best-loadout';
@@ -139,38 +137,27 @@ export function expectedTrialWork(stats, tiers = MAX_TIER) {
 }
 
 /**
- * How far this guild gets in a skilling trial, from the record's archived cycles.
+ * How far this guild gets in a skilling trial, read off the rows the "Trial history" table shows, so the two agree.
  *
- * @param {{record: Object|null, guildId: *, guildName: string|null}|null|undefined} held - The trials record and the
- *   guild it is held for
+ * @param {{rows: Array<Object>}|null|undefined} history - From `trialResultsHistory`, the running cycle's finished
+ *   trials included; null for a record of another guild
  * @param {string} trialHrid - The window's trial
- * @returns {{tier: number, last: boolean}|null} The tier this trial finished on last (`last`), else the median of
- *   the guild's archived skilling trials; null without either, or for another guild's record
+ * @returns {{tier: number, last: boolean}|null} The tier this trial ended on last (`last`), else the median of the
+ *   guild's skilling trials; null without either
  */
-export function reachedTier(held, trialHrid) {
-    const record = held?.record;
-    if (!record || !held.guildName || recordProvenance(record, held) === 'foreign') return null;
-
-    const finished = [];
-    let last = null;
-    for (const cycle of Array.isArray(record.history) ? record.history : []) {
-        if (!cycle || cycle.reason === FOREIGN_CYCLE_REASON) continue;
-        for (const tile of Object.values(cycle.tiles || {})) {
-            // A tile last read while the trial ran states how far it had got, not where it stopped
-            if (tile?.kind !== 'skilling' || !(tile.serverDone || tile.completed)) continue;
-            const tier = clearedTier(tile);
-            // Tier 0 is a trial nobody worked on, which says nothing about how far the guild gets
-            if (!(tier > 0)) continue;
-            finished.push(tier);
-            // The archive is oldest first
-            if (matchTrialHrid(tile.name, [trialHrid]) === trialHrid) last = tier;
-        }
+export function reachedTier(history, trialHrid) {
+    const reached = [];
+    for (const row of history?.rows || []) {
+        if (row.kind !== 'skilling') continue;
+        // Newest first. Tier 0 is a trial nobody worked on, which says nothing about how far the guild gets
+        const tiers = row.weeks.map((week) => week.tier).filter((tier) => tier > 0);
+        if (tiers.length && row.trial === trialFromHrid(trialHrid)?.key) return { tier: tiers[0], last: true };
+        reached.push(...tiers);
     }
-    if (last !== null) return { tier: last, last: true };
-    if (!finished.length) return null;
-    finished.sort((x, y) => x - y);
-    const middle = (finished.length - 1) / 2;
-    return { tier: Math.floor((finished[Math.floor(middle)] + finished[Math.ceil(middle)]) / 2), last: false };
+    if (!reached.length) return null;
+    reached.sort((x, y) => x - y);
+    const middle = (reached.length - 1) / 2;
+    return { tier: Math.floor((reached[Math.floor(middle)] + reached[Math.ceil(middle)]) / 2), last: false };
 }
 
 /** Whether two work figures are the same work */
@@ -309,10 +296,10 @@ function signedUpLoadout(trialHrid) {
 /**
  * The line and its hover for the window, or null when there is nothing to say or something is not loaded.
  * @param {Element} modal - The window
- * @param {Function|null} [trialsRecord] - Gives the held trials record, see {@link reachedTier}
+ * @param {Function|null} [trialHistory] - Gives the guild's trial history, see {@link reachedTier}
  * @returns {{text: string, title: string, picker: Element|null}|null}
  */
-export function bestLoadoutLine(modal, trialsRecord = null) {
+export function bestLoadoutLine(modal, trialHistory = null) {
     const store = loadoutSnapshot();
     const loadouts = dataManager.characterData?.characterLoadoutMap;
     if (dataManager.isCharacterSwitching || !store?.snapshotsReady || !loadouts) return null;
@@ -341,7 +328,7 @@ export function bestLoadoutLine(modal, trialsRecord = null) {
         .filter((row) => row && expectedTrialWork(row.stats) > 0);
     if (!rows.length) return null;
 
-    const reach = reachedTier(trialsRecord?.(), view.trialHrid);
+    const reach = reachedTier(trialHistory?.(), view.trialHrid);
     const ranked = rankTo(rows, reach ? Math.min(MAX_TIER, reach.tier + 1) : MAX_TIER);
     const best = ranked[0];
     const picked = ranked.find((row) => row.id === pickedId);
@@ -381,7 +368,7 @@ class GuildTrialBestLoadout {
         this.node = null;
         this.observer = null;
         this.watched = null;
-        this.trialsRecord = null;
+        this.trialHistory = null;
         this.frame = null;
         this.onVisible = null;
         this.redraw = () => this.schedule();
@@ -389,11 +376,11 @@ class GuildTrialBestLoadout {
 
     /**
      * Follow the sign-up window and everything that can change its line
-     * @param {Function|null} [trialsRecord] - Gives `{record, guildId, guildName}` of the held trials record
+     * @param {Function|null} [trialHistory] - Gives the guild's trial history, see {@link reachedTier}
      */
-    initialize(trialsRecord = null) {
+    initialize(trialHistory = null) {
         if (this.unregister.length) return;
-        this.trialsRecord = trialsRecord;
+        this.trialHistory = trialHistory;
         this.unregister.push(
             domObserver.onClass('GuildTrialBestLoadout', 'GuildPanel_signupModal', (modal) => this._attach(modal))
         );
@@ -503,7 +490,7 @@ class GuildTrialBestLoadout {
     }
 
     _draw() {
-        const line = bestLoadoutLine(this.modal, this.trialsRecord);
+        const line = bestLoadoutLine(this.modal, this.trialHistory);
         if (!line) {
             this._removeNode();
             return;
@@ -556,7 +543,7 @@ class GuildTrialBestLoadout {
         for (const off of this.unregister.splice(0)) off();
         this.remove();
         this.observer = null;
-        this.trialsRecord = null;
+        this.trialHistory = null;
     }
 }
 
