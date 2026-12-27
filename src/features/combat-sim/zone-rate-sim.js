@@ -29,9 +29,9 @@ import {
 import { runSimulation } from './combat-sim-runner.js';
 import { loadoutSnapshot } from '../../utils/bundle-bridge.js';
 import { characterKey } from '../../utils/character-key.js';
-import { resolveLoadoutTalismans } from '../../utils/talisman-bonuses.js';
 import {
     ZONE_SIM_RATES_KEY,
+    fightKitOf,
     loadoutSignature,
     saveZoneSimRate,
     unpricedFields,
@@ -94,18 +94,25 @@ export async function prepareZoneRateRun(
                     'off). Nothing was simulated.',
             };
         }
-        if (applyLoadout(dto, snapshot, gameData) === false) {
+        // The DTO is this character's own, so the loadout's blank slots keep what is worn now
+        if (applyLoadout(dto, snapshot, gameData, { keepWorn: true }) === false) {
             return { ok: false, error: `Could not apply the ${snapshot.name || 'selected'} loadout.` };
         }
+        const fight = fightKitOf(
+            snapshot,
+            typeof store?.resolveEquipment === 'function' ? store.resolveEquipment(snapshot) : snapshot.equipment,
+            {
+                worn: dataManager.getEquipment?.(),
+                slotted: dataManager.getSlottedTalismans?.(),
+                owned: dataManager.getCharacterTalismans?.(),
+                itemDetailMap: gameData.itemDetailMap,
+            }
+        );
         loadout = {
             id: String(id),
             source: 'loadout',
             name: snapshot.name || null,
-            signature: loadoutSignature(
-                snapshot,
-                typeof store?.resolveEquipment === 'function' ? store.resolveEquipment(snapshot) : snapshot.equipment,
-                resolveLoadoutTalismans(snapshot.talismanIdMap, dataManager.getCharacterTalismans?.())
-            ),
+            signature: loadoutSignature(snapshot, fight.equipment, fight.talismans),
         };
     }
 

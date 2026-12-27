@@ -31,6 +31,7 @@ vi.mock('../../core/data-manager.js', () => ({
         getMooPassBuffs: () => [],
         getActiveTaskMonsterHrids: () => [],
         getActiveTaskMonsterRemaining: () => ({}),
+        getEquipment: () => new Map(mocks.equipment),
         getSlottedTalismans: () => mocks.slotted.map((t) => ({ ...t })),
         getCharacterTalismans: () => mocks.owned.map((t) => ({ ...t })),
         getPartyMembers: () => ({ members: [], source: 'none', updatedAt: 1 }),
@@ -330,5 +331,61 @@ describe('another player', () => {
         expect(shared.equipment['/equipment_types/belt']).toEqual({ hrid: '/items/dragon_belt', enhancementLevel: 3 });
         expect(shared.talismans).toHaveLength(2);
         expect(armorOf(shared)).toBeGreaterThan(10);
+    });
+});
+
+describe('a loadout with blank slots', () => {
+    const piece = (slot, itemHrid, enhancementLevel = 0) => ({
+        itemLocationHrid: `/item_locations/${slot}`,
+        itemHrid,
+        enhancementLevel,
+    });
+    const type = (name) => ({ equipmentDetail: { type: `/equipment_types/${name}` } });
+    const loadout = {
+        name: 'x',
+        equipment: [piece('main_hand', '/items/sword', 4)],
+        food: [{ itemHrid: '' }, { itemHrid: '/items/pie' }, { itemHrid: '' }],
+        talismanIdMap: { 1: 0, 2: 7, 3: 0 },
+    };
+    let gameData;
+
+    beforeEach(() => {
+        mocks.clientData.itemDetailMap = {
+            ...mocks.clientData.itemDetailMap,
+            '/items/sword': type('main_hand'),
+            '/items/bow': type('two_hand'),
+        };
+        gameData = { itemDetailMap: mocks.clientData.itemDetailMap, abilityDetailMap: {} };
+        wearBelt();
+        mocks.equipment.set('/item_locations/two_hand', piece('two_hand', '/items/bow', 9));
+        mocks.equipment.set('/item_locations/body', piece('body', '/items/test_body', 6));
+        mocks.owned = [
+            { id: 6, ...ARMOR(6, 1) },
+            { id: 7, ...ARMOR(3, 0) },
+        ];
+        mocks.slotted = [mocks.owned[0]];
+    });
+
+    test("the local character's DTO keeps worn gear and talismans, not the worn two-hander", () => {
+        const dto = { food: ['old'] };
+        applyLoadoutSnapshotToDTO(dto, loadout, gameData, { keepWorn: true });
+        expect(dto.equipment).toEqual({
+            '/equipment_types/main_hand': { hrid: '/items/sword', enhancementLevel: 4 },
+            '/equipment_types/belt': { hrid: BELT, enhancementLevel: 0 },
+            '/equipment_types/body': { hrid: '/items/test_body', enhancementLevel: 6 },
+        });
+        expect(dto.talismans.map((t) => [t.slotIndex, t.modifiers[0].grade])).toEqual([
+            [1, 6],
+            [2, 3],
+        ]);
+        // Blank food slots are cleared by the game
+        expect(dto.food).toEqual([null, { hrid: '/items/pie', triggers: null }, null]);
+    });
+
+    test("another player's DTO gets the loadout alone, never the local character's gear", () => {
+        const dto = {};
+        applyLoadoutSnapshotToDTO(dto, loadout, gameData);
+        expect(Object.keys(dto.equipment)).toEqual(['/equipment_types/main_hand']);
+        expect(dto.talismans).toEqual([{ slotIndex: 2, modifiers: [{ hrid: '/talisman_modifiers/armor', grade: 3 }] }]);
     });
 });

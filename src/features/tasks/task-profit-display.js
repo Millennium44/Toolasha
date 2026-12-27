@@ -2301,7 +2301,12 @@ class TaskProfitDisplay {
                     .getAllSnapshots()
                     .filter((snapshot) => snapshot?.name === loadoutName);
                 const combat = named.find((snapshot) => snapshot.actionTypeHrid === '/action_types/combat');
-                if (combat || !named.length) applyLoadoutSnapshotToDTO(selfDTO, combat || loadoutName, gameData);
+                if (combat || !named.length) {
+                    // `players[0]` stands in when the roster names no local player: it may be someone else
+                    applyLoadoutSnapshotToDTO(selfDTO, combat || loadoutName, gameData, {
+                        keepWorn: selfDTO?.hrid === selfHrid,
+                    });
+                }
             }
 
             const zoneAction = gameData.actionDetailMap[zoneHrid];

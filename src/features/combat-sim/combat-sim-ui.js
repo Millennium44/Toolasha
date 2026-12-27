@@ -9830,7 +9830,9 @@ class CombatSimUI {
         return dtos.map((dto) => {
             if (dto?.hrid !== playerHrid) return dto;
             const copy = structuredClone(dto);
-            applyLoadoutSnapshotToDTO(copy, loadout, gameData);
+            applyLoadoutSnapshotToDTO(copy, loadout, gameData, {
+                keepWorn: playerHrid === this._editor?.getSelfHrid?.(),
+            });
             return copy;
         });
     }
