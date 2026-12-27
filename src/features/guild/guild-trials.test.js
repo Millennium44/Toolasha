@@ -1590,6 +1590,20 @@ describe('placeTrialBlock', () => {
         expect(row.contains(block)).toBe(true);
     });
 
+    test('on a phone the row puts each value under its label, through one page style', () => {
+        const { root, container } = layout('display:grid; grid-template-columns:80px 80px 80px 80px');
+        document.getElementById('mwi-trial-box-row-style')?.remove();
+        placeTrialBlock(root, container.children[0], newBlock(), 'Trial Chameleon');
+        placeTrialBlock(root, container.children[1], newBlock(), 'Alchemy');
+
+        const styles = document.querySelectorAll('#mwi-trial-box-row-style');
+        expect(styles).toHaveLength(1);
+        expect(styles[0].textContent).toContain('@media (max-width: 600px)');
+        expect(styles[0].textContent).toMatch(
+            /\.mwi-trial-box-row \[data-mwi-row\] \{ grid-template-columns: minmax\(0, 1fr\)/
+        );
+    });
+
     test('every box in the grid joins the same row, in order', () => {
         const { root, container } = layout('display:grid; grid-template-columns:126px 126px 126px 126px');
         // Two tiles, two boxes: they must share one row, not fill the cells beside the tiles

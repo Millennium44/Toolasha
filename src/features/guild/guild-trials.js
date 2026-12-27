@@ -2370,6 +2370,24 @@ function escapeSquashingRows(root, start) {
 /** The shared full-width row that carries a section's forecast boxes beneath its tiles */
 const BOX_ROW_CLASS = 'mwi-trial-box-row';
 
+const BOX_ROW_STYLE_ID = 'mwi-trial-box-row-style';
+
+/**
+ * On a phone each box is as narrow as its tile (about 80 px), and half of that breaks a value mid-word, so
+ * there the value goes under its label. In a stylesheet because the blocks' own styles are rewritten each pass.
+ * @param {Document} doc - The page
+ */
+function ensureBoxRowStyle(doc) {
+    if (doc.getElementById(BOX_ROW_STYLE_ID)) return;
+    const style = doc.createElement('style');
+    style.id = BOX_ROW_STYLE_ID;
+    style.textContent = `@media (max-width: 600px) {
+        .${BOX_ROW_CLASS} [data-mwi-row] { grid-template-columns: minmax(0, 1fr) !important; }
+        .${BOX_ROW_CLASS} [data-mwi-value] { text-align: left !important; }
+    }`;
+    doc.head.appendChild(style);
+}
+
 /**
  * The grid geometry of a multi-column grid, or null when the element is not one.
  * @param {Element} el - The candidate grid
@@ -2416,6 +2434,7 @@ function placeInBoxRow(grid, geometry, block) {
             break;
         }
     }
+    ensureBoxRowStyle(grid.ownerDocument);
     if (!row) {
         row = grid.ownerDocument.createElement('div');
         row.className = BOX_ROW_CLASS;
@@ -3386,6 +3405,7 @@ class GuildTrials {
                 document.querySelectorAll(`.${BOX_ROW_CLASS}`).forEach((row) => {
                     if (!row.querySelector(`.${CSS_CLASS}`)) row.remove();
                 });
+                document.getElementById(BOX_ROW_STYLE_ID)?.remove();
             } catch (error) {
                 console.error('[GuildTrials] Taking the trial blocks down failed:', error);
             }
