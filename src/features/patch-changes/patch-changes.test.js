@@ -333,7 +333,7 @@ describe('how a login can end', () => {
         record().cut = 0;
         await login(AFTER_PATCH);
         expect(toastText()).toBeNull();
-        expect(await open()).toContain('Toolasha now keeps other numbers than before');
+        expect(await open()).toContain('Toollennium now keeps other numbers than before');
         await login(build(28, (d) => (d.itemDetailMap['/items/arcane_bow'].sellPrice += 1)));
         expect(await open()).toContain('Arcane Bow');
     });
