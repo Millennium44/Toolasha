@@ -104,6 +104,11 @@ In a party fight, each member's tile shows the scrolls they have running, update
 - The tea popup says what Catalytic Tea does.
 - The DPS panel no longer lists damage under the previous wave's monsters when it joins a wave partway.
 
+### Two switches work without a reload
+
+- Turning "Show best crafting plan" on or off works right away while the guided walk or merged crafting walk is on.
+- Turning off the finished-listings-only Marketplace badge puts the game's own count back right away.
+
 ### Restoring a backup is safer
 
 - A large backup restored on a slow device is no longer overwritten by older data.
