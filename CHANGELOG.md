@@ -14,6 +14,11 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 - The Goal Planner and Item Finder show the age of the prices they really used.
 - Dungeon runs timed from party chat are no longer an hour out on the night the clocks go back.
 
+### Loadouts with empty slots count the gear you keep on
+
+- The game leaves your worn gear on where a loadout's slot is empty. Action panels, the Skilling Optimizer, talisman tools, Combat Sim, queued fights and the Metz export now count it.
+- Action panel figures, costs, materials and budget follow the loadout you pick in the panel, not the skill's default.
+
 <!-- shipped in 3.106.0 -->
 
 ### Craft & Enhance window tidied up
