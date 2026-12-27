@@ -121,6 +121,22 @@ describe('two parts of one run, joined for reading', () => {
         expect('promise' in row).toBe(false);
     });
 
+    test('hourly figures are weighted by the hours the parts were to take, not by their attempts', () => {
+        const part = (id, attemptsPerHour, panelPerHour) =>
+            session({ id, totalAttempts: 100, promise: promise({ attemptsPerHour, panelPerHour, teaPerHour: 30 }) });
+        const joined = combinePromises(part('a', 100, 1000), part('b', 200, 4000));
+        // 1 h and 0.5 h
+        expect(joined.attemptsPerHour).toBeCloseTo(200 / 1.5, 9);
+        expect(joined.panelPerHour).toBeCloseTo((1000 * 1 + 4000 * 0.5) / 1.5, 9);
+        expect(joined.teaPerHour).toBeCloseTo(30, 9);
+        // A third part, 0.25 h, joins what the first two make
+        const all = combinePromises({ ...part('a'), totalAttempts: 200, promise: joined }, part('c', 400, 8000));
+        expect(all.attemptsPerHour).toBeCloseTo(300 / 1.75, 9);
+        // Without a pace there are no hours to weigh by
+        const paceless = combinePromises(part('a', undefined, 1000), part('b', 200, 4000));
+        expect('attemptsPerHour' in paceless || 'panelPerHour' in paceless).toBe(false);
+    });
+
     test('three parts join as two joins do', () => {
         const parts = [
             session(),
@@ -147,6 +163,27 @@ describe('two parts of one run, joined for reading', () => {
 });
 
 describe('two copies of one session, in a sync', () => {
+    test('a note only the copy left behind saw is kept, whichever comes first', () => {
+        const seen = session({ totalAttempts: 12, promise: promise({ drift: { mode: true } }) });
+        const further = session({ totalAttempts: 40, promise: promise({ drift: { rate: true } }) });
+        for (const merged of [mergeSessionCopies(seen, further), mergeSessionCopies(further, seen)]) {
+            expect(merged.totalAttempts).toBe(40);
+            expect(merged.promise).toEqual(promise({ drift: { mode: true, rate: true } }));
+        }
+        expect(further.promise.drift).toEqual({ rate: true });
+        // Nothing to add: the kept copy itself, so a fold writes nothing
+        const both = session({ totalAttempts: 40, promise: promise({ drift: { mode: true, rate: true } }) });
+        expect(mergeSessionCopies(seen, both)).toBe(both);
+    });
+
+    test('a note does not cross an edit, or go onto another forecast', () => {
+        const seen = session({ totalAttempts: 12, promise: promise({ drift: { mode: true } }) });
+        const edited = session({ totalAttempts: 40, editedAt: 500_000 });
+        expect(mergeSessionCopies(seen, edited).promise.drift).toBeUndefined();
+        const renewed = session({ totalAttempts: 40, promise: promise({ at: 2000 }) });
+        expect(mergeSessionCopies(renewed, seen).promise).toEqual(promise({ at: 2000 }));
+    });
+
     test('the copy that got further without the forecast does not erase it, whichever comes first', () => {
         const known = session();
         const further = session({ totalAttempts: 50, lastActivityTime: 400_000 });

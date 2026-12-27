@@ -145,9 +145,14 @@ export function combinePromises(a, b) {
         coinFee: mean(first.coinFee, second.coinFee),
         outputs,
     };
+    // Hourly figures are weighted by the hours each part was to take, not by its attempts: 100 attempts at 100 an
+    // hour and 100 at 200 an hour are 1.5 hours, so 133 an hour together
+    const hoursA = first.attemptsPerHour > 0 ? attemptsA / first.attemptsPerHour : NaN;
+    const hoursB = second.attemptsPerHour > 0 ? attemptsB / second.attemptsPerHour : NaN;
+    const hours = hoursA + hoursB;
     for (const field of ['attemptsPerHour', 'panelPerHour', 'bonusPerHour', 'teaPerHour']) {
-        if (Number.isFinite(first[field]) && Number.isFinite(second[field])) {
-            combined[field] = mean(first[field], second[field]);
+        if (hours > 0 && Number.isFinite(first[field]) && Number.isFinite(second[field])) {
+            combined[field] = (first[field] * hoursA + second[field] * hoursB) / hours;
         } else delete combined[field];
     }
     if (held) combined.held = held;

@@ -123,12 +123,30 @@ export function mergeSessionCopies(a, b) {
     if (costs) merged.costs = costs;
     // The forecast is written once, at the start, so any two copies that have one agree on it. A copy without it was
     // brought in by a build that did not know the field, and must not erase it from the other
-    const promise = kept.promise ?? (kept === a ? b : a).promise;
+    const promise = withDriftOf(kept, kept === a ? b : a);
     if (promise) merged.promise = promise;
     if (gaps) merged.offlineGaps = gaps;
     const same =
         merged.costs === kept.costs && merged.offlineGaps === kept.offlineGaps && merged.promise === kept.promise;
     return withoutMistakenRepair(same ? kept : merged);
+}
+
+/**
+ * The forecast to keep when two copies of one session meet, with the notes of both. The notes only ever turn on, and
+ * a device that took the run over cannot see a change made and undone on the other, so the kept copy may lack one.
+ * Not across edit revisions or between two different forecasts: there the kept copy's own stands.
+ * @param {Object} kept - The copy kept whole
+ * @param {Object} other
+ * @returns {Object|undefined} The kept copy's own object when the other adds nothing
+ */
+function withDriftOf(kept, other) {
+    const mine = kept.promise;
+    const theirs = other.promise;
+    if (!mine || !theirs) return mine ?? theirs;
+    if (finite(kept.editedAt) !== finite(other.editedAt) || mine.at !== theirs.at) return mine;
+    const added = ['mode', 'rate'].filter((note) => theirs.drift?.[note] && !mine.drift?.[note]);
+    if (added.length === 0) return mine;
+    return { ...mine, drift: { ...mine.drift, ...Object.fromEntries(added.map((note) => [note, true])) } };
 }
 
 /**
