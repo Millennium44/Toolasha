@@ -28,7 +28,7 @@ import {
 } from '../../utils/action-panel-helper.js';
 import { calculateActionStats } from '../../utils/action-calculator.js';
 import { resolveActionContext } from '../../utils/action-context.js';
-import { underPanelPick, watchPanelLoadout } from '../actions/panel-loadout-context.js';
+import { pickedPanelContext, underPanelPick, watchPanelLoadout } from '../actions/panel-loadout-context.js';
 import { calculateEfficiencyMultiplier } from '../../utils/efficiency.js';
 import { calculateExpPerHour } from '../../utils/experience-calculator.js';
 import { artisanTeaShortfall } from '../../utils/drink-calculator.js';
@@ -1135,9 +1135,14 @@ function drawPlanUI(actionHrid, onToggle, defaultOpen, panel) {
         // discount for the whole step, but the last several crafts would not
         // actually get it.
         const artisanWarnings = [];
+        const actionDetailMap = dataManager.getInitClientData()?.actionDetailMap;
+        const planType = actionDetailMap?.[actionHrid]?.type;
+        const pickId = pickedPanelContext(panel, planType)?.loadoutId ?? null;
         for (const step of actionableCraftSteps) {
             if (!step.actionHrid || !(step.actionsNeeded > 0)) continue;
-            for (const shortfall of artisanTeaShortfall(step.actionHrid, step.actionsNeeded)) {
+            // Steps of the panel's own skill drink what is picked there, as they are planned (`buildPlanUI`)
+            const own = actionDetailMap?.[step.actionHrid]?.type === planType;
+            for (const shortfall of artisanTeaShortfall(step.actionHrid, step.actionsNeeded, own ? pickId : null)) {
                 artisanWarnings.push(
                     `${shortfall.name} runs out after ~${formatWithSeparator(shortfall.craftsSustained)} of the ${step.itemName} crafts`
                 );

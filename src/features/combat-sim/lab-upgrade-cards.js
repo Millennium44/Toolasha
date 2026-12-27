@@ -8,6 +8,7 @@
  * row N because the same array is walked.
  */
 
+import { MARKET_MOBILE_QUERY } from '../market/market-mobile-layout.js';
 import { figure, UNKNOWN_TEXT } from './upgrade-cards.js';
 
 /** The em dash a table prints where a cost or value is missing */
@@ -153,6 +154,11 @@ export const LAB_CARD_CSS = `
     @media (pointer: coarse) {
         .mwi-lab-pick { min-height: 34px; padding: 0 6px; }
         .mwi-lab-pick input { width: 18px; height: 18px; }
+    }
+    @media ${MARKET_MOBILE_QUERY} {
+        .mwi-lab-fight { flex-direction: column; gap: 0 !important; }
+        .mwi-lab-fight > :last-child { padding-left: 22px; }
+        .mwi-lab-fight > * { min-width: 0; white-space: normal !important; overflow-wrap: anywhere; }
     }
 `;
 

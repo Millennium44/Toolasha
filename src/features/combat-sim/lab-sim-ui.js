@@ -8,7 +8,7 @@ import config from '../../core/config.js';
 import dataManager from '../../core/data-manager.js';
 import storage from '../../core/storage.js';
 import { runInBackground } from '../../utils/background-work.js';
-import { BELT_LOCATION, resolveLoadoutTalismans, toSimTalismans } from '../../utils/talisman-bonuses.js';
+import { resolveLoadoutTalismans, talismanIdsAfterLoadout, toSimTalismans } from '../../utils/talisman-bonuses.js';
 import { resolveBeltHrid } from '../../utils/talisman-belt-aliases.js';
 import { upgradeRequirementHtml } from '../../utils/item-requirements.js';
 import { characterKey, readScoped, readScopedChecked, writeScoped } from '../../utils/character-key.js';
@@ -166,6 +166,14 @@ import {
     searchAbilities,
     searchEquipmentItems,
 } from './lab-swap-check.js';
+import { prepareLabTalismanRows } from './lab-talisman-rows.js';
+import { talismanRankingAvailable } from './talisman-line-ranking-ui.js';
+import {
+    isFreeTalismanRow,
+    isTalismanCandidate,
+    talismanCostSentence,
+    talismanRowNote,
+} from './talisman-upgrade-candidates.js';
 import { generateSkillingCommunityBuffCandidates, MAX_COMMUNITY_BUFF_LEVEL } from './skilling-sim-helpers.js';
 // The upgrade-row vocabulary — what a row would have you buy, and the handoff
 // buttons for it — belongs to the combat sim panel; a labyrinth pick is the same
@@ -1154,7 +1162,33 @@ const CSV_KIND_BY_TYPE = {
     labyrinth_buff: 'token buff',
     drink: 'consumable',
     scroll: 'consumable',
+    talisman_swap: 'talisman swap',
+    talisman_reroll: 'talisman reroll',
+    talisman_belt: 'talisman belt',
 };
+
+/**
+ * The short tag a talisman row wears beside its name (owned, floor, belt not owned), as in the Combat Sim.
+ * @param {Object} candidate
+ * @returns {string} HTML, empty for any other row
+ */
+function talismanTagHtml(candidate) {
+    const note = talismanRowNote(candidate);
+    return note
+        ? ` <span data-talisman-tag title="${escapeHtmlAttribute(note.title)}" style="color:#8ab4f8; font-size:10px;">${note.text}</span>`
+        : '';
+}
+
+/**
+ * Why a run's talisman rows are missing, or how to read them.
+ * @param {Object|null|undefined} analysis - An analysis result
+ * @returns {string} HTML, empty when the run says nothing about talismans
+ */
+function talismanNoteHtml(analysis) {
+    return analysis?.talismanNote
+        ? `<div data-upgrade-talisman-note style="margin:0 0 8px; color:#8ab4f8; font-size:11px; white-space:normal; line-height:1.4;">${escapeHtmlAttribute(analysis.talismanNote)}</div>`
+        : '';
+}
 
 /**
  * A coin figure for a spreadsheet: whole coins. Prices are sums and products of floats, so an exact price
@@ -1189,6 +1223,8 @@ const attemptsRange = (se) => (Number.isFinite(se) ? SIGNIFICANCE_Z * se : null)
 /** A ΔAttempts cell's ± suffix, empty for a row with no error to show */
 const attemptsRangeHtml = (se) =>
     se > 0 ? ` <span style="color:${GAME_COLORS.textDim};">±${attemptsRange(se).toFixed(1)}</span>` : '';
+
+const NO_ALL_FIGHTS_RESULTS = 'No results — check that combat skip levels and loadouts are set.';
 
 /** The hover every Lab ΔAttempts header carries */
 const ATTEMPTS_DELTA_TITLE =
@@ -1726,7 +1762,7 @@ class LabSimUI {
             <label style="color:#888; font-size:12px;">Include</label>
             ${LAB_UPGRADE_DIMENSIONS.map(
                 (dimension) => `
-            <span data-lab-mode-chip="${dimension.key}" style="display:inline-flex; align-items:center; gap:6px;
+            <span data-lab-mode-chip="${dimension.key}" style="display:${dimension.hidden ? 'none' : 'inline-flex'}; align-items:center; gap:6px;
                 padding:3px 8px; border:1px solid ${GAME_COLORS.border}; border-radius:6px;">
                 <label data-lab-mode-label="${dimension.key}" title="${dimension.title.replace(/"/g, '&quot;')}"
                     style="display:flex; align-items:center; gap:4px; color:#888; font-size:12px; cursor:pointer;">
@@ -2735,6 +2771,17 @@ class LabSimUI {
     }
 
     /**
+     * The candidate sets to remember: the ones in use, and Talismans while its tick only waits for the game data.
+     * @returns {string[]}
+     * @private
+     */
+    _tickedDimensions() {
+        const box = this.panel?.querySelector('[data-lab-upgrade-dimension="talisman"]');
+        const waiting = box?.checked && box.disabled;
+        return [...this._getUpgradeDimensions(), ...(waiting ? ['talisman'] : [])];
+    }
+
+    /**
      * Which fights the Upgrade tab is weighing them for.
      * @returns {string} `current` | `all` | `selected`
      * @private
@@ -2876,6 +2923,11 @@ class LabSimUI {
         const scopeMode = this._getUpgradeScopeMode();
         const targetCount = this._upgradeTargetCount();
         const availability = labDimensionAvailability(scopeMode, targetCount);
+        // Hidden until the game data has talismans, and never run while hidden
+        const talismans = talismanRankingAvailable();
+        if (!talismans) availability.talisman = { enabled: false, reason: 'The talisman data has not loaded.' };
+        const talismanChip = this.panel.querySelector('[data-lab-mode-chip="talisman"]');
+        if (talismanChip) talismanChip.style.display = talismans ? 'inline-flex' : 'none';
 
         this.panel.querySelectorAll('[data-lab-upgrade-dimension]').forEach((box) => {
             const key = box.getAttribute('data-lab-upgrade-dimension');
@@ -3015,7 +3067,7 @@ class LabSimUI {
      */
     _upgradeSelectionValues() {
         return {
-            [UPGRADE_DIMENSIONS_KEY]: this._getUpgradeDimensions(),
+            [UPGRADE_DIMENSIONS_KEY]: this._tickedDimensions(),
             [UPGRADE_SCOPE_KEY]: { mode: this._getUpgradeScopeMode(), monsters: this._getChosenTargets() },
             [UPGRADE_LEVEL_SOURCE_KEY]: this._getLevelSource(),
             // The box's own state, not the gated answer below: unchecking
@@ -6394,6 +6446,12 @@ class LabSimUI {
                               this._ownershipDTOs(claimLoadouts, allFights, fights)
                           )
                         : null;
+                    const talismans = plan.modes.includes('talisman')
+                        ? this._talismanRows(
+                              { fights, gameData, crates, hours, precision, communityBuffs, labyrinthCombatBuffs },
+                              isCurrent
+                          )
+                        : null;
                     const rawResult = await runLabyrinthAllFightsAnalysis(
                         {
                             fights,
@@ -6416,14 +6474,15 @@ class LabSimUI {
                             guildShrineCapToGuild,
                             tokenLevels,
                             extraCandidates: queued?.candidates || [],
+                            prepareCandidates: talismans?.prepare,
                             claimLoadouts,
                         },
-                        ({ current, total, description, plan: runPlan }) => {
+                        ({ current, total, timeShare, description, plan: runPlan }) => {
                             if (this._upgradeAborted) return;
                             if (runPlan) this._setStatus(describeAllFightsPlan(runPlan));
                             const fill = this.panel.querySelector('#mwi-labsim-upgrade-progress-fill');
                             const text = this.panel.querySelector('#mwi-labsim-upgrade-progress-text');
-                            const { text: remaining } = eta.update(total > 0 ? current / total : 0);
+                            const { text: remaining } = eta.update(timeShare ?? (total > 0 ? current / total : 0));
                             if (fill) fill.style.width = `${Math.round((current / total) * 100)}%`;
                             if (text) {
                                 text.textContent =
@@ -6475,6 +6534,8 @@ class LabSimUI {
                                   ]),
                               }
                             : folded;
+                    // On the result for the same reason
+                    if (analysisResult && talismans?.note) analysisResult.talismanNote = talismans.note;
                     // A fresh run supersedes any restored set, so its banner goes
                     this._restoredUpgradeAt = null;
                     this._restoredUpgradeMeta = null;
@@ -6549,6 +6610,23 @@ class LabSimUI {
                           { equipmentOnly: true }
                       )
                     : null;
+                const talismans = selectedDimensions.has('talisman')
+                    ? this._talismanRows(
+                          {
+                              fights: configureFights,
+                              gameData,
+                              crates,
+                              hours,
+                              precision,
+                              communityBuffs,
+                              labyrinthCombatBuffs,
+                              isSelf: configureIsSelf,
+                              // One build, so a row can name the slot
+                              pool: false,
+                          },
+                          isCurrent
+                      )
+                    : null;
                 const analysisResult = await runLabyrinthUpgradeAnalysis(
                     {
                         playerDTOs,
@@ -6587,6 +6665,7 @@ class LabSimUI {
                             labyrinthClearRate() || bundledLabyrinthClearRate
                         ).getPlayerEffectiveCombatLevel(),
                         maxTrials: upgradeUncapped ? undefined : upgradeMaxFights,
+                        prepareCandidates: talismans?.prepare,
                         extraCandidates: [
                             ...this._extraDimensionCandidates(plan.extraModes, playerDTOs[playerIndex], gameData, {
                                 abilityTargetLevel,
@@ -6632,11 +6711,18 @@ class LabSimUI {
                 this._restoredUpgradeMeta = null;
                 // Travels with the results rather than being read at draw time: a
                 // restored set was measured against whatever floor was set then
+                if (analysisResult && talismans?.note) analysisResult.talismanNote = talismans.note;
                 if (analysisResult?.roomLevels) analysisResult.roomLevels.targetFloor = this._getTargetFloor();
                 this._renderUpgradeResults(analysisResult, resultsEl);
                 drewRows = Boolean(analysisResult?.results?.length);
                 tableDone = !this._upgradeAborted;
                 singleAnalysis = analysisResult;
+                if (this._upgradeAborted && drewRows) {
+                    const count = analysisResult.results.length;
+                    this._setStatus(
+                        `Upgrade analysis stopped: ${count} upgrade${count === 1 ? '' : 's'} analyzed before Stop.`
+                    );
+                }
                 if (queued && !analysisResult?.results?.length) {
                     const note = this._describeQueuedRun(queued, analysisResult, gameData);
                     if (note.trailer)
@@ -6646,7 +6732,7 @@ class LabSimUI {
                 } else if (queued) {
                     const note = this._describeQueuedRun(queued, analysisResult, gameData);
                     this._setStatus(
-                        `Upgrade analysis complete: ${analysisResult.results.length} upgrades` +
+                        `Upgrade analysis ${this._upgradeAborted ? 'stopped' : 'complete'}: ${analysisResult.results.length} upgrades` +
                             (note.included
                                 ? `, including ${note.included} queued swap${note.included === 1 ? '' : 's'}`
                                 : '') +
@@ -6656,7 +6742,8 @@ class LabSimUI {
                 }
                 const leftOut =
                     describeInertSkips(analysisResult?.skippedInert) +
-                    (analysisResult?.unlearnableNote ? ` ${analysisResult.unlearnableNote}` : '');
+                    (analysisResult?.unlearnableNote ? ` ${analysisResult.unlearnableNote}` : '') +
+                    (analysisResult?.unappliedNote ? ` ${analysisResult.unappliedNote}` : '');
                 if (leftOut) {
                     this._setStatus(`${this.panel.querySelector('#mwi-labsim-status')?.textContent || ''}${leftOut}`);
                 }
@@ -7803,6 +7890,30 @@ class LabSimUI {
             }
         });
         return Object.keys(targets).length > 0 ? targets : null;
+    }
+
+    /**
+     * The analysis's hook for the talisman rows of this run (`prepareCandidates`): their lines are ranked on its own
+     * fights first (see `prepareLabTalismanRows`), inside the run's one count. Throws 'Cancelled' on Stop.
+     * @private
+     * @param {Object} args - `prepareLabTalismanRows`'s, without the signal, the count and the progress
+     * @param {Function} isCurrent - Whether the run still owns the panel
+     * @returns {{prepare: Function, note: string|null}} `note` is filled once the rows are prepared
+     */
+    _talismanRows(args, isCurrent) {
+        const rows = { note: null, prepare: null };
+        rows.prepare = async ({ sims, work, onProgress }) => {
+            const prepared = await prepareLabTalismanRows({
+                ...args,
+                sims,
+                work,
+                onProgress,
+                abortSignal: () => this._upgradeAborted || !isCurrent(),
+            });
+            rows.note = prepared.note;
+            return prepared;
+        };
+        return rows;
     }
 
     /**
@@ -9636,12 +9747,20 @@ class LabSimUI {
         const baseline = analysisResult?.baseline;
         const results = analysisResult?.results;
         if (!baseline || !results?.length) {
+            // With a baseline the fights did run, so the skip levels are fine and the note says what was missing
+            const talismanNote = talismanNoteHtml(analysisResult);
+            const why = baseline && talismanNote ? 'No upgrade found.' : NO_ALL_FIGHTS_RESULTS;
             container.innerHTML = checked
                 ? ''
-                : '<div style="color:#888; font-size:12px; padding:20px 0; text-align:center;">No results — check that combat skip levels and loadouts are set.</div>';
+                : `<div style="color:#888; font-size:12px; padding:20px 0; text-align:center;">${why}</div>${talismanNote}`;
             this._viewRedraws.delete(checked ? 'checked-combat' : 'combat');
             if (!checked) {
-                const note = [analysisResult?.queuedNote?.trailer, analysisResult?.unlearnableNote]
+                const note = [
+                    analysisResult?.queuedNote?.trailer,
+                    analysisResult?.unlearnableNote,
+                    analysisResult?.unappliedNote,
+                    analysisResult?.talismanNote,
+                ]
                     .filter(Boolean)
                     .join(' ');
                 this._setStatus('All-fights analysis produced no results.' + (note ? ` ${note}` : ''));
@@ -9746,7 +9865,7 @@ class LabSimUI {
         if (!checked && this._restoredUpgradeAt) {
             html = this._restoredUpgradeNote(this._restoredUpgradeAt, this._restoredUpgradeMeta) + html;
         }
-        if (!checked) html += this._labViewSwitchHtml();
+        if (!checked) html += this._labViewSwitchHtml() + talismanNoteHtml(analysisResult);
         html += `
             <div style="margin-bottom:8px; font-size:12px; color:#888;">
                 Baseline: <span style="color:#e0e0e0; font-weight:700;">${fmtAttempts(baseline.expectedAttempts)}</span>
@@ -9803,7 +9922,7 @@ class LabSimUI {
                         <span style="color:${deltaColor(delta)};">${pts}</span>
                         <span style="color:${GAME_COLORS.textDim};">· ${tries}` +
                     `${fight.replaced ? `, over ${fight.replaced}` : ''}${fight.note ? `, ${fight.note}` : ''}</span>`;
-                fightRows += `<div data-fight-changed style="display:flex; justify-content:space-between; gap:10px; padding:2px 0;">
+                fightRows += `<div data-fight-changed class="mwi-lab-fight" style="display:flex; justify-content:space-between; gap:10px; padding:2px 0;">
                     <span style="color:#aaa;">${simEntityLabelHtml(fight.monsterHrid, fight.monsterName)} <span style="color:${GAME_COLORS.textDim};">(Lv ${fight.roomLevel}, "${fight.loadoutName}")</span></span>
                     <span style="white-space:nowrap;">${outcome}</span>
                 </div>`;
@@ -9879,7 +9998,7 @@ class LabSimUI {
                 const { isBest, cost, reach, total, perGold, measured, noise } = cellsOf(r);
                 const attemptsStyle = isBest ? 'color:#4caf50; font-weight:700;' : '';
                 html += `<tr style="cursor:pointer; color:#e0e0e0;" data-allfights-row="${i}">
-                <td style="${tdNameStyle}${measured ? '' : ' opacity:0.55;'}">${simCandidateLabelHtml(r.candidate)}${upgradeRequirementHtml(r)}${rowActionsInlineHtml(combatSimUI.upgradeRowActionsHtml(r))}${
+                <td style="${tdNameStyle}${measured ? '' : ' opacity:0.55;'}">${simCandidateLabelHtml(r.candidate)}${talismanTagHtml(r.candidate)}${upgradeRequirementHtml(r)}${rowActionsInlineHtml(combatSimUI.upgradeRowActionsHtml(r))}${
                     checked ? '' : this._verifyRowHtml('all', this._allRowKey(r), 'data-af-verify', i, verifyLive)
                 }</td>
                 <td style="${tdStyle} color:#aaa;">${cost}</td>
@@ -10053,17 +10172,20 @@ class LabSimUI {
         // Carried by the result itself (saved with it), so a restored or cloned redraw keeps it
         const queuedNote = analysisResult.queuedNote || null;
         this._setStatus(
-            `All-fights analysis complete: ${results.length} upgrades across ${baseline.fights.length} fights` +
+            `All-fights analysis ${budget?.stopped ? 'stopped' : 'complete'}: ${results.length} upgrades across ${baseline.fights.length} fights` +
                 (queuedNote?.included
                     ? `, including ${queuedNote.included} queued swap${queuedNote.included === 1 ? '' : 's'}`
                     : '') +
-                (budget?.sims ? `, ${budget.sims.toLocaleString()} simulations` : '') +
+                (budget?.sims
+                    ? `, ${budget.sims.toLocaleString()} simulations${budget.stopped ? ' run before Stop' : ''}`
+                    : '') +
                 (budget?.reduced
                     ? ` at ${Math.round(budget.trialScale * 100)}% of the ${budget.requestedHours}h per fight — every fight simulated, win rates noisier.`
                     : '.') +
                 describeArchetypes(analysisResult.archetypes) +
                 describeInertSkips(analysisResult.skippedInert) +
                 (analysisResult.unlearnableNote ? ` ${analysisResult.unlearnableNote}` : '') +
+                (analysisResult.unappliedNote ? ` ${analysisResult.unappliedNote}` : '') +
                 (this._houseScanNote ? ` House rooms: ${this._houseScanNote}.` : '') +
                 (queuedNote?.trailer ? ` ${queuedNote.trailer}` : '')
         );
@@ -10313,6 +10435,9 @@ class LabSimUI {
         const candidate = result?.candidate;
         if (result?.costType === 'token') return '';
         const line = (text, color = '#aaa') => `<div style="color:${color}; font-size:11px;">${text}</div>`;
+        if (isTalismanCandidate(candidate)) {
+            return `<div data-cost-explanation style="margin-top:6px;">${this._talismanDetailHtml(result)}</div>`;
+        }
         if (candidate?.noPurchase) {
             return `<div data-cost-explanation style="margin-top:6px;">${line(
                 'Buys nothing: this uses what you already have, so the cost is 0.',
@@ -10352,6 +10477,22 @@ class LabSimUI {
             })
             .join('');
         return `<div data-cost-explanation style="margin-top:6px;">${html}</div>`;
+    }
+
+    /**
+     * What a talisman row costs and how to read its gain.
+     * @param {Object} result - A result row whose candidate is a talisman one
+     * @returns {string} HTML
+     * @private
+     */
+    _talismanDetailHtml(result) {
+        const line = (text, color) =>
+            `<div style="color:${color}; font-size:11px; white-space:normal; line-height:1.4;">${escapeHtmlAttribute(text)}</div>`;
+        const note = talismanRowNote(result.candidate);
+        return (
+            line(talismanCostSentence(result.candidate, result.cost ?? null), '#aaa') +
+            (note ? line(note.title, '#8ab4f8') : '')
+        );
     }
 
     /**
@@ -10442,7 +10583,7 @@ class LabSimUI {
                 const verdict = checked ? null : this._verify.all.get(rowKey) || null;
                 const cells = cellsOf(r);
                 return {
-                    notesHtml: upgradeRequirementHtml(r),
+                    notesHtml: talismanTagHtml(r.candidate) + upgradeRequirementHtml(r),
                     actionsHtml: combatSimUI.upgradeRowActionsHtml(r),
                     detailHtml: `${goldExactHtml(r.cost, null)}${this._renderAllFightsCostExplanation(r)}<div>${fightBreakdown(r)}</div>${this._renderAllFightsNotes(r)}`,
                     // The sampling-error note is about the attempts figures only
@@ -10804,9 +10945,11 @@ class LabSimUI {
                 (note
                     ? `<div style="margin-top:6px; color:${GAME_COLORS.textDim}; font-size:11px;">${note.trim()}</div>`
                     : '') +
-                '</div>';
+                '</div>' +
+                talismanNoteHtml(analysisResult);
             this._viewRedraws.delete('single');
-            this._setStatus(`No upgrade candidates found.${note}`);
+            const talismanNote = analysisResult?.talismanNote ? ` ${analysisResult.talismanNote}` : '';
+            this._setStatus(`No upgrade candidates found.${note}${talismanNote}`);
             return;
         }
 
@@ -10896,7 +11039,9 @@ class LabSimUI {
             const delta = (r.winRateDelta || 0) * 100;
             const deltaColor = delta > 0 ? '#4caf50' : delta < 0 ? '#f44336' : '#888';
             const winRate = (r.winRate || 0) * 100;
-            const goldPerPct = goldPerPercent(r.cost, delta);
+            // A free talisman row ranks on value only when its gain cleared the sampling error
+            const unmeasuredFree = isFreeTalismanRow(r.candidate, r.cost) && r.significant === false;
+            const goldPerPct = unmeasuredFree ? Infinity : goldPerPercent(r.cost, delta);
 
             const levels = roomLevels ? roomLevelCells(r, roomLevels) : null;
 
@@ -10928,7 +11073,7 @@ class LabSimUI {
                 deltaStr: (delta >= 0 ? '+' : '') + delta.toFixed(2) + '%',
                 deltaColor,
                 goldPerPct,
-                goldPerPctStr: markUnlessDash(r, goldPerPctCell(r.cost, delta)),
+                goldPerPctStr: unmeasuredFree ? '—' : markUnlessDash(r, goldPerPctCell(r.cost, delta)),
                 // The cells print the short form; sorting above reads `cost` and `goldPerPct`, never these
                 exactHtml: goldExactHtml(r.cost, goldPerPct),
             };
@@ -11372,7 +11517,7 @@ class LabSimUI {
             // Local levels and the route-comparison opt-in can change without a new analysis.
             // Refresh display-only fields for both views; keep the analyzed costs and scores.
             for (const row of goldRows) {
-                row.requirementHtml = upgradeRequirementHtml(row.result);
+                row.requirementHtml = talismanTagHtml(row.candidate) + upgradeRequirementHtml(row.result);
                 row.detailHtml = this._renderUpgradeCostDetail(row.result, analysisResult?.baseline);
             }
             sortUpgradeRows(tokenRows, sortState.token.key, sortState.token.dir);
@@ -11383,7 +11528,7 @@ class LabSimUI {
             if (this._restoredUpgradeAt) {
                 html += this._restoredUpgradeNote(this._restoredUpgradeAt, this._restoredUpgradeMeta);
             }
-            html += this._labViewSwitchHtml();
+            html += this._labViewSwitchHtml() + talismanNoteHtml(analysisResult);
             // The verify engine re-measures every fight an upgrade reaches; the single-fight analysis keeps
             // no such record, so there is nothing to offer here
             html +=
@@ -11528,6 +11673,8 @@ class LabSimUI {
                 )
             );
         }
+
+        if (isTalismanCandidate(result.candidate)) return parts.join('') + this._talismanDetailHtml(result);
 
         parts.push(
             this._renderCostBreakdown(result.costDetail, {
@@ -12104,12 +12251,13 @@ class LabSimUI {
             const snapshot = skillingSnapshotNamed(allSnapshots, loadoutName);
             if (!snapshot?.equipment?.length) continue;
             // Same loadouts as _buildSkillEquipmentMap; an empty set is an answer (this loadout has none)
-            const listed = resolveLoadoutTalismans(snapshot.talismanIdMap, dataManager.getCharacterTalismans?.());
-            // Except with no belt of its own: it keeps the worn belt, and with no list of its own that belt's
-            // talismans too (not measured, and the same choice as the live tiles)
-            const hasBelt = snapshot.equipment.some((e) => e.itemHrid && e.itemLocationHrid === BELT_LOCATION);
-            if (!hasBelt && listed.length === 0) continue;
-            talismanMap[skillHrid] = toSimTalismans(listed);
+            // Over the slotted ones, as the game puts a loadout on and the live tiles read it
+            talismanMap[skillHrid] = toSimTalismans(
+                resolveLoadoutTalismans(
+                    talismanIdsAfterLoadout(snapshot.talismanIdMap, dataManager.getSlottedTalismans?.()),
+                    dataManager.getCharacterTalismans?.()
+                )
+            );
         }
         return talismanMap;
     }

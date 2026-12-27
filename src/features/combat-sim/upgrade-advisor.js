@@ -122,10 +122,13 @@ import {
     isFreeTalismanRow,
     isTalismanCandidate,
     pendingRerollEstimate,
+    pooledReplacedSigs,
+    pooledWornKey,
     talismanResultNote,
     talismanAssignmentKey,
     talismanConflictKeys,
     talismanCostDetail,
+    talismanForDTO,
 } from './talisman-upgrade-candidates.js';
 
 const JEWELRY_SLOTS = JEWELRY_EQUIPMENT_TYPES;
@@ -2773,7 +2776,7 @@ export function generateDrinkCandidates(playerDTO, gameData) {
  * @returns {boolean}
  */
 function labCanUse(candidate) {
-    return candidate?.type !== 'drink' && candidate?.type !== 'scroll' && !isTalismanCandidate(candidate);
+    return candidate?.type !== 'drink' && candidate?.type !== 'scroll';
 }
 
 /**
@@ -9424,7 +9427,8 @@ export function buildModifiedCombatBuffs(baseBuffs, candidate) {
  * @returns {Object|null}
  */
 function allFightsCostDetail(candidate, gameData, cost) {
-    if (candidate.noPurchase || candidate.abilityOrder) return null;
+    // A talisman row carries its own cost story (orbs, a tried belt), though it is no single market purchase
+    if ((candidate.noPurchase && !isTalismanCandidate(candidate)) || candidate.abilityOrder) return null;
     if (['guild_shrine', 'labyrinth_buff', 'combat_level'].includes(candidate.type)) return null;
     try {
         const isSelf = candidate.isSelf !== false;
@@ -9501,6 +9505,51 @@ function routeDetailAtPricing(candidate, cost, gameData, isSelf) {
         console.error('[UpgradeAdvisor] Reading a route-priced breakdown failed:', error);
         return null;
     }
+}
+
+/**
+ * Rows a caller works out with simulations of its own (the Lab's talisman rows rank their lines first), as part of
+ * the run: its simulations count toward the run's one total.
+ * @param {Function|null} prepare - `({sims, work, onProgress}) => Promise<{candidates, sims}>`; `sims` handed in is what the
+ *   run plans without them, returned is what preparing them ran
+ * @param {number} sims
+ * @param {Function|undefined} onProgress
+ * @param {Function} keyOf - What tells two rows apart
+ * @param {Map} taken - Keys the run already has
+ * @param {number} [work] - The time `sims` take, in simulations with every worker busy (see {@link laneCost})
+ * @returns {Promise<{candidates: Array<Object>, sims: number}>} Each change once
+ */
+async function preparedRows(prepare, sims, onProgress, keyOf, taken, work = sims) {
+    const prepared = prepare ? await prepare({ sims, work, onProgress }) : null;
+    const fresh = new Map();
+    for (const candidate of prepared?.candidates || []) {
+        const key = keyOf(candidate);
+        if (!taken.has(key) && !fresh.has(key)) fresh.set(key, candidate);
+    }
+    return { candidates: [...fresh.values()], sims: prepared?.sims || 0 };
+}
+
+/** @returns {string} The name of a row that could not be put on a build, logged with why */
+function leftOutRow(candidate, error) {
+    console.error('[UpgradeAdvisor] Left a row out that could not be applied:', candidate.description, error);
+    return candidate.description;
+}
+
+/** @returns {string|null} What the status line says of rows left out because they could not be applied */
+function unappliedNote(rows) {
+    return rows.length ? `Left out, could not be put on a loadout: ${rows.join('; ')}.` : null;
+}
+
+/**
+ * Whether a change in win rate is larger than the error of the two samples behind it, each `trials` fights long.
+ * @param {number} winRate
+ * @param {number} baseWinRate
+ * @param {number} trials
+ * @returns {boolean}
+ */
+function winRateDeltaClears(winRate, baseWinRate, trials) {
+    const variance = [winRate, baseWinRate].reduce((sum, p) => sum + (p * (1 - p)) / Math.max(1, trials), 0);
+    return Math.abs(winRate - baseWinRate) > SIGNIFICANCE_Z * Math.sqrt(variance);
 }
 
 /**
@@ -9631,6 +9680,7 @@ export async function runLabyrinthUpgradeAnalysis(params, onProgress, options = 
         guildShrineCapToGuild = false,
         tokenLevels = null,
         extraCandidates = [],
+        prepareCandidates = null,
         rankByRoomLevels = false,
         referenceLevel = null,
         roomLevelShortlistSize = ROOM_LEVEL_SHORTLIST_SIZE,
@@ -9743,24 +9793,25 @@ export async function runLabyrinthUpgradeAnalysis(params, onProgress, options = 
     // so a saved row stores it once, as its costDetail)
     const routeDetails = new Map();
     const skippedInert = [];
-    const candidatesWithCost = candidates
-        // No drink slot or combat scroll runs in the Labyrinth, so either from any source has nothing to measure
-        .filter((c) => c.type !== 'community_buff' && labCanUse(c))
-        // Gear that changes only stats a Labyrinth fight never reads is not simulated (see `labyrinthInertReason`)
-        .filter((c) => {
-            const stats = labyrinthInertReason(c, gameData);
-            if (stats) skippedInert.push({ description: c.description, stats });
-            return !stats;
-        })
-        .map((generated) => {
-            const c = labSaleTaxRate == null ? generated : { ...generated, saleTaxRate: labSaleTaxRate };
-            // A hand-checked swap of a copy already worn buys nothing: its builder priced it at zero
-            const cost = c.checkedSwap && c.noPurchase ? c.cost : calculateUpgradeCost(c, gameData, isSelf);
-            const row = { ...c, cost };
-            const routeDetail = c.noPurchase ? null : routeDetailAtPricing(c, cost, gameData, isSelf);
-            if (routeDetail) routeDetails.set(row, routeDetail);
-            return row;
-        });
+    const rowsOf = (list) =>
+        list
+            // No drink slot or combat scroll runs in the Labyrinth, so either from any source has nothing to measure
+            .filter((c) => c.type !== 'community_buff' && labCanUse(c))
+            // Gear that changes only stats a Labyrinth fight never reads is not simulated (see `labyrinthInertReason`)
+            .filter((c) => {
+                const stats = labyrinthInertReason(c, gameData);
+                if (stats) skippedInert.push({ description: c.description, stats });
+                return !stats;
+            })
+            .map((generated) => {
+                const c = labSaleTaxRate == null ? generated : { ...generated, saleTaxRate: labSaleTaxRate };
+                // A hand-checked swap of a copy already worn buys nothing: its builder priced it at zero
+                const cost = c.checkedSwap && c.noPurchase ? c.cost : calculateUpgradeCost(c, gameData, isSelf);
+                const row = { ...c, cost };
+                const routeDetail = c.noPurchase ? null : routeDetailAtPricing(c, cost, gameData, isSelf);
+                if (routeDetail) routeDetails.set(row, routeDetail);
+                return row;
+            });
 
     // Generate buff candidates. Skilling buffs are handled in the skilling tab;
     // the Experience token is ranked in neither tab — it moves XP/room, not
@@ -9768,11 +9819,16 @@ export async function runLabyrinthUpgradeAnalysis(params, onProgress, options = 
     const buffCandidates = generateLabyrinthBuffCandidates(tokenLevels);
     const combatBuffCandidates = buffCandidates.filter((c) => c.category === 'combat');
 
-    const total = candidatesWithCost.length + combatBuffCandidates.length + communityCandidates.length + 1;
-    let current = 0;
+    const candidatesWithCost = rowsOf(candidates);
+    const simsPlanned = () => candidatesWithCost.length + combatBuffCandidates.length + communityCandidates.length + 1;
+    const prepared = await preparedRows(prepareCandidates, simsPlanned(), onProgress, candidateAssignmentKey, already);
+    if (abortSignal?.()) return { baseline: null, results: [] };
+    candidatesWithCost.push(...rowsOf(prepared.candidates));
+    const total = prepared.sims + simsPlanned();
+    let current = prepared.sims;
 
     // Run baseline labyrinth sim
-    onProgress?.({ current: 0, total, description: 'Running baseline...' });
+    onProgress?.({ current, total, description: 'Running baseline...' });
     const baselineResult = await runLabyrinthSimulation({
         gameData,
         playerDTOs: [playerDTOs[playerIndex]],
@@ -9848,14 +9904,19 @@ export async function runLabyrinthUpgradeAnalysis(params, onProgress, options = 
 
     // ── Equipment / ability sims ──
     onProgress?.({ current: progress.current, total, description: `Simulating ${candidatesWithCost.length} upgrades` });
-    const equipmentRates = await mapConcurrent(candidatesWithCost, (candidate) =>
-        runCandidate(
-            candidate,
-            applyCandidateToDTO(playerDTOs[playerIndex], candidate),
-            labyrinthCombatBuffs,
-            candidate.description
-        )
-    );
+    // A row that cannot be put on the build is left out and said; the rest of the table stands
+    const unapplied = { rows: [] };
+    const equipmentRates = await mapConcurrent(candidatesWithCost, (candidate) => {
+        let build;
+        try {
+            build = applyCandidateToDTO(playerDTOs[playerIndex], candidate, gameData);
+        } catch (error) {
+            unapplied.rows.push(leftOutRow(candidate, error));
+            progress.current++;
+            return null;
+        }
+        return runCandidate(candidate, build, labyrinthCombatBuffs, candidate.description);
+    });
 
     for (let i = 0; i < candidatesWithCost.length; i++) {
         const candidate = candidatesWithCost[i];
@@ -9866,20 +9927,25 @@ export async function runLabyrinthUpgradeAnalysis(params, onProgress, options = 
         results.push({
             candidate,
             // An owned copy that is only moved buys nothing, so it has no purchase to break down beside its zero
-            costDetail: candidate.noPurchase
-                ? null
-                : (routeDetails.get(candidate) ??
-                  detailForCost(
-                      explainLabCandidateCost(candidate, gameData, isSelf),
-                      candidate.cost,
-                      candidate,
-                      gameData,
-                      isSelf
-                  )),
+            costDetail:
+                candidate.noPurchase && !isTalismanCandidate(candidate)
+                    ? null
+                    : (routeDetails.get(candidate) ??
+                      detailForCost(
+                          explainLabCandidateCost(candidate, gameData, isSelf),
+                          candidate.cost,
+                          candidate,
+                          gameData,
+                          isSelf
+                      )),
             costType: 'gold',
             cost: candidate.cost,
             winRate,
             winRateDelta,
+            // A free talisman row is worth ranking on value only when its gain cleared the sampling error
+            ...(isTalismanCandidate(candidate)
+                ? { significant: winRateDeltaClears(winRate, baselineWinRate, baselineAttempts) }
+                : {}),
             goldPerWinRate:
                 winRateDelta > 0 && candidate.cost != null ? candidate.cost / (winRateDelta * 100) : Infinity,
             xpPerHourDelta: (candidateXpPerHour.get(candidate) ?? baselineXp.xpPerHour) - baselineXp.xpPerHour,
@@ -10039,6 +10105,7 @@ export async function runLabyrinthUpgradeAnalysis(params, onProgress, options = 
         },
         results,
         roomLevels,
+        unappliedNote: unappliedNote(unapplied.rows),
         // Gear left out because it changes only stats a Labyrinth fight never reads; `[{description, stats}]`
         skippedInert,
         // Which ability swaps are missing because the book cannot be learned yet (null when none)
@@ -10184,6 +10251,7 @@ export function attemptsNoise(appliedFights, baselineFights = []) {
  * @returns {string} Display name, or '' where it displaces nothing
  */
 export function replacedIn(candidate, dto, gameData) {
+    if (isTalismanCandidate(candidate)) return candidate.replacesSig ? candidate.replacesText : '';
     const names = [];
     for (const worn of replacedPieces(candidate, dto)) {
         const detail = gameData?.itemDetailMap?.[worn.hrid];
@@ -10329,7 +10397,9 @@ export function conflictKeys(candidate) {
     }
     // A belt change moves the slot count and the Talisman Power every talisman line is scaled by: it cannot share a
     // plan with a talisman row
-    if (slots.includes('/equipment_types/belt')) keys.push(...beltRowTalismanKeys());
+    if (slots.includes('/equipment_types/belt')) {
+        keys.push(...beltRowTalismanKeys(), ...(candidate.talismanSigs || []).map(pooledWornKey));
+    }
     return keys;
 }
 
@@ -11582,6 +11652,17 @@ export function analysisConcurrency() {
     return Math.max(1, Math.min(budget, maxConcurrentSims()));
 }
 
+/**
+ * What a step of `sims` simulations run together costs in time, counted in simulations with every worker busy: two on
+ * six workers take as long as six. For the time left; the count shown stays the simulations.
+ * @param {number} sims
+ * @param {number} [lanes] - How many run at once
+ * @returns {number}
+ */
+export function laneCost(sims, lanes = analysisConcurrency()) {
+    return Math.ceil(sims / lanes) * lanes;
+}
+
 /** Expected labyrinth attempts to clear one fight (retry until win) */
 export function expectedFightAttempts(winRate) {
     return 1 / Math.max(winRate, ATTEMPT_WIN_RATE_FLOOR);
@@ -11913,6 +11994,16 @@ export function labAllFightsTrialBudget(sims, hours, budget = ALL_FIGHTS_SIM_BUD
 }
 
 /**
+ * The hours each simulation of a whole-run pass gets, by the player's own shorten setting.
+ * @param {number} sims - Simulations planned
+ * @param {number} hours - Hours asked for
+ * @returns {number}
+ */
+export function allFightsHours(sims, hours) {
+    return labAllFightsTrialBudget(sims, hours, allFightsSimBudgetSetting(0)).hours;
+}
+
+/**
  * Sim every labyrinth combat room — each with its assigned loadout at its
  * skip-derived room level — under each combat-level boost, to rank which
  * skill level upgrade improves the whole run the most. The collective metric
@@ -11996,6 +12087,7 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
         guildShrineCapToGuild = false,
         tokenLevels = null,
         extraCandidates = [],
+        prepareCandidates = null,
         claimLoadouts = null,
     } = params;
     const { abortSignal } = options;
@@ -12120,39 +12212,40 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
     // Gear whose every stat is one a Labyrinth fight never reads is not simulated: its change would be exactly
     // zero. Said in the status line rather than silently missing (`skippedInert` on the result)
     const skippedInert = [];
-    const candidates = [...candidatesByKey.values()]
-        // No drink slot or combat scroll runs in the Labyrinth: dropped before pricing, not only by `appliesTo`
-        .filter(labCanUse)
-        .filter((pooled) => {
-            const stats = labyrinthInertReason(pooled, gameData);
-            if (stats) skippedInert.push({ description: pooled.description, stats });
-            return !stats;
-        })
-        .map((pooled) => {
-            const candidate = withLoadoutClaims(pooled, loadoutClaims);
-            const isSelfRow = candidate.isSelf ?? true;
-            // Priced as whoever the builder priced it for (`isSelf`), here too when it came back unpriced: the
-            // live character's own copies and books say nothing about what another player holds
-            const repriced = prePricedAgainstClaims(candidate) || candidate.cost == null;
-            const cost = repriced ? calculateUpgradeCost(candidate, gameData, isSelfRow) : candidate.cost;
-            const appliesTo = fights.map((fight) => candidateAppliesToDTO(candidate, fight.dto, gameData));
-            const row = withLoadoutClaims(
-                {
-                    ...candidate,
-                    cost,
-                    appliesTo,
-                    ...widenReplacedDescription(candidate, appliesTo, fights, gameData),
-                },
-                loadoutClaims
-            );
-            // Read on the very object the Cost was priced on: a pre-priced row's builder priced it without claims
-            const priced = repriced ? candidate : pooled;
-            pricedOn.set(row, priced);
-            const routeDetail = routeDetailAtPricing(priced, cost, gameData, isSelfRow);
-            if (routeDetail) routeDetails.set(row, routeDetail);
-            return row;
-        })
-        .filter((candidate) => candidate.appliesTo.some(Boolean));
+    const rowsOf = (list) =>
+        list
+            // No drink slot or combat scroll runs in the Labyrinth: dropped before pricing, not only by `appliesTo`
+            .filter(labCanUse)
+            .filter((pooled) => {
+                const stats = labyrinthInertReason(pooled, gameData);
+                if (stats) skippedInert.push({ description: pooled.description, stats });
+                return !stats;
+            })
+            .map((pooled) => {
+                const candidate = withLoadoutClaims(pooled, loadoutClaims);
+                const isSelfRow = candidate.isSelf ?? true;
+                // Priced as whoever the builder priced it for (`isSelf`), here too when it came back unpriced: the
+                // live character's own copies and books say nothing about what another player holds
+                const repriced = prePricedAgainstClaims(candidate) || candidate.cost == null;
+                const cost = repriced ? calculateUpgradeCost(candidate, gameData, isSelfRow) : candidate.cost;
+                const appliesTo = fights.map((fight) => candidateAppliesToDTO(candidate, fight.dto, gameData));
+                const row = withLoadoutClaims(
+                    {
+                        ...candidate,
+                        cost,
+                        appliesTo,
+                        ...widenReplacedDescription(candidate, appliesTo, fights, gameData),
+                    },
+                    loadoutClaims
+                );
+                // Read on the very object the Cost was priced on: a pre-priced row's builder priced it without claims
+                const priced = repriced ? candidate : pooled;
+                pricedOn.set(row, priced);
+                const routeDetail = routeDetailAtPricing(priced, cost, gameData, isSelfRow);
+                if (routeDetail) routeDetails.set(row, routeDetail);
+                return row;
+            })
+            .filter((candidate) => candidate.appliesTo.some(Boolean));
 
     // Labyrinth token buffs. Character-wide and not held in a loadout at all —
     // they are an argument to the simulation rather than a change to the DTO —
@@ -12167,11 +12260,31 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
 
     // Only the fights a candidate touches are simulated; the rest keep their
     // baseline, which is both the truth and a great deal less work
-    const simsPerCandidate = [...candidates, ...tokenCandidates].reduce(
-        (sum, c) => sum + c.appliesTo.filter(Boolean).length,
-        0
+    const candidates = rowsOf([...candidatesByKey.values()]);
+    const simsPlanned = () =>
+        [...candidates, ...tokenCandidates].reduce((sum, c) => sum + c.appliesTo.filter(Boolean).length, fights.length);
+    // The time the same simulations take: a row runs alone, over the fights it reaches
+    const reachOf = (candidate) => candidate.appliesTo.filter(Boolean).length;
+    const workPlanned = () =>
+        [...candidates, ...tokenCandidates].reduce((sum, c) => sum + laneCost(reachOf(c)), laneCost(fights.length));
+    const prepared = await preparedRows(
+        prepareCandidates,
+        simsPlanned(),
+        onProgress,
+        allFightsPoolKey,
+        candidatesByKey,
+        workPlanned()
     );
-    const total = fights.length + simsPerCandidate;
+    candidates.push(...rowsOf(prepared.candidates));
+    // A belt row cannot share a plan with a talisman row (see `conflictKeys`): it carries what those replace
+    const talismanSigs = pooledReplacedSigs(candidates);
+    if (talismanSigs.length) {
+        for (const candidate of candidates) {
+            const slots = [candidate.slot, ...Object.keys(candidate.addedSlots || {})];
+            if (slots.includes('/equipment_types/belt')) candidate.talismanSigs = talismanSigs;
+        }
+    }
+    const total = prepared.sims + simsPlanned();
     // What a big run gives up. Never a fight — every fight a candidate is about
     // is simulated, or its row would be answering a different question from the
     // one its column headings ask — but each simulation may be shorter.
@@ -12180,15 +12293,27 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
     // An object rather than a counter variable: the fight passes run
     // concurrently and close over it, and a plain `let` shared by closures
     // inside a loop is exactly the shape lint is right to be suspicious of
-    const progress = { current: 0 };
+    const progress = { current: prepared.sims, work: prepared.sims };
+    const unapplied = { rows: [], sims: 0 };
+    const totalWork = prepared.sims + workPlanned();
+    // `sims` of a step of `reach` are done: the count moves by them, the time by their share of the step
+    const step = (sims, reach) => {
+        progress.current += sims;
+        progress.work += (sims / reach) * laneCost(reach);
+    };
+    const report = (description, extra = {}) =>
+        onProgress?.({
+            current: progress.current,
+            total,
+            timeShare: Math.min(1, progress.work / totalWork),
+            description,
+            ...extra,
+        });
 
     // Said before any of it runs, and said as a count rather than a promise:
     // this is the one moment where a run that is going to take a long time can
     // still be stopped by somebody who did not mean to ask for it.
-    onProgress?.({
-        current: 0,
-        total,
-        description: `${candidates.length + tokenCandidates.length} upgrades × ${fights.length} fights = ${total} sims`,
+    report(`${candidates.length + tokenCandidates.length} upgrades × ${fights.length} fights = ${total} sims`, {
         plan: {
             candidates: candidates.length + tokenCandidates.length,
             fights: fights.length,
@@ -12270,7 +12395,7 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
     // Baseline pass: every fight with its current levels. Fights are independent
     // — their own worker, their own seed — so they run several at a time.
     if (abortSignal?.()) return { baseline: null, results: [] };
-    onProgress?.({ current: progress.current, total, description: `Baseline: ${fights.length} fights` });
+    report(`Baseline: ${fights.length} fights`);
     const baselineFights = await mapConcurrent(fights, async (fight, i) => {
         if (abortSignal?.()) return { ...fightMeta(fight), winRate: 0, trials: 1 };
         const { winRate, trials, experienceGained, simulatedTime } = await simFightWinRate(
@@ -12280,8 +12405,8 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
             i
         );
         poolBaselineXp({ experienceGained, simulatedTime, trials });
-        progress.current++;
-        onProgress?.({ current: progress.current, total, description: `Baseline: ${fight.monsterName}` });
+        step(1, fights.length);
+        report(`Baseline: ${fight.monsterName}`);
         return { ...fightMeta(fight), winRate, trials };
     });
     if (abortSignal?.()) return { baseline: null, results: [] };
@@ -12290,6 +12415,7 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
 
     // One pass per candidate, over the fights that candidate is about
     const results = [];
+    let stopped = false;
     for (const candidate of [...candidates, ...tokenCandidates]) {
         const isToken = candidate.type === 'labyrinth_buff';
         // Built once per candidate rather than once per fight: the buff array is
@@ -12297,6 +12423,21 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
         // the whole thing a labyrinth's worth of times
         const tokenBuffs = isToken ? buildModifiedCombatBuffs(labyrinthCombatBuffs, candidate) : null;
         let aborted = false;
+        // Built before any of its fights runs: a row that cannot be put on a loadout is left out and said, and the
+        // rest of the table stands
+        let builds;
+        try {
+            builds = fights.map((fight, i) =>
+                isToken || !candidate.appliesTo[i] ? null : applyCandidateToDTO(fight.dto, candidate, gameData)
+            );
+        } catch (error) {
+            const reach = reachOf(candidate);
+            unapplied.rows.push(leftOutRow(candidate, error));
+            unapplied.sims += reach;
+            step(reach, reach);
+            report(`Left out: ${candidate.description}`);
+            continue;
+        }
         // A combat level is graded by how long the grind takes at the XP rates
         // the baseline earned, and by where the weapon's own skill lands in the
         // same hours. That skill rides in the same sim as the level — the
@@ -12318,19 +12459,15 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
                     applied: false,
                 };
             }
-            const boostedDTO = isToken ? null : applyCandidateToDTO(fight.dto, candidate);
+            const boostedDTO = builds[i];
             if (boostedDTO) {
                 for (const along of levelGrind?.alongByFight[i] || []) {
                     boostedDTO[along.skillKey] = Math.max(boostedDTO[along.skillKey] || 0, along.upgradeLevel);
                 }
             }
             const { winRate, trials } = await simFightWinRate(fight, boostedDTO, fightSeed(i), i, tokenBuffs);
-            progress.current++;
-            onProgress?.({
-                current: progress.current,
-                total,
-                description: `${candidate.description}: ${fight.monsterName}`,
-            });
+            step(1, reachOf(candidate));
+            report(`${candidate.description}: ${fight.monsterName}`);
             return {
                 ...fightMeta(fight),
                 winRate,
@@ -12342,7 +12479,10 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
                 replaced: isToken ? null : replacedIn(candidate, fight.dto, gameData),
             };
         });
-        if (aborted) break;
+        if (aborted) {
+            stopped = true;
+            break;
+        }
 
         const applied = fightResults.filter((f) => f.applied);
         const runClearChance = fightResults.reduce((product, f) => product * f.winRate, 1);
@@ -12360,7 +12500,10 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
         // says so. Candidates with no gold price — a combat level costs
         // experience — get null rather than a zero that would sort them last.
         const attemptsSaved = -attemptsDelta;
-        const perGold = valuePerMillion(cost, attemptsSaved);
+        const significant = Math.abs(attemptsDelta) > SIGNIFICANCE_Z * attemptsDeltaNoise;
+        // A free talisman row would top the table on a gain inside the noise: it has a value only past it
+        const perGold =
+            isFreeTalismanRow(candidate, cost) && !significant ? null : valuePerMillion(cost, attemptsSaved);
 
         results.push({
             candidate,
@@ -12400,7 +12543,7 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
             attemptsDeltaNoise,
             // A gain smaller than the sampling error of the sims it came from is
             // not a gain that has been measured, whatever the number says
-            significant: Math.abs(attemptsDelta) > SIGNIFICANCE_Z * attemptsDeltaNoise,
+            significant,
             avgWinDelta,
             cost,
             attemptsSavedPerMillion: perGold,
@@ -12435,12 +12578,15 @@ export async function runLabyrinthAllFightsAnalysis(params, onProgress, options 
         budget: {
             candidates: candidates.length,
             fights: fights.length,
-            sims: total,
+            // What ran: a prepared row's own simulations count, a row left out or not reached before Stop never did
+            sims: progress.current - unapplied.sims,
+            stopped,
             hours: simHours,
             requestedHours: hours,
             trialScale: budget.scale,
             reduced: budget.reduced,
         },
+        unappliedNote: unappliedNote(unapplied.rows),
         // Which build guide each loadout was read as playing — see
         // `summariseArchetypes`. Empty when swaps were not part of the run.
         archetypes,
@@ -12517,7 +12663,7 @@ export async function runLabyrinthCombinationCheck(params, onProgress, options =
             // hand that was empty when the picks were chosen
             const forFight = candidateForFight(pick, i);
             if (!candidateAppliesToDTO(forFight, dto, gameData)) continue;
-            dto = applyCandidateToDTO(dto, forFight);
+            dto = applyCandidateToDTO(dto, forFight, gameData);
             installed.push(pick.candidate.description);
         }
 
@@ -13061,6 +13207,8 @@ export function candidateAppliesToDTO(candidate, dto, gameData = null) {
     // Only the Lab asks this, and a Labyrinth fight runs no drink slot and no combat scroll (see `labCanUse`)
     if (!labCanUse(candidate)) return false;
 
+    if (isTalismanCandidate(candidate)) return Boolean(talismanForDTO(candidate, dto, gameData));
+
     // The character's own, wherever they are worn: skills, rooms, shrine levels
     // and community buffs are not held in a loadout and change every fight at
     // once. A community buff is not on the loadout at all — it is an argument to
@@ -13513,15 +13661,16 @@ function tierAppliesToWorn(candidate, worn, equipment, gameData) {
  *
  * @param {Object} playerDTO - The player to change
  * @param {Object} candidate - From `generateCandidates`
+ * @param {Object|null} [gameData] - Needed by a pooled talisman row, for how many slots the build's belt has
  * @returns {Object} A new DTO
  */
-export function applyCandidateToDTO(playerDTO, candidate) {
+export function applyCandidateToDTO(playerDTO, candidate, gameData = null) {
     const dto = JSON.parse(JSON.stringify(playerDTO));
 
     if (candidate.checkedAbility) return applyCheckedAbilityToDTO(dto, candidate);
 
     // Without this branch a talisman row fell through to the equipment write below and was simulated unchanged
-    if (isTalismanCandidate(candidate)) return applyTalismanCandidate(dto, candidate);
+    if (isTalismanCandidate(candidate)) return applyTalismanCandidate(dto, candidate, gameData);
 
     if (candidate.slot?.startsWith('ability_')) {
         // Levelling an ability follows the ability, not the slot number it

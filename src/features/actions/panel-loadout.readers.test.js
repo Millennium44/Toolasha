@@ -9,7 +9,16 @@ const ACTION = '/actions/cooking/pie';
 const COOKING = '/action_types/cooking';
 const TEA = '/items/artisan_tea';
 
-const game = vi.hoisted(() => ({ pick: 0, walks: 0, noPicker: false, gone: false, inventory: [], plan: null }));
+const game = vi.hoisted(() => ({
+    pick: 0,
+    walks: 0,
+    noPicker: false,
+    gone: false,
+    inventory: [],
+    plan: null,
+    shortfall: null,
+    actions: {},
+}));
 
 vi.mock('../../core/data-manager.js', () => {
     const details = {
@@ -29,7 +38,7 @@ vi.mock('../../core/data-manager.js', () => {
                     '/items/log': { name: 'Log', isTradable: true },
                     '/items/pie': { name: 'Pie', isTradable: true },
                 },
-                actionDetailMap: { '/actions/cooking/pie': details },
+                actionDetailMap: { '/actions/cooking/pie': details, ...game.actions },
             }),
             getEquipment: () => new Map(),
             getActionDrinkSlots: () => [],
@@ -126,6 +135,13 @@ vi.mock('../../utils/craft-start-eligibility.js', async (importOriginal) => ({
     ...(await importOriginal()),
     craftPlanEligibility: () => ({ status: 'ready', message: '' }),
 }));
+vi.mock('../../utils/drink-calculator.js', async (importOriginal) => {
+    const original = await importOriginal();
+    return {
+        ...original,
+        artisanTeaShortfall: (...args) => (game.shortfall ?? original.artisanTeaShortfall)(...args),
+    };
+});
 vi.mock('../../utils/action-calculator.js', async (importOriginal) => ({
     ...(await importOriginal()),
     calculateActionStats: (_details, options) => ({
@@ -267,6 +283,42 @@ describe('the other sections drawn on the panel', () => {
         await poke(panel, 7);
         expect(plan()).toContain('(1m 00s)');
         expect(plan()).not.toContain('(2m 00s)');
+    });
+});
+
+describe('the crafting plan’s Artisan Tea warning', () => {
+    test('is about the tea the picked loadout drinks, for the panel’s own skill only', async () => {
+        const step = (itemHrid, actionHrid) => ({
+            itemHrid,
+            strategy: 'craft',
+            actionHrid,
+            quantity: 10,
+            actionsNeeded: 10,
+            outputCount: 1,
+            unitCost: 1,
+            totalCost: 10,
+            buyPrice: null,
+            craftCost: 10,
+            children: [],
+        });
+        game.plan = { ...step('/items/pie', ACTION), children: [step('/items/tea_cup', '/actions/brewing/cup')] };
+        game.actions = { '/actions/brewing/cup': { type: '/action_types/brewing' } };
+        const asked = [];
+        game.shortfall = (...args) => {
+            asked.push(args);
+            return [];
+        };
+        const panel = buildPanel();
+        craftingPlan.initialize();
+        const read = () => Object.fromEntries(asked.splice(0).map(([hrid, , id]) => [hrid, id]));
+        expect(read()).toEqual({ [ACTION]: 0, '/actions/brewing/cup': null });
+        await poke(panel, 7);
+        expect(read()).toEqual({ [ACTION]: 7, '/actions/brewing/cup': null });
+        game.gone = true;
+        await poke(panel, 0);
+        await poke(panel, 7);
+        expect(read()[ACTION]).toBeNull();
+        Object.assign(game, { shortfall: null, actions: {} });
     });
 });
 

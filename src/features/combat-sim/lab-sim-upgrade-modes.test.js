@@ -231,6 +231,7 @@ describe('a multi-set selection through the single-fight analysis', () => {
             'community_buff',
             'guild_shrine',
             'house',
+            'talisman',
         ]);
     });
 

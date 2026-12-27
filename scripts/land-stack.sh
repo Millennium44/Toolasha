@@ -533,7 +533,8 @@ fs.writeFileSync("CHANGELOG.md", out);
 }
 
 pick_commit() { # <commit>
-    if HUSKY=0 git cherry-pick "$1" >/dev/null 2>&1; then return; fi
+    # --allow-empty keeps a commit that was empty from the start (audit notes); one made empty by the stack still stops
+    if HUSKY=0 git cherry-pick --allow-empty "$1" >/dev/null 2>&1; then return; fi
     local files
     files="$(git diff --name-only --diff-filter=U)"
     if [ "$files" = "CHANGELOG.md" ]; then

@@ -404,7 +404,22 @@ export const recommendationMethods = {
         }
         this._snapshotFingerprint = snapshotFp;
 
-        if (stale) {
+        // Other gear in the blank slots of a combat room's loadout: only those rooms' answers go. Their sims stay
+        // cached, under a key that names the gear, and swapping back finds them again
+        const keptGear = this._keptGearSignature();
+        const keptMoved = this._keptGearBaseline !== null && keptGear !== this._keptGearBaseline;
+        this._keptGearBaseline = keptGear;
+        let dropped = false;
+        if (keptMoved && !this.recommendRunning) {
+            for (const [roomHrid, rec] of [...this.recommendations]) {
+                if (!roomHrid.startsWith('/monsters/')) continue;
+                if ((rec.keptGear || '') === this._keptGearPart(this.getLabyrinthLoadoutId(roomHrid))) continue;
+                this.recommendations.delete(roomHrid);
+                dropped = true;
+            }
+        }
+
+        if (stale || (keptMoved && this.recommendRunning)) {
             if (this.recommendRunning) {
                 // A run in flight owns the map. Clearing it here emptied every
                 // room the run had already settled — the skilling rows, written
@@ -421,7 +436,7 @@ export const recommendationMethods = {
                 this.recommendations.clear();
             }
         }
-        return stale;
+        return stale || dropped;
     },
 
     /**
@@ -587,6 +602,7 @@ export const recommendationMethods = {
         // Anchor the invalidation baselines to the state this run computes from
         this._settingsFingerprint = this._recommendSettingsFingerprint();
         this._snapshotFingerprint = this._snapshotContentFingerprint();
+        this._keptGearBaseline = this._keptGearSignature();
 
         const bySeconds = basis === 'seconds';
         this._recommendTargetPct = this.getRecommendTargetPct();
@@ -640,6 +656,8 @@ export const recommendationMethods = {
         const searchCombatRoom = async (roomHrid) => {
             const startedAt = this._recommendChangeSerial;
             combatSearchedAt.set(roomHrid, startedAt);
+            // What the room's loadout keeps on in its blank slots, which this answer is for
+            const keptGear = this._keptGearPart(this.getLabyrinthLoadoutId(roomHrid));
             if (bySeconds) {
                 const found = await this.findRecommendedThresholdSecondsCombat(roomHrid, targetSeconds);
                 if (this.simCancelled(this._recommendBatch) || this.simEpoch() !== epoch) return false;
@@ -647,7 +665,7 @@ export const recommendationMethods = {
                 // that could not run drops the record it was retrying, rather than leave a
                 // threshold for the inputs that changed
                 if (found) {
-                    this.recommendations.set(roomHrid, secondsRecord(found));
+                    this.recommendations.set(roomHrid, { ...secondsRecord(found), keptGear });
                     this._recommendRecordSerial.set(roomHrid, startedAt);
                 } else this.recommendations.delete(roomHrid);
                 return true;
@@ -659,6 +677,7 @@ export const recommendationMethods = {
                 basis: 'winRate',
                 basisKey,
                 target: this._recommendTargetPct,
+                keptGear,
             });
             this._recommendRecordSerial.set(roomHrid, startedAt);
             return true;

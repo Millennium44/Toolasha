@@ -449,6 +449,78 @@ export function generateTalismanCandidates(playerDTO, gameData, inputs, { isSelf
 }
 
 /**
+ * A talisman row made for one loadout as a row a whole Labyrinth run can rank once for every loadout it reaches. It is
+ * about the talisman, not its slot: loadouts hold one talisman in different slots, so the row names the lines it
+ * replaces and each loadout's slot is looked up when it is applied (`talismanForDTO`). A loadout is matched by lines
+ * (the sim build carries no talisman id), so two talismans with the same lines are one.
+ * @param {Object} candidate - From {@link generateTalismanCandidates}
+ * @param {Object|null} inputs - The inputs it was generated from, for how many copies of a spare are owned
+ * @param {Object|null} modifierDetailMap
+ * @returns {Object} A new candidate
+ */
+export function pooledTalismanCandidate(candidate, inputs, modifierDetailMap) {
+    if (candidate.type === TALISMAN_BELT) return { ...candidate, talismanPooled: true };
+    const { talismanSlot: _slot, ...rest } = candidate;
+    const to = linesText(candidate.talismanLines, modifierDetailMap);
+    const out = { ...rest, slot: 'talisman', talismanPooled: true };
+    if (candidate.type === TALISMAN_REROLL) return { ...out, description: `Reroll ${candidate.replacesText} → ${to}` };
+    return {
+        ...out,
+        description: candidate.replacesSig ? `Swap ${candidate.replacesText} → ${to}` : `Fill an empty slot: ${to}`,
+        talismanCopies: (inputs?.owned || []).filter((r) => lineSignature(r.modifiers) === candidate.talismanSpareSig)
+            .length,
+    };
+}
+
+/**
+ * A talisman row as it goes into one build, or null when it changes nothing there: a belt row needs a build with no
+ * belt, a reroll or swap needs the lines it replaces (or an empty slot) on the belt, and a swap needs a copy of the
+ * spare the build does not wear yet.
+ * @param {Object} candidate
+ * @param {Object} dto - A sim player DTO
+ * @param {Object|null} [gameData] - For the belt's slot count; without it the lowest matching slot is taken
+ * @returns {Object|null} The candidate with its `talismanSlot` for this build
+ */
+export function talismanForDTO(candidate, dto, gameData = null) {
+    if (candidate.type === TALISMAN_BELT) return wearsNoBelt(dto) ? candidate : null;
+    if (wearsNoBelt(dto)) return null;
+    const belt = dto.equipment[BELT_TYPE];
+    const count = gameData ? getBeltSlotCount({ itemHrid: belt.hrid || belt.itemHrid }, gameData.itemDetailMap) : 3;
+    const sigs = Array.from({ length: count }, (_, i) =>
+        lineSignature((dto.talismans || []).find((t) => t?.slotIndex === i + 1)?.modifiers)
+    );
+    const wanted = candidate.replacesSig || '';
+    if (!candidate.talismanPooled) return sigs[candidate.talismanSlot - 1] === wanted ? candidate : null;
+    if (candidate.type === TALISMAN_SWAP) {
+        const worn = sigs.filter((sig) => sig === candidate.talismanSpareSig).length;
+        if (worn >= candidate.talismanCopies) return null;
+    }
+    const at = sigs.indexOf(wanted);
+    return at < 0 ? null : { ...candidate, talismanSlot: at + 1 };
+}
+
+/**
+ * What a belt row must not share a plan with in a whole run: every talisman a pooled row replaces. Belt power scales
+ * them all.
+ * @param {Array<Object>} candidates - The run's candidates
+ * @returns {string[]} Signatures, '' for an empty slot
+ */
+export function pooledReplacedSigs(candidates) {
+    return [
+        ...new Set(
+            candidates
+                .filter((c) => c.talismanPooled && c.type !== TALISMAN_BELT && isTalismanCandidate(c))
+                .map((c) => c.replacesSig || '')
+        ),
+    ];
+}
+
+/** @returns {string} The plan group of the talisman (or empty slot) a pooled row replaces */
+export function pooledWornKey(sig) {
+    return `talisman_worn:${sig || 'empty'}`;
+}
+
+/**
  * Extra sims a count should add for rerolls that are not prepared yet (the pre-run notes cannot run the orb
  * solver): up to three per worn combat talisman. Zero once the targets are prepared (then they are candidates).
  * @param {Object|null} inputs - `params.talismanInputs`
@@ -474,9 +546,10 @@ function rerollsPending(inputs) {
  *
  * @param {Object} dto - A sim player DTO, changed in place
  * @param {Object} candidate - A talisman candidate
+ * @param {Object|null} [gameData] - For a pooled row: the belt's real slot count, as `talismanForDTO` counted it
  * @returns {Object} The same DTO
  */
-export function applyTalismanCandidate(dto, candidate) {
+export function applyTalismanCandidate(dto, candidate, gameData = null) {
     if (candidate?.type === TALISMAN_BELT) {
         const { talismanBelt: belt, talismanSet: set } = candidate;
         if (!belt?.hrid || !set?.length) throw new Error('That belt row has no belt or talismans. Analyze again.');
@@ -486,6 +559,11 @@ export function applyTalismanCandidate(dto, candidate) {
         dto.equipment = { ...dto.equipment, [BELT_TYPE]: { hrid: belt.hrid, enhancementLevel: belt.level } };
         dto.talismans = set.map((t) => ({ slotIndex: t.slotIndex, modifiers: copyLines(t.modifiers) }));
         return dto;
+    }
+    if (candidate?.talismanPooled) {
+        const placed = talismanForDTO(candidate, dto, gameData);
+        if (!placed) throw new Error('This build no longer holds what that talisman row replaces. Analyze again.');
+        return applyTalismanCandidate(dto, { ...placed, talismanPooled: false });
     }
     const slot = candidate?.talismanSlot;
     if (!Number.isInteger(slot) || !Array.isArray(candidate.talismanLines) || !candidate.talismanLines.length) {
@@ -511,9 +589,26 @@ export function applyTalismanCandidate(dto, candidate) {
  * @returns {string[]}
  */
 export function talismanConflictKeys(candidate) {
+    if (candidate.talismanPooled) return pooledConflictKeys(candidate);
     if (candidate.type === TALISMAN_BELT) return [`slot:${BELT_TYPE}`, ...beltRowTalismanKeys()];
     const keys = [`talisman_slot:${candidate.talismanSlot}`];
     if (candidate.type === TALISMAN_SWAP) keys.push(`talisman_spare:${candidate.talismanSpareSig}`);
+    return keys;
+}
+
+/**
+ * The conflict keys of a whole-run row. The group is the talisman replaced, whichever slot each loadout keeps it in. A
+ * reroll uses its talisman's lines up, so it also conflicts with moving a spare of those lines and with a tried belt
+ * holding them; a tried belt reaches only loadouts with no belt, so it leaves the others' talismans alone.
+ */
+function pooledConflictKeys(candidate) {
+    if (candidate.type === TALISMAN_BELT) {
+        const held = candidate.newTalismans ? [] : candidate.talismanSet.map((t) => lineSignature(t.modifiers));
+        return [`slot:${BELT_TYPE}`, ...new Set(held.map((sig) => `talisman_set:${sig}`))];
+    }
+    const keys = [pooledWornKey(candidate.replacesSig)];
+    if (candidate.type === TALISMAN_SWAP) keys.push(`talisman_spare:${candidate.talismanSpareSig}`);
+    else keys.push(`talisman_spare:${candidate.replacesSig}`, `talisman_set:${candidate.replacesSig}`);
     return keys;
 }
 
@@ -533,7 +628,7 @@ export function beltRowTalismanKeys() {
  */
 export function talismanAssignmentKey(candidate) {
     if (candidate.type === TALISMAN_BELT) return `${candidate.type}:${candidate.upgradeHrid}`;
-    return `${candidate.type}:${candidate.talismanSlot}:${candidate.replacesSig || ''}>${lineSignature(candidate.talismanLines)}`;
+    return `${candidate.type}:${candidate.talismanPooled ? 'any' : candidate.talismanSlot}:${candidate.replacesSig || ''}>${lineSignature(candidate.talismanLines)}`;
 }
 
 /**
@@ -645,10 +740,10 @@ export function talismanDetailSentence(info, cost) {
  */
 export function talismanRowNote(candidate) {
     if (candidate?.type === TALISMAN_SWAP) {
-        return {
-            text: 'owned',
-            title: `A talisman you already own, put in slot ${candidate.talismanSlot}. It replaces ${candidate.replacesText || 'what is there'}. Free: nothing to buy.`,
-        };
+        const { talismanPooled: pooled, talismanSlot: slot, replacesSig, replacesText } = candidate;
+        const filled = `${pooled ? 'each loadout this row reaches' : `slot ${slot}`}, in place of ${replacesText || 'what is there'}`;
+        const empty = pooled ? 'an empty slot of each loadout this row reaches' : `slot ${slot}, which is empty`;
+        return { text: 'owned', title: `Yours already. It goes in ${replacesSig ? filled : empty}.` };
     }
     if (candidate?.type === TALISMAN_BELT && candidate.newTalismans) {
         const { label, costText, needs } = candidate.talismanBelt;
@@ -681,7 +776,7 @@ export function talismanRowNote(candidate) {
         return {
             text: 'floor',
             title:
-                `Reroll the talisman in slot ${candidate.talismanSlot} to hold the target lines (${orbText}${candidate.talismanOrbs?.upperBound ? ', an upper bound' : ''}). ` +
+                `Reroll ${candidate.talismanPooled ? 'this talisman' : `the talisman in slot ${candidate.talismanSlot}`} to hold the target lines (${orbText}${candidate.talismanOrbs?.upperBound ? ', an upper bound' : ''}). ` +
                 'The row simulates the target lines only; any other line the rerolled talisman keeps counts as nothing here, so the real gain is at least this much.',
         };
     }
@@ -708,6 +803,7 @@ export function talismanRunNote(inputs, swapCount, rerollCount) {
             no_orbs: 'Reroll rows need the orb tables, which are not loaded.',
             stopped: 'Stopped before the reroll targets were worked out.',
             nothing: 'No reroll would improve a worn talisman.',
+            not_ranked: 'The talisman lines could not be ranked for these fights, so there are no reroll rows.',
         }[inputs.rerollStatus];
         if (why) parts.push(why);
     }

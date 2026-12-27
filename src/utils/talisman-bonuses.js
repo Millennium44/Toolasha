@@ -302,6 +302,19 @@ export function getBeltSlotCount(belt, itemDetailMap) {
     return Number.isFinite(slots) && slots > 0 ? Math.floor(slots) : 0;
 }
 
+/**
+ * The talismans that sit in a slot the belt has: what the game does with one past them is not measured, and no
+ * figure counts it. All of them when the belt's slots are not known (no belt, or one the data does not list).
+ * @param {Array<{slotIndex: number}>} talismans
+ * @param {string|null|undefined} beltHrid
+ * @param {Object} itemDetailMap
+ * @returns {Array<Object>}
+ */
+export function withinBeltSlots(talismans, beltHrid, itemDetailMap) {
+    const slots = beltHrid ? getBeltSlotCount({ itemHrid: beltHrid }, itemDetailMap) : 0;
+    return slots ? talismans.filter((t) => t.slotIndex <= slots) : talismans;
+}
+
 /** What a talisman line the game has deleted is called (the game shows it blank, with no effect, until rerolled) */
 export const REMOVED_LINE_LABEL = 'Removed line (no effect)';
 

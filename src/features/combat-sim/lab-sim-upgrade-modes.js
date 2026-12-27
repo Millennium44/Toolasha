@@ -142,6 +142,21 @@ export const LAB_UPGRADE_DIMENSIONS = [
             'Cost covers the guild credits plus the tokens, the tokens priced through the guild shop ' +
             'token→credit exchange when a rate is known; without one, credits only.',
     },
+    {
+        key: 'talisman',
+        label: 'Talismans',
+        defaultOn: false,
+        // Shown only once the game data has talismans; see `_syncTalismanChip`
+        hidden: true,
+        title:
+            'Your own spare combat talismans tried on the belt (free, since you own them), and the best next rerolls ' +
+            'of the ones each loadout wears. A fight with no belt tries one, with your talismans in it, and the belt ' +
+            'is the cost.\n\n' +
+            'The rerolls come from ranking every talisman line on each loadout’s own fights by attempts saved, which ' +
+            'runs first: about 40 simulations per fight, so this starts off. A reroll row simulates the target lines ' +
+            'only, so its gain is a floor.\n\n' +
+            'A row reaches every loadout that holds the talisman it changes. Your own character only.',
+    },
 ];
 
 /** Every dimension key, for validating what came back from storage. */
@@ -488,6 +503,8 @@ export const LAB_DIMENSION_SIMS_PER_FIGHT = {
     labyrinth_buff: 4,
     // Configure-fight only, so it never contributes to a whole-run estimate
     community_buff: 0,
+    // Ranking the talisman lines on the loadout's own fights (about 40), then the rows themselves
+    talisman: 50,
 };
 
 /** Sims above which a run is worth warning about before it starts */
