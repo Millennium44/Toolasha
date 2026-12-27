@@ -861,6 +861,16 @@ async function updateSummary(type, id, characterId, change) {
 }
 
 /**
+ * The stamp of an edit made now. Always past the one it replaces, which another device's clock can put ahead of
+ * this one: the fold in {@link writeIndex} keeps the later stamp, and would drop the edit.
+ * @param {number} [replaced] - The field's present stamp
+ * @returns {number} Epoch ms
+ */
+function laterThan(replaced) {
+    return Math.max(Date.now(), (Number(replaced) || 0) + 1);
+}
+
+/**
  * Star or unstar a saved session.
  *
  * Unstarring does not evict on the spot; the next save trims, so a session
@@ -878,7 +888,7 @@ export async function setFavourite(type, id, on, characterId = currentCharacterI
             return { ok: false, reason: 'full' };
         }
         summary.favourite = Boolean(on);
-        summary.favouriteAt = Date.now();
+        summary.favouriteAt = laterThan(summary.favouriteAt);
         return undefined;
     });
 }
@@ -898,7 +908,7 @@ export async function renameEntry(type, id, name, characterId = currentCharacter
         .slice(0, MAX_NAME_LENGTH);
     return updateSummary(type, id, characterId, (summary) => {
         summary.name = clean || null;
-        summary.nameAt = Date.now();
+        summary.nameAt = laterThan(summary.nameAt);
         return undefined;
     });
 }

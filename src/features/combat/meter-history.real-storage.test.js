@@ -214,3 +214,31 @@ test('a fuller reading replaces one stamped by a device whose clock is ahead', a
     expect(data().get(INDEX)[0].seconds).toBe(90);
     expect(data().get(bodyKey('one')).seconds).toBe(90);
 });
+
+test('unstarring and renaming a session edited by a device whose clock is ahead take, and survive a reload', async () => {
+    const first = await openTab();
+    await first.saveHistoryEntry(entry('one', 1000), 'A');
+    const ahead = Date.now() + 3_600_000;
+    data().set(
+        INDEX,
+        data()
+            .get(INDEX)
+            .map((element) =>
+                element.id === 'one'
+                    ? { ...element, favourite: true, favouriteAt: ahead, name: 'Theirs', nameAt: ahead }
+                    : element
+            )
+    );
+    const tab = await openTab();
+    expect(await tab.setFavourite('combat', 'one', false, 'A')).toEqual({ ok: true });
+    expect(await tab.renameEntry('combat', 'one', 'Mine', 'A')).toEqual({ ok: true });
+    const stored = data()
+        .get(INDEX)
+        .find((element) => element.id === 'one');
+    expect(stored).toMatchObject({ favourite: false, name: 'Mine' });
+    // A second edit on top of the first takes as well
+    await tab.renameEntry('combat', 'one', '', 'A');
+    const reloaded = await openTab();
+    const [summary] = await reloaded.loadHistoryIndex('combat', 'A');
+    expect(summary).toMatchObject({ favourite: false, name: null });
+});
