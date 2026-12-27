@@ -254,3 +254,58 @@ export function leadingChatStampFields(text) {
     }
     return null;
 }
+
+/**
+ * How far the clock goes back when it shows this local time twice (the night summer time ends), else 0.
+ *
+ * A stamp in that hour names two instants, and `new Date(...)` always answers the first.
+ *
+ * @param {Date} date - A stamp's date, as {@link chatStampToDate} reads it
+ * @returns {number} Milliseconds between the two instants, or 0 when the time is shown once
+ */
+function repeatedTimeMs(date) {
+    const later = new Date(date.getTime() + 3 * 60 * 60 * 1000);
+    const shift = (later.getTimezoneOffset() - date.getTimezoneOffset()) * 60 * 1000;
+    if (!(shift > 0)) return 0;
+    const second = new Date(date.getTime() + shift);
+    return second.getHours() === date.getHours() && second.getMinutes() === date.getMinutes() ? shift : 0;
+}
+
+/**
+ * Milliseconds between two chat stamps, the first line before the second.
+ *
+ * A stamp in the hour a clock change repeats can mean either pass, so a run across it read an hour long, or
+ * negative. The shortest reading that runs forward is taken: the readings differ by an hour, and no dungeon
+ * run comes near one. A gap that is still negative is taken as a midnight rollover.
+ *
+ * @param {Date} start - The earlier line's stamp
+ * @param {Date} end - The later line's stamp
+ * @returns {number} Milliseconds, never negative for stamps less than a day out of order
+ */
+export function chatStampGapMs(start, end) {
+    const gap = end - start;
+    const startShift = repeatedTimeMs(start);
+    const endShift = repeatedTimeMs(end);
+    const readings = [gap];
+    if (endShift) readings.push(gap + endShift);
+    else if (startShift && gap > startShift) readings.push(gap - startShift);
+    const forward = readings.filter((ms) => ms >= 0);
+    return forward.length ? Math.min(...forward) : gap + 24 * 60 * 60 * 1000;
+}
+
+/**
+ * Put stamps read in the order chat printed them on the right side of a clock change: one in the repeated hour that
+ * steps back from the line above it is the second pass. Without this the two passes interleave when sorted.
+ *
+ * @param {Array<{timestamp: Date}>} events - In chat order; only the affected `timestamp`s are replaced
+ */
+export function resolveRepeatedHour(events) {
+    let previous = null;
+    for (const event of events) {
+        const shift = previous && event.timestamp < previous ? repeatedTimeMs(event.timestamp) : 0;
+        if (shift && previous - event.timestamp <= shift) {
+            event.timestamp = new Date(event.timestamp.getTime() + shift);
+        }
+        previous = event.timestamp;
+    }
+}
