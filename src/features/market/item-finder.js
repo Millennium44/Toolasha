@@ -190,6 +190,7 @@ class ItemFinder {
             this.itemNames = null;
             this.result = null;
             this.pricedAt = null;
+            this.pricesFrom = null;
             this.builtVersion = null;
             this.itemHrid = null;
             this.query = '';
@@ -283,6 +284,8 @@ class ItemFinder {
         this.builtVersion = dataManager.getBuffStateVersion?.() ?? null;
         this.computing = true;
         this.stale = false;
+        // The market data these routes are priced from; newer data may land before they are rebuilt
+        const pricesFrom = marketAPI.lastFetchTimestamp || null;
         this.error = null;
         this.result = null;
         this.panel?.render();
@@ -295,6 +298,7 @@ class ItemFinder {
             if (stale() || !result) return;
             this.result = result;
             this.pricedAt = Date.now();
+            this.pricesFrom = pricesFrom;
         } catch (error) {
             if (stale()) return;
             console.error('[ItemFinder] Building routes failed:', error);
@@ -505,7 +509,7 @@ class ItemFinder {
             );
         } else {
             if (!this.result.tradable) notes.push('Not tradable: no market route.');
-            const age = getPriceAgeString();
+            const age = getPriceAgeString(this.pricesFrom ? Date.now() - this.pricesFrom : null);
             const priced = this.pricedAt
                 ? new Date(this.pricedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
                 : null;

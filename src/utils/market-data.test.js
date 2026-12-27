@@ -118,6 +118,13 @@ describe('getPriceAgeString', () => {
         expect(getPriceAgeString()).toBe('prices 4m old');
     });
 
+    test('a given age is described instead of the current one', () => {
+        marketAPI.getDataAge.mockReturnValue(4 * 60_000);
+
+        expect(getPriceAgeString(65 * 60_000)).toBe('prices 1h 5m old');
+        expect(getPriceAgeString(null)).toBeNull();
+    });
+
     test('reports hours old once past the hour mark', () => {
         marketAPI.getDataAge.mockReturnValue(2 * 60 * 60_000 + 5 * 60_000); // 2h 5m
 

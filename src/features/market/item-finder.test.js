@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
     handlers: {},
     settingHandlers: {},
     marketListeners: [],
+    pricesFrom: null,
     /** dataManager's buff state version: bumped by an equip, a drink swap, a talisman edit */
     buffVersion: 0,
 }));
@@ -35,6 +36,9 @@ vi.mock('../../core/config.js', () => ({
 }));
 vi.mock('../../api/marketplace.js', () => ({
     default: {
+        get lastFetchTimestamp() {
+            return state.pricesFrom;
+        },
         on: (listener) => state.marketListeners.push(listener),
         off: (listener) => {
             state.marketListeners = state.marketListeners.filter((l) => l !== listener);
@@ -93,7 +97,9 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
 }));
 vi.mock('../../utils/item-navigation.js', () => ({ navigateToAction: vi.fn() }));
 vi.mock('../../utils/marketplace-tabs.js', () => ({ navigateToMarketplace: vi.fn() }));
-vi.mock('../../utils/market-data.js', () => ({ getPriceAgeString: () => 'prices 1m old' }));
+vi.mock('../../utils/market-data.js', () => ({
+    getPriceAgeString: (ageMs) => (ageMs === null ? null : `prices ${ageMs / 60_000}m old`),
+}));
 vi.mock('./item-finder-routes.js', async (importOriginal) => {
     const real = await importOriginal();
     return {
@@ -133,6 +139,7 @@ beforeEach(() => {
     state.buffVersion = 0;
     state.handlers = {};
     state.marketListeners = [];
+    state.pricesFrom = null;
     state.settingHandlers = {};
     state.sim = makeSim();
     state.result = {
@@ -385,6 +392,26 @@ describe('Item Finder panel', () => {
             await vi.advanceTimersByTimeAsync(1500);
             expect(state.builds).toBe(2);
             expect(text()).toContain('Priced at');
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    test('the price age is that of the prices the routes were built from, not of newer ones', async () => {
+        vi.useFakeTimers();
+        try {
+            state.pricesFrom = Date.now() - 50 * 60_000;
+            itemFinder.pick(CHEESE);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(text()).toContain('(prices 50m old)');
+
+            // New prices land; until the routes are rebuilt a redraw still shows the old figures
+            state.pricesFrom = Date.now();
+            state.panel.render();
+            expect(text()).toContain('(prices 50m old)');
+            state.marketListeners.forEach((listener) => listener());
+            await vi.advanceTimersByTimeAsync(1500);
+            expect(text()).not.toContain('50m old');
         } finally {
             vi.useRealTimers();
         }
