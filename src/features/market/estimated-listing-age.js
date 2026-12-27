@@ -1530,6 +1530,15 @@ class EstimatedListingAge {
                     const kept = new Set(merged.map((listing) => listing.id));
                     for (const entry of stored) if (entry && !kept.has(entry.id)) gone.add(entry.id);
                 }
+                if (overwrite || remove !== null) {
+                    // Memory is what is written, and it can hold rows that are deleted: by another tab since this
+                    // one read them, or put back by a save that read the log before this deletion was recorded
+                    const standing = applyListingGraves(this.knownListings, this.listingGraves);
+                    if (standing !== this.knownListings) {
+                        this.knownListings = standing;
+                        this.rebuildEstimationPoints();
+                    }
+                }
                 if (overwrite) return await storage.set(writeKey, this.knownListings, LISTINGS_STORE, true);
                 // Folded as it lands, inside the write's own transaction: the read above is several storage
                 // hops old by now, and a row another tab or a pull stored since is on disk and nowhere else here
