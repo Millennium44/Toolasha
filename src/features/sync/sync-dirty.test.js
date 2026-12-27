@@ -638,6 +638,7 @@ describe('the interval push to a chunk gist with only hot records written (#909)
             page.visibilityState = 'visible';
             vi.stubGlobal('document', page);
             settings.values.sync_auto = true;
+            hiddenPush = vi.spyOn(syncManager, '_pushHeldOnHidden');
             syncManager.isLeader = true;
             syncManager._watchHidden();
             // Past the 15 minutes the hidden push waits after the last landed one
@@ -649,8 +650,9 @@ describe('the interval push to a chunk gist with only hot records written (#909)
                 },
             };
         }
-        /** Let a push the event started run to its end */
-        const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+        let hiddenPush;
+        /** The pushes the events started, run to their end however long that takes (a fixed wait lost to a busy machine) */
+        const settle = () => Promise.all(hiddenPush.mock.results.map((result) => result.value));
 
         afterEach(() => {
             syncManager.hiddenUnregister?.();
@@ -664,6 +666,8 @@ describe('the interval push to a chunk gist with only hot records written (#909)
             write('xpHistory', ['xpHistory_603281']);
             payload.text = '{"local":2}';
             expect((await hourlyPush()).reason).toBe('hot-only');
+            // A slow build, as on a busy machine
+            payload.buildWait = () => new Promise((resolve) => setTimeout(resolve, 60));
             page.hide();
             await settle();
             expect(builds()).toBe(1);

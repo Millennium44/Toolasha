@@ -33,6 +33,9 @@ const CATEGORIES = [
     { key: 'guildShrines', label: 'Guild Shrines', color: '#ec4899' },
 ];
 
+/** The chart keeps this height (px) when the sections around it fill a short screen; the panel scrolls instead */
+const MIN_CHART_HEIGHT = 220;
+
 /**
  * The best and worst total the account has ever recorded.
  *
@@ -224,6 +227,7 @@ class NetworthHistoryChart {
             z-index: ${PANEL_Z_CAP - 2};
             display: flex;
             flex-direction: column;
+            overflow-y: auto;
         `;
 
         // Header
@@ -253,6 +257,7 @@ class NetworthHistoryChart {
         const rangeRow = document.createElement('div');
         rangeRow.style.cssText = `
             display: flex;
+            flex-wrap: wrap;
             align-items: center;
             gap: 8px;
             margin-bottom: 12px;
@@ -565,7 +570,8 @@ class NetworthHistoryChart {
         statsRow.id = 'mwi-nw-chart-stats';
         statsRow.style.cssText = `
             display: flex;
-            gap: 24px;
+            flex-wrap: wrap;
+            gap: 4px 24px;
             margin-bottom: 12px;
             font-size: 13px;
             color: ${GAME_COLORS.text};
@@ -576,7 +582,7 @@ class NetworthHistoryChart {
         canvasContainer.style.cssText = `
             flex: 1;
             position: relative;
-            min-height: 0;
+            min-height: ${MIN_CHART_HEIGHT}px;
         `;
 
         const canvas = document.createElement('canvas');
@@ -1118,6 +1124,13 @@ class NetworthHistoryChart {
                         `<span style="font-size: 11px; color: #aaa;">${atHigh ? '(now)' : `(${dateLabel})`}</span></span>`
                 );
             }
+        }
+
+        const hidden = networthHistory.hiddenReadings?.() || 0;
+        if (hidden > 0) {
+            parts.push(
+                `<span style="font-size: 11px; color: #aaa;" title="Over 100 times the readings before and after, so a price fault. Still in your saved history.">(${hidden} bad reading${hidden === 1 ? '' : 's'} left out)</span>`
+            );
         }
 
         // Non-Excluded stats (when visible and data exists)

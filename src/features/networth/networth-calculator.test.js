@@ -7,10 +7,13 @@
  * worker, and which items get priced at all.
  */
 
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { buildPlacedListing, buildFilledBuyUncollected, buildCollectedBuy } from '../../__fixtures__/wire/market.js';
 
 const mocks = vi.hoisted(() => ({
+    marketLoaded: true,
+    liveSourced: false,
+    liveAfterLoad: false,
     settings: {},
     /** What the expected value calculator stand-in answers: `initialized`, and a figure per container hrid */
     ev: { initialized: false, values: {} },
@@ -62,8 +65,16 @@ vi.mock('../../core/data-manager.js', () => ({
 vi.mock('../../api/marketplace.js', () => ({
     default: {
         getPrice: (hrid) => mocks.itemPrices[hrid] ?? null,
-        isLoaded: () => true,
-        fetch: async () => ({}),
+        // The first load settles which server's prices are used, as the real one does
+        isLoaded: () => mocks.marketLoaded,
+        fetch: async () => {
+            mocks.marketLoaded = true;
+            mocks.liveSourced = mocks.liveAfterLoad;
+            return {};
+        },
+        get liveSourced() {
+            return mocks.liveSourced;
+        },
         marketData: {},
         getPricesBatch: (items) => {
             const cache = new Map();
@@ -3169,5 +3180,45 @@ describe('a tradable chest valued on its contents owes no second market fee', ()
 
         expect(result.marketTax).toBeGreaterThan(0);
         expect(result.currentAssets.listings.breakdown[0].value).toBeLessThan(10000);
+    });
+});
+
+describe('a run made before the game value map arrived says so', () => {
+    beforeEach(() => {
+        mocks.combinedData = { characterItems: [], itemDetailMap: {} };
+        mocks.marketValues = null;
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    test('missing while the game offers a map and has sent none, not once it lands', async () => {
+        vi.stubGlobal('localStorageUtil', { getMarketItemValues: () => mocks.marketValues });
+        expect((await calculateNetworth()).marketValuesMissing).toBe(true);
+
+        mocks.marketValues = { marketValuesVersion: 1, marketItemValues: { '/items/wood': { 0: 1000 } } };
+        _resetMarketValues();
+        expect((await calculateNetworth()).marketValuesMissing).toBe(false);
+    });
+
+    test('a map in a shape this build cannot read is not waited for', async () => {
+        vi.stubGlobal('localStorageUtil', { getMarketItemValues: () => mocks.marketValues });
+        mocks.marketValues = { renamed: {} };
+        expect((await calculateNetworth()).marketValuesMissing).toBe(false);
+    });
+
+    test('a game that offers no map is not waited for', async () => {
+        expect((await calculateNetworth()).marketValuesMissing).toBe(false);
+    });
+});
+
+describe('the price source a run used is part of what it was valued under', () => {
+    afterEach(() => {
+        Object.assign(mocks, { marketLoaded: true, liveSourced: false, liveAfterLoad: false });
+    });
+
+    test('read once the market is loaded, not from the page default before it', async () => {
+        mocks.combinedData = { characterItems: [], itemDetailMap: {} };
+        expect((await calculateNetworth()).valuation.pricing_useLivePrices).toBe(false);
+        Object.assign(mocks, { marketLoaded: false, liveAfterLoad: true });
+        expect((await calculateNetworth()).valuation.pricing_useLivePrices).toBe(true);
     });
 });

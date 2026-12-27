@@ -33,14 +33,14 @@ import config from '../../core/config.js';
 import networthCache from './networth-cache.js';
 import { benchParamsFor, usablePath, pathPartial, isCacheableEnhancementCost } from './enhancement-cost-rules.js';
 import { getItemPrice, getItemPrices } from '../../utils/market-data.js';
-import { refreshMarketValues, marketValueFor, reconcileBook } from '../../utils/market-values.js';
+import { refreshMarketValues, marketValueFor, reconcileBook, marketValuesMissing } from '../../utils/market-values.js';
 import { calculateItemValueBatch } from '../../utils/networth-worker-manager.js';
 import { DUNGEON_CHEST_CHEST_KEYS } from '../../utils/dungeon-keys.js';
 import { describeChestValue } from '../../utils/chest-value-minimum.js';
 import { taskShopTokenPrice, TASK_CRYSTAL_HRID } from '../../utils/task-shop-value.js';
 import { getKeyUnitCost } from '../../utils/key-cost.js';
 import { ironCowBook } from '../../utils/ironcow-valuation.js';
-import { readValuationSignature } from './networth-markers.js';
+import { readValuationSignature, PRICE_SOURCE } from './networth-markers.js';
 import { officialValueOverride } from '../../utils/official-value-override.js';
 import { getShopCoinCost } from '../../utils/game-lookups.js';
 import { validateNetworthCache } from './networth-cache-validation.js';
@@ -1259,6 +1259,9 @@ export async function calculateNetworth() {
         ready: expectedValueCalculator.isInitialized === true,
         generation: expectedValueCalculator.generation,
     };
+    // Without the game's value map nothing holds a price to its tradable range, so one absurd listing times a big
+    // stack (or the books of a high ability) is the total. Prices from another server never use the map
+    const marketValuesMissingAtStart = marketAPI.liveSourced !== true && marketValuesMissing();
     // Where the time went, phase by phase, for the last run — readable at
     // `Toolasha.Market.networthCalculator.lastCalcPhases` when hunting a stall. Kept always-on
     // because recording eight numbers costs nothing and the 2026-08-29 stutter
@@ -1289,6 +1292,9 @@ export async function calculateNetworth() {
             return createEmptyNetworthData();
         }
     }
+
+    // Read once the market is loaded, since the first load is what settles it
+    valuation[PRICE_SOURCE] = marketAPI.liveSourced === true;
 
     // Invalidate cache if market data changed (wrap for cache compatibility)
     // The enhancement costs it holds are priced from the net-worth mode, the custom prices and the
@@ -1946,6 +1952,8 @@ export async function calculateNetworth() {
                 // The drop table, not `isOpenable`: seal scrolls are openable too, and hold nothing to price
                 (item) => Boolean(dataManager.getInitClientData()?.openableLootDropMap?.[item.itemHrid])
             ),
+        // True when the run began before the game's value map was there to check prices against: the history waits
+        marketValuesMissing: marketValuesMissingAtStart,
         // What the character holds that decides whether some settings can matter at all
         valuationFacts: {
             capeHeld: characterItems.some((item) => isUntradableCape(item.itemHrid)),

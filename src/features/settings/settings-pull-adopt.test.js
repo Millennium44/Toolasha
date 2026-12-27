@@ -190,11 +190,13 @@ describe('a pull applies settings live', () => {
         expect(stored.get('json:script_settingsMap_alice')[LIVE_ID].isTrue).toBe(before);
 
         gate.refuse = false;
-        // The retry backs off from two seconds; nothing else touches the setting meanwhile
-        await new Promise((resolve) => setTimeout(resolve, 2400));
-
+        // The retry backs off from two seconds; nothing else touches the setting meanwhile. Waited for by its result:
+        // the save behind the retry takes as long as the machine needs
+        await vi.waitFor(() => expect(stored.get('json:script_settingsMap_alice')[LIVE_ID].isTrue).toBe(!before), {
+            timeout: 9000,
+            interval: 50,
+        });
         expect(config.getSetting(LIVE_ID)).toBe(!before);
-        expect(stored.get('json:script_settingsMap_alice')[LIVE_ID].isTrue).toBe(!before);
     }, 10000);
 
     test('an edit whose save is still in flight when the pull is announced is kept and lands', async () => {
