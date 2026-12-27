@@ -10812,23 +10812,19 @@ class CombatSimUI {
             summaryDps = partyDps;
 
             let prevPartyDps = null;
-            // Every current player has to have actually fought in the
-            // comparison run — otherwise a party that grew between the two
-            // runs would count the new member's damage as 0 rather than
-            // leaving the whole party figure as "no data", quietly deflating
-            // the previous total and inflating the delta.
+            // The whole party against the whole party, and only the same one: with a member more, fewer or
+            // replaced, the difference is the roster's and says nothing about a build
             if (
                 hasPrev &&
                 compResult.totalDamageDealt &&
                 compResult.simulatedTime > 0 &&
-                playerInfo.every(({ hrid }) => compResult.totalDamageDealt[hrid] !== undefined)
+                this._baselineHasSameParty(compEntry, playerInfo)
             ) {
-                const compSimSeconds = compResult.simulatedTime / 1e9;
                 let prevDamage = 0;
-                for (const { hrid } of playerInfo) {
-                    prevDamage += compResult.totalDamageDealt[hrid] || 0;
+                for (const [hrid, damage] of Object.entries(compResult.totalDamageDealt)) {
+                    if (hrid.startsWith('player')) prevDamage += damage;
                 }
-                prevPartyDps = prevDamage / compSimSeconds;
+                prevPartyDps = prevDamage / (compResult.simulatedTime / 1e9);
             }
             summaryPrevDps = prevPartyDps;
 
@@ -10854,13 +10850,14 @@ class CombatSimUI {
                     html += `<span style="color:#888; padding-left:12px;">${name}</span>`;
                     html += `<span style="${valueStyle}"${exactTitleAttr(playerDps)}>${shortCount(playerDps)}${this._formatDelta(playerDps, prevPlayerDps)}</span>`;
                     html += '</div>';
+                    if (hrid !== activeTab) continue;
+                    const comparable = baselineHasActive ? compResult : null;
+                    for (const row of this._effectiveDpsRows(simResult, [hrid], comparable)) {
+                        html += `<div style="${rowStyle}" title="${escapeAttribute(row.title)}">`;
+                        html += `<span style="color:#888; padding-left:12px;">${name} (effective)</span>${row.cells[0]}</div>`;
+                    }
                 }
             }
-        }
-
-        for (const row of this._effectiveDpsRows(simResult, [activeTab], baselineHasActive ? compResult : null)) {
-            html += `<div style="${rowStyle}" title="${escapeAttribute(row.title)}">`;
-            html += `<span style="${labelStyle}">${row.label}</span>${row.cells[0]}</div>`;
         }
 
         // Dungeon stats if applicable
@@ -10890,7 +10887,8 @@ class CombatSimUI {
 
         // Build previous XP map for delta comparison
         const prevXpPerHr = {};
-        if (baselineHasActive && compResult.experienceGained?.[activeTab]) {
+        const baselineHasXp = baselineHasActive && compResult.experienceGained?.[activeTab] !== undefined;
+        if (baselineHasXp) {
             for (const [skill, amount] of Object.entries(compResult.experienceGained[activeTab])) {
                 prevXpPerHr[skill] = Math.round(amount / compHours);
             }
@@ -10901,7 +10899,8 @@ class CombatSimUI {
         // row of the XP section are the same number rather than two roundings
         const xpPerHrBySkill = xpEntries.map(([skill, total]) => [skill, Math.round(total / hours)]);
         const summaryXpPerHr = xpPerHrBySkill.reduce((sum, [, perHr]) => sum + perHr, 0);
-        const summaryPrevXpPerHr = hasPrev ? Object.values(prevXpPerHr).reduce((sum, v) => sum + v, 0) : null;
+        // Nothing, not 0, for a player the baseline run did not have: against 0 all their XP reads as a gain
+        const summaryPrevXpPerHr = baselineHasXp ? Object.values(prevXpPerHr).reduce((sum, v) => sum + v, 0) : null;
         if (xpEntries.length > 0) {
             html += `<div style="${sectionStyle}">`;
             html += collapseHeaderHtml({ key: 'results-xp', title: 'XP/hr', style: headingStyle });
@@ -11522,8 +11521,9 @@ class CombatSimUI {
             rows: this._simHistory.map((entry, idx) => {
                 const m = entry.metrics || {};
                 // The per-player figures of a run that did not have the player they were read for are left blank
-                const own = this._playerMetricsOf(entry) || {};
-                const hurt = lowHealthShares(entry.simResult, entry.metricsTab);
+                const had = this._playerMetricsOf(entry);
+                const own = had || {};
+                const hurt = had && lowHealthShares(entry.simResult, entry.metricsTab);
                 const percent = (share) => (share === undefined ? null : Math.round(share * 1e4) / 100);
                 const isBase = idx === (this._comparisonBaseline ?? 0);
                 const baseEntry = this._simHistory[this._comparisonBaseline ?? 0];
@@ -11549,7 +11549,7 @@ class CombatSimUI {
                     unpricedDrops: (own.unpricedDrops || []).join('; '),
                     costEstimated: (own.estimatedConsumables || []).join('; '),
                     unpricedCosts: (own.unpricedCosts || []).join('; '),
-                    effectiveDps: effectiveDps(entry.simResult, entry.metricsTab)?.effective ?? null,
+                    effectiveDps: (had && effectiveDps(entry.simResult, entry.metricsTab)?.effective) ?? null,
                     under50: percent(hurt?.under50),
                     under25: percent(hurt?.under25),
                     dead: percent(hurt?.dead),
@@ -12054,10 +12054,8 @@ class CombatSimUI {
                         (sum, amount) => sum + Math.round(amount / hours),
                         0
                     );
-                    // As the single view's Total: any baseline gives a previous figure (0 for a player who was
-                    // not in it)
-                    const prev = hasPrev
-                        ? Object.values(inBaseline(hrid) ? xpOf(compResult, hrid) : {}).reduce(
+                    const prev = inXpBaseline(hrid)
+                        ? Object.values(xpOf(compResult, hrid)).reduce(
                               (sum, amount) => sum + Math.round(amount / compHours),
                               0
                           )
@@ -12283,6 +12281,40 @@ class CombatSimUI {
             return !(now?.name && then.name && now.name !== then.name);
         }
         return entry?.simResult?.experienceGained?.[hrid] !== undefined;
+    }
+
+    /**
+     * Whether a history entry's run had exactly the players now on screen, whatever slots they sat in.
+     * @param {Object} entry - A sim history entry
+     * @param {Array<{hrid: string, name: string}>} roster - The roster now on screen
+     * @returns {boolean}
+     * @private
+     */
+    _baselineHasSameParty(entry, roster) {
+        const then = entry?.playerInfo;
+        if (!Array.isArray(then) || then.length === 0) {
+            const count = Object.keys(entry?.simResult?.experienceGained || {}).length;
+            return count === roster.length && roster.every(({ hrid }) => this._baselineHasPlayer(entry, hrid));
+        }
+        if (then.length !== roster.length) return false;
+        if ([...then, ...roster].every(({ name }) => name)) {
+            const names = (players) => JSON.stringify(players.map(({ name }) => name).sort());
+            return names(then) === names(roster);
+        }
+        return roster.every(({ hrid }) => this._baselineHasPlayer(entry, hrid, roster));
+    }
+
+    /**
+     * Whether two history entries' per-player figures (Profit, XP) are the same player's.
+     * @param {Object} base - The baseline entry, after `_ensureHistoryMetrics`
+     * @param {Object} entry - The entry compared with it
+     * @returns {boolean}
+     * @private
+     */
+    _sameMetricsPlayer(base, entry) {
+        return (
+            base?.metricsTab === entry.metricsTab && this._baselineHasPlayer(base, entry.metricsTab, entry.playerInfo)
+        );
     }
 
     /**
@@ -12935,7 +12967,7 @@ class CombatSimUI {
             // its deltas would mix two games
             const otherRules = isTestRulesData(entry.gameData) !== isTestRulesData(history[baseIdx]?.gameData);
             const rowBaseM = otherRules ? null : baseM;
-            const rowBaseOwn = otherRules ? null : baseOwn;
+            const rowBaseOwn = otherRules || !this._sameMetricsPlayer(baseEntry, entry) ? null : baseOwn;
 
             const ephDelta = rowBaseM && m ? this._formatDelta(m.encountersPerHr, rowBaseM.encountersPerHr, true) : '';
             const dpsDelta = rowBaseM && m ? this._formatDelta(m.dps, rowBaseM.dps, true) : '';

@@ -10079,12 +10079,19 @@ describe('the All pill: every player side by side', () => {
         expect(first.querySelector('span').title).toBe(
             '350: dealt 500, minus 150 credited to teammates, plus 0 of theirs'
         );
-        expect(singleValue(show(fight, { all: false, tab: 'player3' }), 'Effective DPS')).toBe('220');
+        // In a player's own view it is under their DPS row, and theirs by name
+        const single = show(fight, { all: false, tab: 'player1' });
+        expect(singleValue(single, 'Kasvitatti (effective)')).toBe('350');
+        const labels = [...single.querySelectorAll('div')]
+            .filter((d) => d.children.length === 2)
+            .map((d) => d.children[0].textContent);
+        expect(labels[labels.indexOf('Kasvitatti (effective)') - 1]).toBe('Kasvitatti');
+        expect(labels).not.toContain('Effective DPS');
 
         // One player alone, or a run from before it was recorded, has no row and is no baseline
         const old = partyFight({ simulatedTime: run });
         expect(row(show(old), 'Effective DPS')).toBeUndefined();
-        expect(singleValue(show(old, { all: false }), 'Effective DPS')).toBeUndefined();
+        expect(singleValue(show(old, { all: false }), 'Kasvitatti (effective)')).toBeUndefined();
         const baseline = (simResult) => {
             ui._simHistory = [{ label: 'b', playerInfo: ROSTER, simResult, hours: 1, gameData: {}, metrics: null }];
             ui._comparisonBaseline = 0;
@@ -10168,7 +10175,7 @@ describe('the All pill: every player side by side', () => {
         }
     });
 
-    test('an XP Total delta reads a player absent from the baseline as the single view does', () => {
+    test('an XP Total has no delta for a player absent from the baseline, as in the single view', () => {
         pushHistory('base', partyFight({ experienceGained: { player1: { attack: 600 } } }));
         ui._comparisonBaseline = 0;
         ui._activeDetailIndex = null;
@@ -10187,7 +10194,8 @@ describe('the All pill: every player side by side', () => {
             );
             expect(row(all, 'Total')[col].textContent).toBe(total.children[1].textContent);
         }
-        expect(row(all, 'Total')[2].textContent).toContain('(+3.0K)');
+        expect(row(all, 'Total')[1].textContent).toContain('(+900');
+        expect(row(all, 'Total')[2].textContent).toBe('3.0K');
     });
 
     test('a player absent from the baseline run gets no money delta, in the table or in their own view', () => {
@@ -10425,6 +10433,136 @@ describe('the All pill: every player side by side', () => {
         expect(ui._resultsAllPlayers).toBe(false);
         expect(ui.panel.querySelector('[data-all-players]')).toBeNull();
         expect(headers(ui.panel.querySelector('#mwi-csim-results'))).toEqual([]);
+    });
+
+    describe('when the baseline had another party', () => {
+        const FIVE = [...ROSTER, { hrid: 'player4', name: 'Dee' }, { hrid: 'player5', name: 'Eve' }];
+        const damage = (...dps) => Object.fromEntries(dps.map((value, i) => [`player${i + 1}`, 3600 * value]));
+        /** Party DPS where each view shows it: the Overview row and Summary tile of one pill, the All view */
+        const partyDps = (playerInfo, baseline) => {
+            ui._simHistory = [];
+            pushHistory('base', baseline, 1, { playerInfo });
+            ui._comparisonBaseline = 0;
+            ui._activeDetailIndex = null;
+            const spy = vi.spyOn(ui, '_formatDelta');
+            const previous = (view) => {
+                spy.mockClear();
+                // The calls are told apart by a party DPS no other figure has
+                show(partyFight({ totalDamageDealt: damage(500, 400, 137) }), view);
+                const seen = spy.mock.calls.filter(([current]) => current === 1037).map(([, before]) => before);
+                expect(seen.length).toBeGreaterThan(1);
+                return [...new Set(seen)];
+            };
+            const out = { single: previous({ all: false }), all: previous({ all: true }) };
+            spy.mockRestore();
+            return out;
+        };
+        const none = { single: [null], all: [null] };
+
+        test('no party DPS delta against a larger, smaller or changed party', () => {
+            const larger = partyFight({ numberOfPlayers: 5, totalDamageDealt: damage(425, 192, 377, 439, 334) });
+            expect(partyDps(FIVE, larger)).toEqual(none);
+            expect(partyDps(ROSTER.slice(0, 2), partyFight({ numberOfPlayers: 2 }))).toEqual(none);
+            const replaced = [ROSTER[0], { hrid: 'player2', name: 'Bob' }, ROSTER[2]];
+            expect(partyDps(replaced, partyFight({ totalDamageDealt: damage(1, 2, 3) }))).toEqual(none);
+        });
+
+        test('the same party is compared whole, in any slot order and with a member who dealt nothing', () => {
+            const moved = [
+                { hrid: 'player1', name: 'Ana' },
+                { hrid: 'player2', name: 'Kasvitatti' },
+                { hrid: 'player3', name: 'Ana' },
+            ];
+            const before = partyFight({ totalDamageDealt: damage(300, 400) });
+            expect(partyDps(moved, before)).toEqual({ single: [700], all: [700] });
+        });
+
+        test('no XP total delta for a player it did not have, in the pill, the Summary and the table', () => {
+            pushHistory(
+                'two',
+                partyFight({
+                    numberOfPlayers: 2,
+                    experienceGained: { player1: { attack: 500 }, player2: { magic: 1 } },
+                }),
+                1,
+                { playerInfo: ROSTER.slice(0, 2) }
+            );
+            ui._comparisonBaseline = 0;
+            ui._activeDetailIndex = null;
+            const spy = vi.spyOn(ui, '_formatDelta');
+            const previous = (view, total) => {
+                spy.mockClear();
+                show(
+                    partyFight({ experienceGained: { ...partyFight().experienceGained, player3: { attack: 217 } } }),
+                    view
+                );
+                return spy.mock.calls.filter(([current]) => current === total).map(([, before]) => before);
+            };
+            for (const all of [true, false]) {
+                const seen = previous({ all, tab: 'player3' }, 217);
+                expect(seen.length).toBeGreaterThan(1);
+                expect(new Set(seen)).toEqual(new Set([null]));
+            }
+            // And still one for a player it had
+            expect(previous({ all: false, tab: 'player1' }, 1500)).toContain(500);
+            spy.mockRestore();
+        });
+
+        test('the comparison table takes no Profit or XP delta against another player in the same slot', () => {
+            const xp = (amount) => partyFight({ experienceGained: { player2: { magic: amount } } });
+            const xpDelta = (name) => {
+                ui._simHistory = [];
+                pushHistory('base', xp(1111), 1, { playerInfo: [ROSTER[0], { hrid: 'player2', name }, ROSTER[2]] });
+                pushHistory('now', xp(2222), 1, { playerInfo: ROSTER });
+                ui._comparisonBaseline = 0;
+                ui._comparisonSlots = [1];
+                ui._activeDetailIndex = 1;
+                const spy = vi.spyOn(ui, '_formatDelta');
+                show(xp(2222), { all: false, tab: 'player2' });
+                const calls = spy.mock.calls.filter(([now, before]) => now === 2222 && before === 1111);
+                spy.mockRestore();
+                return calls.length;
+            };
+            expect(xpDelta('Bob')).toBe(0);
+            expect(xpDelta('Ana')).toBeGreaterThan(0);
+        });
+
+        test('the CSV leaves the figures of a player who was not in a run blank', () => {
+            const time = { fight: 1, under50: 0, under25: 0, dead: 0 };
+            const recorded = {
+                simulatedTime: 3600e9,
+                damageHelped: { player1: { player2: 3600 } },
+                totalDamageDealt: damage(500, 400),
+                lowHealthTime: { player1: time, player2: time },
+            };
+            const two = partyFight({ ...recorded, numberOfPlayers: 2, experienceGained: { player1: {}, player2: {} } });
+            pushHistory('two', two, 1, { playerInfo: ROSTER.slice(0, 2) });
+            pushHistory(
+                'three',
+                partyFight({ ...recorded, lowHealthTime: { ...recorded.lowHealthTime, player3: time } }),
+                1,
+                {
+                    playerInfo: ROSTER,
+                }
+            );
+            ui._activeDetailIndex = null;
+            let build;
+            const wire = ui._wireCsvButton;
+            ui._wireCsvButton = function (button, stem, make) {
+                if (stem === 'combatsim-comparison') build = make;
+                return wire.call(this, button, stem, make);
+            };
+            try {
+                show(partyFight(), { all: false, tab: 'player3' });
+                const figures = build().rows.map((r) => [r.effectiveDps, r.under50, r.under25, r.dead]);
+                expect(figures).toEqual([
+                    [null, null, null, null],
+                    [0, 0, 0, 0],
+                ]);
+            } finally {
+                delete ui._wireCsvButton;
+            }
+        });
     });
 
     test('an entry with no roster is never drawn as columns, even with the flag set', () => {
