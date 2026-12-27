@@ -42,6 +42,10 @@ import leaderboardXPDisplay from '../features/leaderboard/leaderboard-xp-display
 import leaderboardRankBadges from '../features/leaderboard/leaderboard-rank-badges.js';
 import ironCowFarmPanel from '../features/ironcow/ironcow-panel.js';
 
+// What a game update changed for this character. Its only reader is the entrypoint's registry; it is here because the
+// ui bundle is nearly full
+import patchChanges from '../features/patch-changes/patch-changes.js';
+
 // Chat, moved out of the ui bundle for the same reason (the 2,097,152 byte @require ceiling). The entrypoint's
 // registry is the only reader; chat commands import the guild modules above, so they share this bundle's copies.
 import chatCommands from '../features/chat/chat-commands.js';
@@ -90,6 +94,7 @@ toolashaRoot.Guild = {
     leaderboardXPDisplay,
     leaderboardRankBadges,
     ironCowFarmPanel,
+    patchChanges,
     chatCommands,
     chatProfileLink,
     partyBadgeSplit,

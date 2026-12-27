@@ -207,6 +207,7 @@ export const IRON_COW_UNLOCKED_PRICED = new Set([
     'enhanceSim_blessedTea',
     'enhancementXPH',
     'goalPlanner',
+    'patchChanges',
     'insights_calibration',
     'insights_calibrationBadges',
     'taskRerollTracker',

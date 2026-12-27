@@ -203,6 +203,7 @@ const ESSENTIALS = [
 
 /** Everything the combat side of the game wants, on top of the essentials. */
 const COMBAT_EXTRAS = [
+    'patchChanges',
     'damageTracker',
     'damageTakenTracker',
     'combatScore',
@@ -359,6 +360,7 @@ const MARKET_EXTRAS = [
     'market_collectableListingsToTop',
     'market_tradeLedger',
     'market_itemFinder',
+    'patchChanges',
     'market_staleCapital',
     'market_overbidPanel',
     'market_depthCapEnabled',

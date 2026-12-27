@@ -83,6 +83,11 @@ export const SYNCED_STORES = [
  * {@link FOREIGN_STORES} and this list fails `sync-ownership.test.js`, so the
  * decision is still forced.
  *
+ * The same store holds `patchChanges` (`features/patch-changes/patch-changes.js`),
+ * one record for the device of about 1 MB: the last copy of the game's own
+ * tables, and which updates each character here has read. Every device can make
+ * its own from the game, and another device's is of no use to it.
+ *
  * Kept in backups: only the sync leaves it out, so a restore on the same
  * device still has it.
  */

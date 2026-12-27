@@ -5497,6 +5497,17 @@ export const settingsGroups = {
         title: 'Insights',
         icon: '🔍',
         settings: {
+            patchChanges: {
+                id: 'patchChanges',
+                needsPrices: true,
+                label: 'What the patch changed: After a game update, list what it did to you',
+                type: 'checkbox',
+                default: true,
+                help:
+                    'After a game update that touches you, a notice opens a panel: gear, abilities and food you use with ' +
+                    'old and new values, recipes that became or stopped being profitable, and plans and loadouts to ' +
+                    'recheck. Also in Ctrl+K. Keeps a copy of the game data (about 1 MB) on this device only.',
+            },
             insights_calibration: {
                 id: 'insights_calibration',
                 needsPrices: true,

@@ -3011,6 +3011,15 @@ function registerFeatures() {
             async: false,
         },
         {
+            key: 'patchChanges',
+            name: 'What the Patch Changed',
+            category: 'Insights',
+            module: Guild.patchChanges,
+            async: false,
+            setting: 'patchChanges',
+            liveStop: true,
+        },
+        {
             key: 'guildXPDisplay',
             name: 'Guild XP Display',
             category: 'Guild',
