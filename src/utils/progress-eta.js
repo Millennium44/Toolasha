@@ -55,6 +55,17 @@ export function formatEta(remainingMs) {
     return mins ? `${hours}h ${mins}m` : `${hours}h`;
 }
 
+/**
+ * `formatEta` marked as an estimate: `~2m 30s`, but plain `a few seconds`, which already says it is vague.
+ *
+ * @param {number} remainingMs - Milliseconds remaining
+ * @returns {string}
+ */
+export function approxEta(remainingMs) {
+    const text = formatEta(remainingMs);
+    return /^\d/.test(text) ? `~${text}` : text;
+}
+
 /** Share of a run the recent pace looks back over when its steps are small */
 const RECENT_SHARE = 0.05;
 
@@ -119,7 +130,7 @@ export function createEtaTracker({
             }
             shownAt = at;
             if (elapsedMs < minElapsedMs) return { elapsedMs, remainingMs: null, text: 'estimating…' };
-            return { elapsedMs, remainingMs: shownMs, text: `~${formatEta(shownMs)} left` };
+            return { elapsedMs, remainingMs: shownMs, text: `${approxEta(shownMs)} left` };
         },
 
         /**
@@ -155,7 +166,7 @@ export function createEtaTracker({
 
             const pace = (recentMs / recentShare + elapsedMs / done) / 2;
             const remainingMs = (1 - done) * pace;
-            return { elapsedMs, remainingMs, text: `~${formatEta(remainingMs)} left` };
+            return { elapsedMs, remainingMs, text: `${approxEta(remainingMs)} left` };
         },
     };
 }

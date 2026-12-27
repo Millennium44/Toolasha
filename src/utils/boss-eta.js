@@ -28,7 +28,7 @@
  * boss is counted as a normal battle and the figure is marked with a "+".
  */
 
-import { formatEta } from './progress-eta.js';
+import { approxEta } from './progress-eta.js';
 
 /** Keep the last this-many inter-battle gaps for the rolling average */
 export const DEFAULT_MAX_SAMPLES = 15;
@@ -166,8 +166,10 @@ export function formatBossEta(info, avgBattleMs, avgBossMs = null, elapsedMs = 0
     const eta = bossEtaMs(battlesRemaining, avgBattleMs, avgBossMs, elapsedMs);
     if (!eta) return countText;
 
-    const untimed = Number.isFinite(avgBossMs) && avgBossMs > 0 ? '' : '+';
-    return `${countText} · ~${formatEta(eta)}${untimed} left`;
+    const left = approxEta(eta);
+    // "+" while no boss fight is timed; a time in words takes none, and the tooltip says the same
+    const untimed = (Number.isFinite(avgBossMs) && avgBossMs > 0) || !left.startsWith('~') ? '' : '+';
+    return `${countText} · ${left}${untimed} left`;
 }
 
 /**
@@ -200,14 +202,14 @@ export function bossEtaTooltip(info, avgBattleMs, noun = 'battle', avgBossMs = n
     } else if (bossTimed) {
         const normal = isBossNow
             ? ''
-            : `~${formatEta(avgBattleMs)}/${noun} average × ${plural(battlesRemaining)} (including the current one) + `;
+            : `${approxEta(avgBattleMs)}/${noun} average × ${plural(battlesRemaining)} (including the current one) + `;
         lines.push(
-            `${normal}~${formatEta(avgBossMs)} boss fight average, less the time this ${noun} has run ≈ ` +
+            `${normal}${approxEta(avgBossMs)} boss fight average, less the time this ${noun} has run ≈ ` +
                 'time until the boss is defeated.'
         );
     } else {
         lines.push(
-            `~${formatEta(avgBattleMs)}/${noun} average × ${plural(battlesRemaining + 1)} (including the current one), ` +
+            `${approxEta(avgBattleMs)}/${noun} average × ${plural(battlesRemaining + 1)} (including the current one), ` +
                 `less the time this ${noun} has run. ` +
                 'No boss fight timed yet, so it is counted as a normal one and the real time is likely longer.'
         );

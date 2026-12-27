@@ -109,7 +109,7 @@ import webSocketHook from '../../core/websocket.js';
 import { formatKMB, formatWithSeparator } from '../../utils/formatters.js';
 import { isTestServer } from '../../utils/game-server.js';
 import { GAME_COLORS } from '../../utils/game-look.js';
-import { formatEta } from '../../utils/progress-eta.js';
+import { approxEta, formatEta } from '../../utils/progress-eta.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { guildXPTracker } from './guild-xp-tracker.js';
 import {
@@ -1608,7 +1608,7 @@ export function renderTrialBlock(
                 rows.push(
                     line(
                         'Next tier in',
-                        `~${formatEta(loose.etaMsToNextTier)}`,
+                        approxEta(loose.etaMsToNextTier),
                         GOOD,
                         `What is left of T${loose.currentTier}’s ${combat ? 'wave' : 'pool'} at the rate ` +
                             `projected for T${loose.currentTier}. It is derived — ${ladderRule} — and how much ` +
