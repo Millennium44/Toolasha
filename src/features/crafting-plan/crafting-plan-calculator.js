@@ -181,6 +181,12 @@ function gourmetFields(gourmetBonus, gourmetCounted) {
  * @param {number} outputCount - Units of the parent one craft yields
  * @returns {number} Units of the input
  */
+/** The materials with no price that make a child's cost unknown (none when it is priced) */
+function unpricedNames(childPlan) {
+    if (Number.isFinite(childPlan.unitCost)) return [];
+    return childPlan.unpriced || [childPlan.itemName];
+}
+
 /**
  * The reduction a run of `actions` crafts is billed with. Expected-value rounding takes the mix over Invigoration's
  * outcomes (exact); worst-case rounding (hybrid under its threshold included) rounds every craft up, and a craft
@@ -335,6 +341,7 @@ export function computeBestCraftingPlan(
             totalCost: cachedUnitCost.unitCost * quantity,
             buyPrice,
             craftCost: cachedUnitCost.craftCost,
+            ...(cachedUnitCost.unpriced ? { unpriced: cachedUnitCost.unpriced } : {}),
             actionHrid: cachedUnitCost.actionHrid,
             actionsNeeded:
                 cachedUnitCost.strategy === 'craft' ? Math.ceil(quantity / (cachedUnitCost.outputCount || 1)) : 0,
@@ -457,6 +464,7 @@ export function computeBestCraftingPlan(
     let craftCostPerUnit = 0;
     const gourmetBonus = getGourmetBonus(action.type);
     let gourmetCounted = gourmetBonus > 0;
+    const unpricedMaterials = new Set();
     // { itemHrid, qtyPerUnit, countPerAction?, artisanBonus? } for memo reconstruction
     const childrenTemplate = [];
 
@@ -494,6 +502,7 @@ export function computeBestCraftingPlan(
             );
 
             craftCostPerUnit += childPlan.unitCost * qtyPerUnit;
+            for (const name of unpricedNames(childPlan)) unpricedMaterials.add(name);
             if (childPlan.strategy === 'craft' && childPlan.gourmetCounted) gourmetCounted = true;
             childrenTemplate.push({
                 itemHrid: input.itemHrid,
@@ -528,6 +537,7 @@ export function computeBestCraftingPlan(
         );
 
         craftCostPerUnit += upgradePlan.unitCost * qtyPerUnit;
+        for (const name of unpricedNames(upgradePlan)) unpricedMaterials.add(name);
         if (upgradePlan.strategy === 'craft' && upgradePlan.gourmetCounted) gourmetCounted = true;
         childrenTemplate.push({ itemHrid: action.upgradeItemHrid, qtyPerUnit });
     }
@@ -577,6 +587,7 @@ export function computeBestCraftingPlan(
     const shouldBuy = normalShouldBuy && !thinReroute;
     const strategy = shouldBuy ? 'buy' : 'craft';
     const unitCost = shouldBuy ? (buyPrice ?? Infinity) : craftCostPerUnit;
+    const unpriced = unpricedMaterials.size > 0 ? { unpriced: [...unpricedMaterials] } : {};
 
     // Cache the NORMAL (quantity-independent) decision, never the thin re-route:
     // the re-route depends on this leg's quantity, so caching it would force the
@@ -586,6 +597,7 @@ export function computeBestCraftingPlan(
         strategy: normalShouldBuy ? 'buy' : 'craft',
         unitCost: normalShouldBuy ? (buyPrice ?? Infinity) : craftCostPerUnit,
         craftCost: craftCostPerUnit,
+        ...unpriced,
         actionHrid: normalShouldBuy ? null : actionHrid,
         outputCount,
         gourmetBonus,
@@ -665,6 +677,7 @@ export function computeBestCraftingPlan(
         totalCost: unitCost * quantity,
         buyPrice,
         craftCost: craftCostPerUnit,
+        ...unpriced,
         actionHrid: strategy === 'craft' ? actionHrid : null,
         actionsNeeded: strategy === 'craft' ? Math.ceil(quantity / outputCount) : 0,
         // See the memo branch: the remainder left after an owned intermediate is

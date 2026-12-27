@@ -154,6 +154,31 @@ describe('leaf nodes', () => {
         expect(plan.totalCost).toBe(Infinity);
     });
 
+    test('a craft cost nobody can know names the materials with no price, through the whole chain', () => {
+        delete market.prices[COWHIDE];
+        delete market.prices[LEATHER];
+        const memo = new Map();
+
+        const boots = computeBestCraftingPlan(BOOTS, 2, 'ask', new Set(), memo);
+        expect(boots.craftCost).toBe(Infinity);
+        expect(boots.unpriced).toEqual(['Cowhide']);
+        // Served from the memo, the leather leg still says why
+        expect(computeBestCraftingPlan(LEATHER, 1, 'ask', new Set(), memo).unpriced).toEqual(['Cowhide']);
+    });
+
+    test('a bought item whose recipe has an unpriced material still names it', () => {
+        delete market.prices[COWHIDE];
+
+        expect(computeBestCraftingPlan(LEATHER, 2)).toMatchObject({
+            strategy: 'buy',
+            unitCost: 50,
+            craftCost: Infinity,
+            unpriced: ['Cowhide'],
+        });
+        // The boots buy that leather, so their cost is known
+        expect(computeBestCraftingPlan(BOOTS, 1).unpriced).toBeUndefined();
+    });
+
     test('an untradable item ignores the market and falls back to the shop', () => {
         game.itemDetails[COWHIDE].isTradable = false;
         market.shopCosts[COWHIDE] = 25;
