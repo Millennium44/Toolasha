@@ -454,14 +454,18 @@ describe('saved lines', () => {
     });
 });
 
-describe('Escape with their quick view open', () => {
-    test('one press closes only their card', () => {
-        const card = document.createElement('div');
-        card.className = 'tmx-mb-card';
+describe('Escape with one of their popups open', () => {
+    // Their listeners are all on `document` and remove the popup without marking the event; two of them capture
+    test.each([
+        ['quick view card', { className: 'tmx-mb-card' }, false],
+        ['no quick view note', { className: 'tm-gm-noqv-pop' }, false],
+        ['ability popup', { id: 'tm-combat-ability-popup' }, true],
+        ['upload mark popup', { className: 'tm-ub-pop tm-ub-floating' }, true],
+    ])('one press closes only their %s', (_name, props, capture) => {
+        const card = Object.assign(document.createElement('div'), props);
         document.body.append(card);
-        // Their listener: on `document`, removing the card without marking the event
         const theirs = (event) => event.key === 'Escape' && card.remove();
-        document.addEventListener('keydown', theirs);
+        document.addEventListener('keydown', theirs, capture);
         const close = vi.fn();
         const handle = registerEscapeClose(close);
         const press = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -473,6 +477,6 @@ describe('Escape with their quick view open', () => {
         expect(close).toHaveBeenCalledTimes(1);
 
         handle.release();
-        document.removeEventListener('keydown', theirs);
+        document.removeEventListener('keydown', theirs, capture);
     });
 });

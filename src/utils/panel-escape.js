@@ -49,16 +49,18 @@ import { isTypingTarget } from './dom.js';
 const GAME_ESCAPE_OWNERS = '[class*="Modal_modalContainer"], .MuiModal-root, .MuiPopover-root';
 
 /**
- * The quick view card of another userscript (TrialMaxxing). It removes the card from a `document` keydown, which
- * runs before this module's `window` one, so whether it was up is noted on the way down.
+ * What another userscript (TrialMaxxing) closes on Escape without marking the event: its quick view card, its
+ * "no quick view" note, its ability popup and its upload mark popup. It removes them from `document` keydowns,
+ * some of them capturing, which run before this module's `window` one, so whether one was up is noted on the
+ * way down.
  */
-const OTHER_SCRIPT_CARD = '.tmx-mb-card';
+const OTHER_SCRIPT_POPUPS = '.tmx-mb-card, .tm-gm-noqv-pop, #tm-combat-ability-popup, .tm-ub-floating';
 
-/** Keydowns that arrived with that card up: the card's to spend */
-const spentOnCard = new WeakSet();
+/** Keydowns that arrived with one of those up: the popup's to spend */
+const spentOnPopup = new WeakSet();
 
 function onKeydownCapture(event) {
-    if (event.key === 'Escape' && document.querySelector(OTHER_SCRIPT_CARD)) spentOnCard.add(event);
+    if (event.key === 'Escape' && document.querySelector(OTHER_SCRIPT_POPUPS)) spentOnPopup.add(event);
 }
 
 /** Open panels, in the order they were opened or last raised. Last is front. */
@@ -77,7 +79,7 @@ function onKeydown(event) {
         if (isHolding()) return;
     }
     if (document.querySelector(GAME_ESCAPE_OWNERS)) return;
-    if (spentOnCard.has(event)) return;
+    if (spentOnPopup.has(event)) return;
 
     const front = stack[stack.length - 1];
     if (!front) return;
