@@ -263,7 +263,6 @@ class GuildTrialBestLoadout {
         this.modal = null;
         this.node = null;
         this.observer = null;
-        this.waiting = null;
         this.redraw = () => this.refresh();
     }
 
@@ -326,7 +325,8 @@ class GuildTrialBestLoadout {
         }
     }
 
-    /** Subscribe to the loadouts and sign-ups, and have them loaded */
+    /** Follow the loadouts and sign-ups. A player who turned loadout reading off gets no line: other panels read that
+     * store too, so it is not started from here */
     _follow() {
         const tracker = guildXpTracker();
         if (tracker?.onMetaChanged && !this.offMeta) this.offMeta = tracker.onMetaChanged(this.redraw);
@@ -335,22 +335,6 @@ class GuildTrialBestLoadout {
         // Again each time: the store drops its listeners when it is turned off or the character changes
         store.offUpdate?.(this.redraw);
         store.onUpdate?.(this.redraw);
-        if (!store.snapshotsReady) void this._load(store);
-    }
-
-    /** The store is started by the profit setting alone, so ask for it here, once */
-    async _load(store) {
-        const character = dataManager.getCurrentCharacterId?.();
-        if (this.waiting === character) return;
-        this.waiting = character;
-        try {
-            await store.initialize?.();
-            await store.whenReady?.();
-        } catch (error) {
-            console.error('[GuildTrials] Loading the saved loadouts failed:', error);
-        }
-        this.waiting = null;
-        if (dataManager.getCurrentCharacterId?.() === character && store.snapshotsReady) this.refresh();
     }
 
     _draw() {
@@ -406,7 +390,6 @@ class GuildTrialBestLoadout {
         for (const off of this.unregister.splice(0)) off();
         this.remove();
         this.observer = null;
-        this.waiting = null;
     }
 }
 

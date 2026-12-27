@@ -393,24 +393,16 @@ describe('the line in the sign-up window', () => {
         expect(line().textContent).toBe('Best saved loadout for this trial: Renamed (picked)');
     });
 
-    test('waits for the store to load, and drops the answer after a character switch', async () => {
-        const loaded = [];
+    test('says nothing while the loadouts are not read, never starts the store, and follows once they are', () => {
         const initialize = vi.spyOn(loadoutSnapshot, 'initialize').mockResolvedValue();
-        const whenReady = vi
-            .spyOn(loadoutSnapshot, 'whenReady')
-            .mockImplementation(() => new Promise((resolve) => loaded.push(resolve)));
         loadoutSnapshot.snapshotsReady = false;
         open();
         expect(line()).toBeNull();
-        await vi.waitFor(() => expect(loaded).toHaveLength(1));
-        game.character = 8;
+        expect(initialize).not.toHaveBeenCalled();
         loadoutSnapshot.snapshotsReady = true;
-        loaded[0](true);
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(line()).toBeNull();
-        expect(initialize).toHaveBeenCalled();
+        loadoutSnapshot._emitUpdate();
+        expect(line()).not.toBeNull();
         initialize.mockRestore();
-        whenReady.mockRestore();
     });
 
     test('is taken down with the window and on cleanup', () => {
