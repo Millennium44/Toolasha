@@ -896,8 +896,10 @@ class ChatTabHandler {
         this.needsRefill = false;
         /** Saved live allowance at the last restore; read only by {@link ChatTabHandler#_pendingOverlap}. */
         this._restoredAllowance = 0;
-        /** A restore was turned away, or a tab changed, while another script's tab covered the game's. */
-        this._restoreAfterCover = false;
+        /** Watches the tab strip while something waits for another script's tab to close; else null. */
+        this._coverWatch = null;
+        /** Counts the closes of that tab, so a restore begun before one does not draw beside the new one's. */
+        this._coverEpoch = 0;
         /** Guards the one re-run of a restore whose failed answer raced a recovery. */
         this._retriedRestore = false;
         /** Whether a restore has already been fired for this tab; see {@link _resolveTabKey}. */
@@ -1211,6 +1213,7 @@ class ChatTabHandler {
         if (this._turnedAwayByCover()) return 0;
         this.restoreStarted = true;
         this.needsRefill = false;
+        const epoch = this._coverEpoch;
 
         let loaded;
         try {
@@ -1223,7 +1226,7 @@ class ChatTabHandler {
         // The container may have been torn down while the read was in flight —
         // by a disable or a character switch. Nothing below may touch it, and
         // a departed handler must not refill the arriving character's tabs.
-        if (!this.bufferEl.isConnected) return 0;
+        if (!this.bufferEl.isConnected || epoch !== this._coverEpoch) return 0;
         if (this._turnedAwayByCover()) return 0;
         // The pane became another tab while the read was in flight: that tab's own restore fills it. Drawing this
         // one's history (a Party or whisper line in Trade) or filing the pane's live count under this key would be
@@ -1406,7 +1409,11 @@ class ChatTabHandler {
      * one recovery restores a tab once.
      */
     refillIfNeeded() {
-        if (!this.needsRefill || !this.tabKey || !this.bufferEl.isConnected || isOtherTabOpen()) return;
+        if (!this.needsRefill || !this.tabKey || !this.bufferEl.isConnected) return;
+        if (isOtherTabOpen()) {
+            this._awaitUncover();
+            return;
+        }
         // A container that has since become another tab restores that tab
         // itself, from `_resolveTabKey`; this key would be the old one.
         const current = chatTabKey(this.container);
@@ -1418,37 +1425,129 @@ class ChatTabHandler {
     }
 
     /**
-     * Whether a restore has to wait because another script's tab is on screen; it then runs with the first
-     * change of the pane after that tab closes.
+     * Whether a restore has to wait because another script's tab is on screen; it runs when that tab closes.
      * @returns {boolean}
      */
     _turnedAwayByCover() {
         if (!isOtherTabOpen()) return false;
         this.restoreStarted = false;
-        this._restoreAfterCover = true;
+        this._awaitUncover();
         return true;
     }
 
     /**
-     * A batch while another script's tab covers the game's list: nothing is recorded, buffered or restored, and
-     * `tabKey` stays the list's real one, so the switch back is still compared against it. New lines still get
-     * their handlers and ids (a later deletion finds them by id). Should the game change its own tab underneath,
-     * the buffer is emptied at once: the other script closes only after this batch.
+     * Watch the tab strip for another script's tab closing or leaving. The pane cannot tell: the game selects a
+     * tab on mousedown, and that script closes its own only afterwards, with no further change to the list.
+     */
+    _awaitUncover() {
+        if (this._coverWatch) return;
+        const strip = document.querySelector(TAB_STRIP_SELECTOR);
+        if (!strip) return;
+        this._coverWatch = new MutationObserver(() => {
+            if (isOtherTabOpen()) return;
+            this._stopCoverWatch();
+            this._onUncovered();
+        });
+        this._coverWatch.observe(strip, {
+            subtree: true,
+            childList: true,
+            attributes: true,
+            attributeFilter: ['aria-selected'],
+        });
+    }
+
+    _stopCoverWatch() {
+        this._coverWatch?.disconnect();
+        this._coverWatch = null;
+    }
+
+    /** Take the pane in afresh, as whichever tab the game has selected now. */
+    _onUncovered() {
+        if (!this.container.isConnected || !this.bufferEl.isConnected) return;
+        // Changes not yet delivered go first, read against the tab they were made from: taking the pane in
+        // first would hide a switch from them, and they would file the old tab's lines under the new one
+        const pending = this.observer.takeRecords();
+        if (pending.length) this._onMutation(pending);
+        this._coverEpoch += 1;
+        this._clearBuffer();
+        this.restoreStarted = false;
+        this.needsRefill = false;
+        this.tabKey = gameTabKey(this.container);
+        this.takeInPane();
+    }
+
+    /**
+     * Record what the pane already shows and restore its tab's history: for a list just attached, or one just
+     * uncovered.
+     */
+    takeInPane() {
+        // A guild change not yet drawn: the lines on screen may still be the old guild's
+        const staleGuild =
+            this._guildSwitchUntil > Date.now() && Boolean(this.tabKey) && tabScope(this.tabKey) === 'guild';
+        // The pane's own count, reported before the scan below records any of
+        // it: the first load merges those recordings under the cap, and until
+        // this is said the cap only knows the saved allowance. Only a raise,
+        // as in a switch batch; an empty pane is a backlog yet to arrive, not
+        // a report of none.
+        if (this.tabKey && !staleGuild && !isOtherTabOpen()) {
+            const count = this._liveMessageNodes().length;
+            const saved = chatHistoryPersistence.liveCountFor(this.tabKey);
+            if (count > 0 && (saved === null || count > saved)) {
+                chatHistoryPersistence.setLiveCount(this.tabKey, count);
+            }
+        }
+        const messages = this._liveMessageNodes();
+        this.hydrateMessages(messages);
+        messages.forEach((msg) => {
+            // Tagged before it is recorded, the same order `_onMutation`
+            // uses: the id rides inside the stored markup, and a line
+            // stored without it is one a later deletion cannot find.
+            this._tagMessageId(msg, this.tabKey);
+            // Already on screen, so no mutation will ever announce them —
+            // recorded here or not at all.
+            if (!staleGuild) this._recordLive(msg, this.tabKey);
+        });
+        this._discardQueuedIds(this.tabKey);
+        // Deliberately not awaited: the read is IndexedDB and chat must be
+        // usable before it lands. A failure inside is logged, not thrown.
+        this.restore(this.tabKey).catch((error) => {
+            console.error('[ChatHistoryExtender] Restore failed:', error);
+        });
+    }
+
+    /**
+     * A batch while another script's tab covers the game's list: nothing is recorded, buffered or restored; the
+     * pane is taken in again when that tab closes. New lines still get their handlers and ids (a later deletion
+     * finds them by id), and a guild change is still noticed, so socket lines are held back. Should the game
+     * change its own tab underneath, the buffer is emptied at once.
      * @param {MutationRecord[]} mutations
      */
     _onCoveredMutation(mutations) {
+        this._awaitUncover();
         const key = gameTabKey(this.container);
-        if (key && key !== this.tabKey) {
+        const switched = Boolean(key) && key !== this.tabKey;
+        if (switched) {
             if (this.tabKey) this._clearBuffer();
             this.tabKey = key;
             this.restoreStarted = false;
-            this._restoreAfterCover = true;
         }
-        const added = mutations
-            .flatMap((mut) => [...mut.addedNodes])
-            .filter((node) => node.nodeType === 1 && node.className?.includes('ChatMessage_chatMessage'));
+        const isMessage = (node) => node.nodeType === 1 && node.className?.includes('ChatMessage_chatMessage');
+        // The same two readings of a removal as `_onMutation`
+        let guildRedraw = false;
+        if (this._guildSwitchUntil) {
+            const removing = mutations.some((mut) => [...mut.removedNodes].some(isMessage));
+            if (Date.now() >= this._guildSwitchUntil) this._guildSwitchUntil = 0;
+            else if (removing) {
+                this._guildSwitchUntil = 0;
+                guildRedraw = true;
+            }
+        }
+        if (!switched && !guildRedraw && key && tabScope(key) === 'guild' && this._replacesWholeBacklog(mutations)) {
+            chatHistoryPersistence.beginGuildTransition();
+        }
+        const added = mutations.flatMap((mut) => [...mut.addedNodes]).filter(isMessage);
         this.hydrateMessages(added);
-        for (const node of added) this._tagMessageId(node, this.tabKey);
+        for (const node of added) this._tagMessageId(node, key);
         if (this.container.firstChild !== this.bufferEl) this.container.prepend(this.bufferEl);
     }
 
@@ -1744,14 +1843,6 @@ class ChatTabHandler {
         // under, or rendered beside, the tab that was open a moment ago.
         const previousKey = this.tabKey;
         const tabKey = this._resolveTabKey();
-        if (this._restoreAfterCover && tabKey) {
-            this._restoreAfterCover = false;
-            if (!this.restoreStarted) {
-                this.restore(tabKey).catch((error) => {
-                    console.error('[ChatHistoryExtender] Restore after another tab failed:', error);
-                });
-            }
-        }
         // A switch tears the outgoing tab's messages out of the pane, and those
         // removals look exactly like evictions. They are not: the buffer has
         // just been emptied for the incoming tab, and treating them as
@@ -1898,6 +1989,7 @@ class ChatTabHandler {
      */
     destroy() {
         this.observer.disconnect();
+        this._stopCoverWatch();
         this.bufferEl.querySelectorAll('[data-mwi-uid]').forEach((el) => {
             this.interactionCache.delete(el.getAttribute('data-mwi-uid'));
         });
@@ -2024,35 +2116,7 @@ class ChatHistoryExtender {
             );
             this.tabHandlers.set(containerEl, handler);
             this.activeHandlers.add(handler);
-            // The pane's own count, reported before the scan below records any of
-            // it: the first load merges those recordings under the cap, and until
-            // this is said the cap only knows the saved allowance. Only a raise,
-            // as in a switch batch; an empty pane is a backlog yet to arrive, not
-            // a report of none.
-            if (handler.tabKey && !isOtherTabOpen()) {
-                const count = handler._liveMessageNodes().length;
-                const saved = chatHistoryPersistence.liveCountFor(handler.tabKey);
-                if (count > 0 && (saved === null || count > saved)) {
-                    chatHistoryPersistence.setLiveCount(handler.tabKey, count);
-                }
-            }
-            const messages = containerEl.querySelectorAll('[class*="ChatMessage_chatMessage"]');
-            handler.hydrateMessages(messages);
-            messages.forEach((msg) => {
-                // Tagged before it is recorded, the same order `_onMutation`
-                // uses: the id rides inside the stored markup, and a line
-                // stored without it is one a later deletion cannot find.
-                handler._tagMessageId(msg, handler.tabKey);
-                // Already on screen when the handler arrived, so no mutation
-                // will ever announce them — recorded here or not at all.
-                handler._recordLive(msg, handler.tabKey);
-            });
-            handler._discardQueuedIds(handler.tabKey);
-            // Deliberately not awaited: the read is IndexedDB and chat must be
-            // usable before it lands. A failure inside is logged, not thrown.
-            handler.restore(handler.tabKey).catch((error) => {
-                console.error('[ChatHistoryExtender] Restore failed:', error);
-            });
+            handler.takeInPane();
         };
 
         // Watch for new chat tab containers

@@ -56,11 +56,12 @@ import chatHistoryPersistence, {
     serializeMessage,
 } from './chat-history-persistence.js';
 import mentionTracker from './mention-tracker.js';
+import webSocketHook from '../../core/websocket.js';
 
 const GUILD = 'tab2:ch:/chat_channel_types/guild';
 const PARTY = 'tab2:ch:/chat_channel_types/party';
-const WHISPER = 'tab2:name:Bob';
-const KEYS = { Guild: GUILD, Party: PARTY, Bob: WHISPER };
+const WHISPER = 'tab2:ch:/chat_channel_types/whisper';
+const KEYS = { Guild: GUILD, Party: PARTY, Whisper: WHISPER };
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const $ = (selector) => document.querySelector(selector);
@@ -99,7 +100,7 @@ function mountGame(lines = []) {
     const tabs = [
         ['Guild', '/chat_channel_types/guild'],
         ['Party', '/chat_channel_types/party'],
-        ['Bob', null],
+        ['Whisper', '/chat_channel_types/whisper'],
     ];
     document.body.innerHTML =
         '<div class="Chat_chat__a"><div class="Chat_tabsComponentContainer__3ZoKe"><div role="tablist">' +
@@ -230,8 +231,8 @@ describe('saved history with the other chat tab', () => {
         ['Guild', false],
         ['Party', false],
         ['Party', true],
-        ['Bob', false],
-        ['Bob', true],
+        ['Whisper', false],
+        ['Whisper', true],
     ])('opened, then back to %s (new list: %s): each tab keeps its own lines', async (name, fresh) => {
         mountGame([line('guild secret')]);
         mountOther();
@@ -263,7 +264,7 @@ describe('saved history with the other chat tab', () => {
         mountOther();
         chatHistoryExtender.initialize();
         await flush();
-        gameSwitch('Bob', [line('private words'), line('more private')]);
+        gameSwitch('Whisper', [line('private words'), line('more private')]);
         await flush();
         // One eviction puts a whisper line in the buffer
         gameList().querySelector(':scope > [class*="ChatMessage_chatMessage"]').remove();
@@ -284,6 +285,117 @@ describe('saved history with the other chat tab', () => {
         expect(recorded(PARTY).join()).not.toContain('private');
     });
 
+    /** The measured order: the game selects on mousedown, and their tab closes a microtask after that. */
+    const pressUnderneath = async (name, lines, opts) => {
+        gameSwitch(name, lines, opts);
+        queueMicrotask(closeOther);
+        await flush();
+        await flush();
+    };
+
+    test.each([
+        ['Party', false],
+        ['Party', true],
+        ['Whisper', false],
+        ['Whisper', true],
+    ])('%s pressed from their tab gets its history back (new list: %s)', async (name, fresh) => {
+        mountGame([line('guild line')]);
+        mountOther();
+        chatHistoryExtender.initialize();
+        await flush();
+        gameSwitch(name, [line(`${name} earlier`)]);
+        await flush();
+        gameSwitch('Guild', [line('guild line')]);
+        await flush();
+        openOther();
+        record.mockClear();
+
+        await pressUnderneath(name, [line(`${name} newest`)], { fresh });
+
+        expect(buffered()).toContain(`${name} earlier`);
+        expect(buffered()).not.toContain('guild line');
+        expect(recorded(KEYS[name]).join()).toContain(`${name} newest`);
+        expect(recorded(KEYS[name]).join()).not.toContain('guild line');
+    });
+
+    test.each([['closed'], ['removed']])('a line evicted underneath is back once their tab is %s', async (how) => {
+        mountGame([line('oldest'), line('newer')]);
+        mountOther();
+        chatHistoryExtender.initialize();
+        await flush();
+        openOther();
+        gameList().querySelector(':scope > [class*="ChatMessage_chatMessage"]').remove();
+        gameList().append(line('arrived underneath'));
+        await flush();
+        record.mockClear();
+
+        if (how === 'closed') closeOther();
+        else {
+            $('.tm-gn-tab').remove();
+            $('.tm-gn-panel').remove();
+            $('.TabPanel_tabPanel__d').style.display = '';
+        }
+        await flush();
+        await flush();
+
+        expect(buffered()).toContain('oldest');
+        expect(buffered()).not.toContain('newer');
+        expect(recorded(GUILD).join()).toContain('arrived underneath');
+    });
+
+    test('a guild redraw underneath holds the guild record', async () => {
+        mountGame([line('old guild 1'), line('old guild 2')]);
+        mountOther();
+        chatHistoryExtender.initialize();
+        await flush();
+        const hold = vi.spyOn(chatHistoryPersistence, 'beginGuildTransition');
+        openOther();
+
+        gameSwitch('Guild', [line('new guild 1'), line('new guild 2')]);
+        await flush();
+
+        expect(hold).toHaveBeenCalled();
+    });
+
+    test('a guild change not yet drawn: the old lines on screen are not recorded at the close', async () => {
+        mountGame([line('old guild line')]);
+        mountOther();
+        chatHistoryExtender.initialize();
+        await flush();
+        vi.spyOn(chatHistoryPersistence, 'noteGuildRoster').mockReturnValue(true);
+        vi.spyOn(chatHistoryPersistence, 'loadGuildRecord').mockResolvedValue();
+        openOther();
+        const roster = webSocketHook.on.mock.calls.filter(([type]) => type === 'guild_characters_updated').at(-1)[1];
+        roster({ guildCharacterMap: {} });
+        await flush();
+        record.mockClear();
+
+        closeOther();
+        await flush();
+
+        expect(record).not.toHaveBeenCalled();
+    });
+
+    test('disabled while their tab is open, closing it does nothing', async () => {
+        mountGame([line('guild line')]);
+        mountOther();
+        chatHistoryExtender.initialize();
+        await flush();
+        openOther();
+        gameList().append(line('underneath'));
+        await flush();
+        await chatHistoryExtender.disable();
+        record.mockClear();
+        const load = vi.spyOn(chatHistoryPersistence, 'load');
+
+        closeOther();
+        await flush();
+
+        expect(record).not.toHaveBeenCalled();
+        expect(load).not.toHaveBeenCalled();
+        expect(gameList().querySelector('.mwi-history-buffer')).toBeNull();
+    });
+
     test('a list mounted while covered restores after the tab closes', async () => {
         mountGame();
         mountOther();
@@ -294,7 +406,6 @@ describe('saved history with the other chat tab', () => {
         expect(load).not.toHaveBeenCalled();
 
         closeOther();
-        gameList().append(line('after'));
         await flush();
         expect(load).toHaveBeenCalled();
     });
