@@ -1,9 +1,13 @@
 /**
- * Do extra beacons on a floor pay? The recorded floors, compared by how many beacons were placed. Pure.
+ * Do extra beacons on a floor pay? The recorded floors, compared by how many beacons they were started with. Pure.
  *
  * What is compared: `gain` on a whole floor of the run ledger (labyrinth-run-floors.js), which is the room and chest
  * loot without the floor exit's reward, less the beacons, shrouds and torches the floor used. Experience and time are
  * not recorded per floor and are not in it.
+ *
+ * The count compared is `gain.planned`, the beacons placed before the first room was cleared. Beacons added later answer
+ * to how the floor went (the Next button adds one when a hidden room blocks the route), so they are part of the outcome:
+ * counting them would put the bad floors on the side with more beacons. Their cost is still counted.
  *
  * How the obvious confusions are kept out:
  * - Deeper floors pay more. A floor is only ever compared with the same floor number of another run; a band is the
@@ -12,10 +16,14 @@
  *   PAIR_DAYS apart, and when nearly every run on one side is newer than those on the other there is no verdict.
  * - Some floors hold more treasure rooms, which is also a reason to place more beacons. Pairs hold the same number.
  * - Better beacons reveal more. Only floors with the beacon tier used most recently are compared.
- * - Beacons placed after walking failed (`gaveUp`) were a reply to a bad floor, so those floors are left out; as they
- *   are the bad ones of "no beacons", a comparison against none then gets no verdict.
- * - Luck. The average difference must be larger than its 95% range, which counts runs and not floors: the three floors
- *   of one run go well or badly together, so they are one piece of evidence.
+ * - Luck. The average difference must be larger than its range (see T_STRICT), which counts runs and not floors: the
+ *   three floors of one run go well or badly together, so they are one piece of evidence.
+ * - Boxes are rare and worth many tokens. While no compared floor has dropped one, the loot seen is not the loot to
+ *   expect, so there is no verdict.
+ *
+ * What is NOT kept out: the opening layout is seen before the first beacon, and a floor that looks hard gets more of
+ * them. That pushes the side with more beacons down rather than up, so "worth it" can be said and "not worth it" never is:
+ * the answer the other way is only that those floors came out behind, with this reason beside it.
  *
  * Floors the ledger marks partial (failed or abandoned there, joined mid-floor, resumed after a gap) never count: a
  * floor that was cut short did not have the chance to pay. A floor where the beacon stock ran out does count: the loot
@@ -23,12 +31,15 @@
  */
 
 import { distinctRuns } from './labyrinth-run-ledger-math.js';
+import { EXIT_ONLY_HRID } from './labyrinth-run-floors.js';
 import { LABYRINTH_VALUED_HRIDS } from '../../utils/token-valuation.js';
 
 const TOKEN_HRID = '/items/labyrinth_token';
+/** Every room can drop one of these; the item says which kind */
+const BOX_PREFIX = '/items/purdoras_box_';
 
 /** Runs each side needs before a verdict */
-export const MIN_PAYOFF_RUNS = 5;
+export const MIN_PAYOFF_RUNS = 8;
 /** Furthest apart two paired floors may be */
 export const PAIR_DAYS = 14;
 /** Floor numbers in a band */
@@ -38,11 +49,18 @@ const ONE_SIDED = 0.75;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SUPPLIES = ['beacon', 'shroud', 'torch'];
-/** Two-sided 95% t values for 1..30 degrees of freedom */
-const T95 = [
-    12.71, 4.3, 3.18, 2.78, 2.57, 2.45, 2.36, 2.31, 2.26, 2.23, 2.2, 2.18, 2.16, 2.14, 2.13, 2.12, 2.11, 2.1, 2.09,
-    2.09, 2.08, 2.07, 2.07, 2.06, 2.06, 2.06, 2.05, 2.05, 2.05, 2.04,
+/**
+ * Two-sided 99.5% t values, from MIN_PAYOFF_RUNS - 1 degrees of freedom up. A 95% range is right for one look at one
+ * comparison, and this is read after every run over several bands: simulated with beacons worth nothing, five bands
+ * and a look after each of 30 runs, a 95% range said "worth it" at some point for up to 27% of players, this one for
+ * at most 3.5%.
+ */
+const T_STRICT = [
+    4.03, 3.83, 3.69, 3.58, 3.5, 3.43, 3.37, 3.33, 3.29, 3.25, 3.22, 3.2, 3.17, 3.15, 3.14, 3.12, 3.1, 3.09, 3.08, 3.07,
+    3.06, 3.05, 3.04,
 ];
+/** @param {number} runs - Runs on the shorter side @returns {number} */
+const tStrict = (runs) => T_STRICT[runs - MIN_PAYOFF_RUNS] ?? T_STRICT[T_STRICT.length - 1];
 
 const mean = (list) => list.reduce((sum, n) => sum + n, 0) / list.length;
 const isCount = (n) => Number.isFinite(n) && n >= 0;
@@ -50,12 +68,10 @@ const isCount = (n) => Number.isFinite(n) && n >= 0;
 /**
  * The floors that can be compared, and how many whole floors were left out and why.
  * @param {Array<Object>} runs - Ledger records
- * @returns {{rows: Array<Object>, leftOut: {noGain: number, gaveUp: number, otherTier: number, partial: number},
- *   gaveUpFloors: Set<number>}}
+ * @returns {{rows: Array<Object>, leftOut: {noGain: number, otherTier: number, partial: number}}}
  */
 export function payoffFloors(runs) {
-    const leftOut = { noGain: 0, gaveUp: 0, otherTier: 0, partial: 0 };
-    const gaveUpFloors = new Set();
+    const leftOut = { noGain: 0, otherTier: 0, partial: 0 };
     let rows = [];
     for (const run of distinctRuns(runs)) {
         const at = Number(run?.endedAt);
@@ -67,21 +83,18 @@ export function payoffFloors(runs) {
                 leftOut.partial++;
                 continue;
             }
-            const { gain, spent, beacons } = entry;
-            if (!gain?.loot || !isCount(gain.torch) || !isCount(beacons)) {
+            const { gain, spent } = entry;
+            // An exit's reward among the rooms' loot says the two were not told apart
+            if (!gain?.loot || !isCount(gain.torch) || !isCount(gain.planned) || gain.loot[EXIT_ONLY_HRID]) {
                 leftOut.noGain++;
-                continue;
-            }
-            if (entry.gaveUp === true) {
-                leftOut.gaveUp++;
-                gaveUpFloors.add(floor);
                 continue;
             }
             rows.push({
                 run: run.key,
                 at,
                 floor,
-                beacons,
+                beacons: gain.planned,
+                placed: Math.max(entry.beacons || 0, spent?.beacon || 0),
                 chests: gain.chests ?? null,
                 loot: gain.loot,
                 used: { beacon: spent?.beacon || 0, shroud: spent?.shroud || 0, torch: gain.torch },
@@ -90,14 +103,14 @@ export function payoffFloors(runs) {
         }
     }
     const newest = rows
-        .filter((row) => row.beacons > 0 && row.hrids.beacon)
+        .filter((row) => row.placed > 0 && row.hrids.beacon)
         .reduce((best, row) => (!best || row.at > best.at ? row : best), null);
     if (newest) {
         const all = rows.length;
-        rows = rows.filter((row) => row.beacons === 0 || row.hrids.beacon === newest.hrids.beacon);
+        rows = rows.filter((row) => row.placed === 0 || row.hrids.beacon === newest.hrids.beacon);
         leftOut.otherTier = all - rows.length;
     }
-    return { rows, leftOut, gaveUpFloors };
+    return { rows, leftOut };
 }
 
 /**
@@ -223,7 +236,7 @@ const spreadOf = (list) => ({ average: mean(list), min: Math.min(...list), max: 
  * One band's comparison.
  * @returns {Object} See {@link beaconPayoff}
  */
-function judgeBand(rows, { lootPrice, supplyPrice, gaveUpFloors }) {
+function judgeBand(rows, { lootPrice, supplyPrice, isLoading }) {
     const band = {
         floors: [...new Set(rows.map((row) => row.floor))].sort((a, b) => a - b),
         used: [...new Set(rows.map((row) => row.beacons))]
@@ -239,6 +252,11 @@ function judgeBand(rows, { lootPrice, supplyPrice, gaveUpFloors }) {
 
     out.loot = averageDifference(pairs, (row) => row.loot);
     out.supplies = averageDifference(pairs, (row) => row.used);
+
+    const hasBox = (row) => Object.keys(row.loot).some((hrid) => hrid.startsWith(BOX_PREFIX));
+    if (!pairs.some(({ more, fewer }) => hasBox(more) || hasBox(fewer))) return { ...out, status: 'no-boxes' };
+    if (!supplyPrice) return { ...out, status: 'no-replacement' };
+    if (isLoading?.()) return { ...out, status: 'loading' };
 
     const gainOf = (row) => worth(Object.entries(row.loot), (hrid) => lootPrice(hrid)?.value ?? null);
     const costOf = (row) =>
@@ -261,7 +279,7 @@ function judgeBand(rows, { lootPrice, supplyPrice, gaveUpFloors }) {
     const nets = priced.map(({ gain, cost }) => gain[0] - gain[1] - (cost[0] - cost[1]));
     out.net = mean(nets);
     const variance = nets.reduce((sum, n) => sum + (n - out.net) ** 2, 0) / (nets.length - 1);
-    out.margin = (T95[have - 2] ?? 2) * Math.sqrt(variance / have);
+    out.margin = tStrict(have) * Math.sqrt(variance / have);
 
     // An item priced on only part of its contents is worth at least that, so the real difference lies further the
     // way the extra ones go
@@ -270,34 +288,37 @@ function judgeBand(rows, { lootPrice, supplyPrice, gaveUpFloors }) {
 
     const newer = newerShare(pairs);
     if (newer > ONE_SIDED || newer < 1 - ONE_SIDED) return { ...out, status: 'one-sided', newer: newer > 0.5 };
-    if (lo === 0 && band.floors.some((floor) => gaveUpFloors.has(floor))) return { ...out, status: 'gave-up' };
     if (Math.abs(out.net) <= out.margin) return { ...out, status: 'spread' };
     if (atLeast.some(([, n]) => n > 0 !== out.net > 0)) return { ...out, status: 'part-priced' };
-    return { ...out, status: out.net > 0 ? 'worth' : 'not-worth' };
+    return { ...out, status: out.net > 0 ? 'worth' : 'behind' };
 }
 
 /**
- * Compare the recorded floors by beacons used, in bands of three floor numbers.
+ * Compare the recorded floors by the beacons they were started with, in bands of three floor numbers.
  *
  * `status` of a band:
  * - `same`: no floor number in it was ever done with two different counts
  * - `few`: fewer than MIN_PAYOFF_RUNS comparable runs on a side; `need` says how many more of each
+ * - `no-boxes`: none of the compared floors dropped a box
+ * - `no-replacement`: what replacing the supplies takes is not known (`supplyPrice` is null)
+ * - `loading`: the prices are not up yet
  * - `unpriced`: something gained or used has no price (`loot` and `supplies` still say how many)
  * - `one-sided`: nearly all runs of one side are newer (`newer`: the ones with more beacons)
- * - `gave-up`: the fewer side is no beacons, and floors where that failed are left out
- * - `spread`: the difference is within its own 95% range (`margin`)
+ * - `spread`: the difference is within its own range (`margin`)
  * - `part-priced`: the unknown part of a price could turn the answer around
- * - `worth` / `not-worth`
+ * - `worth` / `behind`: more beacons came out ahead, or behind, by more than that range
  *
  * @param {Array<Object>} runs - Ledger records
  * @param {Object} prices
  * @param {function(string): ({value: number, atLeast?: boolean}|null)} prices.lootPrice - What one looted item is worth
- * @param {function(string): (number|null)} prices.supplyPrice - What one torch, shroud or beacon costs
+ * @param {(function(string): (number|null))|null} prices.supplyPrice - What replacing one torch, shroud or beacon
+ *   costs; null when that cannot be known for this character
+ * @param {function(): boolean} [prices.isLoading] - Whether `lootPrice` cannot answer yet; asked only when needed
  * @returns {{bands: Array<Object>, leftOut: Object, recorded: number}} Bands with recorded floors only, shallow first;
  *   `recorded` is how many floors could be read at all
  */
-export function beaconPayoff(runs, { lootPrice, supplyPrice }) {
-    const { rows, leftOut, gaveUpFloors } = payoffFloors(runs);
+export function beaconPayoff(runs, { lootPrice, supplyPrice, isLoading }) {
+    const { rows, leftOut } = payoffFloors(runs);
     const groups = new Map();
     for (const row of rows) {
         const band = Math.floor((row.floor - 1) / BAND);
@@ -306,7 +327,7 @@ export function beaconPayoff(runs, { lootPrice, supplyPrice }) {
     }
     const bands = [...groups]
         .sort(([a], [b]) => a - b)
-        .map(([, group]) => judgeBand(group, { lootPrice, supplyPrice, gaveUpFloors }));
+        .map(([, group]) => judgeBand(group, { lootPrice, supplyPrice, isLoading }));
     return { bands, leftOut, recorded: rows.length };
 }
 
@@ -324,10 +345,10 @@ export function bandName({ floors }) {
  * The one sentence for a band that has two counts to compare.
  * @param {Object} band - From {@link beaconPayoff}
  * @param {function(number): string} gold - Coin formatter
- * @returns {{text: string, tone: 'good'|'bad'|'dim'}}
+ * @returns {{text: string, tone: 'good'|'dim'}}
  */
 export function payoffSentence(band, gold) {
-    const lead = `${bandName(band)}: ${plural(band.hi, 'beacon')} instead of ${band.lo}`;
+    const lead = `${bandName(band)}: starting with ${plural(band.hi, 'beacon')} instead of ${band.lo}`;
     if (band.status === 'few') {
         const missing = [
             [band.need.hi, band.hi],
@@ -343,8 +364,24 @@ export function payoffSentence(band, gold) {
         };
     }
     const over = `over ${band.runs.hi} and ${band.runs.lo} runs`;
-    if (band.status === 'unpriced') {
-        return { text: `${lead}, ${over}: not clear yet (something gained or used has no price).`, tone: 'dim' };
+    const unknown = {
+        'no-boxes':
+            "too early to say (none of these floors dropped a Purdora's Box yet, and one box can outweigh all the rest).",
+        'no-replacement':
+            'no verdict, as an Iron Cow cannot buy torches, shrouds and beacons and what making them costs is not known.',
+        loading: 'prices are still loading.',
+        unpriced: 'not clear yet (something gained or used has no price).',
+    }[band.status];
+    if (unknown) return { text: `${lead}, ${over}: ${unknown}`, tone: 'dim' };
+    const partly = band.atLeast && band.status !== 'part-priced' ? ' Some of the loot is only partly priced.' : '';
+    if (band.status === 'behind') {
+        return {
+            text:
+                `${bandName(band)}: floors started with ${plural(band.hi, 'beacon')} came out about ${gold(-band.net)} ` +
+                `behind those with ${band.lo} after supplies, ${over}; harder floors often get more beacons, so this ` +
+                `does not show the beacons were wasted.${partly}`,
+            tone: 'dim',
+        };
     }
     const gain =
         band.gain < 0 ? `brought about ${gold(-band.gain)} less a floor` : `gained about +${gold(band.gain)} a floor`;
@@ -356,18 +393,14 @@ export function payoffSentence(band, gold) {
               : 'for the same supplies';
     const why = {
         worth: 'worth it.',
-        'not-worth': 'not worth it.',
         spread: `not clear yet (the difference is within luck, ±${gold(band.margin)}).`,
         'part-priced': 'not clear yet (some of the loot is only partly priced).',
-        'gave-up': 'not clear yet (floors where walking without beacons failed are left out, which flatters 0).',
         'one-sided':
             `not clear yet (nearly all the ${band.newer ? band.hi : band.lo}-beacon runs are newer, so better ` +
             `gear could explain it; a few more with ${band.newer ? band.lo : band.hi} would tell).`,
     }[band.status];
     return {
-        text:
-            `${lead} ${gain} ${cost}, ${over}: ${why}` +
-            (band.atLeast && band.status !== 'part-priced' ? ' Some of the loot is only partly priced.' : ''),
-        tone: band.status === 'worth' ? 'good' : band.status === 'not-worth' ? 'bad' : 'dim',
+        text: `${lead} ${gain} ${cost}, ${over}: ${why}${partly}`,
+        tone: band.status === 'worth' ? 'good' : 'dim',
     };
 }

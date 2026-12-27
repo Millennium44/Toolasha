@@ -408,7 +408,7 @@ class LabyrinthRunLedger {
         this._publishLiveFloor(owner);
         if (ended && !this.recorded.has(ended.key)) {
             this.recorded.add(ended.key);
-            this._append(ended).catch((error) =>
+            this._bank(ended).catch((error) =>
                 console.error('[LabyrinthRunLedger] Recording a run ending failed:', error)
             );
         }
@@ -433,6 +433,21 @@ class LabyrinthRunLedger {
             beacons: Number(entry.beacons) || 0,
             partial: entry.partial === true,
         });
+    }
+
+    /** @returns {boolean} Whether this page is following the labyrinth messages, whatever the setting says now */
+    isRecording() {
+        return this.unregister !== null;
+    }
+
+    /**
+     * Append one ending and, once it is in storage, say so: a panel left open read the ring before this run ended.
+     * @param {Object} ended - The ending
+     */
+    async _bank(ended) {
+        // Resolved now, while the character whose run ended is still the current one
+        const key = characterKey(STORAGE_KEY);
+        if (await this._append(ended)) dataManager.emit('labyrinth_run_recorded', { key });
     }
 
     /**

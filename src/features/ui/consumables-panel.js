@@ -491,6 +491,9 @@ class ConsumablesPanel {
         this._ledgerKey = null;
         /** Whether the beacon payoff lines show the figures behind them */
         this._beaconDetails = false;
+        /** The expected-value calculator is being started, and whether the last start came to nothing */
+        this._evStarting = false;
+        this._evFailed = false;
         /** Same purpose as `_idlePinsGeneration`, for `_refreshStoredReadings()` */
         this._storedReadingsGeneration = 0;
         // The entry key's buy-versus-craft costing lives in utils/dungeon-party-keys.js
@@ -4655,27 +4658,65 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
     }
 
     /**
-     * What one looted labyrinth item is worth, after tax (`lootPriceFrom`), starting the expected-value calculator
-     * when nothing else has.
-     * @param {string} itemHrid - The item
-     * @returns {{value: number, atLeast: boolean, estimated: boolean}|null} Null when nothing prices it, or the calculator is not up yet
+     * Whether the expected-value calculator, which prices labyrinth loot, is still coming up. Starts it when nothing
+     * else has: its own entry is gated by a tooltip setting. A start that came to nothing is not "loading", and is
+     * tried again on a later draw.
+     * @returns {boolean}
      */
-    _labLootPrice(itemHrid) {
+    _labPricesLoading() {
         const calculator = expectedValueCalculator();
-        if (!calculator) return null;
-        if (!calculator.isInitialized) {
-            // Its own entry is gated by a tooltip setting, so nothing else may ever start it. The next tick redraws
-            if (!this._evStarting) {
-                this._evStarting = true;
-                Promise.resolve(calculator.initialize?.())
-                    .catch((error) => console.error('[ConsumablesPanel] Expected-value start failed:', error))
-                    .finally(() => {
-                        this._evStarting = false;
-                    });
-            }
-            return null;
+        if (!calculator) return this._featuresStarting();
+        if (calculator.isInitialized) return false;
+        if (!this._evStarting) {
+            this._evStarting = true;
+            this._startLabPrices(calculator);
         }
-        return lootPriceFrom(itemHrid, calculator);
+        return !this._evFailed;
+    }
+
+    /** @param {Object} calculator - The expected-value calculator, not initialized yet */
+    async _startLabPrices(calculator) {
+        try {
+            await calculator.initialize?.();
+        } catch (error) {
+            console.error('[ConsumablesPanel] Expected-value start failed:', error);
+        }
+        this._evStarting = false;
+        this._evFailed = !calculator.isInitialized;
+    }
+
+    /** @returns {boolean} Whether Toolasha's features are still being started, so one that is not up says nothing yet */
+    _featuresStarting() {
+        return window.Toolasha?.Core?.featureRegistry?.isStartupComplete?.() === false;
+    }
+
+    /**
+     * Why no floor's loot is being recorded in this page, or null when it is (or may still start to be).
+     * @returns {string|null}
+     */
+    _ledgerNotRecording() {
+        if (!config.getSetting('labyrinthRunLedger')) {
+            return (
+                'Loot per floor is not being recorded: the run ledger is switched off. Turn on "record what each run ' +
+                'leaves unspent" in settings and reload.'
+            );
+        }
+        // The combat bundle's own ledger: an import here would be a second copy that never records
+        if (window.Toolasha?.Combat?.labyrinthRunLedger?.isRecording?.() || this._featuresStarting()) return null;
+        return (
+            'Loot per floor is not being recorded: the run ledger is switched on but not recording yet. ' +
+            'Reload the page.'
+        );
+    }
+
+    /**
+     * A run's ending reached the ledger in storage: read it again under an open panel.
+     * @param {{key: string}} recorded - The storage key it was written under
+     * @returns {Promise<void>|undefined}
+     */
+    onRunRecorded({ key } = {}) {
+        if (!this.panel || key !== characterKey('labyrinthRunLedger')) return undefined;
+        return this._refreshStoredReadings();
     }
 
     /**
@@ -4692,14 +4733,22 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
             return memo.get(itemHrid);
         };
         const { bands, leftOut, recorded } = beaconPayoff(runs, {
-            lootPrice: (hrid) => once(hrid, (id) => this._labLootPrice(id)),
-            supplyPrice: (hrid) =>
+            isLoading: () => this._labPricesLoading(),
+            lootPrice: (hrid) =>
                 once(hrid, (id) => {
-                    const prices = getItemPrices(id);
-                    const ask = Number(prices?.ask);
-                    if (prices?.askEstimated) estimated = true;
-                    return ask > 0 ? ask : null;
+                    const calculator = expectedValueCalculator();
+                    return calculator?.isInitialized ? lootPriceFrom(id, calculator) : null;
                 }),
+            // An Iron Cow cannot buy them back, and the figures it has here are what one sells or coinifies for
+            supplyPrice: isIronCowCharacter()
+                ? null
+                : (hrid) =>
+                      once(hrid, (id) => {
+                          const prices = getItemPrices(id);
+                          const ask = Number(prices?.ask);
+                          if (prices?.askEstimated) estimated = true;
+                          return ask > 0 ? ask : null;
+                      }),
         });
         if ([...memo.values()].some((price) => price?.estimated)) estimated = true;
 
@@ -4716,10 +4765,12 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
         };
 
         const head = line('Do extra beacons pay? ');
+        const notRecording = this._ledgerNotRecording();
         if (!recorded) {
             head.append(
-                `Nothing recorded yet. Loot per floor is kept from now on, and ${MIN_PAYOFF_RUNS} runs with each of ` +
-                    'two beacon counts on the same floors are needed.'
+                notRecording ||
+                    `Nothing recorded yet. It needs ${MIN_PAYOFF_RUNS} runs with each of two beacon counts on the ` +
+                        'same floors, watched from the first room to the way down.'
             );
             return block;
         }
@@ -4735,7 +4786,8 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
         head.appendChild(toggle);
 
         const gold = (n) => formatLargeNumber(Math.round(n));
-        const tones = { good: ROW_COLORS.good, bad: ROW_COLORS.gold, dim: null };
+        const tones = { good: ROW_COLORS.good, dim: null };
+        if (notRecording) line(notRecording);
         const same = [];
         for (const band of bands) {
             if (band.status === 'same') {
@@ -4747,7 +4799,7 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
             if (this._beaconDetails) for (const detail of this._beaconBandDetails(band, gold)) line(`· ${detail}`);
         }
         if (same.length)
-            line(`${same.join('; ')}: only one beacon count used on each floor so far, nothing to compare.`);
+            line(`${same.join('; ')}: only one starting beacon count used on each floor so far, nothing to compare.`);
 
         if (estimated) line('Some of these prices are estimates, not listings.');
 
@@ -4758,7 +4810,6 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
                     'not watched from the first room to the way down (failed, abandoned or joined there)',
                 ],
                 [leftOut.noGain, 'recorded without loot'],
-                [leftOut.gaveUp, 'where beacons were placed only after a shroud'],
                 [leftOut.otherTier, 'with another beacon tier'],
             ].filter(([count]) => count > 0);
             if (skipped.length) {
@@ -4766,8 +4817,9 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
             }
             line(
                 `Each floor is compared with the same floor of a run within ${PAIR_DAYS} days that had as many treasure ` +
-                    'rooms. Loot is room and chest loot: the floor exit pays the same either way. Experience and time ' +
-                    'are not counted, and beacons added because a floor went badly count against beacons.'
+                    'rooms, by the beacons placed before the first room was cleared. Beacons added later count as part ' +
+                    'of how the floor went, and what they cost is counted. Loot is room and chest loot: the floor ' +
+                    'exit pays the same either way. Experience and time are not counted.'
             );
         }
         return block;
@@ -4781,7 +4833,7 @@ ${labUnpriced} item(s) could not be priced and are not in this total.`
      */
     _beaconBandDetails(band, gold) {
         const lines = [
-            `Runs by beacons used: ${band.used.map((row) => `${row.beacons} (${row.runs} run${row.runs === 1 ? '' : 's'})`).join(', ')}`,
+            `Runs by starting beacons: ${band.used.map((row) => `${row.beacons} (${row.runs} run${row.runs === 1 ? '' : 's'})`).join(', ')}`,
         ];
         if (band.gains) {
             const side = (beacons, spread) =>
@@ -5496,6 +5548,7 @@ for (const key of [
     ...PATIENT_TICK_SETTING_KEYS,
     'consumables_idleLoadoutPlan',
     'consumables_labPerRunBasis',
+    'labyrinthRunLedger',
     'market_consumableBuyOpenRecommended',
     'market_consumableBuyMaxSpreadPct',
     'market_consumableBuyMinSaving',
@@ -5542,6 +5595,11 @@ dataManager.on('character_initialized', () => consumablesPanel.reloadIdlePins())
 // An order filling or being claimed changes what is still to buy; the tick would catch it within
 // seconds, this makes it immediate
 dataManager.on('market_listings_updated', () => consumablesPanel.refreshFromSettings());
+
+// The run that just ended belongs in the labyrinth figures of a panel left open
+dataManager.on('labyrinth_run_recorded', (recorded) => consumablesPanel.onRunRecorded(recorded));
+// The beacon lines wait for the calculator that prices the loot
+dataManager.on('expected_value_initialized', () => consumablesPanel.refreshFromSettings());
 
 /** Console handle, since a panel that only opens from the overlay is hard to reach */
 if (typeof window !== 'undefined') {

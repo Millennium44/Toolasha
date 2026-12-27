@@ -22,15 +22,17 @@
  *   (joined mid-floor, a reload), when one update cleared a room (not the exit) never seen revealed or cleared two rooms
  *   at once (a gap in the messages, a floor skip), when a shroud and a torch moved together, when the grid changed
  *   size, when the exit was not seen cleared before the descent, and always for the floor a run ended on.
- * - `gain` (optional, only on a whole floor): `{ loot: { [itemHrid]: count }, torch, chests }`, what the beacon payoff
- *   line compares (labyrinth-beacon-payoff.js).
+ * - `gain` (optional, only on a whole floor): `{ loot: { [itemHrid]: count }, torch, chests, planned }`, what the beacon
+ *   payoff line compares (labyrinth-beacon-payoff.js).
  *   - `loot`: how far the run's `lootedItemsData` tally rose while on the floor, WITHOUT the floor exit's own reward.
  *     The exit pays the same however many beacons were placed, its box and chest counts are the widest roll on the
  *     floor, and a game patch has already changed what it pays.
  *   - `torch`: torches the supply count fell by. Kept out of `spent`, which older builds rebuild.
  *   - `chests`: treasure rooms the game says the floor has (`totalTreasureRooms`), null when it did not say.
- *   Left off when the tally was unreadable, went down, or could not be split from the exit's reward: no gain recorded
- *   is not a gain of nothing. Recorded since the release after 3.105.0; earlier records have none.
+ *   - `planned`: beacons placed before the first room of the floor was cleared. `beacons` counts the later ones too,
+ *     and those answer to how the floor went.
+ *   Left off when the tally was unreadable, went down, or could not be split from the exit's reward, and when a beacon
+ *   and the first clear came in one message: no gain recorded is not a gain of nothing. Recorded since the release after 3.105.0; earlier records have none.
  *
  * Bias, stated once: a floor cleared with beacons lets the route avoid rooms it would otherwise shroud, so its
  * `shrouds` is a lower bound of what the floor needs without beacons. Readers keep `beacons` beside `shrouds` and
@@ -46,6 +48,9 @@
 /** Room types a shroud can clear (the rest are chests, the exit, rest rooms) */
 const COMBAT = '/labyrinth_room_types/combat';
 const SKILLING = '/labyrinth_room_types/skilling';
+
+/** Paid by the floor exit only, so a room's loot that holds one is the exit's reward come in at another time */
+export const EXIT_ONLY_HRID = '/items/labyrinth_refinement_chest';
 
 /**
  * One cell as a single character, enough to tell what a change means.
@@ -161,7 +166,7 @@ function withoutGain(entry) {
 /** An entry's copy with loot and torches added to its gain; an entry with no gain stays without one */
 function withGain(entry, loot, torch) {
     if (!entry.gain) return entry;
-    if (!loot) return withoutGain(entry);
+    if (!loot || loot[EXIT_ONLY_HRID]) return withoutGain(entry);
     const sum = { ...entry.gain.loot };
     for (const [hrid, n] of Object.entries(loot)) sum[hrid] = (sum[hrid] || 0) + n;
     return { ...entry, gain: { ...entry.gain, loot: sum, torch: entry.gain.torch + torch } };
@@ -191,7 +196,9 @@ export function foldFloors(floors, grid, labyrinth, falls) {
     // Nothing to read the floor from: whatever was spent still belongs to the floor in hand
     if (floorNow < 1 || !codes) {
         if (grid && spentAny && held[grid.floor]) {
-            const entry = withGain(withSpent(held[grid.floor], spend), {}, torch);
+            // A beacon spent before the first clear, with no grid to say whether that clear came first
+            const unsure = spend.beacon > 0 && clearedCount(grid.codes) <= 1;
+            const entry = withGain(withSpent(held[grid.floor], spend), unsure ? null : {}, torch);
             return { floors: { ...held, [grid.floor]: entry }, grid };
         }
         return { floors: held, grid };
@@ -215,7 +222,8 @@ export function foldFloors(floors, grid, labyrinth, falls) {
         const opened = emptyEntry(clearedCount(codes) > 1 || revealedCount(codes) > FRESH_REVEALED);
         if (!opened.partial && loot) {
             const total = labyrinth?.totalTreasureRooms;
-            opened.gain = { loot: {}, torch: 0, chests: Number.isInteger(total) && total >= 0 ? total : null };
+            const chests = Number.isInteger(total) && total >= 0 ? total : null;
+            opened.gain = { loot: {}, torch: 0, chests, planned: 0 };
         }
         next[floorNow] = opened;
         return { floors: next, grid: { floor: floorNow, codes, loot, exitPaid: false } };
@@ -287,6 +295,9 @@ export function foldFloors(floors, grid, labyrinth, falls) {
     // The first beacon after at least one shroud: walking was tried on this floor and given up
     const gaveUp = entry.gaveUp === true || (placed > 0 && entry.beacons === 0 && entry.shrouds >= 1);
     beacons += placed;
+    // Planned: placed while nothing but the entrance was cleared. With the first clear in the same message there is no
+    // telling which came first
+    const early = placed > 0 && clearedCount(before) <= 1;
 
     // The exit's reward is kept out of the floor's gain. It comes with the clear, or in a later message of its own
     const rise = lootRise(grid.loot, loot);
@@ -295,7 +306,8 @@ export function foldFloors(floors, grid, labyrinth, falls) {
     const exitRise = rose && !grid.exitPaid && (exitNow || (exitCleared(codes) && clears === 0));
     // Another room cleared in the exit's message: the two payouts cannot be told apart
     const mixed = exitNow && clears > 1;
-    const next = withGain(entry, mixed ? null : exitRise ? {} : rise, torch);
+    const next = withGain(entry, mixed || (early && clears > 0) ? null : exitRise ? {} : rise, torch);
+    if (early && next.gain) next.gain.planned += placed;
     return {
         floors: { ...held, [floorNow]: { ...next, shrouds, beacons, partial, ...(gaveUp ? { gaveUp: true } : {}) } },
         grid: { floor: floorNow, codes, loot, exitPaid: grid.exitPaid || exitRise },
