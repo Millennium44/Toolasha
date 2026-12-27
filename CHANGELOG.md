@@ -64,6 +64,12 @@ In a party fight, each member's tile shows the scrolls they have running, update
 - The reroll walk's button says how many cards it skipped, and a line below it says why.
 - The alchemy profit line no longer stays behind after you take the item out of the slot.
 
+### Market listings and history
+
+- Your own orders of 100,000 or more below the top 20 of an order book show their listing age instead of ~Unknown.
+- Clearing a Market History of more than 1,000 listings no longer brings some of them back after a sync.
+- Ending a My Listings column sort no longer brings back the row of a listing that has gone.
+
 ### Restoring a backup is safer
 
 - A large backup restored on a slow device is no longer overwritten by older data.
