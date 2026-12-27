@@ -5,7 +5,8 @@
  * is drawn by `tooltip-prices.js`.)
  *
  * An inventory caught half way through a change must not warn, so a missing piece is read twice, some seconds
- * apart, before it is told. What has been told is stored per character and trial week.
+ * apart, before it is told. What has been told is stored per character and trial week: each piece of a loadout
+ * once a week, also one that came back and went missing again.
  */
 
 import config from '../../core/config.js';
@@ -57,10 +58,11 @@ export function gearMessage(loadoutName, missing) {
         parts.push(`You no longer have ${list}, used in your ${loadoutName} trial loadout.`);
     }
     for (const piece of missing.filter((entry) => entry.heldLevel !== null)) {
-        parts.push(
-            `Your ${loadoutName} trial loadout needs ${itemName(piece.itemHrid)} +${piece.level}, ` +
-                `but you now have it only at +${piece.heldLevel}.`
-        );
+        const held =
+            piece.heldLevel > piece.level
+                ? `but yours is now +${piece.heldLevel}`
+                : `but you now have it only at +${piece.heldLevel}`;
+        parts.push(`Your ${loadoutName} trial loadout needs ${itemName(piece.itemHrid)} +${piece.level}, ${held}.`);
     }
     return parts.join(' ');
 }
@@ -73,8 +75,10 @@ class TrialGearGuard {
         this.unsubscribe = [];
         this.tracker = null;
         this.checking = false;
-        /** Missing set → when it was first seen, for the second look */
+        /** Missing piece → when it was first seen, for the second look */
         this.seen = new Map();
+        /** Pieces this tab knows were told (character, week, piece), so storage is not asked again */
+        this.told = new Set();
     }
 
     initialize() {
@@ -100,6 +104,7 @@ class TrialGearGuard {
         this.settleId = null;
         this.tracker = null;
         this.seen.clear();
+        this.told.clear();
     }
 
     /** Look once the change has settled. A look already waiting stays: actions report items every few seconds */
@@ -114,7 +119,7 @@ class TrialGearGuard {
     /**
      * Every signed-up loadout with a piece missing, whose trial has not opened.
      * @param {number} now - Clock
-     * @returns {{id: string, week: string, found: Array<{signature: string, message: string}>}|null} Null when
+     * @returns {{id: string, week: string, found: Array<{name: string, pieces: Map<string, Object>}>}|null} Null when
      *   it cannot be told
      */
     _read(now) {
@@ -148,10 +153,10 @@ class TrialGearGuard {
             if (!loadout || (loadout.characterID && String(loadout.characterID) !== String(id))) continue;
             const missing = missingPieces(loadout, items);
             if (!missing.length) continue;
-            const pieces = missing.map((piece) => `${piece.itemHrid}+${piece.level}`).sort();
             found.push({
-                signature: `${loadoutId}|${pieces.join('|')}`,
-                message: gearMessage(loadout.name || 'unnamed', missing),
+                name: loadout.name || 'unnamed',
+                // Keyed per piece, so one already told stays told when another goes or returns beside it
+                pieces: new Map(missing.map((piece) => [`${loadoutId}|${piece.itemHrid}+${piece.level}`, piece])),
             });
         }
         return { id: String(id), week, found };
@@ -167,15 +172,23 @@ class TrialGearGuard {
         this.checking = true;
         try {
             const state = this._read(now);
-            const present = new Set((state?.found || []).map((entry) => `${state.id}|${entry.signature}`));
+            const present = new Set();
+            for (const entry of state?.found || []) {
+                for (const key of entry.pieces.keys()) present.add(`${state.id}|${key}`);
+            }
             for (const key of [...this.seen.keys()]) if (!present.has(key)) this.seen.delete(key);
             if (!state) return;
 
             for (const entry of state.found) {
-                const seenKey = `${state.id}|${entry.signature}`;
-                if (!this.seen.has(seenKey)) this.seen.set(seenKey, now);
-                if (now - this.seen.get(seenKey) < SETTLE_MS) this._soon();
-                else await this._tell(state, entry, now);
+                const settled = [];
+                for (const key of entry.pieces.keys()) {
+                    if (this.told.has(`${state.id}|${state.week}|${key}`)) continue;
+                    const seenKey = `${state.id}|${key}`;
+                    if (!this.seen.has(seenKey)) this.seen.set(seenKey, now);
+                    if (now - this.seen.get(seenKey) < SETTLE_MS) this._soon();
+                    else settled.push(key);
+                }
+                if (settled.length) await this._tell(state, settled, now);
             }
         } catch (error) {
             console.error('[TrialGearGuard] Check failed:', error);
@@ -184,31 +197,42 @@ class TrialGearGuard {
         }
     }
 
-    /** Claim the set in storage, look again, and send it; a notice that reached nobody is given back */
-    async _tell({ id, week }, { signature }, now) {
-        const key = `${GEAR_TOLD_KEY}_${id}`;
+    /** Claim one loadout's untold pieces in storage, look again, and send; what reached nobody is given back */
+    async _tell({ id, week }, keys, now) {
+        const storeKey = `${GEAR_TOLD_KEY}_${id}`;
+        const remember = (pieces) => pieces.forEach((piece) => this.told.add(`${id}|${week}|${piece}`));
         let before = [];
-        let claimed = false;
-        const stored = await storage.update(key, (current) => {
-            before = current?.week === week ? current.sets || [] : [];
-            claimed = !before.includes(signature);
-            return claimed ? { week, sets: [...before, signature] } : undefined;
+        let claimed = [];
+        const stored = await storage.update(storeKey, (current) => {
+            before = current?.week === week ? current.pieces || [] : [];
+            claimed = keys.filter((piece) => !before.includes(piece));
+            return claimed.length ? { week, pieces: [...before, ...claimed] } : undefined;
         });
-        if (!stored || !claimed) return;
+        if (!stored) return;
+        remember(keys.filter((piece) => before.includes(piece)));
+        if (!claimed.length) return;
 
         const still = this._read(now);
-        const entry = still?.id === id && still.found.find((candidate) => candidate.signature === signature);
+        const entry = still?.id === id && still.found.find((found) => claimed.some((piece) => found.pieces.has(piece)));
+        const missing = entry ? claimed.filter((piece) => entry.pieces.has(piece)) : [];
         const fired =
-            entry &&
-            notificationService.notify(`trial-gear:${id}:${week}:${signature}`, entry.message, {
-                title: 'Trial gear missing',
-                setting: GEAR_GUARD_SETTING,
-            })?.fired;
-        // Take back only what this call claimed: another tab may have written since
-        if (!fired) {
-            await storage.update(key, (current) =>
+            missing.length > 0 &&
+            notificationService.notify(
+                `trial-gear:${id}:${week}:${missing.join(',')}`,
+                gearMessage(
+                    entry.name,
+                    missing.map((piece) => entry.pieces.get(piece))
+                ),
+                { title: 'Trial gear missing', setting: GEAR_GUARD_SETTING }
+            )?.fired;
+        if (fired) remember(missing);
+
+        // Take back what was claimed and not said, and only that: another tab may have written since
+        const unsaid = claimed.filter((piece) => !fired || !missing.includes(piece));
+        if (unsaid.length) {
+            await storage.update(storeKey, (current) =>
                 current?.week === week
-                    ? { week, sets: (current.sets || []).filter((held) => held !== signature) }
+                    ? { week, pieces: (current.pieces || []).filter((piece) => !unsaid.includes(piece)) }
                     : undefined
             );
         }

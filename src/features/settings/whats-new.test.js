@@ -884,12 +884,28 @@ describe('applyPolicy when storage does not answer', () => {
         expect(mocks.saved.length).toBe(1);
     });
 
-    test('a setting this page hides is not listed as new', async () => {
+    test('a hidden setting is not listed, switched off or recorded, and is new once offered', async () => {
         defineSchema(['newFeatureA', 'needsAnotherScript']);
         mocks.definitions.needsAnotherScript.hidden = true;
+        mocks.settingValues.whatsNew_newDefaultsOff = true;
         mocks.stateRead = { found: true, value: { fork: 'Toollennium', version: '0.0.1', knownIds: [] } };
         await whatsNew.applyPolicy();
         expect(whatsNew._pending.newIds).toEqual(['newFeatureA']);
+        expect(mocks.written.map(([id]) => id)).toEqual(['newFeatureA']);
+        const saved = mocks.saved.at(-1)[1];
+        expect(saved.knownIds).toEqual(['newFeatureA']);
+
+        // Still hidden on the next load: nothing is announced
+        mocks.stateRead = { found: true, value: { ...saved, unshownIds: [], unshownOff: [] } };
+        whatsNew._pending = null;
+        mocks.written = [];
+        await whatsNew.applyPolicy();
+        expect(whatsNew._pending).toBeNull();
+
+        delete mocks.definitions.needsAnotherScript.hidden;
+        await whatsNew.applyPolicy();
+        expect(whatsNew._pending.newIds).toEqual(['needsAnotherScript']);
+        expect(mocks.written.map(([id]) => id)).toEqual(['needsAnotherScript']);
     });
 
     test('a load whose settings fell back to defaults reconciles nothing and saves no state', async () => {

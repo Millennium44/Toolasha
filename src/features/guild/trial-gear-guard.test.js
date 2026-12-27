@@ -64,6 +64,7 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
 
 const { trialGearGuard, GEAR_GUARD_SETTING, SETTLE_MS } = await import('./trial-gear-guard.js');
 const { setScheduleHourOffset } = await import('./guild-trial-schedule.js');
+const { default: storage } = await import('../../core/storage.js');
 
 const HOUR = 3_600_000;
 const START = Date.parse('2026-11-09T22:00:00Z');
@@ -147,9 +148,7 @@ describe('what is warned about', () => {
         expect(game.sent).toEqual([]);
         game.items = [item(BELT, 0), item(BELT, 11)];
         await look();
-        expect(messages()).toEqual([
-            "Your Trial DPS trial loadout needs Orion's Belt +10, but you now have it only at +11.",
-        ]);
+        expect(messages()).toEqual(["Your Trial DPS trial loadout needs Orion's Belt +10, but yours is now +11."]);
     });
 
     test('with the +10 sold and a +0 kept, it says which is left', async () => {
@@ -157,6 +156,19 @@ describe('what is warned about', () => {
         game.items = [item(BELT, 0)];
         await look();
         expect(messages()[0]).toContain("needs Orion's Belt +10, but you now have it only at +0.");
+    });
+
+    test('of several other levels the nearest is named, the higher of two equally near', async () => {
+        game.loadouts = { 41111: loadout({ useExactEnhancement: true }) };
+        game.items = [item(BELT, 2), item(BELT, 9), item(BELT, 14)];
+        await look();
+        expect(messages()[0]).toContain('but you now have it only at +9.');
+        trialGearGuard.disable();
+        game.store = new Map();
+        game.sent = [];
+        game.items = [item(BELT, 8), item(BELT, 12)];
+        await look();
+        expect(messages()[0]).toContain('but yours is now +12.');
     });
 
     test('a piece in two slots needs two copies; a count of zero is none', async () => {
@@ -226,6 +238,38 @@ describe('told once a week for each missing set', () => {
         game.meta.signupWeekStartAt = game.week;
         await look(START + 7 * 24 * HOUR - HOUR);
         expect(game.sent).toHaveLength(3);
+    });
+
+    test('each piece once: one that returns or goes beside another is not repeated', async () => {
+        const two = {
+            '/item_locations/waist': hash(BELT, 10),
+            '/item_locations/hands': hash('/items/red_gloves', 0),
+        };
+        game.loadouts = { 41111: loadout({ wearableMap: two }) };
+        await look();
+        expect(game.sent).toHaveLength(1);
+        // The belt comes back: the gloves were told already
+        game.items = [item(BELT, 10)];
+        await look(START - 4 * HOUR);
+        trialGearGuard.disable();
+        await look(START - 3 * HOUR);
+        // and gone again the same week: told already too
+        game.items = [item('/items/coin', 0, 500)];
+        await look(START - 2 * HOUR);
+        expect(game.sent).toHaveLength(1);
+    });
+
+    test('once told, later checks leave storage alone', async () => {
+        await look();
+        const update = vi.spyOn(storage, 'update');
+        await look(START - 4 * HOUR);
+        expect(update).not.toHaveBeenCalled();
+        // Another tab's record is read once, then remembered
+        trialGearGuard.disable();
+        await look(START - 3 * HOUR);
+        await look(START - 2 * HOUR);
+        expect(update).toHaveBeenCalledTimes(1);
+        update.mockRestore();
     });
 
     test('one that reached no channel is tried again', async () => {

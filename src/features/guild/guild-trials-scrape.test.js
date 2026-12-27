@@ -792,6 +792,11 @@ describe('readTrialStatus', () => {
         expect(status.startsInMs).toBe(4 * 86_400_000 + 13 * 3600_000);
     });
 
+    test('a countdown of days written without a space keeps the days', () => {
+        const status = readTrialStatus(tab(['Skilling Trial', 'Scheduled Mon 10:00 PM 2d5h']));
+        expect(status.startsInMs).toBe(2 * 86_400_000 + 5 * 3600_000);
+    });
+
     test('a caller-supplied line walk is used in place of walking the root again', () => {
         // The render walks the panel once and hands the same lines to both
         // readers; supplying them must match reading the root directly.

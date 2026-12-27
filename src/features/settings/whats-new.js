@@ -519,7 +519,9 @@ class WhatsNew {
                 return;
             }
             const current = this._identity();
-            const schemaIds = getAllSettingIds();
+            // A setting this page does not offer (`hidden`: no row in Settings) is left out altogether: not listed,
+            // not switched off and not recorded as known, so it is new on the first load that offers it
+            const offeredSchemaIds = getAllSettingIds().filter((id) => !getSettingDefinition(id)?.hidden);
             // `tryGet`, not `getJSON`: a timed-out or failed read answers the
             // `null` fallback, which is indistinguishable from "never stored"
             // and would hand a player with years of settings the fresh-install
@@ -560,9 +562,7 @@ class WhatsNew {
                     // these 40 new switches" but "what kind of player are you".
                     await this._offerFirstRunPreset(current, canCopy);
                 } else {
-                    const inherited = newSettingIds(schemaIds, storedIds).filter(
-                        (id) => !getSettingDefinition(id)?.hidden
-                    );
+                    const inherited = newSettingIds(offeredSchemaIds, storedIds);
                     if (inherited.length > 0) {
                         await this._offerFirstRunChoice(inherited, current, canCopy);
                     } else if (canCopy) {
@@ -574,11 +574,11 @@ class WhatsNew {
                 }
                 // Everything on the re-offer list counts as offered: a first run (or a fresh alt)
                 // already has the current default, so there is nothing to look at again
-                await this._saveState(current, schemaIds, markOffered(null, REOFFERED_SETTINGS));
+                await this._saveState(current, offeredSchemaIds, markOffered(null, REOFFERED_SETTINGS));
                 return;
             }
 
-            const fresh = newSettingIds(schemaIds, stored.knownIds || []);
+            const fresh = newSettingIds(offeredSchemaIds, stored.knownIds || []);
             const changed = identityChanged(stored, current);
             // Settings that existed before and are worth another look: shown once, only to someone who
             // has them off, and never switched on here. A state from before this field has offered none.
@@ -589,7 +589,7 @@ class WhatsNew {
             // New settings an earlier load recorded but never showed: the page closed or reloaded between this
             // reconcile and the popup (a dev build's second reload lands there often). They are listed again;
             // the policy above is never applied to them twice, and "kept off" is carried as it was.
-            const carried = unshownCarry(stored, schemaIds, fresh);
+            const carried = unshownCarry(stored, offeredSchemaIds, fresh);
             if (!changed && fresh.length === 0 && unoffered.length === 0 && carried.ids.length === 0) return;
 
             // An older build of the same fork than the one that last ran: nothing was updated, so a version
@@ -612,8 +612,7 @@ class WhatsNew {
                 for (const id of turnedOff) config.setSetting(id, false);
             }
 
-            // A setting this page does not offer (`hidden`) is not listed: it would have no row in Settings
-            const shownNew = [...carried.ids, ...fresh].filter((id) => !getSettingDefinition(id)?.hidden);
+            const shownNew = [...carried.ids, ...fresh];
             const shownOff = new Set([...carried.off, ...turnedOff]);
             // A re-offer alone (nothing new, same build) still speaks; a mark with nothing to show does not
             if ((changed && !downgraded) || shownNew.length > 0 || reoffer.length > 0) {
@@ -651,7 +650,7 @@ class WhatsNew {
             };
             await this._saveState(
                 current,
-                [...new Set([...(stored.knownIds || []), ...schemaIds])],
+                [...new Set([...(stored.knownIds || []), ...offeredSchemaIds])],
                 markOffered(stored.offeredIds, REOFFERED_SETTINGS),
                 unshown,
                 stateKey

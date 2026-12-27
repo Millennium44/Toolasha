@@ -702,7 +702,7 @@ export function readTrialStatus(root, allLines = null) {
         if (!phase) continue;
 
         // A live week's countdown can be days long; the duration parser knows hours and below
-        const days = Number(line.match(/(\d+)\s*d(?:ays?)?\b/i)?.[1] || 0);
+        const days = Number(line.match(/(\d+)\s*d(?:ays?)?(?![a-z])/i)?.[1] || 0);
         const clock = phase === 'scheduled' ? parseWordyDurationMs(line) : null;
         const startsInMs = phase === 'scheduled' && (days || clock !== null) ? days * 86_400_000 + (clock || 0) : null;
         // The header names the trial it is about — "Skilling Trial - In

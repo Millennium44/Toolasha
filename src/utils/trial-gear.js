@@ -5,6 +5,15 @@
 import { parseWearable } from './loadout-equipment.js';
 
 /**
+ * @param {Array<{level: number}>} copies - At least one
+ * @param {number} level - The level wanted
+ * @returns {number} The held level closest to it, the higher on a tie
+ */
+function nearest(copies, level) {
+    return copies.map((copy) => copy.level).sort((a, b) => Math.abs(a - level) - Math.abs(b - level) || b - a)[0];
+}
+
+/**
  * The pieces of a loadout the character no longer has a copy for. Blank slots keep what is worn, so they are
  * never missing. A loadout with `useExactEnhancement` needs that level; any other takes any owned copy. A piece
  * named in two slots needs two copies.
@@ -12,7 +21,7 @@ import { parseWearable } from './loadout-equipment.js';
  * @param {Object} loadout - A `characterLoadoutMap` entry
  * @param {Array<Object>} items - The character's items, inventory and worn
  * @returns {Array<{itemHrid: string, level: number, heldLevel: number|null}>} `heldLevel` is set for an exact
- *   piece whose item is still owned, at another level
+ *   piece whose item is still owned, at another level: the nearest one, the higher of two equally near
  */
 export function missingPieces(loadout, items) {
     const owned = new Map();
@@ -40,7 +49,7 @@ export function missingPieces(loadout, items) {
         return {
             itemHrid: piece.itemHrid,
             level: piece.enhancementLevel,
-            heldLevel: exact && spare.length ? Math.max(...spare.map((entry) => entry.level)) : null,
+            heldLevel: exact && spare.length ? nearest(spare, piece.enhancementLevel) : null,
         };
     });
 }

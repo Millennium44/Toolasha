@@ -75,6 +75,8 @@ class GuildTrialSignupAlert {
         this.unsubscribe = [];
         this.tracker = null;
         this.checking = false;
+        /** What this tab knows was told (character, week, kind), so storage is not asked again */
+        this.told = new Set();
         /** The start the guild panel last counted down to: `{week, startsInMs, at, kind}` */
         this.panel = null;
     }
@@ -102,11 +104,13 @@ class GuildTrialSignupAlert {
         for (const off of this.unsubscribe.splice(0)) off();
         this.tracker = null;
         this.panel = null;
+        this.told.clear();
     }
 
     /** Another character or guild: the panel's countdown was the last one's */
     reset() {
         this.panel = null;
+        this.told.clear();
     }
 
     /**
@@ -219,6 +223,8 @@ class GuildTrialSignupAlert {
         try {
             const due = this._due(now);
             if (!due) return;
+            const toldKey = (kind) => `${due.id}|${due.week}|${kind}`;
+            if (due.missing.every((kind) => this.told.has(toldKey(kind)))) return;
 
             const key = `${SIGNUP_TOLD_KEY}_${due.id}`;
             let before = [];
@@ -229,7 +235,11 @@ class GuildTrialSignupAlert {
                 claimed = untold.length ? [...before, ...untold] : null;
                 return claimed ? { week: due.week, kinds: claimed } : undefined;
             });
-            if (!stored || !claimed) return;
+            if (!stored) return;
+            if (!claimed) {
+                for (const kind of due.missing) this.told.add(toldKey(kind));
+                return;
+            }
 
             // Signed up, switched off or switched away during the write
             const still = this._due(now);
@@ -244,6 +254,7 @@ class GuildTrialSignupAlert {
                     { title: 'Not signed up for guild trials', setting: SIGNUP_SETTING }
                 )?.fired;
             }
+            if (fired) for (const kind of claimed) this.told.add(toldKey(kind));
             // Take back only what this call claimed: another tab may have written since
             if (!fired) {
                 await storage.update(key, (current) => {

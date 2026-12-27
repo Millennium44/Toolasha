@@ -58,6 +58,7 @@ vi.mock('../../utils/game-server.js', () => ({ isTestServer: () => game.testServ
 const { guildTrialSignupAlert, SIGNUP_SETTING, SIGNUP_HOURS_SETTING, timeLeft } =
     await import('./guild-trial-signup-alert.js');
 const { setScheduleHourOffset } = await import('../guild/guild-trial-schedule.js');
+const { default: storage } = await import('../../core/storage.js');
 
 const HOUR = 3_600_000;
 const START = Date.parse('2026-11-09T22:00:00Z'); // week start + 94 h
@@ -207,6 +208,19 @@ describe('said once', () => {
         game.week = '2026-11-13T00:00:00Z';
         await check(before(3) + 7 * 24 * HOUR);
         expect(game.sent).toHaveLength(4);
+    });
+
+    test('once told, later checks leave storage alone, until the character is left', async () => {
+        await check(before(5));
+        const update = vi.spyOn(storage, 'update');
+        await check(before(4));
+        expect(update).not.toHaveBeenCalled();
+        guildTrialSignupAlert.reset();
+        await check(before(3));
+        await check(before(2));
+        expect(update).toHaveBeenCalledTimes(1);
+        expect(game.sent).toHaveLength(1);
+        update.mockRestore();
     });
 
     test('one that reached no channel is tried again', async () => {
