@@ -194,3 +194,35 @@ describe('startAtFirstGain', () => {
         expect(tracker.rateFor('/skills/melee')).toBeNull();
     });
 });
+
+describe('gainToGain', () => {
+    const SEC = 1000;
+    /** An action every 20 s pays 100 from a standing start; readings every 5 s until `until` */
+    function everyTwentySeconds(until, stopAt = Infinity) {
+        const tracker = createSkillHistory({ gainToGain: true });
+        for (let t = 0; t <= until; t += 5) tracker.sample(at(Math.floor(Math.min(t, stopAt) / 20) * 100), t * SEC);
+        return tracker.rateFor('/skills/melee');
+    }
+
+    test('one gain is no rate, and two are', () => {
+        expect(everyTwentySeconds(35)).toBeNull();
+        expect(everyTwentySeconds(40)).toBeCloseTo(18000, 6);
+    });
+
+    test('the wait for the next gain neither dilutes the rate nor counts for nothing once it runs late', () => {
+        expect(everyTwentySeconds(115)).toBeCloseTo(18000, 6);
+        // Stopped after 100 s (five gains, 80 s of them measured): 400 over the 160 s to one wait before now
+        expect(everyTwentySeconds(200, 100)).toBeCloseTo((400 / 160) * 3600, 6);
+        expect(everyTwentySeconds(200, 100)).toBeLessThan(18000);
+    });
+
+    test('a skill that gains at every reading is measured to now', () => {
+        const tracker = createSkillHistory({ gainToGain: true });
+        for (let i = 0; i <= 12; i += 1) tracker.sample(at(i * 100), i * 5 * SEC);
+        expect(tracker.rateFor('/skills/melee')).toBeCloseTo(72000, 6);
+    });
+
+    test('a skill never read has no rate', () => {
+        expect(createSkillHistory({ gainToGain: true }).rateFor('/skills/melee')).toBeNull();
+    });
+});

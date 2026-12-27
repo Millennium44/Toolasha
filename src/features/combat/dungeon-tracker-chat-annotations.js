@@ -20,7 +20,7 @@ import { MAX_PLAUSIBLE_RUN_MS } from './dungeon-tracker-run-import.js';
 import { createTimerRegistry } from '../../utils/timer-registry.js';
 import { createMutationWatcher } from '../../utils/dom-observer-helpers.js';
 import { gameDigitsSource } from '../../utils/number-parser.js';
-import { chatStampToDate, dashStampDayFirst, foldStampPeriod } from '../../utils/locale-date-order.js';
+import { chatStampGapMs, chatStampToDate, dashStampDayFirst, foldStampPeriod } from '../../utils/locale-date-order.js';
 import performanceMonitor from '../../utils/performance-monitor.js';
 import { runInBackground } from '../../utils/background-work.js';
 
@@ -30,15 +30,14 @@ const HISTORY_RETRY_DELAYS_MS = [2000, 8000, 30000];
 /**
  * The run length between two "Key counts" stamps, under the rule the chat backfill applies: two key
  * counts further apart than any run takes are two runs' boundaries. A negative gap is taken as a
- * midnight rollover first, so lines out of order (or a clock set back an hour) are refused too.
+ * midnight rollover first, so lines out of order are refused too.
  *
  * @param {Date} start - The earlier line's stamp
  * @param {Date} end - The later line's stamp
  * @returns {number|null} Milliseconds, or null when this is no run
  */
 function runDurationBetween(start, end) {
-    let duration = end - start;
-    if (duration < 0) duration += 24 * 60 * 60 * 1000;
+    const duration = chatStampGapMs(start, end);
     return duration > MAX_PLAUSIBLE_RUN_MS ? null : duration;
 }
 
@@ -921,9 +920,9 @@ class DungeonTrackerChatAnnotations {
             }
             if (!next || next.type !== 'key') continue; // Only key→key pairs (successful runs)
 
-            // Calculate duration
-            let duration = next.timestamp - event.timestamp;
-            if (duration < 0) duration += 24 * 60 * 60 * 1000; // Midnight rollover
+            // The same rule the labels use: too far apart is two runs' boundaries
+            const duration = runDurationBetween(event.timestamp, next.timestamp);
+            if (duration === null) continue;
 
             // Get dungeon name and team key
             const dungeonName = this.getDungeonNameWithFallback(events, i);

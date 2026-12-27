@@ -1068,6 +1068,55 @@ describe('Compare zones (#547)', () => {
         expect(weightedOf('Sword')).toBe('+85/h');
     });
 
+    describe('the time left', () => {
+        const left = () => ui.panel.querySelector('#mwi-csim-upgrade-progress-text').textContent;
+        /** Runs the zones on a clock this test moves; `during` gets each zone's own progress callback */
+        const timed = async (during) => {
+            let ahead = 0;
+            const real = Date.now;
+            vi.spyOn(Date, 'now').mockImplementation(() => real() + ahead);
+            mocks.onRun = ({ zoneHrid }, progress) =>
+                during(zoneHrid, (minutes, done, minutesLeft) => {
+                    ahead += minutes * 60_000;
+                    const payload = { current: done, total: 20, description: 'x', round: null };
+                    progress({ ...payload, remainingMs: minutesLeft === null ? null : minutesLeft * 60_000 });
+                });
+            await press();
+        };
+
+        test('a reused zone takes no time, so it does not shorten what is left of the one running', async () => {
+            await press();
+            pickZone(0, '/zones/c');
+            let shown = null;
+            await timed((zone, step) => {
+                // Half of the only zone run took ten minutes, so ten are left. Counted as the second of two it read 3m
+                step(10, 10, 10);
+                shown = left();
+            });
+            expect(zonesRun.slice(2)).toEqual(['/zones/c|0']);
+            expect(shown).toContain('~10m left');
+        });
+
+        test('the zones still to come are counted at what a zone has taken, not at the first pass alone', async () => {
+            const shown = [];
+            await timed((zone, step) => {
+                if (zone === '/zones/a') {
+                    // The first pass is nearly done, and the close calls after it are not in done / total
+                    step(10, 19, 20);
+                    shown.push(left());
+                    step(20, 20, 0);
+                } else {
+                    // Nothing measured in this zone yet: it is taken to last as long as the first did
+                    step(0, 0, null);
+                    shown.push(left());
+                }
+            });
+            // 20 of Alpha's 30 minutes, then 30 for Beta
+            expect(shown[0]).toContain('~50m left');
+            expect(shown[1]).toMatch(/~(29|30)m left/);
+        });
+    });
+
     test('a changed build is measured again rather than reused', async () => {
         await press();
         mocks.editedDTOs = {

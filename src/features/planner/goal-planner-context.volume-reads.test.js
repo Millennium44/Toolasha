@@ -104,7 +104,6 @@ vi.mock('../market/mooket/market-history-api.js', () => ({
 }));
 vi.mock('../../utils/market-data.js', () => ({
     onProfitPriceInputsChange: () => {},
-    getPriceAgeString: () => 'a moment ago',
 }));
 const house = vi.hoisted(() => ({ asked: [], fail: false, onAsk: null }));
 vi.mock('../../utils/house-cost-calculator.js', () => ({

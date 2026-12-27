@@ -7,7 +7,13 @@
  */
 
 import { describe, test, expect } from 'vitest';
-import { createEtaTracker, createWorkEstimator, formatEta } from './progress-eta.js';
+import {
+    approxEta,
+    createEtaTracker,
+    createRunSeriesEstimator,
+    createWorkEstimator,
+    formatEta,
+} from './progress-eta.js';
 
 /** A tracker whose clock is a variable this test moves by hand */
 function tracked(options = {}) {
@@ -129,6 +135,22 @@ describe('when it declines to say', () => {
 });
 
 describe('how the estimate reads', () => {
+    test('a time in words is not also marked as approximate', () => {
+        expect(approxEta(4_000)).toBe('a few seconds');
+        expect(approxEta(43_000)).toBe('~45s');
+        expect(approxEta(3_600_000)).toBe('~1h');
+
+        // Both ways a run reports: by share done, and by its own estimate
+        const run = tracked();
+        run.at(30_000, 0.5);
+        expect(run.at(57_000, 0.95).text).toBe('a few seconds left');
+        let clock = 0;
+        const own = createEtaTracker({ now: () => clock });
+        clock = 5_000;
+        expect(own.updateRemaining(4_000, 0.9).text).toBe('a few seconds left');
+        expect(own.updateRemaining(400_000, 0.9).text).toMatch(/^~\d/);
+    });
+
     test('under ten seconds is not worth a number', () => {
         expect(formatEta(4_000)).toBe('a few seconds');
     });
@@ -278,5 +300,30 @@ describe('a smoothed estimate the run worked out itself', () => {
         clock = 2000;
         expect(eta.updateRemaining(10_000, 0.5).text).toMatch(/left$/);
         expect(eta.updateRemaining(0, 1).text).toBe('');
+    });
+});
+
+describe('several long runs one after another', () => {
+    test('the runs to come last what the ones before them did', () => {
+        let clock = 0;
+        const series = createRunSeriesEstimator(4, { now: () => clock });
+        expect(series.remainingMs(1000)).toBeNull();
+        series.begin();
+        expect(series.remainingMs(null)).toBeNull();
+        clock = 40;
+        // 60 left of a 100 run, and three more like it
+        expect(series.remainingMs(60)).toBe(360);
+        clock = 100;
+        series.begin();
+        // The second says nothing yet: taken to last as long as the first
+        clock = 130;
+        expect(series.remainingMs(null)).toBe(270);
+        clock = 200;
+        // It turns out twice as long, which moves the average the last two are counted at
+        expect(series.remainingMs(100)).toBe(400);
+        series.begin();
+        series.begin();
+        clock = 250;
+        expect(series.remainingMs(30)).toBe(30);
     });
 });

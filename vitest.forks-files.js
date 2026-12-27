@@ -14,6 +14,7 @@
  */
 export default [
     'src/features/alchemy/alchemy-history-date-bounds.test.js',
+    'src/features/combat/dungeon-chat-clock-change.test.js',
     'src/features/sync/**/*.test.js',
     'src/features/networth/day-row-retention.test.js',
     'src/features/networth/gold-sources.test.js',

@@ -153,6 +153,11 @@ describe('formatBossEta', () => {
 
     test('boss-now with an average shows non-zero time left, never "0s"', () => {
         expect(formatBossEta({ battlesRemaining: 0, isBossNow: true }, 10_000, 30_000)).toBe('boss now · ~30s left');
+        // Under ten seconds is said in words, with no tilde and no "+"
+        expect(formatBossEta({ battlesRemaining: 0, isBossNow: true }, 10_000, 30_000, 25_000)).toBe(
+            'boss now · a few seconds left'
+        );
+        expect(formatBossEta({ battlesRemaining: 0, isBossNow: true }, 8_000)).toBe('boss now · a few seconds left');
     });
 });
 

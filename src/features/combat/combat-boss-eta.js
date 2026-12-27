@@ -301,8 +301,21 @@ class CombatBossEta {
             info = battlesToBoss(this.battleNumber, this.battlesPerBoss);
         }
         return info
-            ? formatBossEta(info, averageBattleMs(this.samples), averageBattleMs(this.bossSamples)) || null
+            ? formatBossEta(
+                  info,
+                  averageBattleMs(this.samples),
+                  averageBattleMs(this.bossSamples),
+                  this._battleElapsedMs()
+              ) || null
             : null;
+    }
+
+    /**
+     * How long the battle now being fought has run.
+     * @returns {number} Milliseconds
+     */
+    _battleElapsedMs() {
+        return this.lastOpening ? Math.max(0, Date.now() - this.lastOpening.at) : 0;
     }
 
     /**
@@ -340,7 +353,7 @@ class CombatBossEta {
             if (info) {
                 const avgMs = averageBattleMs(this.samples);
                 const bossMs = averageBattleMs(this.bossSamples);
-                text = formatBossEta(info, avgMs, bossMs);
+                text = formatBossEta(info, avgMs, bossMs, this._battleElapsedMs());
                 title = bossEtaTooltip(info, avgMs, noun, bossMs);
             }
         }

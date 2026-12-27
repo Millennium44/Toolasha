@@ -253,10 +253,10 @@ export function getRawMarketAskPrice(itemHrid, enhancementLevel = 0) {
 /**
  * Get a short, human-readable description of how stale the current market price data is.
  * Backed by marketAPI's fetch timestamp (data is refreshed at most every CACHE_DURATION).
+ * @param {number|null} [ageMs] - Age of the prices a figure was worked out from, when those may not be the current ones
  * @returns {string|null} e.g. "prices 4m old", "prices updated just now", or null if no data loaded yet
  */
-export function getPriceAgeString() {
-    const ageMs = marketAPI.getDataAge();
+export function getPriceAgeString(ageMs = marketAPI.getDataAge()) {
     if (ageMs === null) {
         return null;
     }

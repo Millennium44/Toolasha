@@ -941,7 +941,8 @@ export async function rebuildCombatLineRanking(previous, controls, onProgress, d
  * @param {number} [params.budget] - Budget per talisman, in the orb solver's reference orbs
  * @param {boolean} [params.resimCloseCalls] - Re-measure the lines near the set's cut line for longer (the Upgrade tab's
  *   "Re-sim close calls"), through `deps.resimCloseCallRows`
- * @param {Function} onProgress - `{current, total, description}`
+ * @param {Function} onProgress - `{current, total, description, workDone, workTotal}`, the last two in
+ *   first-pass sims, for the time left
  * @param {Object} deps - The advisor's machinery, passed in so this module does not pull the advisor's whole
  *   import graph into its tests: `{buildGameDataPayload, runSimulation, computeMetrics, computeDeltas,
  *   rateDeltaNoisePct, significantDeltas, seedSimPriceCache, saleTaxRateOf, concurrency, resimCloseCallRows?}`
@@ -1010,7 +1011,17 @@ export async function runCombatLineRanking(params, onProgress, deps, options = {
         hasCurrent: worn.length > 0,
     });
     let current = 0;
-    const report = (description) => onProgress?.({ current, total, description });
+    // Sim hours over the ones `current` and `total` count, in first-pass sims: a close call at 4x the hours takes four
+    let extraDone = 0;
+    let extraLeft = 0;
+    const report = (description) =>
+        onProgress?.({
+            current,
+            total,
+            description,
+            workDone: current + extraDone,
+            workTotal: total + extraDone + extraLeft,
+        });
 
     const simulate = createSimulator(
         { deps, gameData, playerDTOs, playerIndex, zoneHrid, difficultyTier, hours, communityBuffs, seed },
@@ -1127,13 +1138,19 @@ export async function runCombatLineRanking(params, onProgress, deps, options = {
             pickClose,
             onRoundStart: (close, multiplier) => {
                 total += close.length + 1;
+                extraLeft += (close.length + 1) * (multiplier - 1);
                 report(`Talisman lines: close calls, ${close.length} lines again at ${multiplier}× hours`);
             },
             runRound: async (close, multiplier) => {
                 const simHours = hours * multiplier;
+                const longSimDone = () => {
+                    current++;
+                    extraDone += multiplier - 1;
+                    extraLeft -= multiplier - 1;
+                };
                 const longResult = await simulate([], simHours);
                 if (!longResult || stopped()) return null;
-                current++;
+                longSimDone();
                 const against = { result: longResult, metrics: metricsOf(longResult, simHours), hours: simHours };
                 const measured = await mapLanes(
                     close,
@@ -1141,7 +1158,7 @@ export async function runCombatLineRanking(params, onProgress, deps, options = {
                         if (stopped()) return null;
                         const result = await simulate(lineCopies(row.hrid, grade, 1), simHours);
                         if (!result || stopped()) return null;
-                        current++;
+                        longSimDone();
                         report(`Talisman lines: close call at ${simHours} h: ${row.name}`);
                         return lineRow(row.detail, measure(result, against));
                     },

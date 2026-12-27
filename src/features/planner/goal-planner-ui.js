@@ -1286,7 +1286,7 @@ class GoalPlannerPanel {
 
         // One fetch priced every card, so the sentence about that fetch belongs
         // to the panel rather than to each of them
-        const note = this.plans.find((plan) => plan?.confidence?.note)?.confidence?.note;
+        const note = withoutSavedAge(this.plans.find((plan) => plan?.confidence?.note)?.confidence?.note);
         if (note) {
             this.bodyEl.appendChild(
                 span(note, {
@@ -2360,6 +2360,16 @@ function sameFigures(a, b) {
 function pricedAgo(pricedAt) {
     const age = (Date.now() - pricedAt) / 1000;
     return age >= 600 ? ` (${shortDuration(age)} ago)` : '';
+}
+
+/**
+ * The pricing note without the price age 3.106.0 and earlier saved in it. That age was right when the plan was
+ * priced and wrong ever after; the header says how old the prices are now.
+ * @param {string|undefined} note
+ * @returns {string|undefined}
+ */
+function withoutSavedAge(note) {
+    return note?.replace(/^Priced against market data from prices [^.]*\. /, '');
 }
 
 export const goalPlannerPanel = new GoalPlannerPanel();

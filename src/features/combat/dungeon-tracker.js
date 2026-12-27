@@ -20,7 +20,13 @@ import { runningAction, runningCombatAction } from '../../utils/combat-actions.j
 import { assessRecoveredStart, RECOVERY_FALLBACK_MAX_MS } from './dungeon-pace.js';
 import { dungeonChestItems } from '../../utils/dungeon-chest-luck.js';
 import { parseGameNumber, gameDigitsSource } from '../../utils/number-parser.js';
-import { chatStampToDate, dashStampDayFirst, foldStampPeriod } from '../../utils/locale-date-order.js';
+import {
+    chatStampGapMs,
+    chatStampToDate,
+    dashStampDayFirst,
+    foldStampPeriod,
+    resolveRepeatedHour,
+} from '../../utils/locale-date-order.js';
 import { recordingAttempts } from './dungeon-run-attempt-setting.js';
 import { MIN_RECORDED_ATTEMPT_MS, RUN_RESULT_CANCEL, RUN_RESULT_FAIL } from '../../utils/dungeon-run-result.js';
 
@@ -3413,7 +3419,8 @@ class DungeonTracker {
                 }
             }
 
-            // Sort events by timestamp
+            // Sort events by timestamp, the hour a clock change repeats told apart while they are in chat order
+            resolveRepeatedHour(events);
             events.sort((a, b) => a.timestamp - b.timestamp);
 
             // Chat carries no tier, so a backfilled run stays untiered: the dungeon
@@ -3457,11 +3464,7 @@ class DungeonTracker {
 
                 // A clear when the next event is also a key count; an attempt when it is a recorded end
                 if (next.type === 'key' || attemptResult) {
-                    // Calculate duration (handle midnight rollover)
-                    let duration = next.timestamp - event.timestamp;
-                    if (duration < 0) {
-                        duration += 24 * 60 * 60 * 1000; // Add 24 hours
-                    }
+                    const duration = chatStampGapMs(event.timestamp, next.timestamp);
 
                     // Two key counts further apart than any run takes are two
                     // runs' boundaries, not one run's start and end

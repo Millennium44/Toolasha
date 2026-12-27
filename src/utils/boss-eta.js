@@ -16,10 +16,10 @@
  * "When am I free to start another action" — which is when the boss *dies*,
  * not when it starts fighting. So the estimate spans the unfinished remainder
  * of the current battle plus every battle up to and including the boss fight
- * itself. There is no elapsed-time field on a battle in progress, so its
- * remainder is approximated as one more full average battle of its own kind.
- * That means the "boss now" edge (the running battle already IS the boss) is
- * not a zero: it is one boss fight, because the boss is still alive.
+ * itself. The current battle counts as an average one of its own kind less the
+ * time it has already run, and as nothing once it has outrun that. At the
+ * "boss now" edge (the running battle already IS the boss) an outrun average
+ * says nothing about when the boss dies, so the chip drops the time.
  *
  * ## Two averages
  *
@@ -28,7 +28,7 @@
  * boss is counted as a normal battle and the figure is marked with a "+".
  */
 
-import { formatEta } from './progress-eta.js';
+import { approxEta } from './progress-eta.js';
 
 /** Keep the last this-many inter-battle gaps for the rolling average */
 export const DEFAULT_MAX_SAMPLES = 15;
@@ -134,17 +134,18 @@ export function averageBattleMs(samples) {
  * @param {number|null} avgBattleMs - Rolling average of the normal battles, or null
  * @param {number|null} [avgBossMs] - Rolling average of the boss battles, or null
  *   before one has been timed (the normal average stands in)
- * @returns {number|null} Null without the averages the count needs
+ * @param {number} [elapsedMs] - How long the current battle has run
+ * @returns {number|null} Null without the averages the count needs, 0 for a boss fight past its average
  */
-export function bossEtaMs(battlesRemaining, avgBattleMs, avgBossMs = null) {
+export function bossEtaMs(battlesRemaining, avgBattleMs, avgBossMs = null, elapsedMs = 0) {
     if (!Number.isFinite(battlesRemaining) || battlesRemaining < 0) return null;
     const boss = Number.isFinite(avgBossMs) && avgBossMs > 0 ? avgBossMs : avgBattleMs;
     if (!Number.isFinite(boss) || boss <= 0) return null;
-    if (battlesRemaining === 0) return boss;
+    const fought = Math.max(0, Number(elapsedMs) || 0);
+    if (battlesRemaining === 0) return Math.max(0, boss - fought);
     if (!Number.isFinite(avgBattleMs) || avgBattleMs <= 0) return null;
-    // The current battle (approximated as a whole one) and the normal battles
-    // between it and the boss, then the boss fight.
-    return battlesRemaining * avgBattleMs + boss;
+    // What is left of the current battle, the normal battles between it and the boss, then the boss fight.
+    return Math.max(0, avgBattleMs - fought) + (battlesRemaining - 1) * avgBattleMs + boss;
 }
 
 /**
@@ -154,18 +155,21 @@ export function bossEtaMs(battlesRemaining, avgBattleMs, avgBossMs = null) {
  * @param {number|null} avgBattleMs - Rolling average battle duration, or null
  *   before enough samples exist — the count alone is shown until then
  * @param {number|null} [avgBossMs] - Rolling average boss fight, or null before one is timed
+ * @param {number} [elapsedMs] - How long the current battle has run
  * @returns {string} Empty when `info` is null
  */
-export function formatBossEta(info, avgBattleMs, avgBossMs = null) {
+export function formatBossEta(info, avgBattleMs, avgBossMs = null, elapsedMs = 0) {
     if (!info) return '';
     const { battlesRemaining, isBossNow } = info;
     const countText = isBossNow ? 'boss now' : `${battlesRemaining} to boss`;
 
-    const eta = bossEtaMs(battlesRemaining, avgBattleMs, avgBossMs);
-    if (eta === null) return countText;
+    const eta = bossEtaMs(battlesRemaining, avgBattleMs, avgBossMs, elapsedMs);
+    if (!eta) return countText;
 
-    const untimed = Number.isFinite(avgBossMs) && avgBossMs > 0 ? '' : '+';
-    return `${countText} · ~${formatEta(eta)}${untimed} left`;
+    const left = approxEta(eta);
+    // "+" while no boss fight is timed; a time in words takes none, and the tooltip says the same
+    const untimed = (Number.isFinite(avgBossMs) && avgBossMs > 0) || !left.startsWith('~') ? '' : '+';
+    return `${countText} · ${left}${untimed} left`;
 }
 
 /**
@@ -198,11 +202,15 @@ export function bossEtaTooltip(info, avgBattleMs, noun = 'battle', avgBossMs = n
     } else if (bossTimed) {
         const normal = isBossNow
             ? ''
-            : `~${formatEta(avgBattleMs)}/${noun} average × ${plural(battlesRemaining)} (including the current one) + `;
-        lines.push(`${normal}~${formatEta(avgBossMs)} boss fight average ≈ time until the boss is defeated.`);
+            : `${approxEta(avgBattleMs)}/${noun} average × ${plural(battlesRemaining)} (including the current one) + `;
+        lines.push(
+            `${normal}${approxEta(avgBossMs)} boss fight average, less the time this ${noun} has run ≈ ` +
+                'time until the boss is defeated.'
+        );
     } else {
         lines.push(
-            `~${formatEta(avgBattleMs)}/${noun} average × ${plural(battlesRemaining + 1)} (including the current one). ` +
+            `${approxEta(avgBattleMs)}/${noun} average × ${plural(battlesRemaining + 1)} (including the current one), ` +
+                `less the time this ${noun} has run. ` +
                 'No boss fight timed yet, so it is counted as a normal one and the real time is likely longer.'
         );
     }

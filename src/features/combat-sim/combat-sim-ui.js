@@ -159,7 +159,7 @@ import {
     duplicateAuraWarnings,
     partyLintWarnings,
 } from '../../utils/party-lint.js';
-import { createEtaTracker } from '../../utils/progress-eta.js';
+import { createEtaTracker, createRunSeriesEstimator } from '../../utils/progress-eta.js';
 import { toCsv, csvFilename, downloadCsv } from '../../utils/csv-export.js';
 import { sharedProfileSummary } from '../../utils/shared-profile-status.js';
 import { maxLevel, maxEnhancementLevel, maxHouseRoomLevel } from '../../utils/game-maximums.js';
@@ -15441,6 +15441,7 @@ class CombatSimUI {
             const buildSigs = new Map(playerDTOs.map((dto) => [dto.hrid, buildDtoSignature(dto)]));
             // Read once for the whole run, so a change between players or zones changes nothing
             const stopClearLosers = config.getSettingValue('combatSim_stopClearLosers', true) !== false;
+            const series = createRunSeriesEstimator(entries.length);
             for (const entry of entries) {
                 if (this._upgradeAborted) break;
                 const position = `${entry.index + 1}/${entries.length}`;
@@ -15449,19 +15450,20 @@ class CombatSimUI {
                 const dtos = structuredClone(playerDTOs);
                 this._setStatus(`Analyzing ${entry.label} (${position})...`);
                 entry.state = 'running';
+                series.begin();
                 let results = null;
                 try {
                     results = await runUpgradeAnalysis(
                         { ...params, playerDTOs: dtos, playerIndex: entry.index, selfHrid },
-                        ({ current: done, total, description, round }) => {
+                        ({ current: done, total, description, remainingMs, round }) => {
                             if (this._upgradeAborted || !current()) return;
                             const fill = this.panel?.querySelector('#mwi-csim-upgrade-progress-fill');
                             const text = this.panel?.querySelector('#mwi-csim-upgrade-progress-text');
                             const within = total > 0 ? Math.min(1, done / total) : 0;
                             const fraction = (entry.index + within) / entries.length;
                             bar.pct = Math.max(bar.pct, Math.min(100, Math.round(fraction * 100)));
-                            // The pace estimate over the whole run: the advisor's own covers one player
-                            const { text: remaining } = eta.update(fraction);
+                            // The advisor's own estimate covers one player; the ones after are taken to last as long
+                            const { text: remaining } = eta.updateRemaining(series.remainingMs(remainingMs), fraction);
                             if (fill) fill.style.width = bar.pct + '%';
                             if (text) {
                                 text.textContent =
@@ -16228,17 +16230,25 @@ class CombatSimUI {
             }
             const buildSigs = new Map(playerDTOs.map((dto) => [dto.hrid, buildDtoSignature(dto)]));
             this._zoneRunCache = this._zoneRunCache || new Map();
+            const zoneParamsOf = (entry, dtos) => ({
+                ...params,
+                zoneHrid: entry.zoneHrid,
+                difficultyTier: entry.difficultyTier,
+                playerDTOs: dtos,
+                playerIndex,
+                selfHrid,
+            });
+            // The zones that really run: a reused one is answered at once and takes no time
+            const toRun = fresh
+                ? entries
+                : entries.filter(
+                      (e) => !this._reusableZoneRun(this._zoneRunSig(zoneParamsOf(e, playerDTOs), gameData))
+                  );
+            const series = createRunSeriesEstimator(toRun.length);
             for (const entry of entries) {
                 if (this._upgradeAborted) break;
                 const position = `${entry.index + 1}/${entries.length}`;
-                const zoneParams = {
-                    ...params,
-                    zoneHrid: entry.zoneHrid,
-                    difficultyTier: entry.difficultyTier,
-                    playerDTOs: structuredClone(playerDTOs),
-                    playerIndex,
-                    selfHrid,
-                };
+                const zoneParams = zoneParamsOf(entry, structuredClone(playerDTOs));
                 const parts = this._zoneRunParts(zoneParams, gameData);
                 const sig = stableStringify(parts);
                 const cached = fresh ? null : this._reusableZoneRun(sig);
@@ -16253,18 +16263,19 @@ class CombatSimUI {
                 this._setStatus(`Analyzing ${entry.label} (${position})...`);
                 entry.state = 'running';
                 entry.priceStamp = this._zonePriceStamp();
+                series.begin();
                 let results = null;
                 try {
                     results = await runUpgradeAnalysis(
                         zoneParams,
-                        ({ current: done, total, description, round }) => {
+                        ({ current: done, total, description, remainingMs, round }) => {
                             if (this._upgradeAborted || !current()) return;
                             const fill = this.panel?.querySelector('#mwi-csim-upgrade-progress-fill');
                             const text = this.panel?.querySelector('#mwi-csim-upgrade-progress-text');
                             const within = total > 0 ? Math.min(1, done / total) : 0;
                             const fraction = (entry.index + within) / entries.length;
                             bar.pct = Math.max(bar.pct, Math.min(100, Math.round(fraction * 100)));
-                            const { text: remaining } = eta.update(fraction);
+                            const { text: remaining } = eta.updateRemaining(series.remainingMs(remainingMs), fraction);
                             if (fill) fill.style.width = bar.pct + '%';
                             if (text) {
                                 text.textContent =

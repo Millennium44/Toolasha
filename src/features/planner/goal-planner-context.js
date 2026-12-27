@@ -64,7 +64,6 @@ import { blessedMirrorChance, calculateEnhancement, mirrorLandingOdds } from '..
 import { calculateExpPerHour, includeUpgradeCrafts } from '../../utils/experience-calculator.js';
 import { GATHERING_TYPES, PRODUCTION_TYPES } from '../../utils/profit-constants.js';
 import { calculatePriceAfterTax, calculateDrinksPerHour } from '../../utils/profit-helpers.js';
-import { getPriceAgeString } from '../../utils/market-data.js';
 import { priceMaterial, priceMirror } from '../../utils/enhancement-input-pricing.js';
 import { effectiveInventory, reservationsEnabled, shortfallNote } from '../../utils/inventory-reservations.js';
 import { planGoals, RESERVATION_OWNER_PREFIX } from './goal-planner.js';
@@ -1738,7 +1737,6 @@ export async function buildPlannerContext({ measureRates = true, goalsNow = () =
 async function priceContext(measureRates) {
     // Taken before anything is priced: when the prices never stop moving, the older time is the honest one
     const pricedAt = marketAPI.lastFetchTimestamp || null;
-    const priceAge = getPriceAgeString() || 'an unknown time';
 
     const gameData = dataManager.getInitClientData();
     const measured = measureRates
@@ -1771,7 +1769,8 @@ async function priceContext(measureRates) {
         pricedAt,
         gold: coinsHeld(),
         levelExperienceTable: gameData?.levelExperienceTable || null,
-        pricingNote: `Priced against market data from ${priceAge}. Costs move with the book — re-price before committing.`,
+        // Kept with each plan and drawn again days later, so it states no age: the panel's header does, from `pricedAt`
+        pricingNote: `${pricedAt ? '' : 'Priced with no market data loaded. '}Costs move with the book — re-price before committing.`,
 
         // What a rate provider wants said out loud: a combat snapshot that is
         // missing or stale is a fact about the ranking, not a silent omission

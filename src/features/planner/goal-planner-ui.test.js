@@ -1190,6 +1190,21 @@ describe('adding and removing a goal', () => {
         expect(text()).toContain('3h ago');
     });
 
+    test('a plan saved days ago shows no price age but the one in the header', async () => {
+        store.data = {};
+        const note =
+            'Priced against market data from prices 51m old. Costs move with the book — re-price before committing.';
+        plannerContext.value = { ...fixtureContext(), pricingNote: note, pricedAt: Date.now() - 75 * 3600 * 1000 };
+        goalPlannerPanel.show();
+        await goalPlannerPanel.load();
+        await goalPlannerPanel.addGoal({ type: 'gold', amount: 900_000_000 });
+        await goalPlannerPanel.load();
+
+        expect(text()).toContain('3d 3h ago');
+        expect(text()).not.toContain('51m old');
+        expect(text()).toContain('Costs move with the book');
+    });
+
     test('a fresh fetch stamps pricedAt with the fetch time and shows no age', async () => {
         const fetchedAt = Date.now() - 1000;
         plannerContext.value = { ...fixtureContext(), pricedAt: fetchedAt };
