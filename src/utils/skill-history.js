@@ -51,6 +51,10 @@ const DEFAULT_SAMPLE_MS = 5000;
  * @param {boolean} [options.startAfterFirstGain] - As `startAtFirstGain`, but from the reading that shows the first
  *   gain, for experience that arrives in lumps: that gain was earned over a whole fight, and counting it against the
  *   seconds since it landed read several times too high. Unmeasured until a second gain
+ * @param {boolean} [options.gainToGain] - As `startAfterFirstGain`, and up to the last gain rather than to now, so
+ *   neither the first action's experience nor the unpaid part of the running one is counted: over few actions either
+ *   is a large share. Once a gain is later than the average wait between gains, the extra wait counts, so a skill
+ *   that has stopped still fades
  * @returns {{sample: Function, rateFor: Function, rates: Function, readings: Function, clear: Function}}
  */
 export function createSkillHistory({
@@ -58,6 +62,7 @@ export function createSkillHistory({
     sampleMs = DEFAULT_SAMPLE_MS,
     startAtFirstGain = false,
     startAfterFirstGain = false,
+    gainToGain = false,
 } = {}) {
     // Readings further apart than this mean nothing was sampling in between (the
     // panel closed or its tiles hidden), so the time between them is not known
@@ -106,15 +111,39 @@ export function createSkillHistory({
     function rateFor(skillHrid) {
         const readings = history.get(skillHrid) || [];
         let start = 0;
-        if ((startAtFirstGain || startAfterFirstGain) && readings.length > 1) {
+        const afterFirstGain = startAfterFirstGain || gainToGain;
+        if ((startAtFirstGain || afterFirstGain) && readings.length > 1) {
             // The leading run of readings with the same experience is time before the skill moved
             while (start + 1 < readings.length && readings[start + 1].xp === readings[start].xp) start += 1;
             // The first gain sits in the interval after that run; if nothing was
             // sampling during it, its start is unknown, so measure from its far end
             const unseen = start + 1 < readings.length && readings[start + 1].t - readings[start].t > gapMs;
-            if (unseen || (startAfterFirstGain && start + 1 < readings.length)) start += 1;
+            if (unseen || (afterFirstGain && start + 1 < readings.length)) start += 1;
         }
-        return experiencePerHour(readings[start], readings[readings.length - 1]);
+        const last = readings[readings.length - 1];
+        return experiencePerHour(
+            readings[start],
+            gainToGain && last ? { t: paidUntil(readings, start), xp: last.xp } : last
+        );
+    }
+
+    /**
+     * When the gains after `start` end: the last one, pushed later by any wait since beyond the average between them.
+     * @param {Array<{t: number, xp: number}>} readings - One skill's readings, oldest first
+     * @param {number} start - Index the measurement starts from
+     * @returns {number} Milliseconds since the epoch
+     */
+    function paidUntil(readings, start) {
+        const now = readings[readings.length - 1].t;
+        let lastGainAt = readings[start].t;
+        let gains = 0;
+        for (let i = start + 1; i < readings.length; i += 1) {
+            if (readings[i].xp === readings[i - 1].xp) continue;
+            lastGainAt = readings[i].t;
+            gains += 1;
+        }
+        if (!gains) return now;
+        return Math.max(lastGainAt, now - (lastGainAt - readings[start].t) / gains);
     }
 
     /**

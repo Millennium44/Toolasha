@@ -98,11 +98,13 @@ function draw() {
  * Let five minutes pass the way they do with the overlay up: a redraw every five
  * seconds, so no interval is a sampling gap (a first gain across a gap is
  * deliberately not measured; see skill-history.js).
+ * @param {Object<string, number>} [gains] - Skill → experience over the five minutes, paid in five equal gains
  */
-function elapseFiveMinutes() {
+function elapseFiveMinutes(gains = {}) {
     const scratch = document.createElement('div');
     for (let step = 0; step < 60; step += 1) {
         vi.setSystemTime(Date.now() + 5 * 1000);
+        if (step % 12 === 0) for (const [name, amount] of Object.entries(gains)) grant(name, amount / 5);
         ttlRow.render(scratch);
     }
 }
@@ -110,8 +112,7 @@ function elapseFiveMinutes() {
 /** Give the row two readings far enough apart to measure a rate from */
 function train(name, amount) {
     draw();
-    grant(name, amount);
-    elapseFiveMinutes();
+    elapseFiveMinutes({ [name]: amount });
     return draw();
 }
 
@@ -270,8 +271,7 @@ describe('the Skill Time to Level tile answers only for the queue', () => {
         select({ skill: 'melee', level: 140 });
 
         drawSkilling();
-        grant('tailoring', 1000000);
-        elapseFiveMinutes();
+        elapseFiveMinutes({ tailoring: 1000000 });
         const container = drawSkilling();
 
         expect(container.textContent).toContain('Tailoring 151');
@@ -322,9 +322,7 @@ describe('Time to Level while a skilling action runs', () => {
         select({ skill: 'melee', level: 140 });
 
         draw();
-        grant('melee', 5_000_000);
-        grant('foraging', 100_000);
-        elapseFiveMinutes();
+        elapseFiveMinutes({ melee: 5_000_000, foraging: 100_000 });
         const tile = drawTile();
 
         expect(tile.textContent).toContain('Foraging 101');
@@ -362,6 +360,23 @@ describe('Time to Level while a skilling action runs', () => {
         expect(draw()).toContain('Melee 140');
     });
 
+    test('a skill started two minutes ago reads its own rate, not one action too many', async () => {
+        const { runningSkillReading } = await import('./skill-ttl-row.js');
+        withActions([{ actionHrid: FORAGING, isDone: false, ordinal: 0 }]);
+        const step = (seconds) => {
+            vi.setSystemTime(Date.now() + seconds * 1000);
+            drawTile();
+        };
+        drawTile();
+        // An action every 20 seconds pays 100: 18,000 an hour
+        for (let at = 5; at <= 125; at += 5) {
+            if (at % 20 === 0) grant('foraging', 100);
+            step(5);
+            if (at === 20) expect(runningSkillReading().xpPerHour).toBeNull();
+            if (at >= 40) expect(runningSkillReading().xpPerHour).toBeCloseTo(18_000, 6);
+        }
+    });
+
     test('Experience/hr reads the very window the tile divides by', async () => {
         const { runningSkillReading } = await import('./skill-ttl-row.js');
         withActions([{ actionHrid: FORAGING, isDone: false, ordinal: 0 }]);
@@ -369,8 +384,7 @@ describe('Time to Level while a skilling action runs', () => {
         // One reading is not a rate
         expect(runningSkillReading()).toEqual({ hrid: '/skills/foraging', name: 'Foraging', xpPerHour: null });
 
-        grant('foraging', 100_000);
-        elapseFiveMinutes();
+        elapseFiveMinutes({ foraging: 100_000 });
         const reading = runningSkillReading();
         expect(reading.xpPerHour).toBeGreaterThan(0);
         expect(drawTile().title).toContain(`${Math.round(reading.xpPerHour).toLocaleString()} xp/hr`);
