@@ -118,8 +118,8 @@ class ListingPins {
         this.isInitialized = true;
         addStyles(CSS, STYLE_ID);
 
-        const onListings = () => {
-            this._syncSeen();
+        const onListings = (data) => {
+            this._syncSeen(data?.endMarketListings);
             for (const table of this.tables.keys()) this._queue(table);
         };
         dataManager.on('market_listings_updated', onListings);
@@ -307,8 +307,11 @@ class ListingPins {
         this._write((stored) => change(sanitize(stored)));
     }
 
-    /** Note which pins still have a listing, and drop those that have had none for a week */
-    async _syncSeen() {
+    /**
+     * Note which pins still have a listing, and drop those that have had none for a week
+     * @param {Object[]} [changed] - Listings in the update just received, the cancelled ones too
+     */
+    async _syncSeen(changed = []) {
         if (this.unread) {
             const key = this.storageKey;
             const probe = await storage.tryGet(key, 'settings');
@@ -321,9 +324,10 @@ class ListingPins {
         if (this.storageKey !== `${STORAGE_KEY_PREFIX}_${dataManager.getCurrentCharacterId()}`) return;
         const listings = dataManager.getMarketListings();
         // No listings may mean not loaded yet, which says nothing about any pin
-        if (!Array.isArray(listings) || listings.length === 0) return;
+        if (!Array.isArray(listings) || (listings.length === 0 && changed.length === 0)) return;
 
-        const live = new Set(listings.map((l) => pinKey(l.itemHrid, l.enhancementLevel, l.isSell)));
+        // A listing cancelled just now was there a moment ago: its week starts here, not at an old last-seen time
+        const live = new Set([...listings, ...changed].map((l) => pinKey(l.itemHrid, l.enhancementLevel, l.isSell)));
         const now = Date.now();
         const due = ([key, seen]) => now - seen > (live.has(key) ? SEEN_REFRESH_MS : EXPIRY_MS);
         if (!Object.entries(this.pins).some(due)) return;

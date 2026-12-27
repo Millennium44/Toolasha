@@ -10,6 +10,7 @@ const game = vi.hoisted(() => ({
     unreadable: false,
     writes: 0,
     gate: null,
+    writeGate: null,
     handlers: {},
     navigate: vi.fn(),
 }));
@@ -51,6 +52,7 @@ vi.mock('../../core/storage.js', () => ({
             return true;
         },
         update: async (key, mutate) => {
+            if (game.writeGate) await game.writeGate;
             if (game.unreadable) return null;
             const next = mutate(game.store.get(key), game.store.has(key));
             if (next === undefined) return { written: false, value: game.store.get(key) };
@@ -172,6 +174,7 @@ beforeEach(() => {
     game.unreadable = false;
     game.writes = 0;
     game.gate = null;
+    game.writeGate = null;
     game.handlers = {};
     game.navigate.mockClear();
 });
@@ -334,6 +337,18 @@ describe('with the other sorters', () => {
         expect(order()).toEqual([3, 4, 1, 2]);
     });
 
+    test('pins, drag and collectable all on settle', async () => {
+        build([listing(1), listing(2), listing(3), listing(4)], { 4: { collect: true } });
+        game.store.set('marketListingDragOrder_30404', ['2', '1', '3', '4']);
+        await start({ drag: true, collect: true });
+        await press(3);
+        expect(order()).toEqual([3, 4, 2, 1]);
+        expect(await movesOnSecondPass()).toBe(0);
+        await press(3);
+        expect(order()).toEqual([4, 2, 1, 3]);
+        expect(await movesOnSecondPass()).toBe(0);
+    });
+
     test('a dragged order holds within each group and pins are not saved into it', async () => {
         build([listing(1), listing(2), listing(3), listing(4)]);
         game.store.set('marketListingDragOrder_30404', ['1', '2', '3', '4']);
@@ -468,6 +483,56 @@ describe('storage', () => {
         expect(listingPins.isInitialized).toBe(false);
         expect(pin(1)).toBeNull();
         expect(game.writes).toBe(0);
+    });
+
+    test('a character switch while a write is on its way leaves the next character alone', async () => {
+        build([listing(1), listing(2)]);
+        await start();
+        let release;
+        game.writeGate = new Promise((resolve) => (release = resolve));
+        await press(2);
+        listingPins.disable();
+        game.characterId = '32030';
+        game.writeGate = null;
+        await start();
+        release();
+        await settle();
+        expect(listingPins.pins).toEqual({});
+        expect(pressed(2)).toBe('false');
+        expect(Object.keys(game.store.get(KEY))).toHaveLength(1);
+        expect(game.store.has('marketListingPins_32030')).toBe(false);
+    });
+
+    test('a switch during the re-read after a failed first read adopts nothing', async () => {
+        build([listing(1)]);
+        game.store.set(KEY, { [pinKey('/items/item1', 0, true)]: Date.now() });
+        game.unreadable = true;
+        await start();
+        game.unreadable = false;
+        let release;
+        game.gate = new Promise((resolve) => (release = resolve));
+        const reading = listingPins._syncSeen();
+        listingPins.disable();
+        release();
+        await reading;
+        expect(listingPins.pins).toEqual({});
+        expect(game.writes).toBe(0);
+    });
+
+    test('a cancel after a long quiet starts the week then, so the relist is still pinned', async () => {
+        build([listing(1), listing(2, 'sword')]);
+        await start();
+        await press(2);
+        const key = pinKey('/items/sword', 0, true);
+        const old = Date.now() - 9 * DAY;
+        game.store.set(KEY, { [key]: old });
+        listingPins.pins = { [key]: old };
+
+        const cancelled = { ...game.listings[1], status: '/market_listing_status/cancelled' };
+        game.listings = [listing(1)];
+        for (const fn of game.handlers.market_listings_updated) fn({ endMarketListings: [cancelled] });
+        await settle();
+        expect(game.store.get(KEY)[key]).toBeGreaterThan(old);
     });
 
     test('pins are per character', async () => {
