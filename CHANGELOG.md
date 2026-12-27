@@ -74,7 +74,9 @@ In a party fight, each member's tile shows the scrolls they have running, update
 
 - Saving or deleting a market listing keeps listings and deletions another tab or a sync stored at the same moment.
 - Saved combat and trial sessions from another tab or a sync stay listed when you save, star, rename or delete one.
+- Deleted sessions and listings no longer come back from a tab that still held them, and a session starred in another tab is kept.
 - Guild member XP history is no longer cut short when a read fails at login after someone has left the guild.
+- Switching characters while the page loads no longer starts features twice, and a slow switch no longer starts ones you turned off.
 
 ### Restoring a backup is safer
 
