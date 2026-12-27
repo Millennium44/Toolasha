@@ -19,6 +19,8 @@ import { isRowCollectable } from './collectable-listings-sort.js';
 import listingPriceDisplay from './listing-price-display.js';
 
 const TABLE_CLASS = 'MarketplacePanel_myListingsTable';
+// The class is matched by substring, so the table's container (`...TableContainer`) carries it too
+const TABLE_SEL = `table[class*="${TABLE_CLASS}"]`;
 const STORAGE_KEY_PREFIX = 'marketListingDragOrder';
 const STYLE_ID = 'mwi-listing-drag-order-styles';
 const TOUCH_SLOP_PX = 10;
@@ -120,7 +122,7 @@ class ListingDragOrder {
         this.cleanupRegistry.registerCleanup(unregister);
         this.cleanupRegistry.registerCleanup(
             domObserver.onReady('ListingDragOrderCatchUp', () => {
-                const table = document.querySelector(`[class*="${TABLE_CLASS}"]`);
+                const table = document.querySelector(TABLE_SEL);
                 if (table) this._watchTable(table);
             })
         );
@@ -134,6 +136,8 @@ class ListingDragOrder {
 
     /** @param {HTMLElement} table */
     _watchTable(table) {
+        // Watching the container as well would give one tbody two sets of listeners
+        if (table.tagName !== 'TABLE') return;
         const tbody = table.querySelector('tbody');
         if (!tbody) return;
 
@@ -702,7 +706,7 @@ class ListingDragOrder {
         this.cleanupRegistry.cleanupAll();
         for (const table of [...this.tableResources.keys()]) this._disposeTable(table);
         document.querySelectorAll('.mwi-listing-drag-handle').forEach((handle) => handle.remove());
-        document.querySelectorAll(`[class*="${TABLE_CLASS}"]`).forEach((table) => {
+        document.querySelectorAll(TABLE_SEL).forEach((table) => {
             delete table.dataset.mwiManualListingOrder;
         });
         removeStyles(STYLE_ID);

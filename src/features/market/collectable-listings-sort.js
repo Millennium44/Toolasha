@@ -59,7 +59,7 @@ class CollectableListingsSort {
         // observer's actual-ready signal (immediate if it is already attached).
         this.cleanupRegistry.registerCleanup(
             domObserver.onReady('CollectableListingsSortCatchUp', () => {
-                const existingTable = document.querySelector(`[class*="${TABLE_CLASS}"]`);
+                const existingTable = document.querySelector(`table[class*="${TABLE_CLASS}"]`);
                 if (existingTable) {
                     this._watchTable(existingTable);
                 }
@@ -71,6 +71,12 @@ class CollectableListingsSort {
      * @param {HTMLElement} tableNode
      */
     _watchTable(tableNode) {
+        // The class is matched by substring, so the table's container carries it too. It bears no
+        // dragged-order mark, and sorting through it would ignore that order
+        if (tableNode.tagName !== 'TABLE') {
+            return;
+        }
+
         const tbody = tableNode.querySelector('tbody');
         if (!tbody) {
             return;
