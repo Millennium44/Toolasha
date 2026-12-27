@@ -2518,18 +2518,37 @@ class AlchemyProfitCalculator {
      * @param {'none'|'typeSpecific'|'prime'|null} [setup.catalystChoice]
      * @param {string|null} [setup.catalystHrid]
      * @param {boolean} [setup.usesTea]
+     * @param {Object|null} [setup.actionContext] - A what-if setup, as `calculateTransmuteProfit`'s `actionContext`.
+     *   With `fixedTeaSelection` its drinks are the only tea choice, so `usesTea` picks nothing
      * @returns {{successRate: number, actionsPerHour: number, catalystCostPerAttempt: number, coinCost: number,
      *   bulkMultiplier: number}|null} Null when the action cannot run on the item or its setup cannot be priced
      */
     calculateTransmuteAttemptTerms(itemHrid, setup = {}) {
-        const { useLiveSetup = false, catalystChoice = null, catalystHrid = null, usesTea = true } = setup;
+        const {
+            useLiveSetup = false,
+            catalystChoice = null,
+            catalystHrid = null,
+            usesTea = true,
+            actionContext = null,
+        } = setup;
         const pickOne = !useLiveSetup && !catalystChoice;
+        // A fixed selection's one tea choice is counted as "with tea" even when it holds no priced drink, which the
+        // plain result reports as no tea used
+        const anyTea = actionContext?.fixedTeaSelection === true;
         let result = null;
         if (pickOne) {
-            this._comboFilter = (combo) => combo.catalystHrid === catalystHrid && combo.usesTea === usesTea;
+            this._comboFilter = (combo) => combo.catalystHrid === catalystHrid && (anyTea || combo.usesTea === usesTea);
         }
         try {
-            result = this.calculateTransmuteProfit(itemHrid, useLiveSetup, null, catalystChoice, null, 0, () => 0);
+            result = this.calculateTransmuteProfit(
+                itemHrid,
+                useLiveSetup,
+                null,
+                catalystChoice,
+                actionContext,
+                0,
+                () => 0
+            );
         } finally {
             if (pickOne) this._comboFilter = null;
         }

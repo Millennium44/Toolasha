@@ -49,6 +49,7 @@ const off = vi.hoisted(() => new Set());
 const retransmute = vi.hoisted(() => ({ result: { status: 'noFigure' }, outputs: false, calls: [] }));
 
 vi.mock('../../utils/retransmute-value.js', () => ({
+    retransmutePlanSells: () => null,
     RETRANSMUTE_SETTING: 'alchemy_retransmute',
     runRateKey: () => [],
     retransmuteValue: (...args) => {

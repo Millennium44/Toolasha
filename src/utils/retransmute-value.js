@@ -70,6 +70,17 @@ export function retransmuteGoldRate() {
 }
 
 /**
+ * The rate one figure is charged at: the caller's when it names one, else the setting. A named rate that is no rate
+ * (0, negative, not a finite number) is 0, never the setting.
+ * @param {number|null|undefined} given
+ * @returns {number} 0 when there is none
+ */
+function goldRateFor(given) {
+    if (given === undefined || given === null) return retransmuteGoldRate();
+    return Number.isFinite(given) && given > 0 ? given : 0;
+}
+
+/**
  * The after-tax sell value of a book: a real order on the mode's sell side, never a value-map estimate.
  * @param {string} hrid
  * @param {boolean} [bookOnly=false] - Read the order book as the Alchemy Lookup's own prices do (an Iron Cow
@@ -214,18 +225,19 @@ function alchemyLevel() {
  * @param {string} hrid
  * @param {Object} setup - Arguments for the calculator's terms method
  * @param {string} setupKey
+ * @param {Map<string, Object|null>} [cache] - A what-if call's own, so its terms are never read by another call
  * @returns {Object|null}
  */
-function termsOf(hrid, setup, setupKey) {
+function termsOf(hrid, setup, setupKey, cache = termsCache) {
     const key = `${hrid}|${setupKey}|${alchemyLevel()}|${Math.floor(Date.now() / CACHE_BUCKET_MS)}`;
-    if (termsCache.has(key)) return termsCache.get(key);
+    if (cache.has(key)) return cache.get(key);
     let terms = null;
     try {
         terms = alchemyProfitCalculator()?.calculateTransmuteAttemptTerms?.(hrid, setup) ?? null;
     } catch (error) {
         console.error('[RetransmuteValue] Could not read the attempt terms:', error);
     }
-    termsCache.set(key, terms);
+    cache.set(key, terms);
     return terms;
 }
 
@@ -236,17 +248,22 @@ function termsOf(hrid, setup, setupKey) {
  *   the buy price, `actionsPerHour` and `netProfitPerAttempt` the first attempt's)
  * @param {Object} [setup] - `{useLiveSetup, catalystChoice}` when the plain result was a live or what-if one;
  *   otherwise the setup is the plain result's winning catalyst and tea
- * @param {{maxNodes?: number}} [options]
+ * @param {{maxNodes?: number, goldRate?: number|null, actionContext?: Object|null}} [options] - `goldRate` is used
+ *   instead of the setting (undefined or null: the setting; 0, negative or NaN: no gold rate). `actionContext`
+ *   (`{equipment, drinks, skills?, fixedTeaSelection?}`, as the calculators take it) is the what-if setup `plain` was
+ *   worked out under, so the later attempts run in it too; such a call reads and fills no shared cache
  * @returns {Object} `{status}` is `'ok'`, `'noGoldRate'` or `'noFigure'` (with `reason`). An ok result carries
  *   `adjustedPerHour`, `plainPerHour`, `differs` (some output is worth retransmuting and the figure rose),
- *   `partial` and `partialItems`, `converged`, `nodeCapHit`, `goldRate` and `policy`, one
+ *   `partial` and `partialItems`, `converged`, `nodeCapHit`, `goldRate` (the rate used), `actionContextApplied`
+ *   (true, and only present, when `options.actionContext` was given) and `policy`, one
  *   `{itemHrid, action: 'sell'|'retransmute'|'unpriced', sellValue, retransmuteValue}` per book reached, plus
  *   `sells` (units sold per hour of first attempts, bonus drops left out), `extraHours` (the time the extra
- *   attempts take in that hour), `extraCatalysts` (`{itemHrid, units}` they use up) and `returnsRetransmuted`
+ *   attempts take in that hour), `extraAttempts` (`{itemHrid, attemptsPerHour, successRate}` per retransmuted book,
+ *   attempts meaning actions, not copies), `extraCatalysts` (`{itemHrid, units}` they use up) and `returnsRetransmuted`
  *   (returned copies of the input go round as books instead of being used as input again)
  */
 export function retransmuteValue(plain, setup = {}, options = {}) {
-    const goldRate = retransmuteGoldRate();
+    const goldRate = goldRateFor(options.goldRate);
     if (goldRate <= 0) return { status: 'noGoldRate' };
     if (!plain || plain.actionType !== 'transmute') {
         return { status: 'noFigure', reason: 'no transmute' };
@@ -279,6 +296,15 @@ export function retransmuteValue(plain, setup = {}, options = {}) {
         plain.actionsPerHour,
     ]);
     const maxNodes = options.maxNodes ?? MAX_NODES;
+    const root = { rootHrid, rootTable, buyPrice, bulk, maxNodes };
+    const actionContext = options.actionContext ?? null;
+    if (actionContext) {
+        // A context holds Maps and talisman bonuses that no key here stands for, so its terms live for this call only.
+        // Added to the setup after `setupKey` is built, which would stringify those Maps as empty
+        const whatIf = { ...calcSetup, actionContext };
+        const answer = work(plain, whatIf, setupKey, goldRate, { ...root, cache: new Map() });
+        return answer.status === 'ok' ? { ...answer, actionContextApplied: true } : answer;
+    }
     const key = [
         rootHrid,
         goldRate,
@@ -295,7 +321,7 @@ export function retransmuteValue(plain, setup = {}, options = {}) {
     ].join('|');
     if (resultCache.has(key)) return resultCache.get(key);
 
-    const result = work(plain, calcSetup, setupKey, goldRate, { rootHrid, rootTable, buyPrice, bulk, maxNodes });
+    const result = work(plain, calcSetup, setupKey, goldRate, root);
     resultCache.set(key, result);
     return result;
 }
@@ -508,10 +534,21 @@ export function retransmuteBookValue(hrid, result, options = {}) {
  * @param {number} args.goldRate
  * @param {number} args.maxNodes
  * @param {boolean} [args.bookOnly=false] - Sell values from real orders only ({@link sellValueOf})
+ * @param {Map<string, Object|null>} [args.cache] - Where terms are memoised; the shared cache when left out
  * @returns {{nodes: Map<string, Object>, partialItems: Set<string>, estimatedItems: Set<string>,
  *   nodeCapHit: boolean, converged: boolean}}
  */
-function solveBooks({ seeds, rootOutputHrids, estimatedByPlain, calcSetup, setupKey, goldRate, maxNodes, bookOnly }) {
+function solveBooks({
+    seeds,
+    rootOutputHrids,
+    estimatedByPlain,
+    calcSetup,
+    setupKey,
+    goldRate,
+    maxNodes,
+    bookOnly,
+    cache,
+}) {
     // Every book reachable through the drop tables, breadth first, up to the cap
     const nodes = new Map();
     const partialItems = new Set();
@@ -539,7 +576,7 @@ function solveBooks({ seeds, rootOutputHrids, estimatedByPlain, calcSetup, setup
             continue;
         }
         if (table) {
-            node.terms = termsOf(hrid, calcSetup, setupKey);
+            node.terms = termsOf(hrid, calcSetup, setupKey, cache);
             // A table that cannot be run here (an unpriced catalyst) leaves the book at its sell value, partly known
             if (!node.terms) partialItems.add(hrid);
             else for (const drop of table) queue.push(drop.itemHrid);
@@ -603,7 +640,9 @@ const MAX_FLOW_PASSES = 1000;
  * @param {Array} rootTable
  * @param {boolean} rootLifted - Returned copies of the input are transmuted on as a book, not credited as input
  * @param {number} successesPerHour - Successful first attempts an hour, times the bulk multiplier
- * @returns {{sells: Array<{itemHrid: string, unitsPerHour: number, sellValue: number|null}>, extraHours: number}}
+ * @returns {{sells: Array<{itemHrid: string, unitsPerHour: number, sellValue: number|null}>, extraHours: number,
+ *   extraAttempts: Array<{itemHrid: string, attemptsPerHour: number, successRate: number}>,
+ *   extraCatalysts: Array<{itemHrid: string, units: number}>}}
  *   `sellValue` is one copy's after-tax price, null for a first-attempt output the figure counts at an estimate
  */
 function salesFlow(nodes, rootHrid, rootTable, rootLifted, successesPerHour) {
@@ -618,6 +657,7 @@ function salesFlow(nodes, rootHrid, rootTable, rootLifted, successesPerHour) {
     for (const units of moving.values()) started += units;
     let extraHours = 0;
     const catalysts = new Map();
+    const tried = new Map();
     for (let pass = 0; pass < MAX_FLOW_PASSES && moving.size > 0; pass += 1) {
         const next = new Map();
         let left = 0;
@@ -631,6 +671,7 @@ function salesFlow(nodes, rootHrid, rootTable, rootLifted, successesPerHour) {
             const { successRate, actionsPerHour, bulkMultiplier, catalystHrid, catalystUnitsPerAttempt } = node.terms;
             const attempts = units / (bulkMultiplier || 1);
             if (actionsPerHour > 0) extraHours += attempts / actionsPerHour;
+            add(tried, hrid, attempts);
             if (catalystHrid && catalystUnitsPerAttempt > 0) {
                 add(catalysts, catalystHrid, attempts * catalystUnitsPerAttempt);
             }
@@ -648,7 +689,12 @@ function salesFlow(nodes, rootHrid, rootTable, rootLifted, successesPerHour) {
         sellValue: nodes.get(itemHrid)?.sell ?? null,
     }));
     const extraCatalysts = [...catalysts].map(([itemHrid, units]) => ({ itemHrid, units }));
-    return { sells, extraHours, extraCatalysts };
+    const extraAttempts = [...tried].map(([itemHrid, attemptsPerHour]) => ({
+        itemHrid,
+        attemptsPerHour,
+        successRate: nodes.get(itemHrid).terms.successRate,
+    }));
+    return { sells, extraHours, extraAttempts, extraCatalysts };
 }
 
 /**
@@ -657,10 +703,11 @@ function salesFlow(nodes, rootHrid, rootTable, rootLifted, successesPerHour) {
  * @param {Object} calcSetup
  * @param {string} setupKey
  * @param {number} goldRate
- * @param {{rootHrid: string, rootTable: Array, buyPrice: number, bulk: number, maxNodes: number}} root
+ * @param {{rootHrid: string, rootTable: Array, buyPrice: number, bulk: number, maxNodes: number,
+ *   cache?: Map<string, Object|null>}} root
  * @returns {Object}
  */
-function work(plain, calcSetup, setupKey, goldRate, { rootHrid, rootTable, buyPrice, bulk, maxNodes }) {
+function work(plain, calcSetup, setupKey, goldRate, { rootHrid, rootTable, buyPrice, bulk, maxNodes, cache }) {
     const solved = solveBooks({
         seeds: rootTable.map((drop) => drop.itemHrid),
         rootOutputHrids: new Set(rootTable.map((drop) => drop.itemHrid)),
@@ -669,6 +716,7 @@ function work(plain, calcSetup, setupKey, goldRate, { rootHrid, rootTable, buyPr
         setupKey,
         goldRate,
         maxNodes,
+        cache,
     });
     const { nodes, partialItems, estimatedItems, nodeCapHit, converged } = solved;
     const rootOutputs = rootTable.map((drop) => nodes.get(drop.itemHrid)).filter(Boolean);
@@ -722,4 +770,38 @@ function work(plain, calcSetup, setupKey, goldRate, { rootHrid, rootTable, buyPr
         goldRate,
         policy,
     };
+}
+
+/**
+ * What a whole retransmuting plan sells per clock hour: the hour of first attempts and the extra attempts' own time.
+ * @param {Object} profitData - The plain transmute result the plan was worked out from
+ * @param {Object|null} plan - An ok result of {@link retransmuteValue}
+ * @returns {Array<{itemHrid: string, name: string|null, unitsPerHour: number, revenuePerHour: number}>|null} Null
+ *   without a plan: what then sells is the plain result's own list (`sellsFromProfitData`, liquidity-cap.js).
+ *   `unitsPerHour` is per clock hour; `revenuePerHour` is per hour of first attempts, the hour Profit/hr is stated for
+ */
+export function retransmutePlanSells(profitData, plan) {
+    if (!plan?.sells) return null;
+    const { sells, extraHours } = plan;
+    const sold = new Map(sells.map((sale) => [sale.itemHrid, { ...sale }]));
+    for (const drop of profitData?.dropRevenues || []) {
+        const sale = sold.get(drop.itemHrid);
+        if (drop.isEssence || drop.isRare) {
+            // Essence and rare finds come from the first attempts alone, as the figure counts them
+            if (!(drop.dropsPerHour > 0)) continue;
+            const unitsPerHour = (sale?.unitsPerHour || 0) + drop.dropsPerHour;
+            const earned = (sale?.unitsPerHour || 0) * (sale?.sellValue || 0) + drop.revenuePerHour;
+            sold.set(drop.itemHrid, { itemHrid: drop.itemHrid, unitsPerHour, sellValue: earned / unitsPerHour });
+        } else if (sale && sale.sellValue === null && drop.dropsPerHour > 0) {
+            // Sold at an estimate: what the plain figure, and so this one, counts a copy at
+            sale.sellValue = drop.revenuePerHour / drop.dropsPerHour;
+        }
+    }
+    const hours = 1 + extraHours;
+    return [...sold.values()].map(({ itemHrid, unitsPerHour, sellValue }) => ({
+        itemHrid,
+        name: dataManager.getItemDetails(itemHrid)?.name || null,
+        unitsPerHour: unitsPerHour / hours,
+        revenuePerHour: unitsPerHour * (sellValue || 0),
+    }));
 }

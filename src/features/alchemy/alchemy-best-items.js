@@ -86,6 +86,7 @@ import { findAlchemyTablist, getAlchemyTabElements, readAlchemyTabType } from '.
 import { decomposeChain, clearDecomposeChainCaches, describeChainPricing } from '../../utils/decompose-chain-value.js';
 import {
     RETRANSMUTE_SETTING,
+    retransmutePlanSells,
     retransmuteValue,
     clearRetransmuteCaches,
     describeRetransmutePolicy,
@@ -1032,35 +1033,8 @@ class AlchemyBestItems {
      * @returns {Array<{itemHrid: string, unitsPerHour: number, revenuePerHour: number}>}
      */
     rowSells(entry) {
-        const plain = sellsFromProfitData(entry.profitData);
-        if (!entry.retransmute) return plain;
-        const { sells, extraHours } = entry.retransmute;
-        const sold = new Map(sells.map((sale) => [sale.itemHrid, { ...sale }]));
-        for (const drop of entry.profitData.dropRevenues || []) {
-            const sale = sold.get(drop.itemHrid);
-            if (drop.isEssence || drop.isRare) {
-                // Essence and rare finds come from the first attempts alone, as the figure counts them
-                if (!(drop.dropsPerHour > 0)) continue;
-                const unitsPerHour = (sale?.unitsPerHour || 0) + drop.dropsPerHour;
-                const earned = (sale?.unitsPerHour || 0) * (sale?.sellValue || 0) + drop.revenuePerHour;
-                sold.set(drop.itemHrid, {
-                    itemHrid: drop.itemHrid,
-                    unitsPerHour,
-                    sellValue: earned / unitsPerHour,
-                });
-            } else if (sale && sale.sellValue === null && drop.dropsPerHour > 0) {
-                // Sold at an estimate: what the plain figure, and so this one, counts a copy at
-                sale.sellValue = drop.revenuePerHour / drop.dropsPerHour;
-            }
-        }
-        const hours = 1 + extraHours;
-        return [...sold.values()].map(({ itemHrid, unitsPerHour, sellValue }) => ({
-            itemHrid,
-            name: dataManager.getItemDetails(itemHrid)?.name || null,
-            unitsPerHour: unitsPerHour / hours,
-            // Per hour of first attempts, the hour the row's Profit/hr is stated for
-            revenuePerHour: unitsPerHour * (sellValue || 0),
-        }));
+        if (!entry.retransmute) return sellsFromProfitData(entry.profitData);
+        return retransmutePlanSells(entry.profitData, entry.retransmute);
     }
 
     /**

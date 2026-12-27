@@ -49,8 +49,14 @@ vi.mock('./market-data.js', () => ({
 vi.mock('./profit-helpers.js', () => ({ calculatePriceAfterTax: (price) => price * engine.taxKeep }));
 vi.mock('./decompose-chain-value.js', () => ({ pricingSignature: () => engine.signature }));
 
-const { retransmuteValue, clearRetransmuteCaches, describeRetransmutePolicy, RETRANSMUTE_SETTING, MAX_NODES } =
-    await import('./retransmute-value.js');
+const {
+    retransmuteValue,
+    retransmutePlanSells,
+    clearRetransmuteCaches,
+    describeRetransmutePolicy,
+    RETRANSMUTE_SETTING,
+    MAX_NODES,
+} = await import('./retransmute-value.js');
 
 const GOLD_RATE = 'actionPanel_craftingPlanGoldPerHour';
 const BOOKS = [
@@ -583,5 +589,91 @@ describe('gold rate and cache', () => {
 
     test('the setting id is the one the schema declares', () => {
         expect(RETRANSMUTE_SETTING).toBe('alchemy_retransmute');
+    });
+});
+
+describe("a caller's gold rate", () => {
+    beforeEach(() => {
+        eightBooks();
+        priceBooks();
+    });
+
+    test('is charged instead of the setting, and said', () => {
+        const bySetting = retransmuteValue(plainFor('invincible'));
+        const named = retransmuteValue(plainFor('invincible'), {}, { goldRate: 5000 });
+        expect(named.goldRate).toBe(5000);
+        engine.settings[GOLD_RATE] = 5000;
+        clearRetransmuteCaches();
+        expect(named.adjustedPerHour).toBe(retransmuteValue(plainFor('invincible')).adjustedPerHour);
+        expect(named.adjustedPerHour).not.toBe(bySetting.adjustedPerHour);
+    });
+
+    test('stands where the setting is 0', () => {
+        engine.settings[GOLD_RATE] = 0;
+        expect(retransmuteValue(plainFor('invincible'), {}, { goldRate: 5000 }).status).toBe('ok');
+        expect(retransmuteValue(plainFor('invincible'), {}, { goldRate: null }).status).toBe('noGoldRate');
+        expect(retransmuteValue(plainFor('invincible'), {}, {}).status).toBe('noGoldRate');
+    });
+
+    test.each([0, -1, NaN, Infinity])('%s named is no gold rate, never the setting', (goldRate) => {
+        expect(retransmuteValue(plainFor('invincible'), {}, { goldRate })).toEqual({ status: 'noGoldRate' });
+    });
+
+    test('no context says nothing of one', () => {
+        expect(retransmuteValue(plainFor('invincible'))).not.toHaveProperty('actionContextApplied');
+    });
+});
+
+describe('the extra attempts of each book', () => {
+    test('are actions, not copies, and add up to the extra time', () => {
+        engine.itemDetails[hridOf('root')] = {
+            alchemyDetail: { transmuteSuccessRate: 1, transmuteDropTable: [row('mid', 1, 10)] },
+        };
+        engine.itemDetails[hridOf('mid')] = {
+            alchemyDetail: { transmuteSuccessRate: 0.5, transmuteDropTable: [row('end', 0.5, 4)] },
+        };
+        engine.itemDetails[hridOf('end')] = { alchemyDetail: null };
+        engine.sells = { [hridOf('mid')]: 1, [hridOf('end')]: 1000 };
+        engine.terms[hridOf('mid')] = terms({ bulkMultiplier: 5, actionsPerHour: 200 });
+        const result = retransmuteValue(plainFor('root', { successRate: 1, actionsPerHour: 100 }));
+        expect(result.extraAttempts).toEqual([{ itemHrid: hridOf('mid'), attemptsPerHour: 200, successRate: 0.5 }]);
+        expect(result.extraHours).toBeCloseTo(200 / 200, 9);
+    });
+
+    test('are none when nothing is retransmuted', () => {
+        eightBooks();
+        priceBooks();
+        engine.terms = Object.fromEntries(BOOKS.map((name) => [hridOf(name), terms({ coinCost: 1e6 })]));
+        expect(retransmuteValue(plainFor('revive')).extraAttempts).toEqual([]);
+    });
+});
+
+describe('what the whole plan sells per clock hour', () => {
+    const plan = {
+        status: 'ok',
+        extraHours: 1,
+        sells: [
+            { itemHrid: hridOf('insanity'), unitsPerHour: 100, sellValue: 50 },
+            { itemHrid: hridOf('revive'), unitsPerHour: 10, sellValue: null },
+        ],
+    };
+    const plain = {
+        dropRevenues: [
+            { itemHrid: hridOf('revive'), dropsPerHour: 4, revenuePerHour: 28 },
+            { itemHrid: hridOf('essence'), dropsPerHour: 6, revenuePerHour: 60, isEssence: true },
+            { itemHrid: hridOf('insanity'), dropsPerHour: 20, revenuePerHour: 400, isRare: true },
+        ],
+    };
+
+    test('adds the finds, prices an estimate and divides by the longer time', () => {
+        const byItem = Object.fromEntries(retransmutePlanSells(plain, plan).map((sale) => [sale.itemHrid, sale]));
+        expect(byItem[hridOf('insanity')]).toMatchObject({ unitsPerHour: 60, revenuePerHour: 5400 });
+        expect(byItem[hridOf('revive')]).toMatchObject({ unitsPerHour: 5, revenuePerHour: 70 });
+        expect(byItem[hridOf('essence')]).toMatchObject({ unitsPerHour: 3, revenuePerHour: 60 });
+    });
+
+    test('is null without a plan', () => {
+        expect(retransmutePlanSells(plain, null)).toBeNull();
+        expect(retransmutePlanSells(plain, { status: 'noGoldRate' })).toBeNull();
     });
 });
