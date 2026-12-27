@@ -13,7 +13,9 @@ const STAT_FIELDS = [
     ['noncombatStats', 'noncombatEnhancementBonuses'],
 ];
 /** What a change is not worth rechecking a plan or a loadout for */
-const MINOR = new Set(['sellPrice']);
+const MINOR = new Set(['sellPrice', 'alchemyDetail']);
+/** What an alchemy action reads of its item; the vendor price only pays when it is coinified */
+const ALCHEMY = new Set(['alchemyDetail', 'itemLevel', 'sellPrice']);
 
 /** Fields of a drop the copy leaves out when they are 0, and the profit code multiplies by */
 const EMPTY_DROP = { dropRate: 0, minCount: 0, maxCount: 0 };
@@ -59,7 +61,8 @@ const listed = (names, most = 3) => {
  * @param {Object} now - The kept copy's tables
  * @param {Object} mine - From `collectMine`
  * @returns {{rows: Array<{title: string, where: string, lines: string[]}>, recheck: Array<{what: string, why: string}>,
- *   fresh: {items: number, actions: number}, changed: number}}
+ *   alchemy: Array<{title: string, where: string, lines: string[]}>, fresh: {items: number, actions: number},
+ *   changed: number}}
  */
 export function touching(net, now, mine) {
     const { changed, gone, name } = net;
@@ -78,7 +81,9 @@ export function touching(net, now, mine) {
         const lines = after.equipmentDetail
             ? gearLines(change?.before ?? after, after, level, net.bonusSteps, now.bonusSteps)
             : [];
-        const rest = (change?.changes || []).filter((c) => !isStat(c) && c.path[0] !== 'enhancementCosts');
+        const rest = (change?.changes || []).filter(
+            (c) => !isStat(c) && !['enhancementCosts', 'alchemyDetail', 'itemLevel'].includes(c.path[0])
+        );
         const said = (list) => list.map((c) => describeChange(c, name));
         return {
             lines: [...lines, ...said(rest.filter((c) => !MINOR.has(c.path[0])))],
@@ -136,6 +141,29 @@ export function touching(net, now, mine) {
     // Ties keep the order they came in: gear, abilities, food and drinks, loadouts
     rows.sort((a, b) => b.rank - a.rank);
 
+    /* What alchemy does with an item now: only of items the character has or means to use */
+    const alchemyLines = (hrid) =>
+        (changed.items.get(hrid)?.changes || [])
+            .filter(
+                ({ path }) =>
+                    ALCHEMY.has(path[0]) &&
+                    (path[0] !== 'sellPrice' || now.items[hrid]?.alchemyDetail?.isCoinifiable) &&
+                    // An item alchemy does nothing with has a level all the same
+                    (path[0] === 'alchemyDetail' || now.items[hrid]?.alchemyDetail)
+            )
+            .map((c) => describeChange(c, name));
+    const alchemized = new Map();
+    const wants = (hrid, where) => {
+        const id = current(hrid);
+        alchemized.set(id, [...new Set([...(alchemized.get(id) || []), where])]);
+    };
+    for (const row of mine.queue) if (row.alchemy && row.itemHrid) wants(row.itemHrid, 'queued');
+    for (const hrid of mine.alchemyPins) wants(hrid, 'pinned');
+    for (const hrid of mine.held) wants(hrid, 'held');
+    const alchemy = [...alchemized]
+        .map(([hrid, where]) => ({ title: name(hrid), where: where.join(', '), lines: alchemyLines(hrid) }))
+        .filter(({ lines }) => lines.length);
+
     /* What is planned with something that changed */
     const recheck = [];
     const add = (what, reasons) => {
@@ -152,7 +180,9 @@ export function touching(net, now, mine) {
         const reasons = differs(hrid, 'actions') ? [actionWhy(hrid)] : [];
         for (const monster of row.monsters) if (differs(monster, 'monsters')) reasons.push(said(monster, 'monsters'));
         const item = row.itemHrid && current(row.itemHrid);
-        if (item && differs(item, 'items')) reasons.push(said(item, 'items'));
+        if (item && (row.alchemy ? alchemyLines(item).length || isGone('items', item) : itemDiffers(item))) {
+            reasons.push(said(item, 'items'));
+        }
         add(`Queued: ${name(hrid)}`, reasons);
     }
     for (const pinned of mine.pinned) {
@@ -192,11 +222,14 @@ export function touching(net, now, mine) {
     const all = Object.values(changed).reduce((sum, map) => sum + map.size, 0);
     return {
         rows: rows.map(({ title, where, lines }) => ({ title, where, lines })),
+        alchemy,
         recheck: [...new Map(recheck.map((row) => [`${row.what}|${row.why}`, row])).values()],
         fresh: { items: net.added.items.length, actions: net.added.actions.length },
         changed: all + Object.values(gone).reduce((sum, list) => sum + list.length, 0),
     };
 }
+
+const hridsOf = (rows) => (rows || []).map((row) => row.itemHrid);
 
 /**
  * A recipe out of a kept entry: today's action with the entry's fields in it.
@@ -229,9 +262,10 @@ export function keptRecipe(action, entry, fields, renamed) {
  * @param {Map<string, number>} io.skills - Skill hrid to level
  * @param {string[]} io.types - Action types that are recipes
  * @param {(recipe: Object) => Promise<number|null>} io.profitPerHour - Null when unpriced
+ * @param {() => Promise<void>} [io.breathe] - Awaited between recipes, to let the page draw
  * @returns {Promise<{flipped: Array<{name: string, before: number, after: number}>, unpriced: string[], same: number}>}
  */
-export async function recipeFlips(net, { clientData, fields, skills, types, profitPerHour }) {
+export async function recipeFlips(net, { clientData, fields, skills, types, profitPerHour, breathe }) {
     const out = { flipped: [], unpriced: [], same: 0 };
     for (const [hrid, { before, after }] of net.changed.actions) {
         const action = clientData.actionDetailMap?.[hrid];
@@ -240,9 +274,10 @@ export async function recipeFlips(net, { clientData, fields, skills, types, prof
         if (need && !(skills.get(need.skillHrid) >= need.level)) continue;
         const old = keptRecipe(action, before, fields, net.renamed);
         // The profit code passes over an item it does not know, which would make the old recipe look cheaper
-        const parts = [...(old.inputItems || []), ...(old.outputItems || [])].map((entry) => entry.itemHrid);
+        const parts = ['inputItems', 'outputItems', ...DROP_TABLES].flatMap((field) => hridsOf(old[field]));
         if (old.upgradeItemHrid) parts.push(old.upgradeItemHrid);
         const known = parts.every((item) => clientData.itemDetailMap?.[item]) && old.outputItems?.length;
+        await breathe?.();
         const was = known ? await profitPerHour(old) : null;
         // Built the same way, so that nothing the copy leaves out can tell the two sides apart
         const is = await profitPerHour(keptRecipe(action, after, fields, net.renamed));

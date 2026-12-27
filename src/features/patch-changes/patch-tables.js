@@ -7,6 +7,13 @@
  * Pure: no storage, no data manager.
  */
 
+/**
+ * Which way of cutting a copy was made by: raise it when {@link NOT_KEPT}, {@link DERIVED} or {@link trimmed} change
+ * what is kept of a field. Copies cut in different ways are never compared. A field added to or dropped from
+ * {@link TABLES} needs no new number: its list is stored beside the copy.
+ */
+export const CUT = 1;
+
 /** Never kept: texts, places in lists, and the parts of a fight that only say how it stands at its start */
 const NOT_KEPT = new Set([
     'hrid',
@@ -30,7 +37,7 @@ const DERIVED = /(Rating|MaxDamage)$|^total[A-Z]/;
 const TABLES = {
     items: {
         from: 'itemDetailMap',
-        fields: ['sellPrice', 'enhancementCosts', 'equipmentDetail', 'consumableDetail'],
+        fields: ['sellPrice', 'itemLevel', 'enhancementCosts', 'equipmentDetail', 'consumableDetail', 'alchemyDetail'],
     },
     abilities: {
         from: 'abilityDetailMap',
@@ -65,7 +72,7 @@ const BONUS_TABLE = 'enhancementLevelTotalBonusMultiplierTable';
 const ORDERED = new Set(['abilities']);
 
 /** The fields that say which row of a list is which, the first one present wins */
-const IDENTITY = ['itemHrid', 'abilityHrid', 'skillHrid', 'uniqueHrid', 'effectType'];
+const IDENTITY = ['itemHrid', 'abilityHrid', 'skillHrid', 'effectType'];
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isEmpty = (value) =>
@@ -151,6 +158,39 @@ export function mayReplace(next, kept) {
     });
 }
 
+/** What the text of a copy is mostly made of, and what stands for it in the stored text */
+const SHORT = [
+    ['{"itemHrid":"/items/', '<'],
+    [',"minCount":1,"maxCount":1}', '>'],
+    ['","dropRate":', '^'],
+    ['","count":', '`'],
+    ['"/items/', '~'],
+    ['"levelRequirement":{"skillHrid":"/skills/', '|'],
+];
+
+/**
+ * A copy as the text it is stored as, about two thirds of its JSON.
+ * @param {Object} tables - From {@link cutTables}, or the entries an update changed
+ * @returns {string}
+ */
+export function packTables(tables) {
+    const json = JSON.stringify(tables);
+    // A sign the game itself uses cannot stand for anything else
+    if (SHORT.some(([, sign]) => json.includes(sign))) return json;
+    // One letter outside Latin-1 (the star of refined gear) would make the browser store all of it at two bytes each
+    const plain = json.replace(/[^\x00-\xff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+    return `!${SHORT.reduce((text, [long, sign]) => text.replaceAll(long, sign), plain)}`;
+}
+
+/**
+ * @param {string} text - From {@link packTables}
+ * @returns {Object} Throws when it is damaged
+ */
+export function unpackTables(text) {
+    if (!text.startsWith('!')) return JSON.parse(text);
+    return JSON.parse(SHORT.reduceRight((rest, [long, sign]) => rest.replaceAll(sign, long), text.slice(1)));
+}
+
 /** Whole numbers must match exactly; fractions may differ by float noise */
 export function sameNumber(a, b) {
     if (a === b) return true;
@@ -174,7 +214,12 @@ function canon(value, key = '') {
     return JSON.stringify(value) ?? 'null';
 }
 
-const identityOf = (row) => (isObject(row) ? (IDENTITY.map((key) => row[key]).find((v) => v) ?? null) : null);
+function identityOf(row) {
+    if (!isObject(row)) return null;
+    // One source can give several buffs, and what a buff's numbers mean goes by its type
+    if (row.typeHrid) return `${row.uniqueHrid ?? ''}|${row.typeHrid}`;
+    return IDENTITY.map((key) => row[key]).find((v) => v) ?? null;
+}
 
 /**
  * The field changes from one value to another.
@@ -186,6 +231,9 @@ const identityOf = (row) => (isObject(row) ? (IDENTITY.map((key) => row[key]).fi
  */
 export function diffValue(a, b, out = [], path = []) {
     const key = path.at(-1) ?? '';
+    // The copies leave an empty part out: against one that is not empty, it is empty
+    if (a === undefined && b && typeof b === 'object') a = Array.isArray(b) ? [] : {};
+    if (b === undefined && a && typeof a === 'object') b = Array.isArray(a) ? [] : {};
     if (typeof a === 'number' && typeof b === 'number') {
         if (!sameNumber(a, b)) out.push({ path, before: a, after: b });
         return out;
@@ -227,8 +275,8 @@ function diffRows(a, b, out, path) {
 const onlyFields = (entry, fields) =>
     entry && Object.fromEntries(fields.filter((f) => entry[f] !== undefined).map((f) => [f, entry[f]]));
 
-/** The fields both copies were cut to, by table; a table only one of them has is not compared */
-function sharedFields(a, b) {
+/** @returns {Object} The fields both copies were cut to, by table; a table only one of them has is not compared */
+export function sharedFields(a, b) {
     const out = {};
     for (const table of Object.keys(TABLES)) {
         const shared = (a?.[table] || []).filter((field) => (b?.[table] || []).includes(field));
@@ -285,12 +333,13 @@ export function joinPatches(patches) {
 /**
  * What the joined patches come to against the tables as they are now. An entry changed and changed back is not in it.
  * @param {{was: Object, fields: Object}} joined - From {@link joinPatches}
- * @param {Object} now - The kept copy's tables
+ * @param {{tables: Object, fields: Object}} copy - The kept copy; what it was not cut to is not compared
  * @returns {{changed: Object<string, Map<string, {before: Object, after: Object, changes: Array}>>,
  *   added: Object<string, string[]>, gone: Object<string, string[]>, renamed: Map<string, string>,
  *   bonusSteps: number[], name: (hrid: string) => string}} `bonusSteps` as they were before
  */
-export function netChanges({ was, fields }, now) {
+export function netChanges({ was, fields: compared }, { tables: now, fields: kept }) {
+    const fields = sharedFields(compared, kept);
     const out = { changed: {}, added: {}, gone: {}, renamed: new Map(), bonusSteps: was.bonusSteps ?? now.bonusSteps };
     for (const table of Object.keys(TABLES)) {
         const shared = fields[table] || [];

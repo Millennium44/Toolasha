@@ -60,13 +60,16 @@ function goalsOf(planner, savings) {
  * @returns {Promise<Object>} See the fields below; `unchecked` names what could not be read
  */
 export async function collectMine(characterId) {
-    const [planner, savings, pinned] = await Promise.all(
-        ['goalPlannerGoals', 'equipmentSavings', 'pinnedActions'].map((base) => readStored(`${base}_${characterId}`))
+    const [planner, savings, pinned, alchemyPins] = await Promise.all(
+        ['goalPlannerGoals', 'equipmentSavings', 'pinnedActions', 'alchemyItemPins'].map((base) =>
+            readStored(`${base}_${characterId}`)
+        )
     );
     const unchecked = [];
     if (!planner.ok) unchecked.push('Goal Planner goals');
     if (!savings.ok) unchecked.push('savings goals');
     if (!pinned.ok) unchecked.push('pinned actions');
+    if (!alchemyPins.ok) unchecked.push('pinned alchemy items');
 
     const character = dataManager.characterData || {};
     const owned = highestOwnedEnhancements();
@@ -104,9 +107,13 @@ export async function collectMine(characterId) {
             .map((row) => ({
                 actionHrid: row.actionHrid,
                 itemHrid: parseItemHash(row.primaryItemHash)?.itemHrid || null,
+                alchemy: row.actionHrid.startsWith('/actions/alchemy/'),
                 monsters: monstersOf(dataManager.getActionDetails(row.actionHrid)),
             })),
         pinned: (Array.isArray(pinned.value) ? pinned.value : []).filter((hrid) => typeof hrid === 'string'),
+        // Kept by action, `{coinify: [hrid], ...}`
+        alchemyPins: Object.values(alchemyPins.value || {}).flatMap(hrids),
+        held: [...new Set((dataManager.getInventory() || []).filter(({ count }) => count > 0).map((i) => i.itemHrid))],
         goals: goalsOf(planner.value, savings.value),
         unchecked,
     };

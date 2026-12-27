@@ -23,6 +23,8 @@ const state = vi.hoisted(() => ({
     ironCow: false,
     failCosting: false,
     costed: [],
+    yields: 0,
+    reads: 0,
     /** Called with each key read, to act in the middle of the work */
     onRead: null,
     /** Held back until released, to act in the middle of the work */
@@ -68,11 +70,14 @@ vi.mock('../../core/storage.js', () => {
         default: {
             tryGet: async (key, store) => {
                 state.onRead?.(key);
+                if (key === 'patchChanges') state.reads++;
                 if (state.unreadable.has(key)) return null;
                 const found = state.stored.has(at(key, store));
                 return { found, value: found ? structuredClone(state.stored.get(at(key, store))) : null };
             },
             update: async (key, mutate, store) => {
+                // It reads what it changes
+                if (key === 'patchChanges') state.reads++;
                 if (state.refuseWrites || state.unreadable.has(key)) return null;
                 const next = mutate(structuredClone(state.stored.get(at(key, store))));
                 if (next === undefined) return { written: false, value: state.stored.get(at(key, store)) };
@@ -109,6 +114,9 @@ vi.mock('../market/profit-calculator.js', () => ({
 vi.mock('../combat/labyrinth-rules.js', () => ({ rulesServer: () => state.server }));
 vi.mock('../../utils/ironcow-valuation.js', () => ({ isIronCowCharacter: () => state.ironCow }));
 vi.mock('../../utils/background-work.js', () => ({
+    yieldToEventLoop: async () => {
+        state.yields++;
+    },
     runInBackground: async (_name, work) => {
         await state.gate;
         return work();
@@ -201,6 +209,8 @@ beforeEach(() => {
         ironCow: false,
         failCosting: false,
         costed: [],
+        yields: 0,
+        reads: 0,
         gate: null,
         onRead: null,
     });
@@ -227,7 +237,7 @@ describe('how a login can end', () => {
 
         document.querySelector('.toolasha-toast').click();
         await settle();
-        expect(panelText()).toContain('Game update of Dec 2');
+        expect(panelText()).toContain('Changed since the game data of Nov 28, 2026');
         expect(panelText()).toContain('Arcane Bow +5 (worn)attack interval: 3.2 s -> 3 s');
         expect(record().chars['1']).toEqual({ base: 0, seen: 1, told: 1 });
 
@@ -290,6 +300,55 @@ describe('how a login can end', () => {
         expect(toastText()).toContain('1 thing you use');
     });
 
+    test('and an ignored notice is not said again by an update that touches nothing', async () => {
+        await login(BEFORE_PATCH);
+        await login(AFTER_PATCH);
+        await login(build(28, (d) => (d.itemDetailMap['/items/milk'].sellPrice += 1)));
+        expect(toastText()).toBeNull();
+        const text = await open();
+        expect(text).toContain('attack interval: 3.2 s -> 3 s');
+    });
+
+    test('a login with nothing new reads the record once and writes nothing', async () => {
+        await login(BEFORE_PATCH);
+        Object.assign(state, { reads: 0, writes: 0 });
+        await login(BEFORE_PATCH);
+        expect([state.reads, state.writes]).toEqual([1, 0]);
+    });
+
+    test('a damaged copy of the same build is found when the panel opens, and replaced', async () => {
+        await login(AFTER_PATCH);
+        record().tables = record().tables.slice(0, 900);
+        await login(AFTER_PATCH);
+        expect(await open()).toContain('was damaged');
+        await login(build(28, (d) => (d.itemDetailMap['/items/arcane_bow'].sellPrice += 1)));
+        expect(await open()).toContain('Arcane Bow');
+    });
+
+    test('an update that could not be saved is unknown, not "no change"', async () => {
+        await login(BEFORE_PATCH);
+        state.refuseWrites = true;
+        await login(AFTER_PATCH);
+        const text = await open();
+        expect(text).toContain('could not be compared, so what changed is unknown');
+        expect(text).not.toContain('No change');
+    });
+
+    test('an update taken back is not listed as if it stood', async () => {
+        await login(BEFORE_PATCH);
+        await login(AFTER_PATCH);
+        await login(BEFORE_PATCH);
+        expect(toastText()).toBeNull();
+        const text = await open();
+        expect(text).toContain('The game data in use is older');
+        expect(text).not.toContain('Arcane Bow');
+        expect(record().chars['1'].seen).toBe(0);
+        // Nor to a character the update is still news to
+        state.characters[2] = state.characters[1];
+        await login(BEFORE_PATCH, '2');
+        expect(toastText()).toBeNull();
+    });
+
     test('a page that is not a game server keeps nothing', async () => {
         state.server = null;
         await login(AFTER_PATCH);
@@ -332,8 +391,8 @@ describe('what is the character’s', () => {
         expect(text).toContain('Anchorbound Plate Body +10 (worn; in loadout Tank)');
         expect(text).toContain('Anchorbound Plate Body (in loadout Tank)auto attack damage: 8% -> 9%');
         expect(text).toContain('Shield Bash (equipped)');
-        expect(text).toContain('Provoke (in loadout Tank)provoke expose buff: new');
-        expect(text).toContain('Processing Tea (in your food and drink slots)processing tea: 15% -> 12%');
+        expect(text).toContain('Provoke (in loadout Tank)expose buff: new');
+        expect(text).toContain('Processing Tea (in your food and drink slots)processing: 15% -> 12%');
         expect(text).toContain("Loadout: Milk: Alchemist's Top changed");
     });
 
@@ -406,6 +465,67 @@ describe('what is the character’s', () => {
         const text = await open();
         expect(text).toContain('Provoke (equipped)');
         expect(text).not.toContain('Arcane Bow');
+    });
+});
+
+describe('alchemy', () => {
+    const LOG = { itemHrid: '/items/arcane_log', count: 5 };
+
+    test('items held, pinned or queued, with the numbers as they were and are', async () => {
+        state.stored.set('settings:alchemyItemPins_1', { transmute: ['/items/arcane_log'], decompose: [] });
+        state.characters[1] = {
+            items: [LOG, { itemHrid: '/items/red_panda_fluff', count: 0 }, { itemHrid: '/items/milk', count: 9 }],
+            queue: [
+                {
+                    actionHrid: '/actions/alchemy/decompose',
+                    primaryItemHash: '1::/item_locations/inventory::/items/red_panda_fluff::0',
+                },
+            ],
+        };
+        await login(BEFORE_PATCH);
+        await login(AFTER_PATCH);
+        expect(toastText()).toContain('changed 2 alchemy items, 1 plan or loadout to recheck.');
+        const text = await open();
+        expect(text).toContain('Alchemy of items you hold, pinned or queued');
+        expect(text).toContain('Red Panda Fluff (queued)decompose, Bear Essence: 1,000 -> 4,000');
+        expect(text).toContain(
+            'Arcane Log (pinned, held)transmute, Redwood Log: 25% -> 20%transmute, Ancient Log: new (5%)'
+        );
+        expect(text).not.toContain('Milk');
+        expect(text).toContain('Red Panda Fluff changed');
+    });
+
+    test('what the character does not have is not named, and worn gear keeps its stats apart', async () => {
+        state.characters[1].items = [];
+        const edit = (d) => (d.itemDetailMap['/items/arcane_bow'].alchemyDetail.transmuteSuccessRate = 0.6);
+        await login(AFTER_PATCH);
+        await login(build(28, edit));
+        expect(toastText()).toBeNull();
+        expect(await open()).toContain('Nothing you wear');
+    });
+
+    test('coinify: the vendor price counts, and whether it can be done at all', async () => {
+        state.characters[1].items = [{ itemHrid: '/items/milk', count: 1 }];
+        await login(AFTER_PATCH);
+        await login(
+            build(28, (d) => {
+                Object.assign(d.itemDetailMap['/items/milk'], { sellPrice: 30, itemLevel: 2 });
+                d.itemDetailMap['/items/milk'].alchemyDetail.bulkMultiplier = 4;
+            })
+        );
+        const text = await open();
+        expect(text).toMatch(/Milk \(held\)vendor price: \d+ -> 30item level: 1 -> 2items per action: 2 -> 4/);
+        await login(build(29, (d) => (d.itemDetailMap['/items/milk'].alchemyDetail.isCoinifiable = false)));
+        expect(await open()).toContain('can be coinified: yes -> no');
+        await login(build(30, (d) => (d.itemDetailMap['/items/milk'].alchemyDetail.isCoinifiable = false)));
+        // What the vendor pays is no alchemy of an item that cannot be coinified
+        await login(
+            build(31, (d) => {
+                d.itemDetailMap['/items/milk'].alchemyDetail.isCoinifiable = false;
+                d.itemDetailMap['/items/milk'].sellPrice += 7;
+            })
+        );
+        expect(await open()).not.toContain('Alchemy of items');
     });
 });
 
@@ -492,13 +612,24 @@ describe('recipes', () => {
         expect((command().run(), await open())).not.toContain('Recipes');
     });
 
-    test('data older than the kept copy (a tab left open) is not costed as the new side', async () => {
+    test('one whose old rare drop is no longer in the game is unpriced as well', async () => {
         await login(AFTER_PATCH);
-        const newer = build(28, costs(40));
-        await login(newer);
+        await login(
+            build(28, (d) => {
+                delete d.itemDetailMap['/items/small_artisans_crate'];
+                d.actionDetailMap[SWORD].rareDropTable = [];
+            })
+        );
+        expect(await open()).toContain('Changed but unpriced: Verdant Sword');
+    });
+
+    test('costing many recipes hands the page back in between', async () => {
+        let clock = 0;
+        vi.spyOn(performance, 'now').mockImplementation(() => (clock += 20));
         await login(AFTER_PATCH);
-        expect(await open()).not.toContain('Recipes');
-        expect(record().stamp).toBe(newer.versionTimestamp);
+        await login(build(28, costs(28)));
+        vi.restoreAllMocks();
+        expect(state.yields).toBeGreaterThan(0);
     });
 });
 

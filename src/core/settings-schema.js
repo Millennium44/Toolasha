@@ -5505,8 +5505,8 @@ export const settingsGroups = {
                 default: true,
                 help:
                     'After a game update that touches you, a notice opens a panel: gear, abilities and food you use with ' +
-                    'old and new values, recipes that became or stopped being profitable, and plans and loadouts to ' +
-                    'recheck. Also in Ctrl+K. Keeps a copy of the game data (about 1 MB) on this device only.',
+                    'old and new values, recipes that became or stopped being profitable, alchemy of your items, and plans ' +
+                    'to recheck. Also in Ctrl+K. Keeps a copy of the game data (about 1 MB) on this device only.',
             },
             insights_calibration: {
                 id: 'insights_calibration',

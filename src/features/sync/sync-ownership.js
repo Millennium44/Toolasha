@@ -86,10 +86,11 @@ export const SYNCED_STORES = [
  * The same store holds `patchChanges` (`features/patch-changes/patch-changes.js`),
  * one record for the device of about 1 MB: the last copy of the game's own
  * tables, and which updates each character here has read. Every device can make
- * its own from the game, and another device's is of no use to it.
+ * its own from the game, and another device's is of no use to it. Backups
+ * leave it out too (`EXCLUDED_STORE_KEY_PREFIXES` in `utils/full-backup.js`).
  *
- * Kept in backups: only the sync leaves it out, so a restore on the same
- * device still has it.
+ * The rest is kept in backups: only the sync leaves it out, so a restore on
+ * the same device still has it.
  */
 export const DEVICE_ONLY_STORES = ['actionProgress'];
 

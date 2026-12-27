@@ -13,7 +13,9 @@ import {
     keptFields,
     mayReplace,
     netChanges,
+    packTables,
     sameNumber,
+    unpackTables,
 } from './patch-tables.js';
 
 const copy = (data) => ({ tables: cutTables(data), fields: keptFields() });
@@ -32,7 +34,7 @@ const net = (a, b, ...later) => {
         if (patch) patches.push(patch);
         from = to;
     }
-    return netChanges(joinPatches(patches), cutTables(from));
+    return netChanges(joinPatches(patches), copy(from));
 };
 
 describe('what an update changed', () => {
@@ -43,7 +45,9 @@ describe('what an update changed', () => {
             '/items/alchemists_top',
             '/items/anchorbound_plate_body',
             '/items/arcane_bow',
+            '/items/arcane_log',
             '/items/processing_tea',
+            '/items/red_panda_fluff',
         ]);
         expect([...changed.abilities.keys()].sort()).toEqual(['/abilities/provoke', '/abilities/shield_bash']);
         expect([...changed.monsters.keys()]).toEqual(['/monsters/mimic']);
@@ -97,7 +101,7 @@ describe('what is not a change', () => {
             'the order of a cost list',
             (d) => d.houseRoomDetailMap['/house_rooms/brewery'].upgradeCostsMap['2'].reverse(),
         ],
-        ['a field that is not kept', (d) => (d.itemDetailMap['/items/milk'].alchemyDetail = { bulkMultiplier: 9 })],
+        ['a field that is not kept', (d) => (d.itemDetailMap['/items/milk'].tradableNow = 9)],
         ['a fight that starts faster', (d) => (d.actionDetailMap['/actions/combat/fly'].baseTimeCost = 1)],
     ])('%s', (_what, edit) => {
         expect(diff(AFTER_PATCH, edited(edit))).toBeNull();
@@ -221,5 +225,44 @@ describe('half-loaded data', () => {
         expect(mayReplace(noTalismans, whole)).toBe(false);
         expect(mayReplace(whole, partial)).toBe(true);
         expect(mayReplace(null, null)).toBe(false);
+    });
+});
+
+describe('fields and text of a copy', () => {
+    test('a change kept with a field the copy no longer has is not one to nothing', () => {
+        const patch = diff(
+            AFTER_PATCH,
+            edited((d) => (d.itemDetailMap['/items/arcane_bow'].sellPrice += 5))
+        );
+        const now = copy(AFTER_PATCH);
+        now.fields = { ...now.fields, items: ['equipmentDetail'] };
+        for (const entry of Object.values(now.tables.items)) delete entry.sellPrice;
+        expect(patch.was.items).toHaveProperty(['/items/arcane_bow']);
+        expect(netChanges(joinPatches([patch]), now).changed.items.size).toBe(0);
+    });
+
+    test('a copy comes back from its stored text as it was, whatever signs the game uses', () => {
+        const tables = cutTables(AFTER_PATCH);
+        tables.names['/items/arcane_bow'] = 'Arcane Bow ★ 弓';
+        const text = packTables(tables);
+        expect(unpackTables(text)).toEqual(tables);
+        expect(text.length).toBeLessThan(JSON.stringify(tables).length * 0.8);
+        // One such letter would double what the browser stores
+        expect(text).not.toMatch(/[^\x00-\xff]/);
+
+        tables.names['/items/arcane_bow'] = 'a < b ~ c';
+        expect(unpackTables(packTables(tables))).toEqual(tables);
+    });
+
+    test('two buffs of one source are two buffs', () => {
+        const buff = (type, flatBoost) => ({
+            uniqueHrid: '/buff_uniques/toughness',
+            typeHrid: `/buff_types/${type}`,
+            flatBoost,
+        });
+        const before = [buff('armor', 5), buff('water_resistance', 5)];
+        expect(diffValue(before, [buff('water_resistance', 5), buff('armor', 6)])).toEqual([
+            { path: ['/buff_uniques/toughness|/buff_types/armor', 'flatBoost'], before: 5, after: 6 },
+        ]);
     });
 });

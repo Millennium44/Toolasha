@@ -340,6 +340,14 @@ describe('stripExcludedKeys', () => {
         });
         expect(kept).toEqual({ labyrinthFightRecorder_char1: { entries: [] } });
     });
+
+    test('drops the copy of the game tables but keeps the rest of its store', () => {
+        const kept = stripExcludedKeys('actionProgress', {
+            patchChanges: { tables: 'x'.repeat(1000) },
+            603281: { actionId: 1, currentCount: 5 },
+        });
+        expect(kept).toEqual({ 603281: { actionId: 1, currentCount: 5 } });
+    });
 });
 
 describe('trial trace exclusion end to end', () => {

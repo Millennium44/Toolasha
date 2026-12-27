@@ -92,11 +92,17 @@ export const DEVICE_LOCAL_KEY_PREFIXES = ['toolasha_local_', 'toolasha_sync_'];
  * browser, and `combatExport` otherwise syncs whole, so one large capture
  * could push the gist past its size cap and fail every push. The capture panel
  * has its own JSON export and import for moving a capture to another device.
+ *
+ * `actionProgress`'s `patchChanges` is the copy of the game's own tables that
+ * "What the patch changed" compares with (`features/patch-changes/patch-changes.js`):
+ * about 1 MB that every device makes for itself, and an old one put back would
+ * report updates its characters have read.
  */
 export const EXCLUDED_STORE_KEY_PREFIXES = {
     guildHistory: ['trialTraceManifest', 'trialTraceChunk_'],
     combatExport: ['guild_trial_inputs_'],
     labyrinth: ['labyrinthTickCaptureAutosave_'],
+    actionProgress: ['patchChanges'],
     settings: [...DEVICE_LOCAL_KEY_PREFIXES],
 };
 
