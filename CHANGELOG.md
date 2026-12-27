@@ -61,7 +61,7 @@ In a party fight, each member's tile shows the scrolls they have running, update
 
 - The crafting plan says which material has no price instead of showing an infinite craft cost.
 - A piece you already own reads Reached in Equipment Watch, with nothing left to buy listed, and a copy nobody bids for is no longer shown as a sale of 0.
-- The reroll walk's button says how many cards it skipped, and why when it fits.
+- The reroll walk's button says how many cards it skipped, and a line below it says why.
 - The alchemy profit line no longer stays behind after you take the item out of the slot.
 
 ### Restoring a backup is safer
