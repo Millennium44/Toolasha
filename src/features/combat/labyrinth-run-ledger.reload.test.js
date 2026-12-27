@@ -177,8 +177,14 @@ beforeEach(() => {
     });
     game.characterId = 'char1';
     game.told = [];
+    // The ledger is ordered by when runs ended: no two of them in one millisecond
+    let now = Date.parse(RUN);
+    vi.spyOn(Date, 'now').mockImplementation(() => (now += 1000));
 });
-afterEach(() => page?.cleanup());
+afterEach(() => {
+    page?.cleanup();
+    vi.restoreAllMocks();
+});
 
 describe('a labyrinth run across a reload', () => {
     test('the finished floors, the start and the spend come back; the floor being walked stays partial', async () => {
