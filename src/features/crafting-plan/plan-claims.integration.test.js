@@ -21,6 +21,7 @@ const world = vi.hoisted(() => ({
     bag: {},
     queue: [],
     settings: {},
+    settingHandlers: new Map(),
     handlers: new Map(),
     panelSubscribers: new Set(),
     refreshSubscribers: new Set(),
@@ -81,7 +82,11 @@ vi.mock('../../core/config.js', () => ({
         getSetting: (key) => world.settings[key],
         getSettingValue: (key, fallback) => world.settings[key] ?? fallback,
         getPricingModeDisplayLabel: (mode) => mode,
-        onSettingChange: () => () => {},
+        onSettingChange: (key, handler) => {
+            world.settingHandlers.set(handler, key);
+            return () => world.settingHandlers.delete(handler);
+        },
+        onSettingsLoaded: () => () => {},
     },
 }));
 vi.mock('../../core/storage.js', () => ({
@@ -187,6 +192,7 @@ const { calculateQueuedMaterialsForAction } = await import('../../utils/material
 const { default: craftingPlanDisplay } = await import('./crafting-plan-display.js');
 const { default: craftingPlanWalk } = await import('./crafting-plan-walk.js');
 const { default: taskCraftingTrain } = await import('./task-crafting-train.js');
+const { default: craftingPlan } = await import('./index.js');
 
 /** Let the claims, sweeps and redraws a press set off land */
 const settle = async () => {
@@ -813,6 +819,47 @@ describe('a walk’s claim follows the bag while the walk runs', () => {
         craftingPlanWalk.start([{ key: 'craft:x', kind: 'craft', actionHrid: '/actions/crafting/quiver' }], 'other');
         await settle();
         expect(ledger.allReservations()).toEqual({});
+    });
+
+    describe('the plan is switched off while the guided walk setting stays on', () => {
+        beforeEach(() => craftingPlan.initialize());
+        afterEach(() => craftingPlan.disable());
+        const switchPlan = async (on) => {
+            world.settings.actionPanel_bestCraftingPlan = on;
+            for (const [handler, key] of [...world.settingHandlers]) {
+                if (key === 'actionPanel_bestCraftingPlan') handler(on);
+            }
+            await settle();
+        };
+
+        test('the plan leaves the panel, and its own walk ends with the claim', async () => {
+            world.bag = { '/items/log': 25, '/items/glue': 5 };
+            await openPanel('/actions/crafting/bow', 5);
+            await press('Start guided walk');
+            await switchPlan(false);
+            expect(panel.querySelector('#mwi-crafting-plan')).toBeNull();
+            expect(panel.textContent).not.toContain('Start guided walk');
+            expect(craftingPlanWalk.active).toBe(false);
+            expect(ledger.allReservations()).toEqual({});
+
+            // Back on: the open panel gets its plan, and its walk starts again
+            await switchPlan(true);
+            expect(await press('Start guided walk')).toBe(true);
+            expect(craftingPlanWalk.active).toBe(true);
+        });
+
+        test('a merged task walk goes on, with its claim', async () => {
+            world.bag = { '/items/log': 100, '/items/string': 12, '/items/glue': 5 };
+            const plans = [planFor('/items/bow', 5), planFor('/items/crossbow', 4)];
+            taskCraftingTrain.initialize();
+            await taskCraftingTrain.startMergedWalk({ tasks: plans.map((plan) => ({ plan, target: { label: 'x' } })) });
+            const owner = 'taskWalk:/items/bow+/items/crossbow';
+            const claimed = claimsOf(owner);
+            await switchPlan(false);
+            expect(craftingPlanWalk.active).toBe(true);
+            expect(claimsOf(owner)).toEqual(claimed);
+            expect(claimed['/items/log']).toBeGreaterThan(0);
+        });
     });
 
     test('the merged task walk restates and releases the same way', async () => {

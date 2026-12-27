@@ -177,6 +177,8 @@ class MarketplaceBadgeFilter {
         this.textWatcher = null;
         this.watchedHolder = null;
         this.badge = null;
+        /** What the game last wrote in the watched badge, put back when we stop writing into it */
+        this.gameText = null;
         /**
          * Ids of the finished listings at the previous observation, for the notification; null until one has
          * been seen, so the first look never announces a backlog.
@@ -392,8 +394,21 @@ class MarketplaceBadgeFilter {
 
         const holder = countHolder(badge);
         const text = String(this.showing);
-        if (holder.textContent !== text) holder.textContent = text;
+        this._noteGameText(this.textWatcher?.takeRecords());
+        if (holder.textContent !== text) {
+            holder.textContent = text;
+            // Our own write is not the game's: drop its record, so every record left is
+            this.textWatcher?.takeRecords();
+        }
         return true;
+    }
+
+    /**
+     * Remember what the game wrote over our count.
+     * @param {Array<MutationRecord>} [records] - What the text watcher saw
+     */
+    _noteGameText(records) {
+        if (records?.length && this.watchedHolder) this.gameText = this.watchedHolder.textContent;
     }
 
     /**
@@ -441,9 +456,13 @@ class MarketplaceBadgeFilter {
         const holder = countHolder(badge);
         if (this.watchedHolder !== holder) {
             this.textWatcher?.disconnect();
-            this.textWatcher = new MutationObserver(() => this._paint());
+            this.textWatcher = new MutationObserver((records) => {
+                this._noteGameText(records);
+                this._paint();
+            });
             this.textWatcher.observe(holder, { childList: true, subtree: true, characterData: true });
             this.watchedHolder = holder;
+            this.gameText = holder.textContent;
         }
         this._paint();
     }
@@ -453,13 +472,19 @@ class MarketplaceBadgeFilter {
         this.unwatchAdded = null;
         this.unwatchReady?.();
         this.unwatchReady = null;
+        this._noteGameText(this.textWatcher?.takeRecords());
         this.textWatcher?.disconnect();
         this.textWatcher = null;
+        // React only rewrites the digits when its own count changes, so ours would stay until then
+        if (this.watchedHolder && this.gameText !== null && this.watchedHolder.textContent !== this.gameText) {
+            this.watchedHolder.textContent = this.gameText;
+        }
+        this.gameText = null;
         this.watchedHolder = null;
         this.badge = null;
     }
 
-    /** Give the badge back to the game: unhidden, and no longer written into */
+    /** Give the badge back to the game: unhidden, its own count restored, and no longer written into */
     _release() {
         this._stopWatching();
         removeStyles(STYLE_ID);

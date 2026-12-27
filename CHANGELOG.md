@@ -6,6 +6,12 @@ All changes to this fork since diverging from upstream (Celasha/Toolasha at v2.8
 
 ## Unreleased — branch `main`
 
+### Alchemy history: promised vs. got
+
+- Each new session saves the profit the calculator promised at the start. Tap "Promised vs. got" on its row to see the gap split into luck and price moves.
+- It also shows how much of what you made has sold, at what price, and what the rest is worth now.
+- A line under the totals sums the sessions in view. Older sessions have no forecast and are counted as left out.
+
 ### Two tabs or a sync no longer drop each other's records
 
 - Saving or deleting a market listing keeps listings and deletions another tab or a sync stored at the same moment.
@@ -104,11 +110,14 @@ In a party fight, each member's tile shows the scrolls they have running, update
 - The tea popup says what Catalytic Tea does.
 - The DPS panel no longer lists damage under the previous wave's monsters when it joins a wave partway.
 
-### Alchemy history: promised vs. got
+### Two switches work without a reload
 
-- Each new session saves the profit the calculator promised at the start. Tap "Promised vs. got" on its row to see the gap split into luck and price moves.
-- It also shows how much of what you made has sold, at what price, and what the rest is worth now.
-- A line under the totals sums the sessions in view. Older sessions have no forecast and are counted as left out.
+- Turning "Show best crafting plan" on or off works right away while the guided walk or merged crafting walk is on.
+- Turning off the finished-listings-only Marketplace badge puts the game's own count back right away.
+
+### Tighter profit ranges for dungeons you always clear
+
+In dungeons your build clears every time, the Upgrade tab's profit ± is several times narrower on longer runs, so fewer real gains read "within noise".
 
 ### Restoring a backup is safer
 

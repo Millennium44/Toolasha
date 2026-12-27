@@ -353,6 +353,77 @@ describe('a dungeon run', () => {
         expect(profits[1]).toBeCloseTo(perCompletion * run.timeChunks[1].dungeons, 6);
         expect(profits.reduce((s, p) => s + p, 0)).toBeCloseTo(metrics.profitPerHour * 20, 4);
     });
+
+    /**
+     * A run of 50-wave completions: each chunk holds the waves fought in it and the completions that fell in it, so
+     * the reward lands whole in one chunk
+     */
+    const wavedRun = (waves, { failed = 0 } = {}) => {
+        let cleared = 0;
+        const completions = waves.map((fought) => {
+            const before = Math.floor(cleared / 50);
+            cleared += fought;
+            return Math.floor(cleared / 50) - before;
+        });
+        const run = dungeonRun(completions);
+        run.timeChunks.forEach((chunk, i) => {
+            chunk.encounters = waves[i];
+        });
+        run.encounters = cleared;
+        return { ...run, dungeonsFailed: failed };
+    };
+    const steady = (count, waves = 20) => Array.from({ length: count }, (_, i) => waves + (i % 2));
+    /** A slightly faster build: the same waves and one more every seventh chunk, so its completions drift earlier */
+    const faster = (count, waves = 20) => steady(count, waves).map((w, i) => w + (i % 7 === 0 ? 1 : 0));
+
+    const dungeonNoise = (a, b) => {
+        const hours = a.simulatedTime / HOUR;
+        const metrics = (run) => computeMetrics(run, DUNGEON_DATA, P, hours, { priceCache: DUNGEON_PRICES });
+        const pricing = { gameData: DUNGEON_DATA, hours, priceCache: DUNGEON_PRICES, saleTaxRate: null };
+        const baseline = metrics(a);
+        const upgraded = metrics(b);
+        const noise = rateDeltaNoisePct(a, b, P, { ...pricing, baseline, upgraded });
+        const profitsOf = (run, m) => chunkProfits(run, m, { ...pricing, playerHrid: P });
+        const before = profitsOf(a, baseline);
+        const diffs = profitsOf(b, upgraded).map((p, i) => p - before[i]);
+        const whole = diffs.reduce((sum, d) => sum + d, 0);
+        const { variance, df } = spreadByHand(diffs.map((d) => d - whole / diffs.length));
+        const scale = profitScale({
+            profit: baseline.profitPerHour,
+            revenue: baseline.revenuePerHour,
+            cost: baseline.costPerHour,
+        });
+        const inPercent = (gold) => (gold / hours / scale) * 100;
+        return { noise, byTime: inPercent(Math.sqrt(variance)) * tInflation(df), inPercent };
+    };
+    /** A completion's chests less its keys */
+    const PER_COMPLETION = 5 * (10_000 - 3000);
+
+    test('cleared every attempt: rewards landing in different chunks no longer widen the profit range', () => {
+        const { noise, byTime, inPercent } = dungeonNoise(wavedRun(steady(40)), wavedRun(faster(40)));
+
+        expect(noise.pairedBy.profit).toBe(true);
+        expect(noise.profit).toBeLessThan(byTime / 2);
+        // ...and never under the cut: the clock can stop either run just short of a completion
+        expect(noise.profit).toBeGreaterThan(inPercent(PER_COMPLETION * Math.SQRT1_2));
+    });
+
+    test.each([
+        ['one run failed', steady(40), { failed: 1 }],
+        ['under five completions (a very slow dungeon)', steady(40, 5), {}],
+        ['split over two workers', steady(100), {}],
+    ])('%s: the time-chunk spread stands', (_label, waves, options) => {
+        const candidate = waves.map((w, i) => w + (i % 7 === 0 ? 1 : 0));
+        const { noise, byTime } = dungeonNoise(wavedRun(waves), wavedRun(candidate, options));
+
+        expect(noise.profit).toBeCloseTo(byTime, 9);
+    });
+
+    test('the same fights are cut at the same place, so the error is still nothing', () => {
+        const { noise } = dungeonNoise(wavedRun(steady(40)), wavedRun(steady(40)));
+
+        expect(noise.profit).toBe(0);
+    });
 });
 
 describe('an event that crosses a chunk boundary in one run and not the other', () => {
