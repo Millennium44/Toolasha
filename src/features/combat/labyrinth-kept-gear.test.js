@@ -206,7 +206,7 @@ describe('the build a labyrinth fight is simulated in', () => {
         expect(lab._keptGearPart(8)).not.toContain('bow');
     });
 
-    test('a blank belt and a partial talisman map: worn belt, the other slots keep theirs, none past the belt', () => {
+    test('a blank belt and a partial talisman map: worn belt, the other slots keep theirs, one past the belt out of the key', () => {
         wear({ dragon_belt: 2 });
         live.talismans = [talisman(1, 2, 1), talisman(2, 3, 2), talisman(3, 6), talisman(4, 5, 3)];
         save({
@@ -215,7 +215,7 @@ describe('the build a labyrinth fight is simulated in', () => {
         });
         const partial = lab.buildLabyrinthPlayerDTO(7);
         expect(partial.equipment['/equipment_types/belt']).toEqual({ hrid: TWO_SLOTS, enhancementLevel: 2 });
-        expect(gradesOf(partial)).toEqual({ 1: 6, 2: 3 });
+        expect(gradesOf(partial)).toEqual({ 1: 6, 2: 3, 3: 5 });
         expect(gradesOf(lab.buildLabyrinthPlayerDTO(8))).toEqual({});
         // The key names the kept one and not the loadout's own, which the fingerprint covers
         expect(lab._keptGearPart(7)).toMatch(/:ktl=2:\/talisman_modifiers\/armor@3$/);
@@ -342,6 +342,63 @@ describe('the clear rate saved for a room', () => {
         }
         wear({ orions_belt: 0 });
         expect(lab.peekCombatClear(RAT, 130, { precisionPct: 0.5 })).toBeTruthy();
+    });
+
+    test('EXP / Room follows a kept experience piece at once, in rooms on worn gear too', async () => {
+        const charm = piece('neck', { combatExperience: 0.5 });
+        live.init.itemDetailMap = { ...ITEMS, '/items/necklace': charm };
+        live.init.combatStyleDetailMap = {
+            '/combat_styles/smash': { skillExpMap: { '/skills/attack': 1, '/skills/melee': 1 } },
+        };
+        const xp = (hrid) => lab.peekCombatClear(hrid, 130, { precisionPct: 0.5 })?.xpPerRoom;
+        save({ 7: loadout('Blank', { helmet: 5 }) }, { labyrinthLoadoutBat: 0 });
+        wear({ necklace: 0 });
+        const worn = [lab._liveBuildExperience(RAT), lab._liveBuildExperience(BAT)];
+        wear({});
+        const bare = [lab._liveBuildExperience(RAT), lab._liveBuildExperience(BAT)];
+        expect(worn.map((b) => b.wisdom)).toEqual([0.5, 0.5]);
+        expect(bare.map((b) => b.wisdom)).toEqual([0, 0]);
+        await lab.computeCombatClear(RAT, 130, { precisionPct: 0.5 });
+        expect(xp(RAT)).toBeCloseTo(6500, 6);
+        wear({ necklace: 0 });
+        await lab.computeCombatClear(RAT, 130, { precisionPct: 0.5 });
+        expect(xp(RAT)).toBeCloseTo(9750, 6);
+    });
+
+    test('over the limit, results for gear no longer kept leave the saved cache first', async () => {
+        save({ 7: loadout('Blank', { helmet: 5 }), 8: loadout('Full', FULL) });
+        await lab.computeCombatClear(BAT, 130, { precisionPct: 0.5 });
+        const full = lab.buildCombatCacheKey(BAT, 130, null, 0.5);
+        lab._combatCacheMeta.get(full).computedAt = 1;
+        for (let level = 0; level <= 210; level++) {
+            wear({ necklace: level });
+            const key = lab.buildCombatCacheKey(RAT, 130, null, 0.5);
+            lab.combatCache.set(key, { monsterHrid: RAT, keptGear: lab._keptGearPart(7) });
+            lab._combatCacheMeta.set(key, { computedAt: 1000 + level, snapshotFingerprint: 'x', scriptVersion: null });
+        }
+        wear({ necklace: 0 });
+        lab._combatCacheDirty = true;
+        expect(lab._flushCombatCache()).toBe(true);
+        await Promise.resolve();
+        const saved = [...stored.map.values()].find((v) => v?.entries).entries;
+        expect(saved).toHaveLength(200);
+        const keys = saved.map((e) => e.key);
+        expect(keys).toContain(full);
+        expect(keys).toContain(lab.buildCombatCacheKey(RAT, 130, null, 0.5));
+        // The rest as before: the newest stay, newest first
+        expect(keys[0]).toContain('necklace+210');
+        expect(keys.some((k) => /necklace\+[1-9]$/.test(k))).toBe(false);
+    });
+
+    test('a result at another precision does not answer for the one drawn with other gear', async () => {
+        save({ 7: loadout('Blank', { helmet: 5 }) });
+        wear({ necklace: 7 });
+        await lab.computeCombatClear(RAT, 130, { precisionPct: 0.5 });
+        wear({ necklace: 8 });
+        await lab.computeCombatClear(RAT, 130, { precisionPct: 1 });
+        expect(lab.staleCombatCacheRooms()).toEqual([`${RAT}:130`]);
+        await lab.computeCombatClear(RAT, 130, { precisionPct: 0.5 });
+        expect(lab.staleCombatCacheRooms()).toEqual([]);
     });
 
     test('a swap while the sim runs files the result under the piece it was simmed with', async () => {

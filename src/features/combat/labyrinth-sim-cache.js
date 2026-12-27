@@ -259,6 +259,18 @@ const DECISION_MAX_TRIALS = 4000;
  */
 const MAX_BADGE_SIM_RETRIES = 3;
 const BADGE_SIM_RETRY_MS = 2500;
+
+/**
+ * A cache key taken apart: what was asked, and the kept gear it was asked for (see `_keptGearPart`, the key's end).
+ * @param {string} cacheKey
+ * @returns {{question: string, kept: string}}
+ */
+function splitKeptGear(cacheKey) {
+    const key = String(cacheKey);
+    const at = key.search(/:(?:kept|ktl)=/);
+    return at < 0 ? { question: key, kept: '' } : { question: key.slice(0, at), kept: key.slice(at) };
+}
+
 /**
  * How tightly a room's clear chance has to be pinned down before its sim
  * stops, in percentage points either side.
@@ -596,6 +608,16 @@ export const simCacheMethods = {
      * @param {Object|null|undefined} result - A combat clear result
      * @returns {boolean}
      */
+    _otherKeptGearReader() {
+        if (!loadoutSnapshot.snapshotsReady) return () => false;
+        const now = new Map();
+        return (cacheKey) => {
+            const loadoutId = String(cacheKey).split(':')[2];
+            if (!now.has(loadoutId)) now.set(loadoutId, this._keptGearPart(loadoutId));
+            return splitKeptGear(cacheKey).kept !== now.get(loadoutId);
+        };
+    },
+
     _keptGearMoved(result) {
         if (!result?.monsterHrid || !loadoutSnapshot.snapshotsReady) return false;
         return (result.keptGear || '') !== this._keptGearPart(this.getLabyrinthLoadoutId(result.monsterHrid));
@@ -1212,13 +1234,17 @@ export const simCacheMethods = {
         const now = Date.now();
         if (!this._buildExperience) this._buildExperience = new Map();
         const known = this._buildExperience.get(key);
-        if (known && now >= known.at && now - known.at < BUILD_EXPERIENCE_MS) return known.build;
         try {
+            // Worn gear a blank slot keeps, or all of it in a room on worn gear, can be swapped within the few seconds
+            const worn = `${this._fallbackWornPart(loadoutId)}${this._keptGearPart(loadoutId)}`;
+            if (known && known.worn === worn && now >= known.at && now - known.at < BUILD_EXPERIENCE_MS) {
+                return known.build;
+            }
             const dto = this.buildLabyrinthPlayerDTO?.(loadoutId);
             const gameData = dto ? buildGameDataPayload() : null;
             if (!gameData) return null;
             const build = buildRoomExperience(dto, gameData);
-            this._buildExperience.set(key, { at: now, build });
+            this._buildExperience.set(key, { at: now, worn, build });
             return build;
         } catch (error) {
             // Called while tiles draw: half-loaded character data (mid-switch) must not stop the redraw
@@ -1435,9 +1461,15 @@ export const simCacheMethods = {
                 scriptVersion: meta.scriptVersion ?? null,
             });
         }
-        entries.sort((a, b) => b.computedAt - a.computedAt);
+        const newestFirst = (a, b) => b.computedAt - a.computedAt;
+        entries.sort(newestFirst);
         if (entries.length > COMBAT_CACHE_MAX_ENTRIES) {
+            // Results for gear a blank slot no longer holds go first: only a swap back would ask for them
+            const other = this._otherKeptGearReader();
+            const rank = new Map(entries.map((entry) => [entry, other(entry.key) ? 1 : 0]));
+            entries.sort((a, b) => rank.get(a) - rank.get(b) || newestFirst(a, b));
             const dropped = entries.splice(COMBAT_CACHE_MAX_ENTRIES);
+            entries.sort(newestFirst);
             for (const entry of dropped) this._combatCacheMeta.delete(entry.key);
         }
 
@@ -1530,16 +1562,19 @@ export const simCacheMethods = {
 
         const rooms = new Set();
         // A room keeps a result per set of gear its loadout's blank slots have held, so one of them being for other
-        // gear says nothing while another is for the gear worn now
+        // gear says nothing while the same question (loadout, precision, crates, upgrades) is answered for the gear
+        // worn now
         const answered = new Set();
-        const otherKept = new Set();
+        const otherKept = new Map();
+        const other = this._otherKeptGearReader();
         for (const [cacheKey, meta] of this._combatCacheMeta) {
             const [monsterHrid, roomLevel] = String(cacheKey).split(':');
             const room = `${monsterHrid}:${roomLevel}`;
             if (gearChangedSince(meta?.snapshotFingerprint, current, ready)) rooms.add(room);
-            else (this._keptGearMoved(this.combatCache.get(cacheKey)) ? otherKept : answered).add(room);
+            else if (other(cacheKey)) otherKept.set(splitKeptGear(cacheKey).question, room);
+            else answered.add(splitKeptGear(cacheKey).question);
         }
-        for (const room of otherKept) if (!answered.has(room)) rooms.add(room);
+        for (const [question, room] of otherKept) if (!answered.has(question)) rooms.add(room);
         return [...rooms];
     },
 
