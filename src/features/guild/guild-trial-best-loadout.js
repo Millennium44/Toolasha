@@ -208,9 +208,8 @@ function reachText(rows, reach, named) {
     const where = reach.last ? 'where your guild stopped last time' : "about where your guild's skilling trials stop";
     const elsewhere = [MAX_TIER, Math.max(1, Math.floor(reach.tier / 2))]
         .filter((tiers) => !winsAt(rows, named.id, tiers))
-        .map((tiers) => `${rankTo(rows, tiers)[0].name} up to tier ${tiers}`);
-    const other = elsewhere.length ? `\nAnother loadout does the most ${elsewhere.join(', ')}.` : '';
-    return `Counted up to tier ${counted}, ${where}.${other}`;
+        .map((tiers) => `\n${rankTo(rows, tiers)[0].name} does the most up to tier ${tiers}.`);
+    return `Counted up to tier ${counted}, ${where}.${elsewhere.join('')}`;
 }
 
 /**

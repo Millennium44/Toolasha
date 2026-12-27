@@ -16,6 +16,8 @@ import guildTrialBestLoadout, {
 import labyrinthClearRate from '../combat/labyrinth-clear-rate.js';
 import loadoutSnapshot from '../combat/loadout-snapshot.js';
 import { memberTierRates } from '../combat-sim/guild-trial-assign.js';
+import { trialFromHrid } from './guild-trials-math.js';
+import { FOREIGN_CYCLE_REASON } from './guild-trial-history.js';
 import { archiveCycle, emptyRecord, recordServerTiers, tileKey } from './guild-trials-store.js';
 import { settingsGroups } from '../../core/settings-schema.js';
 import {
@@ -46,6 +48,7 @@ const game = vi.hoisted(() => ({
     meta: null,
     lab: true,
     buildingsKnown: true,
+    metaChanged: null,
 }));
 
 vi.mock('../../core/config.js', () => ({
@@ -101,7 +104,10 @@ vi.mock('../../utils/bundle-bridge.js', async (importOriginal) => ({
     guildXpTracker: () => ({
         getMemberMeta: () => game.meta,
         getCurrentWeekStartAt: () => '2026-12-27T00:00:00Z',
-        onMetaChanged: () => () => {},
+        onMetaChanged: (callback) => {
+            game.metaChanged = callback;
+            return () => (game.metaChanged = null);
+        },
     }),
 }));
 
@@ -131,7 +137,13 @@ function save(...rows) {
  * above the modal, and the picker is a controlled select of number values. The fibers between are stand-ins.
  * @returns {{modal: Element, picker: Element}}
  */
-function openWindow({ trial = '/guild_skilling/foraging', picked = 101, picker = true, held = undefined, above = {} } = {}) {
+function openWindow({
+    trial = '/guild_skilling/foraging',
+    picked = 101,
+    picker = true,
+    held = undefined,
+    above = {},
+} = {}) {
     document.body.innerHTML = '';
     const root = document.createElement('div');
     root.id = 'root';
@@ -183,8 +195,9 @@ function recordOf(cycles, { guildName = 'Ours' } = {}) {
     let record = emptyRecord(Date.parse('2026-11-01T00:00:00Z'), { guildName });
     cycles.forEach((tiles, index) => {
         const at = Date.parse('2026-11-01T00:00:00Z') + index * 3600_000;
-        for (const [name, tier, done = true] of tiles) {
-            const create = { name, kind: 'skilling' };
+        for (const [skill, tier, done = true] of tiles) {
+            const { name, kind } = trialFromHrid(`/guild_skilling/${skill.toLowerCase()}`);
+            const create = { name, kind };
             record = recordServerTiers(record, tileKey(create), { bankedTier: tier, done, at, create });
         }
         record = archiveCycle(record, 'an earlier cycle of this week', at, { cycleFrom: at });
@@ -368,7 +381,30 @@ describe('the line in the sign-up window', () => {
         game.modal(openWindow({ picked: 101 }).modal);
         expect(line().textContent).toBe('Best saved loadout for this trial: Plain (picked)');
         expect(line().title).toContain('Counted up to tier 2, where your guild stopped last time.');
-        expect(line().title).toContain('Another loadout does the most Lucky up to tier 21.');
+        expect(line().title).toContain('\nLucky does the most up to tier 21.');
+    });
+
+    test('says which loadout would do the most were the guild to stop at half that tier', () => {
+        lateWinner();
+        guildTrialBestLoadout.initialize(held([[['Foraging', 4]]]));
+        game.modal(openWindow().modal);
+        expect(line().textContent).toBe('Best saved loadout for this trial: Lucky');
+        expect(line().title).toContain('\nPlain does the most up to tier 2.');
+    });
+
+    test('a changed sign-up redraws a frame later', async () => {
+        game.meta = {
+            signupWeekStartAt: '2026-12-27T00:00:00Z',
+            signedUpSkillingTrialHrid: '/guild_skilling/foraging',
+            signedUpSkillingLoadoutID: 101,
+        };
+        open({ picker: false });
+        await frame();
+        await frame();
+        game.meta.signedUpSkillingLoadoutID = 102;
+        game.metaChanged();
+        await frame();
+        expect(line().textContent).toBe('Best saved loadout for this trial: Forager kit (picked)');
     });
 
     test('takes the median of the other skilling trials, and says so', () => {
@@ -395,6 +431,10 @@ describe('the line in the sign-up window', () => {
         expect(at([[['Foraging', 9]]], { guildName: 'Theirs' })).toBeNull();
         expect(at([[['Foraging', 9]]], { guildName: null })).toBeNull();
         expect(at([])).toBeNull();
+        // A week put away as another guild's
+        const record = recordOf([[['Foraging', 9]], [['Foraging', 12]]]);
+        record.history[1] = { ...record.history[1], reason: FOREIGN_CYCLE_REASON };
+        expect(reachedTier({ record, guildName: 'Ours' }, '/guild_skilling/foraging')).toEqual({ tier: 9, last: true });
     });
 
     test('ranks a picked loadout of another skill or of combat, so it is not called best over a stronger one', () => {
