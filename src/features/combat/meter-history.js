@@ -758,7 +758,8 @@ export async function saveHistoryEntry(entry, characterId) {
             if (deletedAt !== undefined && !((Number(fitted.endedAt) || 0) > deletedAt)) return null;
 
             // One stamp for the summary and the body, so a fold keeps the pair from the same save
-            fitted.savedAt = Date.now();
+            // Past the copy it replaces, whose stamp another device's clock can put ahead of this one
+            fitted.savedAt = Math.max(Date.now(), (Number(existing?.savedAt) || 0) + 1);
             const summary = {
                 ...summaryOf(fitted),
                 favourite: Boolean(existing?.favourite),

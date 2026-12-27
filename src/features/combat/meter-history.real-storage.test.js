@@ -202,3 +202,15 @@ describe('sessions deleted in one tab while the other holds them', () => {
         expectWhole();
     });
 });
+
+test('a fuller reading replaces one stamped by a device whose clock is ahead', async () => {
+    const seed = await openTab();
+    await seed.saveHistoryEntry(entry('one', 1000), 'A');
+    const ahead = Date.now() + 60_000;
+    data().set(INDEX, [{ ...data().get(INDEX)[0], savedAt: ahead }]);
+    data().set(bodyKey('one'), { ...data().get(bodyKey('one')), savedAt: ahead });
+    const tab = await openTab();
+    await tab.saveHistoryEntry(entry('one', 1500, { seconds: 90 }), 'A');
+    expect(data().get(INDEX)[0].seconds).toBe(90);
+    expect(data().get(bodyKey('one')).seconds).toBe(90);
+});
